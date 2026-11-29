@@ -570,11 +570,9 @@ discord:
 semgrepSync:
   enabled: true
 
-# Joe approved both on 2026-11-29 (HOME-828, HOME-597).
+# Joe approved the Codex admin login route on 2026-11-29 (HOME-828).
 edge:
   codexAdminRouteEnabled: true
-runbookRevert:
-  enabled: true
 
 # The scheduled planner (HOME-40): one read-only Agent in
 # factory-r-homelab-planner, started by itsaplan cron runs. Its Claude harness
