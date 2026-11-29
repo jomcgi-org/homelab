@@ -59,7 +59,9 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       # A fresh admin password and secret key for each start; the database
-      # they protect starts fresh too.
+      # they protect starts fresh too. A node restart can rerun this init
+      # container in the same pod, and the data emptyDir then still holds
+      # the old database with the old admin password, so it is cleared here.
       initContainers:
         - name: generate
           image: docker.io/grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
@@ -72,6 +74,7 @@ spec:
               for f in admin-password secret-key; do
                 head -c 32 /dev/urandom | base64 | tr -d '\n/+=' > "/run/grafana/$f"
               done
+              find /var/lib/grafana -mindepth 1 -delete
           resources:
             requests:
               cpu: 10m
@@ -86,6 +89,8 @@ spec:
           volumeMounts:
             - name: run
               mountPath: /run/grafana
+            - name: data
+              mountPath: /var/lib/grafana
       containers:
         - name: grafana
           image: docker.io/grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
