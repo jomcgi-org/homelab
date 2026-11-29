@@ -56,7 +56,9 @@ def link_buttons(book, params):
     for item in book.get("links", []):
         href = fill(item["url"], params, url=True)
         if href:
-            links.append(f'<a class="btn" href="{escape(href)}">{escape(fill(item["label"], params))}</a>')
+            links.append(
+                f'<a class="btn" href="{escape(href)}">{escape(fill(item["label"], params))}</a>'
+            )
     return f'<nav class="actions">{"".join(links)}</nav>' if links else ""
 
 
@@ -110,7 +112,7 @@ def check(book, expr):
         else ("warn", "Unknown · no samples")
     )
     return f'<p><span class="chip {state}">{text}</span></p>' + "".join(
-        f"<p class=\"row\"><span>{labels(row)}</span><b>{escape(row['value'][1])}</b></p>"
+        f'<p class="row"><span>{labels(row)}</span><b>{escape(row["value"][1])}</b></p>'
         for row in rows
         if "empty_label" not in book or row["metric"].get(book["empty_label"])
     )
@@ -126,7 +128,7 @@ def quota(details):
     }
     return (
         "".join(
-            f"<p class=\"row\"><span>{labels(row)}</span><b>{escape(row['value'][1])}% · Reset: {resets.get((row['metric']['grant'], row['metric']['window']), 'unreported')}</b></p>"
+            f'<p class="row"><span>{labels(row)}</span><b>{escape(row["value"][1])}% · Reset: {resets.get((row["metric"]["grant"], row["metric"]["window"]), "unreported")}</b></p>'
             for row in usage
         )
         or "No usage reported"
@@ -221,9 +223,14 @@ class Handler(BaseHTTPRequestHandler):
         name = url.path.removeprefix("/")
         if not name:
             title, kicker = "Factory runbooks", "Runbooks"
-            content = '<section class="index"><h2>Alerts</h2>' + "".join(
-                f'<a href="/{escape(key)}">{escape(key)}</a>' for key in sorted(BOOKS)
-            ) + "</section>"
+            content = (
+                '<section class="index"><h2>Alerts</h2>'
+                + "".join(
+                    f'<a href="/{escape(key)}">{escape(key)}</a>'
+                    for key in sorted(BOOKS)
+                )
+                + "</section>"
+            )
         elif name in BOOKS:
             book = BOOKS[name]
             params = parse_qs(url.query)

@@ -59,7 +59,9 @@ def test_argocd_links_follow_alert_labels(monkeypatch):
     app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
     book = app["BOOKS"]["ArgoCDAppStuck"]
     page = app["link_buttons"](book, {"name": ["renovate"]})
-    assert 'href="https://factory-argocd.jomcgi.dev/applications/argocd/renovate"' in page
+    assert (
+        'href="https://factory-argocd.jomcgi.dev/applications/argocd/renovate"' in page
+    )
     assert "?operation=true" in page
     assert "Open renovate in Argo CD" in page
     assert app["fill"](book["steps"], {"name": ["renovate"]}).startswith(
