@@ -85,6 +85,10 @@ spec:
             {{- end }}
             - name: STARS_WALKS_KEY
               value: {{ .Values.config.walksKey | quote }}
+            - name: HIKES_MANIFEST_BUCKET
+              value: {{ .Values.config.hikesManifestBucket | quote }}
+            - name: HIKES_MANIFEST_KEY
+              value: {{ .Values.config.hikesManifestKey | quote }}
             - name: AURORA_ENABLED
               value: {{ .Values.config.auroraEnabled | quote }}
             - name: STARS_AURORA_KEY

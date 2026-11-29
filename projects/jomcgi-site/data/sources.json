@@ -17,10 +17,8 @@
       }
     },
     "hikes": {
-      "bucket": "stars",
-      "files": {
-        "walks": "walks.json"
-      }
+      "bucket": "factory-public",
+      "manifest": "hikes/latest.json"
     },
     "trips": {
       "bucket": "stars",

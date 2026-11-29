@@ -29,7 +29,7 @@ type fakeR2 struct {
 func (f *fakeR2) Get(_ context.Context, bucket, key, ifNoneMatch string, limit int64) (r2.Object, error) {
 	f.calls[key]++
 	wantLimit := int64(maxSnapshotBytes)
-	if key == "stars-forecast/latest.json" {
+	if key == "stars-forecast/latest.json" || key == "hikes/latest.json" {
 		wantLimit = maxManifestBytes
 	}
 	if limit != wantLimit {

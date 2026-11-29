@@ -126,9 +126,13 @@ export async function snapshot(
     if (section === "hikes" && config.manifest) {
       const { body } = await get(bucket, config.manifest);
       const { walks } = JSON.parse(body);
-      if (!/^walks-[0-9a-f]{64}\.json$/.test(walks))
+      if (
+        typeof walks !== "string" ||
+        !/^walks-[0-9a-f]{64}\.json$/.test(walks)
+      )
         throw new Error("Invalid hikes manifest");
-      resolved = { walks };
+      // The manifest names its snapshot relative to itself.
+      resolved = { walks: posix.join(posix.dirname(config.manifest), walks) };
     }
     for (const [name, key] of Object.entries(resolved)) {
       const { body, lastModified } = await get(bucket, key);

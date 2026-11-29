@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"regexp"
 	"sync/atomic"
 	"time"
@@ -22,16 +23,25 @@ var walkPayloadKey = regexp.MustCompile(`^walks-[0-9a-f]{64}\.json$`)
 // out walk answers alone, and the last good copy keeps serving.
 type WalkStore struct {
 	bucket, key string
-	interval    time.Duration
-	get         Getter
-	log         *slog.Logger
-	cur         atomic.Pointer[walks.Dataset]
-	tag         string
+	// manifest makes key a manifest that names one content-addressed
+	// snapshot beside it.
+	manifest bool
+	interval time.Duration
+	get      Getter
+	log      *slog.Logger
+	cur      atomic.Pointer[walks.Dataset]
+	tag      string
 }
 
-// NewWalks builds an empty walk store.
+// NewWalks builds an empty walk store that reads the snapshot at key.
 func NewWalks(bucket, key string, interval time.Duration, get Getter, log *slog.Logger) *WalkStore {
 	return &WalkStore{bucket: bucket, key: key, interval: interval, get: get, log: log}
+}
+
+// NewWalksManifest builds an empty walk store that reads the manifest at
+// manifestKey and resolves the snapshot it names under the manifest prefix.
+func NewWalksManifest(bucket, manifestKey string, interval time.Duration, get Getter, log *slog.Logger) *WalkStore {
+	return &WalkStore{bucket: bucket, key: manifestKey, manifest: true, interval: interval, get: get, log: log}
 }
 
 // Current returns the live walk dataset, or nil before the first load.
@@ -39,7 +49,11 @@ func (s *WalkStore) Current() *walks.Dataset { return s.cur.Load() }
 
 // Refresh does one conditional fetch and swaps in a new dataset if it parses.
 func (s *WalkStore) Refresh(ctx context.Context) error {
-	obj, err := s.get.Get(ctx, s.bucket, s.key, s.tag, maxSnapshotBytes)
+	limit := int64(maxSnapshotBytes)
+	if s.manifest {
+		limit = maxManifestBytes
+	}
+	obj, err := s.get.Get(ctx, s.bucket, s.key, s.tag, limit)
 	if err != nil {
 		return err
 	}
@@ -47,15 +61,15 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 		return nil
 	}
 	tag := obj.ETag
-	if s.key == "latest.json" {
+	if s.manifest {
 		var manifest struct{ Walks string }
 		if err := json.Unmarshal(obj.Body, &manifest); err != nil {
-			return err
+			return fmt.Errorf("parse walk manifest: %w", err)
 		}
 		if !walkPayloadKey.MatchString(manifest.Walks) {
 			return fmt.Errorf("invalid walk manifest key")
 		}
-		obj, err = s.get.Get(ctx, s.bucket, manifest.Walks, "", maxSnapshotBytes)
+		obj, err = s.get.Get(ctx, s.bucket, path.Join(path.Dir(s.key), manifest.Walks), "", maxSnapshotBytes)
 		if err != nil {
 			return err
 		}

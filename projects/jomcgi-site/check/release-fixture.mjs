@@ -73,7 +73,11 @@ const fixtureTrip = {
   stats: {},
   highlights: [],
 };
-const objects = new Map([["walks.json", FIXTURE_WALKS]]);
+const walksKey = `walks-${createHash("sha256").update(FIXTURE_WALKS).digest("hex")}.json`;
+const objects = new Map([
+  ["hikes/latest.json", JSON.stringify({ walks: walksKey })],
+  [`hikes/${walksKey}`, FIXTURE_WALKS],
+]);
 const starsFiles = {};
 const starsBody = JSON.stringify({ sites: [] });
 const starsDigest = createHash("sha256").update(starsBody).digest("hex");
@@ -141,7 +145,12 @@ export function serveFixturePhoto(route) {
 
 export async function fixtureObject(bucket, key) {
   const body = objects.get(key);
-  if (!body && (key.startsWith("trips/") || key.startsWith("stars-forecast/")))
+  if (
+    !body &&
+    (key.startsWith("trips/") ||
+      key.startsWith("stars-forecast/") ||
+      key.startsWith("hikes/"))
+  )
     throw new Error(`Missing fixture object: ${bucket}/${key}`);
   return {
     body: Buffer.from(body ?? "{}"),

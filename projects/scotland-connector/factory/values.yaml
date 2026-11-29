@@ -8,6 +8,8 @@ config:
   publicBaseURL: https://scotland-mcp.jomcgi.dev
   forecastBucket: factory-public
   forecastManifestKey: stars-forecast/latest.json
+  hikesManifestBucket: factory-public
+  hikesManifestKey: hikes/latest.json
 route:
   enabled: false
 networkPolicy:
