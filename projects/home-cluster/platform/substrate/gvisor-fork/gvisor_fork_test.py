@@ -222,6 +222,12 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# The fixtures run isolated interpreters from the same toolchain as pytest.
+_PYTHON_RUNTIME_ENV = {
+    key: os.environ[key] for key in ("LD_LIBRARY_PATH",) if key in os.environ
+}
+
+
 def _stage(tmp_path: Path, files=None, extra=(), pin_wrong=False, existing=()):
     files = files or _FILES
     archive = tmp_path / "build.tar.gz"
@@ -246,7 +252,11 @@ def _stage(tmp_path: Path, files=None, extra=(), pin_wrong=False, existing=()):
         config.write_text(json.dumps(cfg))
         return subprocess.run(
             [sys.executable, "-I", str(_STAGE)],
-            env={"ASSETS_CONFIG": str(config), "WORK_DIR": str(work)},
+            env={
+                **_PYTHON_RUNTIME_ENV,
+                "ASSETS_CONFIG": str(config),
+                "WORK_DIR": str(work),
+            },
             capture_output=True,
             text=True,
         )
@@ -318,7 +328,11 @@ def test_stage_script_refuses_a_changed_member(tmp_path: Path) -> None:
     (tmp_path / "assets.json").write_text(json.dumps(cfg))
     done = subprocess.run(
         [sys.executable, "-I", str(_STAGE)],
-        env={"ASSETS_CONFIG": str(tmp_path / "assets.json"), "WORK_DIR": str(work)},
+        env={
+            **_PYTHON_RUNTIME_ENV,
+            "ASSETS_CONFIG": str(tmp_path / "assets.json"),
+            "WORK_DIR": str(work),
+        },
         capture_output=True,
         text=True,
     )
@@ -363,7 +377,11 @@ def test_stage_script_refuses_an_extra_or_missing_member(
     )
     done = subprocess.run(
         [sys.executable, "-I", str(_STAGE)],
-        env={"ASSETS_CONFIG": str(config), "WORK_DIR": str(work)},
+        env={
+            **_PYTHON_RUNTIME_ENV,
+            "ASSETS_CONFIG": str(config),
+            "WORK_DIR": str(work),
+        },
         capture_output=True,
         text=True,
     )
@@ -379,7 +397,11 @@ def test_stage_script_refuses_a_build_archive_with_the_wrong_hash(
     config.write_text(json.dumps(cfg))
     done = subprocess.run(
         [sys.executable, "-I", str(_STAGE)],
-        env={"ASSETS_CONFIG": str(config), "WORK_DIR": str(work)},
+        env={
+            **_PYTHON_RUNTIME_ENV,
+            "ASSETS_CONFIG": str(config),
+            "WORK_DIR": str(work),
+        },
         capture_output=True,
         text=True,
     )
@@ -1015,7 +1037,7 @@ def _conformance(tmp_path: Path, template=None, **env):
     run = subprocess.run(
         [sys.executable, "-I", str(_CONFORMANCE)],
         env={
-            "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", ""),
+            **_PYTHON_RUNTIME_ENV,
             "ATE_BIN": str(fake),
             "FAKE_STATE": str(state),
             "TEMPLATE_FILE": str(path),
@@ -1518,6 +1540,7 @@ def _latency(tmp_path: Path, template=None, router_status=200, **env):
         run = subprocess.run(
             [sys.executable, "-I", str(_LATENCY)],
             env={
+                **_PYTHON_RUNTIME_ENV,
                 "ATE_BIN": str(fake),
                 "FAKE_STATE": str(state),
                 "TEMPLATE_FILE": str(path),
