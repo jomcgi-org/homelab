@@ -4,16 +4,18 @@ server that puts, lists and deletes files in the bosun-artifacts Garage
 bucket, served at https://artifact.jomcgi.dev behind Authentik
 (projects/platform-factory/edge/chart/templates/artifact-route.yaml).
 
-Callers are the routed server agents' actors only. Substrate's egress gateway
-injects an actor JWT with audience bosun-artifacts; the service verifies it
-against the issuer's keys and admits only the atespaces of routed
-discord.serverAgents. The bucket key (bosun-artifacts-s3, filled by
+Callers are the actors of the routed server agents and of the gloves-off
+agent (toolsFrom, HOME-938) only. Substrate's egress gateway injects an
+actor JWT with audience bosun-artifacts; the service verifies it against the
+issuer's keys and admits only those atespaces. The bucket key (bosun-artifacts-s3, filled by
 garage-init) is in this pod only; the actor holds none.
 
 With discord.notes.enabled it also serves the notes vault tools at /notes/mcp
 (HOME-918, projects/factory/discord/notes), with the separate bosun-notes-s3
 key. Each call's server comes from the bridge's record of the calling
-session (GET /sessions/<id> on the bridge), never from the model.
+session (GET /sessions/<id> on the bridge), never from the model. The
+gloves-off agent's notes stay in their own folder, which no other caller
+sees (GLOVES_OFF_ATESPACES, discord/notes GlovesOff).
 */}}
 {{- $d := .Values.discord }}
 {{- $art := $d.artifacts }}
@@ -21,13 +23,8 @@ session (GET /sessions/<id> on the bridge), never from the model.
 {{- if and $art.enabled $d.bridge.enabled }}
 {{- $ns := $d.bridge.namespace }}
 {{- $name := "bosun-artifacts" }}
-{{- $atespaces := list }}
-{{- range $key := keys $d.serverAgents | sortAlpha }}
-{{- $a := index $d.serverAgents $key }}
-{{- if and $a.enabled $a.route }}
-{{- $atespaces = append $atespaces (printf "discord-%s" $a.guild) }}
-{{- end }}
-{{- end }}
+{{- /* Routed agents and the gloves-off agent with toolsFrom (_discord.tpl). */}}
+{{- $atespaces := include "factory.discordToolAtespaces" . | fromJsonArray }}
 {{- $servers := keys ($d.bridge.policy.guilds | default dict) | sortAlpha }}
 {{- /* With no routed server agent no actor could call it, so it renders nothing. */}}
 {{- if $atespaces }}
@@ -114,6 +111,10 @@ spec:
             {{- end }}
             - name: NOTES_BRIDGE_URL
               value: {{ printf "http://discord-bridge.%s.svc.cluster.local:8080" $ns | quote }}
+            # One-way gloves off (HOME-938): these actors write only under
+            # gloves-off/, and no other caller sees it.
+            - name: GLOVES_OFF_ATESPACES
+              value: {{ include "factory.discordGlovesAtespaces" . | fromJsonArray | join "," | quote }}
             {{- end }}
           ports:
             - name: http

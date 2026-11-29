@@ -102,13 +102,22 @@ func (f *fakeS3) keys() []string {
 
 type fakeVerifier struct{}
 
+// Verify admits "good-<session>" as the homelab agent and
+// "gloves-<session>" as the gloves-off agent.
 func (fakeVerifier) Verify(_ context.Context, raw string) (actorjwt.Identity, error) {
+	atespace := "discord-" + guild
 	session, ok := strings.CutPrefix(raw, "good-")
+	if !ok {
+		atespace = glovesAtespace
+		session, ok = strings.CutPrefix(raw, "gloves-")
+	}
 	if !ok {
 		return actorjwt.Identity{}, &actorjwt.Error{Reason: actorjwt.ReasonSignature}
 	}
-	return actorjwt.Identity{Subject: "actor/discord-" + guild + "/session-" + session, ActorName: "session-" + session}, nil
+	return actorjwt.Identity{Subject: "actor/" + atespace + "/session-" + session, Atespace: atespace, ActorName: "session-" + session}, nil
 }
+
+const glovesAtespace = "discord-unsafe"
 
 func newStore(t *testing.T) (*Store, *fakeS3) {
 	t.Helper()
@@ -138,6 +147,8 @@ func setup(t *testing.T) (string, *fakeS3) {
 			fmt.Fprintf(w, `{"server_id":%q,"channel_id":%q}`, guild, channel)
 		case "/sessions/s2":
 			fmt.Fprintf(w, `{"server_id":%q,"channel_id":%q}`, other, channel)
+		case "/sessions/g1":
+			fmt.Fprintf(w, `{"server_id":%q,"channel_id":%q}`, guild, channel)
 		case "/sessions/s3":
 			fmt.Fprintf(w, `{"server_id":"999999999999999999","channel_id":%q}`, channel)
 		default:
@@ -146,10 +157,11 @@ func setup(t *testing.T) (string, *fakeS3) {
 	}))
 	t.Cleanup(bridge.Close)
 	h := &Handler{
-		Store:    store,
-		Places:   &BridgePlaces{URL: bridge.URL},
-		Verifier: fakeVerifier{},
-		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Store:     store,
+		Places:    &BridgePlaces{URL: bridge.URL},
+		Verifier:  fakeVerifier{},
+		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		GlovesOff: map[string]bool{glovesAtespace: true},
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -177,7 +189,14 @@ func rpc(t *testing.T, url, token, method string, params any) (int, map[string]a
 // error text with ok false.
 func call(t *testing.T, url, session, tool string, args map[string]any) (map[string]any, string, bool) {
 	t.Helper()
-	status, out := rpc(t, url, "good-"+session, "tools/call", map[string]any{"name": tool, "arguments": args})
+	return callAs(t, url, "good-"+session, tool, args)
+}
+
+// callAs is call with the caller's token: "good-<session>" or
+// "gloves-<session>".
+func callAs(t *testing.T, url, token, tool string, args map[string]any) (map[string]any, string, bool) {
+	t.Helper()
+	status, out := rpc(t, url, token, "tools/call", map[string]any{"name": tool, "arguments": args})
 	if status != http.StatusOK {
 		t.Fatalf("status %d", status)
 	}
@@ -555,6 +574,99 @@ func TestHandoffNoteIsPerChannelAndOverwritten(t *testing.T) {
 	} {
 		if _, _, ok := call(t, url, "s1", "handoff_write", bad); ok {
 			t.Errorf("accepted handoff_write %v", bad)
+		}
+	}
+}
+
+// Gloves-off is one-way (HOME-938): the gloves-off agent reads the vault but
+// writes only under gloves-off/, and the homelab agent never sees, reads or
+// changes that folder, its trash or its history.
+func TestGlovesOffNotesNeverReachTheNormalAgent(t *testing.T) {
+	url, fake := setup(t)
+	mustCall(t, url, "s1", "notes_write", map[string]any{"path": "Trips/Skye", "content": "Ferry from Mallaig."})
+	if got, _, ok := callAs(t, url, "gloves-g1", "notes_read", map[string]any{"path": "Trips/Skye"}); !ok || got["content"] != "Ferry from Mallaig." {
+		t.Errorf("gloves-off read of a normal note = %v, %v", got, ok)
+	}
+	for tool, args := range map[string]map[string]any{
+		"notes_write":  {"path": "Trips/Skye", "content": "spicy", "replace": true},
+		"notes_append": {"path": "Trips/Skye", "content": "spicy"},
+	} {
+		if _, msg, ok := callAs(t, url, "gloves-g1", tool, args); ok || !strings.Contains(msg, "only under gloves-off/") {
+			t.Errorf("gloves-off %s outside its folder: ok=%v %q", tool, ok, msg)
+		}
+	}
+	if _, _, ok := callAs(t, url, "gloves-g1", "notes_delete", map[string]any{"path": "Trips/Skye"}); ok {
+		t.Error("gloves-off deleted a normal note")
+	}
+	if _, msg, ok := callAs(t, url, "gloves-g1", "notes_write", map[string]any{"path": "gloves-off/joke", "content": "the spicy joke"}); !ok {
+		t.Fatalf("gloves-off write: %s", msg)
+	}
+	mustCallAs := func(tool string, args map[string]any) map[string]any {
+		out, msg, ok := callAs(t, url, "gloves-g1", tool, args)
+		if !ok {
+			t.Fatalf("gloves-off %s: %s", tool, msg)
+		}
+		return out
+	}
+	mustCallAs("notes_write", map[string]any{"path": "gloves-off/joke", "content": "the spicier joke", "replace": true})
+	mustCallAs("notes_write", map[string]any{"path": "gloves-off/gone", "content": "spicy and gone"})
+	mustCallAs("notes_delete", map[string]any{"path": "gloves-off/gone"})
+	if hits := mustCallAs("notes_search", map[string]any{"query": "spic"})["hits"].([]any); len(hits) != 1 {
+		t.Errorf("gloves-off search = %v, want its own note", hits)
+	}
+	// The homelab agent: no list entry, search hit, read or write, trash
+	// and history included.
+	for _, trash := range []bool{false, true} {
+		for _, n := range mustCall(t, url, "s1", "notes_list", map[string]any{"include_trash": trash})["notes"].([]any) {
+			if p := n.(map[string]any)["path"].(string); strings.Contains(p, GlovesOff) {
+				t.Errorf("normal list (trash %v) shows %s", trash, p)
+			}
+		}
+		if hits := mustCall(t, url, "s1", "notes_search", map[string]any{"query": "spic", "include_trash": trash})["hits"].([]any); len(hits) != 0 {
+			t.Errorf("normal search (trash %v) found %v", trash, hits)
+		}
+	}
+	if list := mustCall(t, url, "s1", "notes_list", map[string]any{"folder": GlovesOff})["notes"].([]any); len(list) != 0 {
+		t.Errorf("normal list of gloves-off/ = %v", list)
+	}
+	var copies []string
+	for _, k := range fake.keys() {
+		if rel := strings.TrimPrefix(k, guild+"/"); GlovesPath(rel) && rel != GlovesOff+"/joke.md" {
+			copies = append(copies, rel)
+		}
+	}
+	if len(copies) != 2 {
+		t.Fatalf("trash and history copies = %v", copies)
+	}
+	for _, p := range append(copies, GlovesOff+"/joke") {
+		if _, msg, ok := call(t, url, "s1", "notes_read", map[string]any{"path": p}); ok || !strings.Contains(msg, "no note") {
+			t.Errorf("normal read %s: ok=%v %q", p, ok, msg)
+		}
+	}
+	for _, tool := range []string{"notes_write", "notes_append", "notes_delete"} {
+		if _, _, ok := call(t, url, "s1", tool, map[string]any{"path": GlovesOff + "/joke", "content": "x"}); ok {
+			t.Errorf("normal %s in gloves-off/ succeeded", tool)
+		}
+	}
+}
+
+// The gloves-off agent has no Hermes memory or handoff note: either would
+// seed the normal agent's next session.
+func TestGlovesOffHasNoMemoryOrHandoff(t *testing.T) {
+	url, fake := setup(t)
+	for tool, args := range map[string]map[string]any{
+		"memory_read":   {"file": "MEMORY.md"},
+		"memory_write":  {"file": "MEMORY.md", "content": "spicy", "base_version": ""},
+		"handoff_read":  {},
+		"handoff_write": {"content": "spicy"},
+	} {
+		if _, msg, ok := callAs(t, url, "gloves-g1", tool, args); ok || !strings.Contains(msg, "no Hermes memory") {
+			t.Errorf("gloves-off %s: ok=%v %q", tool, ok, msg)
+		}
+	}
+	for _, k := range fake.keys() {
+		if strings.Contains(fake.objects[k], "spicy") {
+			t.Errorf("stored %s", k)
 		}
 	}
 }

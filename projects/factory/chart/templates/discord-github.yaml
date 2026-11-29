@@ -2,8 +2,9 @@
 Bosun's public GitHub tools (HOME-915): GitHub's own MCP server
 (github/github-mcp-server) in HTTP mode, read-only, with only the listed
 tools. It holds no credential: it uses the Authorization header of each
-request, which Substrate's egress gateway injects from the routed agent's
-discord-github Secret, a fine-grained token with public repositories
+request, which Substrate's egress gateway injects from the calling agent's
+discord-github Secret (a routed agent's, or the gloves-off agent's with
+toolsFrom), a fine-grained token with public repositories
 read-only and no permissions. The actor holds a placeholder. Out: only
 api.github.com.
 */}}
@@ -12,13 +13,8 @@ api.github.com.
 {{- if and $gh.enabled $d.bridge.enabled }}
 {{- $ns := $d.bridge.namespace }}
 {{- $name := "github-mcp" }}
-{{- $routed := list }}
-{{- range $key := keys $d.serverAgents | sortAlpha }}
-{{- $a := index $d.serverAgents $key }}
-{{- if and $a.enabled $a.route }}
-{{- $routed = append $routed (printf "discord-%s" $a.guild) }}
-{{- end }}
-{{- end }}
+{{- /* Routed agents and the gloves-off agent with toolsFrom (_discord.tpl). */}}
+{{- $routed := include "factory.discordToolAtespaces" . | fromJsonArray }}
 {{- if empty $gh.tools }}
 {{- fail "discord.github.tools must list the read tools: Hermes and the server register only those" }}
 {{- end }}

@@ -3,10 +3,11 @@ Bosun's history tools (HOME-909, projects/factory/discord/archive): an MCP
 server that searches and reads the verbatim message archive the bridge
 writes to factory-db's factory_discord_archive database.
 
-Callers are the routed server agents' actors only. Substrate's egress gateway
-injects an actor JWT with audience bosun-history; the service verifies it
-against the issuer's keys and admits only the atespaces of routed
-discord.serverAgents. It reads with factory_discord_archive_reader, a login
+Callers are the actors of the routed server agents and of the gloves-off
+agent (toolsFrom, HOME-938) only. Substrate's egress gateway injects an
+actor JWT with audience bosun-history; the service verifies it against the
+issuer's keys and admits only those atespaces. The archive never holds a
+gloves-off turn. It reads with factory_discord_archive_reader, a login
 that may only SELECT the archive table (discord-archive-reader-db, filled by
 factory-db-setup). history_sql runs on the server's own login
 (discord-sql-<guild>-db), which row security limits to that server's rows.
@@ -17,13 +18,8 @@ Each call names one server of bridge.policy.guilds.
 {{- if and $arc.enabled $d.bridge.enabled }}
 {{- $ns := $d.bridge.namespace }}
 {{- $name := "bosun-history" }}
-{{- $atespaces := list }}
-{{- range $key := keys $d.serverAgents | sortAlpha }}
-{{- $a := index $d.serverAgents $key }}
-{{- if and $a.enabled $a.route }}
-{{- $atespaces = append $atespaces (printf "discord-%s" $a.guild) }}
-{{- end }}
-{{- end }}
+{{- /* Routed agents and the gloves-off agent with toolsFrom (_discord.tpl). */}}
+{{- $atespaces := include "factory.discordToolAtespaces" . | fromJsonArray }}
 {{- $servers := keys ($d.bridge.policy.guilds | default dict) | sortAlpha }}
 {{- /* With no routed server agent no actor could call it, so it renders nothing. */}}
 {{- if $atespaces }}

@@ -14,7 +14,7 @@ only Substrate's egress gateway, which scans the calls with egress-scan
 {{- $routed := list }}
 {{- range $key := keys $d.serverAgents | sortAlpha }}
 {{- $a := index $d.serverAgents $key }}
-{{- if and $a.enabled $a.route }}
+{{- if and $a.enabled (or $a.route $a.toolsFrom) }}
 {{- $routed = append $routed $key }}
 {{- end }}
 {{- end }}

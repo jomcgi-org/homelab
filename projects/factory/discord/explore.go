@@ -726,6 +726,14 @@ func (b *Bridge) takeResults(channelID string) []ExploreResult {
 	return rs
 }
 
+// peekResults returns a channel's held answers and keeps them for its next
+// normal turn: a gloves-off turn reads them (HOME-938).
+func (b *Bridge) peekResults(channelID string) []ExploreResult {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]ExploreResult(nil), b.results[channelID]...)
+}
+
 // takeExplore counts an explorer turn against the explore limit. b.mu is
 // held.
 func (b *Bridge) takeExplore(now time.Time) bool {
