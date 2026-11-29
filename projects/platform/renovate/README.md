@@ -5,10 +5,13 @@ Renovate runs on the factory home cluster through the
 It loads `values.yaml` then `values-factory.yaml` and renders a Kubernetes
 CronJob in namespace `renovate`. The factory has no Argo Workflows.
 
-**Both CronJobs are suspended (2026-11-25, HOME-878).** The 4 GiB memory
-request fits no node, so the daily Job stayed Pending and `PodsUnschedulable`
-fired. HOME-878 moves the scan to a scheduled BuildBuddy action. Set both
-`suspend` values to `false` in `values-factory.yaml` to resume the CronJobs.
+**The daily Renovate CronJob runs again (2026-11-29, HOME-953).** It was
+suspended from 2026-11-25 while its 4 GiB memory request fit no node. Its PRs
+come from `jomcgi-factory-renovate[bot]`, which is not in the reviewer's
+`reviewAuthors`, so they get no model review and wait for Joe while he
+assesses their frequency and usefulness. The weekly apko lock CronJob stays
+suspended: its PR comes from the factory App and would get a model review.
+HOME-878 moves the scan to a scheduled BuildBuddy action.
 
 **The CronJob ran daily until then.** Manual runs on 2026-11-15 verified the App's
 authentication, `jomcgi-factory-renovate[bot]` authorship and verified commits
