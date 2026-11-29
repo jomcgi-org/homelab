@@ -1329,6 +1329,12 @@ stateDiagram-v2
   cleared, so it never reaches Hindsight, the archive or a later prompt. A
   🥊 or 🔄 whose replay finds no queue place keeps its offer or notice, and
   each no-credits notice lives 24 h from its own post (HOME-945).
+- **Refusal edge cases.** The live path above keeps a refused message out
+  of normal memory. Three rarer paths move to HOME-949 by Joe's
+  [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-945#comment-13329):
+  a direct reply to a refused message after a bridge restart, a refused
+  remember request, and a refusal whose live archive delete was dropped.
+  The worst case there is a later turn that trips the filter again.
 - **Out of credits.** abliteration.ai answers 402 for an empty balance;
   the kagent fork reports it as `insufficient_credits`. A gloves-off turn
   that fails so gets a marked notice with the top-up link and Bosun's 🔄.
