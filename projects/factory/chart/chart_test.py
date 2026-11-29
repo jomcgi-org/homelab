@@ -2360,6 +2360,11 @@ def test_discord_server_agent_takes_its_server_turns_only_when_routed() -> None:
         "path": "^/kagent\\.api\\.v1\\.SessionService/(CreateSession|RevertSession)$",
     }
     agent = {"method": "POST", "path": f"^/agents/{_HOMELAB_NS}/homelab$"}
+    # The channel session epoch reads the Agent's revision (HOME-944).
+    revision = {
+        "method": "POST",
+        "path": "^/kagent\\.api\\.v1\\.AgentService/GetAgent$",
+    }
     homelab = [
         f"kagent.rbac.namespaces={{kagent,factory-r-homelab,factory-discord-agent,{_HOMELAB_NS}}}"
     ]
@@ -2369,11 +2374,11 @@ def test_discord_server_agent_takes_its_server_turns_only_when_routed() -> None:
         )
     )
     assert "serverAgents" not in parsed
-    assert agent not in rules and sessions not in rules
+    assert agent not in rules and sessions not in rules and revision not in rules
     routed = _HOMELAB + homelab + bridge + ["discord.serverAgents.homelab.route=true"]
     parsed, rules = wiring(_render(routed))
     assert parsed["serverAgents"] == {"1501965852042330302": f"{_HOMELAB_NS}/homelab"}
-    assert agent in rules and sessions in rules
+    assert agent in rules and sessions in rules and revision in rules
     deploy = yaml.safe_load(_DEPLOY_VALUES.read_text())
     assert deploy["discord"]["serverAgents"]["homelab"]["route"] is True
     with pytest.raises(RuntimeError, match="in discord.bridge.policy.guilds"):

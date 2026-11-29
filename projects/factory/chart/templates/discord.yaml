@@ -734,6 +734,12 @@ spec:
               - method: POST
                 path: "^/kagent\\.api\\.v1\\.SessionService/(CreateSession|RevertSession)$"
               {{- end }}
+              {{- if $routed }}
+              # A server agent's channel session epoch reads the Agent's
+              # current revision (HOME-944, discord.RevisionEpoch).
+              - method: POST
+                path: "^/kagent\\.api\\.v1\\.AgentService/GetAgent$"
+              {{- end }}
               {{- if $e.enabled }}
               # The research explorer (HOME-909): its turns, and naming,
               # listing and deleting its sessions for the TTL and cap.
