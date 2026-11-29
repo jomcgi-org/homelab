@@ -284,11 +284,6 @@ spec:
         !object.spec.hostnames.exists(h, h == 'factory.jomcgi.dev')
       message: Only edge and factory-landing may route factory.jomcgi.dev.
     - expression: >-
-        request.namespace == 'edge' ||
-        !has(object.spec.hostnames) ||
-        !object.spec.hostnames.exists(h, h == 'factory-explore-api.jomcgi.dev')
-      message: Only the edge namespace may route factory-explore-api.jomcgi.dev.
-    - expression: >-
         request.namespace in ['edge', 'trips'] ||
         !has(object.spec.hostnames) ||
         !object.spec.hostnames.exists(h, h == 'factory-trips.jomcgi.dev')

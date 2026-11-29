@@ -14,7 +14,6 @@ js_image_layer(
     binary = ":wrangler",
     root = "/app",
     visibility = [
-        "//projects/factory-explore-site:__pkg__",
         "//projects/jomcgi-site:__pkg__",
     ],
 )
