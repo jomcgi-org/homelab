@@ -66,6 +66,50 @@ func TestAppLoadsFactoryForecastManifest(t *testing.T) {
 	}
 }
 
+func TestAppLoadsFactoryHikesManifest(t *testing.T) {
+	walks := fmt.Sprintf("walks-%x.json", sha256.Sum256([]byte(fixture.Walks)))
+	const prefix = "/factory-public/hikes/"
+	objects := map[string]string{
+		prefix + "latest.json": fmt.Sprintf(`{"walks":%q}`, walks),
+		prefix + walks:         fixture.Walks,
+	}
+	r2srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := objects[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", `"hikes-fixture"`)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer r2srv.Close()
+	t.Setenv("R2_ENDPOINT", r2srv.URL)
+	t.Setenv("S3_ACCESS_KEY_ID", "fixture-key")
+	t.Setenv("S3_SECRET_ACCESS_KEY", "fixture-secret")
+	t.Setenv("STARS_BUCKET", "stars")
+	t.Setenv("STARS_WALKS_KEY", "walks.json")
+	t.Setenv("HIKES_MANIFEST_BUCKET", "factory-public")
+	t.Setenv("HIKES_MANIFEST_KEY", "hikes/latest.json")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), r2srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.walks.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if current := a.walks.Current(); current == nil || len(current.Walks) == 0 || current.Version != `"hikes-fixture"` {
+		t.Fatal("factory walk snapshot did not load", current)
+	}
+	t.Setenv("HIKES_MANIFEST_BUCKET", "")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("accepted a hikes manifest without its bucket")
+	}
+}
+
 func TestAuroraActivationIsIndependentOfReadiness(t *testing.T) {
 	r2srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"fixture"`)

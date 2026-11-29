@@ -30,7 +30,7 @@ flowchart LR
 3. The hook runs the catalogue over the seed and publishes one generation. If the catalogue fails, the hook publishes nothing and the sync fails. The next sync tries again.
 4. In wave 1, Argo CD syncs the three CronJobs. The first refresh reads the bootstrap generation.
 
-After the first generation, the hook finds `latest.json` and stops before it takes the lock. The `factory-public` release mirrors the Garage bucket `hikes` to prefix `hikes/` of R2 bucket `factory-public` (HOME-492). Its `hikes` source runs since HOME-477. This chart holds no R2 credential. After HOME-521, the site copies the factory generation, so a later bootstrap seeds from the last public factory generation.
+After the first generation, the hook finds `latest.json` and stops before it takes the lock. The `factory-public` release mirrors the Garage bucket `hikes` to prefix `hikes/` of R2 bucket `factory-public` (HOME-492). Its `hikes` source runs since HOME-477. This chart holds no R2 credential. The site copies the factory generation (HOME-521), so a later bootstrap seeds from the last public factory generation.
 
 ## Live check
 
@@ -51,15 +51,28 @@ After the rollout:
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
 
-## Reader switch and hub retirement
+## Readers
 
-HOME-521 switches the readers. Grant the site and Scotland connector credentials read access to `factory-public`. The site snapshot and the connector resolve the manifest's walk key from the bucket root. Change both to resolve it under `hikes/`. Then set the site's hikes source in `projects/jomcgi-site/data/sources.json` to bucket `factory-public` and manifest `hikes/latest.json`. Set the connector chart's `config.walksBucket` and `config.walksKey` to the same values. Exercise the deployed hikes page and connector walk answers.
+The site and the Scotland connector read the factory generation (HOME-521). Both read the manifest, resolve its walk key under `hikes/` and check the snapshot's SHA-256 against the key.
 
-HOME-522 retires the hub scrape, refresh and prune entries, after a check of the other consumers of the hub hikes database. Rollback uses the old reader settings while hub publication is active.
+| Reader | Setting | Value |
+| --- | --- | --- |
+| Site snapshot | `projects/jomcgi-site/data/sources.json`, section `hikes` | bucket `factory-public`, manifest `hikes/latest.json` |
+| Scotland connector | `config.hikesManifestBucket` and `config.hikesManifestKey` in `projects/scotland-connector/factory/values.yaml` | `factory-public`, `hikes/latest.json` |
+
+Each reader uses the R2 read credential that already reads `stars-forecast/` in `factory-public`.
+
+After a rollout of either reader:
+
+1. `curl -sS https://jomcgi.dev/data/hikes/latest.json | jq .sources.walks` shows bucket `factory-public` and a key `hikes/walks-<sha256>.json`. The key equals `hikes/` plus the `walks` value of `https://factory-data.jomcgi.dev/hikes/latest.json` at the snapshot time.
+2. A connector pod logs `walk snapshot loaded` with a `fetched_at` from the last three hours.
+3. Walk IDs, metadata and forecast windows on `next.jomcgi.dev/hikes` and from `https://scotland-mcp.jomcgi.dev` match the factory generation.
+
+The hub is retired (HOME-262), so its Hikes schedules no longer run.
 
 ## Rollback
 
 1. To stop the jobs, set `suspendWriters: true`. Argo CD suspends the CronJobs and removes the bootstrap hook.
 2. To stop the mirror, set the `hikes` source in `projects/factory-public/chart/values.yaml` to `suspend: true`. R2 keeps what it has.
 
-Readers use the hub snapshot until HOME-521, so neither step changes a public page.
+The readers then keep the last generation in R2, and the hikes page shows it as stale. To put the connector back on a direct key, clear `config.hikesManifestBucket` and `config.hikesManifestKey`.

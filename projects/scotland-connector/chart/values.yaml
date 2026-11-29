@@ -98,10 +98,15 @@ config:
   # Set both to select one generation by manifest for forecasts and history.
   forecastBucket: ""
   forecastManifestKey: ""
-  # Written by the monolith's hikes-refresh-forecasts job. Optional: until it
-  # exists a walks-only plan or check answers 503, and one that also covers
+  # The walk snapshot, read by direct key. Optional: until it exists a
+  # walks-only plan or check answers 503, and one that also covers
   # stargazing answers that part with a note for the walks.
   walksKey: walks.json
+  # Set both to select one walk generation by manifest. The connector then
+  # reads the snapshot the manifest names under the manifest's prefix, and
+  # ignores walksKey.
+  hikesManifestBucket: ""
+  hikesManifestKey: ""
   refreshInterval: 60s
   # Public origin the API is served from, for meta.method_url. Empty renders
   # a relative /v1/method.

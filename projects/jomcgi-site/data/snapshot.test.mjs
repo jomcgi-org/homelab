@@ -84,7 +84,7 @@ test("publishes a small summary and stamps HTML with the upstream forecast times
   }
 });
 
-test("sources name the factory Stars manifest and hub Hikes object", () => {
+test("sources name the factory Stars and Hikes manifests", () => {
   assert.match(
     SOURCES.endpoint,
     /^https:\/\/[0-9a-f]{32}\.r2\.cloudflarestorage\.com$/,
@@ -96,7 +96,10 @@ test("sources name the factory Stars manifest and hub Hikes object", () => {
     historyMap: "history-map.json",
     map: "map.json",
   });
-  assert.deepEqual(SOURCES.sections.hikes.files, { walks: "walks.json" });
+  assert.deepEqual(SOURCES.sections.hikes, {
+    bucket: "factory-public",
+    manifest: "hikes/latest.json",
+  });
 });
 
 test("signGet matches AWS SigV4 for a fixed request", () => {
@@ -147,7 +150,7 @@ test("writes content-named files and a latest.json index per section", async () 
   const sources = {
     sections: {
       stars: { bucket: "stars", files: SOURCES.sections.stars.files },
-      hikes: SOURCES.sections.hikes,
+      hikes: { bucket: "stars", files: { walks: "walks.json" } },
     },
   };
   const log = await snapshot(
@@ -355,21 +358,34 @@ test("hikes follows the upstream manifest and keeps its index on digest failure"
   const out = await mkdtemp(join(tmpdir(), "hikes-manifest-"));
   let body = Buffer.from('{"schema_version":2,"walks":[]}');
   const key = `walks-${createHash("sha256").update(body).digest("hex")}.json`;
-  const sources = {
-    sections: { hikes: { bucket: "hikes", manifest: "latest.json" } },
-  };
+  // The checked-in source: the manifest and its snapshot share one prefix.
+  const sources = { sections: { hikes: SOURCES.sections.hikes } };
+  let manifest = { walks: key };
   const get = async (bucket, path) => {
-    assert.equal(bucket, "hikes");
-    if (path === "latest.json")
-      return { body: Buffer.from(JSON.stringify({ walks: key })) };
-    assert.equal(path, key);
-    return { body };
+    assert.equal(bucket, "factory-public");
+    if (path === "hikes/latest.json")
+      return { body: Buffer.from(JSON.stringify(manifest)) };
+    assert.equal(path, `hikes/${key}`);
+    return { body, lastModified: "Sun, 29 Nov 2026 20:10:01 GMT" };
   };
   await snapshot(sources, get, out);
   const file = join(out, "hikes/latest.json");
   const first = await readFile(file, "utf8");
-  const published = JSON.parse(first).files.walks.replace("/data/", "");
+  const index = JSON.parse(first);
+  const published = index.files.walks.replace("/data/", "");
   assert.deepEqual(await readFile(join(out, published)), body);
+  assert.deepEqual(index.sources.walks, {
+    bucket: "factory-public",
+    key: `hikes/${key}`,
+    lastModified: "2026-11-29T20:10:01.000Z",
+  });
+  assert.equal(index.asOf, "2026-11-29T20:10:01.000Z");
+  // A manifest key that leaves the prefix is refused before any object read.
+  for (const walks of [`../${key}`, `hikes/${key}`, "walks.json", undefined]) {
+    manifest = { walks };
+    await assert.rejects(snapshot(sources, get, out), /Invalid hikes manifest/);
+  }
+  manifest = { walks: key };
   body = Buffer.from("{}");
   await assert.rejects(snapshot(sources, get, out), /Digest mismatch/);
   assert.equal(await readFile(file, "utf8"), first);

@@ -36,6 +36,7 @@ type config struct {
 	bucket, sitesKey, historyKey     string
 	forecastBucket, forecastManifest string
 	walksKey                         string
+	hikesBucket, hikesManifest       string
 	auroraEnabled                    bool
 	auroraKey                        string
 	refreshInterval, shutdownGrace   time.Duration
@@ -63,6 +64,8 @@ func loadConfig() (config, error) {
 		forecastBucket:   env("STARS_FORECAST_BUCKET", ""),
 		forecastManifest: env("STARS_FORECAST_MANIFEST_KEY", ""),
 		walksKey:         env("STARS_WALKS_KEY", "walks.json"),
+		hikesBucket:      env("HIKES_MANIFEST_BUCKET", ""),
+		hikesManifest:    env("HIKES_MANIFEST_KEY", ""),
 		auroraKey:        env("STARS_AURORA_KEY", "aurora.json"),
 		publicBaseURL:    strings.TrimRight(env("PUBLIC_BASE_URL", ""), "/"),
 		version:          env("SERVICE_VERSION", "dev"),
@@ -87,6 +90,9 @@ func loadConfig() (config, error) {
 	}
 	if (c.forecastBucket == "") != (c.forecastManifest == "") {
 		return c, errors.New("STARS_FORECAST_BUCKET and STARS_FORECAST_MANIFEST_KEY must be set together")
+	}
+	if (c.hikesBucket == "") != (c.hikesManifest == "") {
+		return c, errors.New("HIKES_MANIFEST_BUCKET and HIKES_MANIFEST_KEY must be set together")
 	}
 	return c, nil
 }
@@ -135,6 +141,9 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	}))
 
 	ws := store.NewWalks(env("HIKES_BUCKET", cfg.bucket), cfg.walksKey, cfg.refreshInterval, client, log)
+	if cfg.hikesManifest != "" {
+		ws = store.NewWalksManifest(cfg.hikesBucket, cfg.hikesManifest, cfg.refreshInterval, client, log)
+	}
 	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "scotland_connector_walks_forecast_age_seconds",
 		Help: "Seconds since the newest MET Norway fetch in the live walk snapshot.",
