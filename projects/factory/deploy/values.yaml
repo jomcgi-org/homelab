@@ -570,6 +570,10 @@ discord:
 semgrepSync:
   enabled: true
 
+# Joe approved the runbook revert action on 2026-11-29 (HOME-597).
+runbookRevert:
+  enabled: true
+
 # Joe approved the Codex admin login route on 2026-11-29 (HOME-828).
 edge:
   codexAdminRouteEnabled: true

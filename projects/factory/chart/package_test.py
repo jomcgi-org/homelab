@@ -149,9 +149,20 @@ def test_packaged_render_matches_the_lock_with_published_images(
             for doc in docs
             if doc["kind"] == "Deployment" and doc["metadata"]["name"] == name
         ]
-        (container,) = deployment["spec"]["template"]["spec"]["containers"]
+        containers = {
+            c["name"]: c["image"]
+            for c in deployment["spec"]["template"]["spec"]["containers"]
+        }
+        # The connector and reviewer pods also run the runbook owner sidecar
+        # from the connector image (HOME-597).
+        if service in ("connector", "reviewer"):
+            owner = published["connector"][_IMAGES["connector"]]
+            assert containers.pop("runbook-owner") == (
+                f"{owner['repository']}@{owner['digest']}"
+            )
+        (name,) = containers
         image = published[service][_IMAGES[service]]
-        assert container["image"] == f"{image['repository']}@{image['digest']}"
+        assert containers[name] == f"{image['repository']}@{image['digest']}"
         if service == "itsaplan":
             assert deployment["spec"]["template"]["spec"]["imagePullSecrets"] == [
                 {"name": published["imagePullSecret"]["name"]}
