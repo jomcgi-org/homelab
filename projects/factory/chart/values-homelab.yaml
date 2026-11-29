@@ -23,6 +23,8 @@ postgres:
 # SSH Key item whose `private key` field the operator writes as private-key,
 # with text fields app-id and installation-id.
 broker:
+  # Relay spans to the trace gateway (HOME-510).
+  otlpEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
   # Operators log in to Codex and force refreshes as factory/factory-operator
   # (projects/factory-cluster/README.md, "Codex login").
@@ -359,6 +361,8 @@ connector:
 reviewer:
   traceEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
+  # Semgrep scan results as review evidence (HOME-121). Triage stays off.
+  semgrep: {appId: 4746654, checkName: semgrep-cloud-platform/scan, wait: 10m}
   # Reviews at once. Each review also starts a goal check session on the
   # same agent, and an idle session's actor keeps its worker after its turn,
   # so agents.reviewer.concurrency keeps two workers spare: with five reviews
