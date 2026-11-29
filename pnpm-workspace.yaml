@@ -5,7 +5,7 @@ packages:
   - projects/jomcgi-site/check
   - projects/jomcgi-site/web
   - projects/jomcgi-site/wrangler
-  - projects/platform-factory/substrate/gvisor-fork/code-runner
+  - projects/home-cluster/platform/substrate/gvisor-fork/code-runner
 
 # Dependency admission policy for new resolutions:
 # - Delay new registry releases for three days, matching Renovate's default.

@@ -20,13 +20,14 @@ type config struct {
 	Atespace string
 	Template string
 
-	APIEndpoint   string
-	APIServerName string
-	APITokenFile  string
-	RouterURL     string
-	RouterName    string
-	RouterCert    string
-	CAFile        string
+	EgressPolicyFile string
+	APIEndpoint      string
+	APIServerName    string
+	APITokenFile     string
+	RouterURL        string
+	RouterName       string
+	RouterCert       string
+	CAFile           string
 
 	TargetWaiting     int
 	MaxInFlight       int
@@ -67,6 +68,7 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&c.PodName, "pod-name", os.Getenv("POD_NAME"), "pod name, the prefix of the children (default $POD_NAME)")
 	fs.StringVar(&c.Atespace, "atespace", "egress-scan-engine", "atespace of the engine template and its children")
 	fs.StringVar(&c.Template, "template", "engine", "fork template of the children (a name, never from a caller)")
+	fs.StringVar(&c.EgressPolicyFile, "egress-policy-file", "", "attach this mounted policy to each new actor before resume")
 	fs.StringVar(&c.APIEndpoint, "api-endpoint", "dns:///api.ate-system.svc:443", "ate API gRPC target")
 	fs.StringVar(&c.APIServerName, "api-server-name", "api.ate-system.svc", "name on the ate API serving certificate")
 	fs.StringVar(&c.APITokenFile, "api-token-file", "/var/run/ate/token", "projected ServiceAccount token, audience api.ate-system.svc")
@@ -118,6 +120,8 @@ func (c config) validate() error {
 		}
 	}
 	switch {
+	case c.Template == "code-runner" && c.EgressPolicyFile == "":
+		return errors.New("code-runner requires --egress-policy-file")
 	case c.TargetWaiting < 1 || c.TargetWaiting > 16:
 		return errors.New("target-waiting must be between 1 and 16")
 	case c.MaxInFlight < 1 || c.MaxInFlight > 64:

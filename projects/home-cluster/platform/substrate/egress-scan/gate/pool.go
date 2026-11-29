@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,11 +34,12 @@ var (
 // claim operation, so a claim is a local pop under one mutex: two requests
 // can never get the same child.
 type pool struct {
-	cfg config
-	api actorAPI
-	m   *metrics
-	log *limitedLog
-	now func() time.Time
+	cfg          config
+	attachPolicy func(context.Context, string) error
+	api          actorAPI
+	m            *metrics
+	log          *limitedLog
+	now          func() time.Time
 
 	epoch int64
 	seq   atomic.Uint64
@@ -74,6 +77,11 @@ func newPool(ctx context.Context, cfg config, api actorAPI, m *metrics, log *lim
 		served:   map[string]time.Time{},
 		orphans:  map[string]bool{},
 		wake:     make(chan struct{}, 1),
+	}
+	if cfg.EgressPolicyFile != "" {
+		p.attachPolicy = func(ctx context.Context, name string) error {
+			return exec.CommandContext(ctx, "/cli/ko-app/kubectl-ate", "--endpoint", strings.TrimPrefix(cfg.APIEndpoint, "dns:///"), "--token-file", cfg.APITokenFile, "--preview", "create", "egress-policy", name, "-a", cfg.Atespace, "-f", cfg.EgressPolicyFile).Run()
+		}
 	}
 	p.epoch = p.now().Unix()
 	return p
@@ -338,6 +346,13 @@ func (p *pool) createOne(ctx context.Context, name string) (*child, error) {
 	if err != nil {
 		p.m.replenish.WithLabelValues("create").Inc()
 		return nil, fmt.Errorf("create: %w", err)
+	}
+	if p.attachPolicy != nil {
+		if err := p.attachPolicy(ctx, name); err != nil {
+			p.m.replenish.WithLabelValues("policy").Inc()
+			p.deleteAsync(name)
+			return nil, fmt.Errorf("attach egress policy: %w", err)
+		}
 	}
 	forkStart := p.now()
 	got, err := p.api.Resume(ctx, name)

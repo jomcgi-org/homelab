@@ -5,4 +5,4 @@ printf 1 >&3
 read -r state <&3
 [ "$state" = restore ]
 exec 3>&-
-exec /usr/bin/node /runner/server.mjs
+exec /app/projects/home-cluster/platform/substrate/gvisor-fork/code-runner/server

@@ -10,6 +10,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude x5
 # gazelle:exclude xgates
 
+exports_files([
+    "conformance-job.yaml",
+    "conformance/conformance.py",
+])
+
 # The files ../resources renders through its "../gvisor-fork" resource.
 filegroup(
     name = "kustomize_inputs",
@@ -32,10 +37,10 @@ py_test(
         "*.yaml",
         "assets/*",
         "conformance/*",
-        "code-runner/template.yaml.in",
         "latency/*",
         "x5/*",
     ]) + [
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:template.yaml.in",
         "@multitool//tools/kustomize",
     ],
     env = {

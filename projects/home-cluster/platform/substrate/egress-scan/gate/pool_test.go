@@ -429,3 +429,28 @@ func TestEmptyPoolWithFailingCreatesIsNotReady(t *testing.T) {
 	e.api.failCreate.Store(uint32(codes.OK))
 	e.eventually("ready again", func() bool { return e.pool.ready() && e.waitingCount() == 2 })
 }
+
+func TestChildPolicyBeforeResume(t *testing.T) {
+	e := newEnv(t, func(c *config) { c.EgressPolicyFile = "/policy/policy.yaml" })
+	for i := 0; i < 3; i++ {
+		name := e.pool.newName()
+		fail := i == 2
+		e.pool.attachPolicy = func(ctx context.Context, child string) error {
+			if child != name || len(e.api.names(child)) != 1 || len(e.api.running(child)) != 0 {
+				t.Fatal("policy must attach to the newly created, suspended child")
+			}
+			if fail {
+				return fmt.Errorf("policy refused")
+			}
+			return nil
+		}
+		child, err := e.pool.createOne(context.Background(), name)
+		if fail {
+			if child != nil || err == nil || e.api.resumes.Load() != 2 {
+				t.Fatal("failed policy allowed dispatch or resume")
+			}
+		} else if err != nil || child == nil {
+			t.Fatalf("create child: %v", err)
+		}
+	}
+}
