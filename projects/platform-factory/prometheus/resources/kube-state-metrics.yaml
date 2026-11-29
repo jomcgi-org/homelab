@@ -1,6 +1,7 @@
 # kube-state-metrics: object state (node conditions, pod phases, restarts,
 # rollouts, PVCs) for Prometheus. It lists only the kinds named in
-# --resources; Secrets and ConfigMaps are not among them.
+# --resources, and Argo CD Applications (kube-state-metrics-argocd.yaml);
+# Secrets and ConfigMaps are not among them.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -26,6 +27,13 @@ rules:
     verbs: [list, watch]
   - apiGroups: [storage.k8s.io]
     resources: [storageclasses]
+    verbs: [list, watch]
+  # The custom resource config discovers its kinds from the CRDs.
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
     verbs: [list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -85,6 +93,7 @@ spec:
             - --port=8080
             - --telemetry-port=8081
             - --resources=cronjobs,daemonsets,deployments,jobs,namespaces,nodes,persistentvolumeclaims,persistentvolumes,poddisruptionbudgets,pods,replicasets,services,statefulsets,storageclasses
+            - --custom-resource-state-config-file=/etc/kube-state-metrics/argocd.yaml
           ports:
             - name: http
               containerPort: 8080
@@ -109,3 +118,11 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/kube-state-metrics
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: kube-state-metrics-config
