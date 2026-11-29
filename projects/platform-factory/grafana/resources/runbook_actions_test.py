@@ -1,6 +1,7 @@
 """Exercise the alert page as an operator opening a reviewed action."""
 
 import importlib.util
+import runpy
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
@@ -52,3 +53,18 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_argocd_links_follow_alert_labels(monkeypatch):
+    app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
+    book = app["BOOKS"]["ArgoCDAppStuck"]
+    page = app["link_buttons"](book, {"name": ["renovate"]})
+    assert 'href="https://factory-argocd.jomcgi.dev/applications/argocd/renovate"' in page
+    assert "?operation=true" in page
+    assert "Open renovate in Argo CD" in page
+    assert app["fill"](book["steps"], {"name": ["renovate"]}).startswith(
+        "Argo CD stopped syncing renovate."
+    )
+    # A crafted label supplies no link and no markup.
+    assert app["link_buttons"](book, {"name": ['x"><script>']}) == ""
+    assert app["link_buttons"](book, {}) == ""
