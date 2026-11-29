@@ -3218,6 +3218,15 @@ _UNSAFE = [
     "discord.unsafe.enabled=true",
     "discord.hermesImage.digest=sha256:" + "e" * 64,
     "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+    # Plain chat: no homelab agent to take tools from.
+    "string:discord.serverAgents.unsafe.toolsFrom=",
+]
+
+# Gloves off with the routed homelab agent's tools (Joe, 2026-11-29).
+_UNSAFE_TOOLS = _UNSAFE[:-1] + [
+    "discord.serverAgents.homelab.enabled=true",
+    "discord.serverAgents.homelab.route=true",
+    "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
 ]
 
 
@@ -3227,16 +3236,16 @@ def test_discord_unsafe_mode_ships_off_in_the_chart_and_on_in_deploy() -> None:
     chart = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())["discord"]
     assert not chart["unsafe"]["enabled"]
     assert not chart["serverAgents"]["unsafe"]["enabled"]
+    assert chart["serverAgents"]["unsafe"]["toolsFrom"] == "homelab"
     deploy = yaml.safe_load(_DEPLOY_VALUES.read_text())
     assert deploy["discord"]["unsafe"]["enabled"] is True
     assert deploy["discord"]["serverAgents"]["unsafe"]["enabled"] is True
     assert "discord-unsafe" in deploy["kagent"]["rbac"]["namespaces"]
 
 
-def test_discord_unsafe_mode_agent_is_plain_chat_on_abliteration() -> None:
-    # HOME-938: its own namespace, key and session path; no tools, no memory
-    # and never routed, so the artifact, history and GitHub tools never admit
-    # its actor.
+def test_discord_unsafe_mode_agent_runs_on_abliteration_apart() -> None:
+    # HOME-938: its own namespace, key and session path, never routed. With
+    # no toolsFrom it has no tools.
     docs = _render(_UNSAFE)
     ns = "discord-unsafe"
     model = _in(docs, "ModelConfig", ns, "unsafe")["spec"]
@@ -3293,6 +3302,63 @@ def test_discord_unsafe_mode_agent_is_plain_chat_on_abliteration() -> None:
 def test_discord_unsafe_mode_agent_refuses_tools(extra: list[str]) -> None:
     with pytest.raises(RuntimeError, match="unsafe mode agent: it takes no route"):
         _render(_UNSAFE + extra)
+
+
+def _env(deploy: dict[str, Any]) -> dict[str, str]:
+    (container,) = deploy["spec"]["template"]["spec"]["containers"]
+    return {e["name"]: e.get("value", "") for e in container["env"]}
+
+
+def test_discord_unsafe_mode_agent_gets_the_routed_agents_tools_one_way() -> None:
+    # Joe, 2026-11-29 (HOME-938): gloves off has the homelab agent's MCP
+    # tools, and the tool servers admit its actor. It stays one-way: no
+    # Hermes memory (MEMORY.md and the handoff note seed the normal agent),
+    # no Anthropic server tools, never routed, and bosun-artifacts keeps its
+    # notes in their own folder.
+    docs = _render(_UNSAFE_TOOLS)
+    ns, homelab = "discord-unsafe", "discord-1501965852042330302"
+
+    def tools(namespace: str, name: str) -> list[tuple[str, list[str]]]:
+        inline = _in(docs, "Agent", namespace, name)["spec"]["template"]["inline"]
+        return [
+            (t["mcp"]["server"]["name"], t["mcp"]["tools"]) for t in inline["tools"]
+        ]
+
+    assert tools(ns, "unsafe") == tools(homelab, "homelab")
+    names = [n for n, _ in tools(ns, "unsafe")]
+    assert {"artifacts", "history", "notes", "playwright"} <= set(names)
+    assert _in(docs, "Harness", ns, "hermes")["spec"]["hermes"] == {}
+    assert "memory" in _in(docs, "Harness", homelab, "hermes")["spec"]["hermes"]
+    for name in names:
+        remote = _in(docs, "RemoteMCPServer", ns, name)["spec"]
+        assert (
+            remote["url"] == _in(docs, "RemoteMCPServer", homelab, name)["spec"]["url"]
+        )
+    prompt = _in(docs, "Agent", ns, "unsafe")["spec"]["template"]["inline"][
+        "systemPrompt"
+    ]
+    assert "only under gloves-off/" in prompt
+    assert "code_execution" not in prompt
+    assert "Memory files." not in prompt
+    artifacts = _env(_in(docs, "Deployment", "factory-discord", "bosun-artifacts"))
+    assert artifacts["ACTOR_JWT_ATESPACES"].split(",") == [homelab, ns]
+    assert artifacts["GLOVES_OFF_ATESPACES"] == ns
+    history = _env(_in(docs, "Deployment", "factory-discord", "bosun-history"))
+    assert history["ACTOR_JWT_ATESPACES"].split(",") == [homelab, ns]
+    policy = yaml.safe_load(
+        _in(docs, "ConfigMap", "factory-discord", "discord-bridge-policy")["data"][
+            "policy.json"
+        ]
+    )
+    assert f"{ns}/unsafe" not in policy["serverAgents"].values()
+    assert policy["unsafe"]["agent"] == f"{ns}/unsafe"
+
+
+def test_discord_unsafe_mode_agent_takes_tools_only_from_a_routed_agent() -> None:
+    with pytest.raises(RuntimeError, match="must name an enabled, routed agent"):
+        _render(_UNSAFE[:-1])  # toolsFrom homelab, which is off.
+    with pytest.raises(RuntimeError, match="is for the gloves-off agent"):
+        _render(_UNSAFE_TOOLS + ["discord.serverAgents.homelab.toolsFrom=unsafe"])
 
 
 def test_discord_unsafe_mode_checks_its_wiring() -> None:

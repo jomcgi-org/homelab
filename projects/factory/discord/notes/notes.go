@@ -13,6 +13,8 @@
 //	                          handoff_write): its latest compaction summary
 //	.trash/<path>.md          deleted notes (notes_delete moves them here)
 //	.history/<path>/<ts>.md   versions that a write replaced
+//	gloves-off/<path>.md      the gloves-off agent's notes, which only it
+//	                          sees (GlovesOff)
 //
 // Nothing here deletes a note for good: a delete is a move to .trash/, and a
 // replace keeps the old version under .history/.
@@ -57,6 +59,23 @@ const (
 	History = ".history"
 	Hermes  = "_hermes"
 )
+
+// GlovesOff is the folder of the gloves-off agent's notes (HOME-938, Joe
+// 2026-11-29). Gloves-off is one-way: that agent reads the whole vault but
+// writes only here, and no other caller sees or changes this folder, so
+// its text never reaches the normal agent.
+const GlovesOff = "gloves-off"
+
+// GlovesPath reports whether rel is a gloves-off note, or a trash or history
+// copy of one.
+func GlovesPath(rel string) bool {
+	for _, top := range []string{"", Trash + "/", History + "/"} {
+		if strings.HasPrefix(rel, top+GlovesOff+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 // MemoryFiles are the Hermes files memory_read and memory_write serve.
 var MemoryFiles = map[string]bool{"MEMORY.md": true, "USER.md": true}
@@ -214,8 +233,9 @@ type ListResult struct {
 }
 
 // List lists the notes under folder ("" for all). .trash/ and .history/
-// appear only with includeTrash.
-func (s *Store) List(ctx context.Context, server, folder string, includeTrash bool) (ListResult, error) {
+// appear only with includeTrash, and gloves-off notes only for the
+// gloves-off agent (glovesOff).
+func (s *Store) List(ctx context.Context, server, folder string, includeTrash, glovesOff bool) (ListResult, error) {
 	prefix, err := s.prefix(server)
 	if err != nil {
 		return ListResult{}, err
@@ -243,7 +263,7 @@ func (s *Store) List(ctx context.Context, server, folder string, includeTrash bo
 			if !ok {
 				return ListResult{}, errors.New("s3 listed a key outside the prefix")
 			}
-			if hidden(rel) && !includeTrash {
+			if (hidden(rel) && !includeTrash) || (GlovesPath(rel) && !glovesOff) {
 				continue
 			}
 			if len(out.Notes) == maxList {
@@ -298,13 +318,14 @@ type SearchResult struct {
 	Truncated bool  `json:"truncated"`
 }
 
-// Search finds notes whose path or text holds query, ignoring case.
-func (s *Store) Search(ctx context.Context, server, query string, includeTrash bool) (SearchResult, error) {
+// Search finds notes whose path or text holds query, ignoring case. It reads
+// the notes that List shows.
+func (s *Store) Search(ctx context.Context, server, query string, includeTrash, glovesOff bool) (SearchResult, error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" || len(q) > 200 {
 		return SearchResult{}, &ParamError{"query", "must be 1 to 200 characters"}
 	}
-	list, err := s.List(ctx, server, "", includeTrash)
+	list, err := s.List(ctx, server, "", includeTrash, glovesOff)
 	if err != nil {
 		return SearchResult{}, err
 	}

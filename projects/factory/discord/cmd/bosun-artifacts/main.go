@@ -101,6 +101,8 @@ func run(log *slog.Logger) error {
 // notesHandler serves the notes vault. Its bucket key (NOTES_AWS_*, from
 // the bosun-notes-s3 Secret) is separate from the artifact key, and the
 // bridge at NOTES_BRIDGE_URL names each calling session's server.
+// GLOVES_OFF_ATESPACES lists the gloves-off agent's atespaces, whose notes
+// stay in their own folder (notes.GlovesOff, HOME-938).
 func notesHandler(servers map[string]bool, verifier *actorjwt.Verifier, log *slog.Logger) (http.Handler, error) {
 	bridge := os.Getenv("NOTES_BRIDGE_URL")
 	if bridge == "" {
@@ -111,12 +113,17 @@ func notesHandler(servers map[string]bool, verifier *actorjwt.Verifier, log *slo
 	if err != nil {
 		return nil, err
 	}
-	log.Info("notes on", "bucket", os.Getenv("NOTES_BUCKET"))
+	gloves := map[string]bool{}
+	for _, a := range list("GLOVES_OFF_ATESPACES") {
+		gloves[a] = true
+	}
+	log.Info("notes on", "bucket", os.Getenv("NOTES_BUCKET"), "glovesOff", list("GLOVES_OFF_ATESPACES"))
 	return &notes.Handler{
-		Store:    &notes.Store{Bucket: s3, Servers: servers},
-		Places:   &notes.BridgePlaces{URL: bridge},
-		Verifier: verifier,
-		Log:      log.With("service", "notes"),
+		Store:     &notes.Store{Bucket: s3, Servers: servers},
+		Places:    &notes.BridgePlaces{URL: bridge},
+		Verifier:  verifier,
+		Log:       log.With("service", "notes"),
+		GlovesOff: gloves,
 	}, nil
 }
 

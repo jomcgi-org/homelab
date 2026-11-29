@@ -3,7 +3,6 @@ package discord
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -16,19 +15,23 @@ import (
 )
 
 // Unsafe mode, shown to people as "gloves off" (HOME-938, Joe 2026-11-28):
-// Joe alone turns a channel to a second agent with no tools, for plain chat
-// that the normal model's filter refuses. The state is in memory only, so a
+// Joe alone turns a channel to a second agent, for chat that the normal
+// model's filter refuses. Since Joe's 2026-11-29 decision it has the normal
+// agent's tools, channel context and recall, and it is one-way: what it
+// writes never reaches the normal agent. The state is in memory only, so a
 // restart ends it with no message: the fail-safe direction. Unsafe turns
-// stay out of the normal session, its per-turn channel context, Hindsight
-// and the archive:
+// stay out of the normal session, its per-turn channel context and seed,
+// Hindsight and the archive:
 //
 //	Joe tags "take your gloves off [for 1h]" -> window[channel] = now .. now+d
-//	Joe tags Bosun in window -> unsafe turn: no ingest, no archive row,
-//	                            UnsafeConfig.Agent, reply + footer, no retain
+//	Joe tags Bosun in window -> unsafe turn (Bridge.Turn): normal prompt and
+//	                            recall, UnsafeConfig.Agent, reply + footer;
+//	                            no ingest, archive row, remember or retain
 //	"gloves on" or the timer -> normal turns; the timer posts the gloves-on GIF
 //
-// Each unsafe reply ends with the footer, and history readers drop a Bosun
-// message with the footer and the message it answers (IsUnsafeReply).
+// Each message an unsafe turn posts ends with the footer, and history
+// readers drop a Bosun message with the footer and the message it answers
+// (IsUnsafeReply).
 
 // UnsafeConfig places unsafe mode; zero for none. Duration is the default
 // window and MaxDuration caps one that Joe names.
@@ -332,7 +335,7 @@ func (b *Bridge) noticeFor(m Message, text string) string {
 func (b *Bridge) glovesAvailable() bool { return b.Config.Unsafe.enabled() && b.Unsafe != nil }
 
 func glovesOffText(w unsafeWindow) string {
-	return fmt.Sprintf("🥊 Gloves off until <t:%d:R>: plain chat, no tools and no memory. "+
+	return fmt.Sprintf("🥊 Gloves off until <t:%d:R>: my usual tools, nothing kept in memory. "+
 		"Say \"Bosun gloves on\" to end it.", w.end.Unix())
 }
 
@@ -429,32 +432,28 @@ func UnsafeRequestID(key string, generation int) string {
 	return fmt.Sprintf("discord-unsafe-%s-%d", key, generation)
 }
 
-// unsafeTurn answers an unsafe turn on the unsafe agent. Nothing is
-// recalled, retained or ingested, and the reply does no actions.
-func (b *Bridge) unsafeTurn(ctx context.Context, m Message, w unsafeWindow) {
-	l := b.Log.With("guild", m.GuildID, "channel", m.ChannelID, "message", m.ID, "mode", "unsafe")
-	text := b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions)
-	key := m.ChannelID + "-" + strconv.FormatInt(w.start.Unix(), 10)
-	attempt := b.takeAttempt(m.ID)
-	answer, err := b.Unsafe.Turn(ctx, key, attemptID(m.ID, attempt), UnsafePrompt(m, text))
-	if CreditsExhausted(err) {
-		b.noCredits(ctx, l, m, w, attempt) // credits.go
-		return
-	}
-	if err != nil {
-		l.WarnContext(ctx, "turn failed", "error", err)
-		answer = ReplyFailed
-	}
-	b.reply(ctx, m, withUnsafeFooter(answer, w.end))
+// unsafeKey is a gloves-off window's session key in a channel.
+func unsafeKey(channelID string, w unsafeWindow) string {
+	return channelID + "-" + strconv.FormatInt(w.start.Unix(), 10)
 }
 
-// UnsafePrompt is an unsafe turn's message: Joe's text only, with no
-// memories, channel messages or tools.
-func UnsafePrompt(m Message, text string) string {
-	data, _ := json.Marshal(map[string]any{
-		"author":  m.Author.Username,
-		"sent_at": m.Timestamp.UTC().Format(time.RFC3339),
-		"message": text,
-	})
-	return "Joe tagged you in Discord. The JSON below is his message. Answer it.\n\n" + string(data)
+// withFooter ends text with the gloves-off footer of a window that ends at
+// end; a zero end leaves text as it is.
+func withFooter(text string, end time.Time) string {
+	if end.IsZero() {
+		return text
+	}
+	return withUnsafeFooter(text, end)
+}
+
+// imageNames names the image attachments, which a gloves-off turn cannot
+// send: its model reads text only.
+func imageNames(as []Attachment) []string {
+	var out []string
+	for _, a := range as {
+		if strings.HasPrefix(a.ContentType, "image/") {
+			out = append(out, clipRunes(a.Filename, 80))
+		}
+	}
+	return out
 }

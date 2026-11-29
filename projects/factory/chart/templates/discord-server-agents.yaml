@@ -7,6 +7,12 @@ tools (server-agents.md, "Tools"). The actor holds placeholders only: the
 egress gateway injects the model key and MCP tokens for this atespace. With `route`, the bridge sends the server's
 tagged messages to it in one persistent session (HOME-909); it has no
 Hindsight of its own yet (slice 3), so the bridge recalls for it.
+
+The gloves-off agent (discord.unsafe.agent, HOME-938) is never routed. With
+toolsFrom it takes a routed agent's MCP servers, GitHub and browser tools
+and tool prompts (Joe, 2026-11-29), but never its memory or Anthropic
+server tools: Hermes memory would carry gloves-off text into the normal
+agent's prompt, and abliteration.ai documents no code_execution.
 */}}
 {{- $d := .Values.discord }}
 {{- range $server := keys $d.serverAgents | sortAlpha }}
@@ -15,21 +21,34 @@ Hindsight of its own yet (slice 3), so the bridge recalls for it.
 {{- $ns := $a.namespace | default (printf "discord-%s" $a.guild) }}
 {{- $worker := printf "%s-worker" $a.name }}
 {{- $image := $d.hermesImage }}
-{{- $mcp := $a.mcpServers | default list }}
-{{- /* discord.github (templates/discord-github.yaml) binds its read-only GitHub tools to every routed agent. */}}
-{{- $github := and $d.github.enabled $d.bridge.enabled $a.route }}
+{{- $u := $d.unsafe | default dict }}
+{{- $gloves := eq $server ($u.agent | default "") }}
+{{- /* The gloves-off agent (HOME-938) is never routed and keeps no memory; its tools come only from toolsFrom. */}}
+{{- if and $gloves (or $a.route $a.mcpServers $a.serverTools $a.memory) }}
+{{- fail (printf "discord.serverAgents.%s is the unsafe mode agent: it takes no route, memory, serverTools or mcpServers of its own; toolsFrom names the routed agent whose MCP tools it gets" $server) }}
+{{- end }}
+{{- $src := $a }}
+{{- with $a.toolsFrom }}
+{{- if not $gloves }}
+{{- fail (printf "discord.serverAgents.%s.toolsFrom is for the gloves-off agent (discord.unsafe.agent) only" $server) }}
+{{- end }}
+{{- $src = index $d.serverAgents . | default dict }}
+{{- if not (and $src.enabled $src.route (not $src.toolsFrom)) }}
+{{- fail (printf "discord.serverAgents.%s.toolsFrom %q must name an enabled, routed agent" $server .) }}
+{{- end }}
+{{- end }}
+{{- /* A routed agent, or the gloves-off agent with toolsFrom, gets the shared tools. */}}
+{{- $tooled := or $a.route (not (empty $a.toolsFrom)) }}
+{{- $mcp := $src.mcpServers | default list }}
+{{- /* discord.github (templates/discord-github.yaml) binds its read-only GitHub tools to every tooled agent. */}}
+{{- $github := and $d.github.enabled $d.bridge.enabled $tooled }}
 {{- if $github }}
 {{- $mcp = append $mcp (dict "name" "github" "url" (printf "http://github-mcp.%s.svc.cluster.local:8082/readonly" $d.bridge.namespace) "secret" "discord-github" "tools" $d.github.tools) }}
 {{- end }}
-{{- /* discord.browser (templates/discord-browser.yaml) binds the headless browser to every routed agent; it needs no credential. */}}
-{{- $browser := and ($d.browser | default dict).enabled $d.bridge.enabled $a.route }}
+{{- /* discord.browser (templates/discord-browser.yaml) binds the headless browser to every tooled agent; it needs no credential. */}}
+{{- $browser := and ($d.browser | default dict).enabled $d.bridge.enabled $tooled }}
 {{- if $browser }}
 {{- $mcp = append $mcp (dict "name" "playwright" "url" (printf "http://browser-mcp.%s.svc.cluster.local:8080/mcp" $d.bridge.namespace) "tools" $d.browser.tools) }}
-{{- end }}
-{{- /* The unsafe mode agent (HOME-938) is plain chat: no route, tools or memory. */}}
-{{- $u := $d.unsafe | default dict }}
-{{- if and $u.enabled (eq $server ($u.agent | default "")) (or $a.route $mcp $a.serverTools $a.memory) }}
-{{- fail (printf "discord.serverAgents.%s is the unsafe mode agent: it takes no route, mcpServers, serverTools or memory" $server) }}
 {{- end }}
 {{- if and $a.serverTools (eq ($a.provider | default "openAI") "openAI") }}
 {{- fail (printf "discord.serverAgents.%s.serverTools needs provider anthropic: only the Messages API runs them" $server) }}
@@ -299,13 +318,15 @@ spec:
       {{- if or $mcp $a.serverTools }}
       {{- $web := "" }}
       {{- with $a.serverTools }}{{- if or .webSearch .webFetch }}{{- $web = $a.webToolsPrompt | default "" }}{{- end }}{{- end }}
+      {{- /* The gloves-off agent may name its own toolsPrompt: it has no server tools. */}}
+      {{- $tools := $a.toolsPrompt | default ($src.toolsPrompt | default "") }}
       {{- $ghPrompt := ternary ($d.github.prompt | default "") "" $github }}
       {{- $browserPrompt := ternary (($d.browser | default dict).prompt | default "") "" $browser }}
       {{- /* A binding named notes (HOME-918) adds the notes vault's write rule. */}}
       {{- $notesPrompt := "" }}
       {{- range $m := $mcp }}{{- if eq $m.name "notes" }}{{- $notesPrompt = ($d.notes | default dict).prompt | default "" }}{{- end }}{{- end }}
       {{- $memoryPrompt := ternary (($d.notes | default dict).memoryPrompt | default "") "" (not (empty $memory)) }}
-      systemPrompt: {{ printf "%s%s%s%s%s%s%s" $a.systemPrompt ($a.toolsPrompt | default "") $web $ghPrompt $browserPrompt $notesPrompt $memoryPrompt | quote }}
+      systemPrompt: {{ printf "%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $notesPrompt $memoryPrompt | quote }}
       {{- else }}
       systemPrompt: {{ $a.systemPrompt | quote }}
       {{- end }}

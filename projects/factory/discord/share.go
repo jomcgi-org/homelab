@@ -58,6 +58,9 @@ type pendingShare struct {
 	key       string
 	ttl       time.Duration
 	until     time.Time
+	// footer is the gloves-off window's end for a gloves-off turn's share,
+	// so its link post carries the footer too; zero for a normal turn.
+	footer time.Time
 }
 
 // ParseShare reads a share block: {"path": "report.html", "ttl": "24h"}. The
@@ -119,7 +122,7 @@ func plural(n int, unit string) string {
 // askShare posts the confirmation for a share block and records it. asked
 // reports a confirmation that waits for Joe; replied reports any message
 // posted, a refusal included.
-func (b *Bridge) askShare(ctx context.Context, l *slog.Logger, actor Actor, m Message, channelID string, req ShareRequest) (asked, replied bool) {
+func (b *Bridge) askShare(ctx context.Context, l *slog.Logger, actor Actor, m Message, channelID string, req ShareRequest, footer time.Time) (asked, replied bool) {
 	if b.Share == nil || b.Config.Operator.UserID == "" {
 		l.WarnContext(ctx, "share block ignored: sharing is off")
 		return false, false
@@ -132,7 +135,7 @@ func (b *Bridge) askShare(ctx context.Context, l *slog.Logger, actor Actor, m Me
 	}
 	text := fmt.Sprintf("Share `%s` for %s? Anyone with the link can open it. Joe, react %s on this message within %d minutes to create the link.",
 		key, formatTTL(req.TTL), shareConfirm, int(shareConfirmWindow/time.Minute))
-	id, err := b.post(ctx, actor, channelID, NewReply(text, ""))
+	id, err := b.post(ctx, actor, channelID, NewReply(withFooter(text, footer), ""))
 	if err != nil || id == "" {
 		l.WarnContext(ctx, "share confirmation failed", "error", err)
 		return false, false
@@ -152,7 +155,7 @@ func (b *Bridge) askShare(ctx context.Context, l *slog.Logger, actor Actor, m Me
 		l.WarnContext(ctx, "share confirmation not kept: too many waiting")
 		return false, true
 	}
-	b.shares[id] = pendingShare{channelID: channelID, key: key, ttl: req.TTL, until: now.Add(shareConfirmWindow)}
+	b.shares[id] = pendingShare{channelID: channelID, key: key, ttl: req.TTL, until: now.Add(shareConfirmWindow), footer: footer}
 	b.mu.Unlock()
 	// One tap for Joe. Discord sends the bot's own reaction too; it is not Joe's.
 	if actor != nil {
@@ -219,7 +222,7 @@ func (b *Bridge) HandleReaction(ctx context.Context, r ReactionAdd) {
 	}
 	l.InfoContext(ctx, "share link created", "key", p.key, "expires", expires)
 	text := fmt.Sprintf("Link to `%s`, valid until %s UTC:\n<%s>", p.key, expires.UTC().Format("2006-01-02 15:04"), link)
-	if err := b.Replies.Send(ctx, r.ChannelID, NewReply(text, r.MessageID)); err != nil {
+	if err := b.Replies.Send(ctx, r.ChannelID, NewReply(withFooter(text, p.footer), r.MessageID)); err != nil {
 		l.WarnContext(ctx, "share link post failed", "error", err)
 	}
 }

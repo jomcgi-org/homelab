@@ -248,7 +248,7 @@ channel. */}}
   "ttl" $e.ttl
   "maxRepoMB" (int $e.maxRepoMB))) (deepCopy $policy) }}
 {{- end }}
-{{- /* Joe's unsafe mode (HOME-938): its tool-free agent, never a routed one. */}}
+{{- /* Joe's unsafe mode (HOME-938): its own agent, never a routed one. */}}
 {{- $u := $d.unsafe | default dict }}
 {{- $unsafeRef := "" }}
 {{- if $u.enabled }}

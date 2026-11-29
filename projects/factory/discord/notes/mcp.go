@@ -43,6 +43,11 @@ type Handler struct {
 	Places   Places
 	Verifier Verifier
 	Log      *slog.Logger
+	// GlovesOff holds the gloves-off agent's atespaces (HOME-938). Its
+	// calls see the whole vault but change only GlovesOff/, and have no
+	// Hermes memory or handoff note; every other caller never sees
+	// GlovesOff/ (silo).
+	GlovesOff map[string]bool
 }
 
 type request struct {
@@ -213,6 +218,12 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	if !knownTool(p.Name) {
 		return toolError("Unknown tool: " + p.Name)
 	}
+	gloves := h.GlovesOff[id.Atespace]
+	if gloves && (strings.HasPrefix(p.Name, "memory_") || strings.HasPrefix(p.Name, "handoff_")) {
+		// Hermes memory and the handoff note seed the normal agent.
+		h.Log.Warn("tool refused: gloves off", "tool", p.Name, "actor", id.Subject)
+		return toolError("With gloves off there is no Hermes memory or handoff note.")
+	}
 	session := id.SessionID()
 	place, err := h.Places.Place(ctx, session)
 	if err == nil && !h.Store.Servers[place.Server] {
@@ -237,36 +248,44 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 		var a listArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
 			target = a.Folder
-			out, err = h.Store.List(ctx, server, a.Folder, a.IncludeTrash)
+			out, err = h.Store.List(ctx, server, a.Folder, a.IncludeTrash, gloves)
 		}
 	case "notes_read":
 		var a pathArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
 			target = a.Path
-			out, err = h.Store.Read(ctx, server, a.Path)
+			if err = silo(gloves, false, a.Path); err == nil {
+				out, err = h.Store.Read(ctx, server, a.Path)
+			}
 		}
 	case "notes_search":
 		var a searchArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			out, err = h.Store.Search(ctx, server, a.Query, a.IncludeTrash)
+			out, err = h.Store.Search(ctx, server, a.Query, a.IncludeTrash, gloves)
 		}
 	case "notes_write":
 		var a writeArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
 			target = a.Path
-			out, err = h.Store.Write(ctx, server, a.Path, a.Content, a.Replace)
+			if err = silo(gloves, true, a.Path); err == nil {
+				out, err = h.Store.Write(ctx, server, a.Path, a.Content, a.Replace)
+			}
 		}
 	case "notes_append":
 		var a appendArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
 			target = a.Path
-			out, err = h.Store.Append(ctx, server, a.Path, a.Content)
+			if err = silo(gloves, true, a.Path); err == nil {
+				out, err = h.Store.Append(ctx, server, a.Path, a.Content)
+			}
 		}
 	case "notes_delete":
 		var a pathArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
 			target = a.Path
-			out, err = h.Store.Delete(ctx, server, a.Path)
+			if err = silo(gloves, true, a.Path); err == nil {
+				out, err = h.Store.Delete(ctx, server, a.Path)
+			}
 		}
 	case "memory_read":
 		var a memoryReadArgs
@@ -310,6 +329,26 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 		"structuredContent": out,
 		"isError":           false,
 	}
+}
+
+// silo applies the gloves-off folder rule to a call on path (HOME-938):
+// the gloves-off agent changes only GlovesOff/, and any other caller finds
+// no note there and cannot write one. A path CleanPath refuses is left to
+// the store, which says why.
+func silo(gloves, write bool, path string) error {
+	rel, err := CleanPath(path, true)
+	if err != nil {
+		return nil
+	}
+	switch {
+	case gloves && write && !strings.HasPrefix(rel, GlovesOff+"/"):
+		return &ParamError{"path", "with gloves off, write notes only under " + GlovesOff + "/"}
+	case !gloves && GlovesPath(rel) && write:
+		return &ParamError{"path", "folder " + GlovesOff + "/ is reserved"}
+	case !gloves && GlovesPath(rel):
+		return &ParamError{"path", "no note " + rel}
+	}
+	return nil
 }
 
 func knownTool(name string) bool {

@@ -1274,9 +1274,19 @@ Create Events permission`.
 
 ### Gloves off (HOME-938)
 
-Joe can turn one channel to a second agent for plain chat that the normal
+Joe can turn one channel to a second agent for chat that the normal
 model's filter refuses (Joe, 2026-11-28). People see "gloves off"; code and
-config say `unsafe`. `unsafe.go` holds the bridge side.
+config say `unsafe`. `unsafe.go` holds the bridge side. Since Joe's
+2026-11-29 decision it has the normal agent's tools, channel context and
+recall, and it is one-way: nothing it writes reaches the normal agent, so a
+later normal turn cannot trip Anthropic's filter on it.
+
+```mermaid
+flowchart LR
+    N[Normal turns, Hindsight, notes] -->|read| G[Gloves-off turn]
+    G -->|footer marks every post| D[Discord]
+    G -->|gloves-off/ only| V[Notes vault]
+```
 
 ```mermaid
 stateDiagram-v2
@@ -1293,22 +1303,41 @@ stateDiagram-v2
   "half an hour" is optional: 30 min by default, 4 h at most.
 - **Agent.** `discord.serverAgents.unsafe`: namespace `discord-unsafe`,
   abliteration.ai's Messages API (`abliterated-model-large-v2`), key from
-  1Password item `factory-discord-abliteration`. It has no MCP servers, no
-  server tools and no memory; the chart fails a render that gives it any. It
-  is never routed, so the artifact, history and GitHub tools refuse its
-  actor. Each gloves-off window has its own session.
-- **Silo.** An unsafe turn has no recall, no retain and no ingest. The
-  archive skips it. Every reply ends with
+  1Password item `factory-discord-abliteration`. It is never routed. With
+  `toolsFrom: homelab` it gets that routed agent's MCP servers and the
+  GitHub and browser tools, and the artifact, history, notes and GitHub
+  servers admit its actor. It has no Hermes memory and no server tools:
+  `MEMORY.md` and the handoff note seed the normal agent, abliteration.ai
+  documents no `code_execution`, and its `web_fetch` type differs from
+  Hermes's. The browser reads the web. The model reads text only, so a turn
+  names its images and sends none. The chart fails a render that gives it a
+  route, memory, server tools or MCP servers of its own. Each gloves-off
+  window has its own session.
+- **Silo.** A gloves-off turn gets the normal prompt: the channel since
+  Bosun's last normal reply, the replied-to message, recall and research
+  results (it reads them and leaves them for the next normal turn). It has
+  no retain, no remember, no ingest and no explore block, because the
+  explorer is Claude. The archive skips it. Every message it posts (the
+  answer, a share confirmation and its link) ends with
   `-# 🥊 gloves off · gloves back on <t:unix:R>`. History readers (the
-  normal turn's channel context, the archive backfill, the Hindsight
-  backfill) drop a Bosun message with that footer and the message it
-  answers.
+  normal turn's channel context and seed, the archive backfill, the
+  Hindsight backfill) drop a Bosun message with that footer and the
+  message it answers.
+- **Notes.** The gloves-off agent reads the whole vault and writes,
+  appends and deletes only under `gloves-off/`. Every other caller gets no
+  list entry, search hit or read there, its trash and history included,
+  and cannot write there. bosun-artifacts names the gloves-off atespace in
+  `GLOVES_OFF_ATESPACES`, and refuses it `memory_*` and `handoff_*`.
+- **Not one-way.** An artifact that it publishes shows in the normal
+  agent's `list` by path, and a thread that it starts keeps its name.
+  Reactions, pins, polls and events carry no text from the model into a
+  later prompt. Factory requests (bosun-requests) stay off for it.
 - **Restart.** A restart ends gloves off with no message. The catch-up
   after it leaves unanswered a tag of Joe's that Bosun's notices place in
   gloves off; it reads one page before its window to find the notice, and
   gives a channel no catch-up turn when it cannot read that page.
-- **Kept where.** "No memory" means no Hindsight, archive or ingest. The
-  agent's own sessions stay in kagent's session store and in its
+- **Kept where.** "Nothing kept" means no Hindsight retain, archive row or
+  ingest. The agent's own sessions stay in kagent's session store and in its
   snapshots (`s3://ate-snapshots/discord-unsafe/`), apart from Bosun's.
 - **Egress.** Workers may reach `api.abliteration.ai`; the egress gateway
   scans each request body (`gateway-policy-tls.yaml`) before it injects

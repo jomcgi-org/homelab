@@ -521,38 +521,48 @@ func (b *Bridge) typing(ctx context.Context, channelID string) (stop func()) {
 	return func() { cancel(); <-done }
 }
 
-// Turn runs one turn for an accepted message.
+// Turn runs one turn for an accepted message. A gloves-off turn
+// (unsafe.go) gets the same prompt, tools and actions on the gloves-off
+// agent, and stays one-way (Joe, 2026-11-29, HOME-938): it remembers,
+// retains and ingests nothing, and every message it posts carries the
+// gloves-off footer, so no normal turn, seed or history reader reads it.
 func (b *Bridge) Turn(ctx context.Context, m Message) {
 	b.Places.Learn(m.GuildID, m.Users()...)
-	if w, ok := b.unsafeWindowOf(m.ID); ok {
-		b.unsafeTurn(ctx, m, w)
-		return
-	}
+	w, gloves := b.unsafeWindowOf(m.ID)
 	blocked := false
-	defer func() { b.settleIngest(m, blocked) }()
+	if !gloves {
+		// A gloves-off message is never held in the ingest buffer.
+		defer func() { b.settleIngest(m, blocked) }()
+	}
 	b.Lookup.Fill(ctx, b.Places, m.GuildID, m.Content, m.Mentions)
 	text := b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions)
 	l := b.Log.With("guild", m.GuildID, "channel", m.ChannelID, "message", m.ID)
+	if gloves {
+		l = l.With("mode", "unsafe")
+	}
 	ingesting := b.ingesting(m.GuildID)
-	// A server agent's channel session is found before the prompt: a new
-	// one gets the channel's recent thread (HOME-944), and its server is
-	// recorded before its turn, for the notes tools (HOME-918, sessions.go).
-	// The turn's message and author hold only while the turn runs, so a
-	// later tool call cannot act on an earlier turn's author (HOME-941).
+	agent, key := b.Servers[m.GuildID], m.ChannelID
+	if gloves {
+		agent, key = b.Unsafe, unsafeKey(m.ChannelID, w)
+	}
+	// A channel session is found before the prompt: a new one gets the
+	// channel's recent thread (HOME-944), and its server is recorded
+	// before its turn, for the notes tools (HOME-918, sessions.go). The
+	// turn's message and author hold only while the turn runs, so a later
+	// tool call cannot act on an earlier turn's author (HOME-941).
 	fresh, session := false, ""
-	if a, ok := b.Servers[m.GuildID]; ok {
-		if f, ok := a.(SessionFinder); ok {
-			if s, serr := f.Session(ctx, m.ChannelID); serr == nil {
-				session = s.ContextID
-				b.SessionPlaces.Record(session, SessionPlace{Server: m.GuildID, Channel: m.ChannelID, Message: m.ID, Author: m.Author.ID})
-				fresh = s.Fresh
-			}
+	if f, ok := agent.(SessionFinder); ok {
+		if s, serr := f.Session(ctx, key); serr == nil {
+			session = s.ContextID
+			b.SessionPlaces.Record(session, SessionPlace{Server: m.GuildID, Channel: m.ChannelID, Message: m.ID, Author: m.Author.ID})
+			fresh = s.Fresh
 		}
 	}
 	// The channel's conversation since Bosun's last message there comes
 	// from Discord, so a retained ingest buffer or a restarted bridge loses
 	// none of it. Only servers with `ingest` have the Message Content
-	// intent and consent to store every message.
+	// intent and consent to store every message. It never holds a
+	// gloves-off turn: a gloves-off session keeps its own turns.
 	var since []ChannelLine
 	if ingesting {
 		ok := false
@@ -566,25 +576,32 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			}
 		}
 	}
-	if r := m.Referenced; r != nil && b.blockedID(r.ID) {
+	if r := m.Referenced; r != nil && !gloves && b.blockedID(r.ID) {
 		m.Referenced = nil // A reply to a blocked message quotes none of it.
 	}
-	if r := m.Referenced; r != nil && ((r.Author.ID == b.bot() && IsUnsafeReply(r.Text())) || b.UnsafeMessage(r.ID)) {
+	if r := m.Referenced; r != nil && !gloves && ((r.Author.ID == b.bot() && IsUnsafeReply(r.Text())) || b.UnsafeMessage(r.ID)) {
 		// A gloves-off reply, or Joe's own gloves-off message, never
 		// reaches the normal agent: not its text, not its images.
 		m.Referenced = nil
 	}
 	// A server agent sees the message's images and the replied-to
-	// message's, in that order (HOME-939). Bosun's agent gets text only.
+	// message's, in that order (HOME-939). Bosun's agent gets text only,
+	// and so does the gloves-off model: abliteration.ai answers 400 to an
+	// image (docs.abliteration.ai, "Images").
 	var images []TurnImage
 	var missed []string
-	if _, ok := b.Servers[m.GuildID]; ok && b.Images != nil {
+	_, server := b.Servers[m.GuildID]
+	if server && b.Images != nil {
 		as := m.Attachments
 		if r := m.Referenced; m.Type == 19 && r != nil {
 			as = append(append([]Attachment(nil), as...), r.Attachments...)
 		}
-		images, missed = b.Images.Fetch(ctx, as)
-		if len(missed) > 0 {
+		if gloves {
+			missed = imageNames(as)
+		} else {
+			images, missed = b.Images.Fetch(ctx, as)
+		}
+		if len(missed) > 0 && !gloves {
 			l.WarnContext(ctx, "images not attached", "count", len(missed))
 		}
 	}
@@ -599,6 +616,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	var memories []string
 	var err error
 	if q := recallQuery(text, m, since); q != "" {
+		// Recall only reads the bank, so a gloves-off turn recalls too.
 		memories, err = b.Memory.Recall(ctx, m.GuildID, q)
 		if err != nil {
 			// Answer without memory rather than not at all.
@@ -607,8 +625,16 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	} else {
 		l.InfoContext(ctx, "recall skipped: no words to search")
 	}
-	note := b.remember(ctx, l, m, text)
-	research := b.takeResults(m.ChannelID)
+	note := ""
+	var research []ExploreResult
+	if gloves {
+		// Remember retains to Hindsight, so it is off with gloves off. The
+		// research results stay for the channel's next normal turn.
+		research = b.peekResults(m.ChannelID)
+	} else {
+		note = b.remember(ctx, l, m, text)
+		research = b.takeResults(m.ChannelID)
+	}
 	prompt := Prompt(m, b.Places.Lookup(m.GuildID, m.ChannelID), text, memories, since, b.bot(), research...)
 	prompt = withImages(prompt, images, missed)
 	if note != "" {
@@ -619,14 +645,28 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		prompt = SeedNote + "\n\n" + prompt // Trusted, as note is.
 	}
 	var answer string
-	if a, ok := b.Servers[m.GuildID]; ok {
+	attempt := 0
+	switch {
+	case gloves:
+		attempt = b.takeAttempt(m.ID)
+		answer, err = agent.Turn(ctx, key, attemptID(m.ID, attempt), prompt)
+	case agent != nil:
 		// Each channel, a thread included, is one session (Joe, 2026-11-27).
-		answer, err = a.Turn(ctx, m.ChannelID, m.ID, prompt, images...)
-		if session != "" {
-			b.SessionPlaces.Record(session, SessionPlace{Server: m.GuildID, Channel: m.ChannelID})
-		}
-	} else {
+		answer, err = agent.Turn(ctx, key, m.ID, prompt, images...)
+	default:
 		answer, err = b.Agent.Turn(ctx, m.ID, prompt)
+	}
+	if session != "" {
+		b.SessionPlaces.Record(session, SessionPlace{Server: m.GuildID, Channel: m.ChannelID})
+	}
+	if err != nil && gloves {
+		if CreditsExhausted(err) {
+			b.noCredits(ctx, l, m, w, attempt) // credits.go
+			return
+		}
+		l.WarnContext(ctx, "turn failed", "error", err)
+		b.reply(ctx, m, withUnsafeFooter(ReplyFailed, w.end))
+		return
 	}
 	if err != nil {
 		l.WarnContext(ctx, "turn failed", "error", err)
@@ -650,20 +690,33 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	if actor != nil {
 		answer, acts = TakeActions(answer)
 	}
+	var footer time.Time
+	if gloves {
+		footer = w.end
+		if acts.Explore != nil {
+			// The explorer is Claude: a gloves-off question would reach
+			// Anthropic, and its answers the channel's next normal turn.
+			l.InfoContext(ctx, "explore block ignored: no research with gloves off")
+			acts.Explore = nil
+		}
+	}
 	answer, poll := Polls(answer)
 	shown, memo, files := Visuals(ctx, b.Render, answer)
 	shown, _ = PlacePoll(shown, "", nil)
-	done, posted := b.deliver(ctx, l, actor, m, turnTargets(m, since), acts, shown, files, poll)
+	done, posted := b.deliver(ctx, l, actor, m, turnTargets(m, since), acts, shown, files, poll, footer)
 	if poll != nil && !posted.poll {
 		poll = nil // Memory names only a poll that Discord posted.
 	}
 	if !posted.textTried && !posted.poll && !done.Any() {
 		// The answer was only a poll or actions, and Discord did none.
 		if poll == nil && posted.pollTried {
-			b.reply(ctx, m, ReplyPollFailed)
+			b.reply(ctx, m, b.noticeFor(m, ReplyPollFailed))
 		} else {
-			b.reply(ctx, m, ReplyActionFailed)
+			b.reply(ctx, m, b.noticeFor(m, ReplyActionFailed))
 		}
+	}
+	if gloves {
+		return // One-way: no retain and no ingest (HOME-938).
 	}
 	_, answer = PlacePoll("", memo, poll)
 	if tags := done.Tags(); tags != "" {
@@ -708,7 +761,9 @@ type delivered struct {
 // not in targets is ignored. A failed action is
 // logged and skipped. done holds the actions that Discord did. Only Turn
 // calls it: notices, failure replies and operator turns do no actions.
-func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Message, targets Targets, acts Actions, text string, files []File, poll *Poll) (done Actions, posted delivered) {
+// A non-zero footer is a gloves-off window's end: the text and the share
+// confirmation then end with the gloves-off footer (HOME-938).
+func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Message, targets Targets, acts Actions, text string, files []File, poll *Poll, footer time.Time) (done Actions, posted delivered) {
 	target := func(action, label string) string {
 		id, ok := targets.Resolve(label, m.ID)
 		if !ok {
@@ -743,6 +798,7 @@ func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Mes
 	replyID := ""
 	if text != "" || len(files) > 0 || (poll == nil && !acts.Any()) {
 		posted.textTried = true
+		text = withFooter(text, footer)
 		reply := WithImages(NewReply(text, replyTo), text, files)
 		var err error
 		replyID, err = b.post(ctx, actor, channelID, reply)
@@ -811,7 +867,7 @@ func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Mes
 		}
 	}
 	if req := acts.Share; req != nil {
-		asked, replied := b.askShare(ctx, l, actor, m, channelID, *req)
+		asked, replied := b.askShare(ctx, l, actor, m, channelID, *req, footer)
 		if asked {
 			done.Share = req
 		}

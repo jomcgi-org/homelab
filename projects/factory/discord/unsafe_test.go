@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,9 +127,10 @@ func (f *fakeReplies) texts() []string {
 	return out
 }
 
-// Joe's command turns a channel to the unsafe agent until "safe mode"; its
-// turns and replies never reach the normal agent, Hindsight or the ingest
-// buffer, and every unsafe reply has the footer.
+// Joe's command turns a channel to the unsafe agent until "safe mode". Its
+// turns recall and see the channel like a normal turn (Joe, 2026-11-29),
+// but its turns and replies never reach the normal agent, Hindsight or the
+// ingest buffer, and every unsafe reply has the footer.
 func TestUnsafeModeTurnsStayInTheirOwnSilo(t *testing.T) {
 	b, normal, unsafe, mem, rep, _ := unsafeBridge(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -160,7 +162,8 @@ func TestUnsafeModeTurnsStayInTheirOwnSilo(t *testing.T) {
 	key, prompt := unsafe.keys[0], unsafe.prompts[0]
 	unsafe.mu.Unlock()
 	start := time.Date(2026, 11, 17, 12, 5, 0, 0, time.UTC).Unix()
-	if key != channel+"-"+strconv.FormatInt(start, 10) || !strings.Contains(prompt, "the spicy joke") || strings.Contains(prompt, "memories") {
+	if key != channel+"-"+strconv.FormatInt(start, 10) || !strings.Contains(prompt, "the spicy joke") ||
+		!strings.Contains(prompt, `"memories"`) || !strings.Contains(prompt, "channel_messages_since_your_last_turn") {
 		t.Errorf("unsafe turn key %q prompt %q", key, prompt)
 	}
 	normal.mu.Lock()
@@ -170,8 +173,8 @@ func TestUnsafeModeTurnsStayInTheirOwnSilo(t *testing.T) {
 		t.Errorf("the normal agent saw the unsafe turn: %s", normalPrompt)
 	}
 	mem.mu.Lock()
-	if strings.Count(strings.Join(mem.order, ","), "recall") != 1 {
-		t.Errorf("memory calls = %v, want the normal turn's recall only", mem.order)
+	if got := strings.Join(mem.order, ","); got != "recall,recall" {
+		t.Errorf("memory calls = %v, want a recall for each turn and no retain", mem.order)
 	}
 	mem.mu.Unlock()
 	if err := b.Ingest.Flush(context.Background(), guild, channel); err != nil {
@@ -412,5 +415,184 @@ func TestIsUnsafeReplyNeedsTheFooterAsTheLastLine(t *testing.T) {
 		if got := IsUnsafeReply(text); got != want {
 			t.Errorf("IsUnsafeReply(%q) = %v, want %v", text, got, want)
 		}
+	}
+}
+
+// glovesAgent is a gloves-off agent with one session per key that answers
+// with answer.
+type glovesAgent struct {
+	fakeOperator
+	answer string
+}
+
+func (g *glovesAgent) Turn(ctx context.Context, key, id, prompt string, images ...TurnImage) (string, error) {
+	_, _ = g.fakeOperator.Turn(ctx, key, id, prompt, images...)
+	return g.answer, nil
+}
+
+// glovesBridge is unsafeBridge in gloves off, with an Actor, the channel's
+// history and a gloves-off agent that answers with answer.
+func glovesBridge(t *testing.T, answer string) (*Bridge, *fakeSessionAgent, *glovesAgent, *ingestMemory, *offerReplies) {
+	t.Helper()
+	b, normal, _, mem, _, _ := unsafeBridge(t)
+	g := &glovesAgent{answer: answer}
+	b.Unsafe = g
+	rep := &offerReplies{}
+	b.Replies = rep
+	b.SessionPlaces = &SessionPlaces{}
+	b.History = &channelHistory{msgs: []HistoryMessage{said("9", "ann", "the heron is on the roof", 1), bosunSaid("8", 0)}}
+	return b, normal, g, mem, rep
+}
+
+// A gloves-off turn gets the normal turn's prompt: the channel since
+// Bosun's last message, the reply it answers, recall and research results.
+// Its session is recorded for the notes tools, and the research results
+// stay for the next normal turn.
+func TestAGlovesOffTurnGetsTheNormalPromptAndSessionPlace(t *testing.T) {
+	b, normal, g, mem, rep := glovesBridge(t, "sure")
+	b.mu.Lock()
+	b.addResult(channel, ExploreResult{Repo: "a/b", Answer: "the parser is in actions.go"})
+	b.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.Handle(ctx, byJoe(tagged("1", "gloves off")))
+	waitFor(t, func() bool { return len(rep.texts()) == 1 })
+	m := byJoe(tagged("10", "what did ann see?"))
+	m.Type = 19
+	m.Referenced = &Referenced{ID: "9", Author: User{ID: "id-ann", Username: "ann"}, Content: "the heron is on the roof"}
+	b.Handle(ctx, m)
+	waitFor(t, func() bool { return len(rep.texts()) == 2 })
+	g.mu.Lock()
+	prompt, ctxID := g.prompts[0], g.contexts[0]
+	g.mu.Unlock()
+	for _, want := range []string{"channel_messages_since_your_last_turn", "reply_to", `"memories"`, "the parser is in actions.go", "the heron is on the roof"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("gloves-off prompt has no %s: %s", want, prompt)
+		}
+	}
+	if !strings.HasPrefix(prompt, SeedNote) {
+		t.Errorf("a new gloves-off session gets no seed note: %s", prompt)
+	}
+	if place, ok := b.SessionPlaces.Lookup(ctxID); !ok || place.Server != guild || place.Channel != channel {
+		t.Errorf("session place = %+v, %v", place, ok)
+	}
+	mem.mu.Lock()
+	if got := strings.Join(mem.order, ","); got != "recall" {
+		t.Errorf("memory calls = %s, want one recall", got)
+	}
+	mem.mu.Unlock()
+	b.Handle(ctx, byJoe(tagged("11", "gloves on")))
+	waitFor(t, func() bool { return len(rep.texts()) == 3 })
+	b.Handle(ctx, byJoe(tagged("12", "and the research?")))
+	waitFor(t, func() bool { return normal.count() == 1 })
+	cancel()
+	b.Wait()
+	normal.mu.Lock()
+	defer normal.mu.Unlock()
+	if !strings.Contains(normal.prompts[0], "the parser is in actions.go") {
+		t.Errorf("the gloves-off turn took the normal turn's research results: %s", normal.prompts[0])
+	}
+}
+
+// A gloves-off answer does its actions, but every message it posts carries
+// the footer, an explore block is ignored, and "remember" stores nothing.
+func TestAGlovesOffTurnActsButStaysOneWay(t *testing.T) {
+	answer := "the spicy answer\n```react\n{\"emoji\": [\"🔥\"]}\n```\n" + exploreNew
+	b, _, _, mem, rep := glovesBridge(t, answer)
+	b.Config.Explore = ExploreConfig{
+		Agent: explorerRef, Limit: Limit{Count: 2, Window: time.Hour}, Concurrency: 1,
+		Timeout: time.Minute, MaxSessions: 4, TTL: time.Hour, MaxRepoKB: 1 << 20,
+	}
+	explorer := &fakeOperator{}
+	b.Explorer = &Explorer{Agent: explorer, Sessions: &exploreSessions{}, Ref: explorerRef}
+	b.Repos = fakeRepos{"jomcgi-org/homelab": {FullName: "jomcgi-org/homelab", DefaultBranch: "main", SizeKB: 1}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.Handle(ctx, byJoe(tagged("1", "gloves off")))
+	waitFor(t, func() bool { return len(rep.texts()) == 1 })
+	b.Handle(ctx, byJoe(tagged("2", "remember that the spicy joke is mine")))
+	waitFor(t, func() bool { return len(rep.texts()) == 2 })
+	cancel()
+	b.Wait()
+	texts := rep.texts()
+	if !IsUnsafeReply(texts[1]) || !strings.Contains(texts[1], "the spicy answer") || strings.Contains(texts[1], "explore") {
+		t.Errorf("gloves-off reply = %q", texts[1])
+	}
+	rep.mu.Lock()
+	reacts := strings.Join(rep.reacts, ",")
+	rep.mu.Unlock()
+	if !strings.Contains(reacts, channel+"/2 🔥") {
+		t.Errorf("reactions = %s, want 🔥 on the tagged message", reacts)
+	}
+	explorer.mu.Lock()
+	if len(explorer.prompts) != 0 {
+		t.Errorf("a gloves-off turn started research: %q", explorer.prompts)
+	}
+	explorer.mu.Unlock()
+	if err := b.Ingest.Flush(context.Background(), guild, channel); err != nil {
+		t.Fatal(err)
+	}
+	mem.mu.Lock()
+	defer mem.mu.Unlock()
+	for _, r := range mem.retains {
+		if strings.Contains(r.content, "spicy") {
+			t.Errorf("a gloves-off turn retained %q", r.content)
+		}
+	}
+}
+
+// A gloves-off share confirmation and its link post carry the footer, as
+// they name a file the gloves-off agent chose.
+func TestAGlovesOffShareCarriesTheFooter(t *testing.T) {
+	b, _, _, _, rep := glovesBridge(t, "here\n```share\n{\"path\": \"spicy.html\"}\n```")
+	b.Share = &Sharing{BaseURL: "https://artifact.jomcgi.dev", Signer: &fakeSigner{}}
+	b.Config.Guilds[shareGuild] = Guild{}
+	at := func(m Message) Message {
+		m.GuildID, m.ChannelID = shareGuild, shareChannel
+		return m
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.Handle(ctx, at(byJoe(tagged("1", "gloves off"))))
+	waitFor(t, func() bool { return len(rep.texts()) == 1 })
+	b.Handle(ctx, at(byJoe(tagged("2", "share it"))))
+	waitFor(t, func() bool { return len(rep.texts()) == 3 })
+	confirm := ""
+	for i, text := range rep.texts()[1:] {
+		if strings.Contains(text, "spicy.html") {
+			confirm = fmt.Sprintf("o%d", i+2) // offerReplies IDs count from o1.
+			if !IsUnsafeReply(text) {
+				t.Errorf("share confirmation has no footer: %q", text)
+			}
+		}
+	}
+	b.HandleReaction(ctx, reaction(joe, confirm, shareConfirm))
+	waitFor(t, func() bool { return len(rep.texts()) == 4 })
+	cancel()
+	b.Wait()
+	if link := rep.texts()[3]; !strings.Contains(link, "Link to") || !IsUnsafeReply(link) {
+		t.Errorf("share link post = %q", link)
+	}
+}
+
+// A gloves-off turn sends no images, since its model reads text only, and
+// tells the model which ones it cannot see.
+func TestAGlovesOffTurnSendsNoImages(t *testing.T) {
+	b, _, g, _, rep := glovesBridge(t, "sure")
+	b.Images = &ImageFetcher{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.Handle(ctx, byJoe(tagged("1", "gloves off")))
+	waitFor(t, func() bool { return len(rep.texts()) == 1 })
+	m := byJoe(tagged("2", "what is this?"))
+	m.Attachments = []Attachment{{Filename: "cat.png", ContentType: "image/png", URL: "https://cdn.discordapp.com/x/cat.png"}}
+	b.Handle(ctx, m)
+	waitFor(t, func() bool { return len(rep.texts()) == 2 })
+	cancel()
+	b.Wait()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p := g.prompts[0]; !strings.Contains(p, "could not be attached") || !strings.Contains(p, "cat.png") {
+		t.Errorf("gloves-off prompt = %s", p)
 	}
 }
