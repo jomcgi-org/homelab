@@ -210,10 +210,45 @@ entries:
       configuration_stages:
         - !Find [authentik_stages_authenticator_totp.authenticatortotpstage, [name, default-authenticator-totp-setup]]
   - model: authentik_flows.flowstagebinding
+    id: validate-binding
     identifiers:
       target: !KeyOf social-authentication
       stage: !KeyOf validate
       order: 10
+  # Per-person MFA waiver, Joe's decision for one friend (HOME-312 keeps MFA
+  # for everyone else). The waiver applies only to a Discord sign-in by a
+  # listed Discord user ID, and only while every group of the account is a
+  # discord-<server-id> group. Any other grant brings MFA back.
+  - model: authentik_core.group
+    id: mfa-exempt
+    identifiers:
+      name: factory-mfa-exempt
+    attrs:
+      attributes:
+        discord_ids:
+          - "192727936762118145" # Scott
+  - model: authentik_policies_expression.expressionpolicy
+    id: mfa-required
+    identifiers:
+      name: factory-social-mfa-required
+    attrs:
+      expression: |
+        from authentik.core.models import Group
+        user = request.context["pending_user"]
+        exempt = Group.objects.filter(name="factory-mfa-exempt").first()
+        ids = {str(i) for i in (exempt.attributes.get("discord_ids") or [])} if exempt else set()
+        listed = request.context["source"].slug == "discord" and user.username in {"discord-" + i for i in ids}
+        servers_only = not user.groups.exclude(attributes__has_key="discord_server_id").exists()
+        # True runs the MFA stage.
+        return not (listed and servers_only and not user.is_superuser)
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf validate-binding
+      policy: !KeyOf mfa-required
+      order: 0
+    attrs:
+      # An error in the policy keeps MFA on.
+      failure_result: true
   - model: authentik_flows.flowstagebinding
     id: social-login-binding
     identifiers:
