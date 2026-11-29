@@ -992,7 +992,25 @@ reuse state, even after a prolonged persistence failure.
   failed resolution retries after one minute, doubled each time, and stops
   after six tries for that check; a new check or a restart starts again.
   On 2026-11-29 the live comment token replied to a thread on #8823 but
-  could not resolve it (HOME-952). The proxy serves
+  could not resolve it (HOME-952): `resolveReviewThread` answered
+  `FORBIDDEN: Resource not accessible by integration`. GitHub's reference
+  names no permission for that mutation; other projects report that an App
+  token resolves a thread only with `contents: write`.
+  `githubReview.commentContentsWrite` (chart value
+  `reviewer.commentContentsWrite`, default off) adds `contents: write` to
+  the comment token and to no other token. The reviewer agent's
+  `github-git` token and the check token keep `contents: read`, and the
+  config refuses the option under `github` and refuses `contents` in
+  `commentPermissions`. Joe approved this wider token on 2026-11-29 in his
+  session. With the option on, the review broker's comment token could
+  write repository contents. The token stays in the broker, the proxy
+  sends no contents request with it, and the merge queue and branch
+  protection still guard `main`. Activation has two steps, in order:
+  (a) Joe sets the App's Contents permission to "Read and write" and
+  accepts it on the org installation; (b) a values PR sets
+  `reviewer.commentContentsWrite: true`. Before (a), GitHub refuses a
+  token request that asks for `contents: write`, and every reviewer
+  comment fails. The proxy serves
   only these comment operations, and runs only when that login is set. An App without those
   permissions fails only the comment, and the check token never gains
   them. `merge_queues: write` alone does not let this token
@@ -1464,6 +1482,9 @@ Each step is its own PR with live evidence recorded on #7817.
   check. Its 1Password item is `k8s-homelab/factory-review-gh-app`. Joe
   granted issues and pull requests write for PR comments and inline findings.
   [Permission decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-73#comment-474)
+  On 2026-11-29 he approved Contents write for the comment token so it can
+  resolve review threads; the App still holds Contents read until he
+  raises it (HOME-952, "Reviewer App" above).
   Joe requests auto-merge for his own PRs. The connector enqueues factory
   PRs as described under [Merge authority](#merge-authority).
 - **Third-party Apps.** Remove or reduce Apps with write access that are not

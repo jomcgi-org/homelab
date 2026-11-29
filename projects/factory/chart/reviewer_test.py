@@ -226,6 +226,30 @@ def test_comments_are_off_unless_an_author_is_set() -> None:
     assert "connectorPermissions" not in broker
 
 
+def test_comment_contents_write_is_off_unless_set() -> None:
+    # Off (the chart default and the deploy values), the broker config does
+    # not name the option, so the comment token asks for what it did before.
+    values = yaml.safe_load((_CHART / "values.yaml").read_text())
+    assert values["reviewer"]["commentContentsWrite"] is False
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    assert "commentContentsWrite" not in deploy["reviewer"]
+    for docs in (_render([]), _render(["reviewer.commentContentsWrite=false"])):
+        assert (
+            "commentContentsWrite"
+            not in _config(docs, "factory-review-broker", "factory-review-broker")[
+                "githubReview"
+            ]
+        )
+    # On, only the review broker's githubReview gains it: the author broker
+    # and the reviewer's own config do not.
+    docs = _render(["reviewer.commentContentsWrite=true"])
+    review = _config(docs, "factory-review-broker", "factory-review-broker")
+    assert review["githubReview"]["commentContentsWrite"] is True
+    assert "commentPermissions" not in review["githubReview"]
+    assert "commentContentsWrite" not in yaml.safe_dump(_config(docs, "factory-broker"))
+    assert "commentContentsWrite" not in _config(docs, "factory-reviewer")
+
+
 def test_unchanged_tree_reuse_is_off_unless_set() -> None:
     # The chart default sends every head to a full review; the deploy values
     # turn reuse on, and the reviewer reads it from its config.
