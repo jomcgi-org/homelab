@@ -457,7 +457,7 @@ groups:
           action: "Inspect connector logs for the affected dispatch phase and check the coordinator key counter."
           graph: 'max(factory_connector_itsaplan_unavailable{job="factory-connector",phase={{ printf "%q" $labels.phase }}})'
           threshold: "1"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#home-385-rollout-verification"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage"
           summary: "Factory {{ $labels.phase }} has been failing on itsaplan for ten minutes"
   - name: factory-dispatch
     interval: 10s

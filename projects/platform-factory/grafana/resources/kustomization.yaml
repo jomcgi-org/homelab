@@ -59,3 +59,4 @@ configMapGenerator:
       - runbooks/FactoryEgressIPChanged.json
       - runbooks/CloudflareCredentialRefused.json
       - runbooks/ArgoCDAppStuck.json
+      - runbooks/FactoryItsaplanOutage.json
