@@ -1,0 +1,39 @@
+# kube-state-metrics' custom resource config: each Argo CD Application's sync
+# status, health status and last operation phase, for ArgoCDAppStuck
+# (HOME-950). Argo CD's own metrics have no operation phase.
+kind: CustomResourceStateMetrics
+spec:
+  resources:
+    - groupVersionKind:
+        group: argoproj.io
+        version: v1alpha1
+        kind: Application
+      metricNamePrefix: argocd_application
+      labelsFromPath:
+        name: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: sync_status
+          help: The Application's sync status.
+          each:
+            type: StateSet
+            stateSet:
+              labelName: status
+              path: [status, sync, status]
+              list: [Synced, OutOfSync, Unknown]
+        - name: health_status
+          help: The Application's health status.
+          each:
+            type: StateSet
+            stateSet:
+              labelName: status
+              path: [status, health, status]
+              list: [Healthy, Progressing, Degraded, Suspended, Missing, Unknown]
+        - name: operation_phase
+          help: The phase of the Application's last or current sync operation.
+          each:
+            type: StateSet
+            stateSet:
+              labelName: phase
+              path: [status, operationState, phase]
+              list: [Running, Terminating, Failed, Error, Succeeded]

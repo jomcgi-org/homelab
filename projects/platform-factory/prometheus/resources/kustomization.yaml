@@ -22,6 +22,10 @@ configMapGenerator:
     files:
       - prometheus.yml
       - rules.yml
+  - name: kube-state-metrics-config
+    namespace: prometheus
+    files:
+      - argocd.yaml=kube-state-metrics-argocd.yaml
   - name: alertmanager-config
     namespace: prometheus
     files:

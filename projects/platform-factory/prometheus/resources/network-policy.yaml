@@ -97,14 +97,6 @@ spec:
               protocol: TCP
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: argocd
-            app.kubernetes.io/name: argocd-application-controller
-      toPorts:
-        - ports:
-            - port: "8082"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-broker
       toPorts:

@@ -983,33 +983,67 @@ tests:
               description: 'Public readers see an old status. Runbook: projects/factory-cluster/README.md, "Alerts".'
 
 
-  # ArgoCDAppStuck: an app that is not Synced, or Degraded, Missing or
-  # Progressing, for 1 h. software-factory is OutOfSync for 40 min and then
-  # OutOfSync and Progressing: the state change keeps the timer, and the
-  # message names the new state and its failed syncs. substrate is Synced
-  # but Degraded. grafana is OutOfSync for 30 min, Synced for 5 min, then
-  # OutOfSync again, so its timer restarts. factory (Synced, Healthy) and
-  # kargo (Synced, Unknown health) never fire.
+  # ArgoCDAppStuck, on the series kube-state-metrics reads from each
+  # Application. software-factory replays 2026-11-28: a sync Running from
+  # 0 min (its retries) that Failed at 63 min, with the app OutOfSync; the
+  # move to Failed keeps the timer. substrate is Degraded. None of these
+  # fire: factory-db (OutOfSync after a Succeeded sync, drift), grimoire
+  # (Failed and OutOfSync for 40 min, then fixed), kargo (last operation
+  # Failed, app Synced) and home-assistant (a 30 min sync that succeeds).
   - interval: 1m
     input_series:
-      - series: 'argocd_app_info{job="argocd-application-controller",name="software-factory",sync_status="OutOfSync",health_status="Healthy"}'
-        values: "1x39"
-      - series: 'argocd_app_info{job="argocd-application-controller",name="software-factory",sync_status="OutOfSync",health_status="Progressing"}'
-        values: "_x40 1x50"
-      - series: 'argocd_app_sync_total{job="argocd-application-controller",name="software-factory",phase="Failed"}'
-        values: "0+1x5 5x85"
-      - series: 'argocd_app_sync_total{job="argocd-application-controller",name="software-factory",phase="Succeeded"}'
-        values: "3x90"
-      - series: 'argocd_app_info{job="argocd-application-controller",name="substrate",sync_status="Synced",health_status="Degraded"}'
-        values: "1x90"
-      - series: 'argocd_app_info{job="argocd-application-controller",name="grafana",sync_status="OutOfSync",health_status="Healthy"}'
-        values: "1x30 _x5 1x55"
-      - series: 'argocd_app_info{job="argocd-application-controller",name="grafana",sync_status="Synced",health_status="Healthy"}'
-        values: "_x31 1x4 _x55"
-      - series: 'argocd_app_info{job="argocd-application-controller",name="factory",sync_status="Synced",health_status="Healthy"}'
-        values: "1x90"
-      - series: 'argocd_app_info{job="argocd-application-controller",name="kargo",sync_status="Synced",health_status="Unknown"}'
-        values: "1x90"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="software-factory",status="OutOfSync"}'
+        values: "1x100"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="software-factory",status="Synced"}'
+        values: "0x100"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="software-factory",status="Healthy"}'
+        values: "1x100"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="software-factory",phase="Running"}'
+        values: "1x62 0x37"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="software-factory",phase="Failed"}'
+        values: "0x62 1x37"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="software-factory",phase="Succeeded"}'
+        values: "0x100"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="factory-db",status="OutOfSync"}'
+        values: "1x100"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="factory-db",status="Healthy"}'
+        values: "1x100"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="factory-db",phase="Succeeded"}'
+        values: "1x100"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="substrate",status="Synced"}'
+        values: "1x100"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="substrate",status="Degraded"}'
+        values: "1x100"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="substrate",phase="Succeeded"}'
+        values: "1x100"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="grimoire",status="OutOfSync"}'
+        values: "1x40 0x59"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="grimoire",status="Synced"}'
+        values: "0x40 1x59"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="grimoire",status="Healthy"}'
+        values: "1x100"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="grimoire",phase="Failed"}'
+        values: "1x40 0x59"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="grimoire",phase="Succeeded"}'
+        values: "0x40 1x59"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="kargo",status="Synced"}'
+        values: "1x100"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="kargo",status="Healthy"}'
+        values: "1x100"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="kargo",phase="Failed"}'
+        values: "1x100"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="home-assistant",status="OutOfSync"}'
+        values: "1x30 0x69"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="home-assistant",status="Synced"}'
+        values: "0x30 1x69"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="home-assistant",status="Progressing"}'
+        values: "1x30 0x69"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="home-assistant",status="Healthy"}'
+        values: "0x30 1x69"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="home-assistant",phase="Running"}'
+        values: "1x30 0x69"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="home-assistant",phase="Succeeded"}'
+        values: "0x30 1x69"
     alert_rule_test:
       - eval_time: 59m
         alertname: ArgoCDAppStuck
@@ -1022,22 +1056,22 @@ tests:
               name: software-factory
             exp_annotations:
               action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
-              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="software-factory"})'
+              graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
-              summary: "Argo CD app software-factory has been OutOfSync and Progressing for over 1 h, with 5 failed sync(s) in 2 h (threshold 1 h)"
+              summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync OutOfSync, health Healthy, last operation Running"
               description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
           - exp_labels:
               severity: warning
               name: substrate
             exp_annotations:
               action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
-              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="substrate"})'
+              graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="substrate"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
-              summary: "Argo CD app substrate has been Synced and Degraded for over 1 h (threshold 1 h)"
+              summary: "Argo CD app substrate has been stuck for over 1 h (threshold 1 h): sync Synced, health Degraded, last operation Succeeded"
               description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
-      - eval_time: 90m
+      - eval_time: 99m
         alertname: ArgoCDAppStuck
         exp_alerts:
           - exp_labels:
@@ -1045,42 +1079,45 @@ tests:
               name: software-factory
             exp_annotations:
               action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
-              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="software-factory"})'
+              graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
-              summary: "Argo CD app software-factory has been OutOfSync and Progressing for over 1 h, with 5 failed sync(s) in 2 h (threshold 1 h)"
+              summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync OutOfSync, health Healthy, last operation Failed"
               description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
           - exp_labels:
               severity: warning
               name: substrate
             exp_annotations:
               action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
-              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="substrate"})'
+              graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="substrate"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
-              summary: "Argo CD app substrate has been Synced and Degraded for over 1 h (threshold 1 h)"
+              summary: "Argo CD app substrate has been stuck for over 1 h (threshold 1 h): sync Synced, health Degraded, last operation Succeeded"
               description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
+      - eval_time: 99m
+        alertname: ArgoCDAppMetricsMissing
+        exp_alerts: []
 
-  # ArgoCDMetricsScrapeDown: the controller's scrape fails from 5 min on.
+  # ArgoCDAppMetricsMissing: no Application series at all.
   - interval: 1m
     input_series:
-      - series: 'up{job="argocd-application-controller",pod="argocd-application-controller-0"}'
-        values: "1x4 0x20"
+      - series: 'up{job="kube-state-metrics"}'
+        values: "1x20"
     alert_rule_test:
-      - eval_time: 19m
-        alertname: ArgoCDMetricsScrapeDown
+      - eval_time: 14m
+        alertname: ArgoCDAppMetricsMissing
         exp_alerts: []
-      - eval_time: 20m
-        alertname: ArgoCDMetricsScrapeDown
+      - eval_time: 15m
+        alertname: ArgoCDAppMetricsMissing
         exp_alerts:
           - exp_labels:
               severity: warning
             exp_annotations:
-              action: "Check that argocd-application-controller-0 is ready and that Prometheus can reach its port 8082."
-              graph: 'count(up{job="argocd-application-controller"} == 1) or vector(0)'
+              action: "Check the kube-state-metrics logs for its custom resource config and its access to applications.argoproj.io."
+              graph: 'count(argocd_application_sync_status{job="kube-state-metrics"}) or vector(0)'
               threshold: "1"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory-cluster/README.md#argocdappstuck"
-              summary: "Prometheus scrapes 0 Argo CD application controller(s) (minimum 1), so ArgoCDAppStuck cannot fire"
+              summary: "Prometheus has 0 Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
 
   - interval: 1m
     input_series:

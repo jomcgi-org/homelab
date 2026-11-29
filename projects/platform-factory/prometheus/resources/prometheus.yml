@@ -204,31 +204,6 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_node_name]
         target_label: node
 
-  # Argo CD's application controller: each Application's sync and health
-  # status (argocd_app_info) and its sync results (argocd_app_sync_total), for
-  # ArgoCDAppStuck (HOME-950). The other series are dropped.
-  - job_name: argocd-application-controller
-    kubernetes_sd_configs:
-      - role: pod
-        namespaces:
-          names: [argocd]
-        selectors:
-          - role: pod
-            label: app.kubernetes.io/name=argocd-application-controller
-    relabel_configs:
-      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
-        regex: metrics;8082
-        action: keep
-      - source_labels: [__meta_kubernetes_pod_phase]
-        regex: Running
-        action: keep
-      - source_labels: [__meta_kubernetes_pod_name]
-        target_label: pod
-    metric_relabel_configs:
-      - source_labels: [__name__]
-        regex: argocd_app_info|argocd_app_sync_total
-        action: keep
-
   # Scanner pods expose metrics on a separate listener from gRPC requests.
   - job_name: egress-scan
     kubernetes_sd_configs:
