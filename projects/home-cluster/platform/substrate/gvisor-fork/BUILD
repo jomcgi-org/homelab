@@ -4,6 +4,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # The staging script runs in a container, not under Bazel; the test reads it
 # through the glob below.
 # gazelle:exclude assets
+# gazelle:exclude code-runner
 # gazelle:exclude conformance
 # gazelle:exclude latency
 # gazelle:exclude x5
@@ -31,6 +32,7 @@ py_test(
         "*.yaml",
         "assets/*",
         "conformance/*",
+        "code-runner/template.yaml.in",
         "latency/*",
         "x5/*",
     ]) + [

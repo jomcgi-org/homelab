@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import test from "node:test";
+import { createServer, run } from "./server.mjs";
+
+test("parallel MCP calls and limits", async (t) => {
+  const calls = [];
+  const server = http.createServer(async (req, res) => {
+    if (req.method !== "POST") return res.writeHead(405).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { method, params, id } = JSON.parse(Buffer.concat(chunks));
+    function reply(result) {
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    }
+    if (method === "initialize")
+      reply({
+        protocolVersion: "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: { name: "fixture", version: "1" },
+      });
+    else if (method === "tools/list")
+      reply({
+        tools: ["first", "second"].map((name) => ({
+          name,
+          inputSchema: { type: "object" },
+        })),
+      });
+    else if (method === "tools/call") {
+      calls.push(() =>
+        reply({ content: [{ type: "text", text: params.name }] }),
+      );
+      if (calls.length === 2) calls.splice(0).forEach((send) => send());
+    } else res.writeHead(202).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const endpoints = ["http://127.0.0.1:" + server.address().port];
+  const script =
+    'const results: unknown[] = await Promise.all([codemode.first({}),codemode.second({})]); print(results.map(x=>x.content[0].text).join(" ")); return "hidden";';
+  assert.equal(await run({ endpoints, script }, 5000), "first second\n");
+  await assert.rejects(
+    run({ endpoints, script: "for(let i=0;i<101;i++) codemode.first({});" }),
+    /100 tool call/,
+  );
+});
+test("UTF-8 output budget", async () => {
+  await assert.rejects(
+    run({
+      script: 'try { print("é".repeat(32768)); } catch { while (true) {} }',
+    }),
+    /64 KiB/,
+  );
+});
+test("wall deadline interrupts synchronous scripts", async () => {
+  await assert.rejects(
+    run({ script: "while(true) {}" }, 1500),
+    /wall time limit/,
+  );
+});
+
+test("a waiting child serves probes and consumes one gate request", async (t) => {
+  const child = createServer();
+  await new Promise((resolve) => child.listen(0, "127.0.0.1", resolve));
+  t.after(() => child.close());
+  const url = "http://127.0.0.1:" + child.address().port;
+  assert.equal(await (await fetch(url + "/healthz")).text(), "ok");
+  const response = await fetch(url + "/scan", {
+    method: "POST",
+    body: JSON.stringify({ script: 'print("received"); return "hidden"' }),
+  });
+  assert.deepEqual(await response.json(), { output: "received\n" });
+  await assert.rejects(fetch(url + "/run", { method: "POST" }));
+});

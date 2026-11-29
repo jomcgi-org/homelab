@@ -899,7 +899,7 @@ if verb == ["create", "atespace"]:
 if verb == ["create", "actor-template"]:
     text = open(a[3]).read()
     bad = ("API_TOKEN" in text or "singleUse: false" in text
-           or "FORK_EGRESS_GATEWAY" in text)
+           or ("FORK_EGRESS_GATEWAY" in text and not env("FAKE_GATEWAY_SUPPORTED")))
     # apivalidation/fork.go: a template with fork_config must disable golden
     # snapshots. The real API refused the first conformance run for this.
     golden = ("GOLDEN_SNAPSHOT_MODE_DISABLED" in text
@@ -1015,6 +1015,7 @@ def _conformance(tmp_path: Path, template=None, **env):
     run = subprocess.run(
         [sys.executable, "-I", str(_CONFORMANCE)],
         env={
+            "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", ""),
             "ATE_BIN": str(fake),
             "FAKE_STATE": str(state),
             "TEMPLATE_FILE": str(path),
@@ -1064,6 +1065,23 @@ def test_conformance_passes_all_eight_checks(tmp_path: Path) -> None:
     # Every call carries --preview: the API refuses fork actors without it.
     assert all(c.startswith("preview ") for c in state["calls"])
     # Both atespaces went, so no actor or template was left to refuse it.
+    assert _nothing_left(state)
+
+
+def test_code_runner_fork_conformance(tmp_path: Path) -> None:
+    source = (_HERE / "code-runner/template.yaml.in").read_text()
+    template = source.replace("IMAGE_REF", "example.invalid/runner@sha256:" + "a" * 64)
+    assert _fork_template_errors(yaml.safe_load(template)) == []
+    run, state = _conformance(
+        tmp_path,
+        template,
+        TEMPLATE="code-runner",
+        ATESPACE="code-runner-conformance",
+        OTHER_ATESPACE="code-runner-conformance-other",
+        FAKE_GATEWAY_SUPPORTED="1",
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "event=summary result=ok" in run.stdout
     assert _nothing_left(state)
 
 
