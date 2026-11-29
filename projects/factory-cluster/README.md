@@ -1411,6 +1411,7 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
 | `PodsUnschedulable` | At least one pod has been unschedulable (the state of a `FailedScheduling` event) for 20 min |
 | `CNPGBackupRetentionExceeded` | Oldest recoverable point exceeds 3 days for kagent-pg or 16 days for factory-db or authentik-pg for 1 hour |
 | `ArgoCDAppStuck` | An Argo CD Application is not `Synced`, or its health is `Degraded`, `Missing` or `Progressing`, for 1 h (warning). The message names the app, its sync and health status, and the failed syncs of the last 2 h |
+| `ArgoCDMetricsScrapeDown` | Prometheus scrapes no Argo CD application controller for 15 min (warning), so `ArgoCDAppStuck` cannot fire |
 | `KagentSuspendTimedOut` | A `SuspendActor` call passed the controller's 120-second deadline. Each scrape (30 s) that shows more timeouts sends one message with the count, so two timeouts in one scrape give one message. The alert ends an hour later and sends nothing then |
 | `FactoryItsaplanOutage` | A connector dispatch phase has been failing on itsaplan for 10 min. Check the named phase in connector logs and sample the coordinator key counter using the [HOME-385 procedure](../factory/deploy/notify.md#home-385-rollout-verification). |
 | `FactoryCodexQuotaLow` | A Codex grant has used 90% or more of a quota window for 5 min |
@@ -1449,6 +1450,11 @@ OutOfSync is drift: fix the manifest, because Sync does not clear it. A
 completed one-time Job (a gate run) whose result is read from its log carries
 `argocd.argoproj.io/ignore-healthcheck: "true"`, so its failure does not make
 the app Degraded.
+
+`ArgoCDMetricsScrapeDown` means `ArgoCDAppStuck` is blind. Check that
+`argocd-application-controller-0` is ready and serves port 8082, and that the
+Prometheus policies in `prometheus/resources/network-policy.yaml` and
+`scrape-ingress.yaml` still admit it.
 
 #### Writing an alert
 

@@ -421,6 +421,18 @@ groups:
             Argo CD stops automated retries after retry.limit and does not
             sync the same revision again by itself. Runbook:
             projects/factory-cluster/README.md, "Alerts".
+      # Without the scrape, ArgoCDAppStuck matches nothing and stays silent.
+      - alert: ArgoCDMetricsScrapeDown
+        expr: (count(up{job="argocd-application-controller"} == 1) or vector(0)) < 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          action: "Check that argocd-application-controller-0 is ready and that Prometheus can reach its port 8082."
+          graph: 'count(up{job="argocd-application-controller"} == 1) or vector(0)'
+          threshold: "1"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory-cluster/README.md#argocdappstuck"
+          summary: "Prometheus scrapes {{ $value }} Argo CD application controller(s) (minimum 1), so ArgoCDAppStuck cannot fire"
 
   - name: factory-connector
     rules:
