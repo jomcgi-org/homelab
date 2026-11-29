@@ -554,7 +554,7 @@ prefix ages out only by hand.
 
 Retry the Authentik sync if `authentik-pg-wait-for-key` exceeds its 30-minute deadline. Check that garage-init filled all three fields in `authentik/authentik-pg-s3`.
 
-After rollout, confirm three healthy instances, `ContinuousArchiving=True`
+After rollout, confirm two healthy instances, `ContinuousArchiving=True`
 and a completed base backup in Garage. Recovery also needs the existing
 `authentik-secrets`, including `AUTHENTIK_SECRET_KEY` and the OIDC client
 secrets. Their 1Password copies and an isolated restore drill remain on

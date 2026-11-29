@@ -1,7 +1,7 @@
 # kagent's PostgreSQL: two instances, with WAL archiving and daily base
-# backups to Garage (projects/factory-cluster/README.md, "Postgres"). Data
-# recovery matters, high availability does not: a lost node or volume means
-# a restore from Garage. Garage runs on the same three nodes, so the backups
+# backups to Garage (projects/factory-cluster/README.md, "Postgres"). A
+# lost node fails over to the replica; losing both instances means a
+# restore from Garage. Garage runs on the same three nodes, so the backups
 # survive losing a node, not losing the cluster.
 #
 # It runs in its own namespace, kagent-pg: the kagent controller can read
