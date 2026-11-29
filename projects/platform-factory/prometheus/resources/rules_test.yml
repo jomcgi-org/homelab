@@ -1061,6 +1061,27 @@ tests:
               summary: "Argo CD app substrate has been Synced and Degraded for over 1 h (threshold 1 h)"
               description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
 
+  # ArgoCDMetricsScrapeDown: the controller's scrape fails from 5 min on.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="argocd-application-controller",pod="argocd-application-controller-0"}'
+        values: "1x4 0x20"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: ArgoCDMetricsScrapeDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ArgoCDMetricsScrapeDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Check that argocd-application-controller-0 is ready and that Prometheus can reach its port 8082."
+              graph: 'count(up{job="argocd-application-controller"} == 1) or vector(0)'
+              threshold: "1"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory-cluster/README.md#argocdappstuck"
+              summary: "Prometheus scrapes 0 Argo CD application controller(s) (minimum 1), so ArgoCDAppStuck cannot fire"
+
   - interval: 1m
     input_series:
       - series: 'kube_deployment_status_replicas_available{namespace="prometheus",deployment="alert-relay"}'
