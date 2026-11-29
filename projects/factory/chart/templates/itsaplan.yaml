@@ -138,6 +138,23 @@ metadata:
     {{- include "factory.itsaplanKeep" $ | nindent 4 }}
 type: Opaque
 {{- end }}
+{{- if not .Values.semgrepSync.enabled }}
+---
+# The Semgrep sync's key stays when the sync is off, because Prune=false keeps
+# it. Declare it still, or the Application stays OutOfSync on an extraneous
+# Secret and ArgoCDAppStuck fires (HOME-950).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "factory.itsaplanAgentSecret" "intsec-sync" }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.itsaplanKeep" . | nindent 4 }}
+type: Opaque
+{{- end }}
 ---
 # Not mounted by the workloads: they never call the Kubernetes API.
 apiVersion: v1
