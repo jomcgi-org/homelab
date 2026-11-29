@@ -210,6 +210,10 @@ an enrolled device. A new user without a device sees a pending-access message.
 After a group grant, a user without a device sets up TOTP before receiving a session.
 The validate stage keeps `not_configured_action: configure`, so social sign-in
 keeps the second factor.
+One exception: a Discord user ID listed in the `discord_ids` attribute of the
+`factory-mfa-exempt` group skips the validate stage while every group of the
+account is a `discord-<server-id>` group. Any other grant, or an error in the
+policy, brings MFA back. Joe added one friend on 2026-11-29.
 [Joe's MFA decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-312#comment-3910).
 [Source flow routing](https://github.com/goauthentik/authentik/blob/version/2026.5.6/authentik/core/sources/flow_manager.py#L151-L170)
 and [MFA stage behavior](https://github.com/goauthentik/authentik/blob/version/2026.5.6/authentik/stages/authenticator_validate/stage.py#L259-L291).

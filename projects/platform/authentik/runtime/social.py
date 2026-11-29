@@ -320,3 +320,45 @@ def exercise_server_groups():
 
 
 exercise_server_groups()
+
+
+def exercise_mfa_waiver():
+    # A listed Discord ID signs in without MFA while every group is a
+    # discord-<server-id> group. An unlisted user still sets up TOTP, and
+    # any other grant brings MFA back for the listed user.
+    homelab = "1501965852042330302"
+    exempt = Group.objects.get(name="factory-mfa-exempt")
+    exempt.attributes["discord_ids"] = [*exempt.attributes["discord_ids"], "71"]
+    exempt.save()
+    url = executor("authentication")
+    for identifier in ("71", "72"):
+        browser = Client(HTTP_HOST="localhost")
+        email = f"waiver{identifier}@example.org"
+        response = callback(browser, identifier, email, guilds=(homelab,))
+        assert response.status_code == 302
+        advance(browser, browser.get(executor("enrollment")))
+        browser = Client(HTTP_HOST="localhost")
+        response = callback(browser, identifier, email, guilds=(homelab,))
+        assert response.status_code == 302
+        result = advance(browser, browser.get(url))
+        if identifier == "71":
+            assert result["component"] == "xak-flow-redirect", result
+            assert sessions("discord-71") == 1
+        else:
+            assert result["component"] == "ak-stage-authenticator-totp", result
+            assert sessions("discord-72") == 0
+
+    user = User.objects.get(username="discord-71")
+    user.groups.add(Group.objects.get(name="factory-kube-viewers"))
+    browser = Client(HTTP_HOST="localhost")
+    assert (
+        callback(browser, "71", "waiver71@example.org", guilds=(homelab,)).status_code
+        == 302
+    )
+    assert advance(browser, browser.get(url))["component"] == (
+        "ak-stage-authenticator-totp"
+    )
+    assert sessions("discord-71") == 1
+
+
+exercise_mfa_waiver()

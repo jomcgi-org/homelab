@@ -184,3 +184,40 @@ def test_edge_token_carries_only_the_groups_the_edge_checks():
     claims = run(mapping["expression"], request=SimpleNamespace(user=user))
     assert claims["groups"] == ["authentik Admins", "discord-1501965852042330302"]
     assert claims["preferred_username"] == "discord-7"
+
+
+def test_mfa_waiver_covers_only_listed_discord_ids_with_server_groups():
+    social = by_id("factory-social.yaml")
+    binding = next(
+        e
+        for e in entries("factory-social.yaml")
+        if e["model"] == "authentik_policies.policybinding"
+        and e["identifiers"]["policy"].value == "mfa-required"
+    )
+    assert binding["identifiers"]["target"].value == "validate-binding"
+    # An error in the policy keeps MFA on.
+    assert binding["attrs"]["failure_result"] is True
+    listed = social["mfa-exempt"]["attrs"]["attributes"]["discord_ids"]
+    assert all(isinstance(i, str) and i.isdigit() for i in listed)
+    expression = social["mfa-required"]["attrs"]["expression"]
+    exempt = SimpleNamespace(attributes={"discord_ids": ["71"]})
+
+    def requires_mfa(username, slug="discord", other_groups=False, admin=False):
+        user = Mock(username=username, is_superuser=admin)
+        user.groups.exclude.return_value.exists.return_value = other_groups
+        models = SimpleNamespace(Group=Mock())
+        models.Group.objects.filter.return_value.first.return_value = exempt
+        request = SimpleNamespace(
+            context={"pending_user": user, "source": SimpleNamespace(slug=slug)}
+        )
+        with patch.dict("sys.modules", {"authentik.core.models": models}):
+            result = run(expression, request=request)
+        user.groups.exclude.assert_called_with(attributes__has_key="discord_server_id")
+        return result
+
+    assert not requires_mfa("discord-71")
+    assert requires_mfa("discord-72")
+    assert requires_mfa("discord-710")
+    assert requires_mfa("discord-71", slug="github")
+    assert requires_mfa("discord-71", other_groups=True)
+    assert requires_mfa("discord-71", admin=True)
