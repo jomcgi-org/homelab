@@ -218,7 +218,7 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 			// Mints for the comment proxy only; it never runs, so it writes
 			// no agent Secret.
 			d.commentMinter = &github.Minter{
-				App: app, Bindings: cfg.ReviewBindings, ConnectorPermissions: r.CommentPermissions,
+				App: app, Bindings: cfg.ReviewBindings, ConnectorPermissions: r.CommentTokenPermissions(),
 				ConnectorMinLife: 15 * time.Minute, TokenKind: "reviewer_comment", Metrics: m, Logger: logger,
 			}
 			d.comments = &github.CommentProxy{Minter: d.commentMinter, Author: r.CommentAuthor, Logger: logger}

@@ -392,3 +392,9 @@ invariants:
   - projects/factory/discord/notification.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-952-1
+  statement: Contents write reaches a reviewer App token only through commentContentsWrite, which widens the broker-held comment token alone.
+  mechanism:
+  - projects/factory/broker/config/config.go
+  test: //projects/factory/broker/config:config_test
+  state: live

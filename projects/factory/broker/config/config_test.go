@@ -2,6 +2,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,8 @@ func TestLoadRejects(t *testing.T) {
 		"comment workflows": "namespace: f\ngithubReview: {privateKeyFile: /r, appId: '9', installationId: '3', commentPermissions: {issues: write, workflows: write}}\n",
 		"comment pushes":    "namespace: f\ngithubReview: {privateKeyFile: /r, appId: '9', installationId: '3', commentPermissions: {contents: write}}\n",
 		"author comments":   "namespace: f\ngithub: {commentPermissions: {issues: write}}\n",
+		"author contents":   "namespace: f\ngithub: {commentContentsWrite: true}\n",
+		"contents no token": "namespace: f\ngithubReview: {privateKeyFile: /r, appId: '9', installationId: '3', commentPermissions: {}, commentContentsWrite: true}\n",
 		"review namespace":  "namespace: f\nbindings: [{name: a, namespace: n, repository: o/a}]\ngithubReview: {privateKeyFile: /r, appId: '9', installationId: '3'}\nreviewBindings: [{name: a, namespace: n, repository: o/a}]\n",
 		"review subject":    "namespace: f\ngithubReview: {privateKeyFile: /r, appId: '9', installationId: '3'}\ntokenReview: {connectorSubjects: [s], reviewerSubjects: [s]}\n",
 	} {
@@ -93,6 +96,23 @@ func TestLoadRejects(t *testing.T) {
 		c.GitHubReview.CommentPermissions["pull_requests"] != "write" {
 		t.Fatalf("reviewer config = %+v, %v", c.GitHubReview, err)
 	}
+	// Off, the comment token asks for what it did before the option existed.
+	base, err := Load(write(t, "b.yaml", review), func(string) string { return "" })
+	if err != nil || base.GitHubReview.CommentContentsWrite ||
+		!maps.Equal(base.GitHubReview.CommentTokenPermissions(), map[string]string{"issues": "write", "pull_requests": "write"}) {
+		t.Fatalf("comment token permissions = %v, %v", base.GitHubReview.CommentTokenPermissions(), err)
+	}
+	// On, only the comment token gains contents write.
+	wide := strings.Replace(review, "installationId: '3'}", "installationId: '3', commentContentsWrite: true}", 1)
+	if c, err := Load(write(t, "w.yaml", wide), func(string) string { return "" }); err != nil ||
+		!maps.Equal(c.GitHubReview.CommentTokenPermissions(), map[string]string{"issues": "write", "pull_requests": "write", "contents": "write"}) ||
+		!maps.Equal(c.GitHubReview.CommentPermissions, base.GitHubReview.CommentPermissions) ||
+		!maps.Equal(c.GitHubReview.AgentPermissions, base.GitHubReview.AgentPermissions) ||
+		!maps.Equal(c.GitHubReview.ConnectorPermissions, base.GitHubReview.ConnectorPermissions) ||
+		!maps.Equal(c.GitHub.AgentPermissions, base.GitHub.AgentPermissions) ||
+		!maps.Equal(c.GitHub.ConnectorPermissions, base.GitHub.ConnectorPermissions) {
+		t.Fatalf("contents write config = %+v, %v", c.GitHubReview, err)
+	}
 	// An explicit empty map turns the comment token off.
 	off := strings.Replace(review, "installationId: '3'}", "installationId: '3', commentPermissions: {}}", 1)
 	if c, err := Load(write(t, "o.yaml", off), func(string) string { return "" }); err != nil || len(c.GitHubReview.CommentPermissions) != 0 {
@@ -101,7 +121,7 @@ func TestLoadRejects(t *testing.T) {
 	if c, err := Load(write(t, "e.yaml", "namespace: f\ncodex: {reasoningEffort: xhigh}\n"), func(string) string { return "" }); err != nil || c.Codex.ReasoningEffort != "xhigh" {
 		t.Fatalf("xhigh effort = %q, %v", c.Codex.ReasoningEffort, err)
 	}
-	_, err := Load("", func(k string) string { return map[string]string{"POD_NAMESPACE": "factory"}[k] })
+	_, err = Load("", func(k string) string { return map[string]string{"POD_NAMESPACE": "factory"}[k] })
 	if err != nil {
 		t.Fatalf("defaults with POD_NAMESPACE: %v", err)
 	}

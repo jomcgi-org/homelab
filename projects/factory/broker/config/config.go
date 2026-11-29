@@ -1,4 +1,5 @@
 // invariant: FACT-4
+// invariant: HOME-952-1
 // Package config loads the factory credential broker's configuration from a
 // YAML (or JSON) file, with environment overrides for deployment values.
 package config
@@ -7,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -152,9 +154,28 @@ type GitHub struct {
 	// fails only the comment. The token never leaves the broker. Only
 	// githubReview has them; empty writes no comments.
 	CommentPermissions map[string]string `json:"commentPermissions"`
+	// CommentContentsWrite adds contents write to the comment token, and to
+	// no other token, so the broker can resolve a cleared finding's review
+	// thread: GitHub refused that with FORBIDDEN from issues and
+	// pull_requests write alone (2026-11-29, HOME-952). Only githubReview
+	// has it. Turn it on only after the reviewer App holds Contents write:
+	// GitHub refuses a token request that asks for more than the App has,
+	// and then every reviewer comment fails.
+	CommentContentsWrite bool `json:"commentContentsWrite"`
 	// CommentAuthor is the reviewer App's bot login. The broker edits only
 	// a comment this login wrote. Empty writes no comments.
 	CommentAuthor string `json:"commentAuthor"`
+}
+
+// CommentTokenPermissions are the permissions the broker asks for the
+// reviewer's comment token: CommentPermissions, with contents write when
+// CommentContentsWrite is set.
+func (g GitHub) CommentTokenPermissions() map[string]string {
+	perms := maps.Clone(g.CommentPermissions)
+	if g.CommentContentsWrite && len(perms) > 0 {
+		perms["contents"] = "write"
+	}
+	return perms
 }
 
 // Binding is one repository binding: the access boundary for an agent.
@@ -402,8 +423,8 @@ func (c Config) Validate() error {
 	if c.GitHubEnabled() && (c.GitHub.AppID == "" || c.GitHub.InstallationID == "") {
 		errs = append(errs, errors.New("github appId and installationId are required with a private key"))
 	}
-	if len(c.GitHub.CommentPermissions) > 0 || c.GitHub.CommentAuthor != "" {
-		errs = append(errs, errors.New("github.commentPermissions and commentAuthor: only the reviewer App's githubReview writes comments"))
+	if len(c.GitHub.CommentPermissions) > 0 || c.GitHub.CommentAuthor != "" || c.GitHub.CommentContentsWrite {
+		errs = append(errs, errors.New("github.commentPermissions, commentAuthor and commentContentsWrite: only the reviewer App's githubReview writes comments"))
 	}
 	errs = append(errs, c.validateReview()...)
 	seen, namespaces := map[string]bool{}, map[string]bool{}
@@ -461,10 +482,15 @@ func (c Config) validateReview() []error {
 		}
 	}
 	// Its comment token may write only issues and pull_requests, which a PR
-	// conversation comment needs; contents or workflows write would let it
-	// author what it reviews.
+	// conversation comment needs; workflows write would let it author what
+	// it reviews. Contents write reaches this token only through
+	// commentContentsWrite, never through this map, so no other reviewer
+	// token can gain it.
 	if len(r.CommentPermissions) > 0 && (len(r.CommentPermissions) != 2 || r.CommentPermissions["issues"] != "write" || r.CommentPermissions["pull_requests"] != "write") {
 		errs = append(errs, errors.New("githubReview.commentPermissions requires issues and pull_requests write"))
+	}
+	if r.CommentContentsWrite && len(r.CommentPermissions) == 0 {
+		errs = append(errs, errors.New("githubReview.commentContentsWrite requires commentPermissions: it widens only the comment token"))
 	}
 	if r.CommentAuthor != "" && !strings.HasSuffix(r.CommentAuthor, "[bot]") {
 		errs = append(errs, errors.New("githubReview.commentAuthor must be the reviewer App's bot login, ending in [bot]"))

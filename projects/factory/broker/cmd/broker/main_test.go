@@ -519,6 +519,24 @@ func TestCommentMinterHoldsOnlyCommentPermissions(t *testing.T) {
 		d.comments == nil || d.comments.Minter != d.commentMinter || d.comments.Author != "jomcgi-factory-review[bot]" {
 		t.Fatalf("comment minter = %+v, review minter permissions %v", d.commentMinter, d.reviewMinter.ConnectorPermissions)
 	}
+	// commentContentsWrite adds contents write to the comment token only:
+	// the reviewer agent's git token and the check token stay read-only on
+	// contents, and the config's own map does not change.
+	cfg.GitHubReview.CommentContentsWrite = true
+	d, err = build(context.Background(), cfg, fake.NewSimpleClientset(), quota.NewStore(), metrics.New(), slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(d.commentMinter.ConnectorPermissions, map[string]string{"issues": "write", "pull_requests": "write", "contents": "write"}) ||
+		len(d.commentMinter.AgentPermissions) != 0 ||
+		!maps.Equal(d.reviewMinter.AgentPermissions, map[string]string{"contents": "read"}) ||
+		!maps.Equal(d.reviewMinter.ConnectorPermissions, config.Defaults().GitHubReview.ConnectorPermissions) ||
+		d.reviewMinter.ConnectorPermissions["contents"] != "read" ||
+		!maps.Equal(cfg.GitHubReview.CommentPermissions, map[string]string{"issues": "write", "pull_requests": "write"}) {
+		t.Fatalf("comment minter with contents write = %v, review minter agent %v connector %v",
+			d.commentMinter.ConnectorPermissions, d.reviewMinter.AgentPermissions, d.reviewMinter.ConnectorPermissions)
+	}
+	cfg.GitHubReview.CommentContentsWrite = false
 	cfg.GitHubReview.CommentPermissions = map[string]string{}
 	d, err = build(context.Background(), cfg, fake.NewSimpleClientset(), quota.NewStore(), metrics.New(), slog.Default())
 	if err != nil || d.commentMinter != nil {

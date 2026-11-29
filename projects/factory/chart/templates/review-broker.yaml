@@ -13,6 +13,10 @@
 {{- /* The broker writes the reviewer's PR comment and edits only this login's. */}}
 {{- $_ := set $config.githubReview "commentAuthor" . }}
 {{- end }}
+{{- if .Values.reviewer.commentContentsWrite }}
+{{- /* Adds contents write to the comment token only, so it resolves review threads. */}}
+{{- $_ := set $config.githubReview "commentContentsWrite" true }}
+{{- end }}
 {{- $_ := set $config "reviewBindings" $reviewBindings }}
 {{- $_ := set $config.tokenReview "reviewerSubjects" (list (include "factory.reviewerSubject" .)) }}
 {{- with $b.config.githubReview }}

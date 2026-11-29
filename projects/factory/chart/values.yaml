@@ -1604,6 +1604,12 @@ reviewer:
   # broker's comment token, which needs the App's Issues write permission.
   # Empty posts no comment.
   commentAuthor: ""
+  # Adds `contents: write` to the broker's comment token, and to no other
+  # token, so the broker can resolve a cleared finding's review thread.
+  # Set it true only after the reviewer App holds Contents "Read and write"
+  # and the org installation accepted it: before that GitHub refuses the
+  # token request and every reviewer comment fails.
+  commentContentsWrite: false
   # A head whose git tree, merge base and review inputs (title, description,
   # trusted comments, rules) equal those of the PR's last reviewed head keeps
   # that head's code review: no review task runs for it. The goal check, human
