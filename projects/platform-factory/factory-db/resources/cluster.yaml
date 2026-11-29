@@ -1,5 +1,5 @@
 # The factory's PostgreSQL: databases for itsaplan, the connector, the
-# reviewer and Hindsight. One instance, with WAL archiving and daily base
+# reviewer and Hindsight. Two instances, with WAL archiving and daily base
 # backups to Garage (projects/factory-cluster/README.md, "Postgres"). A lost
 # node or volume means a restore from Garage. Garage runs on the same three
 # nodes, so the backups survive losing a node, not losing the cluster.
@@ -21,11 +21,9 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   priorityClassName: factory-platform
-  instances: 1
-  # One instance: the operator's primary PodDisruptionBudget would block
-  # every node drain, so it is off. A drain stops the database until the
-  # node returns.
-  enablePDB: false
+  # A primary and one replica on separate nodes: a node reboot fails over
+  # instead of stopping the database (HOME-951).
+  instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:18.4-system-trixie@sha256:42708a75345b7a48fdd9257b071830783a97fd228529196b6313187a7198e185
   primaryUpdateStrategy: unsupervised
   # A deleted primary waits this long for clients to disconnect before a
@@ -40,7 +38,6 @@ spec:
   storage:
     size: 5Gi
     storageClass: local-path
-  # The nodes have 16 GiB; three of these sit beside kagent-pg's three.
   # 2-day peak 245Mi (2026-11-16); requested at about peak plus 15%.
   resources:
     requests:

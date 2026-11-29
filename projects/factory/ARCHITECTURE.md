@@ -567,7 +567,7 @@ Job stopped the factory sync three times on 2026-11-26.
 The connector uses separate identities to claim coding work and coordinate issue updates.
 
 - **Data.** PostgreSQL is the CNPG Cluster `factory-db` in its own namespace
-  (`projects/platform-factory/factory-db`): one instance, WAL and daily
+  (`projects/platform-factory/factory-db`): two instances, WAL and daily
   base backups to Garage bucket `factory-db-backups`. Its roles and databases
   are declared (managed roles, a `Database` object), so it has no superuser
   login; a setup Job writes `DATABASE_URL` Secrets `factory-itsaplan-db` and
