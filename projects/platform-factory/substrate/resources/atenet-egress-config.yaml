@@ -73,6 +73,20 @@ binds:
           backendTLS:
             root: /etc/ssl/certs/ca-certificates.crt
       policies:
+        # Workers AI (HOME-926): the token that substrateEgress injects for
+        # api.cloudflare.com leaves only on a POST to a Clef or Clairic run
+        # path. substrateEgress authorizes, dials and injects by
+        # destination.hostname, so the guard reads the same value. A route
+        # matched by hostname would miss `API.cloudflare.com` and
+        # `api.cloudflare.com.`, which substrateEgress normalizes and admits.
+        directResponse:
+          conditional:
+          - condition: >-
+              destination.hostname == 'api.cloudflare.com' &&
+              (request.method != 'POST' ||
+              !request.path.matches('^/client/v4/accounts/7c56b458cd657d96b095c63d181c051f/ai/run/@cf/cloudflare/(clef(-flash|-omni)?|clairic)$'))
+            status: 403
+            body: Workers AI route denied
         substrateEgress:
           host: api.ate-system.svc:443
           policies:

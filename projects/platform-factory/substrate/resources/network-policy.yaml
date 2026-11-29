@@ -306,6 +306,15 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    # Workers AI calls for Clef and Clairic, with the token the gateway
+    # injects (EgressPolicy workers-ai, HOME-926). The gateway's guard in
+    # atenet-egress-config.yaml refuses every other request to this name.
+    - toFQDNs:
+        - matchName: api.cloudflare.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
     # The Discord agents' model calls (factory chart `discord.agent` and
     # `discord.serverAgents`), with the key the gateway injects: OpenRouter,
     # or Anthropic's Messages API, and abliteration.ai's for the gloves-off

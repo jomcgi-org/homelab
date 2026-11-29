@@ -74,6 +74,11 @@ data:
               backendTLS:
                 root: /etc/ssl/certs/ca-certificates.crt
           policies:
+            directResponse:
+              conditional:
+              - condition: destination.hostname == 'api.cloudflare.com' && (request.method != 'POST' || !request.path.matches('^/client/v4/accounts/7c56b458cd657d96b095c63d181c051f/ai/run/@cf/cloudflare/(clef(-flash|-omni)?|clairic)$'))
+                status: 403
+                body: Workers AI route denied
             substrateEgress:
               host: api.ate-system.svc:443
               policies:

@@ -301,9 +301,88 @@ def test_the_receiver_route_keeps_substrate_authorization_and_scoped_mtls() -> N
             },
         }
     ]
+    # The Workers AI guard (HOME-926) is the only other change to the catch-all
+    # route; test_workers_ai_guard_admits_only_clef_and_clairic_runs checks it.
+    assert routes[0]["policies"].pop("directResponse")
     assert route["policies"] == routes[0]["policies"]
     assert "substrateEgress" in route["policies"]
     assert current == original
+
+
+_WORKERS_AI_RUN = (
+    "/client/v4/accounts/7c56b458cd657d96b095c63d181c051f/ai/run/@cf/cloudflare/"
+)
+
+
+def _workers_ai_denied(route: dict, host: str, method: str, path: str) -> bool:
+    """Evaluate the route's guard as agentgateway does for one request.
+
+    `host` is the request's Host or :authority. agentgateway lowercases it and
+    drops one trailing dot before it sets destination.hostname, the value that
+    substrateEgress authorizes, dials and injects the token for.
+    """
+    (deny,) = route["policies"]["directResponse"]["conditional"]
+    assert deny["status"] == 403
+    expression = re.fullmatch(
+        r"destination\.hostname == '([^']+)' && "
+        r"\(request\.method != '([A-Z]+)' \|\| "
+        r"!request\.path\.matches\('(\^[^']+\$)'\)\)",
+        " ".join(deny["condition"].split()),
+    )
+    assert expression, deny["condition"]
+    guarded, allowed_method, pattern = expression.groups()
+    hostname = host.removesuffix(".").lower()
+    return hostname == guarded and (
+        method != allowed_method or not re.search(pattern, path)
+    )
+
+
+def test_workers_ai_guard_admits_only_clef_and_clairic_runs() -> None:
+    config = yaml.safe_load((_HERE / "atenet-egress-config.yaml").read_text())
+    routes = _internal_listener(config, "HTTPS")["routes"]
+    # The guard is on the catch-all route, the one that dials
+    # destination.hostname. No route selects the origin by its hostname: that
+    # match is exact, so another spelling of the host would pass the guard by.
+    (route,) = (r for r in routes if "name" not in r)
+    assert not [r for r in routes if "api.cloudflare.com" in r.get("hostnames", [])]
+    assert "substrateEgress" in route["policies"]
+    hosts = ("api.cloudflare.com", "API.Cloudflare.com", "api.cloudflare.com.")
+    for host in hosts:
+        for model in ("clef", "clef-flash", "clef-omni", "clairic"):
+            path = _WORKERS_AI_RUN + model
+            assert not _workers_ai_denied(route, host, "POST", path), (host, model)
+            for method in ("GET", "PUT", "DELETE", "PATCH"):
+                assert _workers_ai_denied(route, host, method, path), (host, method)
+        for path in (
+            _WORKERS_AI_RUN + "other",
+            _WORKERS_AI_RUN + "clef/../other",
+            _WORKERS_AI_RUN + "clef-flash/extra",
+            _WORKERS_AI_RUN + "clairic-other",
+            _WORKERS_AI_RUN.replace("cloudflare/", "meta/llama-3.1-8b-instruct"),
+            _WORKERS_AI_RUN.replace("7c56b458", "00000000") + "clef",
+            "/client/v4/user/tokens/verify",
+            "/client/v4/accounts",
+            "/",
+        ):
+            assert _workers_ai_denied(route, host, "POST", path), (host, path)
+    # Other origins keep their own EgressPolicy decision.
+    assert not _workers_ai_denied(route, "github.com", "GET", "/jomcgi-org/homelab")
+
+
+def test_the_mounted_gateway_config_carries_the_workers_ai_guard() -> None:
+    # The gateway mounts the generated scan patch, not the source file.
+    patch = yaml.safe_load((_HERE / "egress-scan/gateway-patch.yaml").read_text())
+    config = yaml.safe_load(patch["data"]["config.yaml"])
+    (route,) = (
+        r for r in _internal_listener(config, "HTTPS")["routes"] if "name" not in r
+    )
+    assert "substrateEgress" in route["policies"]
+    assert not _workers_ai_denied(
+        route, "api.cloudflare.com", "POST", _WORKERS_AI_RUN + "clef-flash"
+    )
+    assert _workers_ai_denied(
+        route, "API.cloudflare.com", "POST", _WORKERS_AI_RUN + "other"
+    )
 
 
 def _microvm_job(docs: list[dict]) -> dict:
