@@ -125,8 +125,14 @@ def _pod(docs: list[dict[str, Any]]) -> dict[str, Any]:
     return _in(docs, "Deployment", _NS, "factory-connector")["spec"]["template"]
 
 
+def _container(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    # The pod also runs the runbook owner sidecar (HOME-597).
+    (c,) = [c for c in _pod(docs)["spec"]["containers"] if c["name"] == "connector"]
+    return c
+
+
 def _env(docs: list[dict[str, Any]]) -> dict[str, Any]:
-    (c,) = _pod(docs)["spec"]["containers"]
+    c = _container(docs)
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in c["env"]}
 
 
@@ -296,7 +302,17 @@ def test_one_writer_by_digest_with_the_pull_secret() -> None:
     assert deploy["spec"]["replicas"] == 1
     assert deploy["spec"]["strategy"] == {"type": "Recreate"}
     pod = deploy["spec"]["template"]["spec"]
-    (c,) = pod["containers"]
+    assert [c["name"] for c in pod["containers"]] == ["runbook-owner", "connector"]
+    # The sidecar holds the kagent token, the fence certificate and its own
+    # API token, and no other connector credential.
+    owner = pod["containers"][0]
+    assert [m["name"] for m in owner["volumeMounts"]] == [
+        "kagent-token",
+        "ate",
+        "runbook-api",
+    ]
+    assert [e["name"] for e in owner["env"]] == ["RUNBOOK_OWNER", "KAGENT_AUTHORITY"]
+    c = _container(docs)
     assert (
         c["image"]
         == "ghcr.io/jomcgi/homelab/projects/factory/connector@sha256:" + "c" * 64
@@ -339,12 +355,16 @@ def test_tokens_are_bound_to_kagent_and_the_broker() -> None:
     assert audiences(docs) == {
         "decision-api": "apiserver",
         "kagent-token": "kagent-invocation",
+        # The runbook owner sidecar's API token (HOME-597).
+        "runbook-api": "apiserver",
     }
     assert "FACTORY_CONNECTOR_BROKER_URL" not in _env(docs)
     docs = _render(["broker.githubApp.enabled=true"])
     assert audiences(docs) == {
         "decision-api": "apiserver",
         "kagent-token": "kagent-invocation",
+        # The runbook owner sidecar's API token (HOME-597).
+        "runbook-api": "apiserver",
         "broker-token": "factory-broker",
     }
     env = _env(docs)
@@ -613,6 +633,31 @@ def test_policy_egress_only_to_its_peers() -> None:
             None,
             "8443",
         ),
+        # The runbook owner sidecar's fence and alert reads (HOME-597).
+        (
+            [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "postgres",
+                    }
+                }
+            ],
+            None,
+            "5432",
+        ),
+        (
+            [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "prometheus",
+                        "app.kubernetes.io/name": "prometheus",
+                    }
+                }
+            ],
+            None,
+            "9090",
+        ),
         (
             [
                 {
@@ -818,7 +863,7 @@ def test_notify_secret_config_and_connector_only_egress() -> None:
         "name": "notify-password",
         "mountPath": "/var/run/secrets/factory-notify",
         "readOnly": True,
-    } in pod["containers"][0]["volumeMounts"]
+    } in _container(docs)["volumeMounts"]
     policy = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")
     service = _in(docs, "Service", "factory-discord", "discord-bridge")
     selector = service["spec"]["selector"]
@@ -897,7 +942,7 @@ def test_buildbuddy_key_and_host_belong_only_to_the_connector() -> None:
         "optional": True,
         "items": [{"key": "API_KEY", "path": "api-key"}],
     }
-    (container,) = pod["containers"]
+    container = _container(docs)
     assert {
         "name": "buildbuddy",
         "mountPath": "/var/run/secrets/factory-buildbuddy",

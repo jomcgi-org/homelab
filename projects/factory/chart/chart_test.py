@@ -656,10 +656,12 @@ def test_coder_task_pin_accepts_actors_via_the_broker() -> None:
     connector = _in(docs, "Deployment", "factory", "factory-connector")["spec"][
         "template"
     ]["spec"]
+    # The pod also runs the runbook owner sidecar (HOME-597).
+    (container,) = [c for c in connector["containers"] if c["name"] == "connector"]
     assert {
         "name": "FACTORY_TASK_PIN_ACTOR_ISSUER",
         "value": "https://idp.ate-system.svc",
-    } in connector["containers"][0]["env"]
+    } in container["env"]
     ca = next(v for v in connector["volumes"] if v["name"] == "task-pin-issuer")
     assert ca["projected"]["sources"] == [
         {

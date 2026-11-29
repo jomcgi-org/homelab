@@ -155,6 +155,13 @@ def _pod(docs: list[dict[str, Any]], name: str, ns: str = "factory") -> dict[str
     return _in(docs, "Deployment", ns, name)["spec"]["template"]["spec"]
 
 
+def _reviewer(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    # The pod also runs the runbook owner sidecar (HOME-597).
+    pod = _pod(docs, "factory-reviewer")
+    (container,) = [c for c in pod["containers"] if c["name"] == "reviewer"]
+    return container
+
+
 def test_off_is_absent_and_renders_as_without_the_reviewer_templates() -> None:
     assert (
         yaml.safe_load((_CHART / "values.yaml").read_text())["reviewer"]["enabled"]
@@ -271,7 +278,17 @@ def test_one_kept_identity_and_private_image() -> None:
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
     _in(docs, "OnePasswordItem", "factory", "ghcr-imagepull-secret")
-    (container,) = pod["containers"]
+    assert [c["name"] for c in pod["containers"]] == ["runbook-owner", "reviewer"]
+    # The sidecar holds the kagent token, the fence certificate and its own
+    # API token, and no other reviewer credential.
+    owner = pod["containers"][0]
+    assert [m["name"] for m in owner["volumeMounts"]] == [
+        "kagent-token",
+        "ate",
+        "runbook-api",
+    ]
+    assert [e["name"] for e in owner["env"]] == ["RUNBOOK_OWNER", "KAGENT_AUTHORITY"]
+    container = _reviewer(docs)
     assert (
         container["image"]
         == "ghcr.io/jomcgi/homelab/projects/factory/reviewer@sha256:" + "c" * 64
@@ -307,20 +324,28 @@ def test_one_kept_identity_and_private_image() -> None:
     sa = _in(docs, "ServiceAccount", "factory", "factory-reviewer")
     assert _KEEP.items() <= sa["metadata"]["annotations"].items()
     assert sa["automountServiceAccountToken"] is False
-    assert not any(
-        s.get("name") == "factory-reviewer"
+    # The runbook revert bindings are the reviewer's only ones (HOME-597);
+    # connector_test.py test_runbook_revert_permissions pins their rules.
+    assert sorted(
+        (d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"])
         for d in docs
         if d["kind"] in ("RoleBinding", "ClusterRoleBinding")
-        for s in d.get("subjects", [])
-    )
+        and any(s.get("name") == "factory-reviewer" for s in d.get("subjects", []))
+    ) == [
+        ("RoleBinding", _REVIEW_NS, "runbook-revert-observer"),
+        ("RoleBinding", "grafana", "runbook-revert-factory-reviewer"),
+    ]
 
 
 def test_tokens_and_config_paths_match_the_pod() -> None:
     docs = _render()
     pod = _pod(docs, "factory-reviewer")
     volumes = {v["name"]: v for v in pod["volumes"]}
-    mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+    mounts = {m["name"]: m for m in _reviewer(docs)["volumeMounts"]}
     config = _config(docs, "factory-reviewer")
+    # The reviewer container gets neither the sidecar's API token nor its
+    # fence certificate.
+    assert not {"runbook-api", "ate"} & mounts.keys()
 
     claim = _in(docs, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit")
     assert claim["spec"]["accessModes"] == ["ReadWriteOnce"]
@@ -873,7 +898,7 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         broker["reviewTaskPinOwnerUrl"]
         == "http://factory-reviewer-task-pin.factory.svc.cluster.local:8086"
     )
-    assert len(spec["egress"]) == 7
+    assert len(spec["egress"]) == 10
     assert spec["egress"][0] == {
         "toEndpoints": [
             {
@@ -885,7 +910,36 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
     }
-    assert spec["egress"][1] == {
+    # The runbook owner sidecar's journal, fence and alert reads (HOME-597).
+    assert spec["egress"][1:4] == [
+        {
+            "toEntities": ["kube-apiserver"],
+            "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+        },
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "postgres",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "5432", "protocol": "TCP"}]}],
+        },
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "prometheus",
+                        "app.kubernetes.io/name": "prometheus",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
+        },
+    ]
+    assert spec["egress"][4] == {
         "toEndpoints": [
             {
                 "matchLabels": {
@@ -898,10 +952,10 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         "toPorts": [{"ports": [{"port": "4317", "protocol": "TCP"}]}],
     }
     for rule, ns, name, port in (
-        (spec["egress"][2], "factory", "factory-broker", "8081"),
-        (spec["egress"][3], "factory-review-broker", "factory-review-broker", "8081"),
-        (spec["egress"][4], "kagent", "kagent-controller", "8083"),
-        (spec["egress"][5], "factory", "factory-itsaplan-api", "3000"),
+        (spec["egress"][5], "factory", "factory-broker", "8081"),
+        (spec["egress"][6], "factory-review-broker", "factory-review-broker", "8081"),
+        (spec["egress"][7], "kagent", "kagent-controller", "8083"),
+        (spec["egress"][8], "factory", "factory-itsaplan-api", "3000"),
     ):
         assert rule["toPorts"] == [{"ports": [{"port": port, "protocol": "TCP"}]}]
         peer = _in(docs, "CiliumNetworkPolicy", ns, name)["spec"]
@@ -925,7 +979,7 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
             )
             for entry in peer["ingress"]
         )
-    assert spec["egress"][6] == {
+    assert spec["egress"][9] == {
         "toFQDNs": [{"matchName": "api.github.com"}],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
@@ -952,7 +1006,7 @@ def test_goal_reasons_reach_the_connector_alone() -> None:
     assert config["goalReasonsAddr"] == ":8091"
     assert config["metricsAddr"] == ":9090"
     deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
-    ports = deploy["spec"]["template"]["spec"]["containers"][0]["ports"]
+    ports = _reviewer(docs)["ports"]
     assert {"name": "goal-reasons", "containerPort": 8091} in ports
     service = _in(docs, "Service", "factory", "factory-reviewer")["spec"]
     # Only the goal reasons port: /metrics stays unexposed.
