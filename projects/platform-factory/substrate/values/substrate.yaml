@@ -109,3 +109,10 @@ credentialProvider:
       secretSelector:
         matchLabels:
           substrate.ate.dev/injectable: "true"
+    # Joe's gloves-off Agent (projects/factory/chart, discord.unsafe): its
+    # abliteration.ai key only.
+    - atespace: discord-unsafe
+      allowedNamespaces: [discord-unsafe]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
