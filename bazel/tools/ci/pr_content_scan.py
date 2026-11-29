@@ -79,9 +79,10 @@ def blob_lines(mode, oid):
     return data.decode("utf-8-sig", errors="replace").splitlines()
 
 
-GATEWAY_POLICY = (
-    b"projects/platform-factory/substrate/resources/egress-scan/gateway-policy.yaml"
-)
+GATEWAY_ROUTE_FILES = {
+    b"projects/platform-factory/substrate/resources/egress-scan/gateway-policy.yaml",
+    b"projects/platform-factory/substrate/resources/egress-scan/gateway-patch.yaml",
+}
 ROUTE_PORT = re.compile(r"( && destination\.port == )[0-9]+$")
 
 
@@ -109,7 +110,7 @@ def scan(base, head):
             None, before, after, autojunk=False
         ).get_opcodes():
             if (
-                path == GATEWAY_POLICY
+                path in GATEWAY_ROUTE_FILES
                 and op == "replace"
                 and old_last - old_first == last - first
             ):
