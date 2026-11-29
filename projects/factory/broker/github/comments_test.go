@@ -2,9 +2,12 @@
 package github
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -560,4 +563,106 @@ func gqlActor(login string) map[string]string {
 		return map[string]string{"__typename": "Bot", "login": name}
 	}
 	return map[string]string{"__typename": "User", "login": login}
+}
+
+// inlineResolveHarness serves one cleared thread that already has its
+// clearance reply, so the inline operation sends only the resolve mutation.
+// answer is GitHub's answer to that mutation.
+func inlineResolveHarness(t *testing.T, answer string) (p *CommentProxy, log *bytes.Buffer, body string, mutations *[]map[string]any) {
+	t.Helper()
+	h, _, p := newCommentHarness(t)
+	head, cleared := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	key := strings.Repeat("0", 64)
+	thread := testThread("PRRT_old", bot, inlinePrefix+key+" -->\nold", "prior")
+	thread["latest"] = map[string]any{"nodes": []map[string]any{{"author": gqlActor(bot), "body": "Cleared on " + cleared + "."}}}
+	var sent []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/graphql" {
+			if !strings.HasPrefix(r.URL.Path, "/app/") {
+				t.Errorf("unexpected operation %s", r.URL.Path)
+			}
+			h.gh.Config.Handler.ServeHTTP(w, r)
+			return
+		}
+		var in map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+		}
+		if strings.HasPrefix(in["query"].(string), "mutation") {
+			if r.Method != http.MethodPost || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+				t.Errorf("mutation sent as %s with authorization %q", r.Method, r.Header.Get("Authorization"))
+			}
+			sent = append(sent, in)
+			fmt.Fprint(w, answer)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"headRefOid": head, "reviewThreads": map[string]any{"nodes": []map[string]any{thread}}}}}})
+	}))
+	t.Cleanup(srv.Close)
+	h.minter.App.APIURL = srv.URL
+	log = &bytes.Buffer{}
+	p.Logger = slog.New(slog.NewJSONHandler(log, nil))
+	data, _ := json.Marshal(map[string]any{"repository": "example-org/homelab", "number": 7, "head": head, "fixed": []string{key}, "clearedAt": map[string]string{key: cleared}})
+	return p, log, string(data), &sent
+}
+
+func TestInlineResolveSendsTheThreadMutation(t *testing.T) {
+	p, _, body, sent := inlineResolveHarness(t, `{"data":{"resolveReviewThread":{"thread":{"id":"PRRT_old"}}}}`)
+	if w := doProxy(p, "POST", "/?inline=1", body); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("mutations = %d, want only the resolve", len(*sent))
+	}
+	got := (*sent)[0]
+	if got["query"] != `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}` {
+		t.Errorf("query = %v", got["query"])
+	}
+	if vars, _ := got["variables"].(map[string]any); len(vars) != 1 || vars["id"] != "PRRT_old" {
+		t.Errorf("variables = %v", got["variables"])
+	}
+}
+
+func TestInlineResolveReportsGitHubsReason(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		status       int
+		code         string
+	}{
+		{"forbidden", `{"data":{"resolveReviewThread":null},"errors":[{"type":"FORBIDDEN","path":["resolveReviewThread"],"message":"Resource not accessible by integration"}]}`, http.StatusForbidden, "github_forbidden"},
+		{"other", `{"data":{"resolveReviewThread":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a node"}]}`, http.StatusBadGateway, "github_comment_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, log, body, _ := inlineResolveHarness(t, tc.answer)
+			w := doProxy(p, "POST", "/?inline=1", body)
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), `"`+tc.code+`"`) {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			var reasons struct{ Errors []graphqlReason }
+			if err := json.Unmarshal([]byte(tc.answer), &reasons); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"reviewer comment refused", "resolve review thread PRRT_old", reasons.Errors[0].Type, reasons.Errors[0].Message} {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("log lacks %q: %s", want, log)
+				}
+			}
+			if strings.Contains(w.Body.String(), reasons.Errors[0].Message) {
+				t.Error("GitHub's reason reached the caller")
+			}
+		})
+	}
+}
+
+func TestGraphQLErrorBoundsItsReasons(t *testing.T) {
+	err := &graphqlError{op: "resolve review thread x"}
+	for range maxGraphQLReasons + 2 {
+		err.reasons = append(err.reasons, graphqlReason{Message: strings.Repeat("m", 10*maxGraphQLReason)})
+	}
+	if msg := err.Error(); len(msg) > 1024 || !strings.Contains(msg, "; and 2 more") {
+		t.Fatal(len(msg), msg)
+	}
+	if errors.Is(err, errGitHubForbidden) {
+		t.Fatal("an untyped refusal passed for a forbidden one")
+	}
 }

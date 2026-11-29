@@ -171,3 +171,29 @@ func TestBrokerCommentsReadsTheLargestEscapedComment(t *testing.T) {
 		t.Fatal("a find without a marker was sent")
 	}
 }
+
+func TestBrokerCommentsMarksAForbiddenThreadOperation(t *testing.T) {
+	for _, tc := range []struct {
+		code      string
+		status    int
+		forbidden bool
+	}{
+		{"github_forbidden", http.StatusForbidden, true},
+		{"not_the_reviewers_comment", http.StatusForbidden, false},
+		{"github_comment_failed", http.StatusBadGateway, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.RawQuery != "inline=1" {
+				t.Errorf("request = %s %s", r.Method, r.URL)
+			}
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(`{"factory_error":"` + tc.code + `"}`))
+		}))
+		b := &BrokerComments{URL: srv.URL, Prefix: "<!-- m -->", Bearer: staticBearer("sa-token"), HTTP: srv.Client()}
+		_, err := b.SyncInline(context.Background(), "o/r", 7, "head", nil, nil, map[string]string{"k": "head"})
+		srv.Close()
+		if err == nil || errors.Is(err, ErrForbidden) != tc.forbidden || !strings.Contains(err.Error(), tc.code) {
+			t.Errorf("%s: err = %v", tc.code, err)
+		}
+	}
+}

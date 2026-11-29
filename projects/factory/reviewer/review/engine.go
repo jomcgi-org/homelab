@@ -306,6 +306,7 @@ type Engine struct {
 	commentQueueMu sync.Mutex
 	commentQueue   []func()
 	commentReplays map[prKey]int64 // Last check queued; failed writes clear it for retry.
+	resolveRetries map[prKey]*resolveRetry
 	commentWorker  bool
 	commentWG      sync.WaitGroup
 

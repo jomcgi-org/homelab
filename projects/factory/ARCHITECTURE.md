@@ -985,7 +985,14 @@ reuse state, even after a prolonged persistence failure.
   the reviewer and its broker client. The comment write gets a fresh
   30-second budget after lookup. The inline operation checks the PR head,
   submits COMMENT reviews, and replies to and resolves finding threads
-  identified by the bot login and a service marker. The proxy serves
+  identified by the bot login and a service marker. A refused thread
+  operation logs the operation, the thread and GitHub's reasons in the
+  broker. GitHub's `FORBIDDEN` answers `403 github_forbidden`: the comment
+  token lacks a permission. The reviewer then stops at once. Any other
+  failed resolution retries after one minute, doubled each time, and stops
+  after six tries for that check; a new check or a restart starts again.
+  On 2026-11-29 the live comment token replied to a thread on #8823 but
+  could not resolve it (HOME-952). The proxy serves
   only these comment operations, and runs only when that login is set. An App without those
   permissions fails only the comment, and the check token never gains
   them. `merge_queues: write` alone does not let this token

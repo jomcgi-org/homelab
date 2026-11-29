@@ -84,6 +84,10 @@ var (
 	errGitHubNotFound = errors.New("not found on GitHub")
 	errNotAPR         = errors.New("not a pull request")
 	errNotOwn         = errors.New("not the reviewer's comment")
+	// errGitHubForbidden is a GraphQL FORBIDDEN answer: the comment token
+	// lacks a permission the operation needs. A retry cannot succeed until
+	// the reviewer App's permissions change.
+	errGitHubForbidden = errors.New("GitHub forbids the operation")
 )
 
 func (p *CommentProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -341,6 +345,8 @@ func (p *CommentProxy) failCall(w http.ResponseWriter, op, repo string, err erro
 		p.fail(w, op, repo, http.StatusUnprocessableEntity, "not_a_pull_request", nil)
 	case errors.Is(err, errNotOwn):
 		p.fail(w, op, repo, http.StatusForbidden, "not_the_reviewers_comment", nil)
+	case errors.Is(err, errGitHubForbidden):
+		p.fail(w, op, repo, http.StatusForbidden, "github_forbidden", err)
 	default:
 		p.fail(w, op, repo, http.StatusBadGateway, "github_comment_failed", err)
 	}
@@ -440,16 +446,56 @@ func (t inlineThread) cleared(author string) bool {
 	return err == nil
 }
 
-func (p *CommentProxy) graphql(ctx context.Context, repo, query string, vars map[string]any, out any) error {
+// graphqlError is GitHub's refusal of one GraphQL operation, with the reasons
+// GitHub gave. It matches errGitHubForbidden when a reason has that type.
+type graphqlError struct {
+	op      string
+	reasons []graphqlReason
+}
+
+type graphqlReason struct {
+	Type    string
+	Message string
+}
+
+// maxGraphQLReasons and maxGraphQLReason bound the reasons in one log line.
+const (
+	maxGraphQLReasons = 3
+	maxGraphQLReason  = 200
+)
+
+func (e *graphqlError) Error() string {
+	var s strings.Builder
+	s.WriteString("GitHub review thread operation failed: " + e.op)
+	for i, r := range e.reasons {
+		if i == maxGraphQLReasons {
+			fmt.Fprintf(&s, "; and %d more", len(e.reasons)-i)
+			break
+		}
+		typ := r.Type
+		if typ == "" {
+			typ = "no type"
+		}
+		fmt.Fprintf(&s, "; %.40s: %.*s", typ, maxGraphQLReason, r.Message)
+	}
+	return s.String()
+}
+
+func (e *graphqlError) Is(target error) bool {
+	return target == errGitHubForbidden && slices.ContainsFunc(e.reasons, func(r graphqlReason) bool { return r.Type == "FORBIDDEN" })
+}
+
+// graphql sends one GraphQL operation. op names it in a refusal.
+func (p *CommentProxy) graphql(ctx context.Context, repo, op, query string, vars map[string]any, out any) error {
 	var resp struct {
 		Data   json.RawMessage
-		Errors []json.RawMessage
+		Errors []graphqlReason
 	}
 	if err := p.call(ctx, repo, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp); err != nil {
-		return err
+		return fmt.Errorf("%s: %w", op, err)
 	}
 	if len(resp.Errors) > 0 {
-		return errors.New("GitHub review thread operation failed")
+		return &graphqlError{op: op, reasons: resp.Errors}
 	}
 	if out != nil {
 		return json.Unmarshal(resp.Data, out)
@@ -481,7 +527,7 @@ func (p *CommentProxy) threads(ctx context.Context, in inlineRequest) (map[strin
 				}
 			}
 		}
-		err := p.graphql(ctx, in.Repository, `query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){headRefOid reviewThreads(first:4,after:$after){nodes{id isResolved resolvedBy{__typename login} latest:comments(last:1){nodes{body author{__typename login}}} comments(first:1){nodes{url body author{__typename login} originalCommit{oid}}}} pageInfo{hasNextPage endCursor}}}}}`, vars, &data)
+		err := p.graphql(ctx, in.Repository, "list review threads", `query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){headRefOid reviewThreads(first:4,after:$after){nodes{id isResolved resolvedBy{__typename login} latest:comments(last:1){nodes{body author{__typename login}}} comments(first:1){nodes{url body author{__typename login} originalCommit{oid}}}} pageInfo{hasNextPage endCursor}}}}}`, vars, &data)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -551,13 +597,13 @@ func (p *CommentProxy) inline(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if !replied {
-			err = p.graphql(ctx, in.Repository, `mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}`, map[string]any{"id": t.ID, "body": body}, nil)
+			err = p.graphql(ctx, in.Repository, "reply to review thread "+t.ID, `mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}`, map[string]any{"id": t.ID, "body": body}, nil)
 			if err != nil {
 				p.failCall(w, "inline", in.Repository, err)
 				return
 			}
 		}
-		err = p.graphql(ctx, in.Repository, `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}`, map[string]any{"id": t.ID}, nil)
+		err = p.graphql(ctx, in.Repository, "resolve review thread "+t.ID, `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}`, map[string]any{"id": t.ID}, nil)
 		if err != nil {
 			p.failCall(w, "inline", in.Repository, err)
 			return
