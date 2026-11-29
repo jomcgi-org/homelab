@@ -785,6 +785,7 @@ def test_broker_keeps_apps_subjects_and_secret_writes_separate() -> None:
         "installationIdFile": "/etc/factory-review-github-app/installation-id",
         "privateKeyFile": "/etc/factory-review-github-app/private-key",
         "commentAuthor": "jomcgi-factory-review[bot]",
+        "commentContentsWrite": True,
     }
     item = _in(
         docs, "OnePasswordItem", "factory-review-broker", "factory-review-github-app"

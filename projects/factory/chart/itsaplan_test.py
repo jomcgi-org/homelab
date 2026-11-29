@@ -324,6 +324,7 @@ def test_job_roles_name_only_their_secrets() -> None:
         "factory-itsaplan-agent-factory-storyboard",
         "factory-itsaplan-agent-factory-reviewer",
         "factory-itsaplan-agent-homelab-planner",
+        "factory-itsaplan-agent-intsec-sync",
     ]
     assert bootstrap[1]["verbs"] == ["get", "update"]
 
@@ -409,6 +410,7 @@ def test_bootstrap_config_lists_the_agents() -> None:
         "factory-storyboard",
         "factory-reviewer",
         "homelab-planner",
+        "intsec-sync",
     ]
     read_only = {a["username"] for a in config["agents"] if a.get("readOnly")}
     assert read_only == set(_READ_ONLY)
