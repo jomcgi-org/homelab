@@ -565,7 +565,7 @@ discord:
     enabled: true
 
 semgrepSync:
-  enabled: false
+  enabled: true
 
 # The scheduled planner (HOME-40): one read-only Agent in
 # factory-r-homelab-planner, started by itsaplan cron runs. Its Claude harness
