@@ -1410,6 +1410,7 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
 | `NodeDiskPressure` | A node has the `DiskPressure` condition or the `node.kubernetes.io/disk-pressure` taint for 2 min (critical). No new pod starts there |
 | `PodsUnschedulable` | At least one pod has been unschedulable (the state of a `FailedScheduling` event) for 20 min |
 | `CNPGBackupRetentionExceeded` | Oldest recoverable point exceeds 3 days for kagent-pg or 16 days for factory-db or authentik-pg for 1 hour |
+| `ArgoCDAppStuck` | An Argo CD Application is not `Synced`, or its health is `Degraded`, `Missing` or `Progressing`, for 1 h (warning). The message names the app, its sync and health status, and the failed syncs of the last 2 h |
 | `KagentSuspendTimedOut` | A `SuspendActor` call passed the controller's 120-second deadline. Each scrape (30 s) that shows more timeouts sends one message with the count, so two timeouts in one scrape give one message. The alert ends an hour later and sends nothing then |
 | `FactoryItsaplanOutage` | A connector dispatch phase has been failing on itsaplan for 10 min. Check the named phase in connector logs and sample the coordinator key counter using the [HOME-385 procedure](../factory/deploy/notify.md#home-385-rollout-verification). |
 | `FactoryCodexQuotaLow` | A Codex grant has used 90% or more of a quota window for 5 min |
@@ -1435,6 +1436,19 @@ cleanup errors and confirm the configured recovery window (1 day for
 kagent-pg, 14 days for factory-db and authentik-pg). After the next
 successful backup and prune, confirm the first recoverability point advances
 in Prometheus and the alert clears.
+
+#### ArgoCDAppStuck
+
+Argo CD retries a failed automated sync `retry.limit` times (5) and then
+stops. It does not auto-sync the same revision again, so the app stays stuck
+until a person acts or main moves (HOME-950). Open
+`https://factory-argocd.jomcgi.dev/applications/argocd/<name>` and read the
+last sync result. Find the failing or Degraded resource, fix its cause, then
+press Sync on the app or land any commit. A Succeeded sync that leaves the app
+OutOfSync is drift: fix the manifest, because Sync does not clear it. A
+completed one-time Job (a gate run) whose result is read from its log carries
+`argocd.argoproj.io/ignore-healthcheck: "true"`, so its failure does not make
+the app Degraded.
 
 #### Writing an alert
 
