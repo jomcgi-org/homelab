@@ -24,6 +24,11 @@ This path ships off: the deploy values set neither the channel nor
 `monolith-agent-notify` went with the hub (HOME-262). HOME-228 tracks an
 entry point for them on the bridge.
 
+A sustained itsaplan outage reaches Discord without this path: the
+`FactoryItsaplanOutage` Prometheus alert reads the connector's
+`factory_connector_itsaplan_unavailable` gauge, which the connector sets with
+notifications off (HOME-960).
+
 ## HOME-385 rollout verification
 
 The HOME-385 local replay used 22 ms HTTP latency, twenty held issues with one
