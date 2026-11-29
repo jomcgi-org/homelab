@@ -93,7 +93,7 @@ def test_factory_renders_scheduled_jobs_and_app_credential():
     cron = next(doc for doc in docs if doc["kind"] == "CronJob")
     assert cron["apiVersion"] == "batch/v1"
     spec = cron["spec"]
-    assert spec["suspend"] is True  # HOME-878
+    assert spec["suspend"] is False  # HOME-953
     assert spec["schedule"] == "0 4 * * *"
     assert spec["timeZone"] == "America/Vancouver"
     assert spec["concurrencyPolicy"] == "Forbid"
