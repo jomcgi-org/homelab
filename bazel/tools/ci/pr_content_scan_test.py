@@ -76,3 +76,22 @@ def test_pr_scope_and_redaction(tmp_path, monkeypatch):
         git("add", ".")
         git("commit", "-m", message)
         assert run_scan().returncode == status
+
+    policy = (
+        tmp_path
+        / "projects/platform-factory/substrate/resources/egress-scan/gateway-policy.yaml"
+    )
+    policy.parent.mkdir(parents=True)
+    host = "app.ns.svc" + ".cluster.local"
+    condition = (
+        f'  - condition: destination.hostname == "{host}" && destination.port == '
+    )
+    for line, status in (
+        (condition + "8888", 1),
+        (condition + "8889", 0),
+        (condition.replace("app.ns", "other.ns") + "8889", 1),
+    ):
+        policy.write_text(line + "\n")
+        git("add", ".")
+        git("commit", "-m", "update route")
+        assert run_scan().returncode == status

@@ -79,6 +79,12 @@ def blob_lines(mode, oid):
     return data.decode("utf-8-sig", errors="replace").splitlines()
 
 
+GATEWAY_POLICY = (
+    b"projects/platform-factory/substrate/resources/egress-scan/gateway-policy.yaml"
+)
+ROUTE_PORT = re.compile(r"( && destination\.port == )[0-9]+$")
+
+
 def scan(base, head):
     found = False
     start = git("merge-base", base, head).decode().strip()
@@ -99,10 +105,21 @@ def scan(base, head):
         before = blob_lines(old_mode, old_oid)
         after = blob_lines(new_mode, new_oid)
         additions = []
-        for op, _, _, first, last in difflib.SequenceMatcher(
+        for op, old_first, old_last, first, last in difflib.SequenceMatcher(
             None, before, after, autojunk=False
         ).get_opcodes():
-            if op in ("replace", "insert"):
+            if (
+                path == GATEWAY_POLICY
+                and op == "replace"
+                and old_last - old_first == last - first
+            ):
+                for old, new in zip(before[old_first:old_last], after[first:last]):
+                    # A port-only edit republishes no part of the route's hostname.
+                    if ROUTE_PORT.sub("", old) != ROUTE_PORT.sub("", new) or not (
+                        ROUTE_PORT.search(old) and ROUTE_PORT.search(new)
+                    ):
+                        additions.append(new)
+            elif op in ("replace", "insert"):
                 additions.extend(after[first:last])
         found |= report(os.fsdecode(path), "\n".join(additions))
 
