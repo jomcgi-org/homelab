@@ -32,7 +32,6 @@ spec:
     - factory-agents.jomcgi.dev
     - factory-kube.jomcgi.dev
     - scotland-mcp.jomcgi.dev
-    - factory-explore-api.jomcgi.dev
     - t3.jomcgi.dev
     - home.jomcgi.dev
     - artifact.jomcgi.dev

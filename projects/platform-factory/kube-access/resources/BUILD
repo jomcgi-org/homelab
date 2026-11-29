@@ -5,8 +5,6 @@ py_test(
     srcs = ["kube_access_test.py"],
     data = [
         "admins.yaml",
-        "explorers.yaml",
-        "flowcontrol.yaml",
         "kustomization.yaml",
         "sessions.yaml",
         "viewers.yaml",

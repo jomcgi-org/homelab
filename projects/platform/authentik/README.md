@@ -122,42 +122,11 @@ the worker, which is the GitOps path for adding providers and applications.
 2. Use the [factory Authentik port-forward](../../factory-cluster/README.md#authentik-first-run)
    to sign in as the break-glass administrator. Under **Applications → Applications**,
    open each of `factory-edge`, `factory-argocd`, `factory-grafana`,
-   `factory-itsaplan`, `factory-kubectl`, and `factory-explore`. In each
+   `factory-itsaplan` and `factory-kubectl`. In each
    application's policy bindings, delete the binding whose group is
    `factory-operators`. Refresh each list and verify the operator binding is
    gone and the `authentik Admins` binding remains. Verify the kubectl viewer
-   and Explorer user bindings also remain on their respective applications.
-3. In a fresh private browser session, use the Explorer authorization request
-   in the next section. Complete sign-in and MFA with a non-superuser account
-   whose only factory grant is `factory-operators`. Confirm Authentik denies
-   that account authorization and issues no callback code to exchange for a
-   fresh token. A login prompt, unknown-client error, or network failure is
-   inconclusive. Repeat in a separate fresh session with an admitted Explorer
-   user and confirm the callback receives a code. Previously issued Explorer
-   tokens can continue to work until their ten-minute expiry.
-
-### Roll back factory explorer sign-in
-
-1. Revert the addition of `factory-blueprints/factory-explore.yaml` and sync
-   the factory Authentik release. Confirm that `factory-explore.yaml` is gone
-   from the `authentik-mcp-blueprints` ConfigMap and the worker's mounted
-   blueprints. This prevents the worker from recreating objects during cleanup.
-2. Start the [factory Authentik port-forward](../../factory-cluster/README.md#authentik-first-run)
-   and keep it running during cleanup. Sign in as an administrator at
-   `http://localhost:9000/if/admin/`, then
-   open **Applications → Applications** and delete **Factory explorer** (slug
-   `factory-explore`). Under **Applications → Providers**, delete the OAuth2
-   provider with client ID `factory-explore` if it is still present. Refresh
-   both lists and confirm both entries are gone.
-3. In a browser signed in to factory Authentik, open this authorization request:
-
-   ```text
-   https://factory-auth.jomcgi.dev/application/o/authorize/?client_id=factory-explore&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Ffactory-explore.jomcgi.dev%2Foidc%2Fcallback&state=rollback-check&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
-   ```
-
-   Confirm Authentik rejects the unknown client and issues no callback with an
-   authorization code. A login prompt or network failure is inconclusive.
-   Previously issued ID tokens can remain valid until their 10-minute expiry.
+   bindings also remain on that application.
 
 The factory worker reads the social client keys from optional Secret volumes
 when it applies the social blueprint. The server and worker can start while

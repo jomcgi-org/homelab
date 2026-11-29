@@ -1,4 +1,4 @@
-"""Check factory kubectl and explorer access."""
+"""Check factory kubectl access."""
 
 import json
 import os
@@ -19,7 +19,6 @@ DOCS = [
     if d
 ]
 VIEWERS = "authentik:factory-kube-viewers"
-EXPLORERS = "explore:explorers"
 SESSIONS = "authentik:factory-kube-sessions"
 NODE_SESSION = {
     "kind": "ServiceAccount",
@@ -185,7 +184,6 @@ def test_every_subject_is_an_access_group_or_the_node_session():
                 ADMINS,
                 "authentik:factory-operators",
                 VIEWERS,
-                EXPLORERS,
                 SESSIONS,
             }
 
@@ -196,16 +194,12 @@ def test_viewer_roles_only_read():
     assert set(roles) == {
         "factory-viewer",
         "factory-viewer-cluster",
-        "factory-explorer",
-        "factory-explorer-cluster",
     }
     for role in roles.values():
         for rule in role["rules"]:
             assert set(rule["verbs"]) <= READ_VERBS, rule
             assert "*" not in rule["apiGroups"]
             for resource in rule["resources"]:
-                if role["metadata"]["name"].startswith("factory-explorer"):
-                    assert resource != "pods/log"
                 assert "*" not in resource
                 assert resource not in FORBIDDEN, resource
                 assert not resource.endswith("/proxy"), resource
@@ -213,10 +207,8 @@ def test_viewer_roles_only_read():
         assert "aggregationRule" not in role
 
 
-@pytest.mark.parametrize(
-    ("group", "role"), [(VIEWERS, "factory-viewer"), (EXPLORERS, "factory-explorer")]
-)
-def test_readers_cover_only_the_reviewed_namespaces(group, role):
+def test_viewers_cover_only_the_reviewed_namespaces():
+    group, role = VIEWERS, "factory-viewer"
     bindings = [
         d
         for d in by_kind("RoleBinding")
@@ -248,60 +240,6 @@ def test_authentication_config():
                 "uid": {"claim": "sub"},
             },
         },
-        {
-            "issuer": {
-                "url": "https://factory-auth.jomcgi.dev/application/o/factory-explore/",
-                "audiences": ["factory-explore"],
-            },
-            "claimMappings": {
-                "username": {"claim": "preferred_username", "prefix": "explore:"},
-                "groups": {"expression": f"['{EXPLORERS}']"},
-                "uid": {"claim": "sub"},
-            },
-            "claimValidationRules": [
-                {"expression": "double(claims.exp) - double(claims.iat) <= 600.0"}
-            ],
-        },
-    ]
-
-
-def test_explorer_priority_level_limits_concurrency():
-    (level,) = by_kind("PriorityLevelConfiguration")
-    assert level["apiVersion"] == "flowcontrol.apiserver.k8s.io/v1"
-    assert level["metadata"]["name"] == "factory-explorers"
-    assert level["spec"]["type"] == "Limited"
-    assert level["spec"]["limited"] == {
-        "nominalConcurrencyShares": 5,
-        "borrowingLimitPercent": 0,
-        "limitResponse": {
-            "type": "Queue",
-            "queuing": {"queues": 16, "handSize": 4, "queueLengthLimit": 20},
-        },
-    }
-
-
-def test_all_explorer_requests_use_the_explorer_priority_level():
-    (schema,) = by_kind("FlowSchema")
-    assert schema["apiVersion"] == "flowcontrol.apiserver.k8s.io/v1"
-    assert schema["metadata"]["name"] == "factory-explorers"
-    spec = schema["spec"]
-    assert spec["priorityLevelConfiguration"] == {"name": "factory-explorers"}
-    assert spec["matchingPrecedence"] == 1000
-    assert spec["distinguisherMethod"] == {"type": "ByUser"}
-    assert spec["rules"] == [
-        {
-            "subjects": [{"kind": "Group", "group": {"name": EXPLORERS}}],
-            "resourceRules": [
-                {
-                    "verbs": ["*"],
-                    "apiGroups": ["*"],
-                    "resources": ["*"],
-                    "namespaces": ["*"],
-                    "clusterScope": True,
-                }
-            ],
-            "nonResourceRules": [{"verbs": ["*"], "nonResourceURLs": ["*"]}],
-        }
     ]
 
 

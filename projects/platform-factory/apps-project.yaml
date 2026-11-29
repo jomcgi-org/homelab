@@ -12,9 +12,5 @@ spec:
     - ghcr.io/jomcgi/homelab/charts
   destinations:
     - server: https://kubernetes.default.svc
-      namespace: factory-explore
-    - server: https://kubernetes.default.svc
-      namespace: factory-explore-site
-    - server: https://kubernetes.default.svc
       namespace: factory-landing
   clusterResourceWhitelist: []

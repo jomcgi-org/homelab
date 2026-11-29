@@ -26,11 +26,6 @@ data:
     vaults/k8s-homelab/items/ghcr-read-permissions
   factory-discord-agent: |-
     vaults/k8s-homelab/items/factory-discord-llm
-  factory-explore: |-
-    vaults/k8s-homelab/items/ghcr-read-permissions
-  factory-explore-site: |-
-    vaults/k8s-homelab/items/factory-explore-cloudflare
-    vaults/k8s-homelab/items/ghcr-read-permissions
   factory-landing: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
   factory-public: |-

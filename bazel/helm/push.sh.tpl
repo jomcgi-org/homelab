@@ -38,25 +38,9 @@ REPOSITORY="{{REPOSITORY}}"
 CHART_VERSION_SH="{{CHART_VERSION_SH}}"
 CHART_DIR="{{CHART_DIR}}"
 
-# Capture the built rollback image alongside the chart receipt. The hidden
-# sidecar is consumed by write-back, outside the list of chart receipts.
 record_chart() {
-  local record_dir="${WORKSPACE}/.chart-version-records" digest
+  local record_dir="${WORKSPACE}/.chart-version-records"
   mkdir -p "$record_dir"
-  if [[ "$CHART_DIR" == "projects/factory-explore-site/chart" ]]; then
-    # The build merges the pinned digest over the source `digest: ''`, and yq
-    # keeps that quote style, so the packaged value reads 'sha256:...'.
-    digest=$("$HELM" show values "$CHART_TGZ" | awk '
-      /^image:/ { image=1; next }
-      /^[^[:space:]]/ { image=0 }
-      image && /^  digest:/ { d=$2; gsub(/["\047]/, "", d); print d }
-    ')
-    if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-      echo "Invalid factory-explore-site image digest in packaged chart" >&2
-      return 1
-    fi
-    printf '%s\n' "$digest" > "$record_dir/.factory-explore-site-image"
-  fi
   printf '%s %s\n' "$CHART_DIR" "$CHART_VERSION" > "$record_dir/$CHART_NAME"
 }
 
