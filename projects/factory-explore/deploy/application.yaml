@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: factory-explore
-    targetRevision: 0.41.23
+    targetRevision: 0.42.34
     helm:
       releaseName: factory-explore
   destination:
