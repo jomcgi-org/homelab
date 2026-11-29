@@ -1316,9 +1316,12 @@ stateDiagram-v2
 - **Silo.** A gloves-off turn gets the normal prompt: the channel since
   Bosun's last normal reply, the replied-to message, recall and research
   results (it reads them and leaves them for the next normal turn). It has
-  no retain, no remember, no ingest and no explore block, because the
-  explorer is Claude. The archive skips it. Every message it posts (the
-  answer, a share confirmation and its link) ends with
+  no retain, no remember, no ingest, no explore block (the explorer is
+  Claude) and no thread block (normal turns read a thread's name). The
+  archive skips it. Its answer always replies to Joe's message, with
+  "Done." when the answer was only a poll or actions, so history readers
+  drop his message after a restart too. Every message it posts (the
+  answer, a share confirmation, a share refusal and the link) ends with
   `-# 🥊 gloves off · gloves back on <t:unix:R>`. History readers (the
   normal turn's channel context and seed, the archive backfill, the
   Hindsight backfill) drop a Bosun message with that footer and the
@@ -1329,9 +1332,9 @@ stateDiagram-v2
   and cannot write there. bosun-artifacts names the gloves-off atespace in
   `GLOVES_OFF_ATESPACES`, and refuses it `memory_*` and `handoff_*`.
 - **Not one-way.** An artifact that it publishes shows in the normal
-  agent's `list` by path, and a thread that it starts keeps its name.
-  Reactions, pins, polls and events carry no text from the model into a
-  later prompt. Factory requests (bosun-requests) stay off for it.
+  agent's `list` by path. Reactions, pins, polls and events carry no text
+  from the model into a later prompt. Factory requests (bosun-requests)
+  stay off for it, and the chart fails a `toolsFrom` that would copy them.
 - **Restart.** A restart ends gloves off with no message. The catch-up
   after it leaves unanswered a tag of Joe's that Bosun's notices place in
   gloves off; it reads one page before its window to find the notice, and

@@ -3361,6 +3361,23 @@ def test_discord_unsafe_mode_agent_takes_tools_only_from_a_routed_agent() -> Non
         _render(_UNSAFE_TOOLS + ["discord.serverAgents.homelab.toolsFrom=unsafe"])
 
 
+def test_discord_unsafe_mode_agent_never_copies_factory_requests() -> None:
+    # A request becomes a factory issue, and bosun-requests admits routed
+    # agents only, so toolsFrom refuses to copy its binding (HOME-938).
+    deploy = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    n = len(deploy["discord"]["serverAgents"]["homelab"]["mcpServers"])
+    entry = f"discord.serverAgents.homelab.mcpServers[{n}]"
+    with pytest.raises(RuntimeError, match="bosun-requests admits routed agents only"):
+        _render(
+            _UNSAFE_TOOLS
+            + [
+                f"{entry}.name=requests",
+                f"{entry}.url=http://bosun-requests.factory-discord.svc.cluster.local:8080/mcp",
+                f"{entry}.tools={{create_request}}",
+            ]
+        )
+
+
 def test_discord_unsafe_mode_checks_its_wiring() -> None:
     with pytest.raises(RuntimeError, match="must name an enabled discord.serverAgents"):
         _render(_UNSAFE + ["discord.serverAgents.unsafe.enabled=false"])
