@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -152,13 +153,22 @@ func (b *BrokerComments) do(ctx context.Context, method, query string, in, out a
 		if resp.StatusCode == http.StatusNotFound && e.Code == "not_found" {
 			return ErrNotFound
 		}
-		return fmt.Errorf("broker: %s %s: HTTP %d: %.200s", method, path, resp.StatusCode, data)
+		err := fmt.Errorf("broker: %s %s: HTTP %d: %.200s", method, path, resp.StatusCode, data)
+		if resp.StatusCode == http.StatusForbidden && e.Code == "github_forbidden" {
+			return fmt.Errorf("%w: %w", ErrForbidden, err)
+		}
+		return err
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("broker: decode %s answer: %w", path, err)
 	}
 	return nil
 }
+
+// ErrForbidden is the broker's github_forbidden answer: GitHub refused the
+// operation for a permission the comment token lacks. A retry cannot succeed
+// until the reviewer App's permissions change.
+var ErrForbidden = errors.New("github: forbidden for the comment token")
 
 // InlineFinding is a validated right-side diff comment. Key is the digest of the stable finding ID.
 type InlineFinding struct {

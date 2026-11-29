@@ -164,19 +164,26 @@ func recordedComment(text string) string {
 }
 
 // replayComment runs on the poller after gate reconciliation. Queueing is
-// idempotent per check in this process; a failed attempt can retry next poll.
+// idempotent per check in this process; a failed comment write can retry
+// next poll. A failed thread resolution retries alone, when its backoff ends.
 func (e *Engine) replayComment(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) {
 	if run == nil || run.Status != "completed" || run.Conclusion == ConclusionCancelled {
 		return
 	}
+	key := prKey{b.Name, pr.Number}
 	e.commentQueueMu.Lock()
-	id, seen := e.commentReplays[prKey{b.Name, pr.Number}]
+	id, seen := e.commentReplays[key]
 	queued := seen && id == run.ID
+	retry := e.resolveRetries[key]
+	due := retry != nil && retry.run == run.ID && !retry.blocked(e.cfg.Now())
 	e.commentQueueMu.Unlock()
-	if queued {
+	if queued && !due {
 		return
 	}
-	body := recordedComment(run.Text)
+	body := ""
+	if !queued {
+		body = recordedComment(run.Text)
+	}
 	pending := recordedResolutions(run.Text)
 	if body != "" || len(pending) > 0 {
 		e.queueMirror(ctx, b, pr, run, &CommentUpdate{body: body, pendingResolutions: pending})
@@ -682,6 +689,13 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 	key := prKey{b.Name, pr.Number}
 	if run != nil {
 		e.commentReplays[key] = run.ID
+		if r := e.resolveRetries[key]; r != nil && r.run == run.ID && len(update.pendingResolutions) > 0 {
+			if r.blocked(e.cfg.Now()) {
+				update.pendingResolutions = nil
+			} else {
+				r.queued = true
+			}
+		}
 	}
 	e.commentQueue = append(e.commentQueue, func() {
 		ok := true
@@ -692,8 +706,9 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commentTimeout)
 			_, err := w.SyncInline(retryCtx, b.repo(), pr.Number, pr.HeadSHA, nil, nil, update.pendingResolutions)
 			cancel()
-			if err != nil {
-				ok = false
+			if run != nil {
+				e.resolveTried(ctx, b, pr, run.ID, err)
+			} else if err != nil {
 				e.commentFailed(ctx, e.prLog(b, pr), b, "resolve", err)
 			}
 		}
@@ -833,6 +848,69 @@ func (e *Engine) findComment(ctx context.Context, b *Binding, number int) (*gith
 		}
 	}
 	return nil, complete, nil
+}
+
+// Thread resolution retries. A failed resolution of one check's cleared
+// threads waits resolveBackoff, doubled after each try, and stops after
+// resolveTries tries. A new check or a restart starts again.
+const (
+	resolveTries   = 6
+	resolveBackoff = time.Minute
+)
+
+// resolveRetry is the retry state of one check's thread resolutions, under
+// commentQueueMu.
+type resolveRetry struct {
+	run     int64
+	tries   int
+	next    time.Time
+	queued  bool
+	stopped bool
+}
+
+// blocked reports that no new try may start now.
+func (r *resolveRetry) blocked(now time.Time) bool {
+	return r.stopped || r.queued || now.Before(r.next)
+}
+
+// resolveTried records one try to resolve a check's cleared threads. A
+// permission GitHub refuses cannot succeed on a retry, so it stops at once.
+func (e *Engine) resolveTried(ctx context.Context, b *Binding, pr github.PullRequest, run int64, err error) {
+	key := prKey{b.Name, pr.Number}
+	e.commentQueueMu.Lock()
+	r := e.resolveRetries[key]
+	if err == nil {
+		if r != nil && r.run == run {
+			delete(e.resolveRetries, key)
+		}
+		e.commentQueueMu.Unlock()
+		return
+	}
+	if r == nil || r.run != run {
+		r = &resolveRetry{run: run}
+		if e.resolveRetries == nil {
+			e.resolveRetries = map[prKey]*resolveRetry{}
+		}
+		e.resolveRetries[key] = r
+	}
+	r.queued = false
+	r.tries++
+	forbidden := errors.Is(err, github.ErrForbidden)
+	r.stopped = forbidden || r.tries >= resolveTries
+	wait := resolveBackoff << (r.tries - 1)
+	r.next = e.cfg.Now().Add(wait)
+	tries, stopped := r.tries, r.stopped
+	e.commentQueueMu.Unlock()
+	l := e.prLog(b, pr)
+	e.commentFailed(ctx, l, b, "resolve", err)
+	switch {
+	case forbidden:
+		l.ErrorContext(ctx, "review thread resolution stopped: the reviewer App lacks a permission GitHub requires; the threads stay open", "tries", tries, "error", err)
+	case stopped:
+		l.ErrorContext(ctx, "review thread resolution stopped after its last try; the threads stay open", "tries", tries, "error", err)
+	default:
+		l.InfoContext(ctx, "review thread resolution will retry", "tries", tries, "of", resolveTries, "after", wait.String())
+	}
 }
 
 func (e *Engine) commentFailed(ctx context.Context, l *slog.Logger, b *Binding, call string, err error) {

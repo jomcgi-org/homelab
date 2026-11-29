@@ -1272,9 +1272,11 @@ type captureInline struct {
 	findings []github.InlineFinding
 	fixed    map[string]string
 	err      error
+	calls    int
 }
 
 func (c *captureInline) SyncInline(_ context.Context, _ string, _ int, _ string, fs []github.InlineFinding, _ []string, fixed map[string]string) (map[string]int64, error) {
+	c.calls++
 	c.fixed = fixed
 	c.findings = fs
 	if c.err != nil {
@@ -1344,12 +1346,20 @@ func TestFailedInlineClearanceSurvivesRestart(t *testing.T) {
 	}
 	// A new process retries from the completed check even without a summary snapshot.
 	h.cfg.CommentAuthor = botLogin
+	now := time.Now()
+	h.cfg.Now = func() time.Time { return now }
 	restarted := h.engine()
 	run := &github.CheckRun{ID: 12, Status: "completed", Text: encodeState(state)}
 	restarted.replayComment(context.Background(), b, first, run)
 	restarted.Wait()
 	writer.fixed = nil
 	writer.err = nil
+	restarted.replayComment(context.Background(), b, first, run)
+	restarted.Wait()
+	if writer.fixed != nil {
+		t.Fatal("poll retried the pending clearance before its backoff ended")
+	}
+	now = now.Add(resolveBackoff)
 	restarted.replayComment(context.Background(), b, first, run)
 	restarted.Wait()
 	if writer.fixed[key] != shaA {
@@ -1359,5 +1369,85 @@ func TestFailedInlineClearanceSurvivesRestart(t *testing.T) {
 	pending = h.engine().postInline(context.Background(), b, first, &Assessment{}, &inputs{prior: state}, &Report{})
 	if len(pending) != 0 || writer.fixed[key] != shaA {
 		t.Fatal(pending, writer.fixed)
+	}
+}
+
+// replayResolution polls one completed check with a pending clearance.
+func replayResolution(t *testing.T, err error) (h *harness, writer *captureInline, now *time.Time, poll func(*github.CheckRun), run *github.CheckRun) {
+	t.Helper()
+	h = newHarness(t)
+	writer = &captureInline{err: err}
+	h.cfg.Comments = writer
+	h.cfg.CommentAuthor = botLogin
+	clock := time.Now()
+	now = &clock
+	h.cfg.Now = func() time.Time { return *now }
+	e := h.engine()
+	b := &e.cfg.Bindings[0]
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+	text := encodeState(State{Blocking: []Finding{}, PendingResolutions: map[string]string{inlineKey("a:validation"): shaA}})
+	run = &github.CheckRun{ID: 12, Status: "completed", Text: text}
+	poll = func(run *github.CheckRun) {
+		e.replayComment(context.Background(), b, pr, run)
+		e.Wait()
+	}
+	return h, writer, now, poll, run
+}
+
+func TestFailedThreadResolutionBacksOffAndStops(t *testing.T) {
+	h, writer, now, poll, run := replayResolution(t, fmt.Errorf("broker: HTTP 502"))
+	wait := resolveBackoff
+	for try := 1; try <= resolveTries; try++ {
+		poll(run)
+		poll(run) // The next poll is inside the backoff.
+		if writer.calls != try {
+			t.Fatalf("try %d: calls = %d", try, writer.calls)
+		}
+		*now = now.Add(wait - time.Second)
+		poll(run)
+		if writer.calls != try {
+			t.Fatalf("try %d: retried before its backoff of %s ended", try, wait)
+		}
+		*now = now.Add(time.Second)
+		wait *= 2
+	}
+	*now = now.Add(24 * time.Hour)
+	poll(run)
+	if writer.calls != resolveTries {
+		t.Fatalf("calls = %d, want it to stop at %d", writer.calls, resolveTries)
+	}
+	if !strings.Contains(h.log.String(), "review thread resolution stopped after its last try") {
+		t.Fatal("the stop was not logged")
+	}
+	// A new check starts again.
+	poll(&github.CheckRun{ID: 13, Status: "completed", Text: run.Text})
+	if writer.calls != resolveTries+1 {
+		t.Fatalf("a new check did not try: calls = %d", writer.calls)
+	}
+}
+
+func TestForbiddenThreadResolutionStopsAtOnce(t *testing.T) {
+	h, writer, now, poll, run := replayResolution(t, fmt.Errorf("%w: broker: HTTP 403", github.ErrForbidden))
+	poll(run)
+	*now = now.Add(24 * time.Hour)
+	poll(run)
+	if writer.calls != 1 {
+		t.Fatalf("calls = %d, want 1", writer.calls)
+	}
+	if !strings.Contains(h.log.String(), "the reviewer App lacks a permission GitHub requires") {
+		t.Fatal("the missing permission was not logged")
+	}
+}
+
+func TestThreadResolutionRecoversInsideItsTries(t *testing.T) {
+	_, writer, now, poll, run := replayResolution(t, fmt.Errorf("broker: HTTP 502"))
+	poll(run)
+	writer.err = nil
+	*now = now.Add(resolveBackoff)
+	poll(run)
+	*now = now.Add(24 * time.Hour)
+	poll(run)
+	if writer.calls != 2 {
+		t.Fatalf("calls = %d, want one failure and one success", writer.calls)
 	}
 }
