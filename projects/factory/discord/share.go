@@ -130,7 +130,7 @@ func (b *Bridge) askShare(ctx context.Context, l *slog.Logger, actor Actor, m Me
 	key, err := artifacts.ShareKey(b.Share.BaseURL, m.GuildID, m.ChannelID, req.Path)
 	if err != nil {
 		l.InfoContext(ctx, "share refused", "error", err)
-		_, err := b.post(ctx, actor, channelID, NewReply("I can share only a file of this channel, such as `report.html`.", ""))
+		_, err := b.post(ctx, actor, channelID, NewReply(withFooter("I can share only a file of this channel, such as `report.html`.", footer), ""))
 		return false, err == nil
 	}
 	text := fmt.Sprintf("Share `%s` for %s? Anyone with the link can open it. Joe, react %s on this message within %d minutes to create the link.",

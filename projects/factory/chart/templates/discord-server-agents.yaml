@@ -36,6 +36,11 @@ agent's prompt, and abliteration.ai documents no code_execution.
 {{- if not (and $src.enabled $src.route (not $src.toolsFrom)) }}
 {{- fail (printf "discord.serverAgents.%s.toolsFrom %q must name an enabled, routed agent" $server .) }}
 {{- end }}
+{{- range $m := $src.mcpServers | default list }}
+{{- if contains "bosun-requests" ($m.url | default "") }}
+{{- fail (printf "discord.serverAgents.%s.toolsFrom would copy %s: bosun-requests admits routed agents only, and a request would carry gloves-off text into the factory" $server $m.name) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- /* A routed agent, or the gloves-off agent with toolsFrom, gets the shared tools. */}}
 {{- $tooled := or $a.route (not (empty $a.toolsFrom)) }}

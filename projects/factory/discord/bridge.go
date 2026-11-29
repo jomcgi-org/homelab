@@ -699,6 +699,15 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			l.InfoContext(ctx, "explore block ignored: no research with gloves off")
 			acts.Explore = nil
 		}
+		if acts.Thread != "" {
+			// A thread's name is model text that normal turns in the
+			// thread get as their channel name.
+			l.InfoContext(ctx, "thread block ignored: no threads with gloves off")
+			acts.Thread, acts.ThreadTarget = "", ""
+		}
+		// The footer reply always answers Joe's message, so history
+		// readers drop that message after a restart too (unsafeReplyRef).
+		acts.ReplyTarget = ""
 	}
 	answer, poll := Polls(answer)
 	shown, memo, files := Visuals(ctx, b.Render, answer)
@@ -796,8 +805,13 @@ func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Mes
 		}
 	}
 	replyID := ""
-	if text != "" || len(files) > 0 || (poll == nil && !acts.Any()) {
+	// A gloves-off answer always posts its footer reply, even with only a
+	// poll or actions: it is the lasting mark on the message it answers.
+	if text != "" || len(files) > 0 || (poll == nil && !acts.Any()) || !footer.IsZero() {
 		posted.textTried = true
+		if text == "" && len(files) == 0 && (poll != nil || acts.Any()) {
+			text = "Done."
+		}
 		text = withFooter(text, footer)
 		reply := WithImages(NewReply(text, replyTo), text, files)
 		var err error

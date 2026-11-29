@@ -596,3 +596,56 @@ func TestAGlovesOffTurnSendsNoImages(t *testing.T) {
 		t.Errorf("gloves-off prompt = %s", p)
 	}
 }
+
+// threadCounter is offerReplies that counts started threads.
+type threadCounter struct {
+	offerReplies
+	threads int
+}
+
+func (f *threadCounter) StartThread(context.Context, string, string, string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.threads++
+	return "t1", nil
+}
+
+// Every gloves-off answer posts a footer reply to Joe's message, even one
+// of only actions or with another reply target, so history readers drop
+// his message after a restart; it starts no thread, whose name normal turns
+// would read.
+func TestAGlovesOffAnswerAlwaysMarksJoesMessage(t *testing.T) {
+	for name, answer := range map[string]string{
+		"react only":   "```react\n{\"emoji\": [\"🔥\"]}\n```",
+		"thread":       "roasted\n```thread\n{\"name\": \"the spicy thread\"}\n```",
+		"other target": "roasted\n```reply\n{\"target\": \"replied\"}\n```",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, _, _, _ := glovesBridge(t, answer)
+			rep := &threadCounter{}
+			b.Replies = rep
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			b.Handle(ctx, byJoe(tagged("1", "gloves off")))
+			waitFor(t, func() bool { return len(rep.texts()) == 1 })
+			m := byJoe(tagged("2", "roast the spicy joke"))
+			m.Type = 19
+			m.Referenced = &Referenced{ID: "9", Author: User{ID: "id-ann", Username: "ann"}, Content: "the heron is on the roof"}
+			b.Handle(ctx, m)
+			waitFor(t, func() bool { return len(rep.texts()) == 2 })
+			cancel()
+			b.Wait()
+			if got := rep.texts()[1]; !IsUnsafeReply(got) {
+				t.Errorf("answer = %q, want a footer reply", got)
+			}
+			if got := rep.replyTo(1); got != "2" {
+				t.Errorf("the footer reply answers %q, want Joe's message 2", got)
+			}
+			rep.mu.Lock()
+			defer rep.mu.Unlock()
+			if rep.threads != 0 {
+				t.Errorf("started %d threads", rep.threads)
+			}
+		})
+	}
+}
