@@ -160,8 +160,12 @@ def test_deploy_values_turn_the_connector_on() -> None:
         {k: v for k, v in job.items() if k not in ("cron", "prompt")}
         for job in deploy_values["connector"]["plannerSchedules"]
     ]
-    # The smoke job (HOME-40) files to Backlog and delegates nothing.
-    assert {job["name"]: job["ceiling"] for job in schedules} == {"smoke": "backlog"}
+    # The smoke job (HOME-40) files to Backlog and delegates nothing. The
+    # triage job (HOME-564) only records the actions it would take.
+    assert {job["name"]: job["ceiling"] for job in schedules} == {
+        "triage": "backlog",
+        "smoke": "backlog",
+    }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
 
 
