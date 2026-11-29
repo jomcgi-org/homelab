@@ -392,6 +392,36 @@ groups:
           runbook: "https://factory-runbooks.jomcgi.dev/AlertRelayDown"
           summary: "Alert relay has {{ $value }} available replicas (minimum 1)"
 
+  # Argo CD retries a failed automated sync retry.limit times, then never
+  # auto-syncs the same revision again. On 2026-11-28 software-factory stopped
+  # that way at 15:25Z and stayed undeployed for about 23 h (HOME-950). Joe
+  # chose an alert over higher retry limits. The rule groups by name only, so
+  # a move between states (OutOfSync to Progressing) keeps the 1 h timer.
+  - name: argocd
+    rules:
+      - alert: ArgoCDAppStuck
+        expr: |
+          count by (name) (
+            argocd_app_info{job="argocd-application-controller", sync_status!="Synced"}
+            or
+            argocd_app_info{job="argocd-application-controller", health_status=~"Degraded|Missing|Progressing"}
+          ) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+          graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name={{ printf "%q" $labels.name }}})'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+          summary: >-
+            Argo CD app {{ $labels.name }} has been {{ with printf `argocd_app_info{job="argocd-application-controller",name=%q}` $labels.name | query }}{{ with . | first }}{{ .Labels.sync_status }} and {{ .Labels.health_status }}{{ end }}{{ else }}not Synced and Healthy{{ end }}
+            for over 1 h{{ with printf `sum(increase(argocd_app_sync_total{job="argocd-application-controller",name=%q,phase=~"Error|Failed"}[2h])) > 0` $labels.name | query }}, with {{ . | first | value | humanize }} failed sync(s) in 2 h{{ end }} (threshold 1 h)
+          description: >-
+            Argo CD stops automated retries after retry.limit and does not
+            sync the same revision again by itself. Runbook:
+            projects/factory-cluster/README.md, "Alerts".
+
   - name: factory-connector
     rules:
       - alert: FactoryItsaplanOutage

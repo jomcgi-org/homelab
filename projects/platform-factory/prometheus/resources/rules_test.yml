@@ -983,6 +983,84 @@ tests:
               description: 'Public readers see an old status. Runbook: projects/factory-cluster/README.md, "Alerts".'
 
 
+  # ArgoCDAppStuck: an app that is not Synced, or Degraded, Missing or
+  # Progressing, for 1 h. software-factory is OutOfSync for 40 min and then
+  # OutOfSync and Progressing: the state change keeps the timer, and the
+  # message names the new state and its failed syncs. substrate is Synced
+  # but Degraded. grafana is OutOfSync for 30 min, Synced for 5 min, then
+  # OutOfSync again, so its timer restarts. factory (Synced, Healthy) and
+  # kargo (Synced, Unknown health) never fire.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_app_info{job="argocd-application-controller",name="software-factory",sync_status="OutOfSync",health_status="Healthy"}'
+        values: "1x39"
+      - series: 'argocd_app_info{job="argocd-application-controller",name="software-factory",sync_status="OutOfSync",health_status="Progressing"}'
+        values: "_x40 1x50"
+      - series: 'argocd_app_sync_total{job="argocd-application-controller",name="software-factory",phase="Failed"}'
+        values: "0+1x5 5x85"
+      - series: 'argocd_app_sync_total{job="argocd-application-controller",name="software-factory",phase="Succeeded"}'
+        values: "3x90"
+      - series: 'argocd_app_info{job="argocd-application-controller",name="substrate",sync_status="Synced",health_status="Degraded"}'
+        values: "1x90"
+      - series: 'argocd_app_info{job="argocd-application-controller",name="grafana",sync_status="OutOfSync",health_status="Healthy"}'
+        values: "1x30 _x5 1x55"
+      - series: 'argocd_app_info{job="argocd-application-controller",name="grafana",sync_status="Synced",health_status="Healthy"}'
+        values: "_x31 1x4 _x55"
+      - series: 'argocd_app_info{job="argocd-application-controller",name="factory",sync_status="Synced",health_status="Healthy"}'
+        values: "1x90"
+      - series: 'argocd_app_info{job="argocd-application-controller",name="kargo",sync_status="Synced",health_status="Unknown"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: ArgoCDAppStuck
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ArgoCDAppStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: software-factory
+            exp_annotations:
+              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="software-factory"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+              summary: "Argo CD app software-factory has been OutOfSync and Progressing for over 1 h, with 5 failed sync(s) in 2 h (threshold 1 h)"
+              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
+          - exp_labels:
+              severity: warning
+              name: substrate
+            exp_annotations:
+              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="substrate"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+              summary: "Argo CD app substrate has been Synced and Degraded for over 1 h (threshold 1 h)"
+              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
+      - eval_time: 90m
+        alertname: ArgoCDAppStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: software-factory
+            exp_annotations:
+              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="software-factory"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+              summary: "Argo CD app software-factory has been OutOfSync and Progressing for over 1 h, with 5 failed sync(s) in 2 h (threshold 1 h)"
+              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
+          - exp_labels:
+              severity: warning
+              name: substrate
+            exp_annotations:
+              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              graph: 'max by (sync_status, health_status) (argocd_app_info{job="argocd-application-controller",name="substrate"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+              summary: "Argo CD app substrate has been Synced and Degraded for over 1 h (threshold 1 h)"
+              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/factory-cluster/README.md, "Alerts".'
+
   - interval: 1m
     input_series:
       - series: 'kube_deployment_status_replicas_available{namespace="prometheus",deployment="alert-relay"}'
