@@ -2543,7 +2543,8 @@ def test_discord_server_agent_checks_its_wiring() -> None:
     "flag", ["codexAdminRouteEnabled", "edge.codexAdminRouteEnabled"]
 )
 def test_codex_admin_route_follows_broker_chart(flag):
-    assert not any(d["metadata"]["name"] == "codex-admin" for d in _render())
+    off = ["codexAdminRouteEnabled=false", "edge.codexAdminRouteEnabled=false"]
+    assert not any(d["metadata"]["name"] == "codex-admin" for d in _render(off))
     docs = _render([f"{flag}=true"])
     route = _in(docs, "HTTPRoute", "edge", "codex-admin")["spec"]
     assert route["hostnames"] == ["factory.jomcgi.dev"]

@@ -227,13 +227,14 @@ def test_comments_are_off_unless_an_author_is_set() -> None:
 
 
 def test_comment_contents_write_is_off_unless_set() -> None:
-    # Off (the chart default and the deploy values), the broker config does
-    # not name the option, so the comment token asks for what it did before.
+    # Off (the chart default), the broker config does not name the option,
+    # so the comment token asks for what it did before. The deploy values
+    # turn it on (HOME-952).
     values = yaml.safe_load((_CHART / "values.yaml").read_text())
     assert values["reviewer"]["commentContentsWrite"] is False
     deploy = yaml.safe_load(_DEPLOY.read_text())
-    assert "commentContentsWrite" not in deploy["reviewer"]
-    for docs in (_render([]), _render(["reviewer.commentContentsWrite=false"])):
+    assert deploy["reviewer"]["commentContentsWrite"] is True
+    for docs in (_render(["reviewer.commentContentsWrite=false"]),):
         assert (
             "commentContentsWrite"
             not in _config(docs, "factory-review-broker", "factory-review-broker")[
