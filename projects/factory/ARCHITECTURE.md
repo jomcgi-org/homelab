@@ -422,6 +422,26 @@ For Grafana, store `Bearer <caller token>` there, matching the raw `caller`
 key of Secret `grafana/mcp-grafana-caller`. See the chart values for
 the endpoint and read tools.
 
+### Workers AI
+
+Fork-runner scripts call Cloudflare Workers AI for Clef and Clairic
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-922#comment-12953)).
+The sandbox holds a placeholder, and the egress gateway injects the token.
+`OnePasswordItem` `factory-workers-ai` in `factory-r-homelab` supplies key
+`api-token`. EgressPolicy `workers-ai` binds it to `https://api.cloudflare.com` as
+`Authorization: Bearer`. No Agent references `workers-ai`, so no actor has the
+route until HOME-925 gives it to fork children.
+
+The gateway refuses each request to `api.cloudflare.com` with 403, with one
+exception: a `POST` to the homelab account's run path for
+`@cf/cloudflare/clef`, `clef-flash`, `clef-omni` or `clairic`. The guard is on
+the catch-all HTTPS route in
+`projects/platform-factory/substrate/resources/atenet-egress-config.yaml`. It
+reads `destination.hostname`, the value that authorizes the request and selects
+the token. A route matched by hostname misses `API.cloudflare.com`, which that
+value still admits. The egress scan does not read these request bodies: its
+HTTPS policy names `api.abliteration.ai` only.
+
 ### Memory
 
 `repositories[].memory` binds one coding binding's Agent to Hindsight

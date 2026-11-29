@@ -63,6 +63,7 @@ automountServiceAccountToken: false
 {{- $reader := ternary "factory-binding-secret-reader" "substrate-credential-provider" $cutover }}
 {{- if $cutover }}
 {{- $secrets := list }}
+{{- if and .coder (eq $ns "factory-r-homelab") }}{{- $secrets = append $secrets "factory-workers-ai" }}{{- end }}
 {{- if has "github-git" $a.egress }}{{- $secrets = append $secrets "github-git" }}{{- end }}
 {{- range $server := $servers }}
 {{- if eq $server.secret "hindsight-mcp" }}{{ fail "the legacy hindsight-mcp credential is unavailable to this binding" }}{{ end }}
@@ -208,6 +209,48 @@ spec:
         secretKeyRef:
           name: github-git
           key: basic
+{{- end }}
+{{- if and .coder (eq $ns "factory-r-homelab") }}
+---
+# The Workers AI token for Clef and Clairic calls (HOME-926). The label lets
+# Substrate's credential provider inject its `api-token` field at the egress
+# gateway; no pod mounts the Secret. The item is in the vault that holds the
+# image pull secret.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-workers-ai
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+    substrate.ate.dev/injectable: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ printf "%s/factory-workers-ai" (dir $.Values.imagePullSecret.itemPath) | quote }}
+---
+# No Agent references this policy: an actor gets the route only when a later
+# change adds `workers-ai` to its egressPolicyRefs. The gateway refuses every
+# request to this origin except a POST to a Clef or Clairic run path
+# (projects/platform-factory/substrate/resources/atenet-egress-config.yaml).
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: workers-ai
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  destinations:
+    - origin: https://api.cloudflare.com
+      authentication:
+        header: Authorization
+        prefix: "Bearer "
+        secretKeyRef:
+          name: factory-workers-ai
+          key: api-token
 {{- end }}
 {{- if $toolchain }}
 ---
