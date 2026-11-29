@@ -8,7 +8,7 @@
 #
 # Social source credentials come from 1Password. The authentik-secret-init Job generates
 # AUTHENTIK_SECRET_KEY and the OIDC client secrets into authentik-secrets once,
-# and CloudNativePG generates the database credentials. Three database instances
+# and CloudNativePG generates the database credentials. Two database instances
 # run on separate nodes, with WAL and daily base backups in Garage. Recovery
 # still needs the existing authentik-secrets; its 1Password copy and restore
 # drills remain on #7952. Never regenerate it or the OIDC client secrets.
@@ -132,11 +132,9 @@ cnpg:
     repository: ghcr.io/cloudnative-pg/postgresql
     tag: "18.4-system-trixie@sha256:42708a75345b7a48fdd9257b071830783a97fd228529196b6313187a7198e185"
   priorityClassName: factory-platform
-  # One instance with WAL and daily backups to Garage; data recovery
-  # matters, high availability does not. The primary PodDisruptionBudget
-  # would block every node drain, so it is off.
-  instances: 1
-  enablePDB: false
+  # A primary and one replica on separate nodes, with WAL and daily
+  # backups to Garage. A node reboot fails over (HOME-951).
+  instances: 2
   annotations:
     # After authentik-pg-wait-for-key (wave -1). Keeping the Cluster also
     # keeps its operator-owned PVCs, as for factory-db.
