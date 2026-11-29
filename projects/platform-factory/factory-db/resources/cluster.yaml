@@ -211,6 +211,8 @@ spec:
         createrole: false
         replication: false
         bypassrls: false
+        # The operator's default, stated so ArgoCD's diff matches (HOME-950).
+        connectionLimit: -1
       - name: factory_discord_sql_185442367703220224
         ensure: present
         login: true

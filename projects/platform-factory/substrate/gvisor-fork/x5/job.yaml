@@ -12,6 +12,9 @@ metadata:
   namespace: ate-system
   annotations:
     argocd.argoproj.io/sync-wave: "2"
+    # The run's result is in its log. A failed run must not leave the substrate
+    # Application Degraded, or ArgoCDAppStuck fires on it (HOME-950).
+    argocd.argoproj.io/ignore-healthcheck: "true"
 spec:
   suspend: false
   backoffLimit: 0

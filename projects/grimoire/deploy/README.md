@@ -74,11 +74,7 @@ objects missing`.
 
 ### Check a run
 
-The one-time `grimoire-migration-check-home-746` Job uses the same pod
-template as the suspended CronJob. Argo CD creates the named Job on sync.
-Read its logs for the export run ID, matched checksum count and
-missing-reference count before starting the restore.
-
+The HOME-746 check ran once on 2026-11-21 and its result is recorded there.
 For a later run, start the suspended CronJob's template on demand. It reads
 every object of the newest complete run and compares it with `SHA256SUMS`:
 

@@ -211,10 +211,19 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         "factory-itsaplan-agent-factory-storyboard",
         "factory-itsaplan-agent-factory-reviewer",
         "factory-itsaplan-agent-homelab-planner",
+        # Kept while the Semgrep sync is off, so the Application has no
+        # extraneous Secret (HOME-950).
+        "factory-itsaplan-agent-intsec-sync",
     }
     for s in secrets:
         assert "data" not in s and "stringData" not in s
         assert _KEEP.items() <= s["metadata"]["annotations"].items()
+
+
+def test_semgrep_sync_key_secret_is_declared_once_either_way() -> None:
+    for enabled in ("true", "false"):
+        docs = _render([f"semgrepSync.enabled={enabled}"])
+        _one(docs, "Secret", "factory-itsaplan-agent-intsec-sync", _NS)
 
 
 def test_pods_are_restricted() -> None:
