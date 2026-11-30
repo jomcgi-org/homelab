@@ -168,10 +168,11 @@ type Proposal struct {
 }
 
 // maxProposals bounds one poll; proposalWindow is how long after the
-// decision the bridge may still post it (archive.ProposalWindow).
+// decision the bridge may still post it. Joe then has
+// archive.ProposalWindow to confirm, inside the connector's wait.
 const (
 	maxProposals   = 20
-	proposalWindow = "24 hours"
+	proposalWindow = "1 hour"
 )
 
 // Unproposed lists pending decisions of the servers whose proposal is not
