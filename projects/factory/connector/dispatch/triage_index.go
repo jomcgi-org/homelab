@@ -192,7 +192,16 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 		case a.Op == "set_priority" || a.Op == "move":
 			ordered++
 			if a.Op == "set_priority" {
+				var args, before struct{ Priority *string }
+				if err := json.Unmarshal(a.Args, &args); err != nil {
+					return 0, err
+				}
+				_ = json.Unmarshal(targets[a.Target], &before)
 				result = "pending"
+				if before.Priority != nil && args.Priority != nil && *before.Priority == *args.Priority {
+					// No change to apply or to report in the digest.
+					result = "refused"
+				}
 			}
 			if ordered > triagePriorityLimit {
 				result = "refused"
@@ -256,19 +265,19 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		e.countRefusal(roleCoordinator, "triage_project", err)
 		return fmt.Errorf("triage project: %w", err)
 	}
-	closed, human, people := map[int64]bool{}, map[int64]bool{}, map[string]bool{}
+	closed, human, agents := map[int64]bool{}, map[int64]bool{}, map[string]bool{}
 	for _, c := range project.Columns {
 		closed[c.ID] = c.StateType == "completed" || c.StateType == "canceled"
 	}
 	for _, l := range project.Labels {
-		human[l.ID] = l.Name == "human" || l.Name == "needs-human"
+		human[l.ID] = strings.EqualFold(l.Name, "human") || strings.EqualFold(l.Name, "needs-human")
 	}
 	for _, a := range project.Assignees {
-		people[a.UserID] = a.Kind != "agent"
+		agents[a.UserID] = a.Kind == "agent"
 	}
 	var errs []error
 	for _, p := range pending {
-		result, err := e.applyPriority(ctx, p, closed, human, people)
+		result, err := e.applyPriority(ctx, p, closed, human, agents)
 		if err != nil {
 			if fatal(err) {
 				return err
@@ -290,7 +299,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, human map[int64]bool, people map[string]bool) (string, error) {
+func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, human map[int64]bool, agents map[string]bool) (string, error) {
 	if !p.IssueIDKnown {
 		return "refused", nil
 	}
@@ -308,7 +317,8 @@ func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, h
 	if is.Priority != nil {
 		live = *is.Priority
 	}
-	humanOwned := is.AssigneeUserID != "" && people[is.AssigneeUserID] && (is.DelegateUserID == nil || *is.DelegateUserID == "")
+	// An assignee the project does not list as an agent counts as a person.
+	humanOwned := is.AssigneeUserID != "" && !agents[is.AssigneeUserID] && (is.DelegateUserID == nil || *is.DelegateUserID == "")
 	for _, id := range is.LabelIDs {
 		humanOwned = humanOwned || human[id]
 	}

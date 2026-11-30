@@ -42,7 +42,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
 	v.its.issues[4] = &itsaplan.Issue{ID: 4, Identifier: "HOME-4", Title: "Done", ColumnID: 3}
-	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2}
+	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2, Priority: priority("medium")}
 	v.cron(900, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
 	sends := v.kg.Sends()
@@ -59,6 +59,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		`{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"blocks HOME-2\n<b>"}`,
 		`{"op":"set_priority","target":"HOME-3","args":{"priority":"high"},"reason":"human-owned"}`,
 		`{"op":"set_priority","target":"HOME-2","args":{"priority":"low"},"reason":"a person changes it first"}`,
+		`{"op":"set_priority","target":"HOME-386","args":{"priority":"medium"},"reason":"no change"}`,
 		`{"op":"index","target":"HOME-1","args":{"summary":"Adds one so two can start.","size":"S"},"reason":"new"}`,
 		`{"op":"index","target":"HOME-4","args":{"summary":"Closed.","size":"S"},"reason":"not open"}`,
 		`{"op":"rank","target":"HOME","args":{"order":["HOME-2","HOME-1"]},"reason":"two matters most"}`,
@@ -83,7 +84,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	rows.Close()
 	want := map[string]string{
-		"set_priority:HOME-1": "done", "set_priority:HOME-3": "refused", "set_priority:HOME-2": "stale",
+		"set_priority:HOME-1": "done", "set_priority:HOME-3": "refused", "set_priority:HOME-2": "stale", "set_priority:HOME-386": "refused",
 		"index:HOME-1": "done", "rank:HOME": "done", "delegate:HOME-1": "observed",
 	}
 	if len(results) != len(want) {
