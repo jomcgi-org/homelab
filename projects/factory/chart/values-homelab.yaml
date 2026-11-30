@@ -314,7 +314,8 @@ connector:
     - name: triage
       namespace: homelab:factory
       ceiling: backlog
-      minInterval: 3h
+      # Under the 3 h cron period, so a run that starts seconds late does not refuse the next one.
+      minInterval: 2h30m
       cooldown: 168h
       perRun: 1
       cron: "0 */3 * * *"
