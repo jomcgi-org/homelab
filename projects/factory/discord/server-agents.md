@@ -542,9 +542,11 @@ cause a write.
 
 ### Factory requests (HOME-940)
 
-Joe tags Bosun with a request; the factory builds it; Bosun replies to the
-same message with the ticket and PR links when the ticket is Done or
-Canceled. bosun-requests (`requests/`, `templates/discord-requests.yaml`)
+Joe tags Bosun with a request; the connector files a HOME ticket; Bosun
+replies to the same message with the ticket and PR links when the ticket
+is Done or Canceled. With `discord.requests.assignee` set, the ticket goes
+to that member in Todo with no delegate, so it waits in Joe's "Needs Joe"
+view and no coding run starts. Empty, the task agent builds it. bosun-requests (`requests/`, `templates/discord-requests.yaml`)
 is in-cluster only: Cilium admits the egress gateway on `POST /mcp` and the
 bridge on the reply routes.
 
@@ -557,7 +559,7 @@ sequenceDiagram
   H->>R: create_request (actor JWT)
   R->>B: GET /sessions/<id>: guild, channel, message, author
   R->>R: author is Joe? INSERT bosun_request
-  C->>C: file HOME issue (Todo, task-agent), follow it
+  C->>C: file HOME issue (Todo, assignee or task-agent), follow it
   B->>R: GET /replies (finished, not answered)
   B->>B: reply to the origin message
   B->>R: POST /replies/<id>/sent

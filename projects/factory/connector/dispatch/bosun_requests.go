@@ -14,8 +14,9 @@ import (
 
 // Bosun's factory requests (HOME-940). bosun-requests inserts a row when Joe
 // asks Bosun for factory work in Discord. This phase files the row as an
-// issue in Todo, delegated to the binding's coding agent, and follows the
-// issue to Done or Canceled. The Discord bridge then takes the finished row
+// issue in Todo, delegated to the binding's coding agent or, when
+// BosunRequestsAssignee is set, assigned to that member with no delegate.
+// It follows the issue to Done or Canceled. The Discord bridge then takes the finished row
 // from bosun-requests and answers the message (discord/requests).
 //
 //	pending --file--> filed --issue Done/Canceled--> done/canceled --bridge reply--> replied
@@ -44,7 +45,7 @@ func (e *Engine) stepBosunRequests(ctx context.Context) error {
 		return err
 	}
 	b := e.binding(name)
-	if b == nil || len(b.Agents) == 0 {
+	if b == nil || (e.cfg.BosunRequestsAssignee == "" && len(b.Agents) == 0) {
 		return fmt.Errorf("bosun requests: binding %q has no coding agent", name)
 	}
 	if err := e.BeginStatusRead(ctx, "bosun-requests/project/"+b.Name); err != nil {
@@ -86,15 +87,30 @@ func (e *Engine) stepBosunRequest(ctx context.Context, b *Binding, project *itsa
 
 func (e *Engine) fileBosunRequest(ctx context.Context, b *Binding, project *itsaplan.Project, r store.BosunRequest) error {
 	todo := firstColumn(project.Columns, "unstarted")
-	delegate := ""
-	for _, a := range project.Assignees {
-		// Never resolve a human account with the agent's name.
-		if a.Kind == "agent" && a.Username == b.Agents[0] {
-			delegate = a.UserID
-		}
+	if todo == nil {
+		return errors.New("project lacks a Todo column")
 	}
-	if todo == nil || delegate == "" {
-		return errors.New("project lacks a Todo column or the coding agent")
+	assignee, delegate := "", ""
+	if member := e.cfg.BosunRequestsAssignee; member != "" {
+		for _, a := range project.Assignees {
+			// Never resolve an agent with the member's name.
+			if a.Kind == "member" && a.Username == member {
+				assignee = a.UserID
+			}
+		}
+		if assignee == "" {
+			return fmt.Errorf("project lacks member @%s", member)
+		}
+	} else {
+		for _, a := range project.Assignees {
+			// Never resolve a human account with the agent's name.
+			if a.Kind == "agent" && a.Username == b.Agents[0] {
+				delegate = a.UserID
+			}
+		}
+		if delegate == "" {
+			return errors.New("project lacks the coding agent")
+		}
 	}
 	key := BosunRequestKey(r.ID)
 	if err := e.BeginStatusRead(ctx, key+"/FileRequest"); err != nil {
@@ -113,14 +129,22 @@ func (e *Engine) fileBosunRequest(ctx context.Context, b *Binding, project *itsa
 	if err != nil {
 		return err
 	}
-	if issue.DelegateUserID == nil {
-		// The final description names the issue, so the coder's commit
-		// can cite it. Delegating starts the run.
-		body := bosunRequestBody(issue.Identifier, r)
+	// The final description names the issue, so the coder's commit can
+	// cite it. Delegating starts the run; an assignee gets the issue with
+	// no delegate, so it waits in Joe's view and no run starts.
+	body := bosunRequestBody(issue.Identifier, r)
+	var patch *itsaplan.IssueUpdate
+	switch {
+	case assignee != "" && issue.AssigneeUserID != assignee:
+		patch = &itsaplan.IssueUpdate{Description: &body, AssigneeUserID: &assignee}
+	case delegate != "" && issue.DelegateUserID == nil:
+		patch = &itsaplan.IssueUpdate{Description: &body, DelegateUserID: &delegate}
+	}
+	if patch != nil {
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
-		if err := e.its.UpdateIssue(ctx, id, itsaplan.IssueUpdate{Description: &body, DelegateUserID: &delegate}); err != nil {
+		if err := e.its.UpdateIssue(ctx, id, *patch); err != nil {
 			return err
 		}
 	}

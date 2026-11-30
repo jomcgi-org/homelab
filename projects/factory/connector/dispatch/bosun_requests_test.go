@@ -39,7 +39,7 @@ func newBosunEnv(t *testing.T) *bosunEnv {
 	v := newEnv(t)
 	v.cfg.BosunRequests = "homelab"
 	v.its.deferredProject = &itsaplan.Project{}
-	if err := json.Unmarshal([]byte(`{"project":{"id":7},"columns":[{"id":1,"name":"Todo","stateType":"unstarted"},{"id":2,"name":"In Progress","stateType":"started"},{"id":3,"name":"Done","stateType":"completed"},{"id":4,"name":"Canceled","stateType":"canceled"}],"assignees":[{"userId":"joe-id","username":"coder","kind":"member"},{"userId":"coder-id","username":"coder","kind":"agent"}]}`), v.its.deferredProject); err != nil {
+	if err := json.Unmarshal([]byte(`{"project":{"id":7},"columns":[{"id":1,"name":"Todo","stateType":"unstarted"},{"id":2,"name":"In Progress","stateType":"started"},{"id":3,"name":"Done","stateType":"completed"},{"id":4,"name":"Canceled","stateType":"canceled"}],"assignees":[{"userId":"joe-id","username":"coder","kind":"member"},{"userId":"coder-id","username":"coder","kind":"agent"},{"userId":"joe-agent","username":"joe","kind":"agent"},{"userId":"joe-member","username":"joe","kind":"member"}]}`), v.its.deferredProject); err != nil {
 		t.Fatal(err)
 	}
 	v.e.Release()
@@ -104,6 +104,50 @@ func TestBosunRequestFilesDelegatesAndFollows(t *testing.T) {
 	v.tick(v.e)
 	if state, _, column := v.state(id); state != "done" || column != "Done" {
 		t.Fatalf("state=%s column=%s", state, column)
+	}
+}
+
+// With an assignee, the request goes to that member in Todo with no
+// delegate, so no coding run starts, and the follow still finishes it.
+func TestBosunRequestAssigneeFilesWithoutDelegate(t *testing.T) {
+	v := newBosunEnv(t)
+	v.cfg.BosunRequestsAssignee = "joe"
+	v.e.Release()
+	v.e = v.engine("connector-assignee")
+	id := v.request("1600000000000000005")
+	v.tick(v.e)
+
+	state, key, column := v.state(id)
+	if state != "filed" || key == "" || column != "Todo" {
+		t.Fatalf("state=%s key=%s column=%s", state, key, column)
+	}
+	issue := v.issue(id)
+	if issue.AssigneeUserID != "joe-member" || issue.DelegateUserID != nil || issue.ColumnID != 1 || len(v.its.activationDelegations) != 0 {
+		t.Fatalf("issue not assigned to the member without a delegate: %+v", issue)
+	}
+	if !strings.HasPrefix(issue.Description, "Put `Refs "+key+"` in the commit message.") ||
+		!strings.Contains(issue.Description, "https://discord.com/channels/1501965852042330302/1575140752776757368/1600000000000000005") {
+		t.Fatalf("description = %q", issue.Description)
+	}
+
+	issue.ColumnID = 3
+	v.clk.Advance(3 * time.Minute)
+	v.tick(v.e)
+	if state, _, column := v.state(id); state != "done" || column != "Done" || issue.DelegateUserID != nil {
+		t.Fatalf("state=%s column=%s", state, column)
+	}
+}
+
+// An assignee that is not a project member files nothing.
+func TestBosunRequestAssigneeMissing(t *testing.T) {
+	v := newBosunEnv(t)
+	v.cfg.BosunRequestsAssignee = "nobody"
+	v.e.Release()
+	v.e = v.engine("connector-missing")
+	id := v.request("1600000000000000006")
+	_ = v.e.Tick(v.ctx)
+	if state, _, _ := v.state(id); state != "pending" || len(v.its.requestKeys) != 0 {
+		t.Fatalf("state=%s creates=%d", state, len(v.its.requestKeys))
 	}
 }
 

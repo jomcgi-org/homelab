@@ -64,6 +64,10 @@ type File struct {
 	// BosunRequests, when set, names the binding that files Bosun's factory
 	// requests from Discord (HOME-941).
 	BosunRequests string `yaml:"bosunRequests"`
+	// BosunRequestsAssignee, when set, is the itsaplan member username that
+	// gets each filed request with no delegate, so no coding run starts.
+	// Empty delegates the request to the binding's coding agent.
+	BosunRequestsAssignee string `yaml:"bosunRequestsAssignee"`
 }
 
 // Links are URL templates for PR bodies and Done comments; see dispatch.Links.
@@ -367,6 +371,9 @@ func Parse(b []byte) (*File, error) {
 	}
 	if f.BosunRequests != "" && !slices.ContainsFunc(f.Bindings, func(b Binding) bool { return b.Name == f.BosunRequests }) {
 		return nil, fmt.Errorf("config: bosunRequests names no binding")
+	}
+	if f.BosunRequestsAssignee != "" && f.BosunRequests == "" {
+		return nil, fmt.Errorf("config: bosunRequestsAssignee needs bosunRequests")
 	}
 	if f.Coordinator.Key == "" || f.Coordinator.APIKeyFile == "" {
 		return nil, fmt.Errorf("config: coordinator key and apiKeyFile are required")
