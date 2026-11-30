@@ -85,7 +85,7 @@ with 503 `request exceeds scan work limit` on `api.abliteration.ai`. The gateway
 log shows each one at 76 to 82 ms: the 75 ms deadline (`timeout`), not the size
 limit or the match budget.
 
-The scan is linear in the body, about 0.85 ms for each KiB on one node-1 core
+The scan is linear in the body, about 0.85 ms for each KiB on one core of a cluster node
 (`BenchmarkLLMBody`, an Anthropic Messages body of 505 KiB, escaped JSON with a
 rule keyword on every line):
 
