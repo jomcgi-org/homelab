@@ -195,15 +195,13 @@ for mount in / /run /var/run /var/run/t3-cluster/t3.sock; do
 	[[ "$output" == *'Only the t3 relay may mount'* ]]
 done
 
-# Admission keeps EnvoyPatchPolicy to adds inside the local_ratelimit config:
-# the Scotland patch passes, a patch that rewrites the listener does not.
-kubectl -n edge create --dry-run=server \
-	-f "$projects/scotland-connector/factory/resources/rate-limit-patch.yaml"
-cat >"$tmp/listener-patch.yaml" <<'YAML'
+# Admission admits only the Scotland route's rate-limit patches, exactly.
+probe_patch() {
+	cat <<YAML
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyPatchPolicy
 metadata:
-  name: listener-probe
+  name: patch-probe
   namespace: edge
 spec:
   targetRef:
@@ -212,22 +210,49 @@ spec:
     name: edge
   type: JSONPatch
   jsonPatches:
-    - type: type.googleapis.com/envoy.config.listener.v3.Listener
+    - type: type.googleapis.com/envoy.config.route.v3.RouteConfiguration
       name: edge/edge/http
       operation:
-        op: remove
-        path: /default_filter_chain/filters/0/typed_config/http_filters/0
+$1
 YAML
-denied=false
-for _ in {1..15}; do
-	if output=$(kubectl -n edge create --dry-run=server -f "$tmp/listener-patch.yaml" 2>&1); then
-		sleep 1
-	elif [[ "$output" == *'may only add to the local_ratelimit'* ]]; then
-		denied=true
-		break
-	else
-		printf '%s\n' "$output" >&2
-		exit 1
-	fi
-done
-[[ "$denied" == true ]]
+}
+expect_patch_denied() {
+	local denied=false output
+	for _ in {1..15}; do
+		if output=$(probe_patch "$1" | kubectl -n edge create --dry-run=server -f - 2>&1); then
+			sleep 1
+		elif [[ "$output" == *"the Scotland route's rate-limit"* ]]; then
+			denied=true
+			break
+		else
+			printf '%s\n' "$output" >&2
+			exit 1
+		fi
+	done
+	[[ "$denied" == true ]]
+}
+# A listener filter removal.
+expect_patch_denied '        op: remove
+        path: /virtual_hosts/0/routes/0'
+# A header-injecting local_ratelimit config on another route (after auth).
+expect_patch_denied '        op: add
+        jsonPath: "..routes[?(@.name=~\"^httproute/edge/kagent\")]"
+        path: typed_per_filter_config/envoy.filters.http.local_ratelimit
+        value:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+          stat_prefix: probe
+          request_headers_to_add_when_not_enforced:
+            - header: {key: authorization, value: Bearer probe}'
+# The allowed substring inside a jsonPath filter literal.
+expect_patch_denied "        op: add
+        jsonPath: \"..routes[?(@.name==\\\"typed_per_filter_config['envoy.filters.http.local_ratelimit']\\\")]\"
+        path: actions/-
+        value: {}"
+# The Scotland selector with another value.
+expect_patch_denied '        op: add
+        jsonPath: "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")]"
+        path: typed_per_filter_config/envoy.filters.http.local_ratelimit/max_dynamic_descriptors
+        value: 0'
+# Once the policy denies (above), the real Scotland patch must still pass.
+kubectl -n edge create --dry-run=server \
+	-f "$projects/scotland-connector/factory/resources/rate-limit-patch.yaml"
