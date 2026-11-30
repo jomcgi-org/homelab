@@ -1,6 +1,7 @@
 /* Factory pages, in the site's design language (site.css): ink on a
- * near-white page, hairlines, soft corners. Blue is the one accent and it
- * marks work in review. Fills carry no text. */
+ * near-white page, hairlines, soft corners. Blue is the one accent: it marks
+ * work in review and keyboard focus, and nothing else. The pointer and the
+ * part of a page an address names are marked in ink. Fills carry no text. */
 .factory {
   overflow-wrap: anywhere;
 }
@@ -24,9 +25,13 @@
   outline-offset: 3px;
   border-radius: var(--radius-inner);
 }
-/* The page focus target spans the whole chapter; links keep visible outlines. */
+/* A part of the page that takes focus after a jump is not a control. Its
+ * own mark shows where the reader is. */
 .factory #factory-content:focus,
-.factory .state-group:focus {
+.factory #transcript:focus,
+.factory #transcript-end:focus,
+.factory .state-group:focus,
+.factory .turn:focus {
   outline: none;
 }
 .factory .skip-link {
@@ -40,6 +45,24 @@
 }
 .factory .skip-link:focus {
   transform: translateY(0);
+}
+.factory .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.factory .arrow {
+  flex: none;
+  width: 0.875em;
+  height: 0.875em;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Type */
@@ -56,27 +79,34 @@
 /* Supporting text: small and quiet. */
 .factory .eyebrow,
 .factory .state,
+.factory .facts,
 .factory time,
-.factory nav,
+.factory .trail,
 .factory summary,
 .factory .chart-note,
 .factory .progress-label,
 .factory .record-parent,
+.factory .records-more p,
 .factory .event-heading > span,
+.factory .floor-readout,
+.factory .pager-label,
 .factory caption,
 .factory thead th,
-.factory .more,
 .factory-footer,
 .factory .factory-footer p {
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 .factory .eyebrow,
+.factory .facts,
 .factory time,
 .factory .chart-note,
 .factory .progress-label,
 .factory .record-parent,
+.factory .records-more p,
 .factory .event-heading > span,
+.factory .floor-readout,
+.factory .pager-label,
 .factory caption,
 .factory-footer {
   color: var(--color-text-secondary);
@@ -84,6 +114,7 @@
 .factory .key {
   font: 500 0.8125rem/1.6 var(--font-family-code);
   color: var(--color-text-secondary);
+  white-space: nowrap;
 }
 
 /* Panels: a hairline and a soft corner. */
@@ -108,28 +139,26 @@
   border-radius: var(--radius-element);
 }
 
-/* Breadcrumb and transcript jumps */
-.factory nav {
+/* Breadcrumb: the way back up, one quiet row. */
+.factory .trail {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 0.75rem;
+  gap: 0 0.6rem;
 }
-.factory nav a {
+.factory .trail a {
   max-width: 100%;
   color: var(--color-text-secondary);
   text-decoration: none;
 }
-.factory nav a:hover {
+.factory .trail a:hover {
   color: var(--color-text-primary);
 }
-.factory .trail a + a::before,
-.factory .jump a + a::before {
+.factory .trail a + a::before {
   content: "/";
-  margin-right: 0.75rem;
+  margin-right: 0.6rem;
   color: var(--color-border-emphasized);
 }
-.factory nav a,
-.factory .more,
+.factory .trail a,
 .factory-footer > a {
   min-height: 44px;
   display: inline-flex;
@@ -138,16 +167,22 @@
 
 /* Page lead */
 .factory .lead {
-  margin-block: 1.5rem 4rem;
+  margin-block: 1.5rem 3.5rem;
+}
+.factory .trail + .lead {
+  margin-top: 0.5rem;
 }
 .factory .lead h1 {
   margin-block: 0.25rem 1rem;
+}
+.factory .record-lead {
+  margin-bottom: 2.5rem;
 }
 .factory .record-lead h1 {
   font-size: clamp(1.625rem, 3.6vw, 2.25rem);
   letter-spacing: -0.03em;
   line-height: 1.15;
-  max-width: 28ch;
+  max-width: 30ch;
 }
 /* The story's title is a label; its statement is the headline. */
 .factory .story-lead h1 {
@@ -159,7 +194,7 @@
   margin-block: 0 0.5rem;
 }
 .factory .statement {
-  margin: 0 0 2rem;
+  margin: 0 0 1.25rem;
   max-width: 14ch;
   font-size: clamp(2.5rem, 8.5vw, 5.5rem);
   font-weight: 600;
@@ -170,8 +205,29 @@
 .factory .lead .eyebrow {
   margin: 0;
 }
-.factory .lead .state {
-  margin-bottom: 1rem;
+.factory .eyebrow .key {
+  margin-left: 0.35rem;
+}
+/* The facts under a title: the state, then when and how much. */
+.factory .facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  margin: 0;
+}
+/* The mark follows an item, so a wrapped line never starts with one. */
+.factory .facts > :not(:last-child)::after {
+  content: "·";
+  margin-left: 0.6rem;
+  color: var(--color-border-emphasized);
+}
+.factory .facts > .state:not(:last-child)::after {
+  margin-left: 0.1rem;
+}
+.factory .lead .progress {
+  max-width: 32rem;
+  margin-top: 1.25rem;
 }
 .factory .narrative {
   max-width: 42rem;
@@ -179,7 +235,11 @@
 }
 .factory .lead .narrative p:first-child {
   font-size: 1.125rem;
+  line-height: 1.5;
   color: var(--color-text-secondary);
+}
+.factory .story-lead .narrative {
+  margin-bottom: 2.5rem;
 }
 
 /* Markdown text: issue descriptions and transcript turns */
@@ -207,11 +267,52 @@
 .factory .text ol {
   list-style: decimal;
 }
-.factory .text code {
+/* A task: an open box, or a solid one when it is done. */
+.factory .text li.task {
+  position: relative;
+  list-style: none;
+}
+.factory .task-box {
+  position: absolute;
+  top: 0.45em;
+  left: -1.4rem;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: var(--radius-inner);
+  box-shadow: inset 0 0 0 1.5px var(--color-border-emphasized);
+}
+.factory .task[data-done="true"] > .task-box {
+  background: var(--color-text-primary);
+  box-shadow: none;
+}
+.factory .text code,
+.factory .lead code {
   font: 0.875em var(--font-family-code);
   background: var(--color-background-muted);
   padding: 0.1em 0.35em;
   border-radius: var(--radius-inner);
+}
+.factory .text hr {
+  height: 1px;
+  margin-block: 1.5rem;
+  border: 0;
+  background: var(--color-border);
+}
+.factory .text table {
+  max-width: none;
+  table-layout: auto;
+  margin-block: 1rem;
+}
+.factory .text :is(th, td) {
+  padding: 0.5rem 1rem 0.5rem 0;
+  vertical-align: top;
+}
+.factory .text :is(th, td):last-child {
+  padding-right: 0;
+}
+.factory .text thead th {
+  font-weight: 600;
+  color: var(--color-text-primary);
 }
 
 /* Sections */
@@ -285,9 +386,6 @@
 }
 
 /* The floor: a square for each issue, marked as the states are above. */
-.factory .floor {
-  margin-top: 2rem;
-}
 .factory .floor-grid {
   display: flex;
   flex-wrap: wrap;
@@ -298,9 +396,11 @@
   height: 22px;
   border-radius: var(--radius-inner);
   background: var(--factory-review);
+  transition: opacity 120ms ease-out;
 }
+/* The pointer's mark is ink. Blue stays the mark of review and of focus. */
 .factory .floor-grid a:hover {
-  outline: 2px solid var(--focus-outline-color);
+  outline: 2px solid var(--color-text-primary);
   outline-offset: 1px;
 }
 .factory .floor-grid [data-state="Working"] {
@@ -319,18 +419,59 @@
   background: none;
   box-shadow: inset 0 0 0 2px var(--factory-stopped);
 }
+/* Pointing at a count in the key picks its squares out of the grid. */
+.factory
+  .floor:has(.floor-key [data-state="Working"]:is(:hover, :focus-within))
+  .floor-grid
+  a:not([data-state="Working"]),
+.factory
+  .floor:has(.floor-key [data-state="In review"]:is(:hover, :focus-within))
+  .floor-grid
+  a:not([data-state="In review"]),
+.factory
+  .floor:has(.floor-key [data-state="In merge queue"]:is(:hover, :focus-within))
+  .floor-grid
+  a:not([data-state="In merge queue"]),
+.factory
+  .floor:has(.floor-key [data-state="Shipped"]:is(:hover, :focus-within))
+  .floor-grid
+  a:not([data-state="Shipped"]),
+.factory
+  .floor:has(.floor-key [data-state="Stopped"]:is(:hover, :focus-within))
+  .floor-grid
+  a:not([data-state="Stopped"]) {
+  opacity: 0.15;
+}
+/* One line that names the square under the pointer. It keeps its height,
+ * so the page below never moves. */
+.factory .floor-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  height: 1.6em;
+  margin: 0.75rem 0 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.factory .floor-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-primary);
+}
 .factory .floor-key {
   list-style: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 2rem;
-  margin: 1.25rem 0 0;
+  gap: 0.25rem 2rem;
+  margin: 0.5rem 0 0;
   padding: 0;
 }
 .factory .floor-key li {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  min-height: 44px;
   font-size: 0.875rem;
   color: var(--color-text-secondary);
 }
@@ -339,8 +480,12 @@
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--color-text-primary);
-  margin-right: 0.2rem;
   font-variant-numeric: tabular-nums;
+}
+.factory .floor-key :is(a, span) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
 }
 .factory .floor-key a {
   color: inherit;
@@ -348,21 +493,30 @@
 }
 .factory .floor-key a:hover {
   color: var(--color-text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-emphasized);
 }
 .factory section > .floor {
-  margin-block: 0 3rem;
+  margin-block: 0 2rem;
 }
 
-/* Goals: a row for each */
+/* Goals: a row for each. The whole row opens the goal. */
+.factory .chapters {
+  overflow: hidden;
+}
 .factory .chapter {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
   gap: 0.25rem 2rem;
-  align-items: start;
+  align-items: center;
   padding: 1.1rem 1.25rem;
 }
 .factory .chapter + .chapter {
   border-top: 1px solid var(--color-border);
+}
+.factory .chapter:hover {
+  background: var(--color-background-muted);
 }
 .factory .chapter .section-band {
   justify-content: space-between;
@@ -373,14 +527,28 @@
 .factory .chapter h3 a {
   text-decoration: none;
 }
+.factory .chapter h3 a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
 .factory .chapter .narrative,
-.factory .chapter .more,
 .factory .chapter .unavailable {
   grid-column: 1;
 }
-.factory .progress {
+.factory .chapter .progress {
   grid-column: 2;
-  grid-row: 1 / span 3;
+  grid-row: 1 / span 2;
+}
+.factory .chapter .arrow {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-text-secondary);
+}
+.factory .chapter:hover .arrow {
+  color: var(--color-text-primary);
 }
 .factory .progress p {
   margin: 0.5rem 0 0;
@@ -393,7 +561,6 @@
   display: block;
   width: 100%;
   height: 0.5rem;
-  margin-top: 0.6rem;
   border: 0;
   border-radius: 1rem;
   overflow: hidden;
@@ -411,16 +578,17 @@
   background: var(--color-text-primary);
 }
 
-/* Measures: the sentence on the left, the evidence on the right. */
+/* Measures: the name, the sentence and its basis on the left, the evidence
+ * on the right. */
 .factory .chart {
   margin: 0;
 }
 .factory .measures .chart {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  grid-template-rows: auto auto auto 1fr;
+  grid-template-rows: auto auto 1fr;
   column-gap: 2rem;
-  padding: 1.75rem 1.25rem 0.75rem;
+  padding: 1.5rem 1.25rem 0.75rem;
 }
 .factory .measures .chart + .chart {
   border-top: 1px solid var(--color-border);
@@ -430,17 +598,10 @@
 }
 .factory .measures .dashboard-chart-plot {
   grid-column: 2;
-  grid-row: 1 / span 4;
-}
-.factory .measures details {
-  align-self: end;
-}
-.factory .measures details[open] {
-  grid-column: 1 / -1;
+  grid-row: 1 / span 3;
 }
 .factory .measures .chart-headline {
-  grid-row: 1;
-  margin: 0 0 0.5rem;
+  margin: 0.25rem 0 0.5rem;
   max-width: 22ch;
   font-size: clamp(1.25rem, 2.2vw, 1.625rem);
   font-weight: 600;
@@ -453,12 +614,8 @@
   font-weight: 500;
 }
 .factory .measures figcaption {
-  grid-row: 2;
   font-weight: 400;
   color: var(--color-text-secondary);
-}
-.factory .measures .chart-note {
-  grid-row: 3;
 }
 .factory .chart-note {
   margin: 0;
@@ -467,6 +624,10 @@
 .factory .burn-up {
   padding: 1.1rem 1.25rem 0.25rem;
   margin-bottom: 1rem;
+}
+/* The plot keeps its height while it loads, so the page does not jump. */
+.factory .burn-up-plot {
+  min-block-size: 300px;
 }
 .factory .burn-up-plot svg text {
   font: 0.8125rem var(--font-family-body);
@@ -524,7 +685,8 @@
   color: var(--color-text-secondary);
 }
 
-/* Record lists: key, title, goal, state on one line */
+/* Record lists: key, title, then the state or the date. The whole row
+ * opens the issue. */
 .factory .records {
   list-style: none;
   margin: 0;
@@ -534,6 +696,7 @@
 .factory .records li {
   /* Rows fill their card; the 68ch running-text measure is for prose. */
   max-width: none;
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -546,9 +709,6 @@
 .factory .records li:hover {
   background: var(--color-background-muted);
 }
-.factory .record-row {
-  display: contents;
-}
 .factory .record {
   flex: 1 1 22rem;
   display: grid;
@@ -558,41 +718,66 @@
   min-height: 44px;
   text-decoration: none;
 }
+.factory .record::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.factory .record:focus-visible {
+  outline: none;
+}
+.factory .record:focus-visible::after {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: -2px;
+  border-radius: var(--radius-inner);
+}
+.factory .record-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1rem;
+  white-space: nowrap;
+}
+.factory .record-meta .state {
+  min-width: 6.5rem;
+}
+/* A second link in a row stays above the row's own link. */
 .factory .record-parent {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-}
-.factory .records .state {
-  order: 1;
-  min-width: 6.5rem;
 }
 .factory .records .unavailable {
   flex-basis: 100%;
   margin: 0 0 0.6rem;
 }
-/* The rest of a long list opens from a button. */
-.factory .more-records > summary {
-  display: inline-block;
-  list-style: none;
+/* A long list opens and closes from one control under it. */
+.factory .records-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
   margin-top: 0.75rem;
-  padding: 0.5rem 0.9rem;
+}
+.factory .records-more button {
+  min-height: 2.25rem;
+  padding: 0.4rem 0.9rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-element);
+  background: none;
+  font: inherit;
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--color-text-primary);
+  cursor: pointer;
 }
-.factory .more-records > summary::-webkit-details-marker {
-  display: none;
-}
-.factory .more-records > summary:hover {
+.factory .records-more button:hover {
   border-color: var(--color-border-emphasized);
 }
-.factory .more-records[open] > summary {
-  display: none;
-}
-.factory .more-records .records {
-  margin-top: 0.75rem;
+.factory .records-more p {
+  margin: 0;
 }
 
 /* A goal page lists each state. A row repeats neither state nor goal. */
@@ -603,51 +788,69 @@
 .factory .state-group .section-band {
   margin-bottom: 0.6rem;
 }
-.factory .state-group .state {
-  display: none;
+/* The list that the address names is underlined, as the current page is
+ * in the site menu. */
+.factory .state-group[data-current] h3 {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.35em;
 }
 
-/* Timeline: time, rail, event. */
+/* An issue: the brief beside its timeline on a wide screen. */
+.factory .record-body {
+  display: grid;
+  gap: 3rem;
+}
+.factory .record-body h2 {
+  margin-bottom: 0.75rem;
+}
+.factory .record-text .text > :first-child {
+  margin-top: 0;
+}
+@media (min-width: 64rem) {
+  .factory .record-body {
+    grid-template-columns: minmax(0, 44rem) minmax(18rem, 1fr);
+    align-items: start;
+  }
+}
+
+/* Timeline: the time above each event, on one rail. */
 .factory .timeline {
   list-style: none;
-  margin: 1rem 0 0;
-  padding: 0.75rem 1.25rem;
+  margin: 0;
+  padding: 1rem 1.25rem;
 }
 .factory .timeline > li {
-  display: grid;
-  grid-template-columns: 12.5rem 1fr;
-}
-.factory .timeline time {
-  padding-top: 0.7rem;
-}
-.factory .event {
   position: relative;
+  padding: 0 0 1.25rem 1.5rem;
   border-left: 1px solid var(--color-border);
-  padding: 0 0 1rem 1.5rem;
 }
-.factory .event::before {
+.factory .timeline > li:last-child {
+  padding-bottom: 0;
+  border-left-color: transparent;
+}
+.factory .timeline > li::before {
   content: "";
   position: absolute;
-  top: 1.05rem;
+  top: 0.45rem;
   left: calc(-0.25rem - 0.5px);
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
   background: var(--color-text-primary);
 }
-.factory [data-kind="session"] .event::before {
+.factory .timeline > [data-kind="session"]::before {
   background: var(--color-background-body);
   box-shadow: inset 0 0 0 1.5px var(--color-border-emphasized);
 }
-.factory .timeline > li:last-child .event {
-  padding-bottom: 0;
+.factory .timeline time {
+  display: block;
 }
 .factory .event-heading {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0 1rem;
-  min-height: 44px;
+  align-items: baseline;
+  gap: 0 0.75rem;
   font-weight: 600;
 }
 .factory .event-heading > span {
@@ -656,18 +859,60 @@
 .factory .event-heading > a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  gap: 0.35rem;
+  min-height: 2rem;
 }
 .factory .event p {
-  margin-block: 0 0.5rem;
+  margin-block: 0.25rem 0;
   font-size: 0.875rem;
   color: var(--color-text-secondary);
 }
-/* One chip for each turn of a session. */
+.factory .event .unavailable {
+  margin-top: 0.5rem;
+}
+/* A session's turns: one line each, the number and how the turn starts. */
+.factory .turn-lines,
+.factory .turns {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+}
+.factory .turn-lines li {
+  max-width: none;
+  margin-inline: -0.5rem;
+}
+.factory .turn-lines a {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  align-items: baseline;
+  padding: 0.4rem 0.5rem;
+  border-radius: var(--radius-element);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  text-decoration: none;
+}
+.factory .turn-lines a:hover {
+  background: var(--color-background-muted);
+}
+.factory .turn-number {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.factory .turn-excerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+/* A long session: one chip for each turn. */
 .factory .turns {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
+}
+.factory .turns li {
+  margin: 0;
 }
 .factory .turns a {
   display: inline-flex;
@@ -686,14 +931,55 @@
   background: var(--color-text-primary);
   color: var(--color-background-body);
 }
+.factory .turns .turn-number {
+  color: inherit;
+}
+.factory .turn-index {
+  margin-bottom: 1rem;
+}
+
+/* The issue before and the issue after. */
+.factory .pager {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 4rem;
+}
+.factory .pager a {
+  display: block;
+  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  text-decoration: none;
+}
+.factory .pager a:hover {
+  border-color: var(--color-border-emphasized);
+}
+.factory .pager [rel="next"] {
+  text-align: right;
+}
+.factory .pager-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.factory .pager [rel="next"] .pager-label {
+  justify-content: flex-end;
+}
+.factory .pager-title {
+  display: block;
+  margin-top: 0.15rem;
+  text-wrap: balance;
+}
 
 /* Transcript: the speaker in the margin, the words beside. */
 .factory #transcript {
+  max-width: 60rem;
   overflow: hidden;
 }
 .factory .turn {
   display: grid;
-  grid-template-columns: 12.5rem minmax(0, 1fr);
+  grid-template-columns: 9rem minmax(0, 1fr);
   padding: 1.1rem 1.25rem;
   scroll-margin-top: 1rem;
 }
@@ -703,11 +989,20 @@
 .factory .turn[data-role="user"] {
   background: var(--color-background-muted);
 }
+/* The turn that the address names: an ink rule beside it. */
+.factory .turn[data-current] {
+  box-shadow: inset 3px 0 0 var(--color-text-primary);
+}
 .factory .turn-head h2 {
   font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: 0;
   line-height: 1.6;
+}
+.factory .turn-head h2 span {
+  display: block;
+  font-weight: 400;
+  color: var(--color-text-secondary);
   text-transform: capitalize;
 }
 .factory .turn-body {
@@ -716,6 +1011,18 @@
 .factory .turn-body > :first-child,
 .factory .turn-body > .text > :first-child {
   margin-top: 0;
+}
+.factory .turn-body > .text > :last-child {
+  margin-bottom: 0;
+}
+.factory #transcript-end {
+  margin-top: 1.25rem;
+}
+.factory #transcript-end a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
 }
 .factory .tool {
   border: 1px solid var(--color-border);
@@ -765,6 +1072,15 @@
   justify-content: space-between;
   gap: 0 1rem;
 }
+.factory-footer p {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .factory .floor-grid a {
+    transition: none;
+  }
+}
 
 /* Phones: one column. */
 @media (max-width: 40rem) {
@@ -778,7 +1094,7 @@
     border-radius: 2px;
   }
   .factory .floor-key {
-    gap: 0.5rem 1.5rem;
+    gap: 0 1.5rem;
   }
   .factory .chapter,
   .factory .measures .chart,
@@ -786,36 +1102,64 @@
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 1rem;
   }
+  .factory .chapter {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .factory .chapter .progress {
+    grid-column: 1;
+    grid-row: auto;
+    margin-top: 0.5rem;
+  }
+  .factory .chapter .arrow {
+    grid-column: 2;
+    grid-row: 1;
+  }
   .factory .measures .chart > * {
     grid-row: auto;
   }
-  .factory .progress,
   .factory .measures .dashboard-chart-plot {
     grid-column: 1;
     grid-row: auto;
-  }
-  .factory .measures .dashboard-chart-plot {
     margin-top: 1rem;
   }
   .factory .turn-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.75rem;
     margin-bottom: 0.5rem;
   }
-  .factory .record {
-    grid-template-columns: 1fr;
+  .factory .turn-head h2 span {
+    display: inline;
+    margin-left: 0.35rem;
   }
-  .factory .records .state {
-    margin-left: auto;
+  /* The key sits above the title, and the state or date beside the key. */
+  .factory .records li {
+    gap: 0 1rem;
+    padding-block: 0.6rem;
+  }
+  .factory .record {
+    flex-basis: 100%;
+    grid-template-columns: 1fr;
+    padding-block: 0;
+    min-height: 0;
+  }
+  .factory .record-meta {
+    position: absolute;
+    top: 0.6rem;
+    right: 1rem;
+  }
+  .factory .record-meta .state {
     min-width: 0;
   }
   .factory .timeline {
     padding-inline: 1rem;
   }
-  .factory .timeline > li {
-    grid-template-columns: 1fr;
+  .factory .pager {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .factory .timeline time {
-    padding: 0.5rem 0 0 1.5rem;
-    border-left: 1px solid var(--color-border);
+  .factory .pager > span {
+    display: none;
   }
 }
 

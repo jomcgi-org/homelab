@@ -26,7 +26,7 @@ function EndLabels({ last }: { last: BurnPoint }) {
         <tspan>{last.total}</tspan> scope
       </text>
       <text x={x + 12} y={shipped} dominantBaseline="middle">
-        <tspan>{last.shipped}</tspan> shipped
+        <tspan>{last.shipped}</tspan> merged
       </text>
     </g>
   );
@@ -47,7 +47,7 @@ export default function BurnUpPlot({ points }: { points: BurnPoint[] }) {
         }),
         // One series draws the wash and its line, so the tooltip lists it once.
         area("shipped", {
-          label: "Shipped",
+          label: "Merged",
           color: "var(--color-text-primary)",
           opacity: 0.08,
           curve: "linear",

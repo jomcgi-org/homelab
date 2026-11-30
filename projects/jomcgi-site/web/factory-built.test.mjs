@@ -28,7 +28,7 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
       "Goals",
       "Statistics",
       "Work in progress",
-      "Recently shipped",
+      "Recently merged",
     ]) {
       // The shell names each section and stays quiet while data loads.
       assert.ok(
