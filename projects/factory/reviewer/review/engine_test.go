@@ -4967,6 +4967,42 @@ func TestReviewTrace(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", k, attrs[k], v)
 		}
 	}
+	// Each step names its kagent session as the broker's relay spans do.
+	// The fake names a sent task's session ctx-<task> and a goal session goal-<request>.
+	for step, prefix := range map[string]string{"code review": "ctx-", "goal check": "goal-"} {
+		if id := attrs[step+"/factory.session.id"]; !strings.HasPrefix(id, prefix) {
+			t.Errorf("%s/factory.session.id = %q, want the task's kagent session", step, id)
+		}
+	}
+	if attrs["code review/factory.session.id"] == attrs["goal check/factory.session.id"] {
+		t.Error("goal check names the code review's session")
+	}
+	if _, ok := attrs["review/factory.session.id"]; ok {
+		t.Error("the review root names one session of several")
+	}
+}
+
+// TestUnreportedUsageSetsNoTokens checks that a review whose tasks report
+// no usage carries no token attributes, so Honeycomb never reads it as zero.
+func TestUnreportedUsageSetsNoTokens(t *testing.T) {
+	exporter := captureReviewSpans(t)
+	h := newHarness(t)
+	addPR7(h)
+	e, ctx, stop := h.start()
+	task := runReview(t, h, e, ctx, 7, shaA)
+	h.k.finish(task, kagent.StateCompleted, report(t, passing))
+	eventually(t, "review passes", func() bool {
+		return h.gh.check(shaA).Conclusion == ConclusionSuccess
+	})
+	awaitReviewRoot(t, exporter)
+	stop()
+	for _, span := range exporter.GetSpans() {
+		for _, a := range span.Attributes {
+			if strings.HasPrefix(string(a.Key), "tokens.") {
+				t.Errorf("%s has %s = %s with no reported usage", span.Name, a.Key, a.Value.Emit())
+			}
+		}
+	}
 }
 
 // readyStub counts the GraphQL reads dateWaiting makes.

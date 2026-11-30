@@ -2142,6 +2142,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			switch {
 			case err == nil:
 				rec = recorded{Attempt: attempt, ID: t.ID, Sent: lastSend, QuotaRetry: rec.QuotaRetry}
+				traceSession(ctx, t)
 				rec.DecisionComment = in.decisionComment
 				if (msg.ContextID == "" || msg.ContextID == t.ContextID) && e.bindReviewTask(ctx, b, msg.MessageID, t, l) {
 					pinBound = t.ID
@@ -2182,6 +2183,9 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			t = in.reuse.task // The earlier head's review stands in for a task.
 		} else {
 			t, err = e.tasks.GetTask(ctx, b.Agent, rec.ID)
+			if err == nil {
+				traceSession(ctx, t)
+			}
 		}
 		if err == nil && e.cfg.TaskPins != nil && t != nil && t.ID == rec.ID &&
 			t.ID != pinBound && t.Status.State == kagent.StateWorking {
@@ -4442,11 +4446,29 @@ func withUsage(ctx context.Context, span trace.Span) context.Context {
 	return context.WithValue(ctx, reviewUsageKey{}, &spanUsage{span: span, parent: parent})
 }
 
+// add sums u into the span's tokens. A span with no reported tokens keeps
+// no token attributes, so a missing report never reads as zero tokens.
 func (s *spanUsage) add(u Usage) {
 	s.total.Input += u.Input
 	s.total.Cached += u.Cached
 	s.total.Output += u.Output
+	if s.total == (Usage{}) {
+		return
+	}
 	s.span.SetAttributes(attribute.Int64("tokens.input", s.total.Input), attribute.Int64("tokens.cached", s.total.Cached), attribute.Int64("tokens.output", s.total.Output))
+}
+
+// traceSession records the kagent session of the span's task as
+// factory.session.id, the attribute the broker's relay spans carry. kagent
+// runs each session as actor session-<id>, and the broker records the
+// lowercase id. An environment-wide Honeycomb query grouped by
+// factory.session.id joins each review step to the tokens its model calls
+// used. A later session of the same span replaces the earlier one.
+func traceSession(ctx context.Context, t *kagent.Task) {
+	if t == nil || !contextIDPattern.MatchString(t.ContextID) {
+		return
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("factory.session.id", strings.ToLower(t.ContextID)))
 }
 
 func recordUsage(ctx context.Context, t *kagent.Task) {
