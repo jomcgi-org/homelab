@@ -16,7 +16,7 @@ export function BurnUp({ points }: { points: BurnPoint[] }) {
           <div
             className="burn-up-plot"
             role="img"
-            aria-label="Shipped issues and total scope over time. Values are in the table below."
+            aria-label="Merged issues and total scope over time. Values are in the table below."
           >
             <Suspense>
               <BurnUpPlot points={points} />
@@ -29,7 +29,7 @@ export function BurnUp({ points }: { points: BurnPoint[] }) {
               <thead>
                 <tr>
                   <th scope="col">Date</th>
-                  <th scope="col">Shipped</th>
+                  <th scope="col">Merged</th>
                   <th scope="col">Scope</th>
                 </tr>
               </thead>

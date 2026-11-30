@@ -5,7 +5,8 @@ export type ChartPoint = { label: string; value: number };
 
 const DashboardPlot = lazy(() => import("./DashboardPlot"));
 
-/** A titled column chart with its values as a table. */
+/** A titled column chart. Each column carries its value, and a table for
+ * assistive technology repeats the values with their full labels. */
 export function DashboardChart({
   title,
   headline,
@@ -15,6 +16,7 @@ export function DashboardChart({
   points,
   maximum,
   slots,
+  slotLabels,
   formatValue,
   formatLabel,
 }: {
@@ -30,6 +32,8 @@ export function DashboardChart({
   maximum?: number;
   /** The fewest column slots. A shorter series leaves the rest empty. */
   slots?: number;
+  /** Axis labels for the empty slots after the series, in order. */
+  slotLabels?: readonly string[];
   formatValue: (value: number) => string;
   /** A shorter label for the axis. The table keeps the full label. */
   formatLabel?: (label: string) => string;
@@ -48,7 +52,7 @@ export function DashboardChart({
           <div
             className="dashboard-chart-plot"
             role="img"
-            aria-label={`${title}. Values are in the table below.`}
+            aria-label={`${title}. Values are in the table that follows.`}
           >
             <Suspense>
               <DashboardPlot
@@ -56,13 +60,13 @@ export function DashboardChart({
                 unit={unit}
                 maximum={maximum}
                 slots={slots}
+                slotLabels={slotLabels}
                 formatValue={formatValue}
                 formatLabel={formatLabel}
               />
             </Suspense>
           </div>
-          <details>
-            <summary>View values ({unit})</summary>
+          <div className="chart-values">
             <table>
               <caption>
                 {title}, {unit}
@@ -82,7 +86,7 @@ export function DashboardChart({
                 ))}
               </tbody>
             </table>
-          </details>
+          </div>
         </>
       )}
     </figure>

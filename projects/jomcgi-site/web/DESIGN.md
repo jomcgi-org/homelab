@@ -29,6 +29,7 @@ No text is smaller than 12px, including chart labels and home key legends.
 - Links are ink and underlined. The current nav item is underlined, so
   colour is never the only mark.
 - Blue is the one accent: the focus outline and Factory's in-review work.
+  The pointer's mark and the mark of the part a page address names are ink.
   Data palettes (`--lb-provider-*`, `--color-stars-*`, `--hikes-effort-*`)
   are for charts and maps only.
 - A map or chart follows the page scheme. Stars uses the OpenFreeMap

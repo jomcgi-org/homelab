@@ -1,3 +1,4 @@
+import { useMemo, useState, type ReactNode } from "react";
 import { Heading } from "@astryxdesign/core/Heading";
 import type {
   Goal,
@@ -14,7 +15,10 @@ import { states } from "../../../../factory-storyboard/schema/types";
 import type { Snapshot } from "./data";
 import {
   axisLabel,
+  elapsed,
   fillStats,
+  formatClock,
+  formatDay,
   formatInstant,
   formatShort,
   firstPassSentence,
@@ -22,6 +26,7 @@ import {
   roundsSentence,
   shippedSentence,
   weekSentence,
+  weeksAfter,
   paths,
   sessionLabel,
   tallyCounts,
@@ -29,16 +34,23 @@ import {
 } from "./data";
 import { DashboardChart } from "../DashboardChart";
 import { BurnUp } from "./Charts";
-import { Text } from "./Text";
+import { useExpanded } from "./memory";
+import { excerpt, IssueLinksProvider, Text, type IssueLink } from "./Text";
 
 /** A long list shows this many rows; the rest open on request. */
 const listLimit = 12;
 /** A weekly chart shows at least this many weeks, so a new series starts
  * at the left and grows to the right. */
 const weekSlots = 8;
+/** A session with more turns than this shows numbers, not a line for each. */
+const excerptLimit = 6;
 
 export const withheldMessage =
   "This turn was withheld because it matched the secret scan.";
+/** The story's opening line when the snapshot carries no narrative. */
+const standfirst =
+  "A software factory: coding agents take each issue from its brief, through review, to a merged pull request.";
+
 export function NotAvailable({ label }: { label: string }) {
   return (
     <p className="unavailable" role="status">
@@ -55,6 +67,22 @@ function Status({ state }: { state: State }) {
     </span>
   );
 }
+/** Drawn marks, so they follow the text colour in both schemes. */
+function Arrow({ to }: { to: "right" | "left" | "out" }) {
+  return (
+    <svg className="arrow" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d={
+          to === "out"
+            ? "M6 3.5h6.5V10M12.5 3.5 4 12"
+            : to === "right"
+              ? "M2.5 8h11M9 3.5 13.5 8 9 12.5"
+              : "M13.5 8h-11M7 3.5 2.5 8 7 12.5"
+        }
+      />
+    </svg>
+  );
+}
 function Narrative({
   paragraphs,
   stats,
@@ -62,6 +90,7 @@ function Narrative({
   paragraphs: string[];
   stats: Record<string, Stat>;
 }) {
+  if (!paragraphs.length) return null;
   return (
     <div className="narrative">
       {paragraphs.map((text, index) => (
@@ -70,11 +99,24 @@ function Narrative({
     </div>
   );
 }
-function Trail({ goalId, issueKey }: { goalId?: string; issueKey?: string }) {
+/** The way back up: Factory, then the goal, then the issue. */
+function Trail({
+  snapshot,
+  goalId,
+  issueKey,
+}: {
+  snapshot?: Snapshot;
+  goalId?: string;
+  issueKey?: string;
+}) {
   return (
     <nav className="trail" aria-label="Breadcrumb">
-      <a href="/factory">Story</a>
-      {goalId && <a href={paths.goal(goalId)}>Goal: {goalId}</a>}
+      <a href="/factory">Factory</a>
+      {goalId && (
+        <a href={paths.goal(goalId)}>
+          {(snapshot && lookup(snapshot.goals, goalId)?.title) ?? goalId}
+        </a>
+      )}
       {issueKey && <a href={paths.issue(issueKey)}>{issueKey}</a>}
     </nav>
   );
@@ -101,59 +143,108 @@ function IssueRows({
   issues,
   snapshot,
   showGoal,
+  showState,
+  detail,
 }: {
   issues: IssueSummary[];
   snapshot?: Snapshot;
   showGoal: boolean;
+  showState: (state: State) => boolean;
+  detail?: (issue: IssueSummary) => ReactNode;
 }) {
   return (
-    <ul className="records">
-      {issues.map((issue) => (
-        <li key={issue.issueKey}>
-          <div className="record-row">
-            <a className="record" href={paths.issue(issue.issueKey)}>
-              <span className="key">{issue.issueKey}:</span> {issue.title}
+    <>
+      {issues.map((issue) => {
+        const extra = detail?.(issue);
+        const state = showState(issue.state);
+        return (
+          <li key={issue.issueKey}>
+            <a
+              className="record"
+              href={paths.issue(issue.issueKey)}
+              aria-label={`${issue.issueKey}: ${issue.title}`}
+            >
+              <span className="key">{issue.issueKey}</span>{" "}
+              <span className="record-title">{issue.title}</span>
             </a>
-            <Status state={issue.state} />
-          </div>
-          {showGoal && (
-            <a className="record-parent" href={paths.goal(issue.goalId)}>
-              Goal: {issue.goalId}
-            </a>
-          )}
-          {snapshot && !lookup(snapshot.issues, issue.issueKey) && (
-            <NotAvailable label={`Issue ${issue.issueKey}`} />
-          )}
-        </li>
-      ))}
-    </ul>
+            {(state || extra) && (
+              <span className="record-meta">
+                {state && <Status state={issue.state} />}
+                {extra}
+              </span>
+            )}
+            {showGoal && (
+              <a className="record-parent" href={paths.goal(issue.goalId)}>
+                Goal:{" "}
+                {(snapshot && lookup(snapshot.goals, issue.goalId)?.title) ??
+                  issue.goalId}
+              </a>
+            )}
+            {snapshot && !lookup(snapshot.issues, issue.issueKey) && (
+              <NotAvailable label={`Issue ${issue.issueKey}`} />
+            )}
+          </li>
+        );
+      })}
+    </>
   );
 }
+/** One list. A long one shows its first rows and opens in place, and the
+ * same control closes it. The choice stays with the history entry. */
 function IssueList({
+  id,
   issues,
   snapshot,
   showGoal = true,
+  showState = () => true,
+  detail,
 }: {
+  id: string;
   issues: IssueSummary[];
   snapshot?: Snapshot;
   showGoal?: boolean;
+  showState?: (state: State) => boolean;
+  detail?: (issue: IssueSummary) => ReactNode;
 }) {
+  const [open, setOpen] = useExpanded(id);
   if (!issues.length) return <p>No issues here yet.</p>;
-  const rest = issues.slice(listLimit);
+  const long = issues.length > listLimit;
   return (
     <>
-      <IssueRows
-        issues={issues.slice(0, listLimit)}
-        snapshot={snapshot}
-        showGoal={showGoal}
-      />
-      {rest.length > 0 && (
-        <details className="more-records">
-          <summary>
-            Show {rest.length} more of {issues.length}
-          </summary>
-          <IssueRows issues={rest} snapshot={snapshot} showGoal={showGoal} />
-        </details>
+      <ul className="records" id={id}>
+        <IssueRows
+          issues={open ? issues : issues.slice(0, listLimit)}
+          snapshot={snapshot}
+          showGoal={showGoal}
+          showState={showState}
+          detail={detail}
+        />
+      </ul>
+      {long && (
+        <div className="records-more">
+          {/* A plain button: the Astryx Button takes the page's first load
+           * over the JavaScript budget (budget.mjs). */}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => {
+              // Closing a list below the fold would leave the reader in
+              // the middle of other content. Go to the start of the list.
+              const list = document.getElementById(id);
+              if (open && list && list.getBoundingClientRect().top < 0)
+                list.scrollIntoView();
+              setOpen(!open);
+            }}
+          >
+            {open ? "Show fewer" : `Show all ${issues.length}`}
+          </button>
+          {!open && (
+            <p>
+              {listLimit} of {issues.length} shown
+            </p>
+          )}
+        </div>
       )}
     </>
   );
@@ -169,43 +260,70 @@ export const activeFirst = (issues: IssueSummary[]): IssueSummary[] =>
     (a, b) => (stateRank[a.state] ?? 2) - (stateRank[b.state] ?? 2),
   );
 const natural = new Intl.Collator("en", { numeric: true });
+const stateId = (state: State) =>
+  `state-${state.toLowerCase().replaceAll(" ", "-")}`;
 /** The floor: one square for each issue, in key order, marked by state.
- * The squares are a pointer shortcut, outside the tab order. A goal page
- * lists every issue as a link; the story page lists work in progress and
- * recent work, and links to each goal. */
+ * The squares are a pointer shortcut, outside the tab order. A line under
+ * the grid names the square under the pointer. Each count in the key is a
+ * link to the list of that state, so the keyboard reaches every issue. */
 function Floor({
   issues,
-  anchors = false,
+  stateHref,
 }: {
   issues: [string, Issue | null | undefined][];
-  anchors?: boolean;
+  stateHref?: (state: State) => string;
 }) {
-  if (!issues.length) return null;
-  const sorted = [...issues].sort(([a], [b]) => natural.compare(a, b));
+  const [pointed, setPointed] = useState<string | null>(null);
+  const sorted = useMemo(
+    () => [...issues].sort(([a], [b]) => natural.compare(a, b)),
+    [issues],
+  );
+  if (!sorted.length) return null;
   const counts = states
     .map((state) => ({
       state,
       count: sorted.filter(([, issue]) => issue?.state === state).length,
     }))
     .filter(({ count }) => count > 0);
+  const named = pointed
+    ? sorted.find(([key]) => key === pointed)?.[1]
+    : undefined;
   return (
     <div className="floor">
-      <div className="floor-grid" aria-hidden="true">
+      <div
+        className="floor-grid"
+        aria-hidden="true"
+        onMouseOver={(event) =>
+          setPointed((event.target as HTMLElement).dataset.key ?? null)
+        }
+        onMouseLeave={() => setPointed(null)}
+      >
         {sorted.map(([key, issue]) => (
           <a
             key={key}
             href={paths.issue(key)}
             tabIndex={-1}
+            data-key={key}
             data-state={issue?.state}
-            title={issue ? `${key}: ${issue.title} (${issue.state})` : `${key}`}
           />
         ))}
       </div>
+      <p className="floor-readout" aria-hidden="true">
+        {pointed ? (
+          <>
+            <span className="key">{pointed}</span>
+            <span className="floor-title">{named?.title ?? "No record"}</span>
+            {named && <Status state={named.state} />}
+          </>
+        ) : (
+          "One square for each issue, oldest first."
+        )}
+      </p>
       <ul className="floor-key">
         {counts.map(({ state, count }) => (
           <li key={state} data-state={state}>
-            {anchors ? (
-              <a href={`#${stateId(state)}`}>
+            {stateHref ? (
+              <a href={stateHref(state)}>
                 <strong>{count}</strong> {state}
               </a>
             ) : (
@@ -243,6 +361,24 @@ function Progress({
     </div>
   );
 }
+/** A goal's progress, counted from its issues' states like the floor is.
+ * The goal summary counts merges, and an issue can stop after a merge. */
+function progressOf(
+  snapshot: Snapshot,
+  goalId: string,
+  summary: { shipped: number; total: number },
+) {
+  const keys = lookup(snapshot.goals, goalId)?.issueKeys;
+  if (!keys?.length) return summary;
+  const issues = keys.map((key) => lookup(snapshot.issues, key));
+  if (issues.some((issue) => !issue)) return summary;
+  return {
+    shipped: issues.filter((issue) => issue?.state === "Shipped").length,
+    total: keys.length,
+  };
+}
+const lastOf = <K extends TimelineEvent["kind"]>(issue: Issue, kind: K) =>
+  issue.timeline.filter((event) => event.kind === kind).at(-1);
 
 export function StoryPage({
   story,
@@ -255,18 +391,31 @@ export function StoryPage({
   const reviewRounds = story.charts.reviewRounds.map(({ value }) => value);
   const manyGoals = story.goals.length > 1;
   // Count the same issues the floor draws, so the two always agree.
-  const floor = Object.entries(snapshot.issues);
+  const floor = useMemo(() => Object.entries(snapshot.issues), [snapshot]);
   const statement = shippedSentence(
     floor.filter(([, issue]) => issue?.state === "Shipped").length,
     floor.length,
   );
+  const onlyGoal = story.goals.length === 1 ? story.goals[0] : undefined;
   return (
     <>
       <header className="lead story-lead">
         <Heading level={1}>{fillStats(story.headline, story.stats)}</Heading>
         {statement && <p className="statement">{statement}</p>}
-        <Narrative paragraphs={story.narrative} stats={story.stats} />
-        <Floor issues={floor} />
+        {story.narrative.length ? (
+          <Narrative paragraphs={story.narrative} stats={story.stats} />
+        ) : (
+          <div className="narrative">
+            <p>{standfirst}</p>
+          </div>
+        )}
+        <Floor
+          issues={floor}
+          stateHref={
+            onlyGoal &&
+            ((state) => `${paths.goal(onlyGoal.goalId)}#${stateId(state)}`)
+          }
+        />
       </header>
       <section aria-labelledby="goals-heading">
         <SectionHead
@@ -287,12 +436,9 @@ export function StoryPage({
               <Narrative paragraphs={goal.chapter} stats={story.stats} />
               <Progress
                 title={goal.title}
-                shipped={goal.shipped}
-                total={goal.total}
+                {...progressOf(snapshot, goal.goalId, goal)}
               />
-              <a className="more" href={paths.goal(goal.goalId)}>
-                Read the goal
-              </a>
+              <Arrow to="right" />
               {!lookup(snapshot.goals, goal.goalId) && (
                 <NotAvailable label={`Goal ${goal.goalId}`} />
               )}
@@ -306,12 +452,16 @@ export function StoryPage({
           <DashboardChart
             formatValue={formatShort}
             formatLabel={axisLabel}
-            title="Shipped per week"
+            title="Merged per week"
             headline={weekSentence(story.charts.shippedPerWeek)}
             unit="issues"
             category="Week"
             points={story.charts.shippedPerWeek}
             slots={weekSlots}
+            slotLabels={weeksAfter(
+              story.charts.shippedPerWeek,
+              weekSlots - story.charts.shippedPerWeek.length,
+            )}
           />
           <DashboardChart
             formatValue={formatShort}
@@ -341,6 +491,10 @@ export function StoryPage({
             points={story.charts.firstPassReviewRate}
             maximum={100}
             slots={weekSlots}
+            slotLabels={weeksAfter(
+              story.charts.firstPassReviewRate,
+              weekSlots - story.charts.firstPassReviewRate.length,
+            )}
           />
         </div>
       </section>
@@ -351,21 +505,34 @@ export function StoryPage({
           count={story.workInProgress.length}
         />
         <IssueList
+          id="work-in-progress"
           issues={activeFirst(story.workInProgress)}
           snapshot={snapshot}
           showGoal={manyGoals}
         />
       </section>
-      <section aria-labelledby="shipped-heading">
+      <section aria-labelledby="merged-heading">
         <SectionHead
-          id="shipped-heading"
-          title="Recently shipped"
+          id="merged-heading"
+          title="Recently merged"
           count={story.recentlyShipped.length}
         />
         <IssueList
+          id="recently-merged"
           issues={story.recentlyShipped}
           snapshot={snapshot}
           showGoal={manyGoals}
+          // Each row here has a merge. Name only a state that differs.
+          showState={(state) => state !== "Shipped"}
+          detail={({ issueKey }) => {
+            const issue = lookup(snapshot.issues, issueKey);
+            const merged = issue && lastOf(issue, "merged")?.at;
+            return (
+              merged && (
+                <time dateTime={merged}>{axisLabel(merged.slice(0, 10))}</time>
+              )
+            );
+          }}
         />
       </section>
     </>
@@ -377,11 +544,14 @@ const countNote = (count: number, noun: string) =>
 export function GoalPage({
   goal,
   snapshot,
+  current,
 }: {
   goal: Goal;
   snapshot: Snapshot;
+  current?: string;
 }) {
-  const issues = goal.issueKeys.map((key) => ({
+  // The lists read in the order the floor draws: oldest first.
+  const issues = [...goal.issueKeys].sort(natural.compare).map((key) => ({
     key,
     issue: lookup(snapshot.issues, key),
   }));
@@ -402,13 +572,35 @@ export function GoalPage({
       ),
     }))
     .filter(({ members }) => members.length > 0);
+  const floor = useMemo(
+    () =>
+      goal.issueKeys.map(
+        (key) =>
+          [key, lookup(snapshot.issues, key)] as [
+            string,
+            Issue | null | undefined,
+          ],
+      ),
+    [goal, snapshot],
+  );
   return (
     <>
       <Trail />
       <header className="lead">
-        <p className="eyebrow">Goal / {goal.id}</p>
+        <p className="eyebrow">Goal</p>
         <Heading level={1}>{goal.title}</Heading>
-        <Status state={goal.state} />
+        <div className="facts">
+          <Status state={goal.state} />
+        </div>
+        {issues.length > 0 && (
+          <Progress
+            title={goal.title}
+            shipped={
+              issues.filter(({ issue }) => issue?.state === "Shipped").length
+            }
+            total={issues.length}
+          />
+        )}
         <Narrative
           paragraphs={goal.chapter}
           stats={snapshot.story?.stats ?? {}}
@@ -423,19 +615,25 @@ export function GoalPage({
           count={issues.length}
         />
         {!issues.length && <p>No issues yet.</p>}
-        <Floor anchors issues={issues.map(({ key, issue }) => [key, issue])} />
+        <Floor issues={floor} stateHref={(state) => `#${stateId(state)}`} />
         {groups.map(({ state, members }) => (
           <section
             className="state-group"
             key={state}
             id={stateId(state)}
             tabIndex={-1}
+            data-current={current === stateId(state) || undefined}
           >
             <div className="section-band">
               <Heading level={3}>{state}</Heading>
               <p className="count">{members.length}</p>
             </div>
-            <IssueList issues={members} showGoal={false} />
+            <IssueList
+              id={`${stateId(state)}-issues`}
+              issues={members}
+              showGoal={false}
+              showState={() => false}
+            />
           </section>
         ))}
         {issues
@@ -450,9 +648,6 @@ export function GoalPage({
     </>
   );
 }
-
-const stateId = (state: State) =>
-  `state-${state.toLowerCase().replaceAll(" ", "-")}`;
 
 type SessionEvent = Extract<TimelineEvent, { kind: "session" }>;
 type TimelineRow =
@@ -477,7 +672,21 @@ function timelineRows(timeline: TimelineEvent[]): TimelineRow[] {
   }
   return rows;
 }
+/** The exporter's default text repeats the event's own heading. */
+const defaultTexts = new Set([
+  "Issue opened",
+  "Pull request merged",
+  "Session turn",
+]);
 
+function PullRequest({ number, label }: { number: number; label: string }) {
+  return (
+    <a href={paths.pr(number)}>
+      {label}
+      <Arrow to="out" />
+    </a>
+  );
+}
 function EventDetail({
   event,
 }: {
@@ -487,11 +696,19 @@ function EventDetail({
     case "opened":
       return <strong>Issue opened</strong>;
     case "pullRequest":
-      return <a href={paths.pr(event.prNumber)}>PR #{event.prNumber} opened</a>;
+      return (
+        <PullRequest
+          number={event.prNumber}
+          label={`PR #${event.prNumber} opened`}
+        />
+      );
     case "review":
       return (
         <>
-          <a href={paths.pr(event.prNumber)}>PR #{event.prNumber}</a>
+          <PullRequest
+            number={event.prNumber}
+            label={`PR #${event.prNumber}`}
+          />
           <strong>
             Review round {event.round}: {event.outcome}
           </strong>
@@ -506,10 +723,122 @@ function EventDetail({
     case "mergeQueue":
       return <strong>Merge queue: {event.state}</strong>;
     case "merged":
-      return <a href={paths.pr(event.prNumber)}>PR #{event.prNumber} merged</a>;
+      return (
+        <PullRequest
+          number={event.prNumber}
+          label={`PR #${event.prNumber} merged`}
+        />
+      );
     case "stopped":
       return <strong>Stopped</strong>;
   }
+}
+/** A session in the timeline: its name, then a line for each turn. A long
+ * session shows the turn numbers alone. */
+function SessionRow({
+  sessionId,
+  events,
+  snapshot,
+}: {
+  sessionId: string;
+  events: SessionEvent[];
+  snapshot: Snapshot;
+}) {
+  const session = lookup(snapshot.sessions, sessionId);
+  const name = `Session ${sessionLabel(sessionId)}`;
+  const preview = (event: SessionEvent) => {
+    const turn = session?.turns.find(({ number }) => number === event.turn);
+    if (turn?.withheld) return "Withheld by the secret scan";
+    return (
+      (turn && excerpt(turn.text)) ||
+      (defaultTexts.has(event.text) ? "" : event.text)
+    );
+  };
+  const lines = events.length <= excerptLimit;
+  return (
+    <div className="event">
+      <div className="event-heading">
+        <a href={paths.session(sessionId)}>{name}</a>
+        <span>
+          {events.length} {events.length === 1 ? "turn" : "turns"}
+        </span>
+      </div>
+      <ol className={lines ? "turn-lines" : "turns"}>
+        {events.map((event) => {
+          const text = lines ? preview(event) : "";
+          return (
+            <li key={event.turn}>
+              <a
+                href={`${paths.session(sessionId)}#turn-${event.turn}`}
+                title={lines ? undefined : preview(event) || undefined}
+              >
+                <span className="turn-number">
+                  <span className="sr-only">{name}, turn </span>
+                  {event.turn}
+                </span>
+                {text && <span className="turn-excerpt">{text}</span>}
+              </a>
+            </li>
+          );
+        })}
+      </ol>
+      {!session && <NotAvailable label={`Session ${sessionId}`} />}
+    </div>
+  );
+}
+/** The facts a reader wants before the detail: when, how long, how much. */
+function issueFacts(issue: Issue): string[] {
+  const facts: string[] = [];
+  const opened = lastOf(issue, "opened")?.at;
+  const merged = lastOf(issue, "merged")?.at;
+  if (opened) facts.push(`Opened ${formatDay(opened)}`);
+  if (merged) {
+    const took = opened && elapsed(opened, merged);
+    facts.push(took ? `Merged ${took} later` : `Merged ${formatDay(merged)}`);
+  }
+  const turns = issue.timeline.filter(
+    (event): event is SessionEvent => event.kind === "session",
+  );
+  const sessions = new Set(turns.map(({ sessionId }) => sessionId)).size;
+  if (sessions)
+    facts.push(
+      `${sessions} ${sessions === 1 ? "session" : "sessions"}, ${turns.length} ${turns.length === 1 ? "turn" : "turns"}`,
+    );
+  return facts;
+}
+/** The issue before and the issue after, in the goal's key order. */
+function Neighbours({ issue, snapshot }: { issue: Issue; snapshot: Snapshot }) {
+  const keys = (lookup(snapshot.goals, issue.goalId)?.issueKeys ?? [])
+    .filter((key) => lookup(snapshot.issues, key))
+    .sort(natural.compare);
+  const at = keys.indexOf(issue.key);
+  if (at < 0) return null;
+  const link = (key: string | undefined, rel: "prev" | "next") => {
+    const other = key && lookup(snapshot.issues, key);
+    if (!other) return <span />;
+    return (
+      <a
+        href={paths.issue(other.key)}
+        rel={rel}
+        aria-label={`${rel === "prev" ? "Previous" : "Next"} issue, ${other.key}: ${other.title}`}
+      >
+        <span className="pager-label">
+          {rel === "prev" && <Arrow to="left" />}
+          {rel === "prev" ? "Previous issue" : "Next issue"}
+          {rel === "next" && <Arrow to="right" />}
+        </span>
+        <span className="pager-title">
+          <span className="key">{other.key}</span> {other.title}
+        </span>
+      </a>
+    );
+  };
+  return (
+    <nav className="pager" aria-label="Issues in this goal">
+      {link(keys[at - 1], "prev")}
+      {link(keys[at + 1], "next")}
+    </nav>
+  );
 }
 export function IssuePage({
   issue,
@@ -518,91 +847,95 @@ export function IssuePage({
   issue: Issue;
   snapshot: Snapshot;
 }) {
+  const facts = issueFacts(issue);
   return (
     <>
-      <Trail goalId={issue.goalId} />
+      <Trail snapshot={snapshot} goalId={issue.goalId} />
       <header className="lead record-lead">
-        <p className="eyebrow">Issue / {issue.key}</p>
+        <p className="eyebrow">
+          Issue <span className="key">{issue.key}</span>
+        </p>
         <Heading level={1}>{issue.title}</Heading>
-        <Status state={issue.state} />
-        <Text text={issue.description} />
+        <div className="facts">
+          <Status state={issue.state} />
+          {facts.map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+        </div>
       </header>
-      <section aria-labelledby="timeline-heading">
-        <Heading level={2} id="timeline-heading">
-          From issue to merge
-        </Heading>
-        {!issue.timeline.length && <p>No events published yet.</p>}
-        <ol className="timeline">
-          {timelineRows(issue.timeline).map((row, index) =>
-            row.kind === "event" ? (
-              <li key={index} data-kind={row.event.kind}>
-                <time dateTime={row.event.at}>
-                  {formatInstant(row.event.at)}
-                </time>
-                <div className="event">
-                  <div className="event-heading">
-                    <EventDetail event={row.event} />
+      <div className="record-body">
+        <section className="record-text" aria-labelledby="brief-heading">
+          <Heading level={2} id="brief-heading">
+            Brief
+          </Heading>
+          <Text text={issue.description} />
+        </section>
+        <section className="record-side" aria-labelledby="timeline-heading">
+          <Heading level={2} id="timeline-heading">
+            Timeline
+          </Heading>
+          {!issue.timeline.length && <p>No events published yet.</p>}
+          <ol className="timeline">
+            {timelineRows(issue.timeline).map((row, index) =>
+              row.kind === "event" ? (
+                <li key={index} data-kind={row.event.kind}>
+                  <time dateTime={row.event.at}>
+                    {formatInstant(row.event.at)}
+                  </time>
+                  <div className="event">
+                    <div className="event-heading">
+                      <EventDetail event={row.event} />
+                    </div>
+                    {!defaultTexts.has(row.event.text) && (
+                      <p>{row.event.text}</p>
+                    )}
                   </div>
-                  {/* The exporter's default text repeats the heading. */}
-                  {!(
-                    row.event.kind === "opened" &&
-                    row.event.text === "Issue opened"
-                  ) && <p>{row.event.text}</p>}
-                </div>
-              </li>
-            ) : (
-              <li key={index} data-kind="session">
-                <time dateTime={row.events[0]!.at}>
-                  {formatInstant(row.events[0]!.at)}
-                </time>
-                <div className="event">
-                  <div className="event-heading">
-                    <a href={paths.session(row.sessionId)}>
-                      Session {sessionLabel(row.sessionId)}
-                    </a>
-                    <span>
-                      {row.events.length}{" "}
-                      {row.events.length === 1 ? "turn" : "turns"}
-                    </span>
-                  </div>
-                  <div className="turns">
-                    {row.events.map((event) => (
-                      <a
-                        key={event.turn}
-                        href={`${paths.session(row.sessionId)}#turn-${event.turn}`}
-                        aria-label={`Session ${sessionLabel(row.sessionId)}, turn ${event.turn}`}
-                        title={event.text}
-                      >
-                        {event.turn}
-                      </a>
-                    ))}
-                  </div>
-                  {!lookup(snapshot.sessions, row.sessionId) && (
-                    <NotAvailable label={`Session ${row.sessionId}`} />
-                  )}
-                </div>
-              </li>
-            ),
-          )}
-        </ol>
-      </section>
+                </li>
+              ) : (
+                <li key={index} data-kind="session">
+                  <time dateTime={row.events[0]!.at}>
+                    {formatInstant(row.events[0]!.at)}
+                  </time>
+                  <SessionRow
+                    sessionId={row.sessionId}
+                    events={row.events}
+                    snapshot={snapshot}
+                  />
+                </li>
+              ),
+            )}
+          </ol>
+        </section>
+      </div>
+      <Neighbours issue={issue} snapshot={snapshot} />
     </>
   );
 }
 
-export function TranscriptTurn({ turn }: { turn: Turn }) {
+export function TranscriptTurn({
+  turn,
+  showTime = true,
+  current = false,
+}: {
+  turn: Turn;
+  /** False when the turn has the same time as the turn before it. */
+  showTime?: boolean;
+  /** The turn the address names. */
+  current?: boolean;
+}) {
   return (
     <article
       className="turn"
       id={`turn-${turn.number}`}
       tabIndex={-1}
       data-role={turn.role}
+      data-current={current || undefined}
     >
       <div className="turn-head">
         <h2>
-          Turn {turn.number} / {turn.role}
+          Turn {turn.number} <span>{turn.role}</span>
         </h2>
-        <time dateTime={turn.at}>{formatInstant(turn.at)}</time>
+        {showTime && <time dateTime={turn.at}>{formatClock(turn.at)}</time>}
       </div>
       <div className="turn-body">
         {turn.withheld ? (
@@ -650,28 +983,72 @@ export function TranscriptTurn({ turn }: { turn: Turn }) {
     </article>
   );
 }
-export function SessionPage({ session }: { session: Session }) {
+export function SessionPage({
+  session,
+  snapshot,
+  current,
+}: {
+  session: Session;
+  snapshot?: Snapshot;
+  current?: string;
+}) {
+  const turns = session.turns;
+  const tools = turns.some((turn) => !turn.withheld && turn.toolCalls.length);
   return (
     <>
-      <Trail goalId={session.goalId} issueKey={session.issueKey} />
-      <header className="lead record-lead">
-        <p className="eyebrow">Session / {sessionLabel(session.id)}</p>
+      <Trail
+        snapshot={snapshot}
+        goalId={session.goalId}
+        issueKey={session.issueKey}
+      />
+      <header
+        className="lead record-lead"
+        data-title={`Transcript: ${session.title}`}
+      >
+        <p className="eyebrow">
+          Session transcript{" "}
+          <span className="key">{sessionLabel(session.id)}</span>
+        </p>
         <Heading level={1}>{session.title}</Heading>
-        <Status state={session.state} />
-        <p>{session.turns.length} turns. Tool calls open on request.</p>
+        <div className="facts">
+          <Status state={session.state} />
+          <span>
+            {turns.length} {turns.length === 1 ? "turn" : "turns"}
+          </span>
+          {turns[0] && <span>{formatDay(turns[0].at)}</span>}
+          {tools && <span>Tool calls open on request</span>}
+        </div>
       </header>
-      <nav className="jump" aria-label="Transcript">
-        <a href="#transcript">Start of transcript</a>
-        <a href="#transcript-end">End of transcript</a>
-      </nav>
+      {turns.length > excerptLimit && (
+        <nav className="turn-index" aria-label="Turns">
+          <ol className="turns">
+            {turns.map(({ number }) => (
+              <li key={number}>
+                <a href={`#turn-${number}`}>
+                  <span className="sr-only">Turn </span>
+                  {number}
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
       <div id="transcript" tabIndex={-1}>
-        {session.turns.map((turn) => (
-          <TranscriptTurn key={turn.number} turn={turn} />
+        {turns.map((turn, index) => (
+          <TranscriptTurn
+            key={turn.number}
+            turn={turn}
+            showTime={turn.at !== turns[index - 1]?.at}
+            current={current === `turn-${turn.number}`}
+          />
         ))}
-        {!session.turns.length && <p>No turns published yet.</p>}
+        {!turns.length && <p>No turns published yet.</p>}
       </div>
       <p id="transcript-end" tabIndex={-1}>
-        <a href={paths.issue(session.issueKey)}>Back to {session.issueKey}</a>
+        <a href={paths.issue(session.issueKey)}>
+          <Arrow to="left" />
+          Back to {session.issueKey}
+        </a>
       </p>
     </>
   );
@@ -680,9 +1057,36 @@ export function SessionPage({ session }: { session: Session }) {
 export function Pages({
   snapshot,
   path,
+  hash,
 }: {
   snapshot: Snapshot;
   path: string;
+  /** The fragment of the address, which names a turn or a state. */
+  hash?: string;
+}) {
+  // An issue key in running text opens that issue when the snapshot has it.
+  // The page's own key stays text.
+  const issueLink = useMemo<IssueLink>(
+    () => (key) =>
+      lookup(snapshot.issues, key) && paths.issue(key) !== path
+        ? paths.issue(key)
+        : undefined,
+    [snapshot, path],
+  );
+  return (
+    <IssueLinksProvider value={issueLink}>
+      <Page snapshot={snapshot} path={path} hash={hash} />
+    </IssueLinksProvider>
+  );
+}
+function Page({
+  snapshot,
+  path,
+  hash,
+}: {
+  snapshot: Snapshot;
+  path: string;
+  hash?: string;
 }) {
   if (/^\/factory\/?$/.test(path))
     return snapshot.story ? (
@@ -719,19 +1123,30 @@ export function Pages({
   }
   if (match?.[1] === "goals") {
     const goal = lookup(snapshot.goals, id);
-    if (goal) return <GoalPage goal={goal} snapshot={snapshot} />;
+    if (goal)
+      return <GoalPage goal={goal} snapshot={snapshot} current={hash} />;
   } else if (match?.[1] === "issues") {
     const issue = lookup(snapshot.issues, id);
     if (issue) return <IssuePage issue={issue} snapshot={snapshot} />;
   } else if (match?.[1] === "sessions") {
     const session = lookup(snapshot.sessions, id);
-    if (session) return <SessionPage session={session} />;
+    if (session)
+      return (
+        <SessionPage session={session} snapshot={snapshot} current={hash} />
+      );
   }
   return (
     <>
       <Trail />
-      <Heading level={1}>Record not available</Heading>
-      <p>The snapshot has no available record for {path}.</p>
+      <header className="lead">
+        <Heading level={1}>Record not available</Heading>
+        <p>
+          The published snapshot has no record at <code>{path}</code>.
+        </p>
+        <p>
+          <a href="/factory">Go to the Factory overview</a>
+        </p>
+      </header>
     </>
   );
 }

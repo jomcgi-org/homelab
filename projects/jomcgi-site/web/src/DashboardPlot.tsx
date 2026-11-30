@@ -42,6 +42,7 @@ export default function DashboardPlot({
   unit,
   maximum,
   slots = 0,
+  slotLabels = [],
   formatValue,
   formatLabel = (label) => label,
 }: {
@@ -49,6 +50,7 @@ export default function DashboardPlot({
   unit: string;
   maximum?: number;
   slots?: number;
+  slotLabels?: readonly string[];
   formatValue: (value: number) => string;
   formatLabel?: (label: string) => string;
 }) {
@@ -62,8 +64,13 @@ export default function DashboardPlot({
       value: points[index]?.value ?? null,
     }),
   );
-  const labelFor = (slot: unknown) =>
-    formatLabel(points[Number(slot)]?.label ?? "");
+  // An empty slot can carry the name of the period it waits for.
+  const labelFor = (slot: unknown) => {
+    const point = points[Number(slot)];
+    return point
+      ? formatLabel(point.label)
+      : (slotLabels[Number(slot) - points.length] ?? "");
+  };
   const valueBars = bar("value", {
     label: unit,
     radius: 0,

@@ -2,7 +2,10 @@ import { render } from "@testing-library/react";
 import { expect, it } from "vitest";
 import {
   axisLabel,
+  elapsed,
   firstPassSentence,
+  formatClock,
+  formatDay,
   formatInstant,
   median,
   mergeSentence,
@@ -12,8 +15,9 @@ import {
   sessionLabel,
   tallyCounts,
   tallyHours,
+  weeksAfter,
 } from "./data";
-import { Text } from "./Text";
+import { excerpt, IssueLinksProvider, Text } from "./Text";
 
 it("renders the Markdown subset as elements and keeps HTML as text", () => {
   const { container } = render(
@@ -105,10 +109,13 @@ it("writes one sentence for each measure, or none without data", () => {
     { label: "Week of 2026-11-16", value: 135 },
   ];
   expect(weekSentence(weeks)).toBe(
-    "135 shipped in the week of 16 Nov, after 18 the week before.",
+    "135 issues merged in the week of 16 Nov, after 18 the week before.",
   );
   expect(weekSentence(weeks.slice(1))).toBe(
-    "135 shipped in the week of 16 Nov.",
+    "135 issues merged in the week of 16 Nov.",
+  );
+  expect(weekSentence([{ label: "Week of 2026-11-16", value: 1 }])).toBe(
+    "1 issue merged in the week of 16 Nov.",
   );
   expect(weekSentence([])).toBeUndefined();
   expect(mergeSentence([6])).toBe("Half of the issues merge within 6 hours.");
@@ -121,4 +128,132 @@ it("writes one sentence for each measure, or none without data", () => {
     "135% of PRs passed review the first time in the week of 16 Nov.",
   );
   expect(firstPassSentence([])).toBeUndefined();
+});
+
+it("renders a table, tasks, a rule and a record line", () => {
+  const { container } = render(
+    <Text
+      text={[
+        "Evidence:",
+        "| Done when | Evidence |",
+        "|---|---|",
+        "| A `job` runs | Passed \\| twice |",
+        "| Short row |",
+        "",
+        "- [ ] open task",
+        "- [x] done task",
+        "",
+        "---",
+        "",
+        '{"lesson":"kept **as** text"}',
+      ].join("\n")}
+    />,
+  );
+  const text = (selector: string) =>
+    [...container.querySelectorAll(selector)].map((node) => node.textContent);
+  expect(text("p")).toEqual(["Evidence:"]);
+  expect(text("thead th")).toEqual(["Done when", "Evidence"]);
+  expect(text("tbody td")).toEqual([
+    "A job runs",
+    "Passed | twice",
+    "Short row",
+    "",
+  ]);
+  expect(container.querySelector("td code")?.textContent).toBe("job");
+  expect(
+    [...container.querySelectorAll("li.task")].map((item) => [
+      item.getAttribute("data-done"),
+      item.querySelector("[role='img']")?.getAttribute("aria-label"),
+      item.textContent,
+    ]),
+  ).toEqual([
+    ["false", "Not done", "open task"],
+    ["true", "Done", "done task"],
+  ]);
+  expect(container.querySelectorAll("hr")).toHaveLength(1);
+  // A record an agent wrote for a tool stays exactly as written.
+  expect(text("pre")).toEqual(['{"lesson":"kept **as** text"}']);
+});
+
+it("links an issue key only when the snapshot holds that issue", () => {
+  const { container } = render(
+    <IssueLinksProvider
+      value={(key) =>
+        key === "HOME-12" ? "/factory/issues/HOME-12" : undefined
+      }
+    >
+      <Text text="See HOME-12 and HOME-13. `HOME-12` stays code. [HOME-12 note](https://example.invalid/x)" />
+    </IssueLinksProvider>,
+  );
+  expect(
+    [...container.querySelectorAll("a")].map((a) => [
+      a.textContent,
+      a.getAttribute("href"),
+    ]),
+  ).toEqual([
+    ["HOME-12", "/factory/issues/HOME-12"],
+    ["HOME-12", "/factory/issues/HOME-12"],
+  ]);
+  expect(container.querySelector("code a")).toBeNull();
+  expect(container.textContent).toBe(
+    "See HOME-12 and HOME-13. HOME-12 stays code. HOME-12 note",
+  );
+});
+
+it("shortens a bare repository address and formats the text of a link", () => {
+  const repository = "https://github.com/jomcgi-org/homelab";
+  const { container } = render(
+    <IssueLinksProvider value={() => "/factory/issues/any"}>
+      <Text
+        text={`Tracked in ${repository}/issues/8001. Pushed [\`abc1234\` on HOME-9](${repository}/commit/abc1234def). See ${repository}/commit/0123456789abcdef and https://example.invalid/x`}
+      />
+    </IssueLinksProvider>,
+  );
+  expect(
+    [...container.querySelectorAll("a")].map((a) => [
+      a.textContent,
+      a.getAttribute("href"),
+    ]),
+  ).toEqual([
+    ["#8001", `${repository}/issues/8001`],
+    // No anchor inside an anchor: the key in the link text stays text.
+    ["abc1234 on HOME-9", `${repository}/commit/abc1234def`],
+    ["0123456789", `${repository}/commit/0123456789abcdef`],
+  ]);
+  expect(container.querySelector("a code")?.textContent).toBe("abc1234");
+  expect(container.textContent).toContain("https://example.invalid/x");
+});
+
+it("takes the first line of a turn as plain words", () => {
+  expect(
+    excerpt(
+      '\n{"record":1}\n## Pushed [`abc` on `main`](https://example.invalid) **now**\nMore.',
+    ),
+  ).toBe("Pushed abc on main now");
+  expect(excerpt("word ".repeat(100), 20)).toBe("word word word word…");
+  expect(excerpt("")).toBe("");
+});
+
+it("states days, clock times, elapsed time and the weeks after a series", () => {
+  expect(formatDay("2026-11-29T23:07:04Z")).toBe("29 Nov 2026");
+  expect(formatDay("soon")).toBe("soon");
+  expect(formatClock("2026-11-28T14:28:51Z")).toBe("28 Nov, 14:28 UTC");
+  expect(elapsed("2026-11-28T09:09:26Z", "2026-11-29T23:07:04Z")).toBe(
+    "38 hours",
+  );
+  expect(elapsed("2026-11-01T00:00:00Z", "2026-11-04T12:00:00Z")).toBe(
+    "3.5 days",
+  );
+  expect(elapsed("2026-11-01T00:00:00Z", "2026-11-01T00:20:00Z")).toBe(
+    "20 minutes",
+  );
+  expect(elapsed("2026-11-02T00:00:00Z", "2026-11-01T00:00:00Z")).toBe(
+    undefined,
+  );
+  expect(weeksAfter([{ label: "Week of 2026-11-23", value: 44 }], 2)).toEqual([
+    "30 Nov",
+    "7 Dec",
+  ]);
+  expect(weeksAfter([{ label: "PR 1", value: 1 }], 2)).toEqual([]);
+  expect(weeksAfter([], 2)).toEqual([]);
 });

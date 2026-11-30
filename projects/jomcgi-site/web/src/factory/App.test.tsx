@@ -22,13 +22,18 @@ import {
 beforeEach(() => window.history.replaceState(null, "", "/factory"));
 
 it.each([
-  ["/factory", "A reading list that keeps your place"],
-  ["/factory/goals/reading-list", "Return to the reading list"],
-  ["/factory/issues/DEMO-104", "Open a saved reading list"],
-  ["/factory/sessions/demo-build", "Remember the saved reading list"],
+  ["/factory", "A reading list that keeps your place", ""],
+  ["/factory/goals/reading-list", "Return to the reading list", ""],
+  ["/factory/issues/DEMO-104", "Open a saved reading list", ""],
+  // A transcript has its issue's title. Its tab name tells the two apart.
+  [
+    "/factory/sessions/demo-build",
+    "Remember the saved reading list",
+    "Transcript: ",
+  ],
 ])(
   "hydrates the site's pre-rendered Factory shell from fixtures at %s",
-  async (path, title) => {
+  async (path, title, prefix) => {
     window.history.replaceState(null, "", path);
     mockFiles();
     const container = document.createElement("div");
@@ -52,7 +57,7 @@ it.each([
     // The snapshot resolves outside act(), so the title effect can run just
     // after the heading commits.
     await waitFor(() =>
-      expect(document.title).toBe(`${title} · Factory · jomcgi.dev`),
+      expect(document.title).toBe(`${prefix}${title} · Factory · jomcgi.dev`),
     );
     expect(onRecoverableError).not.toHaveBeenCalled();
   },
@@ -65,14 +70,15 @@ it("shows all the story charts with tables and fills the unknown stat", async ()
     screen.getByText(/A future measurement reads – until it is available/),
   ).toBeDefined();
   expect(screen.getAllByRole("img")).toHaveLength(4);
-  for (const summary of screen.getAllByText(/View values/))
-    fireEvent.click(summary);
+  // Each chart has its table with no control to open: the columns carry
+  // the values for sighted readers.
   expect(document.querySelectorAll("table caption")).toHaveLength(4);
+  expect(screen.queryByText(/View values/)).toBeNull();
   expect(
     screen.getByRole("heading", { name: "Work in progress" }),
   ).toBeDefined();
   expect(
-    screen.getByRole("heading", { name: "Recently shipped" }),
+    screen.getByRole("heading", { name: "Recently merged" }),
   ).toBeDefined();
 });
 
@@ -99,7 +105,7 @@ it("shows a goal's issues by state and an empty goal without a misleading chart"
 it("keeps issue history in one timeline, with typed PR and session links", async () => {
   const snapshot = await fixtureSnapshot();
   render(<Pages snapshot={snapshot} path="/factory/issues/DEMO-104" />);
-  const timeline = screen.getByRole("list");
+  const timeline = document.querySelector<HTMLElement>(".timeline")!;
   expect(within(timeline).getByText("Issue opened")).toBeDefined();
   expect(
     within(timeline).getByText("Review round 1: Changes requested"),
@@ -119,7 +125,7 @@ it("keeps issue history in one timeline, with typed PR and session links", async
   ).toBe("https://github.com/jomcgi-org/homelab/pull/900004");
   expect(
     screen
-      .getByRole("link", { name: "Session demo-build, turn 7" })
+      .getByRole("link", { name: /^Session demo-build, turn 7/ })
       .getAttribute("href"),
   ).toBe("/factory/sessions/demo-build#turn-7");
 });
@@ -179,13 +185,16 @@ it("keeps goal content available when the story object is missing", async () => 
   ).toBeDefined();
 });
 
-it("shows an initial manifest failure with a route back to the story", async () => {
+it("shows an initial manifest failure with a route back to the overview", async () => {
   mockFiles(new Map());
+  window.history.replaceState(null, "", "/factory/goals/reading-list");
   render(<App />);
   expect(
     await screen.findByRole("heading", { name: "Factory story" }),
   ).toBeDefined();
-  expect(screen.getByRole("link", { name: "Back to the story" })).toBeDefined();
+  expect(
+    await screen.findByRole("link", { name: "Factory overview" }),
+  ).toBeDefined();
   expect(screen.getByText(/Trying again every minute/).textContent).toContain(
     "Trying again every minute",
   );
@@ -202,12 +211,16 @@ it("navigates across pages, focuses the new content, and handles browser history
     screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
   );
   fireEvent.click(
-    screen.getByRole("link", { name: "Session demo-build, turn 7" }),
+    screen.getByRole("link", { name: /^Session demo-build, turn 7/ }),
   );
   expect(window.location.pathname + window.location.hash).toBe(
     "/factory/sessions/demo-build#turn-7",
   );
   expect(document.activeElement?.id).toBe("turn-7");
+  // The turn the address names keeps its mark for pointer and keyboard.
+  expect(
+    [...document.querySelectorAll("[data-current]")].map(({ id }) => id),
+  ).toEqual(["turn-7"]);
   fireEvent.click(screen.getByRole("link", { name: "Back to DEMO-104" }));
   expect(document.activeElement?.id).toBe("factory-content");
   act(() => {
@@ -284,5 +297,182 @@ it("shows unavailable records for missing and malformed routes", async () => {
   rerender(<Pages snapshot={snapshot} path="/factory/sessions/%ZZ" />);
   expect(
     screen.getByRole("heading", { name: "Record not available" }),
+  ).toBeDefined();
+});
+
+it("names the square under the pointer and links each state count", async () => {
+  const snapshot = await fixtureSnapshot();
+  const { container, rerender } = render(
+    <Pages snapshot={snapshot} path="/factory/goals/reading-list" />,
+  );
+  const readout = () => container.querySelector(".floor-readout")?.textContent;
+  expect(readout()).toBe("One square for each issue, oldest first.");
+  fireEvent.mouseOver(
+    container.querySelector(".floor-grid [data-key='DEMO-104']")!,
+  );
+  expect(readout()).toBe("DEMO-104Open a saved reading listShipped");
+  fireEvent.mouseLeave(container.querySelector(".floor-grid")!);
+  expect(readout()).toBe("One square for each issue, oldest first.");
+  const count = () =>
+    container
+      .querySelector(".floor-key [data-state='Shipped'] a")
+      ?.getAttribute("href");
+  expect(count()).toBe("#state-shipped");
+  // The story's counts lead to its one goal, so the keyboard reaches every
+  // state from the first page. With several goals they are plain counts.
+  const story = snapshot.story!;
+  rerender(<Pages snapshot={snapshot} path="/factory" />);
+  expect(count()).toBeUndefined();
+  rerender(
+    <Pages
+      snapshot={{ ...snapshot, story: { ...story, goals: [story.goals[0]!] } }}
+      path="/factory"
+    />,
+  );
+  expect(count()).toBe(
+    `/factory/goals/${story.goals[0]!.goalId}#state-shipped`,
+  );
+});
+
+it("counts a goal's progress from its issues' states, as the floor does", async () => {
+  const snapshot = await fixtureSnapshot();
+  const story = snapshot.story!;
+  const goal = story.goals.find(({ goalId }) => goalId === "reading-list")!;
+  const keys = snapshot.goals["reading-list"]!.issueKeys;
+  const shipped = keys.filter(
+    (key) => snapshot.issues[key]?.state === "Shipped",
+  ).length;
+  // The summary counts merges. An issue can stop after a merge.
+  render(
+    <Pages
+      snapshot={{
+        ...snapshot,
+        story: { ...story, goals: [{ ...goal, shipped: shipped + 3 }] },
+      }}
+      path="/factory"
+    />,
+  );
+  expect(screen.getByRole("progressbar").getAttribute("aria-label")).toBe(
+    `${goal.title}: ${shipped} shipped of ${keys.length} issues`,
+  );
+});
+
+it("opens a long list in place and keeps it open for the history entry", async () => {
+  const snapshot = await fixtureSnapshot();
+  const story = snapshot.story!;
+  const page = (
+    <Pages
+      snapshot={{
+        ...snapshot,
+        story: {
+          ...story,
+          recentlyShipped: Array.from({ length: 15 }, (_, index) => ({
+            ...story.recentlyShipped[0]!,
+            issueKey: `DEMO-${200 + index}`,
+          })),
+        },
+      }}
+      path="/factory"
+    />
+  );
+  const rows = () => document.querySelectorAll("#recently-merged > li");
+  const first = render(page);
+  expect(rows()).toHaveLength(12);
+  expect(screen.getByText("12 of 15 shown")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Show all 15" }));
+  expect(rows()).toHaveLength(15);
+  expect(window.history.state).toEqual({
+    factory: { open: ["recently-merged"] },
+  });
+  // Back returns to the same entry: the page draws the list open again.
+  first.unmount();
+  render(page);
+  expect(rows()).toHaveLength(15);
+  const close = screen.getByRole("button", { name: "Show fewer" });
+  expect(close.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(close);
+  expect(rows()).toHaveLength(12);
+  expect(window.history.state).toEqual({ factory: { open: [] } });
+});
+
+it("leaves a first visit alone, starts a new page at its top and returns Back to the place the reader left", async () => {
+  mockFiles();
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  render(<App />);
+  const goal = await screen.findByRole("link", {
+    name: "Return to the reading list",
+  });
+  expect(document.activeElement?.id).not.toBe("factory-content");
+  expect(scrollTo).not.toHaveBeenCalled();
+  vi.spyOn(window, "scrollY", "get").mockReturnValue(640);
+  const replace = vi.spyOn(window.history, "replaceState");
+  fireEvent.click(goal);
+  // The entry the reader leaves keeps the place.
+  expect(replace).toHaveBeenCalledWith({ factory: { y: 640 } }, "");
+  expect(window.history.state).toBeNull();
+  expect(scrollTo).toHaveBeenLastCalledWith(0, 0);
+  expect(document.activeElement?.id).toBe("factory-content");
+  act(() => {
+    window.history.replaceState({ factory: { y: 640 } }, "", "/factory");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(scrollTo).toHaveBeenLastCalledWith(0, 640);
+  vi.restoreAllMocks();
+});
+
+it("shows a turn's first line in the timeline and the facts of an issue", async () => {
+  const snapshot = await fixtureSnapshot();
+  const issue = snapshot.issues["DEMO-104"]!;
+  const session = snapshot.sessions["demo-build"]!;
+  const turn = session.turns.find((entry) => !entry.withheld)!;
+  render(
+    <Pages
+      snapshot={{
+        ...snapshot,
+        issues: {
+          ...snapshot.issues,
+          "DEMO-104": {
+            ...issue,
+            description: "Blocks DEMO-101 and DEMO-104.\n- [x] done",
+            timeline: [
+              {
+                kind: "opened",
+                at: "2030-05-01T00:00:00Z",
+                text: "Issue opened",
+              },
+              {
+                kind: "session",
+                at: "2030-05-01T06:00:00Z",
+                text: "Session turn",
+                sessionId: "demo-build",
+                turn: turn.number,
+              },
+              {
+                kind: "merged",
+                at: "2030-05-02T12:00:00Z",
+                text: "Pull request merged",
+                prNumber: 900004,
+              },
+            ],
+          },
+        },
+      }}
+      path="/factory/issues/DEMO-104"
+    />,
+  );
+  expect(document.querySelector(".facts")?.textContent).toBe(
+    "ShippedOpened 1 May 2030Merged 36 hours later1 session, 1 turn",
+  );
+  expect(document.querySelector(".turn-excerpt")?.textContent).toBeTruthy();
+  // The exporter's default text does not repeat under its own heading.
+  expect(screen.queryByText("Pull request merged")).toBeNull();
+  // Another issue's key is a link. The page's own key is not.
+  expect(
+    [...document.querySelectorAll(".record-text a")].map((a) =>
+      a.getAttribute("href"),
+    ),
+  ).toEqual(["/factory/issues/DEMO-101"]);
+  expect(
+    screen.getByRole("navigation", { name: "Issues in this goal" }),
   ).toBeDefined();
 });

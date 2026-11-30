@@ -170,11 +170,44 @@ export function formatInstant(value: string): string {
   const time = Date.parse(value);
   return Number.isNaN(time) ? value : `${instant.format(time)} UTC`;
 }
+const clock = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
+/** A time beside a date the page already states: "28 Nov, 14:28 UTC". */
+export function formatClock(value: string): string {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? value : `${clock.format(time)} UTC`;
+}
 const day = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
   timeZone: "UTC",
 });
+const dayAndYear = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+/** The day alone, for a row or a summary: "29 Nov 2026". */
+export function formatDay(value: string): string {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? value : dayAndYear.format(time);
+}
+/** The labels of the weeks after a weekly series, to name its empty slots. */
+export function weeksAfter(points: readonly Tally[], count: number): string[] {
+  const last = /(\d{4}-\d{2}-\d{2})$/.exec(points.at(-1)?.label ?? "")?.[1];
+  const start = last ? Date.parse(`${last}T00:00:00Z`) : NaN;
+  if (Number.isNaN(start)) return [];
+  return Array.from({ length: Math.max(0, count) }, (_, index) =>
+    day.format(start + (index + 1) * 7 * 86_400_000),
+  );
+}
 /** "Week of 2026-11-09" and "2026-11-09" both read "9 Nov" on an axis. */
 export function axisLabel(label: string): string {
   const date = /(\d{4}-\d{2}-\d{2})$/.exec(label)?.[1];
@@ -184,6 +217,15 @@ export function axisLabel(label: string): string {
 /** A generated session id shows its first eight digits; a named one stays. */
 export const sessionLabel = (id: string) =>
   /^session-[a-f0-9]{16,}$/.test(id) ? id.slice(8, 16) : id;
+
+/** The time between two instants, in words: "38 hours" or "3.2 days". */
+export function elapsed(from: string, to: string): string | undefined {
+  const hours = (Date.parse(to) - Date.parse(from)) / 3_600_000;
+  if (Number.isNaN(hours) || hours < 0) return undefined;
+  return hours < 1
+    ? `${Math.max(1, Math.round(hours * 60))} minutes`
+    : duration(Math.round(hours * 10) / 10);
+}
 
 export function median(values: readonly number[]): number | undefined {
   if (!values.length) return undefined;
@@ -228,7 +270,7 @@ export function tallyCounts(values: readonly number[]): Tally[] {
 
 /* Sentences written from the snapshot. Each states one fact, or nothing
  * when the snapshot has no measurement for it. */
-const duration = (hours: number) =>
+export const duration = (hours: number) =>
   hours < 48
     ? `${formatShort(hours)} ${hours === 1 ? "hour" : "hours"}`
     : `${formatShort(hours / 24)} days`;
@@ -239,7 +281,7 @@ export function weekSentence(points: readonly Tally[]) {
   const last = points.at(-1);
   const before = points.at(-2);
   if (!last) return undefined;
-  const now = `${formatShort(last.value)} shipped in the week of ${axisLabel(last.label)}`;
+  const now = `${formatShort(last.value)} ${last.value === 1 ? "issue" : "issues"} merged in the week of ${axisLabel(last.label)}`;
   return before
     ? `${now}, after ${formatShort(before.value)} the week before.`
     : `${now}.`;

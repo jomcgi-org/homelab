@@ -1,39 +1,77 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Shell } from "./Shell";
 import { Pages, NotAvailable } from "./factory/Pages";
 import { formatInstant, useSnapshot } from "./factory/data";
+import { recall, remember } from "./factory/memory";
 import "./factory/page.css";
+
+/** How the reader came to the address, which decides where the page rests. */
+type Place = { url: string; arrival: "load" | "link" | "history" };
 
 /** All deep links hydrate the same pre-rendered shell before reading the URL. */
 export function FactoryPage() {
   const { snapshot, error } = useSnapshot();
-  const [location, setLocation] = useState("/factory");
-  const path = location.split("#")[0]!;
+  const [place, setPlace] = useState<Place>({
+    url: "/factory",
+    arrival: "load",
+  });
+  const [path, hash] = place.url.split("#") as [string, string | undefined];
+  const saving = useRef(0);
   useEffect(() => {
-    const update = () =>
-      setLocation(window.location.pathname + window.location.hash);
-    update();
-    window.addEventListener("popstate", update);
-    window.addEventListener("hashchange", update);
+    const here = () => window.location.pathname + window.location.hash;
+    setPlace({ url: here(), arrival: "load" });
+    const moved = () => {
+      window.clearTimeout(saving.current);
+      setPlace({ url: here(), arrival: "history" });
+    };
+    // The page restores its own scroll position: the browser would do it
+    // before the page for that address is drawn.
+    const restoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    const scrolled = () => {
+      window.clearTimeout(saving.current);
+      saving.current = window.setTimeout(
+        () => remember({ y: Math.round(window.scrollY) }),
+        150,
+      );
+    };
+    window.addEventListener("popstate", moved);
+    window.addEventListener("hashchange", moved);
+    window.addEventListener("scroll", scrolled, { passive: true });
     return () => {
-      window.removeEventListener("popstate", update);
-      window.removeEventListener("hashchange", update);
+      window.clearTimeout(saving.current);
+      window.history.scrollRestoration = restoration;
+      window.removeEventListener("popstate", moved);
+      window.removeEventListener("hashchange", moved);
+      window.removeEventListener("scroll", scrolled);
     };
   }, []);
   const ready = snapshot !== null || error;
   useEffect(() => {
-    document.title = `${document.querySelector("h1")?.textContent ?? "Factory story"} · Factory · jomcgi.dev`;
+    const named = document.querySelector<HTMLElement>("[data-title]");
+    document.title = `${named?.dataset.title ?? document.querySelector("h1")?.textContent ?? "Factory story"} · Factory · jomcgi.dev`;
   }, [snapshot, path]);
   useEffect(() => {
     if (!ready) return;
-    const hash = location.split("#")[1];
-    const target =
-      (hash && document.getElementById(hash)) ||
-      document.getElementById("factory-content");
-    target?.focus();
-    target?.scrollIntoView?.();
-  }, [location, ready]);
+    const content = document.getElementById("factory-content");
+    const target = hash ? document.getElementById(hash) : null;
+    const remembered = place.arrival === "link" ? undefined : recall().y;
+    if (remembered !== undefined) {
+      // Back, Forward and reload return to where the reader was.
+      window.scrollTo(0, remembered);
+      if (place.arrival === "history")
+        (target ?? content)?.focus({ preventScroll: true });
+    } else if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.();
+    } else if (place.arrival !== "load") {
+      // A new page starts at its top, with the site header in view.
+      window.scrollTo(0, 0);
+      content?.focus({ preventScroll: true });
+    }
+    // A first visit stays where the browser put it, and takes no focus.
+  }, [place, hash, ready]);
 
   const navigate = (event: MouseEvent<HTMLDivElement>) => {
     if (
@@ -54,9 +92,18 @@ export function FactoryPage() {
     )
       return;
     event.preventDefault();
-    window.history.pushState(null, "", url.pathname + url.search + url.hash);
-    setLocation(url.pathname + url.hash);
+    window.clearTimeout(saving.current);
+    remember({ y: Math.round(window.scrollY) });
+    // A jump within the page keeps its open lists in the new entry.
+    const within = url.pathname === window.location.pathname;
+    window.history.pushState(
+      within ? { factory: { open: recall().open } } : null,
+      "",
+      url.pathname + url.search + url.hash,
+    );
+    setPlace({ url: url.pathname + url.hash, arrival: "link" });
   };
+  const story = /^\/factory\/?$/.test(path);
 
   return (
     <Shell current="/factory">
@@ -77,7 +124,7 @@ export function FactoryPage() {
             </p>
           )}
           {snapshot ? (
-            <Pages snapshot={snapshot} path={path} />
+            <Pages key={path} snapshot={snapshot} path={path} hash={hash} />
           ) : (
             <>
               <header className="lead">
@@ -89,7 +136,7 @@ export function FactoryPage() {
                 "Goals",
                 "Statistics",
                 "Work in progress",
-                "Recently shipped",
+                "Recently merged",
               ].map((label) => (
                 <section key={label}>
                   <Heading level={2}>{label}</Heading>
@@ -105,7 +152,7 @@ export function FactoryPage() {
           )}
         </div>
         <div className="factory-footer">
-          <a href="/factory">Back to the story</a>
+          {!story && <a href="/factory">Factory overview</a>}
           {snapshot && (
             <p>
               Snapshot:{" "}

@@ -62,7 +62,7 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
           ).toHaveLength(4),
         );
         const bar = screen
-          .getByRole("img", { name: /^Shipped per week\./ })
+          .getByRole("img", { name: /^Merged per week\./ })
           .querySelector("svg path[fill]");
         // The square path runs from the left edge to the right edge of
         // one column. A column is never wider than the cap.
@@ -74,7 +74,8 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
         expect(width).toBeGreaterThan(0);
         expect(width).toBeLessThanOrEqual(48);
       }
-      // Include every chart table and tool call in the accessibility check.
+      // Include every tool call and the burn-up table in the accessibility
+      // check. The chart tables are always in the tree.
       for (const details of container.querySelectorAll("details"))
         details.open = true;
       const results = await axe.run(container, {
