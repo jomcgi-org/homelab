@@ -832,14 +832,11 @@
         "triageDigestWebhook": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["enabled", "secretName", "itemPath"],
+          "required": ["enabled", "secretName", "item"],
           "properties": {
             "enabled": { "type": "boolean" },
             "secretName": { "type": "string", "minLength": 1 },
-            "itemPath": {
-              "type": "string",
-              "pattern": "^vaults/[^/]+/items/[^/]+$"
-            }
+            "item": { "type": "string", "pattern": "^[^/]+$" }
           }
         },
         "enabled": { "type": "boolean" },

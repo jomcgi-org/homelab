@@ -18,7 +18,6 @@ data:
   discord-1501965852042330302: |-
     vaults/k8s-homelab/items/factory-discord-llm
   factory: |-
-    vaults/k8s-homelab/items/factory-alerts-discord
     vaults/k8s-homelab/items/factory-gh-app
     vaults/k8s-homelab/items/factory-storyboard-readers
     vaults/k8s-homelab/items/ghcr-read-permissions
