@@ -40,6 +40,43 @@ type TriageIndexRow struct {
 	Size      string `json:"size,omitempty"`
 	BlockedBy string `json:"blocked_by,omitempty"`
 	Summary   string `json:"summary,omitempty"`
+	// Joe is Joe's latest decision on the issue, when he made one.
+	Joe *JoeDecision `json:"joe,omitempty"`
+}
+
+// JoeDecision is one of Joe's triage decisions (HOME-386). Rationale is
+// Joe's text through Bosun.
+type JoeDecision struct {
+	ID        int64  `json:"decision_id"`
+	Field     string `json:"field"`
+	Value     string `json:"value"`
+	Rationale string `json:"rationale"`
+	AgeHours  int    `json:"age_hours"`
+}
+
+// TriageOverride is one applied triage action against Joe's decision, and
+// what Joe did next: reverted, confirmed or standing. Answer is model text.
+type TriageOverride struct {
+	ID        int64     `json:"id"`
+	Issue     string    `json:"issue"`
+	Field     string    `json:"field"`
+	Decision  int64     `json:"decision_id"`
+	Joe       string    `json:"joe_value"`
+	Triage    string    `json:"triage_value,omitempty"`
+	Answer    string    `json:"answer"`
+	Outcome   string    `json:"outcome"`
+	AppliedAt time.Time `json:"applied_at"`
+}
+
+// TriageAgreement scores the Joe decisions triage overrode in the last 7
+// days, each once: kept is confirmed plus standing.
+type TriageAgreement struct {
+	Overrides   int `json:"overrides_7d"`
+	Kept        int `json:"kept"`
+	Reverted    int `json:"reverted"`
+	Confirmed   int `json:"confirmed"`
+	KeptPct     int `json:"kept_pct"`
+	RevertedPct int `json:"reverted_pct"`
 }
 
 // TriageRun is one triage planner run in the window. Dropped counts the
@@ -73,16 +110,20 @@ type TriageAction struct {
 
 // TriageResult is the triage tool's answer.
 type TriageResult struct {
-	Index   []TriageIndexRow `json:"index"`
-	Open    int              `json:"open_issues"`
-	Runs    []TriageRun      `json:"runs"`
-	Actions []TriageAction   `json:"actions"`
+	Index     []TriageIndexRow `json:"index"`
+	Open      int              `json:"open_issues"`
+	Runs      []TriageRun      `json:"runs"`
+	Actions   []TriageAction   `json:"actions"`
+	Agreement TriageAgreement  `json:"agreement"`
+	Overrides []TriageOverride `json:"overrides"`
 }
 
 // Triage returns the triage planner's compact index in rank order (unranked
 // rows last) and the window's triage runs and actions, newest first
-// (HOME-386). It reads factory_connector with a login that may only SELECT
-// triage_index, triage_action and the triage_run view.
+// (HOME-386), with Joe's latest decision per issue, the overrides of his
+// decisions and their 7-day agreement score. It reads factory_connector with
+// a login that may only SELECT triage_index, triage_action, joe_decision and
+// the triage_run and triage_override views.
 func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (TriageResult, error) {
 	if r.TriageDB == nil {
 		return TriageResult{}, &ParamError{"tool", "triage is not configured on this server"}
@@ -115,25 +156,38 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 		return TriageResult{}, &ParamError{"op", "too long"}
 	}
 	db := r.TriageDB
-	out := TriageResult{Index: []TriageIndexRow{}, Runs: []TriageRun{}, Actions: []TriageAction{}}
+	out := TriageResult{Index: []TriageIndexRow{}, Runs: []TriageRun{}, Actions: []TriageAction{}, Overrides: []TriageOverride{}}
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM triage_index`).Scan(&out.Open); err != nil {
 		return TriageResult{}, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT rank,issue_key,title,coalesce(priority,''),status,coalesce(size,''),blocked_by,coalesce(summary,'')
- FROM triage_index ORDER BY rank NULLS LAST,issue_id LIMIT $1`, limit)
+	rows, err := db.QueryContext(ctx, `SELECT i.rank,i.issue_key,i.title,coalesce(i.priority,''),i.status,coalesce(i.size,''),i.blocked_by,coalesce(i.summary,''),
+ j.id,coalesce(j.field,''),coalesce(j.new_value,''),coalesce(j.rationale,''),j.applied_at
+ FROM triage_index i LEFT JOIN LATERAL (SELECT d.id,d.field,d.new_value,d.rationale,d.applied_at FROM joe_decision d
+ WHERE d.issue_key=i.issue_key AND d.state='done' ORDER BY d.id DESC LIMIT 1) j ON true
+ ORDER BY i.rank NULLS LAST,i.issue_id LIMIT $1`, limit)
 	if err != nil {
 		return TriageResult{}, err
 	}
 	for rows.Next() {
 		var x TriageIndexRow
-		var rank sql.NullInt64
-		if err := rows.Scan(&rank, &x.Key, &x.Title, &x.Priority, &x.Status, &x.Size, &x.BlockedBy, &x.Summary); err != nil {
+		var rank, joeID sql.NullInt64
+		var joe JoeDecision
+		var joeAt sql.NullTime
+		if err := rows.Scan(&rank, &x.Key, &x.Title, &x.Priority, &x.Status, &x.Size, &x.BlockedBy, &x.Summary,
+			&joeID, &joe.Field, &joe.Value, &joe.Rationale, &joeAt); err != nil {
 			rows.Close()
 			return TriageResult{}, err
 		}
 		if rank.Valid {
 			n := int(rank.Int64)
 			x.Rank = &n
+		}
+		if joeID.Valid {
+			joe.ID = joeID.Int64
+			if joeAt.Valid {
+				joe.AgeHours = max(int(now.Sub(joeAt.Time)/time.Hour), 0)
+			}
+			x.Joe = &joe
 		}
 		out.Index = append(out.Index, x)
 	}
@@ -143,6 +197,33 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 	}
 
 	from := now.Add(-since)
+	// Each overridden Joe decision counts once, with its latest outcome.
+	if err := db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE outcome='reverted'),count(*) FILTER (WHERE outcome='confirmed')
+ FROM (SELECT DISTINCT ON (decision_id) outcome FROM triage_override WHERE applied_at >= $1 ORDER BY decision_id,id DESC) o`,
+		now.Add(-7*24*time.Hour)).Scan(&out.Agreement.Overrides, &out.Agreement.Reverted, &out.Agreement.Confirmed); err != nil {
+		return TriageResult{}, err
+	}
+	if a := &out.Agreement; a.Overrides > 0 {
+		a.Kept = a.Overrides - a.Reverted
+		a.KeptPct, a.RevertedPct = a.Kept*100/a.Overrides, a.Reverted*100/a.Overrides
+	}
+	rows, err = db.QueryContext(ctx, `SELECT id,issue_key,field,decision_id,joe_value,coalesce(triage_value,''),reason,outcome,applied_at
+ FROM triage_override WHERE applied_at >= $1 ORDER BY id DESC LIMIT 20`, from)
+	if err != nil {
+		return TriageResult{}, err
+	}
+	for rows.Next() {
+		var x TriageOverride
+		if err := rows.Scan(&x.ID, &x.Issue, &x.Field, &x.Decision, &x.Joe, &x.Triage, &x.Answer, &x.Outcome, &x.AppliedAt); err != nil {
+			rows.Close()
+			return TriageResult{}, err
+		}
+		out.Overrides = append(out.Overrides, x)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return TriageResult{}, err
+	}
 	// Runs that took a triage snapshot, with their audited actions counted.
 	rows, err = db.QueryContext(ctx, `SELECT r.run_id,r.schedule,r.started_at,r.finished_at,coalesce(r.report_status,''),coalesce(r.failure,''),r.dropped,
  coalesce((SELECT json_object_agg(k,n) FROM (SELECT a.op||':'||a.result AS k,count(*) AS n FROM triage_action a WHERE a.run_id=r.run_id GROUP BY 1) c),'{}')

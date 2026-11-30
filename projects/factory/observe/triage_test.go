@@ -49,6 +49,49 @@ func triageDB(t *testing.T) (owner, observer *sql.DB) {
 	return owner, pgtest.AsRole(t, owner, "factory_observe")
 }
 
+// TestTriageShowsJoesDecisionsAndAgreement covers Joe's decisions in the
+// index and the override score (HOME-386): Joe set HOME-1 back to low, so
+// that override is reverted; the pin's override stands.
+func TestTriageShowsJoesDecisionsAndAgreement(t *testing.T) {
+	owner, db := triageDB(t)
+	for _, q := range []string{
+		`INSERT INTO joe_decision(issue_key,field,new_value,rationale,guild_id,channel_id,message_id,author_id,state,applied_at)
+		 VALUES ('HOME-1','priority','low','Cost first.','1','2','3','4','done',now()-interval '5 hours'),
+		        ('HOME-2','rank','top','Next up.','1','2','4','4','done',now()-interval '5 hours'),
+		        ('HOME-1','note','Pairs with two.','Context.','1','2','5','4','pending',NULL)`,
+		`INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result,overrides,applied_at)
+		 VALUES ('busy','set_priority','HOME-1','{"priority":"high","overrides":1}','Cost matters less than the release.','{}','done',1,now()-interval '1 hour'),
+		        ('busy','rank','HOME-2','{"decision":2}','Two waits on one.','{}','done',2,now()-interval '1 hour')`,
+		`INSERT INTO joe_decision(issue_key,field,new_value,rationale,guild_id,channel_id,message_id,author_id,state,applied_at)
+		 VALUES ('HOME-1','priority','low','Still cost first.','1','2','6','4','done',now())`,
+	} {
+		if _, err := owner.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := (&Reader{TriageDB: db}).Triage(context.Background(), TriageArgs{Actions: new(int)}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	joe := map[string]*JoeDecision{}
+	for _, x := range out.Index {
+		joe[x.Key] = x.Joe
+	}
+	if j := joe["HOME-1"]; j == nil || j.Field != "priority" || j.Rationale != "Still cost first." || j.AgeHours != 0 {
+		t.Fatalf("HOME-1 joe = %+v", j)
+	}
+	if j := joe["HOME-2"]; j == nil || j.Value != "top" || j.AgeHours != 5 || joe["HOME-9"] != nil {
+		t.Fatalf("joe = %+v", joe)
+	}
+	if out.Agreement != (TriageAgreement{Overrides: 2, Kept: 1, Reverted: 1, KeptPct: 50, RevertedPct: 50}) {
+		t.Fatalf("agreement = %+v", out.Agreement)
+	}
+	if len(out.Overrides) != 2 || out.Overrides[1].Outcome != "reverted" || out.Overrides[1].Triage != "high" ||
+		out.Overrides[0].Outcome != "standing" || out.Overrides[0].Joe != "top" || out.Overrides[0].Answer != "Two waits on one." {
+		t.Fatalf("overrides = %+v", out.Overrides)
+	}
+}
+
 // TestTriageReadsRankRunsAndActions covers the triage tool (HOME-386): the
 // index in rank order, each triage run in the window with its action
 // counts, so a run that emitted none shows, and the actions with reasons.

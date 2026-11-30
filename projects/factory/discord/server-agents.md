@@ -578,6 +578,23 @@ sequenceDiagram
 `request_status` shows only the current server's requests. After HOME-78,
 Done means verified live, so the reply then means live.
 
+**Joe's triage decisions (HOME-386).** With `discord.requests.decisions`,
+the chart also binds `set_priority`, `pin_rank`, `defer_issue`,
+`cancel_issue`, `add_note` and `decision_status`. Each write tool takes a
+HOME issue key and a required `rationale`. bosun-requests refuses a turn by
+anyone but Joe, an issue the triage index shows In Progress ("stop the run
+first") and a defer date that is not later than today (UTC). It inserts one
+`joe_decision` row per message, issue and field. The connector writes it as
+`joesessions` and refuses an issue that is In Progress or closed when it
+writes ([triage](../connector/triage.md) "Joe's decisions").
+`decision_status` shows each decision's state, old value and refusal.
+
+| Control | Where |
+| --- | --- |
+| Only a turn by Joe's Discord user ID decides or reads decisions | `requests/mcp.go` |
+| The login may insert a decision, read `joe_decision` and read `triage_index` key and status only | connector migration `20261130160000_joe_decision.sql` |
+| Only the connector holds the `joesessions` password | `connector/itsaplan/decision.go` (`Sessions`) |
+
 ### Observe tools (HOME-504)
 
 factory-observe is the read-only factory facade Joe chose on 2026-11-19
