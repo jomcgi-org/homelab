@@ -213,7 +213,7 @@ spec:
              p.operation.value.size() == 1 &&
              p.operation.value.extension.size() == 2 &&
              p.operation.value.extension.name == 'envoy.rate_limit_descriptors.expr' &&
-             p.operation.value.extension.typed_config.size() == 5 &&
+             p.operation.value.extension.typed_config.size() == 4 &&
              p.operation.value.extension.typed_config['@type'] == 'type.googleapis.com/envoy.extensions.rate_limit_descriptors.expr.v3.Descriptor' &&
              p.operation.value.extension.typed_config.descriptor_key == 'single_cf_identity' &&
              p.operation.value.extension.typed_config.text == '("cf-connecting-ip" in request.headers && !request.headers["cf-connecting-ip"].contains(",")) ? "true" : "false"' &&
