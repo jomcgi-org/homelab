@@ -6,7 +6,7 @@ relay port only through Substrate's egress gateway, which injects their actor
 JWT. The admin port (device login, refresh, connector tokens, metrics) admits
 the edge, the connector and, when enabled, the factory-reviewer; operators can use a
 port-forward. Substrate's atenet-egress
-policy needs the matching egress rule (projects/platform-factory/substrate).
+policy needs the matching egress rule (projects/home-cluster/platform/substrate).
 */}}
 {{- $b := .Values.broker }}
 {{- $np := .Values.networkPolicy }}

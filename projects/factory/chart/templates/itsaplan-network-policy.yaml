@@ -1,7 +1,7 @@
 {{- if and .Values.itsaplan.enabled .Values.networkPolicy.cilium }}
 {{- /*
 itsaplan's allowlist under the cluster-wide default-deny
-(projects/platform-factory/network-policy/). People reach the web app and
+(projects/home-cluster/platform/network-policy/). People reach the web app and
 the api only through the edge; inside the cluster the web app, the worker,
 the bootstrap Job and the connector call the api. The edge needs a matching
 egress rule in its own chart, and the database and Garage matching ingress

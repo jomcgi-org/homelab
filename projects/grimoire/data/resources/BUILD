@@ -1,0 +1,37 @@
+# secret_init.py runs inside the grimoire-db-init Job (setup.yaml mounts it
+# from a ConfigMap); it is not a Bazel target.
+# gazelle:exclude secret_init.py
+
+exports_files(
+    ["grants.sql"],
+    visibility = ["//projects/grimoire/deploy:__pkg__"],
+)
+
+filegroup(
+    name = "manifests",
+    srcs = [
+        "database.yaml",
+        "grants.sql",
+        "kustomization.yaml",
+        "namespace-policy.yaml",
+        "policy.yaml",
+        "runtime.yaml",
+        "secret_init.py",
+        "setup.yaml",
+        "storage.yaml",
+    ],
+    visibility = [
+        "//projects/grimoire/data:__pkg__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
+    ],
+)
+
+exports_files(
+    ["policy.yaml"],
+    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
+)
+
+exports_files(
+    ["database.yaml"],
+    visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+)

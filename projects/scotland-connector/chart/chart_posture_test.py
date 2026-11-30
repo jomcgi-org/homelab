@@ -352,7 +352,8 @@ def test_factory_routes_preserve_the_exercised_gateway_policies():
     assert policy["spec"] == _one(reference, "SecurityPolicy")["spec"]
     tunnel = yaml.safe_load(
         (
-            _CHART_DIR.parents[1] / "platform-factory/edge-tunnel/resources/route.yaml"
+            _CHART_DIR.parents[1]
+            / "home-cluster/platform/edge-tunnel/resources/route.yaml"
         ).read_text()
     )
     assert "scotland-mcp.jomcgi.dev" in tunnel["spec"]["hostnames"]

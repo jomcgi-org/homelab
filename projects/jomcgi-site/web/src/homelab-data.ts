@@ -231,13 +231,13 @@ export const groups: ProjectGroup[] = [
         name: "factory-cluster",
         what: "The three-server home cluster: its edge, storage and recovery.",
         status: "live",
-        path: "projects/factory-cluster",
+        path: "projects/home-cluster",
       },
       {
         name: "platform-factory",
         what: "The platform apps that ArgoCD deploys to the home cluster.",
         status: "live",
-        path: "projects/platform-factory",
+        path: "projects/home-cluster/platform",
       },
       {
         name: "factory-storyboard",

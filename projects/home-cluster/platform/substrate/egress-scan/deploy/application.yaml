@@ -1,0 +1,68 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: substrate
+  namespace: argocd
+  annotations:
+    # Removing or renaming this Application must not cascade into Substrate's
+    # CRDs, namespaces, keys and volumes (resources/kustomization.yaml marks
+    # those Delete=false too).
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # ArgoCD v3.3's built-in schema predates the Kubernetes 1.37
+    # podCertificate projected volume Substrate's pods use, so the client-side
+    # structured diff fails; the apiserver computes the diff instead.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  # Render both sources before syncing either one. The gateway shares
+  # the scanner's sync operation and waits for its readiness.
+  sources:
+    - repoURL: ghcr.io/jomcgi/homelab/charts
+      chart: egress-scan
+      targetRevision: 0.41.10
+      helm:
+        releaseName: egress-scan
+        # The one detector of the scanner. Joe chose Betterleaks on 2026-11-24
+        # (egress-scan/ARCHITECTURE.md "Decided" 10). To go back, set the name to
+        # gitleaks in a PR: the Gitleaks detector stays for one release as the
+        # revert lever. Set values here (helm.valuesObject), not with parameters:
+        # resources_test.py reads them from this block.
+        valuesObject:
+          detector:
+            name: betterleaks
+            # LLM provider routes carry a whole session (up to 512 KiB). Its
+            # scan takes about 430 ms at 505 KiB, over the 75 ms deadline
+            # (egress-scan/README.md "Route deadlines"). The gateway policy
+            # gives the route a requestTimeout 5 ms above it.
+            routeDeadlines:
+              abliteration: 2s
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      path: projects/home-cluster/platform/substrate/resources
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ate-system
+  # garage-init writes the bucket key into this Secret.
+  ignoreDifferences:
+    - kind: Secret
+      namespace: ate-system
+      name: ate-snapshots-s3
+      jsonPointers: [/data]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      # The SandboxConfig is applied with the CRD that defines it.
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

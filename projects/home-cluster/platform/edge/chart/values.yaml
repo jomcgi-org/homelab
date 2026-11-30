@@ -1,0 +1,170 @@
+# Envoy Gateway for the factory home cluster (projects/home-cluster/README.md,
+# "factory.jomcgi.dev"). The controller and its one proxy run in the `edge`
+# namespace, the only namespace the cfgate tunnel Gateway accepts routes from.
+
+gateway-helm:
+  # Each image names its digest next to the chart's tag (HOME-287). The
+  # chart's helpers keep everything after the first ":" as the tag, so
+  # "tag@digest" renders as repo:tag@digest. Renovate keeps them current.
+  global:
+    images:
+      envoyGateway:
+        image: docker.io/envoyproxy/gateway:v1.8.3@sha256:e7a8c70537628bf996e5dec5c4c835704b4b9f4f715a74cf361bea30608c49ac
+      ratelimit:
+        image: docker.io/envoyproxy/ratelimit:1e50889b@sha256:5bb3741fd6709bab1d498eae1a5807faa2113b712dfb236fb76c04a00871ffc9
+  # Gateway API CRDs belong to k3s; Envoy Gateway's own come from
+  # gateway-crds-helm below.
+  crds:
+    enabled: false
+  deployment:
+    priorityClassName: factory-platform
+    envoyGateway:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+  # Only adds zone labels to proxy pods, which this cluster has no use for, and
+  # would need the apiserver to reach the controller's webhook port.
+  topologyInjector:
+    enabled: false
+  config:
+    envoyGateway:
+      provider:
+        type: Kubernetes
+        kubernetes:
+          # Each proxy runs in its Gateway's namespace, so a proxy for any
+          # other Gateway could never take the edge proxy's namespace and
+          # network identity.
+          deploy:
+            type: GatewayNamespace
+      # EnvoyPatchPolicy and the Backend API stay off (the defaults): either
+      # could route around the gateway-wide SecurityPolicy.
+      extensionApis: {}
+
+gateway-crds-helm:
+  crds:
+    gatewayAPI:
+      enabled: false
+    envoyGateway:
+      enabled: true
+
+# Namespaces whose HTTPRoutes may attach to the edge Gateway, by name (the
+# apiserver sets kubernetes.io/metadata.name and nothing can change it). Every
+# route there is behind Authentik except the identity provider's own, which
+# lives in edge. A new application adds its namespace here.
+routeNamespaces:
+  - edge
+  - argocd
+  # itsaplan at factory-plan.jomcgi.dev (projects/factory/chart).
+  - factory
+  # Grafana at factory-grafana.jomcgi.dev (projects/home-cluster/platform/grafana).
+  - grafana
+  - trips
+  - factory-landing
+
+# Host of the permanent route that keeps the OIDC filter on the listener
+# (templates/oidc-sentinel.yaml).
+sentinelHostname: factory.jomcgi.dev
+
+authentik:
+  hostname: factory-auth.jomcgi.dev
+  service:
+    name: authentik-server
+    namespace: authentik
+    port: 80
+  # The only /api/v3/ prefixes reachable from the internet: what the flow
+  # interface calls while signing in and enrolling MFA. Everything else under
+  # /api/v3/ answers 403 (templates/authentik-route.yaml).
+  publicAPIPrefixes:
+    - /api/v3/flows/executor/
+    - /api/v3/root/config/
+    - /api/v3/core/brands/current/
+  # The gateway's own OIDC client (projects/home-cluster/platform/authentik/chart/factory-blueprints/).
+  oidc:
+    clientID: factory-edge
+    applicationSlug: factory-edge
+    # Written by the authentik secret-init Job (projects/home-cluster/platform/authentik/resources/).
+    clientSecretName: edge-oidc-client
+
+# Bosun's artifacts (templates/artifact-route.yaml): Garage's website
+# endpoint, which picks the bucket from the rewritten Host.
+artifacts:
+  hostname: artifact.jomcgi.dev
+  garageHost: bosun-artifacts.web.garage.internal
+  # Discord servers with a folder at /<server-id>/, for members of Authentik
+  # group discord-<server-id> and authentik Admins. The same list as
+  # projects/factory/deploy/values.yaml discord.bridge.policy.guilds and the
+  # groups in projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-auth.yaml
+  # (discord_server_groups_test.py checks all three). Every other path,
+  # private/ included, is for authentik Admins only. The notes viewer
+  # (notes) uses the same list.
+  servers:
+    - "185442367703220224" # NOT DEM BOYZ
+    - "1290668195249917964" # The gang...
+    - "1501965852042330302" # homelab
+    - "1512814732392927463" # Loom
+  # The sandbox, without allow-same-origin, allow-forms or
+  # allow-top-navigation, gives a page an opaque origin. The fetch
+  # directives allow inline and data: content only, so a page cannot send
+  # what it holds to another origin past the egress gateway's scanner.
+  # Residual: a page can still navigate itself.
+  # Scripts, styles and fonts may also load from libsPath on this host: the
+  # pinned libraries and the house design system
+  # (projects/factory/discord/libs). 'unsafe-eval' is for
+  # Vega's expression compiler; inline scripts already run, so it adds no
+  # reach.
+  contentSecurityPolicy: "sandbox allow-scripts allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://artifact.jomcgi.dev/_lib/; style-src 'unsafe-inline' https://artifact.jomcgi.dev/_lib/; img-src data: blob:; font-src data: https://artifact.jomcgi.dev/_lib/; media-src data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+  # The bosun-libs bucket (templates/artifact-route.yaml, route
+  # artifact-lib): public, read-only, uploaded by the factory chart's
+  # bosun-libs Job.
+  libsPath: /_lib/
+  libsGarageHost: bosun-libs.web.garage.internal
+  # Signed, expiring share links (HOME-917, templates/artifact-route.yaml
+  # route artifact-share): sharePath/<key> goes to Garage's S3 API as
+  # /<shareBucket>/<key> with Host kept, so the presigned signature checks.
+  sharePath: /s
+  shareBucket: bosun-artifacts
+
+# The members' read-only notes viewer (templates/notes-route.yaml, HOME-920):
+# the factory chart's bosun-notes-view Service. Its server folders are
+# artifacts.servers.
+notes:
+  hostname: notes.jomcgi.dev
+  namespace: factory-discord
+  service: bosun-notes-view
+  # The viewer's own policy (projects/factory/discord/notesview CSP): scripts,
+  # styles, images and fonts from this host only, forms only to this host
+  # (search), no connections, no frames.
+  contentSecurityPolicy: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+# kubectl at factory-kube.jomcgi.dev (templates/kube-api-route.yaml).
+kubeAPI:
+  hostname: factory-kube.jomcgi.dev
+  # The public client in projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-kubectl.yaml.
+  applicationSlug: factory-kubectl
+  clientID: factory-kubectl
+  # Envoy forwards only tokens whose groups claim names one of these. RBAC in
+  # projects/home-cluster/platform/kube-access/ decides what each group may do.
+  groups:
+    - authentik Admins
+    - factory-operators
+    - factory-kube-viewers
+    - factory-kube-sessions
+
+proxy:
+  # Envoy Gateway's v1.8.3 default proxy image, pinned by digest (HOME-287).
+  image:
+    repository: docker.io/envoyproxy/envoy
+    tag: "distroless-v1.38.3@sha256:574348fada8eb1130b448132287d76626dfb07525b16668075382f8e154a45a8"
+  # Name of the Service Envoy Gateway creates for the proxy. The tunnel route
+  # and the edge-admission policy name it.
+  serviceName: edge-proxy
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi

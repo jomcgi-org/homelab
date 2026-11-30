@@ -250,14 +250,14 @@ relative to `projects/monolith/` unless stated otherwise.
   Protocol `_meta` is read for negotiation (`mcp.go:228`); location/user/
   conversation hints are not consumed by tool dispatch. Gateway configuration
   does not override default access logging
-  (`projects/platform/cloudflare-gateway/templates/gateway-envoyproxy.yaml:8`
+  (`projects/home-cluster/platform/cloudflare-gateway/templates/gateway-envoyproxy.yaml:8`
   at tag `hub-final`).
   Envoy Gateway **v1.8.3** default fields include address, user agent and full
   request path, with no body field: https://raw.githubusercontent.com/envoyproxy/gateway/v1.8.3/internal/xds/translator/accesslog.go
   (retrieved 2026-11-09; SHA-256
   `a06df2485770b5a678758290bf8298d5ad77ae8813016175d8226f1e61f457cf`).
   The repository collector's opt-in namespaces exclude this gateway and
-  connector (`projects/platform/otel-collector/values-gke.yaml:85`;
+  connector (`projects/home-cluster/platform/otel-collector/chart/values-gke.yaml:85`;
   `templates/logs-configmap.yaml:29`). **UNVERIFIED (actual logging, onward
   copies and retention).** That does not prove absence of GKE or
   Cloudflare logging, copies, backups or a retention duration. No bounded

@@ -1,0 +1,58 @@
+# invariant: HOME-295-1
+# The factory cluster's Kargo, layered on values.yaml
+# (projects/home-cluster/platform/kargo/application.yaml).
+#
+# On the factory cluster Kargo deploys everything except what it runs on
+# (HOME-116). This first install promotes nothing: the hub's pipelines and its
+# private.jomcgi.dev route stay off, and the factory's own pipelines arrive
+# with their first Warehouse.
+kargo:
+  image:
+    repository: ghcr.io/akuity/kargo
+    tag: "v1.11.1@sha256:f53e5c5f66b5a2b83b88336c217a9360f58dee33fad918addba57b7b8edbd626"
+  # Keep CRDs for HOME-116. No Stage or project needs a controller yet.
+  workloads:
+    install: false
+  rbac:
+    installClusterRoles: false
+    installClusterRoleBindings: false
+  webhooks:
+    register: false
+  argocd:
+    dataPlane:
+      install: false
+  api:
+    # No UI or API server yet. A Promotion is created as a resource, and the
+    # UI needs an edge route and an Authentik client first
+    # (projects/home-cluster/platform/REVIEW.md).
+    enabled: false
+  externalWebhooksServer:
+    # Receives GitHub webhooks for event-driven promotion; nothing sends any.
+    enabled: false
+  # Requests for the factory only; the hub sets none. Each pod measured 1m CPU
+  # and 15-20Mi on 2026-11-16 (HOME-139). With a CPU request and no CPU limit,
+  # the chart sets GOMAXPROCS from requests.cpu, which rounds up to 1.
+  controller:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+  managementController:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+  webhooksServer:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+  garbageCollector:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+
+# The hub's Scotland connector pipeline.
+promotion:
+  enabled: false

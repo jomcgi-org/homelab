@@ -10,7 +10,7 @@
    evidence block and changes a verdict only when the cited BUILD file loads
    `py_test` from `//bazel/tools/pytest:defs.bzl` and the macro sets
    `pytest_main = True` in its checkout. Its `tree8260` checkout copies the
-   #8260 lines that are on main today: `projects/platform/authentik/BUILD`
+   #8260 lines that are on main today: `projects/home-cluster/platform/authentik/chart/BUILD`
    (`load("//bazel/tools/pytest:defs.bzl", "py_test")` and target
    `factory_group_binding_test`) and `bazel/tools/pytest/defs.bzl`
    (`pytest_main = True`). The test does not claim a live model verdict.

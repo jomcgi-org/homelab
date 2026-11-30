@@ -1,7 +1,7 @@
 {{- /*
 cloudflare-exporter (HOME-634): checks the factory-health-cloudflare token
 for the CloudflareCredentialRefused alert
-(projects/platform-factory/prometheus/resources/rules.yml). It reads no
+(projects/home-cluster/platform/prometheus/resources/rules.yml). It reads no
 egress IP and writes nothing: one read of the Worker's deployments.
 files/cloudflare_exporter.py is a byte copy of the prometheus resources
 script; public_test checks it.
@@ -12,9 +12,9 @@ Kubernetes API token, and reaches only api.cloudflare.com on 443. It is not a
 factory-library workload: the library adds Garage egress to every workload of
 a chart with buckets. Prometheus reaches it through
 prometheus-scrape-cloudflare-exporter in
-projects/platform-factory/prometheus/resources/scrape-ingress.yaml. The
+projects/home-cluster/platform/prometheus/resources/scrape-ingress.yaml. The
 account ID is not a secret
-(projects/platform-factory/factory-edge/resources/tunnel.yaml).
+(projects/home-cluster/platform/factory-edge/resources/tunnel.yaml).
 */ -}}
 apiVersion: v1
 kind: ServiceAccount

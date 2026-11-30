@@ -39,7 +39,7 @@ if not (state/version/'go/bin/go').is_file():
     with tarfile.open(path) as source:
         source.extractall(state/version, filter='data')
 # protoc for regenerating checked-in .pb.go files (for example
-# projects/platform-factory/substrate/egress-scan/gate/ateapi/generate.sh).
+# projects/home-cluster/platform/substrate/egress-scan/gate/ateapi/generate.sh).
 url = 'https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-linux-x86_64.zip'
 checksum = '6930ebf62bd4ea607b98fff052596c6ee564b9835b4ce172c75a3f53ae9d91b7'
 protoc_dir = state/('protoc-'+checksum[:12])

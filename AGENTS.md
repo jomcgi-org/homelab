@@ -4,7 +4,7 @@ Build and run this homelab autonomously against Joe's goals, including
 improving the factory itself. Choose simple reversible approaches, resolve
 routine design choices and repair in-scope failures without asking permission.
 
-The factory home cluster (`projects/factory-cluster/`) runs the factory and
+The factory home cluster (`projects/home-cluster/`) runs the factory and
 its platform. The GKE hub (`homelab-hub`) is scaled to zero and retired
 (HOME-262); its data stays in snapshots. Services live under
 `projects/<name>/`; Bazel builds them and ArgoCD deploys their Helm charts.
@@ -92,7 +92,7 @@ durable lessons. Factory prompts choose the work and its sequence.
 
 - GitOps: change cluster manifests through PRs. Local node-1 sessions use
   `KUBECONFIG=~/.kube/factory-sessions.yaml` for scoped local access. Use the
-  root-owned token helper from the [node-1 setup](projects/factory-cluster/README.md#kubectl-from-node-1).
+  root-owned token helper from the [node-1 setup](projects/home-cluster/README.md#kubectl-from-node-1).
   The admin certificate in `~/.kube/factory.yaml` is for operator break-glass use only.
 - Preserve required CI, independent review, merge queue, admission controls,
   ownership and task limits. Never bypass gates or clear explicit holds.

@@ -42,7 +42,7 @@ func clip(text string, budget int) string {
 	return text
 }
 
-// exploreURL uses the datasource UID provisioned in platform-factory/grafana.
+// exploreURL uses the datasource UID provisioned in home-cluster/platform/grafana.
 func exploreURL(expr string) string {
 	if expr == "" {
 		return ""

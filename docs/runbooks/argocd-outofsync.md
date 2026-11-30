@@ -79,7 +79,7 @@ bazel/tools/cluster/scripts/argocd-api.sh /api/v1/applications/<app>/managed-res
 
 Each item carries `normalizedLiveState` and `predictedLiveState`. Diff those two per item. There is no `.diff` field on the item, so a filter like `select(.diff != "")` matches nothing and reports every app clean.
 
-**Fix:** DECLARE the defaulted field in the chart, so ArgoCD owns it and the prediction matches live. Prefer that to ignoring the field. An ignore also hides real changes to it, and the list for this class naturally includes `backendRefs[].weight`, which is live traffic shaping: a deliberate weight change would be silently dropped while the app still reported Synced. Same lesson as `/spec/replicas` in `projects/platform/argocd/values.yaml`.
+**Fix:** DECLARE the defaulted field in the chart, so ArgoCD owns it and the prediction matches live. Prefer that to ignoring the field. An ignore also hides real changes to it, and the list for this class naturally includes `backendRefs[].weight`, which is live traffic shaping: a deliberate weight change would be silently dropped while the app still reported Synced. Same lesson as `/spec/replicas` in `projects/home-cluster/platform/argocd/chart/values.yaml`.
 
 Ignore only when the manifest comes from an upstream chart you cannot edit. Kyverno's CRDs on the retired hub were the example: the chart emits `annotations: {}` and `labels: {}`, the apiserver drops empty maps on write, and `{} != absent`, so a normalizer deletes the map only when it is already empty.
 
@@ -97,7 +97,7 @@ diff failed with `associative list with keys has an element that omits key field
 created the invalid comparison input. Preserve the key and let the API server
 default TCP during the server-side dry run when the upstream chart omits it.
 
-**Historic note (v3.1.6).** The global normalizer is still the right home for anything that should apply fleet-wide, and is the only option for a resource no single Application owns: `projects/platform/argocd/values.yaml`, under `resource.customizations.ignoreDifferences`. This was proven by checking `/api/v1/applications/<app>/managed-resources` and confirming `normalizedLiveState` was unaffected by an app-level ignore but respected a global one. See [ArgoCD API access without the UI](#argocd-api-access-without-the-ui) below for how to query that endpoint.
+**Historic note (v3.1.6).** The global normalizer is still the right home for anything that should apply fleet-wide, and is the only option for a resource no single Application owns: `projects/home-cluster/platform/argocd/chart/values.yaml`, under `resource.customizations.ignoreDifferences`. This was proven by checking `/api/v1/applications/<app>/managed-resources` and confirming `normalizedLiveState` was unaffected by an app-level ignore but respected a global one. See [ArgoCD API access without the UI](#argocd-api-access-without-the-ui) below for how to query that endpoint.
 
 ## Stuck sync operation
 
@@ -118,7 +118,7 @@ An agent has read-only cluster access. Capture the `operationState` JSON and giv
 
 ## Fleet-wide freeze via the root app
 
-`factory-root` syncs `projects/factory-cluster/root`, whose Application `factory` syncs `projects/factory-cluster`. If either is wedged, nothing downstream deploys, including merged chart bumps that look fine in git.
+`factory-root` syncs `projects/factory-cluster/root`, whose Application `factory` syncs `projects/home-cluster`. If either is wedged, nothing downstream deploys, including merged chart bumps that look fine in git.
 
 Known wedge modes:
 

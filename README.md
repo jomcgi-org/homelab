@@ -28,7 +28,7 @@ flowchart LR
 | Connector | Relates an issue, its agent session and its PR. Starts revision rounds and enqueues | [connector](projects/factory/connector/) |
 | Coder and reviewer | kagent agents on separate GitHub Apps. Each run gets an isolated gVisor workspace | [architecture](projects/factory/ARCHITECTURE.md) |
 | Credential broker | Relays model calls and mints GitHub tokens. Credentials never enter a workspace | [broker](projects/factory/broker/) |
-| Hindsight | Long-term memory that the coder shares between runs | [hindsight](projects/platform-factory/hindsight/) |
+| Hindsight | Long-term memory that the coder shares between runs | [hindsight](projects/hindsight/) |
 
 Every PR needs `pr-checks` and `factory review`, whoever wrote it. Joe decides
 changes to the review rules themselves ([REVIEW.md](REVIEW.md)). The rules for
@@ -41,7 +41,7 @@ hub is scaled to zero and retired (HOME-262); its data stays in snapshots.
 
 | Area | Today | Direction | Tracks |
 | --- | --- | --- | --- |
-| Factory and its platform | Factory home cluster | Unchanged | [factory-cluster](projects/factory-cluster/) |
+| Factory and its platform | Factory home cluster | Unchanged | [factory-cluster](projects/home-cluster/) |
 | Grimoire | Database on the factory home cluster; the app is not running. Hub code is at tag `hub-final` | Factory home cluster | [HOME-128](https://factory-plan.jomcgi.dev/factory/issue/HOME-128), [HOME-262](https://factory-plan.jomcgi.dev/factory/issue/HOME-262), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
 | Public site jomcgi.dev | Static site on Cloudflare with its data on R2 | Unchanged | [HOME-178](https://factory-plan.jomcgi.dev/factory/issue/HOME-178), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
 | Deploy | ArgoCD from Git | Kargo for every app. Cilium, 1Password Connect, ArgoCD, cert-manager and Kargo stay on ArgoCD. Verified Freight closes the HOME issue | [HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116) |
@@ -55,7 +55,7 @@ current state, its direction and the reasons.
 
 - [**Factory**](projects/factory/): the umbrella chart, connector, broker and reviewer above. Reusable for other repositories through a repository binding.
 - [**Capacity forecast**](projects/capacity-forecast/): shadow memory forecasts for factory reviewers, with a baseline comparison in Grafana.
-- [**Factory home cluster**](projects/factory-cluster/): node bootstrap and ArgoCD root. [platform-factory](projects/platform-factory/) holds one Application for each shared component.
+- [**Factory home cluster**](projects/home-cluster/): node bootstrap and ArgoCD root. [platform-factory](projects/home-cluster/platform/) holds one Application for each shared component.
 - [**Public site**](projects/jomcgi-site/): static Astryx pages on a Cloudflare Worker. It replaced the monolith's public pages.
 - [**Trips**](projects/trips/) stages a Go service for private photo uploads and a daily export of approved trip points and photo derivatives.
 - [**Scotland connector**](projects/scotland-connector/): Go service that answers Scottish dark-sky and walk-weather questions over REST and MCP.
@@ -94,15 +94,17 @@ and BuildBuddy runs PR checks remotely.
 
 ```
 projects/               # Services, operators and sites, each with its deploy config (major dirs shown)
-├── factory/            #   Software factory: umbrella chart, connector, broker, reviewer
-├── factory-cluster/    #   Factory home cluster: k3s node bootstrap and ArgoCD root
-├── platform-factory/   #   Factory home cluster Applications (Cilium, Authentik, Garage, Hindsight, Kargo)
+├── factory/            #   Software factory: umbrella chart, connector, broker, reviewer, its databases
+├── home-cluster/       #   Home cluster: k3s nodes, Argo CD root and platform/<component> (chart + Application)
+├── factory-cluster/    #   factory-root Application only, until an operator moves it
+├── grimoire/           #   Grimoire and its data (database, buckets, identities)
+├── hindsight/          #   Hindsight memory service; hindsight-discord holds the Discord bank
+├── home-assistant/     #   Home Assistant and Zigbee2MQTT
 ├── factory-landing/    #   Private landing page at factory.jomcgi.dev
 ├── factory-public/     #   Garage bucket and R2 mirror for public factory data
 ├── factory-storyboard/ #   Public factory snapshot schema and invented fixtures
 ├── hikes/              #   Factory jobs that publish WalkHighlands routes and daylight forecasts
 ├── jomcgi-site/        #   Public jomcgi.dev: static Astryx pages on a Cloudflare Worker
-├── platform/           #   Shared charts (ArgoCD, Envoy Gateway, OTel collector, Renovate)
 ├── scotland-connector/ #   Scottish dark-sky and walk-weather service
 └── design-system/      #   Shared design tokens
 bazel/                  # Build rules, tools and images

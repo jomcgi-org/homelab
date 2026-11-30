@@ -175,7 +175,7 @@ const (
 	authorshipPrefix     = "Joe's approval by authorship: "
 )
 
-// projects/platform/renovate/templates/apko-lock-script.yaml sets this
+// projects/home-cluster/platform/renovate/chart/templates/apko-lock-script.yaml sets this
 // identity independently of renovate.json's gitAuthor.
 const maintenanceRenovateEmail = "renovate[bot]@users.noreply.github.com"
 

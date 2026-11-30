@@ -24,18 +24,18 @@ exports_files([
 
 MANIFEST_SETS = [
     # First-party applications rendered with their deploy values.
-    "//projects/platform-factory/prometheus/resources/alert-relay/deploy:manifests/all.yaml",
-    "//projects/platform-factory/substrate/egress-scan/deploy:manifests/all.yaml",
+    "//projects/home-cluster/platform/prometheus/resources/alert-relay/deploy:manifests/all.yaml",
+    "//projects/home-cluster/platform/substrate/egress-scan/deploy:manifests/all.yaml",
     "//projects/scotland-connector/deploy:manifests/all.yaml",
     # Platform charts rendered by argocd_app. The plain `manifests` target is
     # the chart's default-values render (the home overlay until #6914 retired
     # it).
-    "//projects/platform/argocd:manifests/all.yaml",
-    "//projects/platform/cert-manager:manifests/all.yaml",
-    "//projects/platform/kargo:manifests/all.yaml",
-    "//projects/platform/onepassword:manifests/all.yaml",
-    "//projects/platform/otel-collector:manifests/all.yaml",
-    "//projects/platform/renovate:manifests/all.yaml",
+    "//projects/home-cluster/platform/argocd/chart:manifests/all.yaml",
+    "//projects/home-cluster/platform/cert-manager/chart:manifests/all.yaml",
+    "//projects/home-cluster/platform/kargo/chart:manifests/all.yaml",
+    "//projects/home-cluster/platform/onepassword/chart:manifests/all.yaml",
+    "//projects/home-cluster/platform/otel-collector/chart:manifests/all.yaml",
+    "//projects/home-cluster/platform/renovate/chart:manifests/all.yaml",
 ]
 
 # Documentation-only record of explicit render skips. Entries stay out of
@@ -53,10 +53,10 @@ SKIPPED_MANIFEST_SETS = {
     "projects/jomcgi-site/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/jomcgi-site/deploy:template_test and //projects/jomcgi-site/chart:site_chart_test.",
     "projects/factory": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by :template_test and :chart_test and trialled on the factory cluster.",
     "projects/factory/deploy/values.yaml": "The factory chart's values; see projects/factory.",
-    "projects/platform/authentik": "Rendered with the factory overlay by :authentik-factory and the chart's py_tests.",
-    "projects/platform/cloudnative-pg/deploy/values.yaml": "Remote chart with no local Chart.yaml or render target.",
-    "projects/platform-factory/edge/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by its own :template_test and trialled on the factory cluster.",
-    "projects/platform-factory/external-secrets/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/platform-factory/external-secrets/chart:external_secrets_test and :lint_test; server-side admission checks are documented in its README.",
+    "projects/home-cluster/platform/authentik/chart": "Rendered with the factory overlay by :authentik-factory and the chart's py_tests.",
+    "projects/home-cluster/platform/cloudnative-pg/deploy/values.yaml": "Remote chart with no local Chart.yaml or render target.",
+    "projects/home-cluster/platform/edge/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by its own :template_test and trialled on the factory cluster.",
+    "projects/home-cluster/platform/external-secrets/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/home-cluster/platform/external-secrets/chart:external_secrets_test and :lint_test; server-side admission checks are documented in its README.",
     "projects/shared/helm/factory-library/admission/testdata/chart": "Render-only fixture for the factory library's admission rules, not deployed. //projects/shared/helm/factory-library/admission:admission_test renders it and applies it to a private Kubernetes API server.",
     "projects/shared/helm/factory-library": "Library chart, which renders nothing on its own. Workload renders and refusals are covered by //projects/shared/helm/factory-library:library_test; the first consumer is covered by //projects/factory-landing/chart:landing_test.",
     "projects/shared/helm/homelab-library": "Library chart, which renders nothing.",
@@ -68,7 +68,7 @@ SKIPPED_MANIFEST_SETS = {
 # hermetic inputs.
 EXTERNAL_CRD_SOURCES = [
     # Envoy Gateway and Gateway API CRDs from the pinned edge chart.
-    "//projects/platform-factory/edge/chart:manifests_crds/all.yaml",
+    "//projects/home-cluster/platform/edge/chart:manifests_crds/all.yaml",
     "@atlasmigration_crd_0_7_28//file",
     "@cloudnative_pg_cluster_crd_1_30_0//file",
     "@cloudnative_pg_database_crd_1_30_0//file",

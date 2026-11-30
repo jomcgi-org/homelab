@@ -1,0 +1,62 @@
+load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
+helm_chart(
+    name = "chart",
+    lint = False,
+    visibility = ["//visibility:public"],
+)
+
+argocd_app(
+    name = "edge",
+    chart = "projects/home-cluster/platform/edge/chart",
+    chart_files = ":chart",
+    namespace = "edge",
+    release_name = "edge",
+    tags = [
+        "helm",
+        "template",
+    ],
+    values_files = ["values.yaml"],
+)
+
+# CRD schema source for //bazel/helm:chart_admissibility_test, with the
+# Gateway API CRDs that k3s installs on the cluster.
+argocd_app(
+    name = "edge-crds",
+    chart = "projects/home-cluster/platform/edge/chart",
+    chart_files = ":chart",
+    namespace = "edge",
+    release_name = "edge",
+    tags = [
+        "helm",
+        "template",
+    ],
+    target_suffix = "_crds",
+    values_files = [
+        "values.yaml",
+        "values-crds.yaml",
+    ],
+)
+
+py_test(
+    name = "edge_test",
+    srcs = ["edge_test.py"],
+    data = [
+        ":chart",
+        "//projects/home-cluster/platform/edge-admission/resources:policies.yaml",
+        "//projects/home-cluster/platform/edge-tunnel/resources:route.yaml",
+        "//projects/home-cluster/platform/grafana/resources:runbooks-route.yaml",
+        "@multitool//tools/helm",
+    ],
+    env = {
+        "EDGE_ADMISSION": "$(rootpath //projects/home-cluster/platform/edge-admission/resources:policies.yaml)",
+        "EDGE_TUNNEL": "$(rootpath //projects/home-cluster/platform/edge-tunnel/resources:route.yaml)",
+        "RUNBOOKS_ROUTE": "$(rootpath //projects/home-cluster/platform/grafana/resources:runbooks-route.yaml)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)

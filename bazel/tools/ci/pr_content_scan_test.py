@@ -79,7 +79,7 @@ def test_pr_scope_and_redaction(tmp_path, monkeypatch):
 
     policy = (
         tmp_path
-        / "projects/platform-factory/substrate/resources/egress-scan/gateway-policy.yaml"
+        / "projects/home-cluster/platform/substrate/resources/egress-scan/gateway-policy.yaml"
     )
     patch = policy.with_name("gateway-patch.yaml")
     policy.parent.mkdir(parents=True)

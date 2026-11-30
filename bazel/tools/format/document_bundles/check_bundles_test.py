@@ -71,8 +71,12 @@ def test_project_service_alternative_and_names():
 
 
 def test_collection_and_exemptions():
-    path = P("projects/platform/README.md")
-    files = {path, path.parent / "gateway/app.yaml"}
+    path = P("projects/home-cluster/platform/README.md")
+    files = {
+        path,
+        path.parent / "gateway/app.yaml",
+        P("projects/home-cluster/README.md"),
+    }
     errors = validate(RULES, files, {path: "gateways"})
     assert errors[path] == ["missing child gateway"]
     exemption = f"{path}: missing child gateway"

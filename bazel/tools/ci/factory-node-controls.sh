@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd projects/factory-cluster/nodes
+cd projects/home-cluster/nodes
 for arg in audit-policy-file=/etc/rancher/k3s/audit-policy.yaml audit-log-path=/var/log/k3s-audit/audit.log audit-log-maxsize=50 audit-log-maxbackup=4 audit-log-maxage=7 pod-max-pids=4096; do
 	grep -Fq "\"$arg\"" k3s-config.yaml
 done

@@ -1,7 +1,7 @@
 {{- /*
 The members' read-only viewer of Bosun's notes vault (HOME-920,
 projects/factory/discord/notesview), served at https://notes.jomcgi.dev/<server-id>/
-behind Authentik (projects/platform-factory/edge/chart/templates/notes-route.yaml).
+behind Authentik (projects/home-cluster/platform/edge/chart/templates/notes-route.yaml).
 The edge admits group discord-<server-id> and authentik Admins to each
 server's folder. The pod holds a read-only key on bucket bosun-notes
 (bosun-notes-viewer-s3, filled by garage-init) and serves only the

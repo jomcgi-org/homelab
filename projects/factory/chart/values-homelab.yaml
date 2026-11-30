@@ -3,7 +3,7 @@
 # overlay.
 
 # kagent's database is the CNPG Cluster kagent-pg in its own namespace,
-# kagent-pg (projects/platform-factory/kagent-postgres), prepared with
+# kagent-pg (projects/factory/kagent-postgres), prepared with
 # kagent's setup script. Its setup Job writes the connection-string Secrets
 # kagent-postgres-owner and kagent-postgres-readwrite (the chart's defaults)
 # into kagent; the superuser and backup credentials stay in kagent-pg, out of
@@ -27,7 +27,7 @@ broker:
   otlpEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
   # Operators log in to Codex and force refreshes as factory/factory-operator
-  # (projects/factory-cluster/README.md, "Codex login").
+  # (projects/home-cluster/README.md, "Codex login").
   operatorServiceAccount: factory-operator
   githubApp:
     enabled: true
@@ -71,7 +71,7 @@ kagent:
   rbac:
     namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe]
   # The controller's metrics for Prometheus
-  # (projects/platform-factory/prometheus): HTTPS on 8443, admitting a token
+  # (projects/home-cluster/platform/prometheus): HTTPS on 8443, admitting a token
   # whose subject may GET /metrics.
   controller:
     metrics:
@@ -219,7 +219,7 @@ agents:
 
 # jomcgi-org/homelab. Its namespace is also granted in Substrate's
 # credentialProvider.namespacePolicies
-# (projects/platform-factory/substrate/values/substrate.yaml).
+# (projects/home-cluster/platform/substrate/values/substrate.yaml).
 repositories:
   - name: homelab
     owner: jomcgi-org
@@ -230,7 +230,7 @@ repositories:
     # Bootstrap instructions and public download origins for local checks
     # (#7916, ARCHITECTURE.md "Sandbox checks"). The review binding has none.
     toolchain: homelab
-    # Long-term memory in bank `homelab` (projects/platform-factory/hindsight,
+    # Long-term memory in bank `homelab` (projects/hindsight,
     # HOME-130). The hindsight-agents Job copies the MCP token into
     # hindsight-mcp, and the egress gateway injects it.
     memory:
@@ -239,7 +239,7 @@ repositories:
       tools: [recall, retain]
 
 # itsaplan at factory-plan.jomcgi.dev, behind the edge's Authentik sign-in.
-# Its database is factory-db (projects/platform-factory/factory-db), whose
+# Its database is factory-db (projects/factory/db), whose
 # setup Job writes factory/factory-itsaplan-db; its S3 key is
 # factory/factory-itsaplan-s3 and its OIDC client secret
 # factory/factory-itsaplan-oidc, both from factory-buckets.

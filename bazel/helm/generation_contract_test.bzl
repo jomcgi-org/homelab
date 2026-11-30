@@ -19,7 +19,7 @@ _observe = aspect(implementation = _observe_impl)
 
 def _admissibility_consumers_test_impl(ctx):
     data = ctx.attr.admissibility[_Contract].data
-    if "//projects/platform/argocd:manifests/all.yaml" not in data:
+    if "//projects/home-cluster/platform/argocd/chart:manifests/all.yaml" not in data:
         fail("admissibility gate lost manifests/all.yaml")
     return _success(ctx)
 

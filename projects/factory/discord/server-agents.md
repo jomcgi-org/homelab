@@ -68,8 +68,8 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | bridge | The one Discord gateway and policy point | `discord/` | Every Discord message | Bot token, Hindsight tenant key, kagent invocation token |
 | Hermes actor | Answers one server's turns with a persistent session | `../harness/hermes/`, `../chart/templates/discord-server-agents.yaml` | Tagged messages, recalled memories, tool output | Placeholders only |
-| egress gateway | Injects the model key, tool tokens and actor JWT | `../../platform-factory/substrate/` | Actor requests | Per-atespace injectable Secrets |
-| hindsight-discord | Stores and recalls each server's memory | `../../platform-factory/hindsight-discord/` | Retained text | Database login, OpenRouter key |
+| egress gateway | Injects the model key, tool tokens and actor JWT | `../../home-cluster/platform/substrate/` | Actor requests | Per-atespace injectable Secrets |
+| hindsight-discord | Stores and recalls each server's memory | `../../hindsight-discord/` | Retained text | Database login, OpenRouter key |
 
 ## Today
 
@@ -270,7 +270,7 @@ stateDiagram-v2
   suspend writes an object to Garage before any other server moves.
 - **Backup.** Garage keeps three copies on the factory nodes. Substrate's
   PostgreSQL and the snapshots have no off-site backup
-  (`projects/factory-cluster/README.md`). Hindsight is the durable record:
+  (`projects/home-cluster/README.md`). Hindsight is the durable record:
   the bridge ingests every message there, so a lost actor costs only
   Hermes' own session notes.
 - **Restore.** Order: `RevertSession` to the last snapshot; else a new
@@ -1061,15 +1061,15 @@ and reads where it went. Before Bosun answers other people, the bridge must
 bind the server to the turn.
 
 **Add a server.** Add the guild ID in all three lists, in one PR;
-`//projects/platform/authentik:discord_server_groups_test` checks that they
+`//projects/home-cluster/platform/authentik/chart:discord_server_groups_test` checks that they
 match:
 
 1. `projects/factory/deploy/values.yaml` `discord.bridge.policy.guilds`
    (a Joe-gated path).
-2. `projects/platform/authentik/factory-blueprints/factory-auth.yaml`: a
+2. `projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-auth.yaml`: a
    `discord-<id>` group with attribute `discord_server_id: "<id>"`, and its
    `edge-app` policy binding.
-3. `projects/platform-factory/edge/chart/values.yaml` `artifacts.servers`.
+3. `projects/home-cluster/platform/edge/chart/values.yaml` `artifacts.servers`.
 
 Members get the group at their next Discord sign-in. To remove a server,
 remove it from the bridge and edge lists, and set its group and binding
@@ -1129,7 +1129,7 @@ when the kubelet updates the mount, with no restart.
 cluster domain is required: Substrate resolves actor destinations as
 absolute names), `actorJwt.audiences: [bosun-artifacts]` and tools `put`,
 `template` and `list`. The egress gateway already reaches the service on 8080
-(`../../platform-factory/substrate/resources/network-policy.yaml`).
+(`../../home-cluster/platform/substrate/resources/network-policy.yaml`).
 
 ### Visual style (HOME-909)
 

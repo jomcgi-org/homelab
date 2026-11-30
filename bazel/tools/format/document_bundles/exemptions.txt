@@ -8,35 +8,7 @@ projects/grimoire/ARCHITECTURE.md: heading: Direction
 projects/grimoire/ARCHITECTURE.md: opening_fence: mermaid
 projects/grimoire/ARCHITECTURE.md: table_columns: ['Untrusted input', 'Credentials held']
 projects/grimoire/README.md: missing required file
-projects/platform-factory/README.md: missing child argocd
-projects/platform-factory/README.md: missing child authentik
-projects/platform-factory/README.md: missing child cert-manager
-projects/platform-factory/README.md: missing child cfgate
-projects/platform-factory/README.md: missing child cilium
-projects/platform-factory/README.md: missing child cloudnative-pg
-projects/platform-factory/README.md: missing child edge
-projects/platform-factory/README.md: missing child edge-admission
-projects/platform-factory/README.md: missing child edge-tunnel
-projects/platform-factory/README.md: missing child external-secrets
-projects/platform-factory/README.md: missing child factory-buckets
-projects/platform-factory/README.md: missing child factory-db
-projects/platform-factory/README.md: missing child factory-edge
-projects/platform-factory/README.md: missing child garage
-projects/platform-factory/README.md: missing child grafana
-projects/platform-factory/README.md: missing child hindsight
-projects/platform-factory/README.md: missing child hindsight-discord
-projects/platform-factory/README.md: missing child kagent-postgres
-projects/platform-factory/README.md: missing child kargo
-projects/platform-factory/README.md: missing child kube-access
-projects/platform-factory/README.md: missing child kube-system-defaults
-projects/platform-factory/README.md: missing child network-policy
-projects/platform-factory/README.md: missing child onepassword
-projects/platform-factory/README.md: missing child otel-collector
-projects/platform-factory/README.md: missing child prometheus
-projects/platform-factory/README.md: missing child renovate
-projects/platform-factory/README.md: missing child runtimeclasses
-projects/platform-factory/README.md: missing child substrate
-projects/platform/renovate/COVERAGE.md: outside allowed_names
+projects/home-cluster/platform/renovate/chart/COVERAGE.md: outside allowed_names
 projects/scotland-connector/ARCHITECTURE.md: max_lines: 600
 projects/scotland-connector/ARCHITECTURE.md: missing component row for cmd
 projects/scotland-connector/ARCHITECTURE.md: missing component row for internal

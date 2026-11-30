@@ -34,7 +34,7 @@
 set -euo pipefail
 
 CONTEXT="${1:-$(kubectl config current-context)}"
-CLUSTER_PATH="${CLUSTER_PATH:-projects/factory-cluster}"
+CLUSTER_PATH="${CLUSTER_PATH:-projects/home-cluster}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$repo_root"

@@ -42,7 +42,7 @@ py_test(
     data = [
         "Chart.yaml",
         "values.yaml",
-        "//projects/platform-factory/edge-tunnel/resources:route.yaml",
+        "//projects/home-cluster/platform/edge-tunnel/resources:route.yaml",
         "//projects/scotland-connector/deploy:deploy_values",
         "//projects/scotland-connector/factory:resources/route.yaml",
         "//projects/scotland-connector/factory:values.yaml",
@@ -67,7 +67,7 @@ py_test(
     data = [
         "Chart.yaml",
         "values.yaml",
-        "//projects/platform-factory/edge/chart",
+        "//projects/home-cluster/platform/edge/chart",
         "//projects/scotland-connector/deploy:deploy_values",
         "//projects/scotland-connector/factory:resources/grant.yaml",
         "//projects/scotland-connector/factory:resources/route.yaml",

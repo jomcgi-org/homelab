@@ -17,6 +17,6 @@
    resource status for a Namespace marked `requiresPruning` and confirm the
    synced chart's desired manifests omit the Namespace.
 
-2. `projects/platform-factory/kustomization.yaml` includes the factory
+2. `projects/home-cluster/platform/kustomization.yaml` includes the factory
    Application. Its `spec.syncPolicy.automated.prune` is true in
    `projects/scotland-connector/deploy/application.yaml`.

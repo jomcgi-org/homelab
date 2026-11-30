@@ -5,8 +5,8 @@ go_test(
     size = "large",
     srcs = ["admission_test.go"],
     data = [
-        "//projects/platform-factory/garage/resources:bootstrap.yaml",
-        "//projects/platform-factory/garage/resources:claim-admission.yaml",
+        "//projects/home-cluster/platform/garage/resources:bootstrap.yaml",
+        "//projects/home-cluster/platform/garage/resources:claim-admission.yaml",
         "//projects/shared/helm/factory-library/admission/testdata/chart",
         "//projects/shared/helm/factory-library/admission/testdata/chart:Chart.yaml",
         "@envtest_1_37_0_linux_amd64//:assets",
@@ -14,8 +14,8 @@ go_test(
         "@multitool//tools/helm",
     ],
     env = {
-        "GARAGE_BOOTSTRAP": "$(rootpath //projects/platform-factory/garage/resources:bootstrap.yaml)",
-        "GARAGE_CLAIM_GUARD": "$(rootpath //projects/platform-factory/garage/resources:claim-admission.yaml)",
+        "GARAGE_BOOTSTRAP": "$(rootpath //projects/home-cluster/platform/garage/resources:bootstrap.yaml)",
+        "GARAGE_CLAIM_GUARD": "$(rootpath //projects/home-cluster/platform/garage/resources:claim-admission.yaml)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
         "MIRROR_CHART": "$(rootpath //projects/shared/helm/factory-library/admission/testdata/chart:Chart.yaml)",
         "TEST_APISERVER": "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)",

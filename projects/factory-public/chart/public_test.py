@@ -343,7 +343,7 @@ def test_cloudflare_exporter_checks_the_health_token_only():
             "CLOUDFLARE_EXPORTER",
             str(
                 HERE.parents[2]
-                / "platform-factory/prometheus/resources/cloudflare_exporter.py"
+                / "home-cluster/platform/prometheus/resources/cloudflare_exporter.py"
             ),
         )
     ).read_text()

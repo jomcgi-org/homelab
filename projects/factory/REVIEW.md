@@ -1,6 +1,6 @@
 # Review: the factory
 
-Includes: projects/platform-factory/REVIEW.md
+Includes: projects/home-cluster/platform/REVIEW.md
 
 Rules for `projects/factory/` on top of the root `REVIEW.md`.
 

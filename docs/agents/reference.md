@@ -121,7 +121,7 @@ they do not launch their own planner, review or landing sequence.
   `factory-argocd.jomcgi.dev`, behind Authentik. Kargo has no UI.
 - **New service:** a chart and `deploy/` under `projects/<svc>/` (copy
   `projects/hikes/deploy/` for the factory pattern), plus an entry for that
-  `deploy/` directory in `projects/platform-factory/kustomization.yaml`.
+  `deploy/` directory in `projects/home-cluster/platform/kustomization.yaml`.
   `ci regen` does not create the Application.
 
 ## Tracker
@@ -201,7 +201,7 @@ Explain the 24-hour window on the issue because the
 
 ### API access
 
-Use the [local node-1 session kubeconfig](../../projects/factory-cluster/README.md#kubectl-from-node-1).
+Use the [local node-1 session kubeconfig](../../projects/home-cluster/README.md#kubectl-from-node-1).
 Confirm `kubectl auth whoami` reports
 `system:serviceaccount:kube-system:factory-node1-sessions` before accessing the
 tracker. During a rollback, use the dedicated OIDC sessions account only
@@ -285,7 +285,7 @@ it there, and close its PR: a closed PR cannot merge, and reopening it is the
 new owner's choice. Changing the assignee or removing the delegate stops nothing. Wait
 for the stop to settle before anyone else touches the work. The connector's
 database covers itsaplan runs and its own review rounds, which itsaplan has no
-record of. Set `FACTORY_OPERATOR_KUBECONFIG` to the path of the operator’s existing factory OIDC kubeconfig. Use the `factory` context from the [factory kubectl setup](../../projects/factory-cluster/README.md#kubectl-through-authentik) and an account authorized for database exec.
+record of. Set `FACTORY_OPERATOR_KUBECONFIG` to the path of the operator’s existing factory OIDC kubeconfig. Use the `factory` context from the [factory kubectl setup](../../projects/home-cluster/README.md#kubectl-through-authentik) and an account authorized for database exec.
 
 ```sh
 kubectl --kubeconfig="${FACTORY_OPERATOR_KUBECONFIG:?Set the operator kubeconfig path}" --context=factory -n factory-db exec factory-db-1 \
@@ -400,8 +400,8 @@ when its row applies.
 |------|------|
 | Working under `projects/jomcgi-site/web/` or `projects/factory-landing/web/` | that directory's `AGENTS.md` |
 | Factory: connector, broker, reviewer, agents, chart | [factory architecture](../../projects/factory/ARCHITECTURE.md); `projects/factory/REVIEW.md` for its review rules |
-| Factory home cluster request path, authentication and storage | [Platform §1, Clusters](../../projects/platform/ARCHITECTURE.md#1-clusters) · [Factory cluster architecture](../../projects/factory-cluster/ARCHITECTURE.md) |
-| Factory home cluster bootstrap and recovery | [Operator steps](../../projects/factory-cluster/README.md) |
+| Factory home cluster request path, authentication and storage | [Platform §1, Clusters](../../projects/home-cluster/platform/ARCHITECTURE.md#1-clusters) · [Factory cluster architecture](../../projects/home-cluster/ARCHITECTURE.md) |
+| Factory home cluster bootstrap and recovery | [Operator steps](../../projects/home-cluster/README.md) |
 | The earlier hub factory (retired) | [FACTORY.md](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/monolith/factory/orchestration/FACTORY.md) at tag `hub-final` |
 | A red CI run you need to diagnose | `docs/agents/ci-triage.md` |
 | Opening, readying or enqueuing a PR without GraphQL (cloud session) | `docs/agents/cloud-sessions.md` |
@@ -414,7 +414,7 @@ when its row applies.
 | Cutting BuildBuddy cache traffic | `docs/agents/buildbuddy-usage.md` |
 | Security-sensitive change | `docs/security.md`; `docs/THREAT-MODEL.md` for assets, attacker positions and trust boundaries |
 | ArgoCD OutOfSync, stuck rollout, "is my change live?" | `docs/runbooks/argocd-outofsync.md` |
-| Adding a service | "New service" in Gotchas above, `projects/platform/ARCHITECTURE.md` section 4, `projects/platform-factory/kustomization.yaml` (the live workload list) |
+| Adding a service | "New service" in Gotchas above, `projects/home-cluster/platform/ARCHITECTURE.md` section 4, `projects/home-cluster/platform/kustomization.yaml` (the live workload list) |
 | Observability or alerting | `docs/observability.md` |
 | Frontend or design: tokens, palette, motion, a11y | `.impeccable.md` |
 | Any writing: docs, PRs, commits, comments, tickets, chat, site copy | `docs/writing.md` |

@@ -327,7 +327,7 @@ invariants:
   mechanism:
   - projects/factory/connector/migrations/20261125005000_merge_lesson.sql
   - projects/factory/connector/dispatch/delivery.go
-  - projects/platform-factory/hindsight/resources/hindsight.yaml
+  - projects/hindsight/resources/hindsight.yaml
   test: //projects/factory/connector/dispatch:dispatch_test
   state: live
 - id: HOME-640-1
@@ -364,8 +364,8 @@ invariants:
   statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
   mechanism:
   - projects/factory/connector/dispatch/admission.go
-  - projects/platform-factory/prometheus/resources/rules.yml
-  test: //projects/platform-factory/prometheus/resources:rules_test
+  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-119-1
   statement: A measured change's assessment starts after the window anchored on issue completion.

@@ -2,7 +2,7 @@
 
 Everything that turns a commit into tested code, images and published charts: the Bazel graph, the vendored developer tools, the BuildBuddy workflow, the local `ci` loop, the formatters and generators, and the Claude and git hooks. Current as of a93980260 (2026-09-05).
 
-What happens after publish (chart versions, the write-back commit, Kargo, ArgoCD) is in `projects/platform/ARCHITECTURE.md`.
+What happens after publish (chart versions, the write-back commit, Kargo, ArgoCD) is in `projects/home-cluster/platform/ARCHITECTURE.md`.
 
 ---
 
@@ -78,7 +78,7 @@ publication and verified rollout remain separate requirements.
 
 Lock maintenance: `update-apko-locks.sh` re-resolves a lock (needs Bazel, and pins the host's execution platform so a registered foreign execution platform cannot hand it the wrong apko binary, as the aarch64 OCaml platform once did), `fix-apko-checksum.sh` re-hashes a config-only edit without Bazel, and the Renovate apko-lock CronJob refreshes every lock weekly on its own PR. The lock checksums the whole YAML file, so a comment edit invalidates it.
 
-(see: `bazel/tools/oci/`, `bazel/images/README.md`, `bazel/images/push/push-changed.sh`, `bazel/tools/format/update-apko-locks.sh`, `bazel/tools/format/fix-apko-checksum.sh`, `projects/platform/renovate/`)
+(see: `bazel/tools/oci/`, `bazel/images/README.md`, `bazel/images/push/push-changed.sh`, `bazel/tools/format/update-apko-locks.sh`, `bazel/tools/format/fix-apko-checksum.sh`, `projects/home-cluster/platform/renovate/chart/`)
 
 **Why.** apko over Dockerfiles gives a package-locked, non-root, reproducible image without a daemon, and the `no-dockerfile` rule exists to keep it that way; the aarch64 half was dropped because nothing could run it and every lock refresh re-baked it anyway. Content-digest pushes replaced `bazel run push_all`, which materialised every image's runfiles on the runner and was the repo's largest single source of BuildBuddy download. The accepted cost is that an identical rebuild pushes nothing, so a chart pinning a build-timestamped tag can name a tag that was never pushed, which is what `check_helm_deps.py` catches.
 

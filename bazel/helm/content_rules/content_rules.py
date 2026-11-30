@@ -176,7 +176,7 @@ def garage_claim(doc, namespace):
     if set(data) != CLAIM_FIELDS or data.get("namespace") != namespace:
         return False
     # The same checks as discover_grants in
-    # projects/platform-factory/garage/resources/garage_init.py: one invalid
+    # projects/home-cluster/platform/garage/resources/garage_init.py: one invalid
     # claim stops Garage from granting every claim.
     if not all(DNS_LABEL.fullmatch(str(data[k])) for k in ("namespace", "secretName")):
         return False

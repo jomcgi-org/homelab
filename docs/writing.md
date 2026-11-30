@@ -136,7 +136,7 @@ A directory's kind decides which documents it needs.
 | --- | --- |
 | Project: `projects/<name>/` | `README.md` |
 | Service: a project with `chart/` | `ARCHITECTURE.md`, or a README link to the `ARCHITECTURE.md` of the service it belongs to |
-| Collection: one sub-directory for each Application, such as `projects/platform-factory/` | A README that names each sub-directory. No file in each one |
+| Collection: one sub-directory for each Application, such as `projects/home-cluster/platform/` | A README that names each sub-directory. No file in each one |
 | Component: a source sub-directory of a service | A row in the service's `ARCHITECTURE.md` component table |
 
 `AGENTS.md`, `REVIEW.md`, `STPA.md`, `INVARIANTS.yaml` and a component's own

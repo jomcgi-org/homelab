@@ -264,7 +264,7 @@ multiarch_http_file(
 )
 
 # promtool runs the factory Prometheus's rule tests
-# (//projects/platform-factory/prometheus/resources:rules_test). Test-only,
+# (//projects/home-cluster/platform/prometheus/resources:rules_test). Test-only,
 # amd64 Linux like kubeconform, and the same release as the deployed
 # Prometheus.
 multiarch_http_file(
@@ -693,7 +693,7 @@ apko.translate_lock(
 )
 apko.translate_lock(
     name = "egress_scan_engine_gate_lock",
-    lock = "//projects/platform-factory/substrate/egress-scan/gate/image:apko.lock.json",
+    lock = "//projects/home-cluster/platform/substrate/egress-scan/gate/image:apko.lock.json",
 )
 apko.translate_lock(
     name = "factory_alert_relay_lock",

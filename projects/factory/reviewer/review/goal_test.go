@@ -318,9 +318,9 @@ func TestGoalEvidenceReadAtHeadWhenPatchOmitted(t *testing.T) {
 
 // tree8260 holds the lines of PR #8260's head that its disputed pytest
 // finding depends on. The same lines are on main at
-// projects/platform/authentik/BUILD and bazel/tools/pytest/defs.bzl.
+// projects/home-cluster/platform/authentik/chart/BUILD and bazel/tools/pytest/defs.bzl.
 var tree8260 = map[string]string{
-	"projects/platform/authentik/BUILD": `load("//bazel/tools/pytest:defs.bzl", "py_test")
+	"projects/home-cluster/platform/authentik/chart/BUILD": `load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 py_test(
     name = "factory_group_binding_test",
@@ -335,7 +335,7 @@ py_test(
         **kwargs
     )
 `,
-	"projects/platform/authentik/factory_group_binding_test.py": `def test_factory_application_has_group_binding(): ...
+	"projects/home-cluster/platform/authentik/chart/factory_group_binding_test.py": `def test_factory_application_has_group_binding(): ...
 def test_removing_group_bindings_denies_application(): ...
 `,
 }
@@ -388,8 +388,8 @@ func judge8260(checkout map[string]string) func(string) string {
 func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 	const original = "25ef1eb37693d9bc418a17c12946f881d241d0e6"
 	const path = ".factory/goal-evidence/HOME-351.md"
-	const evidence = `1. projects/platform/authentik/BUILD loads py_test from //bazel/tools/pytest:defs.bzl for factory_group_binding_test.
-2. projects/platform/authentik/factory_group_binding_test.py discovers the applications in factory-blueprints/*.yaml.
+	const evidence = `1. projects/home-cluster/platform/authentik/chart/BUILD loads py_test from //bazel/tools/pytest:defs.bzl for factory_group_binding_test.
+2. projects/home-cluster/platform/authentik/chart/factory_group_binding_test.py discovers the applications in factory-blueprints/*.yaml.
 3. test_removing_group_bindings_denies_application calls the same per-application check after removing the bindings.
 `
 	for _, tc := range []struct {
@@ -399,7 +399,7 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 	}{
 		{"true claim", "d1ad28c41c6ac49f3e76bfe18d21481c8a504d34", tree8260, true},
 		{"false claim", "e1ad28c41c6ac49f3e76bfe18d21481c8a504d34", map[string]string{
-			"projects/platform/authentik/BUILD": strings.Replace(tree8260["projects/platform/authentik/BUILD"],
+			"projects/home-cluster/platform/authentik/chart/BUILD": strings.Replace(tree8260["projects/home-cluster/platform/authentik/chart/BUILD"],
 				`load("//bazel/tools/pytest:defs.bzl", "py_test")`, `load("@rules_python//python:defs.bzl", "py_test")`, 1),
 			"bazel/tools/pytest/defs.bzl": tree8260["bazel/tools/pytest/defs.bzl"],
 		}, false},
@@ -413,7 +413,7 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 				pr := h.gh.prs[7]
 				pr.Body = "Refs HOME-351"
 				pr.Head, pr.Heads = original, []string{original}
-				pr.Files = []github.PullRequestFile{{Path: "projects/platform/authentik/factory_group_binding_test.py", Status: "added"}}
+				pr.Files = []github.PullRequestFile{{Path: "projects/home-cluster/platform/authentik/chart/factory_group_binding_test.py", Status: "added"}}
 			})
 			h.k.goalFor = judge8260(tc.checkout)
 			engine, ctx, _ := h.start()
