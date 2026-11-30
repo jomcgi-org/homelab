@@ -128,17 +128,20 @@ records each action it would run as `observed` and runs none. `index` and
 `rank` write only factory-db, at once. `set_priority` applies: the connector
 records it as `pending`, then reads the issue again, checks the table's
 preconditions and writes the priority. A person's priority edit since the
-snapshot makes it `stale`. Removing `set_priority` from the schedule's
-`actions` stops it. Every other op stays observed; reviewed values turn on
+snapshot makes it `stale`; a value equal to the snapshot's is refused.
+Removing `set_priority` from the schedule's `actions` stops new changes;
+pending ones finish on the next tick. Every other op stays observed; reviewed values turn on
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
 `stale` or `observed`). After each UTC day with applied priority changes,
 the connector comments one digest on HOME-386: each change as key, old and
 new priority, and the reasons as one quoted evidence line. It sends the
 count and the HOME-386 link through the notify sink, which ships off
-([notify](../deploy/notify.md)). `connector triage revert <id>` restores the priority, position,
-column or delegate from that row. Three runs in a row in which the connector
-refuses most actions return the job to observe mode and send a card.
+([notify](../deploy/notify.md)). Not built yet: `connector triage revert <id>`,
+which restores the priority, position, column or delegate from that row, and
+the return to observe mode after three runs in a row in which the connector
+refuses most actions. Until then, a `done` row's `state_before` holds the
+previous priority.
 
 **Why.** On 2026-11-18 the factory stalled for hours and no one saw it. Joe
 chose a scheduled triage job that fixes the factory, delegates and
