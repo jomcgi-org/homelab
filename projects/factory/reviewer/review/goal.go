@@ -951,6 +951,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 			why = "task_lookup"
 			break
 		}
+		traceSession(ctx, t)
 		if dispatch.TaskID != t.ID {
 			dispatch.TaskID, dispatch.State = t.ID, goalAccepted
 			if err := e.cfg.GoalTasks.SaveGoalTask(*dispatch); err != nil {

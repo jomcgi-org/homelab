@@ -159,6 +159,24 @@ ORDER BY a.run_id;
 An HTTP refusal, replay or interrupted stream may have no new completion usage. The
 broker counts only usage the provider reports, without estimating it.
 
+## Tokens per review step in Honeycomb
+
+The broker's `codex.relay` and `claude.relay` spans (dataset `factory-broker`)
+carry `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`
+and `gen_ai.usage.output_tokens` for each model call, with
+`binding.namespace` and `factory.session.id`. A value of -1 is an
+unmeasured call; filter it out before a sum. The reviewer's `code review`
+and `goal check` spans (dataset `factory-reviewer`) carry the same
+`factory.session.id` for their kagent session, with `pr.number`,
+`review.round` and `review.verdict`. Reviewer spans carry `tokens.*` only
+when kagent reports task usage, and its Codex harness reports none.
+
+To get tokens per review step, run an environment-wide query in `homelab`:
+group by `factory.session.id`, sum the three `gen_ai.usage.*` columns where
+they are 0 or more, and take `MAX(pr.number)` and `MAX(review.round)`. A
+resumed review session holds several heads, so its total covers all of
+them. A step that changed session names only its last session.
+
 ## Reproduce the accounting checks
 
 Normal PR CI includes these targets; the upstream test creates its own
