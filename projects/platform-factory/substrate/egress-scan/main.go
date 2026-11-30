@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -35,8 +36,13 @@ func main() {
 	metricRoutes := flag.String("metrics-routes", "", "comma-separated destination host[:port] values that get their own route label; any other value is other. Empty: the first --metrics-max-label-values distinct values, then other")
 	metricMax := flag.Int("metrics-max-label-values", defaultMaxLabelValues, "cap on the distinct values of the route and source labels when no route allowlist is set")
 	detectorData := flag.String("detector-data-path", "", "mounted path of the private data of a detector that holds any")
+	routeDeadlines := flag.String("detector-route-deadlines", "", "comma-separated route=duration pairs: the detector time for the gateway routes named (context.route), in place of --detector-deadline; keep each route's gateway requestTimeout at least 5ms above it")
 	concurrency := flag.Int("concurrency", 8, "maximum simultaneous scans")
 	flag.Parse()
+	perRoute, err := parseRouteDeadlines(*routeDeadlines)
+	if err != nil {
+		log.Fatal(err)
+	}
 	if *concurrency < 1 || *concurrency > 64 {
 		log.Fatal("concurrency must be between 1 and 64")
 	}
@@ -64,7 +70,7 @@ func main() {
 	}
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(maxCheckMessage))
 	registry := prometheus.NewRegistry()
-	authv3.RegisterAuthorizationServer(server, newMeteredScanner(&scanner{host: host, slots: make(chan struct{}, *concurrency), labels: newLabeler(splitList(*metricRoutes), *metricMax)}, registry))
+	authv3.RegisterAuthorizationServer(server, newMeteredScanner(&scanner{host: host, slots: make(chan struct{}, *concurrency), labels: newLabeler(splitList(*metricRoutes), *metricMax), routeDeadlines: perRoute}, registry))
 	metricsListener, err := net.Listen("tcp", *metricsAddr)
 	if err != nil {
 		log.Fatal(err)
@@ -109,4 +115,25 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// parseRouteDeadlines reads "name=duration,name=duration". A name is a gateway
+// route name (labels.go namePattern) and a duration is above zero.
+func parseRouteDeadlines(s string) (map[string]time.Duration, error) {
+	out := map[string]time.Duration{}
+	for _, item := range splitList(s) {
+		name, value, ok := strings.Cut(item, "=")
+		if !ok || !namePattern.MatchString(name) {
+			return nil, fmt.Errorf("route deadline %q: want name=duration with a gateway route name", item)
+		}
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("route deadline %q: the route is named twice", name)
+		}
+		d, err := time.ParseDuration(value)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("route deadline %q: want a duration above zero", item)
+		}
+		out[name] = d
+	}
+	return out, nil
 }

@@ -92,15 +92,13 @@ func (h *Host) Scan(ctx context.Context, inputs ...Input) Verdict {
 	return h.ScanWithin(ctx, h.cfg.Limits.Deadline, inputs...)
 }
 
-// ScanWithin is Scan with a time budget that replaces Limits.Deadline when it is
-// shorter. A caller that spent part of the deadline before the call (parsing a
-// request) passes what is left. A budget of zero or less, with a deadline set, is
-// a timeout at once.
+// ScanWithin is Scan with a time budget that replaces Limits.Deadline. The
+// caller sets it from its own configuration: what is left of the deadline after
+// parsing a request, or a longer deadline for one gateway route. A budget of zero
+// or less, with a deadline set, is a timeout at once. A host with no deadline
+// ignores the budget.
 func (h *Host) ScanWithin(ctx context.Context, budget time.Duration, inputs ...Input) Verdict {
-	limit := h.cfg.Limits.Deadline
-	if limit > 0 && (budget < limit) {
-		limit = budget
-	}
+	limit := budget
 	if err := ctx.Err(); err != nil {
 		return Verdict{Outcome: OutcomeClean, Canceled: err}
 	}

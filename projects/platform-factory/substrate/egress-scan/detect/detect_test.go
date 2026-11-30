@@ -183,7 +183,7 @@ func TestConfigErrors(t *testing.T) {
 	Register("test-plain", func(Config) (Detector, error) { return nil, nil })
 }
 
-func TestScanWithinUsesWhatIsLeftOfTheDeadline(t *testing.T) {
+func TestScanWithinBudgetReplacesTheDeadline(t *testing.T) {
 	slow := func(ctx context.Context, _ Input) ([]Finding, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -204,11 +204,24 @@ func TestScanWithinUsesWhatIsLeftOfTheDeadline(t *testing.T) {
 	if v := h.ScanWithin(context.Background(), 0, in("x")); v.Failure != FailureTimeout || called {
 		t.Errorf("no budget: %s (called %t)", v, called)
 	}
-	// A longer budget never lifts the configured deadline.
-	start = time.Now()
-	v = NewHost(&fake{name: "fake", detect: slow}, cfg(ModeEnforce, FailDeny)).ScanWithin(context.Background(), time.Hour, in("x"))
-	if v.Failure != FailureTimeout || time.Since(start) > 400*time.Millisecond {
-		t.Errorf("long budget: %s after %s", v, time.Since(start))
+	// A longer budget (a route deadline) replaces the configured deadline.
+	sleepy := func(ctx context.Context, _ Input) ([]Finding, error) {
+		select {
+		case <-time.After(100 * time.Millisecond):
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	v = NewHost(&fake{name: "fake", detect: sleepy}, cfg(ModeEnforce, FailDeny)).ScanWithin(context.Background(), 2*time.Second, in("x"))
+	if v.Outcome != OutcomeClean || v.Deny {
+		t.Errorf("long budget: %s", v)
+	}
+	// A host with no deadline ignores the budget.
+	noDeadline := cfg(ModeEnforce, FailDeny)
+	noDeadline.Limits.Deadline = 0
+	if v := NewHost(&fake{name: "fake", detect: sleepy}, noDeadline).ScanWithin(context.Background(), 0, in("x")); v.Outcome != OutcomeClean {
+		t.Errorf("no deadline: %s", v)
 	}
 }
 

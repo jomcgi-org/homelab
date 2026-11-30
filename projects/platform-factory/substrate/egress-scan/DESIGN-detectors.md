@@ -228,8 +228,9 @@ flowchart LR
   passes. The host caps the input at 512 KiB, which bounds the decoded size. A
   test fails when decoding is off.
 - **Work bound.** The call takes the request context, which the library checks
-  between rules, and the host stops waiting at the 75 ms deadline. A 512 KiB
-  keyword-heavy body fails at the deadline and is denied (failure mode deny).
+  between rules, and the host stops waiting at the deadline: 75 ms, or the route
+  deadline (README.md "Route deadlines"). A 512 KiB keyword-heavy body takes
+  about 430 ms. It fails at 75 ms and is denied (failure mode deny).
 - **Extra rules as data.** `detect/betterleaks/extra_rules.toml` extends the
   default rules with a database URL that holds a password and an Authorization
   header with a bearer token or a basic credential. These are the gaps that the

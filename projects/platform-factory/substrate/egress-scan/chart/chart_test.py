@@ -113,3 +113,12 @@ def test_the_route_allowlist_and_the_cap_follow_the_values() -> None:
     args = _scanner("metrics.routes=null")["args"]
     assert not [a for a in args if a.startswith("--metrics-routes")]
     assert "--metrics-max-label-values=32" in args
+
+
+def test_route_deadlines_render_as_one_sorted_flag() -> None:
+    assert not [a for a in _scanner()["args"] if "route-deadlines" in a]
+    args = _scanner(
+        "detector.routeDeadlines.abliteration=2s",
+        "detector.routeDeadlines.anthropic=1500ms",
+    )["args"]
+    assert "--detector-route-deadlines=abliteration=2s,anthropic=1500ms" in args

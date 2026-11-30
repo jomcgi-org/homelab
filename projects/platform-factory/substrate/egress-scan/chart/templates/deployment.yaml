@@ -44,6 +44,13 @@ spec:
             - {{ printf "--detector-failure-mode=%s" .failureMode | quote }}
             - {{ printf "--detector-deadline=%s" .deadline | quote }}
             - {{ printf "--detector-max-input-bytes=%d" (int .maxInputBytes) | quote }}
+{{- with .routeDeadlines }}
+{{- $pairs := list }}
+{{- range $route, $deadline := . }}
+{{- $pairs = append $pairs (printf "%s=%s" $route $deadline) }}
+{{- end }}
+            - {{ printf "--detector-route-deadlines=%s" (join "," $pairs) | quote }}
+{{- end }}
 {{- if .dataPath }}
             - {{ printf "--detector-data-path=%s" .dataPath | quote }}
 {{- end }}

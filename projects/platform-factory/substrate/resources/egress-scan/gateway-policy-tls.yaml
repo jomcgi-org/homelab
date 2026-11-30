@@ -1,8 +1,10 @@
 # Route policy for the terminated HTTPS listener, read by
 # render_egress_gateway.py. Bosun's gloves-off agent calls abliteration.ai
 # (HOME-938, factory chart discord.serverAgents.unsafe); every request body
-# is scanned before the gateway injects the key. Same limits as
-# gateway-policy.yaml: a body over 512 KiB is denied.
+# is scanned before the gateway injects the key. A body over 512 KiB is
+# denied. An LLM session takes up to about 430 ms to scan, so the scanner gives
+# this route 2s (egress-scan Application, detector.routeDeadlines.abliteration)
+# and requestTimeout is 5 ms above it. resources_test.py checks it.
 conditional:
   - condition: destination.hostname == "api.abliteration.ai" && destination.port == 443
     host: egress-scan.ate-system.svc:8080
@@ -23,4 +25,4 @@ conditional:
       packAsBytes: true
     policies:
       http:
-        requestTimeout: 80ms
+        requestTimeout: 2005ms
