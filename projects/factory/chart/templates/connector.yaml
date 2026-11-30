@@ -18,6 +18,9 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- fail "connector.notify requires discord.bridge.enabled: the bridge serves /notify" }}
 {{- end }}
 {{- end }}
+{{- if and $c.triageDigestWebhook.enabled (not .Values.networkPolicy.cilium) }}
+{{- fail "connector.triageDigestWebhook requires networkPolicy.cilium" }}
+{{- end }}
 {{- if not .Values.itsaplan.enabled }}
 {{- fail "connector.enabled needs itsaplan.enabled: the connector claims itsaplan runs with the keys its bootstrap writes" }}
 {{- end }}
@@ -321,6 +324,10 @@ spec:
             - name: FACTORY_CONNECTOR_NOTIFY_PASSWORD_FILE
               value: /var/run/secrets/factory-notify/app-password
             {{- end }}
+            {{- if $c.triageDigestWebhook.enabled }}
+            - name: FACTORY_CONNECTOR_TRIAGE_DIGEST_WEBHOOK_FILE
+              value: /var/run/secrets/factory-alerts-discord/webhook-url
+            {{- end }}
             - name: POD_NAME
               valueFrom:
                 fieldRef:
@@ -383,6 +390,11 @@ spec:
               mountPath: /var/run/secrets/factory-notify
               readOnly: true
             {{- end }}
+            {{- if $c.triageDigestWebhook.enabled }}
+            - name: triage-digest-webhook
+              mountPath: /var/run/secrets/factory-alerts-discord
+              readOnly: true
+            {{- end }}
             {{- if $delivers }}
             - name: broker-token
               mountPath: /var/run/secrets/factory-broker
@@ -424,6 +436,17 @@ spec:
             items:
               - key: app-password
                 path: app-password
+        {{- end }}
+        {{- if $c.triageDigestWebhook.enabled }}
+        # Optional: until 1Password writes the Secret, the connector starts
+        # and each digest send fails and retries on the next poll.
+        - name: triage-digest-webhook
+          secret:
+            secretName: {{ required "connector.triageDigestWebhook.secretName is required" $c.triageDigestWebhook.secretName }}
+            optional: true
+            items:
+              - key: webhook-url
+                path: webhook-url
         {{- end }}
         - name: config
           configMap:
@@ -499,6 +522,22 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
   itemPath: {{ required "connector.notify.itemPath is required" $c.notify.itemPath | quote }}
+{{- end }}
+{{- if $c.triageDigestWebhook.enabled }}
+---
+# The alert Discord webhook, the same item Alertmanager posts through
+# (platform-factory/prometheus), for the daily triage digest (HOME-386).
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $c.triageDigestWebhook.secretName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ required "connector.triageDigestWebhook.itemPath is required" $c.triageDigestWebhook.itemPath | quote }}
 {{- end }}
 {{- end }}
 {{- if and .Values.connector.enabled .Values.broker.enabled }}

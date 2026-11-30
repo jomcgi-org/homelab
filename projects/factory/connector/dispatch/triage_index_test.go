@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -24,14 +25,9 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	v.e.Release()
 	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "index", "rank", "delegate"}
 	v.e = v.engine("triage-index")
-	type digest struct {
-		day     string
-		issue   int64
-		changes int
-	}
-	var sent []digest
-	v.e.NotifyTriageDigest = func(_ context.Context, day string, issue int64, changes int) error {
-		sent = append(sent, digest{day, issue, changes})
+	var sent []TriageDigest
+	v.e.NotifyTriageDigest = func(_ context.Context, d TriageDigest) error {
+		sent = append(sent, d)
 		return nil
 	}
 	joe := "joe-id"
@@ -136,8 +132,12 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	for range 3 {
 		v.tick(v.e)
 	}
-	if len(sent) != 1 || sent[0] != (digest{"2026-11-14", 386, 1}) {
+	if len(sent) != 1 || sent[0].Day != "2026-11-14" || sent[0].IssueID != 386 || sent[0].Changes != 1 ||
+		len(sent[0].Lines) != 1 || sent[0].Lines[0] != (TriageChange{"HOME-1", "low", "high", "blocks HOME-2\n<b>"}) {
 		t.Fatalf("notices = %v", sent)
+	}
+	if text := sent[0].DiscordText(); text != "Triage digest 2026-11-14 (UTC): 1 priority changes applied\n- HOME-1 low→high: blocks HOME-2 \\<b\\>\nDetails: https://factory-plan.jomcgi.dev/issue/386" {
+		t.Fatalf("discord text = %q", text)
 	}
 	var body string
 	for _, c := range v.its.Comments() {
@@ -151,6 +151,26 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	if !strings.Contains(body, "- HOME-1: low to high") || !strings.Contains(body, planner.EvidenceOpen+"\n> {") ||
 		strings.Contains(body, "<b>") || strings.Count(body, "\n> ") != 1 {
 		t.Fatalf("digest = %q", body)
+	}
+}
+
+// TestTriageDigestDiscordTextIsBounded keeps a full day under Discord's
+// limit, counts the changes left out and neutralizes mentions and links.
+func TestTriageDigestDiscordTextIsBounded(t *testing.T) {
+	d := TriageDigest{Day: "2026-11-30", IssueID: 386, Changes: 45}
+	for i := range 20 {
+		d.Lines = append(d.Lines, TriageChange{fmt.Sprintf("HOME-%d", 1000+i), "low", "urgent", strings.Repeat("@everyone [x](https://evil.example) ", 10)})
+	}
+	text := d.DiscordText()
+	if len(text) > 1900 || !strings.Contains(text, "more\nDetails: https://factory-plan.jomcgi.dev/issue/386") {
+		t.Fatalf("len %d: %q", len(text), text)
+	}
+	if strings.Contains(text, "@everyone") || strings.Contains(text, "[x](") || !strings.Contains(text, "- HOME-1000 low→urgent: ") {
+		t.Fatalf("unescaped: %q", text)
+	}
+	shown := strings.Count(text, "\n- HOME-")
+	if !strings.Contains(text, fmt.Sprintf("...and %d more", 45-shown)) || shown == 0 {
+		t.Fatalf("shown %d: %q", shown, text)
 	}
 }
 

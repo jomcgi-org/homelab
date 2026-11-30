@@ -33,6 +33,8 @@ const (
 	triageApplyTries = 5
 	// triageDigestLines bounds one digest comment.
 	triageDigestLines = 100
+	// triageDigestDiscordLines bounds one Discord digest message.
+	triageDigestDiscordLines = 20
 )
 
 // indexRow is one index entry as the snapshot gives it: a JSON array of
@@ -368,10 +370,14 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 		return err
 	}
 	if e.NotifyTriageDigest != nil {
+		digest := TriageDigest{Day: d, IssueID: issue.Int64, Changes: changes}
+		if digest.Lines, err = triageDigestChanges(ctx, e.st.DB, d, triageDigestDiscordLines); err != nil {
+			return err
+		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
-		if err := e.NotifyTriageDigest(ctx, d, issue.Int64, changes); err != nil {
+		if err := e.NotifyTriageDigest(ctx, digest); err != nil {
 			return fmt.Errorf("triage digest notify: %w", err)
 		}
 	}
@@ -381,33 +387,98 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 	})
 }
 
+// TriageDigest is one UTC day's applied priority changes. Lines holds at
+// most triageDigestDiscordLines of them, in the order they applied.
+type TriageDigest struct {
+	Day     string
+	IssueID int64
+	Changes int
+	Lines   []TriageChange
+}
+
+// TriageChange is one applied priority change. Reason is model text.
+type TriageChange struct {
+	Issue, Before, After, Reason string
+}
+
+type queryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+// triageDigestChanges reads up to limit applied priority changes of day.
+func triageDigestChanges(ctx context.Context, q queryer, day string, limit int) ([]TriageChange, error) {
+	rows, err := q.QueryContext(ctx, `SELECT target,coalesce(state_before->>'priority',''),args->>'priority',reason FROM triage_action
+ WHERE op='set_priority' AND result='done' AND (applied_at AT TIME ZONE 'UTC')::date=$1::date ORDER BY id LIMIT $2`, day, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TriageChange
+	for rows.Next() {
+		var c TriageChange
+		if err := rows.Scan(&c.Issue, &c.Before, &c.After, &c.Reason); err != nil {
+			return nil, err
+		}
+		if c.Before == "" {
+			c.Before = "none"
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// discordEscape keeps model text plain in Discord: no control characters,
+// no markdown, masked links or mentions.
+var discordEscape = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "'", "|", `\|`,
+	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "<", `\<`, ">", `\>`, "#", `\#`, "@", "@\u200b")
+
+// DiscordText renders the digest for the alert webhook: the day, the count,
+// one line per change with the model's reason clipped, and the HOME-386
+// link. It stays under Discord's 2000-character limit.
+func (d TriageDigest) DiscordText() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Triage digest %s (UTC): %d priority changes applied", d.Day, d.Changes)
+	tail := ""
+	if d.IssueID > 0 {
+		tail = fmt.Sprintf("\nDetails: https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
+	}
+	shown := 0
+	for _, c := range d.Lines {
+		reason := strings.Join(strings.FieldsFunc(c.Reason, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+		}), " ")
+		if len(reason) > 120 {
+			reason = clip(reason, 117) + "..."
+		}
+		line := fmt.Sprintf("\n- %s %s→%s: %s", discordEscape.Replace(c.Issue), discordEscape.Replace(c.Before), discordEscape.Replace(c.After), discordEscape.Replace(reason))
+		if b.Len()+len(line)+len(tail)+40 > 1900 {
+			break
+		}
+		b.WriteString(line)
+		shown++
+	}
+	if more := d.Changes - shown; more > 0 {
+		fmt.Fprintf(&b, "\n...and %d more", more)
+	}
+	b.WriteString(tail)
+	return b.String()
+}
+
 func (e *Engine) writeTriageDigest(ctx context.Context, tx *sql.Tx, day string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT target,coalesce(state_before->>'priority',''),args->>'priority',reason FROM triage_action
- WHERE op='set_priority' AND result='done' AND (applied_at AT TIME ZONE 'UTC')::date=$1::date ORDER BY id`, day)
+	var changes int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM triage_action
+ WHERE op='set_priority' AND result='done' AND (applied_at AT TIME ZONE 'UTC')::date=$1::date`, day).Scan(&changes); err != nil {
+		return err
+	}
+	applied, err := triageDigestChanges(ctx, tx, day, triageDigestLines)
 	if err != nil {
 		return err
 	}
 	var lines []string
 	reasons := map[string]string{}
-	changes := 0
-	for rows.Next() {
-		var target, before, after, reason string
-		if err := rows.Scan(&target, &before, &after, &reason); err != nil {
-			rows.Close()
-			return err
-		}
-		changes++
-		if len(lines) < triageDigestLines {
-			if before == "" {
-				before = "none"
-			}
-			lines = append(lines, fmt.Sprintf("- %s: %s to %s", target, before, after))
-			reasons[target] = clip(reason, 300)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
+	for _, c := range applied {
+		lines = append(lines, fmt.Sprintf("- %s: %s to %s", c.Issue, c.Before, c.After))
+		reasons[c.Issue] = clip(c.Reason, 300)
 	}
 	var issue sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT issue_id FROM triage_index WHERE issue_key=$1`, triageDigestIssue).Scan(&issue); err != nil && !errors.Is(err, sql.ErrNoRows) {

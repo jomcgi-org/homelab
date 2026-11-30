@@ -356,10 +356,18 @@ func run(log *slog.Logger) error {
 	eng.NotifyOutage = func(ctx context.Context, phase string) error {
 		return notifier.Notify(ctx, "error", notify.Text{Key: "itsaplan-outage/" + phase, Title: "Factory itsaplan outage", Status: "failed"})
 	}
-	eng.NotifyTriageDigest = func(ctx context.Context, day string, issueID int64, changes int) error {
-		text := notify.Text{Key: "triage-digest/" + day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(changes, 9999)}
-		if issueID > 0 {
-			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", issueID)
+	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
+		// The webhook goes first: a failure leaves the digest unsent and the
+		// next poll retries both. The notify sink deduplicates per day.
+		if webhook.File != "" {
+			if err := webhook.Post(ctx, d.DiscordText()); err != nil {
+				return err
+			}
+		}
+		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
+		if d.IssueID > 0 {
+			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
 		}
 		return notifier.Notify(ctx, "info", text)
 	}

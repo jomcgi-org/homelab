@@ -904,6 +904,54 @@ def test_notify_rejects_incomplete_or_broad_configuration(override) -> None:
         _render(["connector.notify.enabled=true", override])
 
 
+def test_triage_digest_webhook_is_off_until_configured() -> None:
+    docs = _render()
+    assert "FACTORY_CONNECTOR_TRIAGE_DIGEST_WEBHOOK_FILE" not in _env(docs)
+    assert not any(d["metadata"]["name"] == "factory-alerts-discord" for d in docs)
+
+
+def test_triage_digest_webhook_mounts_alert_item_and_allows_discord() -> None:
+    docs = _render(["connector.triageDigestWebhook.enabled=true"])
+    assert (
+        _env(docs)["FACTORY_CONNECTOR_TRIAGE_DIGEST_WEBHOOK_FILE"]
+        == "/var/run/secrets/factory-alerts-discord/webhook-url"
+    )
+    item = _in(docs, "OnePasswordItem", _NS, "factory-alerts-discord")
+    assert item["spec"] == {
+        "itemPath": "vaults/k8s-homelab/items/factory-alerts-discord"
+    }
+    pod = _pod(docs)["spec"]
+    volume = next(v for v in pod["volumes"] if v["name"] == "triage-digest-webhook")
+    assert volume["secret"] == {
+        "secretName": "factory-alerts-discord",
+        "optional": True,
+        "items": [{"key": "webhook-url", "path": "webhook-url"}],
+    }
+    assert {
+        "name": "triage-digest-webhook",
+        "mountPath": "/var/run/secrets/factory-alerts-discord",
+        "readOnly": True,
+    } in _container(docs)["volumeMounts"]
+    policy = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")
+    assert {
+        "toFQDNs": [{"matchName": "discord.com"}],
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    } in policy["spec"]["egress"]
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "networkPolicy.cilium=false",
+        "connector.triageDigestWebhook.secretName=",
+        "connector.triageDigestWebhook.itemPath=",
+    ],
+)
+def test_triage_digest_webhook_rejects_incomplete_configuration(override) -> None:
+    with pytest.raises(RuntimeError):
+        _render(["connector.triageDigestWebhook.enabled=true", override])
+
+
 _BUILDBUDDY = [
     "connector.buildbuddy.enabled=true",
     "connector.buildbuddy.host=example.buildbuddy.io",
