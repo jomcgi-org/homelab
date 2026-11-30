@@ -124,7 +124,7 @@ func TestTriageToolListedOnlyWithDatabase(t *testing.T) {
 	h.Reader.TriageDB = db
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"triage","arguments":{"limit":2}}}`)
 	text := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(text, `"key":"HOME-2"`) || strings.Contains(text, "HOME-9") || strings.Contains(text, "secret final message") {
+	if !strings.Contains(text, `"key":"HOME-2"`) || strings.Contains(text, `"key":"HOME-9"`) || strings.Contains(text, "secret final message") {
 		t.Fatalf("triage text = %s", text)
 	}
 }

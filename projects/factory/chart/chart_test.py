@@ -3605,7 +3605,10 @@ def test_observe_reads_only_allowlisted_kinds_through_the_gateway() -> None:
             "k8s:io.kubernetes.pod.namespace": "prometheus",
             "app.kubernetes.io/name": "prometheus",
         },
-        {"k8s:io.kubernetes.pod.namespace": "factory-db", "cnpg.io/cluster": "factory-db"},
+        {
+            "k8s:io.kubernetes.pod.namespace": "factory-db",
+            "cnpg.io/cluster": "factory-db",
+        },
         {"k8s:io.kubernetes.pod.namespace": "ate-system", "app": "ate-idp-server"},
     ]
 
