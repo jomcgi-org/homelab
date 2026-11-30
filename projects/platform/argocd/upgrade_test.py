@@ -46,14 +46,19 @@ def test_every_argo_component_uses_fixed_vendor_image(resources):
     }
     argo = {image for image in images if "argoproj/argocd:" in image}
     assert len(argo) == 1
-    version = tuple(map(int, re.search(r":v(\d+)\.(\d+)\.(\d+)(?:@sha256:[0-9a-f]{64})?$", argo.pop()).groups()))
+    version = tuple(
+        map(
+            int,
+            re.search(
+                r":v(\d+)\.(\d+)\.(\d+)(?:@sha256:[0-9a-f]{64})?$", argo.pop()
+            ).groups(),
+        )
+    )
     # This supported patch contains upstream #28201; don't fall back to the
     # chart's older appVersion or upgrade major/minor without migration review.
     assert version[:2] == (3, 3) and version[2] >= 18
     assert any(i.startswith("docker.io/library/redis:7.2.11-alpine@") for i in images)
     assert any(i.startswith("ghcr.io/dexidp/dex:v2.44.0@") for i in images)
-
-
 
 
 def test_large_crds_use_server_side_apply(resources):
