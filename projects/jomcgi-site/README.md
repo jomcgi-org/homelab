@@ -104,7 +104,7 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   caches by file extension and skips `.json`, so the "Factory data" cache rule
   (`edge/cache-rules.json`) makes its objects cacheable by their own
   `Cache-Control`: `immutable` for content-named files, 60 s for `manifest.json`.
-- **Performance.** Each page's initial JavaScript must stay under 150 KiB
+- **Performance.** Each page's initial JavaScript must stay under 500 KiB
   gzipped. `budget.mjs` measures it, `:budget_test` runs it on the build, and
   a unit test proves it fails an over-budget page.
 - **Accessibility.** Pages have no axe violations in happy-dom, and the colour
@@ -164,7 +164,7 @@ are relative to `//projects/jomcgi-site/web`.
 | Intent loading, retries, disposal, play, scrub and graph interaction | The replay tests in [blog.test.tsx](web/src/blog.test.tsx) mount the shared components and run axe on the loaded embeds | `:test` |
 | Every route has its own entry and passes structural axe checks | [a11y.test.tsx](web/src/a11y.test.tsx) enumerates all HTML entries and registered pages | `:test` |
 | Light/dark contrast, distinct replay keys, no inline styles or colour literals outside the palette | [contrast.test.tsx](web/src/contrast.test.tsx) checks the site, shared replay styles and generated figure CSS | `:test` |
-| Every route stays under 150 KiB initial gzipped JavaScript | [budget.mjs](web/budget.mjs) follows each built entry's initial imports, excluding deferred imports | `:budget_test` |
+| Every route stays under 500 KiB initial gzipped JavaScript | [budget.mjs](web/budget.mjs) follows each built entry's initial imports, excluding deferred imports | `:budget_test` |
 
 `edge/routes.json` includes the blog and shared asset patterns. The prod
 edge apply job owns these routes; `wrangler.jsonc` lists no prod routes.
@@ -186,7 +186,7 @@ The site imports it and the hub model through `web:hub_site_inputs`.
 
 | Contract | Checks in `web/` |
 | --- | --- |
-| Static HTML, redirects, deferred snapshot and 150 KiB JS budget | `:leaderboard_built_test` reads emitted files; `:budget_test` measures every route. |
+| Static HTML, redirects, deferred snapshot and 500 KiB JS budget | `:leaderboard_built_test` reads emitted files; `:budget_test` measures every route. |
 | Content, metadata, hydration and input replay | `leaderboard.test.tsx` and `leaderboard-intent.test.tsx`. |
 | Palette-only paint and accessibility | `contrast.test.tsx`, component axe tests and emitted-HTML axe. `leaderboard-browser.mjs` adds full browser axe, including contrast, after selection and axis changes. |
 
