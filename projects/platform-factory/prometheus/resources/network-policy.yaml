@@ -39,6 +39,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: prometheus-adapter
             app.kubernetes.io/name: prometheus-adapter
+        # The factory chart's read-only observe MCP server (HOME-504).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-discord
+            app.kubernetes.io/name: factory-observe
       toPorts:
         - ports:
             - port: "9090"

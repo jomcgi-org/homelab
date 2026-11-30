@@ -46,6 +46,13 @@ platform_transition_filegroup(
     target_platform = "@rules_go//go/toolchain:linux_amd64",
 )
 
+# And the read-only cluster observe MCP server (projects/factory/observe).
+platform_transition_filegroup(
+    name = "factory_observe_amd64_bin",
+    srcs = ["//projects/factory/observe/cmd/factory-observe"],
+    target_platform = "@rules_go//go/toolchain:linux_amd64",
+)
+
 # And the Job that uploads the pinned artifact libraries
 # (projects/factory/discord/libs), with the files it uploads.
 platform_transition_filegroup(
@@ -64,6 +71,7 @@ tar(
         ":bosun_requests_amd64_bin",
         ":connector_amd64_bin",
         ":discord_bridge_amd64_bin",
+        ":factory_observe_amd64_bin",
     ] + LIBS.values(),
     mtree = [
         "./usr/local/bin/connector type=file content=$(execpath :connector_amd64_bin) mode=0755 uid=0 gid=0",
@@ -73,6 +81,7 @@ tar(
         "./usr/local/bin/bosun-libs type=file content=$(execpath :bosun_libs_amd64_bin) mode=0755 uid=0 gid=0",
         "./usr/local/bin/bosun-requests type=file content=$(execpath :bosun_requests_amd64_bin) mode=0755 uid=0 gid=0",
         "./usr/local/bin/bosun-notes-view type=file content=$(execpath :bosun_notes_view_amd64_bin) mode=0755 uid=0 gid=0",
+        "./usr/local/bin/factory-observe type=file content=$(execpath :factory_observe_amd64_bin) mode=0755 uid=0 gid=0",
     ] + [
         "./usr/share/bosun-libs/%s type=file content=$(execpath %s) mode=0644 uid=0 gid=0" % (name, label)
         for name, label in LIBS.items()
