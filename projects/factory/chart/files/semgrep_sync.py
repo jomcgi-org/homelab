@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -153,6 +154,14 @@ def snapshot(get, deployment, deployment_id):
     return result
 
 
+class AuthenticationFailed(Exception):
+    """Semgrep refused the token; the outage alert is already sent."""
+
+    def __init__(self, status):
+        super().__init__(f"Semgrep API returned HTTP {status}")
+        self.status = status
+
+
 class DeferredFindings(Exception):
     """Findings the API refused to move; every other finding was reconciled."""
 
@@ -187,6 +196,7 @@ def reconcile(findings, plan, alert, outbox):
     failing for another finding cannot hold them back.
     """
     deferred = []
+    counts = dict(created=0, updated=0, unchanged=0)
     outbox.mkdir(parents=True, exist_ok=True)
     me = plan("/me")
     if (
@@ -238,11 +248,15 @@ def reconcile(findings, plan, alert, outbox):
                     {"finding": key, "description": description},
                 )
                 issues[key] = desired
+                counts["created"] += 1
                 if key.startswith("secrets/"):
                     drain(outbox, {key}, alert)
+            else:
+                counts["unchanged"] += 1
             continue
         if issue.get("archivedAt"):
             if closed:
+                counts["unchanged"] += 1
                 continue
         terminal = columns[issue["columnId"]] in ("completed", "canceled")
         if closed != terminal:
@@ -257,15 +271,19 @@ def reconcile(findings, plan, alert, outbox):
                     "PATCH",
                     {"finding": key, **changes},
                 )
+                counts["updated"] += 1
             except HTTPError as error:
                 # 409: the finding is linked to another issue, which the API
                 # refuses to move. Report it and keep reconciling the rest.
                 if error.code != 409:
                     raise
                 deferred.append(key)
+        else:
+            counts["unchanged"] += 1
     drain(outbox, issues, alert, final=True)
     if deferred:
         raise DeferredFindings(deferred)
+    return counts
 
 
 def send_alert(name, fields):
@@ -308,10 +326,11 @@ def sync(get, deployment, plan, alert, auth_marker):
                 staged.replace(pending)
             alert("SemgrepAuthenticationFailed", {"outage": pending.read_text()})
             pending.replace(auth_marker)
-        return
+        raise AuthenticationFailed(error.code) from None
     auth_marker.with_suffix(".pending").unlink(missing_ok=True)
     auth_marker.unlink(missing_ok=True)
-    reconcile(findings, plan, alert, auth_marker.parent / "new-secrets")
+    counts = reconcile(findings, plan, alert, auth_marker.parent / "new-secrets")
+    return {"findings": len(findings), **counts}
 
 
 if __name__ == "__main__":
@@ -329,10 +348,15 @@ if __name__ == "__main__":
             body,
         )
 
-    sync(
-        semgrep,
-        os.environ.get("DEPLOYMENT"),
-        itsaplan,
-        send_alert,
-        Path("/state/auth-failed"),
-    )
+    try:
+        counts = sync(
+            semgrep,
+            os.environ.get("DEPLOYMENT"),
+            itsaplan,
+            send_alert,
+            Path("/state/auth-failed"),
+        )
+    except AuthenticationFailed as error:
+        print(f"semgrep-sync: authentication failed: {error}", file=sys.stderr)
+        sys.exit(1)
+    print("semgrep-sync: ok " + " ".join(f"{k}={v}" for k, v in counts.items()))

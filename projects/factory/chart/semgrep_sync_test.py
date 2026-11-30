@@ -140,13 +140,15 @@ def test_mirror(sync):
         assert params["dedup"] == ["true"] and params["page_size"] == ["3000"]
         return {"findings": data[product]}
 
-    sync(get, "org", board, alert)
+    counts = dict(findings=3, created=3, updated=0, unchanged=0)
+    assert sync(get, "org", board, alert) == counts
     assert [i["title"] for i in board.issues[1:]] == [
         "Semgrep sast/1",
         "Semgrep sca/4",
         "Semgrep secrets/secret-6",
     ]
-    sync(get, "org", board, alert)
+    counts.update(created=0, unchanged=3)
+    assert sync(get, "org", board, alert) == counts
     assert alerts == [
         (
             "SemgrepNewSecret",
@@ -162,7 +164,8 @@ def test_mirror(sync):
     assert "rule-hash" in secret_issue["description"]
     for status, col in [("FINDING_STATUS_FIXED", 2), ("FINDING_STATUS_OPEN", 1)]:
         data["secrets"][-1]["status"] = status
-        sync(get, "org", board, alert)
+        counts.update(updated=1, unchanged=2)
+        assert sync(get, "org", board, alert) == counts
         assert secret_issue["columnId"] == col
     assert len(alerts) == 1
     data["sast"][0]["location"]["line"] = 42
@@ -175,6 +178,34 @@ def test_mirror(sync):
         sync(get, "org", board, alert)
         assert issue["columnId"] == col
     assert "title" not in board.issues[0]
+
+
+def test_main_prints_counts_and_fails_on_auth_error(monkeypatch, capsys):
+    calls = []
+
+    def sync(*args):
+        calls.append(args)
+        if len(calls) > 1:
+            raise namespace["AuthenticationFailed"](401)
+        return {"findings": 2, "created": 1, "updated": 0, "unchanged": 1}
+
+    monkeypatch.setenv("SEMGREP_KEY", "semgrep-secret")
+    monkeypatch.setenv("PLAN_URL", "http://plan")
+    monkeypatch.setenv("PLAN_KEY", "plan-secret")
+    path = os.getenv("SYNC_SCRIPT", Path(__file__).parent / "files/semgrep_sync.py")
+    # Run the entry point with a stub in place of sync.
+    source = Path(path).read_text().replace("counts = sync(", "counts = _sync(")
+    code = compile(source, str(path), "exec")
+    namespace = {"__name__": "__main__", "_sync": sync}
+    exec(code, namespace)
+    out = capsys.readouterr()
+    assert out.out == "semgrep-sync: ok findings=2 created=1 updated=0 unchanged=1\n"
+    with pytest.raises(SystemExit) as exit:
+        exec(code, namespace)
+    assert exit.value.code == 1
+    out = capsys.readouterr()
+    assert "authentication failed" in out.err and "401" in out.err
+    assert "secret" not in out.out + out.err
 
 
 def test_failure_on_last_product_writes_nothing(sync):
@@ -263,15 +294,17 @@ def test_auth_error_alerts_once_before_board_access(status, deployment, sync):
 
     alerts = []
     for _ in range(2):
-        sync(
-            get,
-            deployment,
-            lambda *args: pytest.fail("accessed INTSEC"),
-            lambda *args: alerts.append(args),
-        )
+        with pytest.raises(module["AuthenticationFailed"], match=str(status)):
+            sync(
+                get,
+                deployment,
+                lambda *args: pytest.fail("accessed INTSEC"),
+                lambda *args: alerts.append(args),
+            )
     assert len(alerts) == 1
     sync(lambda _: {"findings": []}, "org", Board())
-    sync(get, deployment, pytest.fail, lambda *args: alerts.append(args))
+    with pytest.raises(module["AuthenticationFailed"]):
+        sync(get, deployment, pytest.fail, lambda *args: alerts.append(args))
     assert [name for name, _ in alerts] == ["SemgrepAuthenticationFailed"] * 2
     assert alerts[0][1]["outage"] != alerts[1][1]["outage"]
 
