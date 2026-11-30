@@ -1620,7 +1620,7 @@ func TestFileListCountsBulkDeletionsPastTheLimit(t *testing.T) {
 	}
 	files = append(files, github.PullRequestFile{Path: "new/edited.go", PreviousPath: "edited.go", Status: "renamed", Additions: 2})
 	var b strings.Builder
-	writeFileList(&b, files)
+	writeFileList(&b, files, "origin/main...h")
 	out := b.String()
 	if !strings.Contains(out, `kept.go`) || !strings.Contains(out, `new/edited.go`) {
 		t.Fatalf("an edited file is always named:\n%s", out)
@@ -1628,7 +1628,7 @@ func TestFileListCountsBulkDeletionsPastTheLimit(t *testing.T) {
 	if got := strings.Count(out, "- removed "); got != maxBulkListed {
 		t.Fatalf("named %d deletions, want %d", got, maxBulkListed)
 	}
-	if !strings.Contains(out, "(7 more whole-file deletions and unchanged moves") {
+	if !strings.Contains(out, "(7 more whole-file deletions and unchanged moves") || !strings.Contains(out, "--diff-filter=DR origin/main...h`") {
 		t.Fatalf("the rest are counted:\n%s", out)
 	}
 }
