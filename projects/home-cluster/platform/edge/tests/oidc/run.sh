@@ -201,7 +201,7 @@ probe_patch() {
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyPatchPolicy
 metadata:
-  name: patch-probe
+  name: ${2:-scotland-connector-rate-limit-capacity}
   namespace: edge
 spec:
   targetRef:
@@ -219,7 +219,7 @@ YAML
 expect_patch_denied() {
 	local denied=false output
 	for _ in {1..15}; do
-		if output=$(probe_patch "$1" | kubectl -n edge create --dry-run=server -f - 2>&1); then
+		if output=$(probe_patch "$1" "${2:-}" | kubectl -n edge create --dry-run=server -f - 2>&1); then
 			sleep 1
 		elif [[ "$output" == *"the Scotland route's rate-limit"* ]]; then
 			denied=true
@@ -253,6 +253,12 @@ expect_patch_denied '        op: add
         jsonPath: "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")]"
         path: typed_per_filter_config/envoy.filters.http.local_ratelimit/max_dynamic_descriptors
         value: 0'
+# An allowed patch under another name: only the one named policy may exist,
+# so a second policy cannot append copies of the Scotland patches.
+expect_patch_denied '        op: add
+        jsonPath: "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")]"
+        path: typed_per_filter_config/envoy.filters.http.local_ratelimit/max_dynamic_descriptors
+        value: 10000' second-patch-policy
 # Once the policy denies (above), the real Scotland patch must still pass.
 kubectl -n edge create --dry-run=server \
 	-f "$projects/scotland-connector/factory/resources/rate-limit-patch.yaml"

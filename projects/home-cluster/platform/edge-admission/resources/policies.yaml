@@ -169,9 +169,10 @@ spec:
   validationActions: [Deny]
 ---
 # EnvoyPatchPolicy is on only to tune local rate limits (the Scotland route's
-# bucket capacity and single-identity descriptor). A patch may only add to the
-# local_ratelimit filter config of an edge route, so it cannot drop the OIDC
-# or authorization filters or add a route or backend.
+# bucket capacity and single-identity descriptor). Only the one named policy
+# may exist, and each of its patches must equal one of the Scotland patches
+# exactly, so no patch can drop the OIDC or authorization filters, add a
+# route or backend, or add headers after authentication.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -195,6 +196,7 @@ spec:
   # filters.
   validations:
     - expression: |-
+        object.metadata.name == 'scotland-connector-rate-limit-capacity' &&
         object.spec.type == 'JSONPatch' &&
         object.spec.targetRef.group == 'gateway.networking.k8s.io' &&
         object.spec.targetRef.kind == 'Gateway' &&
@@ -224,8 +226,9 @@ spec:
              p.operation.value.key == 'single_cf_identity' &&
              p.operation.value.value == 'true')))
       message: >-
-        An EnvoyPatchPolicy may only be one of the Scotland route's rate-limit
-        patches (projects/scotland-connector/factory/resources/rate-limit-patch.yaml),
+        The only EnvoyPatchPolicy is scotland-connector-rate-limit-capacity, and
+        each patch must be one of the Scotland route's rate-limit patches
+        (projects/scotland-connector/factory/resources/rate-limit-patch.yaml),
         exactly.
 ---
 apiVersion: admissionregistration.k8s.io/v1
