@@ -1466,6 +1466,10 @@ connector:
     enabled: false
     secretName: factory-alerts-discord
     item: factory-alerts-discord
+  # First admissions consider only this many top ready runs in triage rank
+  # order (HOME-386, connector/admission-order.md). 0 keeps the connector's
+  # default of 15; a negative value turns the queue off.
+  triageQueue: 0
   # Off by default. Turning it on needs itsaplan and the broker on, and kagent
   # authenticating ServiceAccount tokens:
   # kagent.config.server.auth.serviceAccount.authority, which is part of every

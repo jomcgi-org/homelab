@@ -829,6 +829,10 @@
             }
           }
         },
+        "triageQueue": {
+          "description": "First admissions consider only this many top ready runs in triage rank order (HOME-386). 0 keeps the connector default of 15; negative turns it off.",
+          "type": "integer"
+        },
         "triageDigestWebhook": {
           "type": "object",
           "additionalProperties": false,

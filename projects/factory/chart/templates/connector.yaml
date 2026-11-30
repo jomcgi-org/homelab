@@ -168,6 +168,10 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- if include "factory.goalReasons" . }}
 {{- $_ := set $config "reviewerGoalURL" (printf "http://%s.%s.svc:%d" (include "factory.reviewerName" .) .Values.broker.namespace (int .Values.reviewer.goalReasons.port)) }}
 {{- end }}
+{{- /* The triage queue (HOME-386): 0 keeps the connector's default of 15; negative turns it off. */}}
+{{- with $c.triageQueue }}
+{{- $_ := set $config "triageQueue" (int .) }}
+{{- end }}
 {{- $rq := .Values.discord.requests }}
 {{- if and $rq.enabled .Values.discord.bridge.enabled }}
 {{- /* Bosun's factory requests (HOME-941): the binding that files them. */}}
