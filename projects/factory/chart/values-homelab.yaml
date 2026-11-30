@@ -574,6 +574,11 @@ discord:
   archive:
     enabled: true
 
+# factory-observe (HOME-504): read-only tools on this cluster, bound to the
+# homelab agent and, through toolsFrom, the gloves-off agent.
+observe:
+  enabled: true
+
 semgrepSync:
   enabled: true
 

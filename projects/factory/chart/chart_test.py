@@ -3485,6 +3485,8 @@ def test_observe_ships_off_in_the_chart() -> None:
     # HOME-504: the chart default is off, and off renders nothing.
     chart = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
     assert chart["observe"]["enabled"] is False
+    deploy = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    assert deploy["observe"]["enabled"] is True
     docs = _render(_OBSERVE + ["observe.enabled=false"])
     assert not [d for d in docs if "factory-observe" in d["metadata"]["name"]]
     assert not [d for d in docs if d["metadata"]["name"] == "observe"]
