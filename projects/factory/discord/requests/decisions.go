@@ -16,7 +16,7 @@ import (
 // notes an open HOME issue that is not In Progress, each with a rationale.
 // This store inserts one joe_decision row. Its Discord IDs are a claim:
 // the connector checks in the message archive that Joe wrote the message
-// and that it names the issue, then writes it to
+// and that it names the issue and the action, then writes it to
 // itsaplan as joesessions and records the old value
 // (connector/dispatch/joe_decisions.go). Only the connector holds that
 // account's password.

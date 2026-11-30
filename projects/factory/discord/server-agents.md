@@ -588,9 +588,9 @@ than today (UTC). It inserts one `joe_decision` row per message, issue and
 field. The row's Discord IDs are a claim. The connector checks the message
 in the archive with `factory_connector_archive`, a login whose row security
 shows only Joe's own messages: same server and channel, at most 30 minutes
-before the row, not deleted, and it names the issue key. Then it writes as
-`joesessions` and quotes Joe's words, with the summary labelled as model
-text. It refuses an issue that is In Progress or closed when it writes
+before the row, not deleted, and it names the issue key and the action.
+Then it writes as `joesessions` with a fixed decision line and Joe's quoted
+words; the summary and note stay in the row. It refuses an issue that is In Progress or closed when it writes
 ([triage](../connector/triage.md) "Joe's decisions"). `decision_status`
 shows each decision's state, old value and refusal.
 
