@@ -14,7 +14,7 @@ serves data on the public apex, read the
 
 Everything runs on the factory home cluster. Its ingress, identity, network,
 sandboxing and admission controls are in the
-[factory cluster architecture](../projects/factory-cluster/ARCHITECTURE.md):
+[factory cluster architecture](../projects/home-cluster/ARCHITECTURE.md):
 "Ingress and identity" and "Security controls". The
 [factory trust boundaries](THREAT-MODEL.md#trust-boundaries) map them to
 attacker positions.
@@ -27,9 +27,9 @@ operator, Polylane agent and monolith controls are at tag
 
 Every external credential enters the cluster as an `OnePasswordItem` CR
 synced by the 1Password Connect operator; its bootstrap secrets are created
-out of band (`projects/platform-factory/onepassword/`). Git also declares
+out of band (`projects/home-cluster/platform/onepassword/`). Git also declares
 External Secrets Operator and the isolated `factory-credentials` namespace to
-mint short-lived credentials ([credential design](../projects/platform-factory/external-secrets/README.md)).
+mint short-lived credentials ([credential design](../projects/home-cluster/platform/external-secrets/README.md)).
 Never hardcode a secret; values files reference 1Password item paths or a
 `secretRef`.
 
@@ -93,7 +93,7 @@ a convention this document asks for and nothing enforces.
 |-------|-----------|-------|
 | Semgrep registry rules | Semgrep Managed Scans, configured on the Semgrep side | live; not in this repo |
 | Chart admissibility (kubeconform) | `//bazel/helm:chart_admissibility_test`, `chart-admissibility-test.sh` and `admissibility.bzl` | landed; validates the explicit `MANIFEST_SETS` in `bazel/helm/BUILD` against pinned Kubernetes and CRD schemas; completeness checks retain explicit skips |
-| Pod hardening and privilege | Pod Security admission, `baseline` enforced by default (`projects/factory-cluster/nodes/pod-security.yaml`) | live; named namespaces opt out by label |
+| Pod hardening and privilege | Pod Security admission, `baseline` enforced by default (`projects/home-cluster/nodes/pod-security.yaml`) | live; named namespaces opt out by label |
 | Published doc content | `public_content.py` in the Format stage | live in CI, marker list only |
 | Retired ADR path guard | `bazel/tools/format/doc_links/check_doc_links.py` | live in CI |
 | STPA security rows carry `status` and `issue` | the validator in `docs/agents/stpa.md` BLOCK A | at authoring time |

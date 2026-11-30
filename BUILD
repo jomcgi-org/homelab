@@ -115,12 +115,12 @@ exports_files(
 # skip under Bazel, which had no .github in the runfiles).
 exports_files(
     [".github/workflows/substrate-fork-engine-pro.yml"],
-    visibility = ["//projects/platform-factory/substrate/gvisor-fork/engine-pro:__pkg__"],
+    visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/engine-pro:__pkg__"],
 )
 
 exports_files(
     ["renovate.json"],
-    visibility = ["//projects/platform/renovate:__pkg__"],
+    visibility = ["//projects/home-cluster/platform/renovate/chart:__pkg__"],
 )
 
 # Produce aspect_rules_py targets rather than rules_python

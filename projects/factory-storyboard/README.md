@@ -253,7 +253,7 @@ The publisher withdraws whole issues, with all their sessions.
 
 To stop the storyboard reading the connector database, set `login: false`
 for `factory_storyboard` in
-`projects/platform-factory/factory-db/resources/cluster.yaml`. CloudNativePG
+`projects/factory/db/resources/cluster.yaml`. CloudNativePG
 applies managed-role changes. Then end any open sessions, which keep
 their access, and check that none remain:
 

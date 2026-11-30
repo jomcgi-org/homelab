@@ -9,11 +9,11 @@ py_test(
         "hub-references.sql",
         "inventory.sql",
         "restore.sh",
-        "//projects/platform-factory/grimoire-data/resources:grants.sql",
+        "//projects/grimoire/data/resources:grants.sql",
         "@postgres_test//:postgres",
     ],
     env = {
-        "GRANTS_SQL": "$(rootpath //projects/platform-factory/grimoire-data/resources:grants.sql)",
+        "GRANTS_SQL": "$(rootpath //projects/grimoire/data/resources:grants.sql)",
         "HUB_DUMP_SH": "$(rootpath hub-dump.sh)",
         # The hub dump job ran the same inventory.sql.
         "HUB_INVENTORY_SQL": "$(rootpath inventory.sql)",
@@ -40,7 +40,7 @@ filegroup(
         "restore-cronjob.yaml",
     ],
     visibility = [
-        "//projects/platform-factory/grimoire-data:__pkg__",
-        "//projects/platform-factory/image-audit:__pkg__",
+        "//projects/grimoire/data:__pkg__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
     ],
 )

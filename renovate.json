@@ -52,7 +52,9 @@
     {
       "customType": "regex",
       "description": "Update the self-hosted Renovate runner image.",
-      "managerFilePatterns": ["/projects/platform/renovate/values\\.yaml$/"],
+      "managerFilePatterns": [
+        "/projects/home-cluster/platform/renovate/chart/values\\.yaml$/"
+      ],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+tag: \\\"?(?<currentValue>[^\\s\\\"]+)\\\"?"
       ],
@@ -130,7 +132,7 @@
       "customType": "regex",
       "description": "Factory 1Password Connect api image: the chart tag and digest ride on one version value (HOME-287).",
       "managerFilePatterns": [
-        "/^projects/platform/onepassword/values-factory\\.yaml$/"
+        "/^projects/home-cluster/platform/onepassword/chart/values-factory\\.yaml$/"
       ],
       "matchStrings": [
         "\\bapi:(?:\\s*#[^\\n]*\\n)*\\s+version: \"(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
@@ -143,7 +145,7 @@
       "customType": "regex",
       "description": "Factory 1Password Connect sync image: the chart tag and digest ride on one version value (HOME-287).",
       "managerFilePatterns": [
-        "/^projects/platform/onepassword/values-factory\\.yaml$/"
+        "/^projects/home-cluster/platform/onepassword/chart/values-factory\\.yaml$/"
       ],
       "matchStrings": [
         "\\bsync:(?:\\s*#[^\\n]*\\n)*\\s+version: \"(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
@@ -156,7 +158,7 @@
       "customType": "regex",
       "description": "Factory 1Password operator image: the chart tag and digest ride on one version value (HOME-287).",
       "managerFilePatterns": [
-        "/^projects/platform/onepassword/values-factory\\.yaml$/"
+        "/^projects/home-cluster/platform/onepassword/chart/values-factory\\.yaml$/"
       ],
       "matchStrings": [
         "\\boperator:(?:\\s*#[^\\n]*\\n)*\\s+version: \"(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
@@ -168,7 +170,7 @@
     {
       "customType": "regex",
       "description": "Factory CloudNativePG operand images in spec.imageName, pinned by digest (HOME-287).",
-      "managerFilePatterns": ["/^projects/platform-factory/.+\\.ya?ml$/"],
+      "managerFilePatterns": ["/^projects/home-cluster/platform/.+\\.ya?ml$/"],
       "matchStrings": [
         "imageName: (?<depName>[^\\s:@]+(?:/[^\\s:@]+)*):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
@@ -181,8 +183,8 @@
       "description": "Pin factory platform container images by digest.",
       "matchDatasources": ["docker"],
       "matchFileNames": [
-        "projects/platform/*/values-factory.yaml",
-        "projects/platform-factory/**"
+        "projects/home-cluster/platform/*/values-factory.yaml",
+        "projects/home-cluster/platform/**"
       ],
       "matchPackageNames": [
         "1password/connect-api",
@@ -249,8 +251,8 @@
     {
       "description": "Require review for platform and cluster updates.",
       "matchFileNames": [
-        "projects/platform*/**",
-        "projects/factory-cluster/**",
+        "projects/home-cluster/platform*/**",
+        "projects/home-cluster/**",
         "MODULE.bazel",
         ".github/**",
         "buildbuddy.yaml"

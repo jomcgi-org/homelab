@@ -2,7 +2,7 @@
 Bosun's artifact tools (HOME-909, projects/factory/discord/artifacts): an MCP
 server that puts, lists and deletes files in the bosun-artifacts Garage
 bucket, served at https://artifact.jomcgi.dev behind Authentik
-(projects/platform-factory/edge/chart/templates/artifact-route.yaml).
+(projects/home-cluster/platform/edge/chart/templates/artifact-route.yaml).
 
 Callers are the actors of the routed server agents and of the gloves-off
 agent (toolsFrom, HOME-938) only. Substrate's egress gateway injects an

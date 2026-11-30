@@ -15,7 +15,7 @@ Reproduce from the repository root with a checkout of that commit.
 
 ```sh
 helm template cilium "$CILIUM_CHECKOUT/install/kubernetes/cilium" -n kube-system \
-  -f projects/platform-factory/cilium/values.yaml --show-only templates/cilium-configmap.yaml
+  -f projects/home-cluster/platform/cilium/values.yaml --show-only templates/cilium-configmap.yaml
 ```
 
 After the Cilium rollout, verify header redaction on every node eligible for the bridge and verify the updated bridge image and chart are deployed. Set `discord.bridge.enforceAgentPath=true` in both `projects/factory/deploy/values.yaml` and `projects/factory/chart/values-homelab.yaml`. Refresh `projects/factory/deploy/render.sha256` using the command in `test_deploy_values_render_is_locked`.

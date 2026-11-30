@@ -4,7 +4,7 @@ default: a pool's replicas stay agents.<name>.concurrency and no object here
 renders. With agents.<name>.autoscaling.enabled, each binding's WorkerPool
 gets a HorizontalPodAutoscaler that scales it between minReplicas (0) and
 maxReplicas on factory_worker_pool_workers_wanted, which Prometheus Adapter
-serves (projects/platform-factory/prometheus-adapter).
+serves (projects/home-cluster/platform/prometheus-adapter).
 */ -}}
 
 {{/* The autoscaling settings of an agent profile, defaults filled in, as JSON. */}}

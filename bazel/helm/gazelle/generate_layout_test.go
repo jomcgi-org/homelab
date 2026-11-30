@@ -46,7 +46,7 @@ func TestGenerateRulesProjectLayouts(t *testing.T) {
 		{"ordinary service", "projects/widget/chart", "projects/widget/deploy", false},
 		{"nested service", "projects/mcp/widget/chart", "projects/mcp/widget/deploy", true},
 		{"cross-project consumer", "projects/widget/chart", "projects/validation/deploy", false},
-		{"same-package consumer", "projects/platform/widget", "projects/platform/widget", true},
+		{"same-package consumer", "projects/home-cluster/platform/widget", "projects/home-cluster/platform/widget", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir() // Deliberately contains no overlays directory.

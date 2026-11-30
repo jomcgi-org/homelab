@@ -4,12 +4,12 @@ on:
   pull_request:
     paths:
       - .github/workflows/factory-edge-runtime.yml
-      - projects/platform-factory/edge/**
-      - projects/platform-factory/edge-admission/**
-      - projects/platform-factory/t3/**
-      - projects/platform-factory/kube-access/**
-      - projects/platform/authentik/factory-blueprints/**
-      - projects/factory-cluster/nodes/**
+      - projects/home-cluster/platform/edge/**
+      - projects/home-cluster/platform/edge-admission/**
+      - projects/home-cluster/platform/t3/**
+      - projects/home-cluster/platform/kube-access/**
+      - projects/home-cluster/platform/authentik/chart/factory-blueprints/**
+      - projects/home-cluster/nodes/**
 
 permissions:
   contents: read
@@ -31,5 +31,5 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - name: Test the T3 socket installer
-        run: python3 projects/factory-cluster/nodes/install_t3_socket_test.py
-      - run: bash projects/platform-factory/edge/tests/oidc/kind.sh
+        run: python3 projects/home-cluster/nodes/install_t3_socket_test.py
+      - run: bash projects/home-cluster/platform/edge/tests/oidc/kind.sh

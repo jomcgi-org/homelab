@@ -32,7 +32,7 @@ fi
 COVERAGE=(
 	"bazel/tools/ci/ bazel/ARCHITECTURE.md"
 	"buildbuddy.yaml bazel/ARCHITECTURE.md"
-	"projects/platform/ projects/platform/ARCHITECTURE.md"
+	"projects/home-cluster/platform/ projects/home-cluster/platform/ARCHITECTURE.md"
 )
 
 for pair in "${COVERAGE[@]}"; do

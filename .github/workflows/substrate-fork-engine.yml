@@ -1,5 +1,5 @@
 # Builds the public Semgrep OSS engine image that the gVisor sandbox-fork
-# conformance Job forks (projects/platform-factory/substrate/gvisor-fork/engine).
+# conformance Job forks (projects/home-cluster/platform/substrate/gvisor-fork/engine).
 # Manual only: nothing runs on a push or a pull request.
 #
 # The image goes to ghcr.io/jomcgi-org/homelab/substrate-fork/engine-oss and to
@@ -7,7 +7,7 @@
 # it. A run with publish on, on main only, pushes it under the tag
 # <semgrep version>-<commit>, and fails if that tag exists or if the registry
 # answers with anything but "not found". No
-# deployment pin changes here: the enable step of projects/factory-cluster/README.md
+# deployment pin changes here: the enable step of projects/home-cluster/README.md
 # copies the digest of this run into the conformance template.
 #
 # The image holds the unmodified OSS engine, 40 regex rules and a small server.
@@ -43,7 +43,7 @@ jobs:
       packages: write
     defaults:
       run:
-        working-directory: projects/platform-factory/substrate/gvisor-fork/engine
+        working-directory: projects/home-cluster/platform/substrate/gvisor-fork/engine
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

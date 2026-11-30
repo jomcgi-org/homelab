@@ -62,7 +62,7 @@ run_hook() {
 
 expect_reminder() {
 	local file_path="$1"
-	local arch_doc="${2:-projects/platform/ARCHITECTURE.md}"
+	local arch_doc="${2:-projects/home-cluster/platform/ARCHITECTURE.md}"
 	run_hook "$file_path"
 	if [[ "$EXIT_CODE" -ne 0 ]]; then
 		echo "FAIL: expected exit 0 for $file_path, got $EXIT_CODE" >&2
@@ -91,7 +91,7 @@ expect_silent() {
 
 # Covered config trees: most load-bearing architecture in this repo lives as
 # chart and values comments, so a mechanism edit reminds too.
-expect_reminder "/repo/projects/platform/argocd/values.yaml"
+expect_reminder "/repo/projects/home-cluster/platform/argocd/chart/values.yaml"
 
 # Covered build and CI trees: the tooling rollup put the ci wrapper and the
 # BuildBuddy workflow behind bazel/ARCHITECTURE.md. buildbuddy.yaml is a file,
@@ -100,11 +100,11 @@ expect_reminder "/repo/bazel/tools/ci/ci" "bazel/ARCHITECTURE.md"
 expect_reminder "/repo/bazel/tools/ci/affected-targets.sh" "bazel/ARCHITECTURE.md"
 expect_reminder "/repo/buildbuddy.yaml" "bazel/ARCHITECTURE.md"
 # the shared platform charts.
-expect_reminder "/repo/projects/platform/kargo/values.yaml" "projects/platform/ARCHITECTURE.md"
+expect_reminder "/repo/projects/home-cluster/platform/kargo/chart/values.yaml" "projects/home-cluster/platform/ARCHITECTURE.md"
 
 # Editing an architecture doc itself is not drift.
 expect_silent "/repo/bazel/ARCHITECTURE.md"
-expect_silent "/repo/projects/platform/ARCHITECTURE.md"
+expect_silent "/repo/projects/home-cluster/platform/ARCHITECTURE.md"
 
 # Unrelated paths stay silent.
 expect_silent "/repo/projects/trips/README.md"

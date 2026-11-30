@@ -227,7 +227,7 @@ baseline. Include CODEOWNERS, trusted reviewer/approver lists and human-gate
 paths/labels from main and rendered live configuration. Compare Cilium
 default-deny and Envoy/Authentik route policy on the factory cluster with
 their accepted manifests
-([platform rules](../../projects/platform-factory/REVIEW.md),
+([platform rules](../../projects/home-cluster/platform/REVIEW.md),
 [factory boundary](../../projects/factory/ARCHITECTURE.md#merge-authority)).
 
 The job reads permission metadata, never App private keys or Secret values.
@@ -328,7 +328,7 @@ Read lockfiles, image/chart pins, Renovate configuration, existing update
 PRs, upstream release/security advisories and available scanner/SBOM
 artifacts. [Renovate configuration](../../renovate.json) already has Codex
 CLI extraction and Helm coverage; Envoy has compatibility holds. The
-[factory Renovate deployment](../../projects/platform/renovate/README.md) must be
+[factory Renovate deployment](../../projects/home-cluster/platform/renovate/chart/README.md) must be
 checked for activation. Do not equate configured coverage with running bots.
 
 Check kagent and its Substrate fork together, the packaged Codex harness
@@ -440,7 +440,7 @@ During [#7817's migration](https://github.com/jomcgi-org/homelab/issues/7817),
 read backup/restore receipts, retention/location metadata, identity recovery
 plans, deployment verdicts, Honeycomb trigger/SLO definitions, Prometheus
 target health and telemetry redaction tests. No database contents or
-unrestricted logs. The factory's [restore runbook](../../projects/factory-cluster/README.md)
+unrestricted logs. The factory's [restore runbook](../../projects/home-cluster/README.md)
 and [observability contract](../observability.md) define what to inspect.
 
 Ask whether each moved workload has tested restore and rollback evidence,

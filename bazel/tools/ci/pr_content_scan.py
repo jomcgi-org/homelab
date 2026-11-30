@@ -80,8 +80,8 @@ def blob_lines(mode, oid):
 
 
 GATEWAY_ROUTE_FILES = {
-    b"projects/platform-factory/substrate/resources/egress-scan/gateway-policy.yaml",
-    b"projects/platform-factory/substrate/resources/egress-scan/gateway-patch.yaml",
+    b"projects/home-cluster/platform/substrate/resources/egress-scan/gateway-policy.yaml",
+    b"projects/home-cluster/platform/substrate/resources/egress-scan/gateway-patch.yaml",
 }
 ROUTE_PORT = re.compile(r"( && destination\.port == )[0-9]+$")
 

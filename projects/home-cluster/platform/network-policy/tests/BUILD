@@ -1,0 +1,38 @@
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
+py_test(
+    name = "policies_test",
+    srcs = ["policies_test.py"],
+    # The chart targets carry their own Python tests; collect only this file.
+    args = ["$(rootpath policies_test.py)"],
+    data = [
+        "//projects:home-cluster/platform/cert-manager/resources/network-policy.yaml",
+        "//projects:home-cluster/platform/cloudnative-pg/resources/network-policy.yaml",
+        "//projects:home-cluster/platform/kargo/resources/network-policy.yaml",
+        "//projects/factory/chart",
+        "//projects/factory/db/resources:network-policy.yaml",
+        "//projects/factory/kagent-postgres/resources:network-policy.yaml",
+        "//projects/grimoire/data/resources:policy.yaml",
+        "//projects/hindsight-discord/resources:network-policy.yaml",
+        "//projects/hindsight/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/authentik/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/cfgate/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/edge/chart",
+        "//projects/home-cluster/platform/external-secrets/chart",
+        "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/grafana/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/argocd.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/kube-system.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/onepassword.yaml",
+        "//projects/home-cluster/platform/otel-collector:resources/network-policy.yaml",
+        "//projects/home-cluster/platform/prometheus-adapter:resources/network-policy.yaml",
+        "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
+        "@multitool//tools/helm",
+    ],
+    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)

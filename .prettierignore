@@ -31,7 +31,7 @@
 **/upstream/*-install.yaml
 # The vendored 1Password Connect chart is upstream bytes plus connect.patch;
 # vendor-connect.sh is its only writer.
-projects/platform/onepassword/charts/connect/**
+projects/home-cluster/platform/onepassword/chart/charts/connect/**
 
 # Storyboard objects are addressed by the SHA-256 of their exact bytes.
 # Edit deliberately and run fixtures/rehash.mjs to update their addresses.

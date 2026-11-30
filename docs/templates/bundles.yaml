@@ -21,8 +21,7 @@
     },
     "collection": {
       "paths": [
-        "projects/platform",
-        "projects/platform-factory"
+        "projects/home-cluster/platform"
       ],
       "requires": [
         {

@@ -1,6 +1,6 @@
 # Grimoire private data
 
-The [grimoire-data](../../platform-factory/grimoire-data/) Application runs
+The [grimoire-data](../data/) Application runs
 Grimoire's private database, object keys and runtime identities on the factory
 cluster. Design and reasons: [ARCHITECTURE.md](../ARCHITECTURE.md).
 
@@ -8,7 +8,7 @@ cluster. Design and reasons: [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ```bash
 ci test -- //projects/grimoire/deploy:restore_test   # restore a synthetic dump and a hub-script dump
-ci test -- //projects/platform-factory/grimoire-data:provisioning_test   # pin peers, keys and logins
+ci test -- //projects/grimoire/data:provisioning_test   # pin peers, keys and logins
 ```
 
 ## Identities and peers
@@ -94,7 +94,7 @@ A good run logs `run migration/<run id>: N objects match SHA256SUMS` and
 ### Change a grant
 
 The `grimoire-db-grants` PostSync Job runs
-[grants.sql](../../platform-factory/grimoire-data/resources/grants.sql) as
+[grants.sql](../data/resources/grants.sql) as
 `grimoire_restore` after every sync. The runtime logins read and write rows
 and call `nextval`. They cannot call `setval`, own nothing and cannot create
 objects. The Job replaces a grant made by hand, so change a grant in

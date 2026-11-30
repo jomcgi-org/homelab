@@ -36,5 +36,5 @@ result=$("$jq_bin" -r "$validator" <<<"$model")
 [[ $result == "VALIDATION_ERROR: security: action.providing references unknown hazard retired" ]]
 pruned=$("$jq_bin" '.lenses[1].ucas[0].hazards -= ["retired"]' <<<"$model")
 [[ $("$jq_bin" -r "$validator" <<<"$pruned") == "VALIDATION_OK" ]]
-# No published model is checked: projects/platform/STPA.md is stale until
+# No published model is checked: projects/home-cluster/platform/STPA.md is stale until
 # it is regenerated (HOME-262).

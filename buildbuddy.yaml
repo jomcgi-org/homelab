@@ -194,27 +194,27 @@ actions:
           # ---- 1b. tracked Python test reachability -----------------------
           python3 ./bazel/tools/ci/test_source_reachability.py
 
-          if ! git diff --quiet "$base_ref" HEAD -- projects/platform-factory/grafana; then
-            bash projects/platform-factory/grafana/tests/bootstrap.sh
+          if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/grafana; then
+            bash projects/home-cluster/platform/grafana/tests/bootstrap.sh
           fi
 
-          if ! git diff --quiet "$base_ref" HEAD -- projects/platform-factory/edge; then
-            bash projects/platform-factory/edge/tests/oidc/kind.sh
+          if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/edge; then
+            bash projects/home-cluster/platform/edge/tests/oidc/kind.sh
           fi
 
-          if ! git diff --quiet "$base_ref" HEAD -- projects/platform-factory/onepassword projects/platform/onepassword; then
-            bash projects/platform-factory/onepassword/tests/isolated.sh
+          if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/onepassword projects/home-cluster/platform/onepassword/chart; then
+            bash projects/home-cluster/platform/onepassword/tests/isolated.sh
           fi
 
           # Exercise the source flow in the pinned image on the Docker runner.
           # For main pushes origin/main is already HEAD.
           social_base="$base_ref"
           if [ "$ON_MAIN" = true ]; then social_base=HEAD~1; fi
-          if ! git diff --quiet "$social_base" HEAD -- projects/platform/authentik/factory-blueprints projects/platform/authentik/runtime projects/platform/authentik/values-factory.yaml; then
-            factory_values="$PWD/projects/platform/authentik/values-factory.yaml"
+          if ! git diff --quiet "$social_base" HEAD -- projects/home-cluster/platform/authentik/chart/factory-blueprints projects/home-cluster/platform/authentik/chart/runtime projects/home-cluster/platform/authentik/chart/values-factory.yaml; then
+            factory_values="$PWD/projects/home-cluster/platform/authentik/chart/values-factory.yaml"
             FACTORY_TEST_IMAGE=$(bazel run --config=ci @multitool//tools/yq -- -r '.authentik.global.image | .repository + ":" + .tag + "@" + .digest' "$factory_values")
             export FACTORY_TEST_IMAGE
-            projects/platform/authentik/runtime/check.sh
+            projects/home-cluster/platform/authentik/chart/runtime/check.sh
           fi
 
           # ---- 2. tests ---------------------------------------------------

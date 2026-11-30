@@ -1,6 +1,6 @@
 """Request-level acceptance for the connector route's rate limits.
 
-Renders the factory edge gateway (projects/platform-factory/edge) with the
+Renders the factory edge gateway (projects/home-cluster/platform/edge) with the
 factory's Scotland route resources (factory/resources/route.yaml), translates
 them with the pinned Envoy Gateway 1.8.3 translator, starts the pinned Envoy
 1.38.3 with the translated listener and routes (backends replaced by a direct
@@ -39,7 +39,7 @@ _CROSS_ZONE_WORKER_IP = "2a06:98c0:3600::103"
 _CHART_DIR = Path(__file__).resolve().parent
 _PROJECT = _CHART_DIR.parent
 _REPO = _PROJECT.parent.parent
-# Carried by //projects/platform-factory/edge/chart:chart and the exported
+# Carried by //projects/home-cluster/platform/edge/chart:chart and the exported
 # route file, so both sit at the same relative path in Bazel runfiles.
 _GATEWAY_DIR = _REPO / "projects" / "platform-factory" / "edge" / "chart"
 _FACTORY_ROUTE = _PROJECT / "factory" / "resources" / "route.yaml"

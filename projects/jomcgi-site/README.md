@@ -339,7 +339,7 @@ path and the check is omitted. Any Job's failure fails the sync. See
 [the verification contract](ARCHITECTURE.md) for coverage and data freshness.
 
 Both Applications are listed through `deploy/kustomization.yaml`, which
-`projects/platform-factory/kustomization.yaml` includes. CI write-back moves
+`projects/home-cluster/platform/kustomization.yaml` includes. CI write-back moves
 the dev pin (`application.yaml`) on every chart change. The prod pin
 (`application-prod.yaml`) moves only by PR, after the same chart is verified
 on `next.jomcgi.dev`: that PR is the promotion. The Jobs read 1Password item

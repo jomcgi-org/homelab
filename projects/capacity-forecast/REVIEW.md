@@ -1,1 +1,1 @@
-Includes: projects/platform-factory/REVIEW.md
+Includes: projects/home-cluster/platform/REVIEW.md

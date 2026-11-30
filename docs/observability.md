@@ -6,7 +6,7 @@ The factory home cluster has two telemetry paths:
   `factory-grafana.jomcgi.dev`. Alertmanager sends firing alerts through
   alert-relay to the homelab Discord channel.
 - **Honeycomb.** One OpenTelemetry Collector chart
-  (`projects/platform/otel-collector/`, applied with `values.yaml` then
+  (`projects/home-cluster/platform/otel-collector/chart/`, applied with `values.yaml` then
   `values-factory.yaml`) runs a trace gateway, a node DaemonSet for
   warning-and-above pod logs and node metrics, and a cluster agent for
   API server metrics and Kubernetes events.
@@ -87,18 +87,18 @@ namespaces, and anything below WARN, still stay only in the pod logs.
 ## Alerting
 
 Prometheus evaluates
-`projects/platform-factory/prometheus/resources/rules.yml`. The
-[Alerts section](../projects/factory-cluster/README.md#alerts) of the
+`projects/home-cluster/platform/prometheus/resources/rules.yml`. The
+[Alerts section](../projects/home-cluster/README.md#alerts) of the
 factory cluster README lists each alert, the Discord path and the runbooks.
 
 ## Configuration
 
 - Collector chart and default admission policy:
-  `projects/platform/otel-collector/values.yaml`
+  `projects/home-cluster/platform/otel-collector/chart/values.yaml`
 - Factory overrides, trace allowlist, sampling, pod-log namespaces and
-  scrape jobs: `projects/platform/otel-collector/values-factory.yaml`
+  scrape jobs: `projects/home-cluster/platform/otel-collector/chart/values-factory.yaml`
 - Prometheus, Alertmanager and alert-relay:
-  `projects/platform-factory/prometheus/`
+  `projects/home-cluster/platform/prometheus/`
 
 ## Factory health
 
@@ -108,4 +108,4 @@ health as static data, refreshed every 2 minutes and cached for 60 s
 See [factory-public](../projects/factory-public/README.md#factory-health).
 `FactoryHealthUnhealthy` and `FactoryHealthStale` alert on its `status` and
 `generatedAt`
-([runbook](../projects/factory-cluster/README.md#factoryhealthunhealthy-factoryhealthstale)).
+([runbook](../projects/home-cluster/README.md#factoryhealthunhealthy-factoryhealthstale)).

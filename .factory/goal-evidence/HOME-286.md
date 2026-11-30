@@ -4,11 +4,11 @@
    check both rendered kinds and their release namespace. The Storyboard
    deployment disables the pair because its destination is the factory platform
    namespace (`projects/factory-storyboard/deploy/application.yaml`).
-3. `projects/platform-factory/kustomization.yaml` registers the application
+3. `projects/home-cluster/platform/kustomization.yaml` registers the application
    owners. The Scotland connector Application syncs its pair from
    `projects/scotland-connector/factory/resources`. The Grimoire data
    Application syncs its pair from
-   `projects/platform-factory/grimoire-data/resources/kustomization.yaml`.
+   `projects/grimoire/data/resources/kustomization.yaml`.
    The factory root syncs the production site pair through
    `projects/jomcgi-site/deploy/kustomization.yaml` at wave 5, after the
    production Application at wave 4. Its chart values disable the helper so

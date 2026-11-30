@@ -56,24 +56,24 @@ run_check() {
 
 # A platform chart outside both registry lists must fail closed.
 repo=$(new_repo missing-platform)
-add_chart "$repo" projects/platform/scratch
+add_chart "$repo" projects/home-cluster/platform/scratch
 status=$(run_check "$repo" "$repo/output")
 expect_status "unregistered platform chart fails" 1 "$status"
 expect_contains "missing platform chart is named" \
-	"missing chart admissibility coverage: projects/platform/scratch" "$repo/output"
+	"missing chart admissibility coverage: projects/home-cluster/platform/scratch" "$repo/output"
 
 # A platform chart's direct render registration covers its Chart.yaml.
 repo=$(new_repo registered-platform)
-add_chart "$repo" projects/platform/registered
-printf 'MANIFEST_SETS = [\n    "//projects/platform/registered:manifests/all.yaml",\n]\n' \
+add_chart "$repo" projects/home-cluster/platform/registered
+printf 'MANIFEST_SETS = [\n    "//projects/home-cluster/platform/registered:manifests/all.yaml",\n]\n' \
 	>"$repo/bazel/helm/BUILD"
 status=$(run_check "$repo" "$repo/output")
 expect_status "registered platform render passes" 0 "$status"
 
 # A directory-level documented skip covers a chart that renders nothing.
 repo=$(new_repo skipped-platform)
-add_chart "$repo" projects/platform/skipped
-printf 'SKIPPED_MANIFEST_SETS = {\n    "projects/platform/skipped": "Fixture skip.",\n}\n' \
+add_chart "$repo" projects/home-cluster/platform/skipped
+printf 'SKIPPED_MANIFEST_SETS = {\n    "projects/home-cluster/platform/skipped": "Fixture skip.",\n}\n' \
 	>"$repo/bazel/helm/BUILD"
 status=$(run_check "$repo" "$repo/output")
 expect_status "directory skip passes" 0 "$status"
@@ -90,8 +90,8 @@ expect_status "library skip passes" 0 "$status"
 
 # Helm dependencies downloaded below charts/ are not first-party sources.
 repo=$(new_repo vendored-dependency)
-add_chart "$repo" projects/platform/parent/charts/dependency
-add_chart "$repo" projects/platform/parent/charts/chart
+add_chart "$repo" projects/home-cluster/platform/parent/charts/dependency
+add_chart "$repo" projects/home-cluster/platform/parent/charts/chart
 status=$(run_check "$repo" "$repo/output")
 expect_status "vendored chart dependencies are excluded" 0 "$status"
 

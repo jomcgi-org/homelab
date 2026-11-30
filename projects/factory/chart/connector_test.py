@@ -1123,7 +1123,7 @@ def test_reaper_uses_its_own_database_login():
 
 
 def test_reaper_serves_metrics_for_the_demand_census():
-    # Prometheus scrapes this port (platform-factory/prometheus/resources
+    # Prometheus scrapes this port (home-cluster/platform/prometheus/resources
     # prometheus.yml job factory-reaper, admitted by name in its network
     # policies).
     docs = _render()

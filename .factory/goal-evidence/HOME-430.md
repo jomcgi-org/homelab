@@ -1,4 +1,4 @@
-1. In `projects/platform-factory/substrate/resources/patches/postgres.yaml:53`,
+1. In `projects/home-cluster/platform/substrate/resources/patches/postgres.yaml:53`,
    `public.scoped_reaper_actors()` selects the actor's atespace, name and proto
    from the same row. The two-column `public.reaper_actors()` at line 48 keeps
    the previous startup hook compatible with the persistent database during

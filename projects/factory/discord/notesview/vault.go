@@ -4,7 +4,7 @@
 // holds a read-only key on bucket bosun-notes and reads only the prefix of
 // the server named by the URL's first path segment. .trash/ and .history/
 // never appear. Who may open a server's pages is the edge's decision
-// (projects/platform-factory/edge/chart/templates/notes-route.yaml).
+// (projects/home-cluster/platform/edge/chart/templates/notes-route.yaml).
 package notesview
 
 import (

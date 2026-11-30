@@ -915,8 +915,8 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	"$real_git" -C "$workflow_root" update-ref refs/remotes/origin/main HEAD
 	case "$scenario" in
 	social-pr)
-		mkdir -p "$workflow_root/projects/platform/authentik/factory-blueprints"
-		printf 'version: 1\n' >"$workflow_root/projects/platform/authentik/factory-blueprints/factory-social.yaml"
+		mkdir -p "$workflow_root/projects/home-cluster/platform/authentik/chart/factory-blueprints"
+		printf 'version: 1\n' >"$workflow_root/projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-social.yaml"
 		;;
 	app-only) printf 'targetRevision: 1.0.1\n' >"$workflow_root/projects/service/deploy/application.yaml" ;;
 	empty | missing-parent) ;;
@@ -948,7 +948,7 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	fi
 	# Relative workflow tools record their invocation without running build or
 	# publish code. No network, credentials or real snapshot cleanup is used.
-	for tool in bazel/images/generate-push-all.sh bazel/helm/ci-diff-manifests.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/images/validate-generate-scripts.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh projects/platform/authentik/runtime/check.sh; do
+	for tool in bazel/images/generate-push-all.sh bazel/helm/ci-diff-manifests.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/images/validate-generate-scripts.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh projects/home-cluster/platform/authentik/chart/runtime/check.sh; do
 		mkdir -p "$workflow_root/${tool%/*}"
 		printf '#!/usr/bin/env bash\nprintf "tool %%s\\n" "$0" >> "$TRACE"\n' >"$workflow_root/$tool"
 		chmod +x "$workflow_root/$tool"

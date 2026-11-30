@@ -11,10 +11,10 @@ filegroup(
     visibility = [
         "//projects/factory/chart:__pkg__",
         "//projects/factory/chart/admission:__pkg__",
+        "//projects/factory/db:__pkg__",
         "//projects/factory/harness/claude:__pkg__",
         "//projects/factory/harness/codex:__pkg__",
-        "//projects/platform-factory/factory-db:__pkg__",
-        "//projects/platform/authentik:__pkg__",
+        "//projects/home-cluster/platform/authentik/chart:__pkg__",
     ],
 )
 

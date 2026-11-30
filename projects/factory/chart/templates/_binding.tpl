@@ -39,10 +39,10 @@ metadata:
     {{- include "factory.labels" $ | nindent 4 }}
     factory.jomcgi.dev/repository: {{ $r.name }}
     # Substrate's worker egress policy selects worker pods only in namespaces
-    # with this label (projects/platform-factory/substrate).
+    # with this label (projects/home-cluster/platform/substrate).
     factory.jomcgi.dev/substrate-workers: "true"
     # gVisor workers need SYS_ADMIN and no seccomp profile, which the cluster
-    # default (projects/factory-cluster/nodes/pod-security.yaml) forbids.
+    # default (projects/home-cluster/nodes/pod-security.yaml) forbids.
     pod-security.kubernetes.io/enforce: privileged
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
@@ -232,7 +232,7 @@ spec:
 # No Agent references this policy: an actor gets the route only when a later
 # change adds `workers-ai` to its egressPolicyRefs. The gateway refuses every
 # request to this origin except a POST to a Clef or Clairic run path
-# (projects/platform-factory/substrate/resources/atenet-egress-config.yaml).
+# (projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml).
 apiVersion: api.kagent.dev/v1alpha3
 kind: EgressPolicy
 metadata:
@@ -279,7 +279,7 @@ spec:
 {{- $_ := set $names $server.name true }}
 ---
 {{- if $server.hindsight }}
-# Shared long-term memory (projects/platform-factory/hindsight). The egress
+# Shared long-term memory (projects/hindsight). The egress
 # gateway injects the token from the Secret; the actor holds a placeholder.
 # The controller cannot reach Hindsight, so the agent lists tools at run time.
 {{- end }}

@@ -10,7 +10,7 @@ load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The application charts on the factory cluster: each ../<project>/deploy
-# entry in projects/platform-factory/kustomization.yaml except the factory.
+# entry in projects/home-cluster/platform/kustomization.yaml except the factory.
 # Each sets content_rules = True on its argocd_app, which creates the marker.
 APPLICATIONS = [
     "capacity-forecast",

@@ -81,7 +81,7 @@ kagent:
     image:
       tag: "1.0.1@sha256:ce5c3a9a05d1292afa3d94c3aaf1547feac4389fe4181840acb8d54179da6128"
     # The edge publishes factory-agents.jomcgi.dev with route-specific OIDC
-    # access-token forwarding (projects/platform-factory/edge).
+    # access-token forwarding (projects/home-cluster/platform/edge).
     route:
       enabled: false
 
@@ -126,7 +126,7 @@ postgres:
     endpoints: []
     port: 5432
 
-# Agent Substrate, installed separately (projects/platform-factory/substrate).
+# Agent Substrate, installed separately (projects/home-cluster/platform/substrate).
 substrate:
   namespace: ate-system
   credentialProvider:
@@ -143,9 +143,9 @@ substrate:
 
 networkPolicy:
   # CiliumNetworkPolicies for the kagent namespace, under the cluster-wide
-  # default-deny (projects/platform-factory/network-policy/).
+  # default-deny (projects/home-cluster/platform/network-policy/).
   cilium: true
-  # The authenticated Envoy edge (projects/platform-factory/edge).
+  # The authenticated Envoy edge (projects/home-cluster/platform/edge).
   edge:
     namespace: edge
     matchLabels:
@@ -443,7 +443,7 @@ agents:
 # public download origins to this coding binding. Enable in deploy values
 # only after CI publishes a chart version that supports this field.
 # Optional memory: {url, secret, tools} binds the Agent to a Hindsight MCP
-# endpoint (projects/platform-factory/hindsight) as RemoteMCPServer `memory`,
+# endpoint (projects/hindsight) as RemoteMCPServer `memory`,
 # limited to `tools`, and adds files/memory-prompt.txt to its prompt. The
 # Secret must exist first: kagent rejects the Agent while it is missing.
 # Omit codexCodeMode for ordinary bindings. Explicit false and true select
@@ -551,7 +551,7 @@ discord:
     # The gateway connection. Turn it on only after the bot token exists, and
     # only one process uses that token, so no message gets two replies.
     enabled: false
-    # Created by projects/platform-factory/hindsight-discord's consumer
+    # Created by projects/hindsight-discord's consumer
     # Application, with the Hindsight tenant key Secret.
     namespace: factory-discord
     # Bosun's application: fields client-id, client-secret and token.
@@ -1696,7 +1696,7 @@ reviewer:
 #   `cron` and `prompt` (the itsaplan bootstrap writes it).
 # Before the first enable: add the namespace to kagent.rbac.namespaces and to
 # Substrate's credentialProvider.namespacePolicies
-# (projects/platform-factory/substrate/values/substrate.yaml).
+# (projects/home-cluster/platform/substrate/values/substrate.yaml).
 planner:
   enabled: false
   # The repositories entry (by name) the planner reads.

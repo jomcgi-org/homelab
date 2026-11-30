@@ -27,7 +27,7 @@ _SUBSTRATE_NETWORK_POLICY = Path(
     os.environ.get(
         "SUBSTRATE_NETWORK_POLICY",
         _CHART_DIR.parents[2]
-        / "projects/platform-factory/substrate/resources/network-policy.yaml",
+        / "projects/home-cluster/platform/substrate/resources/network-policy.yaml",
     )
 )
 _KEEP = {
@@ -1050,7 +1050,7 @@ def test_binding_workspace_holds_only_placeholders() -> None:
 
 def test_egress_gateway_admits_every_rendered_egress_origin() -> None:
     # An EgressPolicy admits an origin per actor, but the egress gateway's own
-    # Cilium policy (platform-factory/substrate) must also allow its name, or
+    # Cilium policy (home-cluster/platform/substrate) must also allow its name, or
     # every request times out at the gateway (HOME-19's toolchain did).
     gateway = next(
         d

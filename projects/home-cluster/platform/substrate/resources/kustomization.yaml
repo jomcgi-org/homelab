@@ -1,0 +1,315 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Agent Substrate 1.0.1 from the kagent-dev fork, the release line kagent
+# v1.0.1 uses: its four Helm charts rendered by ../render-upstream.sh with ../values/
+# into upstream/, every image pinned by digest, plus the fork's bundled
+# PostgreSQL. ateapi, atecontroller, atelet and the WorkerPool CRD come from
+# the jomcgi-org/substrate fork (render-upstream.sh, "fork overlay"). The
+# patches below and the files beside this one are what this
+# cluster adds; the generated CA and JWT pools and the snapshot store's key
+# come from projects/home-cluster/bootstrap-substrate.sh.
+resources:
+  - upstream/substrate-crds/ate.dev_csidriverconfigs.yaml
+  - upstream/substrate-crds/ate.dev_sandboxconfigs.yaml
+  - upstream/substrate-crds/ate.dev_workerpools.yaml
+  - upstream/substrate-podcert/pod-certificate-controller.yaml
+  - upstream/substrate-atelet/atelet.yaml
+  - upstream/substrate/namespace.yaml
+  # ate-controller's only Secret grant is the ate-system Role for
+  # egress-mitm-ca-pool. The chart binds its worker controller cluster-wide:
+  # it watches pods, Deployments and WorkerPools across worker namespaces,
+  # and reconciles cluster-scoped SandboxConfigs and ClusterTrustBundles.
+  - upstream/substrate/role.yaml
+  - upstream/substrate/sandboxconfig-validation.yaml
+  - upstream/substrate/sandboxconfig-gvisor.yaml
+  - upstream/substrate/ate-api-config.yaml
+  - upstream/substrate/ate-api-server-envvars.yaml
+  - upstream/substrate/ate-api-server.yaml
+  - upstream/substrate/ate-client.yaml
+  - upstream/substrate/ate-idp-server.yaml
+  - upstream/substrate/ate-controller.yaml
+  - upstream/substrate/atenet-router.yaml
+  - upstream/substrate/atenet-egress.yaml
+  - upstream/substrate/k8s-credential-provider.yaml
+  # Ingress-only NetworkPolicies; network-policy.yaml adds egress under the
+  # cluster-wide default-deny.
+  - upstream/substrate/ate-system-networkpolicies.yaml
+  - upstream/postgres.yaml
+  - api-server-config.yaml
+  - snapshot-store.yaml
+  - garage-snapshots.yaml
+  - sandboxconfig-microvm.yaml
+  - microvm-assets.yaml
+  - microvm-actor-spike.yaml
+  - microvm-spike.yaml
+  # gVisor sandbox fork (README "gVisor sandbox fork"): wired, but the worker
+  # holds no seed, the conformance Job is suspended and no template sets
+  # fork_config, so ForkSeed (on since step 7) starts no fork.
+  - ../gvisor-fork
+  # Deferred, not deployed (Joe, 2026-11-24, egress-scan/ARCHITECTURE.md
+  # "Decided" 9): engine-gate (../egress-scan/gate/manifests), its provisioning
+  # and teardown Jobs (../egress-scan/gate/provision) and the admission guard of
+  # its ServiceAccount (../egress-scan/gate/guard). The source stays in the
+  # repository. To deploy the gate again, read egress-scan/gate/README.md: it
+  # lists what to restore (this list, the router grant, the Prometheus pieces).
+  - network-policy.yaml
+  - kagent-identity-guard.yaml
+  - ghcr-pull-secret.yaml
+
+components:
+  - egress-scan
+
+configMapGenerator:
+  # Keep the upstream gateway policy and add the private receiver's mTLS route.
+  # resources_test.py checks drift against the pinned upstream configuration.
+  - name: atenet-egress-guard-config
+    namespace: ate-system
+    files:
+      - config.yaml=atenet-egress-config.yaml
+  # The microVM asset pins and the script that stages them (microvm-assets.yaml).
+  - name: microvm-assets
+    namespace: ate-system
+    files:
+      - assets.json=microvm-assets/assets.json
+      - stage.py=microvm-assets/stage.py
+  # The actor smoke test and its template (microvm-actor-spike.yaml).
+  - name: microvm-actor-spike
+    namespace: ate-system
+    files:
+      - spike.py=microvm-actor-spike/spike.py
+      - template.yaml=microvm-actor-spike/template.yaml
+  # The bundled PostgreSQL's roles and schema (pkg/postgressetup).
+  - name: postgres-setup
+    namespace: ate-system
+    files:
+      - setup.sql=upstream/postgres-setup.sql
+
+secretGenerator:
+  # The connection strings the substrate chart reads from these two Secrets,
+  # as the fork's hack/install-postgres.sh writes them. They hold no
+  # credential: each login authenticates with the pod certificate the strings
+  # name (pg_hba.conf in upstream/postgres.yaml).
+  - name: substrate-postgres-readwrite
+    namespace: ate-system
+    options:
+      disableNameSuffixHash: true
+    literals:
+      - readWriteConnectionString=postgresql://substrate_readwrite_user@postgres.ate-system.svc:5432/atepg?sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem&sslcert=/run/postgres.podcert.ate.dev/substrate_readwrite_user.pem&sslkey=/run/postgres.podcert.ate.dev/substrate_readwrite_user.pem
+  - name: substrate-postgres-owner
+    namespace: ate-system
+    options:
+      disableNameSuffixHash: true
+    literals:
+      - ownerConnectionString=postgresql://substrate_owner_user@postgres.ate-system.svc:5432/atepg?sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem&sslcert=/run/postgres.podcert.ate.dev/substrate_owner_user.pem&sslkey=/run/postgres.podcert.ate.dev/substrate_owner_user.pem
+
+patches:
+  # The generated config name changes with its content, so the gateway rolls.
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: atenet-egress-agentgateway-config
+        namespace: ate-system
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: atenet-egress
+        namespace: ate-system
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: config
+                configMap:
+                  name: atenet-egress-guard-config
+  # The credential provider's Secret reader ClusterRole is bound per namespace
+  # instead of cluster-wide: the kagent install binds it in kagent with a
+  # RoleBinding, so the provider can read no other namespace's Secrets.
+  - patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: k8s-credential-provider-secret-reader
+  # Removing or renaming this Application must not take the cluster's Substrate
+  # state with it: the CRDs (every WorkerPool and SandboxConfig), the
+  # namespaces holding bootstrap-substrate.sh's keys, and the snapshot volume.
+  # The postgres volume comes from a volumeClaimTemplate, which ArgoCD does not
+  # own.
+  - target:
+      kind: (CustomResourceDefinition|Namespace|PersistentVolumeClaim)
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: not-used
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  # The chart sets the OTEL exporters on every component but the credential
+  # provider, which then retries an OTLP push to localhost:4317; turn it off
+  # here too, as values/common.yaml does for the rest.
+  - target:
+      kind: Deployment
+      name: k8s-credential-provider
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: k8s-credential-provider
+      spec:
+        template:
+          spec:
+            containers:
+              - name: k8s-credential-provider
+                env:
+                  - name: OTEL_TRACES_EXPORTER
+                    value: none
+                  - name: OTEL_METRICS_EXPORTER
+                    value: none
+                  - name: OTEL_LOGS_EXPORTER
+                    value: none
+  # The bundled PostgreSQL, sized for this cluster, with its role setup run on
+  # every start rather than by an installer over kubectl exec.
+  - path: patches/postgres.yaml
+  # Private ghcr.io pulls through a kubelet credential plugin (HOME-539).
+  - path: patches/atelet-image-credentials.yaml
+  # Memory requests at the 99th-percentile working set plus 10% (14-16 Nov);
+  # the limits stay. The API server peaked at 68Mi against the chart's 256Mi,
+  # and its snapshot plugin, which the chart leaves without resources, at
+  # 37Mi.
+  - target:
+      kind: Deployment
+      name: ate-api-server
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ate-api-server
+      spec:
+        template:
+          spec:
+            initContainers:
+              - name: objectstore-plugin
+                resources:
+                  requests:
+                    memory: 48Mi
+            containers:
+              - name: ate-api-server
+                resources:
+                  requests:
+                    memory: 80Mi
+  # atelet peaked at 116Mi against 256Mi. Its snapshot plugin bursts while
+  # sandboxes snapshot: median 20Mi, above 256Mi a fifth of the time, 90th
+  # percentile 528Mi and peak 915Mi (14-16 Nov), against 128Mi. It is
+  # requested at the 90th percentile; a larger burst uses free node memory,
+  # then zram swap.
+  - target:
+      kind: DaemonSet
+      name: atelet
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: atelet
+      spec:
+        template:
+          spec:
+            initContainers:
+              - name: objectstore-plugin
+                resources:
+                  requests:
+                    memory: 544Mi
+            containers:
+              - name: atelet
+                resources:
+                  requests:
+                    memory: 80Mi
+  # The agentgateways peaked at 24Mi (router) and 39Mi (egress) over
+  # 14-16 Nov against 128Mi each; the 1Gi limits stay.
+  - target:
+      kind: Deployment
+      name: atenet-router
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: atenet-router
+      spec:
+        template:
+          spec:
+            containers:
+              - name: agentgateway
+                resources:
+                  requests:
+                    memory: 32Mi
+  - target:
+      kind: Deployment
+      name: atenet-egress
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: atenet-egress
+      spec:
+        template:
+          spec:
+            containers:
+              - name: agentgateway
+                resources:
+                  requests:
+                    memory: 48Mi
+  # The chart sets no resources on the IdP server, so its pods were BestEffort.
+  # Measured 1m CPU and 9-23Mi per pod on 2026-11-16 (HOME-139).
+  - target:
+      kind: Deployment
+      name: ate-idp-server
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ate-idp-server
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ate-idp-server
+                resources:
+                  requests:
+                    cpu: 10m
+                    memory: 48Mi
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: 20Gi
+  - target:
+      kind: Deployment
+      name: podcertificate-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --postgres-client=factory/factory-reaper=factory_reaper
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --postgres-client=grafana/runbook-kagent-revert=factory_reaper
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --postgres-client=factory/factory-connector=factory_reaper
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --postgres-client=factory/factory-reviewer=factory_reaper
+  - target:
+      kind: ConfigMap
+      name: postgres-config
+    patch: |-
+      - op: replace
+        path: /data/pg_hba.conf
+        value: |
+          local all all trust
+          hostssl all postgres all reject
+          hostssl atepg substrate_owner_user,substrate_readwrite_user,factory_reaper all cert

@@ -6,7 +6,7 @@ Cloudflare R2 bucket `factory-public`, which is public at
 factory Helm library's `buckets:` field
 ([library README](../shared/helm/factory-library/README.md), HOME-137).
 Argo CD deploys it in namespace `factory-public` through
-`projects/platform-factory/kustomization.yaml`.
+`projects/home-cluster/platform/kustomization.yaml`.
 
 ```mermaid
 flowchart LR
@@ -105,7 +105,7 @@ Until that item exists, `jomcgi-site-worker` is `down`.
 
 The factory Prometheus alerts on the public file:
 `FactoryHealthUnhealthy` and `FactoryHealthStale`
-([runbook](../factory-cluster/README.md#factoryhealthunhealthy-factoryhealthstale)).
+([runbook](../home-cluster/README.md#factoryhealthunhealthy-factoryhealthstale)).
 
 ### Alert check
 
@@ -127,7 +127,7 @@ rollout:
 
 The `cloudflare-exporter` Deployment checks the `factory-health-cloudflare`
 token every minute, for the `CloudflareCredentialRefused` alert
-([runbook](../factory-cluster/README.md#factoryegressipchanged-cloudflarecredentialrefused)).
+([runbook](../home-cluster/README.md#factoryegressipchanged-cloudflarecredentialrefused)).
 `templates/cloudflare-exporter.yaml` passes it `files/cloudflare_exporter.py`,
 a copy of the Prometheus script that `public_test` checks byte for byte.
 The check reads the Worker's deployments. The exporter writes nothing and

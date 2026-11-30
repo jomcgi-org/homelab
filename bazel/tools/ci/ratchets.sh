@@ -7,6 +7,6 @@ if [[ $# -ne 2 || -z "$1" || -z "$2" ]]; then
 fi
 python3 ./bazel/tools/ci/chart_version_guard.py "$1" "$2"
 python3 ./bazel/tools/ci/source_ratchet.py "$1" "$2"
-if [[ -d projects/factory-cluster/nodes ]]; then
+if [[ -d projects/home-cluster/nodes ]]; then
 	bash bazel/tools/ci/factory-node-controls.sh
 fi

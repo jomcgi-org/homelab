@@ -59,11 +59,11 @@ func TestIncludesAfterOptionalTitle(t *testing.T) {
 }
 
 func TestLoadRulesResolvesFactoryTitleIncludes(t *testing.T) {
-	for _, dir := range []string{"factory", "factory-cluster"} {
+	for _, dir := range []string{"factory", "home-cluster"} {
 		t.Run(dir, func(t *testing.T) {
 			// The factory rule files begin with an H1, a blank line and Includes.
 			scoped := "projects/" + dir + "/REVIEW.md"
-			platform := "projects/platform-factory/REVIEW.md"
+			platform := "projects/home-cluster/platform/REVIEW.md"
 			gh := &baseRules{head: "base-1", files: map[string]string{
 				"REVIEW.md": "Root rules.",
 				scoped:      "# Review: the factory\n\nIncludes: " + platform + "\n\nFactory rules.",

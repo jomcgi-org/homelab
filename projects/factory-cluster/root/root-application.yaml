@@ -1,5 +1,5 @@
 # The factory cluster's root Application, synced by factory-root
-# (../factory-root-application.yaml). It syncs projects/factory-cluster, whose
+# (../factory-root-application.yaml). It syncs projects/home-cluster, whose
 # kustomization lists the factory platform tree.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -15,7 +15,7 @@ spec:
   source:
     repoURL: https://github.com/jomcgi-org/homelab.git
     targetRevision: HEAD
-    path: projects/factory-cluster
+    path: projects/home-cluster
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd

@@ -1298,7 +1298,7 @@
             }
           },
           "memory": {
-            "description": "Bind the Agent to a Hindsight MCP endpoint (projects/platform-factory/hindsight); the egress gateway injects the token.",
+            "description": "Bind the Agent to a Hindsight MCP endpoint (projects/hindsight); the egress gateway injects the token.",
             "type": "object",
             "required": ["url", "secret", "tools"],
             "additionalProperties": false,

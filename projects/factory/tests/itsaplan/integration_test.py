@@ -202,7 +202,7 @@ def test_upstream_factory_contracts(tmp_path):
                     os.environ.get(
                         "CLAIMS_TEST",
                         connector.parents[1]
-                        / "platform-factory/kagent-postgres/resources/claims_test.sql",
+                        / "factory/kagent-postgres/resources/claims_test.sql",
                     ),
                 ],
                 env=env,

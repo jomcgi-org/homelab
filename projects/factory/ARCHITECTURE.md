@@ -33,7 +33,7 @@ flowchart LR
 | connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
 | taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
 | kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork ce4e068bc4a0 | Tasks and session messages | Controller ServiceAccount |
-| Agent Substrate | Isolates actors and injects credentials at egress | `../platform-factory/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `1e7a877d0` | Workspace traffic | Actor identity and credentials scoped by policy |
+| Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `1e7a877d0` | Workspace traffic | Actor identity and credentials scoped by policy |
 | browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
 | toolchain | Installs local checks for the coding binding | `toolchain/` | Built from this repo | Tool downloads | None |
 | push-guard | Inspects blobs before forwarding factory work branches | `push-guard/` | Staged receiver hook | Private fingerprint index and Git objects | Upstream Git write credential |
@@ -43,7 +43,10 @@ flowchart LR
 | broker | Relays model calls and mints repository credentials | `broker/` | Built from this repo | Actor requests | Codex OAuth grant, author App private key and optional Claude OAuth token |
 | reviewer | Publishes the independent required check | `reviewer/` | Built from this repo | PR content and review replies | Projected ServiceAccount token and scoped reviewer installation token |
 | GitHub | Owns PRs, checks and the merge queue | External service | Hosted | Branches and PRs | GitHub App installations |
-| Hindsight | Stores reusable coding lessons | `../platform-factory/hindsight/` | Image 1.2.1, embeddings `mongodb/voyage-4-large`, decision model `typesafe/jev-1.14` | Recalled and retained text | Database and model credentials |
+| Hindsight | Stores reusable coding lessons | `../hindsight/` | Image 1.2.1, embeddings `mongodb/voyage-4-large`, decision model `typesafe/jev-1.14` | Recalled and retained text | Database and model credentials |
+| db | The factory's CNPG Cluster (itsaplan, later the connector) and its Secrets | `db/` | CNPG operator | Database clients in the factory namespaces | Generated database logins |
+| kagent-postgres | kagent's CNPG Cluster and the Secrets the factory chart reads | `kagent-postgres/` | CNPG operator | kagent controller queries | Generated database logins |
+| buckets | The factory namespace's Garage bucket keys | `buckets/` | Garage | None | Garage bucket keys |
 | discord | Routes mentions to Bosun | `discord/` | Built from this repo | Discord messages | Bot token and Discord memory access |
 | observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects) to Discord server agents (HOME-504) | `observe/` | Built from this repo | Log lines, events and object text | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps |
 | alert-relay | Forwards Alertmanager notifications to Discord | `alert-relay/` | Built from this repo | Alertmanager webhooks | Discord webhook URL |
@@ -437,7 +440,7 @@ The gateway refuses each request to `api.cloudflare.com` with 403, with one
 exception: a `POST` to the homelab account's run path for
 `@cf/cloudflare/clef`, `clef-flash`, `clef-omni` or `clairic`. The guard is on
 the catch-all HTTPS route in
-`projects/platform-factory/substrate/resources/atenet-egress-config.yaml`. It
+`projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml`. It
 reads `destination.hostname`, the value that authorizes the request and selects
 the token. A route matched by hostname misses `API.cloudflare.com`, which that
 value still admits. The egress scan does not read these request bodies: its
@@ -446,7 +449,7 @@ HTTPS policy names `api.abliteration.ai` only.
 ### Memory
 
 `repositories[].memory` binds one coding binding's Agent to Hindsight
-(`projects/platform-factory/hindsight`) as RemoteMCPServer `memory`, limited
+(`projects/hindsight`) as RemoteMCPServer `memory`, limited
 to `recall`. Hindsight wraps recalled text in an untrusted block. The memory prompt asks
 the coder for an optional lesson and head SHA in its final result. On observing
 that head merge, the connector queues the lesson with issue and PR tags. Review bindings do not inherit it. The
@@ -500,26 +503,26 @@ keeps serving.
   hold vectors, the reverts are enough. After the first retain, re-embed
   first; no API pod has to run:
 
-  1. `kubectl apply -f projects/platform-factory/hindsight/recovery/reembed-local.yaml`
+  1. `kubectl apply -f projects/hindsight/recovery/reembed-local.yaml`
      re-embeds every row with the local model. ArgoCD never applies this Job.
   2. Merge the reverts.
   3. In the running pod, run `hindsight-admin reembed --all-schemas --finish`.
 
-`projects/platform-factory/hindsight/rollback_test.py` runs these steps in the
+`projects/hindsight/rollback_test.py` runs these steps in the
 deployed image without network, from 1,024-dimensional vectors, and
 `keys_test` pins the recovery Job to its settings.
 
 #### Bank configuration
 
 **Schema v1.** Every new bank starts from
-`projects/platform-factory/hindsight/resources/bank-template.json`, which the
+`projects/hindsight/resources/bank-template.json`, which the
 Deployment passes as `HINDSIGHT_API_DEFAULT_BANK_TEMPLATE`
 ([HOME-183](https://factory-plan.jomcgi.dev/factory/issue/HOME-183)). Its
 retain mission keeps reusable lessons, incidents, decisions and pointers with
 their issue, PR or commit, and drops chatter, logs and credentials. Two label
 groups have `tag: true`, so extraction tags each fact. `app:<path>` names the
 one project the fact is mainly about: a directory under `projects/`,
-`projects/platform/`, `projects/platform-gke/` or `projects/platform-factory/`,
+`projects/home-cluster/platform/`, `projects/platform-gke/` or `projects/home-cluster/platform/`,
 or one of those three groups' own roots. `kind:` is `lesson`, `incident`,
 `decision` or `reference`. Consolidation builds observations per `app:*`
 tag. Hindsight puts every tag a scope glob matches into one scope, so `app`
@@ -551,7 +554,7 @@ The bank is the URL path (`/mcp/homelab/`). The homelab binding uses this bank. 
 instruction: the prompt says the repository, issue and CI win.
 
 Discord memory has a separate process, database and REST tenant key under
-[`hindsight-discord`](../platform-factory/hindsight-discord/README.md)
+[`hindsight-discord`](../hindsight-discord/README.md)
 ([HOME-163](https://factory-plan.jomcgi.dev/factory/issue/HOME-163)). It calls
 DeepSeek through the dedicated OpenRouter credential. Its manifests disable
 MCP and admit only namespace `factory-discord`. The linked runbook records
@@ -588,7 +591,7 @@ Job stopped the factory sync three times on 2026-11-26.
 The connector uses separate identities to claim coding work and coordinate issue updates.
 
 - **Data.** PostgreSQL is the CNPG Cluster `factory-db` in its own namespace
-  (`projects/platform-factory/factory-db`): two instances, WAL and daily
+  (`projects/factory/db`): two instances, WAL and daily
   base backups to Garage bucket `factory-db-backups`. Its roles and databases
   are declared (managed roles, a `Database` object), so it has no superuser
   login; a setup Job writes `DATABASE_URL` Secrets `factory-itsaplan-db` and
@@ -1216,8 +1219,8 @@ HTTP 403. The kagent backend must also receive the operator’s bearer token.
 The PR runner's kernel has no key sysctls, so the test skips there; HOME-421
 runs it in CI, and a live check after rollout covers the five hosts
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-291#comment-4159)).
-[Session assertions](../platform-factory/edge/tests/oidc/session.py) ·
-[Route and backend setup](../platform-factory/edge/tests/oidc/run.sh)
+[Session assertions](../home-cluster/platform/edge/tests/oidc/session.py) ·
+[Route and backend setup](../home-cluster/platform/edge/tests/oidc/run.sh)
 
 | Who | How |
 | --- | --- |

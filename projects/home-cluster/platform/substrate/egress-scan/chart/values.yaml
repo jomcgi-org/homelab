@@ -1,0 +1,40 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan
+  digest: "" # Supplied by the image build during packaging.
+
+# The detector of the scanner: exactly one, chosen by name. The host enforces the
+# mode, the failure mode and the limits for every detector the same way
+# (detect/doc.go). The names are the detectors that the binary registers
+# (detectors.go): gitleaks and betterleaks.
+detector:
+  name: gitleaks
+  # enforce: a finding denies. observe: counted, never denies.
+  mode: enforce
+  # What a call without a verdict does in enforce mode: deny or allow.
+  failureMode: deny
+  # Time for one request. Keep the gateway requestTimeout at least 5ms above it
+  # (a test enforces this).
+  deadline: 75ms
+  # Largest input in bytes that one call takes. Larger is a failure, not a skip.
+  maxInputBytes: 524288
+  # Deadline for each gateway route named here (the context.route of the gateway
+  # policy), in place of deadline. An LLM provider route carries a session of
+  # up to 512 KiB, which takes about 0.85 ms for each KiB to scan. Keep that
+  # route's requestTimeout at least 5ms above it (a test enforces this).
+  routeDeadlines: {}
+  # Mounted path of the private data of a detector that holds any. Empty for
+  # gitleaks and betterleaks.
+  dataPath: ""
+
+# Metric labels. The route label of the check and detector metrics is the
+# destination host[:port] of the request, and the Host header is client input, so
+# only these values get their own series and every other value is "other". Keep
+# this list equal to the hosts that the gateway policy scans (a test checks it).
+# With an empty list the scanner admits the first maxLabelValues distinct values
+# and then "other". maxLabelValues also caps the source label (the atespace).
+metrics:
+  routes:
+    - hindsight-api.hindsight.svc.cluster.local:8888
+    - browser-mcp.factory-discord.svc.cluster.local:8080
+    - api.abliteration.ai:443
+  maxLabelValues: 32
