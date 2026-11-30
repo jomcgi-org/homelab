@@ -583,8 +583,8 @@ Done means verified live, so the reply then means live.
 factory-observe is the read-only factory facade Joe chose on 2026-11-19
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-466#comment-5266),
 [HOME-504](https://factory-plan.jomcgi.dev/factory/issue/HOME-504)). Bound
-to Bosun, it lets Joe ask "why did you say 'I couldn't answer that right
-now'?" or "is the connector healthy?" in Discord. It is one Go MCP server
+to Bosun, it lets Joe ask "is the connector healthy?" in Discord. For
+"why did that turn fail?", see "Failed turns" below. It is one Go MCP server
 in factory-discord (`projects/factory/observe`, `templates/observe.yaml`,
 `observe.enabled`) and ships in the connector image, as bosun-history
 does. Traces wait for Joe's Honeycomb read key (HOME-469, HOME-512).
@@ -623,6 +623,71 @@ RoleBinding. Like `discord.browser`, `observe.enabled` binds the tools
 through `toolsFrom`, as MCP server `observe` with an actor JWT. It also
 adds `observe.prompt`, which names the tools in the Capabilities
 paragraph.
+
+### Failed turns (HOME-504)
+
+On 2026-11-30 at 11:02:57Z a gloves-off turn failed on an egress scanner
+503 ("request exceeds scan work limit"). The bridge replied "I couldn't
+answer that right now", and Bosun could not say why: the bridge logs had
+rotated, the gloves-off namespace is not on the observe allowlist, and no
+metric counted failed turns. Now each failed turn keeps a durable reason,
+and no gloves-off text reaches the normal agent through it.
+
+```mermaid
+flowchart LR
+  E["turn error"] --> C["ClassifyFailure (failure.go)"]
+  C -- "reason line" --> D["Discord reply"]
+  C -- "agent, reason" --> P["factory_discord_turn_failures_total"]
+  C -- "row" --> T[("factory-db: discord_turn_failure")]
+  T -- "SELECT (reader login)" --> H["bosun-history: turn_failures"]
+```
+
+The bridge puts each failed turn in one reason code. It reads only the
+A2A task's status message (harness text), a context deadline or a kagent
+send error, never model or Discord text.
+
+| Code | Source | Reply |
+| --- | --- | --- |
+| `scan_limit` | `scan_limit`, or the scanner's "scan work limit" | The egress scanner refused this request: it was too large to scan. |
+| `credential_block` | `credential_block`, or the scanner's "credential pattern" | The egress scanner refused this request: it looked like it held a credential. |
+| `policy_block` | `content_policy_blocked` | The offer flow, or the blocked reply ("Offer after a block") |
+| `credits` | `insufficient_credits` | Gloves off: the no-credits notice and 🔄. Normal: an out-of-credits line |
+| `rate_limit` | `rate_limit`, or `HTTP 429` | The model provider is rate limiting me; try again in a few minutes. |
+| `upstream_error` | `upstream_error`, or `HTTP 5xx` | The model provider failed to answer; try again in a few minutes. |
+| `timeout` | The turn's deadline passed | I ran out of time on that answer; try again, or ask for less. |
+| `agent_unavailable` | kagent refused, lost or did not accept the send | My agent was not available; try again in a minute. |
+| `unknown` | Anything else | I couldn't answer that right now. |
+
+**Gap: the kagent fork.** The fork's Hermes adapter publishes only
+allowlisted reasons in the status message: `content_policy_blocked` and
+`insufficient_credits` (jomcgi-org/kagent#9, #11). A scanner denial reaches
+the bridge as a bare "Hermes turn failed", so today it is `unknown`. The
+fork change maps Hermes's `HTTP 503: request exceeds scan work limit` to
+`scan_limit`, `HTTP 403: request contains a credential pattern` to
+`credential_block`, `HTTP 429:` to `rate_limit` and other `HTTP 5xx:` to
+`upstream_error` in `TurnError.Reason()`. The bridge already matches those
+codes.
+
+**Records** (`archive/failures.go`). Table `discord_turn_failure` in
+`factory_discord_archive`: time, server, agent (`normal`, `gloves`,
+`operator`), reason and, for a normal or operator turn, channel, message
+ID and a detail of at most 200 bytes. The detail is the task state and the
+status message only when that message holds no character outside letters,
+digits, spaces and `_ : . -`, so no quoted text passes. Rows stay 90 days;
+a purge of a server deletes them.
+
+| Control | Where |
+| --- | --- |
+| A gloves-off row holds only its server, reason and time; a table check refuses a channel, message or detail on it | `failure.go`, `archive/failures.go` |
+| The reason is a code (`^[a-z_]{1,40}$`), checked by the store and the table | `archive/failures.go` |
+| Only the reader login may `SELECT` the table; the history_sql logins get no grant | `archive.Migrate` |
+| `turn_failures` reads one allowlisted server per call | `archive/read.go` |
+
+**Read.** `turn_failures` on bosun-history: `server`, `since` (default the
+last 7 days), `limit` (10, at most 50); newest first, with each row's
+link. The counter `factory_discord_turn_failures_total{agent,reason}`
+answers through the observe `metrics` tool. Bosun calls `turn_failures`
+once deploy values add it to the `history` binding's tools.
 
 ### Recall as a tool
 
@@ -1078,7 +1143,8 @@ HOME-909 sets one visual style for Bosun. These parts hold it:
 Hindsight returns extracted memories by similarity. It cannot find an exact
 message or read the messages around one. So the bridge also keeps a
 verbatim archive of every conversation message in the allowlisted servers,
-and `bosun-history` gives Bosun four read tools on it.
+and `bosun-history` gives Bosun four read tools on it. Its fifth tool,
+`turn_failures`, reads failed turns ("Failed turns").
 
 ```mermaid
 flowchart LR
@@ -1427,7 +1493,7 @@ stateDiagram-v2
   Joe's own 🔄 within 24 h runs the same turn once more, in the same
   session, under a new message ID; a turn still out of credits gets a new
   notice, never an automatic retry. A retry never opens an ended window
-  again. A 429 stays a plain failure. The offer line falls back to a
+  again. Any other failure gets its reason line ("Failed turns"). The offer line falls back to a
   canned line with no notice. `credits.go` holds it.
 - **GIFs.** `gloves/gloves-off.gif` and `gloves/gloves-on.gif` are
   embedded in the bridge. To use other files, replace those two files.
@@ -1451,8 +1517,8 @@ turn, and one memory owner per kind of fact.
   compaction.
 - **Credits end 2026-12-03 00:00 GMT.** The key spends about $196 of
   promotional credits. A Console organization prepays: at zero balance the
-  API refuses requests, and the bridge replies "I couldn't answer that
-  right now". A card is charged only if auto-reload is on for the
+  API refuses requests. The fork publishes no reason for that refusal, so
+  the bridge replies "I couldn't answer that right now" (`unknown`). A card is charged only if auto-reload is on for the
   organization; keep it off. Before 2026-12-03, move the agent to a plan
   path or another model by PR.
 - **Budget.** Each turn has a cap on output tokens and on tool calls (about

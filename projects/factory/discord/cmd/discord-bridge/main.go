@@ -195,10 +195,12 @@ func run(log *slog.Logger) error {
 	}
 	// The verbatim archive (HOME-909) outlives the gateway, as the ingestor
 	// does, so the last events are written.
+	bridge.TurnMetrics = discord.NewTurnMetrics(reg)
 	archiver, archiveStore := newArchive(log, policy, bridge.Places, reg)
 	if archiver != nil {
-		archiver.Unsafe = bridge  // Unsafe mode turns are never archived (HOME-938).
-		bridge.Archive = archiver // A refused message's row is cleared (HOME-938).
+		archiver.Unsafe = bridge       // Unsafe mode turns are never archived (HOME-938).
+		bridge.Archive = archiver      // A refused message's row is cleared (HOME-938).
+		bridge.Failures = archiveStore // Each failed turn's reason (HOME-504).
 	}
 	archiveDone := make(chan struct{})
 	stopArchive := func() {}

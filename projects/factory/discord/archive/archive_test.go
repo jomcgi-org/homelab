@@ -414,7 +414,7 @@ func TestMCPAuth(t *testing.T) {
 		t.Fatalf("tools/list: %d", code)
 	}
 	tools := out["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 4 {
+	if len(tools) != 5 {
 		t.Fatalf("tools: %v", tools)
 	}
 	for _, tool := range tools {

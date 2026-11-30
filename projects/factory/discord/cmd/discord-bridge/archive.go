@@ -64,6 +64,14 @@ func (l *lazyStore) Reconcile(ctx context.Context, guildID, channelID, oldest, n
 	return s.Reconcile(ctx, guildID, channelID, oldest, newest, present)
 }
 
+func (l *lazyStore) RecordFailure(ctx context.Context, f archive.Failure) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.RecordFailure(ctx, f)
+}
+
 // newArchive builds the verbatim message archive (HOME-909), or returns nil
 // when ARCHIVE_DATABASE_URL_FILE is not set. The file is a mounted Secret
 // key that factory-db-setup fills; runArchive waits for it.
