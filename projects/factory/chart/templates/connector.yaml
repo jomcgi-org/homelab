@@ -169,6 +169,9 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- if and $rq.enabled .Values.discord.bridge.enabled }}
 {{- /* Bosun's factory requests (HOME-941): the binding that files them. */}}
 {{- $_ := set $config "bosunRequests" (required "discord.requests.binding is required" $rq.binding) }}
+{{- with $rq.assignee }}
+{{- $_ := set $config "bosunRequestsAssignee" . }}
+{{- end }}
 {{- end }}
 {{- $configYAML := toYaml $config }}
 {{- if $bb.enabled }}

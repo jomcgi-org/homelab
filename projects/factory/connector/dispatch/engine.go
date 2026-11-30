@@ -111,6 +111,9 @@ type Config struct {
 	// BosunRequests names the binding that files Bosun's factory requests
 	// (HOME-941). Empty turns the phase off.
 	BosunRequests string
+	// BosunRequestsAssignee, when set, assigns each request to this member
+	// with no delegate. Empty delegates it to the binding's coding agent.
+	BosunRequestsAssignee string
 
 	Caller    Caller
 	Holder    string

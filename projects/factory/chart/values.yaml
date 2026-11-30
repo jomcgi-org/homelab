@@ -1232,9 +1232,13 @@ discord:
   # server agents; the connector files each request as an issue of
   # `binding` and follows it; the bridge answers the Discord message when it
   # is Done or Canceled. Needs factory-db's bosun-requests login first.
+  # `assignee`, when set, is an itsaplan member username: each issue goes
+  # to that member in Todo with no delegate, so no coding run starts.
+  # Empty delegates each issue to the binding's coding agent.
   requests:
     enabled: false
     binding: homelab
+    assignee: ""
     resources:
       requests:
         cpu: 5m

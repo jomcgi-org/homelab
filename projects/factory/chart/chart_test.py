@@ -3107,6 +3107,19 @@ def test_bosun_requests_is_private_and_files_through_the_connector() -> None:
     ]
     assert len(config) == 1
     assert "bosunRequests: homelab" in str(config[0]["data"])
+    assert "bosunRequestsAssignee" not in str(config[0]["data"])
+
+    # With an assignee, the connector files to that member, not the coder.
+    assigned = _render(
+        base + ["discord.requests.enabled=true", "discord.requests.assignee=joe"]
+    )
+    config = [
+        d
+        for d in assigned
+        if d["kind"] == "ConfigMap" and "bosunRequests" in str(d.get("data", {}))
+    ]
+    assert len(config) == 1
+    assert "bosunRequestsAssignee: joe" in str(config[0]["data"])
 
 
 _EXPLORER_NS = "discord-explorer"

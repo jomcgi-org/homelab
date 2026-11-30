@@ -89,6 +89,9 @@ func (f *fakeItsaplan) UpdateIssue(_ context.Context, id int64, patch itsaplan.I
 		}
 		is.Description = *patch.Description
 	}
+	if patch.AssigneeUserID != nil {
+		is.AssigneeUserID = *patch.AssigneeUserID
+	}
 	if patch.DelegateUserID != nil {
 		if f.activationDelegateErr != nil {
 			return f.activationDelegateErr

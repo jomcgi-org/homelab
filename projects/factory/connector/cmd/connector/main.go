@@ -336,10 +336,11 @@ func run(log *slog.Logger) error {
 		CILogs:          ciLogs,
 		GoalReasons:     goalReasons,
 
-		BosunRequests:    cfg.File.BosunRequests,
-		PlannerSchedules: cfg.File.PlannerSchedules,
-		PlannerTracked:   cfg.File.PlannerTracked,
-		Planner:          plannerRuntime(cfg.File.Planner),
+		BosunRequests:         cfg.File.BosunRequests,
+		BosunRequestsAssignee: cfg.File.BosunRequestsAssignee,
+		PlannerSchedules:      cfg.File.PlannerSchedules,
+		PlannerTracked:        cfg.File.PlannerTracked,
+		Planner:               plannerRuntime(cfg.File.Planner),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
 		URL: cfg.NotifyURL, AppPasswordFile: cfg.NotifyPasswordFile,
