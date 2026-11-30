@@ -44,6 +44,14 @@ over successive runs. Summaries are model text: they reach only later
 triage snapshots, never a coder. The snapshot enters the prompt as quoted data under the
 planner exception. Logs come later, from the read-only factory MCP (HOME-504).
 
+**Queue.** In one admission pass, at most `triageQueue` (default 15)
+indexed runs pass, taken in rank order, pins included. The queue is the
+last admission check, so only a run that passes every other check, start
+date and blockers included, takes a place. A run whose issue is not
+indexed yet, or that is due within the due window, is never held by the
+queue. An index with no ranking, or refreshed more than 24 h ago, turns the
+queue off ([admission order](admission-order.md)).
+
 **Output.** The final message holds three lists: `actions`
 (`{op, target, args, reason}`), `proposals` (the planner shape) and `cards`
 (`{pr, findings, recommendation}`). The connector parses them strictly, as

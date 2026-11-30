@@ -338,6 +338,7 @@ func run(log *slog.Logger) error {
 
 		BosunRequests:         cfg.File.BosunRequests,
 		BosunRequestsAssignee: cfg.File.BosunRequestsAssignee,
+		TriageQueue:           cfg.File.TriageQueue,
 		PlannerSchedules:      cfg.File.PlannerSchedules,
 		PlannerTracked:        cfg.File.PlannerTracked,
 		Planner:               plannerRuntime(cfg.File.Planner),

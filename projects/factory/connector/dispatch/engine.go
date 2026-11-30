@@ -172,6 +172,9 @@ type Config struct {
 	// Zero selects 72 hours and 168 hours.
 	DueWindow   time.Duration
 	StarveAfter time.Duration
+	// TriageQueue bounds first admissions to the top ready runs in triage
+	// rank order (triage_queue.go). Zero selects 15; negative turns it off.
+	TriageQueue int
 
 	PlannerSchedules []planner.Schedule
 	// PlannerTracked assigns fingerprints to the HOME issues that cover them.
@@ -292,6 +295,9 @@ func New(cfg Config, st *store.Store, its Itsaplan, tasks Tasks, sessions Sessio
 	}
 	if cfg.StarveAfter <= 0 {
 		cfg.StarveAfter = defaultStarveAfter
+	}
+	if cfg.TriageQueue == 0 {
+		cfg.TriageQueue = defaultTriageQueue
 	}
 	if m == nil {
 		m = metrics.New(nil)
