@@ -287,6 +287,10 @@ connector:
   # open PRs at 60 s used about 5,400 GraphQL points an hour against the
   # installation's 5,000, so delivery stopped for part of every hour
   # (HOME-751).
+  # The daily triage digest also posts to the alert Discord webhook, as
+  # Joe decided on 2026-11-30 (HOME-386, PR #8869).
+  triageDigestWebhook:
+    enabled: true
   intervals:
     reviewPoll: 120s
     # A send waits at most 5 min for a ready worker. A cold start from zero

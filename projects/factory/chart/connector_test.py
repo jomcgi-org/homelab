@@ -671,6 +671,8 @@ def test_policy_egress_only_to_its_peers() -> None:
             None,
             "4317",
         ),
+        # The alert Discord webhook, for the triage digest (HOME-386).
+        (None, [{"matchName": "discord.com"}], "443"),
         (
             [
                 {
@@ -905,7 +907,7 @@ def test_notify_rejects_incomplete_or_broad_configuration(override) -> None:
 
 
 def test_triage_digest_webhook_is_off_until_configured() -> None:
-    docs = _render()
+    docs = _render(["connector.triageDigestWebhook.enabled=false"])
     assert "FACTORY_CONNECTOR_TRIAGE_DIGEST_WEBHOOK_FILE" not in _env(docs)
     assert not any(d["metadata"]["name"] == "factory-alerts-discord" for d in docs)
 
