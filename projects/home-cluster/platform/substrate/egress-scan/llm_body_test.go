@@ -13,7 +13,7 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"google.golang.org/grpc/codes"
 
-	"github.com/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/detect"
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/detect"
 )
 
 // llmBody returns an Anthropic Messages API request body of at most size bytes

@@ -54,7 +54,6 @@ go_test(
         "@com_github_envoyproxy_go_control_plane_envoy//config/core/v3:core",
         "@com_github_envoyproxy_go_control_plane_envoy//service/auth/v3:auth",
         "@com_github_envoyproxy_go_control_plane_envoy//type/v3:type",
-        "@com_github_jomcgi_homelab//projects/platform-factory/substrate/egress-scan/detect",
         "@com_github_prometheus_client_golang//prometheus",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
