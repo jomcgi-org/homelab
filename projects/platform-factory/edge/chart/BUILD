@@ -20,6 +20,25 @@ argocd_app(
     values_files = ["values.yaml"],
 )
 
+# CRD schema source for //bazel/helm:chart_admissibility_test, with the
+# Gateway API CRDs that k3s installs on the cluster.
+argocd_app(
+    name = "edge-crds",
+    chart = "projects/platform-factory/edge/chart",
+    chart_files = ":chart",
+    namespace = "edge",
+    release_name = "edge",
+    tags = [
+        "helm",
+        "template",
+    ],
+    target_suffix = "_crds",
+    values_files = [
+        "values.yaml",
+        "values-crds.yaml",
+    ],
+)
+
 py_test(
     name = "edge_test",
     srcs = ["edge_test.py"],

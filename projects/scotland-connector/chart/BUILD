@@ -62,6 +62,8 @@ py_test(
 py_test(
     name = "rate_limit_acceptance_test",
     srcs = ["rate_limit_acceptance_test.py"],
+    # The edge chart filegroup carries edge_test.py; run only this file.
+    args = ["$(rootpath rate_limit_acceptance_test.py)"],
     data = [
         "Chart.yaml",
         "values.yaml",
