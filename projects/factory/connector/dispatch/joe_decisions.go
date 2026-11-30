@@ -255,7 +255,14 @@ func (e *Engine) verifyJoeDecision(ctx context.Context, d *joeDecision) (string,
 	}
 	if d.Field == "note" {
 		// The text Joe confirmed is the note; source edits change nothing.
+		// The source must still be Joe's turn in the claimed place.
 		if !d.Verified {
+			if err := e.leaseJoeLookup(ctx, d); err != nil {
+				return "", "", err
+			}
+			if state, reason, _, err := e.checkJoeMessage(ctx, d); state != "" || err != nil {
+				return state, reason, err
+			}
 			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(ctx, `UPDATE joe_decision SET joe_words=new_value,verified_at=$2 WHERE id=$1 AND state='pending'`, d.ID, e.cfg.Now())
 				return err
@@ -294,29 +301,10 @@ func (e *Engine) leaseJoeLookup(ctx context.Context, d *joeDecision) error {
 // claimed place and turn and has not deleted it, and keeps its current
 // words.
 func (e *Engine) verifyJoeMessage(ctx context.Context, d *joeDecision) (string, string, error) {
-	m, err := e.JoeMessages.JoeMessage(ctx, d.Message)
-	if errors.Is(err, ErrNoJoeMessage) {
-		if d.Fresh {
-			return "wait", "", nil
-		}
-		return "refused", "Discord message " + d.Message + " is not one Joe wrote, so the decision is not his.", nil
+	state, reason, words, err := e.checkJoeMessage(ctx, d)
+	if state != "" || err != nil {
+		return state, reason, err
 	}
-	if err != nil {
-		return "", "", err
-	}
-	var created time.Time
-	if err := e.st.DB.QueryRowContext(ctx, `SELECT created_at FROM joe_decision WHERE id=$1`, d.ID).Scan(&created); err != nil {
-		return "", "", err
-	}
-	switch {
-	case m.ID != d.Message || m.Author != d.Author || m.Guild != d.Guild || m.Channel != d.Channel:
-		return "refused", "Discord message " + d.Message + " is not Joe's message in the claimed server and channel.", nil
-	case m.Deleted:
-		return "refused", "Joe deleted Discord message " + d.Message + ".", nil
-	case m.SentAt.After(created.Add(time.Minute)) || created.Sub(m.SentAt) > joeTurnWindow:
-		return "refused", "Discord message " + d.Message + " is not the turn that made this decision.", nil
-	}
-	words := m.Content
 	if utf8.RuneCountInString(words) > joeWordsMax {
 		words = string([]rune(words)[:joeWordsMax])
 	}
@@ -328,6 +316,35 @@ func (e *Engine) verifyJoeMessage(ctx context.Context, d *joeDecision) (string, 
 	}
 	d.Verified, d.Words = true, sql.NullString{String: words, Valid: true}
 	return "", "", nil
+}
+
+// checkJoeMessage reads the row's Discord message from Joe's archive and
+// returns its text, or the state and reason when it is not Joe's turn in
+// the claimed place: missing, moved, deleted or outside the window.
+func (e *Engine) checkJoeMessage(ctx context.Context, d *joeDecision) (string, string, string, error) {
+	m, err := e.JoeMessages.JoeMessage(ctx, d.Message)
+	if errors.Is(err, ErrNoJoeMessage) {
+		if d.Fresh {
+			return "wait", "", "", nil
+		}
+		return "refused", "Discord message " + d.Message + " is not one Joe wrote, so the decision is not his.", "", nil
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	var created time.Time
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT created_at FROM joe_decision WHERE id=$1`, d.ID).Scan(&created); err != nil {
+		return "", "", "", err
+	}
+	switch {
+	case m.ID != d.Message || m.Author != d.Author || m.Guild != d.Guild || m.Channel != d.Channel:
+		return "refused", "Discord message " + d.Message + " is not Joe's message in the claimed server and channel.", "", nil
+	case m.Deleted:
+		return "refused", "Joe deleted Discord message " + d.Message + ".", "", nil
+	case m.SentAt.After(created.Add(time.Minute)) || created.Sub(m.SentAt) > joeTurnWindow:
+		return "refused", "Discord message " + d.Message + " is not the turn that made this decision.", "", nil
+	}
+	return "", "", m.Content, nil
 }
 
 // applyJoeDecision reads the issue again and writes one decision: the field

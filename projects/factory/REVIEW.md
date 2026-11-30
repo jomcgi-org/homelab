@@ -131,7 +131,16 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   schedule's config sets the highest disposition: delegated fix, Joe task or
   Backlog. The planner can only lower it. Digests and alerts leave the
   cluster only through the notify sink (HOME-51), with titles, links and
-  fixed fields. Critical.
+  fixed fields. Two exceptions
+  ([Joe's decision 2026-11-30, in session](https://github.com/jomcgi-org/homelab/pull/8878#issuecomment-7291821548)):
+  the triage digest with an applied priority override goes through the
+  alerts Discord webhook, with its summary and the planner's override
+  reason, labelled as triage's reason, escaped and clipped, with mentions
+  and link previews off. A note decision that Joe confirmed with ✅ may post
+  the Bosun request row's text as the issue comment; an edit between the
+  proposal and the ✅ is accepted risk
+  ([decision](https://github.com/jomcgi-org/homelab/pull/8878#issuecomment-7294348985)).
+  Critical.
 - **Credentials.** Provider and GitHub credentials never enter a sandbox, a
   log or the evidence bucket; they are injected at egress. A minted token
   names exactly the repository and permissions it needs. Critical.

@@ -219,10 +219,10 @@ func TestJoeDecisionsWriteAsJoeSessions(t *testing.T) {
 	v.joeDecides(archive, 6, "HOME-5", "rank", "top", "Joe wants it next.")
 	v.joeDecides(archive, 7, "HOME-99", "priority", "low", "No such issue.")
 	v.joeDecides(archive, 8, "HOME-3", "note", "Pairs with HOME-5.", "Keep them together.")
-	// Joe confirmed the note's proposal text; a later edit or deletion of
-	// the source message changes nothing.
+	// Joe confirmed the note's proposal text; a later edit of the source
+	// message changes nothing.
 	archive.mu.Lock()
-	archive.msgs["8"].Content, archive.msgs["8"].Deleted = "Edited later.", true
+	archive.msgs["8"].Content = "Edited later."
 	archive.mu.Unlock()
 	v.tick(v.e)
 
@@ -383,7 +383,7 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	joe := &fakeJoe{its: v.its}
 	archive := &fakeArchive{}
 	v.e.JoeSessions, v.e.JoeMessages = joe, archive
-	for i := int64(1); i <= 9; i++ {
+	for i := int64(1); i <= 12; i++ {
 		v.its.issues[i] = &itsaplan.Issue{ID: i, Identifier: fmt.Sprintf("HOME-%d", i), ColumnID: 1, Priority: priority("low")}
 		if _, err := v.st.DB.Exec(`INSERT INTO triage_index(issue_key,issue_id,title,status,description_sha256) VALUES ($1,$2,'t','Todo','h')`, fmt.Sprintf("HOME-%d", i), i); err != nil {
 			t.Fatal(err)
@@ -422,6 +422,17 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	// 9: proposal posted, no ✅ yet: it waits.
 	d9 := v.joeDecides(archive, 9, "HOME-9", "priority", "high", "Later.")
 	archive.propose(d9, "9", "HOME-9", "priority", "high", "")
+	// 10-12: Joe confirmed a note, but its source is not his turn: not in
+	// the archive, another author, or an hour before the row.
+	d10 := v.joeDecides(nil, 10, "HOME-10", "note", "Forged note.", "x")
+	archive.propose(d10, "10", "HOME-10", "note", "Forged note.", "3")
+	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET created_at=created_at-interval '1 hour' WHERE id=$1`, d10); err != nil {
+		t.Fatal(err)
+	}
+	v.joeDecides(archive, 11, "HOME-11", "note", "Someone else.", "x")
+	archive.msgs["11"].Author = "9"
+	v.joeDecides(archive, 12, "HOME-12", "note", "Old note.", "x")
+	archive.msgs["12"].SentAt = archive.msgs["12"].SentAt.Add(-time.Hour)
 	v.tick(v.e)
 	got := v.decisions()
 	for k, w := range map[string]string{
@@ -432,6 +443,9 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 		"HOME-8:priority": "The ✅ on the proposal is not Joe's.",
 		"HOME-6:priority": "Joe deleted Discord message 6.",
 		"HOME-7:cancel":   fmt.Sprintf("Joe did not confirm decision %d with ✅ within 24 hours.", d7),
+		"HOME-10:note":    "Discord message 10 is not one Joe wrote, so the decision is not his.",
+		"HOME-11:note":    "Discord message 11 is not Joe's message in the claimed server and channel.",
+		"HOME-12:note":    "Discord message 12 is not the turn that made this decision.",
 	} {
 		if got[k].State != "refused" || got[k].Refusal != w {
 			t.Fatalf("%s = %+v, want refused %q", k, got[k], w)
@@ -443,7 +457,7 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	if len(joe.comments) != 0 {
 		t.Fatalf("wrote %v", joe.comments)
 	}
-	for i := int64(1); i <= 9; i++ {
+	for i := int64(1); i <= 12; i++ {
 		if *v.its.issues[i].Priority != "low" || v.its.issues[i].ColumnID != 1 {
 			t.Fatalf("HOME-%d changed", i)
 		}
