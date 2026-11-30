@@ -428,14 +428,17 @@ var Tools = []Tool{
 	{
 		Name: "triage",
 		Description: fmt.Sprintf("Read the triage planner's state (HOME-386). index is the open HOME issues in rank order, "+
-			"unranked last: key, title, priority, status, size (S, M, L), open blockers and the model's summary; limit "+
+			"unranked last: key, title, priority, status, size (S, M, L), open blockers, the model's summary and joe, "+
+			"Joe's latest decision (field, value, rationale, age_hours); limit "+
 			"bounds it (default %d, at most %d). runs is each triage run that started within since (default 24h, at most "+
 			"168h), newest first: report status, failure, dropped (model actions rejected before the audit: op not in the "+
 			"schedule, unknown target or bad arguments) and the audited actions counted by op:result. actions is the newest "+
 			"audited actions of those runs (default %d, at most %d; 0 for none), optionally filtered by result and op: "+
 			"args, reason, state before, result (observed: not applied by design; pending: waits for the connector; done; "+
 			"refused: closed, human-owned, urgent, no change or over the per-run bound; stale: a person changed it first), "+
-			"attempts and applied_at.", DefaultTriageLimit, MaxTriageLimit, DefaultTriageActions, MaxTriageActions) + untrusted,
+			"attempts and applied_at. agreement scores the Joe decisions triage overrode in the last 7 days: kept "+
+			"(confirmed by Joe or standing) and reverted (Joe decided again), with percentages. overrides lists the "+
+			"newest overrides within since, each with Joe's value, triage's value, the model's answer and the outcome.", DefaultTriageLimit, MaxTriageLimit, DefaultTriageActions, MaxTriageActions) + untrusted,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			fmt.Sprintf(`"limit":{"type":"integer","minimum":1,"maximum":%d,"default":%d},`, MaxTriageLimit, DefaultTriageLimit) +
 			fmt.Sprintf(`"actions":{"type":"integer","minimum":0,"maximum":%d,"default":%d},`, MaxTriageActions, DefaultTriageActions) +

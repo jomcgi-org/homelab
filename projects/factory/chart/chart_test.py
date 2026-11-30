@@ -3156,6 +3156,22 @@ def test_bosun_requests_is_private_and_files_through_the_connector() -> None:
 
     assert requests_tools(off) == []
     assert requests_tools(docs) == [["create_request", "request_status"]]
+    # Joe's triage decision tools bind only with discord.requests.decisions.
+    decisions = _render(
+        base + ["discord.requests.enabled=true", "discord.requests.decisions=true"]
+    )
+    assert requests_tools(decisions) == [
+        [
+            "create_request",
+            "request_status",
+            "set_priority",
+            "pin_rank",
+            "defer_issue",
+            "cancel_issue",
+            "add_note",
+            "decision_status",
+        ]
+    ]
     server = _in(docs, "RemoteMCPServer", _HOMELAB_NS, "requests")["spec"]
     assert server["actorJwt"] == {"audiences": ["bosun-requests"]}
     assert server["url"] == benv["DISCORD_REQUESTS_URL"]["value"] + "/mcp"

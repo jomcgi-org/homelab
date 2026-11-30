@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "requests",
     srcs = [
+        "decisions.go",
         "mcp.go",
         "replies.go",
         "store.go",
@@ -18,7 +19,10 @@ go_library(
 
 go_test(
     name = "requests_test",
-    srcs = ["requests_test.go"],
+    srcs = [
+        "decisions_test.go",
+        "requests_test.go",
+    ],
     data = ["@postgres_test//:postgres"],
     embed = [":requests"],
     deps = [

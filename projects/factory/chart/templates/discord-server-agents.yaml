@@ -64,7 +64,12 @@ agent's prompt, and abliteration.ai documents no code_execution.
 {{- end }}
 {{- /* discord.requests (templates/discord-requests.yaml) binds Bosun's factory requests to every routed agent only: bosun-requests admits routed agents, and gloves off never files a request. The gateway injects an actor JWT. */}}
 {{- if and ($d.requests | default dict).enabled $d.bridge.enabled $a.route }}
-{{- $mcp = append $mcp (dict "name" "requests" "url" (printf "http://bosun-requests.%s.svc.%s:8080/mcp" $d.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "bosun-requests")) "tools" (list "create_request" "request_status")) }}
+{{- $requestTools := list "create_request" "request_status" }}
+{{- /* discord.requests.decisions binds Joe's triage decision tools (HOME-386); bosun-requests refuses every author but Joe. */}}
+{{- if $d.requests.decisions }}
+{{- $requestTools = concat $requestTools (list "set_priority" "pin_rank" "defer_issue" "cancel_issue" "add_note" "decision_status") }}
+{{- end }}
+{{- $mcp = append $mcp (dict "name" "requests" "url" (printf "http://bosun-requests.%s.svc.%s:8080/mcp" $d.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "bosun-requests")) "tools" $requestTools) }}
 {{- end }}
 {{- if and $a.serverTools (eq ($a.provider | default "openAI") "openAI") }}
 {{- fail (printf "discord.serverAgents.%s.serverTools needs provider anthropic: only the Messages API runs them" $server) }}
