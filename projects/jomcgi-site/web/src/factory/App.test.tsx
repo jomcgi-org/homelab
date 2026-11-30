@@ -22,7 +22,8 @@ import {
 beforeEach(() => window.history.replaceState(null, "", "/factory"));
 
 it.each([
-  ["/factory", "A reading list that keeps your place", ""],
+  // The story's title is its count, and its tab reads "Factory".
+  ["/factory", "1 of 5 issues shipped.", null],
   ["/factory/goals/reading-list", "Return to the reading list", ""],
   ["/factory/issues/DEMO-104", "Open a saved reading list", ""],
   // A transcript has its issue's title. Its tab name tells the two apart.
@@ -57,7 +58,11 @@ it.each([
     // The snapshot resolves outside act(), so the title effect can run just
     // after the heading commits.
     await waitFor(() =>
-      expect(document.title).toBe(`${prefix}${title} · Factory · jomcgi.dev`),
+      expect(document.title).toBe(
+        prefix === null
+          ? "Factory · jomcgi.dev"
+          : `${prefix}${title} · Factory · jomcgi.dev`,
+      ),
     );
     expect(onRecoverableError).not.toHaveBeenCalled();
   },
@@ -243,7 +248,7 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
   const { unmount } = render(<App />);
   await screen.findByRole("heading", {
     level: 1,
-    name: "A reading list that keeps your place",
+    name: "1 of 5 issues shipped.",
   });
   const call = interval.mock.calls.find((args) => args[1] === 60_000)!;
   expect(call).toBeDefined();
@@ -256,7 +261,7 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
   expect(
     screen.getByRole("heading", {
       level: 1,
-      name: "A reading list that keeps your place",
+      name: "1 of 5 issues shipped.",
     }),
   ).toBeDefined();
   files.set(
@@ -268,14 +273,11 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
   );
   await replaceObject(files, fixtureManifest().story, {
     ...original,
-    headline: "The next reading list chapter",
+    narrative: ["The next reading list chapter"],
   });
   act(tick);
   expect(
-    await screen.findByRole("heading", {
-      level: 1,
-      name: "The next reading list chapter",
-    }),
+    await screen.findByText("The next reading list chapter"),
   ).toBeDefined();
   await waitFor(() =>
     expect(
@@ -300,19 +302,26 @@ it("shows unavailable records for missing and malformed routes", async () => {
   ).toBeDefined();
 });
 
-it("names the square under the pointer and links each state count", async () => {
+it("names a square in a card beside it and links each state count", async () => {
   const snapshot = await fixtureSnapshot();
   const { container, rerender } = render(
     <Pages snapshot={snapshot} path="/factory/goals/reading-list" />,
   );
-  const readout = () => container.querySelector(".floor-readout")?.textContent;
-  expect(readout()).toBe("One square for each issue, oldest first.");
-  fireEvent.mouseOver(
-    container.querySelector(".floor-grid [data-key='DEMO-104']")!,
+  expect(container.querySelector(".floor-readout")?.textContent).toBe(
+    "One square for each issue, oldest first.",
   );
-  expect(readout()).toBe("DEMO-104Open a saved reading listShipped");
-  fireEvent.mouseLeave(container.querySelector(".floor-grid")!);
-  expect(readout()).toBe("One square for each issue, oldest first.");
+  // No card is in the page until the pointer is on a square.
+  expect(container.querySelector(".floor-card")).toBeNull();
+  const square = container.querySelector(".floor-grid [data-key='DEMO-104']")!;
+  fireEvent.pointerEnter(square, { pointerType: "mouse" });
+  fireEvent.mouseEnter(square);
+  await waitFor(() =>
+    expect(document.querySelector(".floor-card")?.textContent).toBe(
+      "DEMO-104Open a saved reading listShipped",
+    ),
+  );
+  // The card holds no control: the square is the link.
+  expect(document.querySelector(".floor-card a")).toBeNull();
   const count = () =>
     container
       .querySelector(".floor-key [data-state='Shipped'] a")
@@ -352,9 +361,11 @@ it("counts a goal's progress from its issues' states, as the floor does", async 
       path="/factory"
     />,
   );
-  expect(screen.getByRole("progressbar").getAttribute("aria-label")).toBe(
-    `${goal.title}: ${shipped} shipped of ${keys.length} issues`,
-  );
+  expect(
+    screen.getByRole("progressbar", {
+      name: `${goal.title}: ${shipped} shipped of ${keys.length} issues`,
+    }),
+  ).toBeDefined();
 });
 
 it("opens a long list in place and keeps it open for the history entry", async () => {

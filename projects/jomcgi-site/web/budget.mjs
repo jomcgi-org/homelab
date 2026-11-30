@@ -6,7 +6,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-export const BUDGET_BYTES = 150 * 1024;
+// 500 KiB: this is a show site, and a page may load the Astryx components
+// it needs. The limit catches a page that grows by mistake (HOME-965).
+export const BUDGET_BYTES = 500 * 1024;
 
 // Script types the browser executes. JSON and other data blocks are not code.
 const EXECUTABLE = new Set([

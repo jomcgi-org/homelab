@@ -40,7 +40,8 @@ that 404 for each retired hub path in `check/scope.mjs` (`/api`,
 legacy descendant redirects do not capture it. Both `/cv*` and `/prefix/*`
 route forms are supported.
 HTML and asset bytes must match the release. Redirects cannot leave the stage
-origin. Each page retains HOME-174's 150 KiB JavaScript budget. The fetch
+origin. Each page has a 500 KiB JavaScript budget
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-965#comment-13868); HOME-174 set 150 KiB). The fetch
 dispatcher counts compressed response bytes before Node decodes them.
 Every same-origin link must answer HTTP 200, so no page links a section
 that is not live (`web/src/sections.ts`).
@@ -99,17 +100,17 @@ routes. No external data host is permitted by this Job's network policy.
 
 ## Components
 
-| Component | Untrusted input | Credentials held |
-| --- | --- | --- |
-| web | Section data from the R2 snapshot, added at deploy time | No credential; the deploy Job holds the tokens |
-| posts | `docs/posts` markdown and figures in the public repository; each published body must pass the `public_content.py` markers | No credential |
-| preview | Pages of the agent's own checkout, built and loaded on loopback; the browser reaches no other host | The session's own `gh` login, only with `--comment` |
+| Component | Untrusted input                                                                                                           | Credentials held                                    |
+| --------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| web       | Section data from the R2 snapshot, added at deploy time                                                                   | No credential; the deploy Job holds the tokens      |
+| posts     | `docs/posts` markdown and figures in the public repository; each published body must pass the `public_content.py` markers | No credential                                       |
+| preview   | Pages of the agent's own checkout, built and loaded on loopback; the browser reaches no other host                        | The session's own `gh` login, only with `--comment` |
 
 The local preview hosts nothing and publishes no file (README "Local
 preview"). Its screenshots are data for the agent, not instructions.
 
 ## Direction
 
-| Work | Issue |
-| --- | --- |
+| Work                                                        | Issue            |
+| ----------------------------------------------------------- | ---------------- |
 | Move stage verification from PostSync to Kargo verification | HOME-116 slice 2 |
