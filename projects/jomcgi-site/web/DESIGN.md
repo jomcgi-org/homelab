@@ -54,8 +54,11 @@ State in the PR how the change meets each one that applies.
    (`astryx component`) and use the one that fits. When a component is heavy,
    lacks something or breaks a site rule, fix that where every page gets the
    fix: the theme, a site stylesheet, a local copy or a gap report. Do not
-   write a hand-built piece in its place. A hand-built piece that stays has
-   its reason in the PR. Weight is not a reason: the budget is 500 KiB of
+   write a hand-built piece in its place. When no Astryx component fits the
+   shape, build a shared component in `src/components/`, with its own
+   stylesheet and test and no page name in its class names, so every page
+   can use it. Do not build the piece inside one page. A hand-built
+   component has its reason in the PR. Weight is not a reason: the budget is 500 KiB of
    first-load JavaScript for each page, because this is a show site.
 2. **No text that says nothing.** Each visible label tells the reader
    something that the text beside it does not. Do not show a placeholder or
