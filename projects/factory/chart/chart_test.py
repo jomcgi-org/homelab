@@ -1568,14 +1568,16 @@ def test_discord_bridge_reaches_only_its_expected_peers() -> None:
         {"matchName": "media.discordapp.net"},
     ]
     peers = [
-        e["matchLabels"]["k8s:io.kubernetes.pod.namespace"]
+        e["matchLabels"].get("k8s:io.kubernetes.pod.namespace", ns)
         for rule in egress["egress"]
         for e in rule.get("toEndpoints", [])
     ]
-    # factory-db: the message archive (HOME-909), on in the deploy values.
+    # bosun-requests (HOME-943) and factory-db, the message archive
+    # (HOME-909), are on in the deploy values.
     assert peers == [
         "factory-discord",
         "hindsight-discord",
+        "factory-discord",
         "factory-db",
         "factory",
         "kagent",
@@ -1584,7 +1586,15 @@ def test_discord_bridge_reaches_only_its_expected_peers() -> None:
         [p["port"] for to in rule["toPorts"] for p in to["ports"]]
         for rule in egress["egress"]
     ]
-    assert ports == [["8080"], ["443"], ["8888"], ["5432"], ["8082"], ["8083"]]
+    assert ports == [
+        ["8080"],
+        ["443"],
+        ["8888"],
+        ["8080"],
+        ["5432"],
+        ["8082"],
+        ["8083"],
+    ]
     assert _controller_egress(egress)["toPorts"] == [
         {
             "ports": [{"port": "8083", "protocol": "TCP"}],
