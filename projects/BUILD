@@ -34,9 +34,9 @@ filegroup(
     name = "factory_renovate_enrollment_manifests",
     srcs = [
         "home-cluster/factory-root-application.yaml",
-        "home-cluster/root/root-application.yaml",
         "home-cluster/kustomization.yaml",
         "home-cluster/platform/kustomization.yaml",
+        "home-cluster/root/root-application.yaml",
     ],
     visibility = ["//projects/home-cluster/platform/renovate/chart:__pkg__"],
 )
