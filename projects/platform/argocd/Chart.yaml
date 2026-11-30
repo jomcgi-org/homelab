@@ -8,9 +8,6 @@ dependencies:
   - name: argo-cd
     version: 9.5.11
     repository: https://argoproj.github.io/argo-helm
-  - name: cf-ingress
-    version: 0.1.0
-    repository: "file://../cf-ingress-library"
 annotations:
   org.opencontainers.image.source: "https://github.com/jomcgi/homelab"
   org.opencontainers.image.url: "https://github.com/jomcgi/homelab"

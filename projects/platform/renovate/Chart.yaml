@@ -1,6 +1,6 @@
 apiVersion: v2
 name: renovate
-description: Self-hosted Renovate dependency updates on Argo Workflows
+description: Self-hosted Renovate dependency updates as Kubernetes CronJobs
 type: application
 version: 0.1.1
 appVersion: "44.14.10"
@@ -9,7 +9,6 @@ maintainers:
 keywords:
   - renovate
   - dependencies
-  - argo-workflows
 annotations:
   org.opencontainers.image.source: "https://github.com/jomcgi/homelab"
   org.opencontainers.image.url: "https://github.com/jomcgi/homelab"

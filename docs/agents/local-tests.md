@@ -61,7 +61,7 @@ different ones.
 | Tool | Version source | Download and verification |
 | --- | --- | --- |
 | Go | `go.mod` | Official `go.dev/dl` archive, checked against its release manifest SHA-256 |
-| protoc | `bazel/erlang/repositories.bzl` | Official `protocolbuffers/protobuf` GitHub release, checked against the pinned SHA-256 |
+| protoc | `tools/setup-local-tests.sh` | Official `protocolbuffers/protobuf` GitHub release, checked against the pinned SHA-256 |
 | protoc-gen-go | `go.mod` | Official `google.golang.org/protobuf` module |
 | protoc-gen-go-grpc | `go.mod` | Official `google.golang.org/grpc/cmd/protoc-gen-go-grpc` module |
 

@@ -1,0 +1,41 @@
+# Archived projects
+
+These projects are no longer on `main`. Their full source stays at a git tag.
+Read a project at its tag, not on `main`. The PR that deletes a project adds
+its row here. A ruleset blocks deletion and moves of `hub-final` and other
+`*-final` tags.
+
+`hub-final` is the last `main` commit with the GKE hub code (HOME-262). The
+hub restore drill uses it.
+
+| Project | What it was | Removed in | Source | Replaced by |
+|---|---|---|---|---|
+| embervm | Firecracker agent substrate for the hub | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/embervm) | ate (`projects/platform-factory/substrate`) |
+| firecracker | Guest images and utilities for Firecracker VMs | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/firecracker) | ate |
+| model-bench | CLI that ran agent task fixtures and ranked models | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/model-bench) | Production trial arms (HOME-244) |
+| operators | `oci-model-cache` Kubernetes operator | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/operators) | None |
+| sextant | Generator for type-safe Go operator state machines | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/sextant) | None |
+| mcp | Hub MCP gateway and servers | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/mcp) | None |
+| loom | Cluster wiring for loom and its Postgres | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/loom) | None |
+| inference | Hub CPU embeddings service (llama.cpp) | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/inference) | Voyage API (Hindsight) |
+| oom-inference | Inference engine for MoE models larger than GPU and RAM | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/oom-inference) | None |
+| monolith-agents | Authenticated MCP and knowledge tier of the monolith | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/monolith-agents) | None |
+| gke-cluster | Hub Argo CD root applications | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/gke-cluster) | `projects/factory-cluster` |
+| gke-apps | Hub application manifests | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/gke-apps) | `projects/factory-cluster` |
+| platform-gke | Hub platform services (Tailscale, Argo Workflows, Argo CD) | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform-gke) | `projects/platform-factory` |
+| platform/kyverno | Kyverno and its GHCR secret policies | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/kyverno) | None |
+| platform/atlas-operator | Atlas schema operator values | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/atlas-operator) | None |
+| platform/polylane | Polylane read-only Kubernetes agent | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/polylane) | None |
+| platform/honeycomb | Honeycomb alert triggers for the hub | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/honeycomb) | Prometheus alerts |
+| platform/priority-classes | PriorityClasses for memory oversubscription | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/priority-classes) | `projects/platform-factory/priority` |
+| platform/spire | SPIRE workload identity for EmberVM | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/spire) | None yet (HOME-254) |
+| ships | AIS vessel tracker | [#8719](https://github.com/jomcgi-org/homelab/pull/8719) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/ships) | None |
+| tools/cli | `homelab` CLI for monolith knowledge, tasks and PR landing | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/tools/cli) | `gh pr merge --auto` |
+| tools/session_collector | Uploaded agent sessions to the monolith knowledge API | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/tools/session_collector) | Hindsight |
+| bazel/erlang | Prebuilt Erlang/OTP and hex deps for the EmberVM control plane | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/bazel/erlang) | None |
+| bazel/tla | TLC model checker for the EmberVM TLA+ specs | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/bazel/tla) | None |
+| platform/argo-workflows | Argo Workflows; ran Renovate as a CronWorkflow | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/argo-workflows) | Renovate CronJob |
+| platform/cf-ingress-library | Hub Cloudflare HTTPRoute library chart | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/cf-ingress-library) | `projects/platform-factory/edge` |
+| platform/authentik blueprints | Hub Authentik blueprints (MCP, moving, preview, Kargo, Grimoire) | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/authentik/blueprints) | `projects/platform/authentik/factory-blueprints` |
+| platform/stpa | STPA model of the hub CI and supply chain | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/stpa) | Regenerate (`docs/agents/stpa.md`) |
+| docs/runbooks/daily-digest.md | Daily digest through the monolith notify tool | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/docs/runbooks/daily-digest.md) | None |

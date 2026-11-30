@@ -6,11 +6,6 @@ exports_files(
     visibility = ["//projects/platform-factory/otel-collector:__pkg__"],
 )
 
-# The chart mounts this script and runs it with the image's Python.
-# Keep it as chart data without a generated Bazel binary or nested package.
-# gazelle:exclude files/backup_check.py
-exports_files(["files/backup_check.py"])
-
 helm_chart(
     name = "chart",
     lint = False,
@@ -29,24 +24,7 @@ argocd_app(
     ],
     values_files = [
         "values.yaml",
-        "values-prod.yaml",
-    ],
-)
-
-argocd_app(
-    name = "otel-collector-gke",
-    chart = "projects/platform/otel-collector",
-    chart_files = ":chart",
-    namespace = "otel-collector",
-    release_name = "otel-collector",
-    tags = [
-        "helm",
-        "template",
-    ],
-    target_suffix = "_gke",
-    values_files = [
-        "values.yaml",
-        "values-gke.yaml",
+        "values-factory.yaml",
     ],
 )
 
@@ -60,23 +38,12 @@ py_test(
     name = "collector_optin_test",
     srcs = ["collector_optin_test.py"],
     data = [
-        "Chart.lock",
         "Chart.yaml",
         "values.yaml",
-        "values-gke.yaml",
-        "values-prod.yaml",
         "values-factory.yaml",
-        "values-test-mixed-targets.yaml",
         "@multitool//tools/helm",
         "@multitool//tools/otelcol-contrib",
-        # Chart.lock plus the vendored charts/ tree are load-bearing for
-        # `helm template`: without them the render aborts on the cf-ingress
-        # subchart dependency that the public health route uses.
-    ] + glob([
-        "templates/**/*",
-        "charts/**/*",
-        "files/**/*",
-    ]),
+    ] + glob(["templates/**/*"]),
     env = {
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
         "OTELCOL_BIN": "$(rootpath @multitool//tools/otelcol-contrib)",
@@ -85,11 +52,4 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
-)
-
-py_test(
-    name = "backup_check_test",
-    srcs = ["backup_check_test.py"],
-    data = ["files/backup_check.py"],
-    deps = ["@pip//pytest"],
 )

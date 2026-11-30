@@ -2,8 +2,5 @@ dependencies:
 - name: argo-cd
   repository: https://argoproj.github.io/argo-helm
   version: 9.5.11
-- name: cf-ingress
-  repository: file://../cf-ingress-library
-  version: 0.1.0
-digest: sha256:deed5a784d6003c5a5ee3b3a5482d0fdb3e682ffa83df6f4248278e9c236ae2a
+digest: sha256:78e2094dde7b3d0326da14640dbc012ce6e6e899f23270dc4d9a13b168c1ef89
 generated: "2026-10-29T07:34:41.489900697Z"

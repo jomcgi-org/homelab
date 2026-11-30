@@ -23,13 +23,12 @@ factory cluster to match. Its root is `projects/factory-cluster/`, which lists t
 | Component                                    | Purpose                                                                                                                                                                                                                |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cloudflare-gateway` | The retired hub's Envoy Gateway and Cloudflare Tunnel. Deployed nowhere; the factory uses `projects/platform-factory/edge`. The Scotland connector's chart tests still read it. |
-| `cf-ingress-library` | Shared Helm library chart defining the trusted/public Cloudflare ingress tiers that individual services build their `HTTPRoute`s from.                                                                                 |
 
 ## Observability
 
 | Component                    | Purpose                                                                                                  |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `otel-collector`             | Deny-by-default trace collector and public URL probes exporting to Honeycomb.                            |
+| `otel-collector`             | Deny-by-default trace gateway plus node and cluster agents exporting to Honeycomb.                       |
 
 ## Storage
 
@@ -41,8 +40,7 @@ factory cluster to match. Its root is `projects/factory-cluster/`, which lists t
 
 | Component                                      | Purpose                                                                                                                      |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `argo-workflows`       | The retired hub's Argo Workflows engine. Deployed nowhere; its CRDs only validate the renovate chart's default CronWorkflow render in the admissibility gate. |
-| `renovate`             | Factory daily dependency updates and weekly apko lock maintenance as CronJobs. The chart's default CronWorkflow mode is the retired hub's. |
+| `renovate`             | Factory daily dependency updates and weekly apko lock maintenance as CronJobs. |
 | `onepassword`          | 1Password Connect and the 1Password Operator, the secret broker every `OnePasswordItem` is reconciled through.     |
 | `authentik` | Identity provider at `factory-auth.jomcgi.dev`; OAuth2 providers and applications are blueprints in `factory-blueprints/`. |
 | `cert-manager` | Certificate issuance and renewal, including operator webhook CAs. |

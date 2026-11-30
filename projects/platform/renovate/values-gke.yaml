@@ -1,7 +1,0 @@
-# Retired hub schedules stay suspended. The factory uses values-factory.yaml;
-# removing this deployment is a follow-up to #7945.
-suspend: true
-
-apkoLockMaintenance:
-  suspend: true
-  automerge: false

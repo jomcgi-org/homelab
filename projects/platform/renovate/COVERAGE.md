@@ -50,7 +50,7 @@ They stay separate and carry `major-upgrade`.
 - `pydantic-ai-slim <2`, `genai-prices <0.2`, `pytest-asyncio <2`, pnpm `<11` and npm override ranges
   preserve explicit API or lock-format constraints. Removing a compatibility
   bound is separate work.
-- First-party chart identities, the manual `mcp-stack` mirror, the repository's
+- First-party chart identities, the repository's
   own Git sources and first-party `projects/` and `bazel/` images remain owned
   by their publishers. Same-name upstream charts outside those exact identities
   remain eligible.
@@ -119,7 +119,6 @@ compatibility hold remains binding until its migration or evidence is ready.
 | Hex package tuples and mutable installer | Resolver/lock code gap | Regenerate and validate the complete transitive closure, including integrity, instead of changing independent tuple versions. |
 | Muse stable channel | Adapter/state code gap | Its public channel and checksum manifest are readable but lack release timestamps. Add durable first-seen aging and checksum-paired updates. Runtime fixtures must validate compatibility. |
 | Demo Abseil/Bazel distdir | Deliberate fixture compatibility hold | Regenerate its fixed offline closure and prove the zero-egress fixture before advancing the parallel URL/checksum arrays. |
-| OTP and Wolfi Erlang runtime | Deliberate exact-version compatibility hold, with a future paired adapter possible | Choose a version published by both sources, update both together and validate the release/runtime pair. |
 | Envoy family, Firecracker snapshots, Kata/k3s, Loom/schema fixtures and explicit API bounds | Existing compatibility holds listed above | Preserve the exact holds; only the corresponding regression fix, coordinated migration or fixture validation can remove them. Ordinary majors outside these explicit boundaries stay eligible. |
 
 Unsupported supplemental advisory sources, CI credential isolation and any

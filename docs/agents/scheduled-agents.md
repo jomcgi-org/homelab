@@ -298,7 +298,7 @@ their sequences rather than proposing a rewrite
 | Strict config | Unknown/duplicate keys, extra documents, invalid durations, overlapping identities and excessive permissions cannot become permissive defaults. Explicit empty lists keep their meaning. | Fuzz connector/reviewer/broker parsing and mutate valid fixtures. Require semantic reject/accept properties as well as no panic. |
 | GraphQL and A2A | Partial data with errors, missing objects, wrong IDs, unknown task states, truncation and incomplete pagination cannot grant merge permission or prove cessation. | Fuzz HTTP fake-server envelopes and call-site properties; retain minimized failures in CI. Weekly longer runs use new protocol versions and corpus seeds. |
 
-Reuse [TLC infrastructure](../../bazel/tla/tlc_test.sh) and
+Reuse [TLC infrastructure](https://github.com/jomcgi-org/homelab/blob/hub-final/bazel/tla/tlc_test.sh) and
 [EmberVM specs](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/embervm/specs/BUILD). Tag `hub-final`
 keeps the specs. [oom-inference's verification](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/oom-inference/specs/README.md)
 already separates small CI models and larger runs with broken mutants.

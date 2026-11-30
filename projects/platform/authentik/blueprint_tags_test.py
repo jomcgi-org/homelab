@@ -30,7 +30,7 @@ NOT the same kind of problem:
     not.
 
 This test guards against that by:
-1. Parsing active blueprints/*.yaml and the inactive recovery blueprint
+1. Parsing every factory-blueprints/*.yaml file
 2. Building YAML AST without constructing objects, so we can inspect node shapes
 3. Asserting that any !Env in sequence form has exactly 2 elements
 4. Failing with a message naming the offending file and line/column if found
@@ -103,24 +103,11 @@ def _parse_and_check_blueprint(yaml_text, label):
 
 
 # Real blueprint files
-BLUEPRINT_DIR = pathlib.Path(__file__).resolve().parent / "blueprints"
-# The factory cluster's set (values-factory.yaml, blueprintsDirectory).
-FACTORY_BLUEPRINT_DIR = BLUEPRINT_DIR.parent / "factory-blueprints"
+BLUEPRINT_DIR = pathlib.Path(__file__).resolve().parent / "factory-blueprints"
 
 
 def _blueprint_files():
-    """Check active blueprints and the separately staged recovery blueprint."""
-    if BLUEPRINT_DIR.exists():
-        # Keep the inactive file explicit: missing runfile data must fail when
-        # the parametrized test reads it, not silently remove its test case.
-        return sorted(
-            [
-                *BLUEPRINT_DIR.glob("*.yaml"),
-                *FACTORY_BLUEPRINT_DIR.glob("*.yaml"),
-                BLUEPRINT_DIR.parent / "dev" / "mcp-recovery.yaml",
-            ]
-        )
-    return []
+    return sorted(BLUEPRINT_DIR.glob("*.yaml"))
 
 
 def test_blueprints_are_discovered():
@@ -133,8 +120,7 @@ def test_blueprints_are_discovered():
     never produce.
     """
     assert BLUEPRINT_DIR.is_dir(), f"blueprint dir missing: {BLUEPRINT_DIR}"
-    # The inactive recovery file must not satisfy the active discovery floor.
-    found = sorted(BLUEPRINT_DIR.glob("*.yaml"))
+    found = _blueprint_files()
     assert len(found) >= 2, f"expected at least 2 blueprints, found {len(found)}"
 
 
@@ -225,57 +211,6 @@ metadata:
         _parse_and_check_blueprint(yaml_text, "test_env_mapping_form_invalid")
 
     assert "must be a scalar or a 2-element sequence" in str(exc_info.value)
-
-
-def test_grimoire_enrollment_requires_invitation_and_grants_no_admin_groups():
-    """Walk the actual blueprint objects, retaining references as strings."""
-
-    class BlueprintLoader(yaml.SafeLoader):
-        pass
-
-    BlueprintLoader.add_multi_constructor(
-        "!",
-        lambda loader, tag, node: (
-            loader.construct_scalar(node)
-            if isinstance(node, yaml.ScalarNode)
-            else loader.construct_sequence(node)
-        ),
-    )
-    blueprint = pathlib.Path(__file__).parent / "blueprints/grimoire-auth.yaml"
-    entries = yaml.load(blueprint.read_text(), Loader=BlueprintLoader)["entries"]
-    by_id = {entry["id"]: entry for entry in entries if "id" in entry}
-    assert by_id["invitation"]["attrs"]["continue_flow_without_invitation"] is False
-    assert by_id["enrollment"]["attrs"]["authentication"] == "require_unauthenticated"
-    assert by_id["write"]["attrs"]["user_creation_mode"] == "always_create"
-    assert by_id["write"]["attrs"]["user_type"] == "external"
-    assert "create_users_group" not in by_id["write"]["attrs"]
-    assert by_id["prompt"]["attrs"]["validation_policies"] == ["validate-invitation"]
-    fields = [
-        by_id[key]["attrs"]["field_key"] for key in by_id["prompt"]["attrs"]["fields"]
-    ]
-    assert "email" not in fields  # Fixed by the administrator's invitation.
-    bindings = sorted(
-        (e["identifiers"]["order"], e["identifiers"]["stage"])
-        for e in entries
-        if e["model"] == "authentik_flows.flowstagebinding"
-    )
-    assert [stage for _, stage in bindings] == [
-        "invitation",
-        "prompt",
-        "write",
-        "login",
-    ]
-    assert by_id["provider"]["attrs"]["client_id"] == "grimoire-friends"
-    for entry in entries:
-        if entry["model"] == "authentik_policies_expression.expressionpolicy":
-            compile(
-                "def policy():\n"
-                + "\n".join(
-                    "    " + line for line in entry["attrs"]["expression"].splitlines()
-                ),
-                str(blueprint),
-                "exec",
-            )
 
 
 def test_factory_edge_and_argocd_callback_hosts():

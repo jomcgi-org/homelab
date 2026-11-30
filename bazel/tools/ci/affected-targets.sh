@@ -23,7 +23,7 @@
 #      - Workspace files: WORKSPACE, WORKSPACE.bazel, MODULE.bazel, MODULE.bazel.lock
 #      - Config files: .bazelrc, .bazelversion, buildbuddy.yaml
 #      - Deps and locks: *.bzl, *.lock, *requirements.txt, pnpm-lock.yaml,
-#        package.json, go.mod, go.sum, mix.lock, *.apko.yaml
+#        package.json, go.mod, go.sum, *.apko.yaml
 #      - Tooling: anything under bazel/ directory
 #      - Deleted files: any file removed from the tree
 #   3. Otherwise map each changed file to a Bazel label: //package:relative/path
@@ -31,10 +31,7 @@
 #   4. Probe for label existence with one set() query; fallback if probe fails
 #   5. Build a global test-only universe and find tests that transitively depend
 #      on the labels.
-#   6. Separately find affected verification genrules: targets tagged
-#      "verification" that run a real suite without being Bazel test rules, so
-#      tests() is blind to them (#5538)
-#   7. Filter out external repos (@) and output sorted results
+#   6. Filter out external repos (@) and output sorted results
 #
 # The fallback set covers changes that invalidate a reverse dependency walk over
 # source files. Graph-shape mutations (new BUILD files, imports, deps changes,
@@ -136,7 +133,7 @@ for file in "${changed_files[@]}"; do
 	# Check basename
 	basename_only="${file##*/}"
 	case "$basename_only" in
-	BUILD | BUILD.bazel | WORKSPACE | WORKSPACE.bazel | MODULE.bazel | MODULE.bazel.lock | .bazelrc | .bazelversion | buildbuddy.yaml | package.json | go.mod | go.sum | mix.lock | pnpm-lock.yaml)
+	BUILD | BUILD.bazel | WORKSPACE | WORKSPACE.bazel | MODULE.bazel | MODULE.bazel.lock | .bazelrc | .bazelversion | buildbuddy.yaml | package.json | go.mod | go.sum | pnpm-lock.yaml)
 		echo "affected-targets: fallback to //... because BUILD-shaped file changed: $file" >&2
 		echo "//..."
 		exit 0
@@ -319,48 +316,9 @@ if [[ $query_rc -ne 0 ]] && { [[ $query_rc -ne 3 ]] || [[ -z "$query_output" ]];
 	exit 0
 fi
 
-# Verification genrules run real suites without being Bazel test rules, so
-# tests() cannot see them and the walk above can never reach them however the
-# dependency edges run. That is #5538: 1580 EmberVM control-plane tests sat out
-# every PR that changed the control plane, and the run still printed green.
-# They are found by tag rather than by name so a new one is covered by
-# declaring itself, and queried separately so a failure here cannot discard the
-# test set already computed above.
-#
-# COST: `deps($verified)` reaches @otp_ubuntu2204_amd64, @elixir_1_18_4,
-# @rebar3, @hex_archive and the @hex_* set, and query cannot enumerate those
-# without their repository rules having run. That is new work for a PR touching
-# none of it: measured 45s and 478 packages warm, but a cold runner or a
-# repository-cache miss pays a download to answer "nothing". The cheaper-looking
-# rewrite is worse: `rdeps(//..., ...)` computes the closure of the whole graph
-# and reaches every external repo the repo references. If this shows up in run
-# times, narrow the universe rather than widening it.
-verification_query="let verified = attr(tags, \"[\[ ]verification[,\]]\", //...) in \$verified intersect rdeps(deps(\$verified), set($(printf '"%s" ' "${valid_labels[@]}")))"
-echo "affected-targets: verification-genrule query (timeout ${QUERY_TIMEOUT}s)" >&2
-verification_output=$(timeout "$QUERY_TIMEOUT" "${BAZEL:-bazel}" query "$verification_query" --keep_going --output=label "${bazel_args[@]}") || verification_rc=$?
-verification_rc=${verification_rc:-0}
-if [[ $verification_rc -eq 124 ]]; then
-	echo "affected-targets: fallback to //... because the verification-genrule query timed out after ${QUERY_TIMEOUT}s" >&2
-	recover_bazel
-	echo "//..."
-	exit 0
-fi
-
-# Fail CLOSED here too, and STRICTLY: unlike the test-universe query above, a
-# --keep_going partial is not good enough. That query lists many targets, so a
-# partial still tests most of the change; this one usually resolves to a single
-# suite, and a partial that dropped it is indistinguishable from "nothing to
-# run", which is the silent skip this whole clause exists to end.
-if [[ $verification_rc -ne 0 ]]; then
-	echo "affected-targets: fallback to //... because verification-genrule query failed (exit $verification_rc)" >&2
-	echo "//..."
-	exit 0
-fi
-
 # Keep main-repo labels only (drops @external repos and any stray line)
-filtered=$(printf '%s\n' "$query_output" "$verification_output" | grep "^//" | grep -v '\.venv$' | sort -u || true)
+filtered=$(printf '%s\n' "$query_output" | grep "^//" | grep -v '\.venv$' | sort -u || true)
 target_count=$(printf '%s\n' "$filtered" | grep -c . || true)
-verification_count=$(printf '%s\n' "$verification_output" | grep -c "^//" || true)
 
 if [[ $target_count -eq 0 ]]; then
 	echo "affected-targets: test-universe query returned no tests" >&2
@@ -368,9 +326,9 @@ if [[ $target_count -eq 0 ]]; then
 fi
 
 if [[ $unreferenced -gt 0 ]]; then
-	echo "affected-targets: $target_count affected targets, $verification_count of them verification genrules ($unreferenced files unreferenced)" >&2
+	echo "affected-targets: $target_count affected targets ($unreferenced files unreferenced)" >&2
 else
-	echo "affected-targets: $target_count affected targets, $verification_count of them verification genrules" >&2
+	echo "affected-targets: $target_count affected targets" >&2
 fi
 
 printf '%s\n' "$filtered"

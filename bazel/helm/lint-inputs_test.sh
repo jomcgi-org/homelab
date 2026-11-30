@@ -278,7 +278,7 @@ resolve_build() {
 	fi
 	return 1
 }
-for build in "projects/platform/cf-ingress-library/BUILD" "projects/shared/helm/homelab-library/chart/BUILD"; do
+for build in "projects/shared/helm/homelab-library/chart/BUILD"; do
 	build_path="$(resolve_build "$build")" || {
 		echo "FAIL: $build is not readable via runfiles or source tree" >&2
 		failures=$((failures + 1))
@@ -305,7 +305,6 @@ done
 # nonzero test cannot provide: it proves helm itself rejects bad input.
 for runfiles_rel in \
 	"bazel/helm/test.bzl" \
-	"projects/platform/cf-ingress-library/Chart.yaml" \
 	"projects/shared/helm/homelab-library/chart/Chart.yaml"; do
 	found=""
 	for candidate in \
@@ -352,15 +351,12 @@ if HELM_REAL="$(locate_helm)"; then
 		echo "FAIL: malformed chart reports no lint error" >&2
 		failures=$((failures + 1))
 	fi
-	# Both real library charts still pass under the real helm.
+	# The real library chart still passes under the real helm.
 	set +e
 	ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-	"$HELM_REAL" lint --strict "$ROOT/projects/platform/cf-ingress-library" >"$CALLS/real-helm-lib-a.out" 2>&1
-	real_lib_a_rc=$?
 	"$HELM_REAL" lint --strict "$ROOT/projects/shared/helm/homelab-library/chart" >"$CALLS/real-helm-lib-b.out" 2>&1
 	real_lib_b_rc=$?
 	set -e
-	expect_status "real helm lint --strict accepts cf-ingress-library" 0 "$real_lib_a_rc"
 	expect_status "real helm lint --strict accepts homelab-library" 0 "$real_lib_b_rc"
 else
 	echo "FAIL: repository helm tool not found (arg, runfiles, or PATH)" >&2

@@ -15,16 +15,6 @@ exports_files(
     visibility = ["//projects/platform-factory/cloudnative-pg/tests:__pkg__"],
 )
 
-# //:stpa_validator_test checks the published platform STPA model.
-exports_files(
-    [
-        "platform/STPA.md",
-        "platform/stpa/security.json",
-        "platform/stpa/structure.json",
-    ],
-    visibility = ["//:__pkg__"],
-)
-
 py_library(
     name = "projects",
     srcs = ["__init__.py"],

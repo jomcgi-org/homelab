@@ -116,10 +116,7 @@ EOF
                # file:// dependency and calls {{ include }} on one of its
                # defines fails lint inside the sandbox with "no template
                # ... associated with template gotpl", because the tarball
-               # never reached the runfiles tree. Every consumer of
-               # //projects/platform/cf-ingress-library hit that and set
-               # lint = False rather than fixing it here; those can be
-               # turned back on now, one chart at a time.
+               # never reached the runfiles tree.
                #
                # Additive: charts with no charts/ directory glob to nothing.
                native.glob(["charts/**"], allow_empty = True) + extra_values,

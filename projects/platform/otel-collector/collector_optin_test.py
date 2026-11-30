@@ -16,7 +16,7 @@ reads as harmless and silently re-opens an unmetered path to a paid backend.
 
 The second invariant is narrower and just as load-bearing: the metrics pipeline
 accepts OTLP only when the shared receiver is enabled by a non-empty service
-allowlist. Probe-only renders must remain closed to arbitrary OTLP metrics.
+allowlist.
 
 These renders need helm: HELM_BIN comes from the BUILD target under Bazel and
 falls back to `helm` on PATH locally. The values files are found beside
@@ -25,11 +25,9 @@ Chart.yaml, which holds in the repo and in the runfiles tree alike.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
-import ssl
 import subprocess
 import time
 from pathlib import Path
@@ -54,13 +52,24 @@ def _values(name: str) -> Path:
 
 
 def _render_empty_allowlist() -> list[dict]:
-    """Prod now opts a service in, so the deny-by-default invariant has to be
-    asserted against an explicitly empty list rather than against prod."""
+    """The base render opts a service in, so the deny-by-default invariant has
+    to be asserted against an explicitly empty list."""
     return _render(["--set", "allowedServices=null"])
 
 
+# A gateway that ships traces: credentials, an environment and one service.
+_GATEWAY = [
+    "--set",
+    "onepassword.enabled=true",
+    "--set",
+    "environment=production",
+    "--set",
+    "allowedServices[0]=app",
+]
+
+
 def _render(extra: list[str] | None = None) -> list[dict]:
-    return _render_overlay("values-prod", extra)
+    return _render_default(_GATEWAY + (extra or []))
 
 
 def _run_render(
@@ -164,7 +173,7 @@ def _assert_pipelines_reference_defined_components(config: dict) -> None:
 
 def test_empty_allowlist_defines_no_otlp_receiver():
     config = _collector_config(_render_empty_allowlist())
-    assert "otlp" not in config["receivers"], (
+    assert "otlp" not in (config["receivers"] or {}), (
         "an otlp receiver exists with an empty allowlist: any service that "
         "reaches the collector could ship traces to a paid backend"
     )
@@ -172,7 +181,7 @@ def test_empty_allowlist_defines_no_otlp_receiver():
 
 def test_empty_allowlist_defines_no_traces_pipeline():
     config = _collector_config(_render_empty_allowlist())
-    assert "traces" not in config["service"]["pipelines"]
+    assert "traces" not in (config["service"]["pipelines"] or {})
 
 
 def test_empty_allowlist_exposes_no_otlp_ports():
@@ -187,13 +196,9 @@ def test_empty_allowlist_exposes_no_otlp_ports():
     assert 4317 not in container_ports and 4318 not in container_ports
 
 
-def test_empty_allowlist_still_ships_probe_metrics():
-    """Deny-by-default must not mean deny-everything: the probes are the whole
-    day-one signal, and they are what replaced the SigNoz synthetic monitors."""
+def test_empty_allowlist_defines_no_metrics_pipeline():
     config = _collector_config(_render_empty_allowlist())
-    metrics = config["service"]["pipelines"]["metrics"]
-    assert metrics["receivers"] == ["http_check"]
-    assert metrics["exporters"] == ["otlp/honeycomb-metrics"]
+    assert "metrics" not in (config["service"]["pipelines"] or {})
 
 
 # ---------------------------------------------------------------------------
@@ -221,16 +226,8 @@ def test_allowlisted_service_gets_a_filtered_traces_pipeline():
     assert any("monolith" in c for c in conditions)
 
 
-def test_prod_allowlist_excludes_deleted_monolith_emitters():
-    # The monolith was deleted (HOME-262); its service names must not return.
-    for overlay in ("values-prod", "values-gke"):
-        values = yaml.safe_load(_values(overlay).read_text())
-        assert not any(s.startswith("monolith") for s in values["allowedServices"])
-
-
-@pytest.mark.parametrize("values_name", ["values-prod", "values-gke"])
-def test_tail_sampling_keeps_errors_and_pi_runtime_invokes(values_name):
-    config = _collector_config(_render_overlay(values_name))
+def test_tail_sampling_keeps_errors_and_pi_runtime_invokes():
+    config = _collector_config(_render())
     sampling = config["processors"]["tail_sampling"]
 
     assert sampling["decision_wait"] == "10s"
@@ -306,13 +303,12 @@ def test_tail_sampling_keeps_errors_and_pi_runtime_invokes(values_name):
     assert not _matches_policy(policies["keep-pi-runtime"], ordinary_trace)
 
 
-@pytest.mark.parametrize("values_name", ["values-prod", "values-gke"])
-def test_ember_signal_is_capped_and_factory_is_uncapped(values_name):
+def test_ember_signal_is_capped_and_factory_is_uncapped():
     """ember.reason / ember.placement.outcome traces are kept, but INSIDE the
     composite ceiling: expected denials scale with caller rate, so an uncapped
     path would let a denial storm bill the month. Factory traces are paced by
     the factory's own heartbeats and are an uncapped peer policy."""
-    config = _collector_config(_render_overlay(values_name))
+    config = _collector_config(_render())
     policies = {p["name"]: p for p in config["processors"]["tail_sampling"]["policies"]}
 
     # keep-errors must still exclude the expected class; this change must not
@@ -370,10 +366,7 @@ def test_allowlist_drops_services_not_named():
 
 def test_metrics_pipeline_accepts_otlp_when_traces_are_on():
     config = _collector_config(_render(["--set", "allowedServices[0]=monolith"]))
-    assert config["service"]["pipelines"]["metrics"]["receivers"] == [
-        "http_check",
-        "otlp",
-    ]
+    assert config["service"]["pipelines"]["metrics"]["receivers"] == ["otlp"]
 
 
 def test_metrics_pipeline_uses_otlp_http_exporter_with_dataset_header():
@@ -387,227 +380,6 @@ def test_metrics_pipeline_uses_otlp_http_exporter_with_dataset_header():
 
 
 # ---------------------------------------------------------------------------
-# Argo CD probe: the hub renders the live in-cluster target with the pinned
-# serving CA (#6542).
-# ---------------------------------------------------------------------------
-
-# Argo CD's self-generated serving leaf, copied from the issue. Public
-# material, not a secret. The render test below compares the ConfigMap data
-# against this and re-checks its fingerprint, so a transcription slip in
-# values-gke.yaml fails here rather than in the cluster.
-ARGOCD_CA_PEM = """-----BEGIN CERTIFICATE-----
-MIIDYzCCAkugAwIBAgIRAK7dcSkKawersVyXbig7+lowDQYJKoZIhvcNAQELBQAw
-EjEQMA4GA1UEChMHQXJnbyBDRDAeFw0yNjA4MzAwNDM3NTVaFw0yNzA4MzAwNDM3
-NTVaMBIxEDAOBgNVBAoTB0FyZ28gQ0QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAw
-ggEKAoIBAQDpBS8mOYTlyaSkL+5BX1UKfyf3cUpKfxCXMptFVwjGNY1cg73RNnYN
-dsPimFjZZNo/RB2AWtpDL4QUizNlRHPfQpoxPXb79rIobq9qTLDlBU9z3jlYWwuH
-1YD7exYEdXnJFEaeeYN/EErfWUUVrjcDGrYRb+GkAvddEc2k72m0kxYGr9b1d3LX
-oXVFWJUodqsTRJK9M8njWNnb8ei9ZanSNiQekhfrCPMzm9DeshIprNKSpzLBsABh
-UzQvjPURwbBIZ4g4GIPLuygVgdDMVIntlBLhz7BxdGth6MH+pL3OhuZi5XeTRK35
-s1qbqHx+G/hdWrEvjAo8bD9eMfhjXGDpAgMBAAGjgbMwgbAwDgYDVR0PAQH/BAQD
-AgWgMBMGA1UdJQQMMAoGCCsGAQUFBwMBMAwGA1UdEwEB/wQCMAAwewYDVR0RBHQw
-coIJbG9jYWxob3N0gg1hcmdvY2Qtc2VydmVyghRhcmdvY2Qtc2VydmVyLmFyZ29j
-ZIIYYXJnb2NkLXNlcnZlci5hcmdvY2Quc3ZjgiZhcmdvY2Qtc2VydmVyLmFyZ29j
-ZC5zdmMuY2x1c3Rlci5sb2NhbDANBgkqhkiG9w0BAQsFAAOCAQEATCWKSqlU/xM1
-Lbt7iZzTZSrxWkbBGERWdZwrjI4bfSUsZ+ELRW1m1nKlircr542Rs38cdaKPHNZW
-B1+dMzq9RNcNjUyfT0cdVzLjoXOC0Og+urlVJdgUQNwtnOC5dCyPGJffw1ehgAYJ
-25PAeARNVBNVxsObMBVT0O5tZV45Q/C+hgba2rpnkF1GETDCxQPfDVOzfjV2uxbw
-eX7IjRgUZA3vej5DOgyN9q66j9r6HuTU7NLe11mE1skJvoumsMda7qgi6wj3v4II
-C/alD3OucIlYBtjJR5oAKNsCSsUWuV+pbUQZj+bFpQY/JFwY7uDKfMEqrCI39pjh
-nOMPtpq3vQ==
------END CERTIFICATE-----"""
-
-ARGOCD_CA_FINGERPRINT = (
-    "3C:D8:41:A6:CB:73:CC:60:39:20:20:07:43:4C:D8:A8:"
-    "2A:01:65:2A:1D:65:97:F6:B9:F4:6E:24:52:BD:ED:01"
-)
-
-ARGOCD_CA_MOUNT_PATH = "/etc/otel/argocd-ca/ca.crt"
-
-
-def test_prod_legacy_probe_targets_are_unchanged():
-    config = _collector_config(_render_overlay("values-prod"))
-
-    assert config["receivers"]["http_check"]["targets"] == [
-        {"endpoint": "https://jomcgi.dev/health", "method": "GET"},
-        {"endpoint": "https://jomcgi.dev/", "method": "GET"},
-    ]
-    assert config["service"]["pipelines"]["metrics"]["receivers"] == [
-        "http_check",
-        "otlp",
-    ]
-
-
-def test_mixed_legacy_and_structured_targets_render_together():
-    config = _collector_config(_render_overlay("values-test-mixed-targets"))
-
-    assert config["receivers"]["http_check"]["targets"] == [
-        {"endpoint": "https://legacy.example.test/healthz", "method": "GET"},
-        {
-            "endpoint": "https://structured.example.test/healthz",
-            "method": "GET",
-            "tls": {"ca_file": "/etc/otel/argocd-ca/ca.crt"},
-        },
-    ]
-
-
-def test_gke_renders_live_argocd_target_with_pinned_ca():
-    """The hub ships the public jomcgi.dev probes plus the live Argo CD
-    target, verified against the pinned CA file."""
-    docs = _render_overlay("values-gke")
-    config = _collector_config(docs)
-    receiver = config["receivers"]["http_check"]
-
-    assert receiver["collection_interval"] == "60s"
-    assert receiver["targets"] == [
-        {"endpoint": "https://jomcgi.dev/health", "method": "GET"},
-        {"endpoint": "https://factory-data.jomcgi.dev/health.json", "method": "GET"},
-        {"endpoint": "https://jomcgi.dev/", "method": "GET"},
-        {
-            "endpoint": "https://argocd-server.argocd.svc:443/healthz",
-            "method": "GET",
-            "tls": {"ca_file": ARGOCD_CA_MOUNT_PATH},
-        },
-    ]
-    assert "insecure" not in receiver["targets"][3]["tls"]
-    assert "insecure_skip_verify" not in receiver["targets"][3]["tls"]
-    assert config["service"]["pipelines"]["metrics"]["receivers"] == [
-        "http_check",
-        "otlp",
-    ]
-    _assert_pipelines_reference_defined_components(config)
-
-
-def test_gke_renders_argocd_ca_configmap_volume_and_mount():
-    """The pinned CA in values-gke.yaml reaches the collector unchanged: one
-    ConfigMap carrying the exact PEM, mounted read-only at the ca_file path."""
-    docs = _render_overlay("values-gke")
-    ca_maps = [
-        d
-        for d in docs
-        if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "argocd-server-ca"
-    ]
-    assert len(ca_maps) == 1, "expected exactly one argocd-server-ca ConfigMap"
-    assert set(ca_maps[0]["data"]) == {"ca.crt"}
-    rendered_pem = ca_maps[0]["data"]["ca.crt"]
-    assert rendered_pem.rstrip("\n") == ARGOCD_CA_PEM.rstrip("\n")
-
-    fingerprint = ":".join(
-        f"{b:02X}"
-        for b in hashlib.sha256(ssl.PEM_cert_to_DER_cert(rendered_pem)).digest()
-    )
-    assert fingerprint == ARGOCD_CA_FINGERPRINT
-
-    pod_spec = _of_kind(docs, "Deployment")["spec"]["template"]["spec"]
-    container = pod_spec["containers"][0]
-    mount = next(m for m in container["volumeMounts"] if m["name"] == "httpcheck-ca")
-    volume = next(v for v in pod_spec["volumes"] if v["name"] == "httpcheck-ca")
-
-    assert mount == {
-        "name": "httpcheck-ca",
-        "mountPath": ARGOCD_CA_MOUNT_PATH,
-        "subPath": "ca.crt",
-        "readOnly": True,
-    }
-    assert volume["configMap"] == {
-        "name": "argocd-server-ca",
-        "items": [{"key": "ca.crt", "path": "ca.crt"}],
-    }
-
-
-def test_gke_empty_cacert_fails_render():
-    """An enabled mount with no pinned cert must fail loudly, so a ca_file
-    target can never ship without its CA."""
-    result = _run_render(
-        ["values", "values-gke"], ["--set", "httpcheck.caMount.caCert="]
-    )
-    assert result.returncode != 0
-    assert "httpcheck.caMount.caCert" in result.stderr
-
-
-def test_gke_null_cacert_fails_render():
-    """A null caCert (bare YAML key, ~, --set ...=null) must fail like an
-    empty string rather than render a non-PEM ConfigMap."""
-    result = _run_render(
-        ["values", "values-gke"], ["--set", "httpcheck.caMount.caCert=null"]
-    )
-    assert result.returncode != 0
-    assert "httpcheck.caMount.caCert" in result.stderr
-
-
-def test_base_empty_cacert_fails_render_when_mount_enabled():
-    result = _run_render(
-        ["values"],
-        [
-            "--set",
-            "httpcheck.enabled=true",
-            "--set",
-            "httpcheck.caMount.enabled=true",
-        ],
-    )
-    assert result.returncode != 0
-    assert "httpcheck.caMount.caCert" in result.stderr
-
-
-def test_base_and_prod_renders_have_no_ca_configmap_or_mount():
-    """The default chart and the prod overlay stay off the CA mount: no
-    ConfigMap, no volume, no mount."""
-    for docs in (_render_default(), _render_overlay("values-prod")):
-        assert not [
-            d
-            for d in docs
-            if d.get("kind") == "ConfigMap"
-            and d["metadata"]["name"] == "argocd-server-ca"
-        ]
-        pod_spec = _of_kind(docs, "Deployment")["spec"]["template"]["spec"]
-        assert "httpcheck-ca" not in {
-            m["name"] for m in pod_spec["containers"][0]["volumeMounts"]
-        }
-        assert "httpcheck-ca" not in {v["name"] for v in pod_spec["volumes"]}
-
-
-def test_ca_mount_stays_absent_when_only_mount_flag_is_set():
-    result = _run_render(
-        ["values", "values-gke"],
-        [
-            "--set",
-            "httpcheck.enabled=false",
-            "--set",
-            "httpcheck.caMount.enabled=true",
-        ],
-    )
-    assert result.returncode == 0, f"helm template failed:\n{result.stderr}"
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
-    assert not [
-        d
-        for d in docs
-        if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "argocd-server-ca"
-    ]
-    pod_spec = _of_kind(docs, "Deployment")["spec"]["template"]["spec"]
-
-    assert "httpcheck-ca" not in {
-        m["name"] for m in pod_spec["containers"][0]["volumeMounts"]
-    }
-    assert "httpcheck-ca" not in {v["name"] for v in pod_spec["volumes"]}
-
-
-def test_httpcheck_ca_checksum_annotation_moves_with_the_mount():
-    """A subPath mount never receives ConfigMap updates, so the pod template
-    carries a checksum annotation that rolls the pod on cert rotation."""
-    gke_annotations = _of_kind(_render_overlay("values-gke"), "Deployment")["spec"][
-        "template"
-    ]["metadata"]["annotations"]
-    assert gke_annotations.get("checksum/httpcheck-ca"), (
-        "the gke render enables the CA mount and must carry the checksum"
-    )
-
-    base_annotations = _of_kind(_render_default(), "Deployment")["spec"]["template"][
-        "metadata"
-    ]["annotations"]
-    assert "checksum/httpcheck-ca" not in base_annotations
-
-
-# ---------------------------------------------------------------------------
 # Config coherence: a pipeline referencing a missing component will not start.
 # ---------------------------------------------------------------------------
 
@@ -616,7 +388,6 @@ def test_httpcheck_ca_checksum_annotation_moves_with_the_mount():
     "extra",
     [
         pytest.param([], id="empty-allowlist"),
-        pytest.param(["--set", "loom.enabled=true"], id="loom-enabled"),
         pytest.param(["--set", "allowedServices[0]=monolith"], id="one-service"),
         pytest.param(
             ["--set", "allowedServices[0]=a", "--set", "allowedServices[1]=b"],
@@ -629,477 +400,6 @@ def test_every_pipeline_references_only_defined_components(extra):
     an ArgoCD-green CrashLoop rather than a render failure."""
     config = _collector_config(_render(extra))
     _assert_pipelines_reference_defined_components(config)
-
-
-@pytest.mark.parametrize("values_name", ["values", "values-prod", "values-gke"])
-def test_loom_is_default_off_in_every_overlay(values_name):
-    docs = _render_overlay(values_name)
-    assert yaml.safe_load(_values("values").read_text())["loom"]["enabled"] is False
-    targets = (
-        (_collector_config(docs).get("receivers") or {})
-        .get("http_check", {})
-        .get("targets", [])
-    )
-    assert not any("loom" in target["endpoint"] for target in targets)
-    for doc in docs:
-        if doc["kind"] in ("Role", "RoleBinding"):
-            assert doc["metadata"]["namespace"] != "loom"
-        if doc["kind"] == "CronJob":
-            pod = doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-            env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
-            assert all(
-                t["namespace"] != "loom" for t in json.loads(env["CNPG_TARGETS"])
-            )
-    assert not any("loom" in d["metadata"]["name"] for d in docs)
-
-
-@pytest.mark.parametrize(
-    "values_name,expected_sha256",
-    [
-        (
-            "values",
-            "4c95f1f321a8654313113f4f600efbb48b092a1f402adf639a2d631f52923c9d",
-        ),
-        (
-            "values-prod",
-            "6b6f580b607fc09d4001b3958ddb015e43bf9a6dae7b0a00ef6dac10a63a0b0a",
-        ),
-        (
-            "values-gke",
-            "cb743dcea8dbbde68b9f5c95fe0db23885a13ea9714275b13f6c8e0d003b07d8",
-        ),
-    ],
-)
-def test_loom_default_off_preserves_collector_config(values_name, expected_sha256):
-    # Literal fingerprints from main before Loom monitoring was added. The
-    # values-gke one also covers the factory health target (HOME-260).
-    docs = _render_overlay(values_name)
-    config = next(
-        d["data"]["collector.yaml"]
-        for d in docs
-        if d["kind"] == "ConfigMap" and "collector.yaml" in d.get("data", {})
-    )
-    assert hashlib.sha256(config.encode()).hexdigest() == expected_sha256
-
-
-def test_gke_loom_monitoring_has_scoped_rbac_and_hardened_job():
-    docs = _render_overlay(
-        "values-gke",
-        [
-            "--set",
-            "loom.enabled=true,backupCheck.enabled=false,backupCheck.status.enabled=false",
-        ],
-    )
-    config = _collector_config(docs)
-    assert config["receivers"]["http_check"]["targets"] == [
-        {"endpoint": "https://jomcgi.dev/health", "method": "GET"},
-        {"endpoint": "https://factory-data.jomcgi.dev/health.json", "method": "GET"},
-        {"endpoint": "https://jomcgi.dev/", "method": "GET"},
-        {
-            "endpoint": "https://argocd-server.argocd.svc:443/healthz",
-            "method": "GET",
-            "tls": {"ca_file": ARGOCD_CA_MOUNT_PATH},
-        },
-        {"endpoint": "http://loom-query-api.loom.svc:8080/docs", "method": "GET"},
-    ]
-    name = "otel-collector-cnpg-backup"
-    resources = {d["kind"]: d for d in docs if d["metadata"]["name"] == name}
-    assert set(resources) == {
-        "CronJob",
-        "ServiceAccount",
-        "Role",
-        "RoleBinding",
-        "ConfigMap",
-    }
-    for kind, doc in resources.items():
-        assert doc["metadata"]["namespace"] == (
-            "loom" if kind in ("Role", "RoleBinding") else RELEASE
-        )
-    assert resources["Role"]["rules"] == [
-        {
-            "apiGroups": ["postgresql.cnpg.io"],
-            "resources": ["clusters"],
-            "resourceNames": ["loom-pg"],
-            "verbs": ["get"],
-        }
-    ]
-    cron = resources["CronJob"]["spec"]
-    assert cron["schedule"] == "*/30 * * * *"
-    assert cron["concurrencyPolicy"] == "Forbid"
-    assert cron["startingDeadlineSeconds"] == 300
-    assert cron["successfulJobsHistoryLimit"] == 1
-    assert cron["failedJobsHistoryLimit"] == 2
-    job = cron["jobTemplate"]["spec"]
-    assert job["activeDeadlineSeconds"] == 120
-    assert job["ttlSecondsAfterFinished"] == 3600
-    assert job["backoffLimit"] == 0
-    pod = job["template"]["spec"]
-    assert pod["restartPolicy"] == "Never"
-    assert pod["serviceAccountName"] == name
-    assert resources["RoleBinding"]["subjects"] == [
-        {
-            "kind": "ServiceAccount",
-            "name": pod["serviceAccountName"],
-            "namespace": RELEASE,
-        }
-    ]
-    assert resources["RoleBinding"]["roleRef"] == {
-        "apiGroup": "rbac.authorization.k8s.io",
-        "kind": "Role",
-        "name": name,
-    }
-    assert pod["securityContext"] == {
-        "runAsNonRoot": True,
-        "runAsUser": 65532,
-        "runAsGroup": 65532,
-        "seccompProfile": {"type": "RuntimeDefault"},
-    }
-    (container,) = pod["containers"]
-    assert container["securityContext"] == {
-        "allowPrivilegeEscalation": False,
-        "readOnlyRootFilesystem": True,
-        "capabilities": {"drop": ["ALL"]},
-    }
-    assert container["resources"] == {
-        "requests": {"cpu": "10m", "memory": "32Mi"},
-        "limits": {"memory": "32Mi"},
-    }
-    assert (
-        container["image"]
-        == "cgr.dev/chainguard/python@sha256:125969103add9ace8bdbad31acbb07d2e5740e065312688534f0c666a181b987"
-    )
-    service = _of_kind(docs, "Service")
-    assert {
-        "name": "otlp-http",
-        "port": 4318,
-        "targetPort": "otlp-http",
-        "protocol": "TCP",
-    } in service["spec"]["ports"]
-    env = {e["name"]: e["value"] for e in container["env"]}
-    assert env == {
-        "CNPG_TARGETS": '[{"cluster":"loom-pg","namespace":"loom"}]',
-        "OTLP_METRICS_ENDPOINT": f"http://{service['metadata']['name']}.{service['metadata']['namespace']}.svc:4318/v1/metrics",
-    }
-    assert container["command"] == ["/usr/bin/python", "-B", "/check/backup_check.py"]
-    assert container["volumeMounts"] == [
-        {"name": "script", "mountPath": "/check", "readOnly": True}
-    ]
-    assert pod["volumes"] == [{"name": "script", "configMap": {"name": name}}]
-    assert resources["ConfigMap"]["data"] == {
-        "backup_check.py": (_chart_dir() / "files/backup_check.py").read_text()
-    }
-    _assert_pipelines_reference_defined_components(config)
-
-
-def test_loom_endpoint_can_switch_to_healthz():
-    endpoint = "http://loom-query-api.loom.svc:8080/healthz"
-    config = _collector_config(
-        _render_overlay(
-            "values-gke",
-            [
-                "--set",
-                "loom.enabled=true",
-                "--set",
-                f"loom.probeEndpoint={endpoint}",
-            ],
-        )
-    )
-    assert config["receivers"]["http_check"]["targets"][-1] == {
-        "endpoint": endpoint,
-        "method": "GET",
-    }
-
-
-def test_loom_checker_follows_release_and_cluster_overrides():
-    result = subprocess.run(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "monitoring",
-            str(_chart_dir()),
-            "--namespace",
-            "observability",
-            "--values",
-            str(_values("values-gke")),
-            "--set",
-            "loom.enabled=true",
-            "--set",
-            "loom.namespace=restored-loom",
-            "--set",
-            "loom.cnpgCluster=loom-pg-r1",
-            "--set",
-            "backupCheck.enabled=false,backupCheck.status.enabled=false",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
-    service = _of_kind(docs, "Service")
-    pod = _of_kind(docs, "CronJob")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-    env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
-    assert service["metadata"]["name"] == "monitoring-otel-collector"
-    assert env == {
-        "CNPG_TARGETS": '[{"cluster":"loom-pg-r1","namespace":"restored-loom"}]',
-        "OTLP_METRICS_ENDPOINT": "http://monitoring-otel-collector.observability.svc:4318/v1/metrics",
-    }
-    assert _of_kind(docs, "Role")["metadata"]["namespace"] == "restored-loom"
-    assert _of_kind(docs, "Role")["rules"][0]["resourceNames"] == ["loom-pg-r1"]
-    assert _of_kind(docs, "RoleBinding")["subjects"] == [
-        {
-            "kind": "ServiceAccount",
-            "name": pod["serviceAccountName"],
-            "namespace": "observability",
-        }
-    ]
-
-
-@pytest.mark.parametrize(
-    "override", ["allowedServices=null", "httpcheck.enabled=false"]
-)
-def test_loom_rejects_a_disabled_metrics_or_probe_path(override):
-    result = _run_render(
-        ["values", "values-gke"], ["--set", "loom.enabled=true", "--set", override]
-    )
-    assert result.returncode != 0
-    assert "loom.enabled requires" in result.stderr
-
-
-BACKUP_TARGETS = {
-    ("authentik", "authentik-pg"),
-    ("mcp", "context-forge-pg"),
-}
-
-
-def _checker_can(docs, sa, verb, group, resource, namespace, name):
-    """Resolve every rendered binding, including additive cluster/group grants."""
-    subject_matches = lambda s: (
-        s["kind"] == "ServiceAccount"
-        and s["name"] == sa
-        and s.get("namespace") == RELEASE
-        or s["kind"] == "User"
-        and s["name"] == f"system:serviceaccount:{RELEASE}:{sa}"
-        or s["kind"] == "Group"
-        and s["name"]
-        in {
-            "system:authenticated",
-            "system:serviceaccounts",
-            f"system:serviceaccounts:{RELEASE}",
-        }
-    )
-    for binding in docs:
-        if binding["kind"] not in {"RoleBinding", "ClusterRoleBinding"}:
-            continue
-        if not any(subject_matches(s) for s in binding["subjects"]):
-            continue
-        if (
-            binding["kind"] == "RoleBinding"
-            and binding["metadata"]["namespace"] != namespace
-        ):
-            continue
-        ref = binding["roleRef"]
-        roles = [
-            d
-            for d in docs
-            if d["kind"] == ref["kind"]
-            and d["metadata"]["name"] == ref["name"]
-            and (
-                ref["kind"] == "ClusterRole"
-                or d["metadata"]["namespace"] == binding["metadata"]["namespace"]
-            )
-        ]
-        assert len(roles) == 1, "binding must resolve to exactly one role"
-        for rule in roles[0]["rules"]:
-            if (
-                (verb in rule["verbs"] or "*" in rule["verbs"])
-                and (group in rule["apiGroups"] or "*" in rule["apiGroups"])
-                and (resource in rule["resources"] or "*" in rule["resources"])
-                and ("resourceNames" not in rule or name in rule["resourceNames"])
-            ):
-                return True
-    return False
-
-
-@pytest.mark.parametrize(
-    "shared,loom",
-    [(False, False), (True, False), (False, True), (True, True), (None, None)],
-)
-def test_shared_checker_matrix_and_effective_permissions(shared, loom):
-    extra = (
-        [
-            "--set",
-            f"backupCheck.enabled={str(shared).lower()}",
-            "--set",
-            f"loom.enabled={str(loom).lower()}",
-            "--set",
-            f"backupCheck.status.enabled={str(shared).lower()}",
-        ]
-        if shared is not None
-        else []
-    )
-    docs = _render_overlay("values-gke", extra)
-    if shared is None:
-        shared, loom = True, False
-    jobs = [d for d in docs if d["kind"] == "CronJob"]
-    if not shared and not loom:
-        assert jobs == []
-        assert not any(d["metadata"]["name"] == "cnpg-backup-status" for d in docs)
-        return
-    assert len(jobs) == 1
-    job = jobs[0]
-    pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-    sa = pod["serviceAccountName"]
-    assert sa == "otel-collector-cnpg-backup"
-    assert not any(d["metadata"]["name"] == "otel-collector-loom-backup" for d in docs)
-    expected = (BACKUP_TARGETS if shared else set()) | (
-        {("loom", "loom-pg")} if loom else set()
-    )
-    env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
-    assert {
-        (t["namespace"], t["cluster"]) for t in json.loads(env["CNPG_TARGETS"])
-    } == expected
-    assert job["spec"]["schedule"] == "*/30 * * * *"
-    assert job["spec"]["concurrencyPolicy"] == "Forbid"
-    assert job["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] == 120
-    assert (
-        env["OTLP_METRICS_ENDPOINT"]
-        == "http://otel-collector.otel-collector.svc:4318/v1/metrics"
-    )
-    config = _collector_config(docs)
-    assert "otlp" in config["service"]["pipelines"]["metrics"]["receivers"]
-    for namespace, name in BACKUP_TARGETS | {
-        ("loom", "loom-pg"),
-        ("monolith", "unrelated"),
-        ("other", "monolith-pg"),
-    }:
-        assert _checker_can(
-            docs, sa, "get", "postgresql.cnpg.io", "clusters", namespace, name
-        ) is ((namespace, name) in expected)
-        for verb in ("list", "watch", "create", "update", "patch", "delete"):
-            assert not _checker_can(
-                docs, sa, verb, "postgresql.cnpg.io", "clusters", namespace, name
-            )
-    for verb in ("get", "patch", "list", "watch", "create", "update", "delete"):
-        assert _checker_can(
-            docs, sa, verb, "", "configmaps", RELEASE, "cnpg-backup-status"
-        ) is (shared and verb in {"get", "patch"})
-        assert not _checker_can(docs, sa, verb, "", "configmaps", RELEASE, "unrelated")
-        assert not _checker_can(
-            docs, sa, verb, "", "configmaps", "other", "cnpg-backup-status"
-        )
-        assert not _checker_can(
-            docs, sa, verb, "", "secrets", RELEASE, "cnpg-backup-status"
-        )
-    if shared:
-        assert env["CNPG_STATUS_NAMESPACE"] == RELEASE
-        assert env["CNPG_STATUS_CONFIGMAP"] == "cnpg-backup-status"
-        assert (
-            next(
-                d
-                for d in docs
-                if d["kind"] == "ConfigMap"
-                and d["metadata"]["name"] == "cnpg-backup-status"
-            )["data"]
-            == {}
-        )
-    else:
-        assert "CNPG_STATUS_CONFIGMAP" not in env
-
-
-@pytest.mark.parametrize("overlay", ["values", "values-prod"])
-def test_shared_checker_defaults_off_outside_hub(overlay):
-    base = yaml.safe_load(_values("values").read_text())
-    override = yaml.safe_load(_values(overlay).read_text())
-    assert base["backupCheck"]["enabled"] is False
-    assert base["backupCheck"]["status"]["enabled"] is False
-    assert override["backupCheck"]["enabled"] is False
-    assert override["backupCheck"]["status"]["enabled"] is False
-
-
-@pytest.mark.parametrize(
-    "setting",
-    [
-        "allowedServices=null",
-        "backupCheck.targets=[]",
-        "backupCheck.targets[1].namespace=authentik,backupCheck.targets[1].cluster=authentik-pg",
-        "backupCheck.targets[0].namespace=loom,backupCheck.targets[0].cluster=loom-pg",
-    ],
-)
-def test_shared_checker_rejects_invalid_configuration(setting):
-    assert (
-        _run_render(
-            ["values-gke"], ["--set", "backupCheck.enabled=true", "--set", setting]
-        ).returncode
-        != 0
-    )
-
-
-def test_status_enablement_requires_shared_checker():
-    result = _run_render(
-        ["values-gke"],
-        ["--set", "backupCheck.enabled=false,backupCheck.status.enabled=true"],
-    )
-    assert result.returncode != 0
-    assert "backupCheck.status.enabled requires" in result.stderr
-
-
-def test_shared_checker_does_not_require_http_probes_or_loom():
-    docs = _render_overlay(
-        "values-gke",
-        [
-            "--set",
-            "backupCheck.enabled=true",
-            "--set",
-            "httpcheck.enabled=false",
-            "--set",
-            "httpcheck.caMount.enabled=false",
-        ],
-    )
-    assert len([d for d in docs if d["kind"] == "CronJob"]) == 1
-
-
-def test_health_route_rewrites_to_the_extension_root():
-    """The public route exists so UptimeRobot can metamonitor the collector.
-
-    The health_check extension serves at /, so the /health/otel-collector
-    prefix has to be stripped or every probe 404s while the collector is
-    perfectly healthy.
-    """
-    docs = _render()
-    routes = [d for d in docs if d.get("kind") == "HTTPRoute"]
-    assert len(routes) == 1, "expected exactly one HTTPRoute"
-    rule = routes[0]["spec"]["rules"][0]
-
-    assert rule["matches"][0]["path"]["value"] == "/health/otel-collector"
-    rewrite = rule["filters"][0]["urlRewrite"]["path"]
-    assert rewrite["replacePrefixMatch"] == "/"
-
-    backend = rule["backendRefs"][0]
-    assert backend["name"] == "otel-collector"
-    assert backend["port"] == 13133, (
-        "the route must target the health port, never an OTLP port: those are "
-        "not exposed at all while the allowlist is empty"
-    )
-
-
-def test_health_route_is_absent_by_default():
-    """Inert without the prod overlay, like every other switch in this chart."""
-    argv_docs = _render_default()
-    assert not [d for d in argv_docs if d.get("kind") == "HTTPRoute"]
-
-
-def test_probe_targets_are_public_urls():
-    """Keep probes on HTTPS endpoints to cover the public edge.
-
-    An in-cluster target would bypass that coverage. The removed Cilium
-    ingress policy is not an enforced reason to choose these endpoints.
-    """
-    config = _collector_config(_render())
-    for target in config["receivers"]["http_check"]["targets"]:
-        assert target["endpoint"].startswith("https://"), (
-            f"{target['endpoint']} is not a public HTTPS target; in-cluster "
-            "probes would bypass public-edge coverage"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -1200,7 +500,7 @@ LOGS = f"{RELEASE}-logs"
 
 
 def test_log_agent_is_absent_by_default():
-    for docs in (_render_default(), _render_overlay("values-prod")):
+    for docs in (_render_default(), _render()):
         kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
         assert ("DaemonSet", LOGS) not in kinds
         assert ("ClusterRole", LOGS) not in kinds
@@ -1225,8 +525,23 @@ def test_log_agent_requires_namespaces():
     assert "logs.namespaces" in result.stderr
 
 
-def test_gke_log_agent_pipeline():
-    docs = _render_overlay("values-gke")
+# A log agent with container metrics, as a cluster that ships pod logs sets it.
+_LOGS = [
+    "--set",
+    "logs.enabled=true",
+    "--set",
+    "logs.namespaces={app,kargo,kargo-*}",
+    "--set",
+    "logs.containerMetrics.enabled=true",
+    "--set",
+    "logs.containerMetrics.namespaces={app}",
+    "--set",
+    "honeycomb.protocol=http",
+]
+
+
+def test_log_agent_pipeline():
+    docs = _render(_LOGS)
     config = _named_collector_config(docs, LOGS)
     _assert_pipelines_reference_defined_components(config)
 
@@ -1234,9 +549,8 @@ def test_gke_log_agent_pipeline():
     assert "logs" not in _collector_config(docs)["service"]["pipelines"]
 
     include = config["receivers"]["file_log"]["include"]
-    assert "/var/log/pods/embervm_*/*/*.log" in include
+    assert "/var/log/pods/app_*/*/*.log" in include
     assert "/var/log/pods/kargo-*_*/*/*.log" in include
-    assert not any("embervm-dev" in p for p in include)
     assert config["receivers"]["file_log"]["start_at"] == "end"
 
     logs = config["service"]["pipelines"]["logs"]
@@ -1273,8 +587,8 @@ def test_gke_log_agent_pipeline():
     ]
 
 
-def test_gke_log_agent_workload_shape():
-    docs = _render_overlay("values-gke")
+def test_log_agent_workload_shape():
+    docs = _render(_LOGS)
     ds = next(d for d in docs if d["kind"] == "DaemonSet")
     pod = ds["spec"]["template"]["spec"]
     labels = ds["spec"]["template"]["metadata"]["labels"]
@@ -1333,8 +647,8 @@ def test_container_metrics_require_namespaces():
     assert "logs.containerMetrics.namespaces" in result.stderr
 
 
-def test_gke_container_metrics_pipeline():
-    docs = _render_overlay("values-gke")
+def test_container_metrics_pipeline():
+    docs = _render(_LOGS)
     config = _named_collector_config(docs, LOGS)
     _assert_pipelines_reference_defined_components(config)
 
@@ -1353,7 +667,7 @@ def test_gke_container_metrics_pipeline():
         "k8s_attributes"
     )
     conditions = config["processors"]["filter/container-metrics"]["metrics"]["metric"]
-    assert any("embervm" in c for c in conditions)
+    assert any("app" in c for c in conditions)
     assert any("working_set" in c for c in conditions)
 
     (exporter,) = metrics["exporters"]
@@ -1378,12 +692,11 @@ def test_gke_container_metrics_pipeline():
 CLUSTER = f"{RELEASE}-cluster"
 
 
-def test_gateway_is_on_by_default_in_hub_overlays():
-    for name in ("values", "values-prod", "values-gke"):
-        kinds = {(d["kind"], d["metadata"]["name"]) for d in _render_overlay(name)}
-        assert ("Deployment", RELEASE) in kinds
-        assert ("Service", RELEASE) in kinds
-        assert ("Deployment", CLUSTER) not in kinds
+def test_gateway_is_on_by_default():
+    kinds = {(d["kind"], d["metadata"]["name"]) for d in _render_default()}
+    assert ("Deployment", RELEASE) in kinds
+    assert ("Service", RELEASE) in kinds
+    assert ("Deployment", CLUSTER) not in kinds
 
 
 def test_factory_renders_gateway():
@@ -1657,12 +970,10 @@ CONTEXT_EXPECTED = {
 }
 
 
-def test_redaction_is_off_in_hub_overlays():
-    for name in ("values", "values-prod", "values-gke"):
-        docs = _render_overlay(name)
-        for doc in docs:
-            if doc["kind"] == "ConfigMap" and "collector.yaml" in doc.get("data", {}):
-                assert "transform/redact" not in doc["data"]["collector.yaml"]
+def test_redaction_is_off_by_default():
+    for doc in _render(_LOGS):
+        if doc["kind"] == "ConfigMap" and "collector.yaml" in doc.get("data", {}):
+            assert "transform/redact" not in doc["data"]["collector.yaml"]
 
 
 def test_factory_audit_export_after_offline_rotation(tmp_path):

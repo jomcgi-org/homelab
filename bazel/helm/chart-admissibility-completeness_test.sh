@@ -78,17 +78,15 @@ printf 'SKIPPED_MANIFEST_SETS = {\n    "projects/platform/skipped": "Fixture ski
 status=$(run_check "$repo" "$repo/output")
 expect_status "directory skip passes" 0 "$status"
 
-# Both real library layouts must honor their existing directory skip keys.
+# The real library layout must honor its directory skip key.
 repo=$(new_repo library-skips)
-add_chart "$repo" projects/platform/cf-ingress-library
 add_chart "$repo" projects/shared/helm/homelab-library/chart
 printf '%s\n' \
 	'SKIPPED_MANIFEST_SETS = {' \
-	'    "projects/platform/cf-ingress-library": "Library chart.",' \
 	'    "projects/shared/helm/homelab-library": "Library chart.",' \
 	'}' >"$repo/bazel/helm/BUILD"
 status=$(run_check "$repo" "$repo/output")
-expect_status "both library skips pass" 0 "$status"
+expect_status "library skip passes" 0 "$status"
 
 # Helm dependencies downloaded below charts/ are not first-party sources.
 repo=$(new_repo vendored-dependency)

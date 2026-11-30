@@ -1,38 +1,5 @@
-# Separate opt-in flow only. No token, role, permissions or service account
-# are provisioned by this flag. Existing Grimoire/moving/global flows unchanged.
-grimoireLinkEnrollment:
-  enabled: false
-
-# Optional Discord sign-in and self-enrollment for Grimoire (#7461). Adds a
-# Grimoire-only authentication flow with a Discord source; the shared default
-# login flow and every other application are unchanged. Requires the
-# 1Password item at itemPath with client-id and client-secret fields. No
-# group, permission or token. An overlay that enables it must also supply the
-# GRIMOIRE_DISCORD_CLIENT_ID/SECRET environment the blueprint reads.
-grimoireDiscordSource:
-  enabled: false
-  # The shared Discord application (Bosun), not one made for Grimoire. The
-  # cluster Secret keeps the name grimoire-discord-oauth.
-  itemPath: vaults/k8s-homelab/items/discord-bosun
-
-# Directory of authentik blueprints rendered into the blueprints ConfigMap.
-# The factory cluster uses its own set (values-factory.yaml).
-blueprintsDirectory: blueprints
-
-# The Grimoire OIDC client secret from 1Password. Off on the factory.
-grimoireOidc:
-  enabled: true
-
-platformManagement:
-  # Adds protected account-type claims for explicit operator bootstrap before
-  # enrollment/enforcement. No group, permission or flow gate changes.
-  enabled: true
-
-# The Ember OIDC provider remains intentionally unconfigured here. ADR 032
-# requires Ember's object-authorization matrix to land before SSO is admitted.
-
 authentik:
-  # Custom blueprints from ../blueprints/, rendered into a ConfigMap by
+  # Custom blueprints from ../factory-blueprints/, rendered into a ConfigMap by
   # templates/blueprints-configmap.yaml. The chart discovers every key ending
   # in `.yaml` and authentik's worker applies them, so groups, policy bindings
   # and stage configuration are reviewable in Git rather than clicked.
@@ -72,11 +39,6 @@ authentik:
     # secret, so the PostgreSQL connection settings must be supplied here too.
     # Without these values authentik falls back to localhost:5432.
     env:
-      - name: GRIMOIRE_OIDC_CLIENT_SECRET
-        valueFrom:
-          secretKeyRef:
-            name: grimoire-oidc-client
-            key: client-secret
       - name: AUTHENTIK_POSTGRESQL__HOST
         value: authentik-pg-rw
       - name: AUTHENTIK_POSTGRESQL__NAME
@@ -125,7 +87,6 @@ authentik:
         # content. The login page renders and then fails with "The request
         # failed and the interceptors did not return an alternative response",
         # and nothing reaches the pod, because the request is never sent.
-        # cf-ingress-library routes carry the same header for the same reason.
         filters:
           - type: RequestHeaderModifier
             requestHeaderModifier:
@@ -223,17 +184,14 @@ cnpg:
   bootstrap:
     recovery: null
   externalClusters: []
+  # S3 backups read AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION
+  # from credentialsSecret. values-factory.yaml sets the Garage target.
   backup:
-    enabled: true
-    # gcs uses the 1Password item below; s3 reads AWS_ACCESS_KEY_ID,
-    # AWS_SECRET_ACCESS_KEY and AWS_REGION from credentialsSecret.
-    provider: gcs
+    enabled: false
     endpointURL: ""
     retentionPolicy: "14d"
-    destinationPath: "gs://h0melab-cnpg-backups/authentik-pg/"
+    destinationPath: ""
     serverName: ""
-    credentialsSecret: authentik-pg-backup-gcs
-    onepassword:
-      itemPath: "vaults/k8s-homelab/items/cnpg-gcs-backups-authentik"
+    credentialsSecret: ""
     scheduledBackup:
       cron: "0 0 2 * * *"

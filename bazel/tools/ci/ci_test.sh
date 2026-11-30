@@ -492,21 +492,14 @@ Command failed: exit status 3
 Action failed: exit status 1
 EOF
 
-cat >"$TMP/verification_genrule_failed" <<'EOF'
+cat >"$TMP/genrule_failed" <<'EOF'
 ci-local-affected: running bazel test on 3 affected target(s)
-ERROR: /repo/bazel/erlang/BUILD:91:8: Executing genrule //bazel/erlang:mix_test_smoke failed: (Exit 1)
-     1) test the sweeper terminalizes (Embervm.StatefulSweeperTest)
-1637 tests, 1 failure
+ERROR: /repo/p/BUILD:9:8: Executing genrule //p:gen failed: (Exit 1)
 FAILED: Build did NOT complete successfully
 EOF
-cat >"$TMP/executed_zero_with_verification" <<'EOF'
-ci-local-affected: running bazel test on 138 affected target(s)
-affected-targets: 138 affected targets, 1 of them verification genrules
-Executed 0 out of 137 tests: 137 tests pass.
-EOF
-cat >"$TMP/executed_zero_without_verification" <<'EOF'
+cat >"$TMP/executed_zero" <<'EOF'
 ci-local-affected: running bazel test on 137 affected target(s)
-affected-targets: 137 affected targets, 0 of them verification genrules
+affected-targets: 137 affected targets
 Executed 0 out of 137 tests: 137 tests pass.
 EOF
 
@@ -573,12 +566,9 @@ run_guard_case() {
 run_guard_case invariant_failure "" 0 check_invariants.py 0 1 ""
 
 guard_calls=""
-for guard in verification_genrule_guard.py chart_version_guard.py source_ratchet.py; do
-	if [[ "$guard" == verification_genrule_guard.py ]]; then
-		guard_calls="./bazel/tools/ci/$guard ."
-	else
-		guard_calls+=$'\n'"./bazel/tools/ci/$guard resolved-merge-base HEAD"
-	fi
+for guard in chart_version_guard.py source_ratchet.py; do
+	[[ -z "$guard_calls" ]] || guard_calls+=$'\n'
+	guard_calls+="./bazel/tools/ci/$guard resolved-merge-base HEAD"
 	for skip in 0 1; do
 		run_guard_case "guard_failure_${guard}_${skip}" "" "$skip" "$guard" 0 7 "$guard_calls"
 	done
@@ -665,27 +655,23 @@ run_behavioral_case "summary_reports_failures_caught" "$TMP/summary_reports_fail
 run_behavioral_case "ansi_prefixed_markers_caught" "$TMP/ansi_prefixed_markers_caught" 0 1
 run_behavioral_case "midline_marker_not_infra" "$TMP/midline_marker_not_infra" 0 0
 run_behavioral_case "bb_status_3_propagates" "$TMP/bb_status_3_propagates" 3 3
-run_behavioral_case "verification_genrule_failure_caught" "$TMP/verification_genrule_failed" 0 1
-run_behavioral_case "executed_zero_with_verification_passes" "$TMP/executed_zero_with_verification" 0 0
-run_behavioral_case "executed_zero_without_verification_passes" "$TMP/executed_zero_without_verification" 0 0
+run_behavioral_case "genrule_failure_caught" "$TMP/genrule_failed" 0 1
+run_behavioral_case "executed_zero_passes" "$TMP/executed_zero" 0 0
 
-# A red verification genrule must read as a red suite, not as the #4118 infra arm.
-if grep -qF "a build action failed" "$TMP/verification_genrule_failure_caught.out" &&
-	! grep -qF "no bazel test summary was found" "$TMP/verification_genrule_failure_caught.out"; then
-	pass "verification_genrule_failure_reads_as_red"
+# A red build action must read as a red build, not as the #4118 infra arm.
+if grep -qF "a build action failed" "$TMP/genrule_failure_caught.out" &&
+	! grep -qF "no bazel test summary was found" "$TMP/genrule_failure_caught.out"; then
+	pass "genrule_failure_reads_as_red"
 else
-	fail "verification_genrule_failure_reads_as_red" \
-		"$(tr '\n' ' ' <"$TMP/verification_genrule_failure_caught.out")"
+	fail "genrule_failure_reads_as_red" \
+		"$(tr '\n' ' ' <"$TMP/genrule_failure_caught.out")"
 fi
 
-# The Executed-0 note is about cache hits. A run carrying a verification genrule
-# executed a suite that never enters the test count, so the note would be a lie.
-if ! grep -qF "issue #5538" "$TMP/executed_zero_with_verification_passes.out" &&
-	grep -qF "issue #5538" "$TMP/executed_zero_without_verification_passes.out"; then
-	pass "executed_zero_note_skips_verification_runs"
+# An affected run where every test was a cache hit gets the Executed-0 note.
+if grep -qF "issue #5538" "$TMP/executed_zero_passes.out"; then
+	pass "executed_zero_note"
 else
-	fail "executed_zero_note_skips_verification_runs" \
-		"with=$(tr '\n' ' ' <"$TMP/executed_zero_with_verification_passes.out") without=$(tr '\n' ' ' <"$TMP/executed_zero_without_verification_passes.out")"
+	fail "executed_zero_note" "$(tr '\n' ' ' <"$TMP/executed_zero_passes.out")"
 fi
 
 if grep -qxF -- "--env=CI_BASE_REF=origin/main" "$TMP/green_run_passes.bb.log" &&
@@ -972,7 +958,7 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	cp "${CI%/*}/ratchets.sh" "$LOCAL_AFFECTED_TEST" "$workflow_root/bazel/tools/ci/"
 	printf '#!/usr/bin/env bash\necho //fixture:test\n' >"$workflow_root/bazel/tools/ci/affected-targets.sh"
 	chmod +x "$workflow_root/bazel/tools/ci/affected-targets.sh"
-	for failed_guard in none check_bundles verification_genrule_guard chart_version_guard source_ratchet test_source_reachability; do
+	for failed_guard in none check_bundles chart_version_guard source_ratchet test_source_reachability; do
 		case "$failed_guard" in
 		none) ;;
 		check_bundles)
@@ -1065,7 +1051,7 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 			fail "workflow_$scenario" "workflow failed: $(cat "$workflow_root/output-$failed_guard")"
 			continue
 		fi
-		for guard in verification_genrule_guard chart_version_guard source_ratchet test_source_reachability; do
+		for guard in chart_version_guard source_ratchet test_source_reachability; do
 			grep -q "/$guard.py" "$TRACE" || fail "workflow_${scenario}_$guard" 'head guard was skipped'
 		done
 		grep -q '^cleanup$' "$TRACE" || fail "workflow_${scenario}_cleanup" 'snapshot hygiene was skipped'

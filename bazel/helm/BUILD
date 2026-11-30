@@ -29,9 +29,8 @@ MANIFEST_SETS = [
     "//projects/scotland-connector/deploy:manifests/all.yaml",
     # Platform charts rendered by argocd_app. The plain `manifests` target is
     # the chart's default-values render (the home overlay until #6914 retired
-    # it); `manifests_gke` is the retired hub overlay, kept where tests
-    # still read it.
-    "//projects/platform/argo-workflows:manifests/all.yaml",
+    # it). cloudflare-gateway keeps its retired hub overlay because the
+    # Scotland connector's rate-limit tests still render it.
     "//projects/platform/argocd:manifests/all.yaml",
     "//projects/platform/cert-manager:manifests/all.yaml",
     "//projects/platform/cloudflare-gateway:manifests/all.yaml",
@@ -39,7 +38,6 @@ MANIFEST_SETS = [
     "//projects/platform/kargo:manifests/all.yaml",
     "//projects/platform/onepassword:manifests/all.yaml",
     "//projects/platform/otel-collector:manifests/all.yaml",
-    "//projects/platform/otel-collector:manifests_gke/all.yaml",
     "//projects/platform/renovate:manifests/all.yaml",
 ]
 
@@ -59,7 +57,6 @@ SKIPPED_MANIFEST_SETS = {
     "projects/factory": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by :template_test and :chart_test and trialled on the factory cluster.",
     "projects/factory/deploy/values.yaml": "The factory chart's values; see projects/factory.",
     "projects/platform/authentik": "Rendered with the factory overlay by :authentik-factory and the chart's py_tests.",
-    "projects/platform/cf-ingress-library": "Library chart, which renders nothing.",
     "projects/platform/cloudnative-pg/deploy/values.yaml": "Remote chart with no local Chart.yaml or render target.",
     "projects/platform-factory/edge/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by its own :template_test and trialled on the factory cluster.",
     "projects/platform-factory/external-secrets/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/platform-factory/external-secrets/chart:external_secrets_test and :lint_test; server-side admission checks are documented in its README.",
@@ -157,7 +154,6 @@ sh_test(
     data = [
         ":test.bzl",
         ":testlib.sh",
-        "//projects/platform/cf-ingress-library:chart",
         "//projects/shared/helm/homelab-library/chart",
         "@multitool//tools/helm",
     ],

@@ -49,11 +49,7 @@ spec:
   monitoring:
     enablePodMonitor: {{ .Values.cnpg.monitoring.enablePodMonitor }}
   {{- if .Values.cnpg.backup.enabled }}
-  {{- if eq .Values.cnpg.backup.provider "s3" }}
   # S3 provides base backups and continuous WAL archiving.
-  {{- else }}
-  # Native GCS provides off-cluster base backups and continuous WAL archiving.
-  {{- end }}
   backup:
     retentionPolicy: {{ .Values.cnpg.backup.retentionPolicy | quote }}
     barmanObjectStore:
@@ -61,7 +57,6 @@ spec:
       {{- with .Values.cnpg.backup.serverName }}
       serverName: {{ . | quote }}
       {{- end }}
-      {{- if eq .Values.cnpg.backup.provider "s3" }}
       # Boto3 uses path-style access for a custom (non-AWS) endpoint.
       endpointURL: {{ required "cnpg.backup.endpointURL is required for S3" .Values.cnpg.backup.endpointURL | quote }}
       s3Credentials:
@@ -74,12 +69,6 @@ spec:
         region:
           name: {{ .Values.cnpg.backup.credentialsSecret }}
           key: AWS_REGION
-      {{- else }}
-      googleCredentials:
-        applicationCredentials:
-          name: {{ .Values.cnpg.backup.credentialsSecret }}
-          key: service-account-key.json
-      {{- end }}
       wal:
         compression: gzip
       data:
