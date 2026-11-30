@@ -162,26 +162,56 @@ func (h *DecisionHandler) record(ctx context.Context, project string, number int
 }
 
 func (h *DecisionHandler) write(ctx context.Context, path, decision, delegate, expectedUser string, recorded bool, verify func() error) error {
-	password, err := h.Password()
+	s := &Sessions{Plan: h.Plan, Origin: h.Origin, Password: h.Password}
+	return s.As(ctx, expectedUser, func(call func(method, path string, body any) error) error {
+		if !recorded {
+			if err := verify(); err != nil {
+				return err
+			}
+			if err := call("POST", path+"/comments", map[string]string{"body": decision}); err != nil {
+				return err
+			}
+		}
+		if err := verify(); err != nil {
+			return err
+		}
+		return call("PATCH", path, map[string]string{"delegateUserId": delegate})
+	})
+}
+
+// Sessions writes to itsaplan as Joe's sessions account, joesessions
+// (docs/agents/reference.md "Tracker"). Only the connector holds its
+// password; no client sees it.
+type Sessions struct {
+	Plan     *Client
+	Origin   string
+	Password func() (string, error)
+}
+
+// As signs in as joe-sessions@jomcgi.dev, checks that the login is the
+// project member expectedUser, runs fn with an authenticated call, then
+// signs out.
+func (s *Sessions) As(ctx context.Context, expectedUser string, fn func(call func(method, path string, body any) error) error) error {
+	password, err := s.Password()
 	if err != nil {
 		return err
 	}
 	var cookies []*http.Cookie
-	call := func(method, path string, body map[string]string) error {
+	call := func(method, path string, body any) error {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, method, h.Plan.BaseURL+path, bytes.NewReader(data))
+		req, err := http.NewRequestWithContext(ctx, method, s.Plan.BaseURL+path, bytes.NewReader(data))
 		if err != nil {
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", h.Origin)
+		req.Header.Set("Origin", s.Origin)
 		for _, cookie := range cookies {
 			req.AddCookie(cookie)
 		}
-		resp, err := h.Plan.HTTP.Do(req)
+		resp, err := s.Plan.HTTP.Do(req)
 		if err != nil {
 			return err
 		}
@@ -190,7 +220,7 @@ func (h *DecisionHandler) write(ctx context.Context, path, decision, delegate, e
 			return errors.New("session request failed")
 		}
 		if cookies == nil {
-			// Bind the login to the project member resolved for this handoff.
+			// Bind the login to the project member resolved for this write.
 			var login struct {
 				User struct {
 					ID string `json:"id"`
@@ -211,16 +241,35 @@ func (h *DecisionHandler) write(ctx context.Context, path, decision, delegate, e
 		return err
 	}
 	defer call("POST", "/api/auth/sign-out", map[string]string{})
-	if !recorded {
-		if err := verify(); err != nil {
-			return err
-		}
-		if err := call("POST", path+"/comments", map[string]string{"body": decision}); err != nil {
-			return err
-		}
-	}
-	if err := verify(); err != nil {
+	return fn(call)
+}
+
+// MemberID returns the user ID of the project member username, or "".
+func (p *Project) MemberID(username string) string { return p.memberID(username) }
+
+// WriteIssue applies patch (nil for none) to an issue of project, then posts
+// comment on it ("" for none), both as joesessions (Joe's triage decisions, HOME-386). The
+// caller reads the issue first, so a retry after a lost response finds the
+// patch applied and skips it.
+func (s *Sessions) WriteIssue(ctx context.Context, project string, issueID int64, patch *IssueUpdate, comment string) error {
+	p, err := s.Plan.GetProject(ctx, project)
+	if err != nil {
 		return err
 	}
-	return call("PATCH", path, map[string]string{"delegateUserId": delegate})
+	user := p.memberID("joesessions")
+	if user == "" {
+		return errors.New("itsaplan: joesessions is not a member of " + project)
+	}
+	path := "/issues/" + strconv.FormatInt(issueID, 10)
+	return s.As(ctx, user, func(call func(method, path string, body any) error) error {
+		if patch != nil {
+			if err := call("PATCH", path, patch); err != nil {
+				return err
+			}
+		}
+		if comment == "" {
+			return nil
+		}
+		return call("POST", path+"/comments", map[string]string{"body": comment})
+	})
 }

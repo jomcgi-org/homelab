@@ -187,7 +187,21 @@ func validArgs(a Action) bool {
 		return false
 	}
 	if !exactObject(a.Args, fields) {
-		return false
+		// set_priority and rank may also name the Joe decision they go
+		// against (HOME-386): the connector refuses one that does not.
+		if a.Op != "set_priority" && a.Op != "rank" {
+			return false
+		}
+		var overrides json.RawMessage
+		fields = map[string]any{"overrides": &overrides}
+		if a.Op == "set_priority" {
+			fields["priority"] = &priority
+		} else {
+			fields["order"] = &order
+		}
+		if !exactObject(a.Args, fields) || !validOverrides(a.Op, overrides) {
+			return false
+		}
 	}
 	switch a.Op {
 	case "index":
@@ -226,6 +240,44 @@ func validArgs(a Action) bool {
 			}
 		}
 		return true
+	}
+	return true
+}
+
+// MaxOverrides bounds the Joe decisions one rank action goes against, and
+// MaxAnswerBytes one answer to Joe's rationale.
+const (
+	MaxOverrides   = 20
+	MaxAnswerBytes = 600
+)
+
+// Override is one Joe decision a rank action goes against, with the answer
+// to Joe's rationale.
+type Override struct {
+	Decision int64
+	Answer   string
+}
+
+// validOverrides checks a set_priority's decision ID, or a rank's list of
+// decision IDs with an answer each.
+func validOverrides(op string, raw json.RawMessage) bool {
+	if op == "set_priority" {
+		var id int64
+		return json.Unmarshal(raw, &id) == nil && id > 0
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil || len(items) == 0 || len(items) > MaxOverrides {
+		return false
+	}
+	seen := map[int64]bool{}
+	for _, item := range items {
+		var o Override
+		if !exactObject(item, map[string]any{"decision": &o.Decision, "answer": &o.Answer}) || o.Decision <= 0 || seen[o.Decision] ||
+			strings.TrimSpace(o.Answer) == "" || len(o.Answer) > MaxAnswerBytes ||
+			strings.ContainsFunc(o.Answer, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+			return false
+		}
+		seen[o.Decision] = true
 	}
 	return true
 }

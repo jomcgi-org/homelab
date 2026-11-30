@@ -31,6 +31,7 @@ const (
 	joe      = "1501965852042339999"
 	reader   = "factory_discord_archive_reader"
 	sqlGroup = "factory_discord_sql"
+	joeRole  = "factory_connector_archive"
 )
 
 var day = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
@@ -57,11 +58,11 @@ func setup(t *testing.T) (*Store, *Reader, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := Migrate(context.Background(), db, reader, sqlGroup); err != nil {
+	if err := Migrate(context.Background(), db, reader, sqlGroup, JoeReader{Role: joeRole, UserID: joe}); err != nil {
 		t.Fatal(err)
 	}
 	// Again: the schema is safe to apply twice.
-	if err := Migrate(context.Background(), db, reader, sqlGroup); err != nil {
+	if err := Migrate(context.Background(), db, reader, sqlGroup, JoeReader{Role: joeRole, UserID: joe}); err != nil {
 		t.Fatal(err)
 	}
 	ro := pgtest.AsRole(t, db, reader)
@@ -102,6 +103,43 @@ func texts(r Result) []string {
 		out = append(out, m.Text)
 	}
 	return out
+}
+
+// The connector's login reads Joe's own messages only (HOME-386), in every
+// server, and never Bosun's or another author's.
+func TestJoeReaderSeesOnlyJoe(t *testing.T) {
+	s, _, _ := setup(t)
+	seed(t, s)
+	db := pgtest.AsRole(t, s.DB, joeRole)
+	rows, err := db.Query(`SELECT content FROM discord_message ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, c)
+	}
+	want := []string{"Morning! Who is running the migration today?", "Great, the dashboards look green", "migration in another server"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("joe reader rows = %q, want %q", got, want)
+	}
+	// Without Joe's ID the login reads nothing.
+	if err := Migrate(context.Background(), s.DB, reader, sqlGroup, JoeReader{Role: joeRole}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM discord_message`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("joe reader without an ID: %d rows, %v", n, err)
+	}
+	// A role that does not exist yet is skipped.
+	if err := Migrate(context.Background(), s.DB, reader, sqlGroup, JoeReader{Role: "factory_missing", UserID: joe}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestUpsertIsIdempotentAndKeepsTheNewestEdit(t *testing.T) {
@@ -455,5 +493,57 @@ func TestMCPCalls(t *testing.T) {
 	got := call(`{"name":"history_day","arguments":{"server":"` + guild + `","channel":"` + general + `","date":"2026-11-20"}}`)
 	if n := len(got["structuredContent"].(map[string]any)["messages"].([]any)); n != 4 {
 		t.Fatalf("day: %d messages", n)
+	}
+}
+
+// A proposal is confirmed once, in its own channel, within the window; the
+// connector's login reads it (HOME-963).
+func TestProposalConfirmation(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := context.Background()
+	text := ProposalText(42, "HOME-5", "cancel", "canceled")
+	if text != "Decision 42: cancel HOME-5?\nJoe, tap ✅ on this message within 24 hours to apply it." {
+		t.Fatalf("text = %q", text)
+	}
+	if note := ProposalText(43, "HOME-5", "note", "Pairs with HOME-6."); note != "Decision 43: add note to HOME-5: 'Pairs with HOME-6.'?\nJoe, tap ✅ on this message within 24 hours to apply it." {
+		t.Fatalf("note = %q", note)
+	}
+	p := Proposal{MessageID: id(10), SourceID: id(9), DecisionID: 42, GuildID: guild, ChannelID: general, Text: text}
+	if err := s.RecordProposal(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordProposal(ctx, p); err != nil {
+		t.Fatal("repeat:", err)
+	}
+	now := time.Now()
+	if ok, err := s.ConfirmProposal(ctx, id(10), random, joe, now); err != nil || ok {
+		t.Fatalf("other channel: %v %v", ok, err)
+	}
+	if ok, err := s.ConfirmProposal(ctx, id(11), general, joe, now); err != nil || ok {
+		t.Fatalf("not a proposal: %v %v", ok, err)
+	}
+	if ok, err := s.ConfirmProposal(ctx, id(10), general, joe, now); err != nil || !ok {
+		t.Fatalf("confirm: %v %v", ok, err)
+	}
+	if ok, err := s.ConfirmProposal(ctx, id(10), general, "1", now.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("repeat confirm: %v %v", ok, err)
+	}
+	got, err := ProposalFor(ctx, pgtest.AsRole(t, s.DB, joeRole), 42)
+	if err != nil || got.ConfirmedBy != joe || got.Text != text || got.SourceID != id(9) || got.MessageID != id(10) || got.ChannelID != general || !got.ConfirmedAt.Equal(now.Truncate(time.Microsecond)) {
+		t.Fatalf("proposal = %+v %v", got, err)
+	}
+	if _, err := s.ProposalFor(ctx, 43); err != ErrNoProposal {
+		t.Fatalf("missing: %v", err)
+	}
+	// Too late: no confirmation.
+	late := Proposal{MessageID: id(12), SourceID: id(9), DecisionID: 44, GuildID: guild, ChannelID: general, Text: "x"}
+	if err := s.RecordProposal(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.ConfirmProposal(ctx, id(12), general, joe, now.Add(ProposalWindow+time.Minute)); err != nil || !ok {
+		t.Fatalf("late: %v %v", ok, err)
+	}
+	if got, _ := s.ProposalFor(ctx, 44); got.ConfirmedBy != "" {
+		t.Fatal("a late ✅ confirmed")
 	}
 }

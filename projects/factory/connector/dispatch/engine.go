@@ -197,6 +197,12 @@ func MinDispatchWindow(callTimeout time.Duration) time.Duration {
 
 // Engine runs dispatch.
 type Engine struct {
+	// JoeSessions writes Joe's triage decisions to itsaplan as joesessions
+	// (joe_decisions.go), and JoeMessages checks that Joe wrote the Discord
+	// message each came from. Either nil leaves them pending.
+	JoeSessions JoeWriter
+	JoeMessages JoeMessages
+
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
 	// NotifyTriageDigest sends the day's applied triage priority changes
@@ -484,6 +490,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"planner_runs", e.stepPlannerRuns},
 		{"planner", e.stepPlanner},
 		{"bosun_requests", e.stepBosunRequests},
+		{"joe_decisions", e.stepJoeDecisions},
 		{"outbox", e.flushOutbox},
 		{"sessions", e.sweepSessions},
 		{"admission_metrics", e.admissionMetrics},

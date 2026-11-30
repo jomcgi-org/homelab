@@ -155,10 +155,16 @@ func nullable(s string) any {
 // transaction. index and rank write the index at once; set_priority waits as
 // pending for applyTriage; every other op stays observed (HOME-564). It
 // returns the actions it dropped.
-func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage) (int, error) {
+func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
 	dropped, ordered, ranked := 0, 0, false
+	// Joe's latest decision per issue and field, as the model saw it.
+	joe := map[string]joeDecisionRow{}
+	for _, d := range data.JoeDecisions {
+		joe[d.Key+"/"+d.Field] = d
+	}
 	for _, a := range actions {
 		result := "observed"
+		var overrides *int64
 		switch {
 		case (a.Op == "rank") != (a.Target == triageProject):
 			dropped++
@@ -167,7 +173,10 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 			result = "refused"
 			if !ranked {
 				ranked, result = true, "done"
-				var args struct{ Order []string }
+				var args struct {
+					Order     []string
+					Overrides []planner.Override
+				}
 				if err := json.Unmarshal(a.Args, &args); err != nil {
 					return 0, err
 				}
@@ -175,6 +184,34 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 					return 0, err
 				}
 				if _, err := tx.ExecContext(ctx, `UPDATE triage_index SET rank=o.n FROM unnest($1::text[]) WITH ORDINALITY o(k,n) WHERE issue_key=o.k`, pq.Array(args.Order)); err != nil {
+					return 0, err
+				}
+				// Joe's pins hold unless this ranking names one with an
+				// answer to his rationale; each such override gets its own
+				// audit row.
+				skip := map[int64]bool{}
+				for _, o := range args.Overrides {
+					var pin *joeDecisionRow
+					for i, d := range data.JoeDecisions {
+						if d.Field == "rank" && d.ID == o.Decision {
+							pin = &data.JoeDecisions[i]
+						}
+					}
+					if pin == nil || skip[pin.ID] {
+						continue
+					}
+					skip[pin.ID] = true
+					raw, _ := json.Marshal(map[string]any{"decision": pin.ID, "pin": pin.Value})
+					before := string(targets[pin.Key])
+					if before == "" {
+						before = "{}"
+					}
+					if _, err := tx.ExecContext(ctx, `INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result,overrides,applied_at)
+ VALUES ($1,'rank',$2,$3,$4,$5,'done',$6,$7)`, run, pin.Key, string(raw), o.Answer, before, pin.ID, now); err != nil {
+						return 0, err
+					}
+				}
+				if err := applyPins(ctx, tx, skip); err != nil {
 					return 0, err
 				}
 			}
@@ -200,7 +237,11 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 		case a.Op == "set_priority" || a.Op == "move":
 			ordered++
 			if a.Op == "set_priority" {
-				var args, before struct{ Priority *string }
+				var args struct {
+					Priority  *string
+					Overrides *int64
+				}
+				var before struct{ Priority *string }
 				if err := json.Unmarshal(a.Args, &args); err != nil {
 					return 0, err
 				}
@@ -210,13 +251,23 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 					// No change to apply or to report in the digest.
 					result = "refused"
 				}
+				// A priority other than Joe's latest decision applies only
+				// when the action names that decision; its reason answers
+				// Joe's rationale (HOME-386).
+				if d, ok := joe[a.Target+"/priority"]; ok && args.Priority != nil && *args.Priority != d.Value {
+					if args.Overrides == nil || *args.Overrides != d.ID {
+						result = "refused"
+					} else {
+						overrides = &d.ID
+					}
+				}
 			}
 			if ordered > triagePriorityLimit {
 				result = "refused"
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			run, a.Op, a.Target, string(a.Args), a.Reason, string(targets[a.Target]), result)
+		_, err := tx.ExecContext(ctx, `INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result,overrides) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			run, a.Op, a.Target, string(a.Args), a.Reason, string(targets[a.Target]), result, overrides)
 		if err != nil {
 			return 0, err
 		}
@@ -229,6 +280,10 @@ type pendingPriority struct {
 	Target       string
 	Want, Before string
 	IssueIDKnown bool
+	// AgainstJoe: Joe's latest applied priority decision on the target, read
+	// when the action applies, sets another priority and the action does not
+	// name it. The snapshot the action came from may predate that decision.
+	AgainstJoe bool
 }
 
 // applyTriage applies pending priority changes. Before each write it reads
@@ -246,7 +301,9 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		}
 		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op='set_priority' ORDER BY id LIMIT $1)
  UPDATE triage_action a SET attempts=a.attempts+1 FROM due WHERE a.id=due.id
- RETURNING a.id,a.target,a.args->>'priority',coalesce(a.state_before->>'priority',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target)`, triagePriorityLimit)
+ RETURNING a.id,a.target,a.args->>'priority',coalesce(a.state_before->>'priority',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
+ coalesce((SELECT j.id IS DISTINCT FROM a.overrides AND j.new_value IS DISTINCT FROM a.args->>'priority' FROM joe_decision j
+  WHERE j.issue_key=a.target AND j.field='priority' AND j.state='done' ORDER BY j.id DESC LIMIT 1),false)`, triagePriorityLimit)
 		if err != nil {
 			return err
 		}
@@ -254,7 +311,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		for rows.Next() {
 			var p pendingPriority
 			var id sql.NullInt64
-			if err := rows.Scan(&p.ID, &p.Target, &p.Want, &p.Before, &id); err != nil {
+			if err := rows.Scan(&p.ID, &p.Target, &p.Want, &p.Before, &id, &p.AgainstJoe); err != nil {
 				return err
 			}
 			p.IssueID, p.IssueIDKnown = id.Int64, id.Valid
@@ -308,7 +365,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 }
 
 func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, human map[int64]bool, agents map[string]bool) (string, error) {
-	if !p.IssueIDKnown {
+	if !p.IssueIDKnown || p.AgainstJoe {
 		return "refused", nil
 	}
 	if err := e.guard(ctx); err != nil {
@@ -388,6 +445,12 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 		if digest.Ranked, err = triageRanked(ctx, e.st.DB, triageDigestRanked); err != nil {
 			return err
 		}
+		if digest.Overrides, err = triageOverrides(ctx, e.st.DB, d, triageDigestDiscordLines); err != nil {
+			return err
+		}
+		if digest.Agreement, err = TriageAgreementSince(ctx, e.st.DB, e.cfg.Now().Add(-7*24*time.Hour)); err != nil {
+			return err
+		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
@@ -410,6 +473,84 @@ type TriageDigest struct {
 	Changes int
 	Lines   []TriageChange
 	Ranked  []TriageRanked
+	// Overrides are the day's applied actions that went against Joe's
+	// latest decision, and Agreement what Joe did about the last 7 days'.
+	Overrides []TriageOverride
+	Agreement TriageAgreement
+}
+
+// TriageOverride is one applied override of Joe's decision. Answer is model
+// text: the reason that answers Joe's rationale.
+type TriageOverride struct {
+	Issue, Field, Joe, Triage, Answer, Outcome string
+}
+
+// TriageAgreement counts the Joe decisions overridden since a time and what Joe
+// did next on each issue and field: reverted (a later decision with another
+// value, or any later pin), confirmed (the same priority again) or standing
+// (no later decision). Kept is confirmed plus standing.
+type TriageAgreement struct {
+	Overrides int `json:"overrides"`
+	Kept      int `json:"kept"`
+	Reverted  int `json:"reverted"`
+	Confirmed int `json:"confirmed"`
+}
+
+// KeptPercent and RevertedPercent round down; both are 0 without overrides.
+func (a TriageAgreement) KeptPercent() int {
+	if a.Overrides == 0 {
+		return 0
+	}
+	return a.Kept * 100 / a.Overrides
+}
+
+func (a TriageAgreement) RevertedPercent() int {
+	if a.Overrides == 0 {
+		return 0
+	}
+	return a.Reverted * 100 / a.Overrides
+}
+
+// TriageAgreementSince reads the agreement score of the overrides applied
+// since from (triage_override).
+func TriageAgreementSince(ctx context.Context, q queryer, from time.Time) (TriageAgreement, error) {
+	var a TriageAgreement
+	// A ranking re-applies each run, so one pin overridden by several runs
+	// counts once, with the outcome of its latest override.
+	rows, err := q.QueryContext(ctx, `SELECT count(*),count(*) FILTER (WHERE outcome='reverted'),count(*) FILTER (WHERE outcome='confirmed')
+ FROM (SELECT DISTINCT ON (decision_id) outcome FROM triage_override WHERE applied_at >= $1 ORDER BY decision_id,id DESC) o`, from)
+	if err != nil {
+		return a, err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		if err := rows.Scan(&a.Overrides, &a.Reverted, &a.Confirmed); err != nil {
+			return a, err
+		}
+	}
+	a.Kept = a.Overrides - a.Reverted
+	return a, rows.Err()
+}
+
+// triageOverrides reads up to limit decisions overridden on day, the first
+// override of each, in order.
+func triageOverrides(ctx context.Context, q queryer, day string, limit int) ([]TriageOverride, error) {
+	rows, err := q.QueryContext(ctx, `SELECT issue_key,field,joe_value,coalesce(triage_value,'unpinned'),reason,outcome FROM (
+ SELECT DISTINCT ON (decision_id) * FROM triage_override WHERE (applied_at AT TIME ZONE 'UTC')::date=$1::date ORDER BY decision_id,id) o
+ ORDER BY id LIMIT $2`, day, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TriageOverride
+	for rows.Next() {
+		var o TriageOverride
+		if err := rows.Scan(&o.Issue, &o.Field, &o.Joe, &o.Triage, &o.Answer, &o.Outcome); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 // TriageRanked is one ranked index row. Text is the model's summary, or the
@@ -496,15 +637,43 @@ func discordLine(text string, n int) string {
 // message when it fits, else in a second one. Each message stays under
 // Discord's 2000-character limit.
 func (d TriageDigest) DiscordMessages() []string {
-	changes := d.changesText()
-	if len(d.Ranked) == 0 {
-		return []string{changes}
+	sections := []string{d.changesText()}
+	if d.Agreement.Overrides > 0 || len(d.Overrides) > 0 {
+		sections = append(sections, d.overridesText())
 	}
-	ranked := d.rankedText()
-	if len(changes)+1+len(ranked) <= discordTextLimit {
-		return []string{changes + "\n" + ranked}
+	if len(d.Ranked) > 0 {
+		sections = append(sections, d.rankedText())
 	}
-	return []string{changes, ranked}
+	// Join sections into as few messages as fit.
+	msgs := []string{sections[0]}
+	for _, s := range sections[1:] {
+		if last := msgs[len(msgs)-1]; len(last)+1+len(s) <= discordTextLimit {
+			msgs[len(msgs)-1] = last + "\n" + s
+		} else {
+			msgs = append(msgs, s)
+		}
+	}
+	return msgs
+}
+
+// overridesText lists the day's overrides of Joe's decisions, each with
+// its fixed fields and outcome, after the 7-day agreement score.
+func (d TriageDigest) overridesText() string {
+	var b strings.Builder
+	a := d.Agreement
+	fmt.Fprintf(&b, "Overrides of Joe's decisions: %d today; 7 days: %d, %d%% kept, %d%% reverted", len(d.Overrides), a.Overrides, a.KeptPercent(), a.RevertedPercent())
+	for i, o := range d.Overrides {
+		// Fixed fields only: the planner's answer is model text and stays in
+		// the audit (triage_override), never in an outbound digest.
+		line := fmt.Sprintf("\n- %s %s: Joe %s, triage %s, %s", discordEscape.Replace(o.Issue), discordEscape.Replace(o.Field),
+			discordLine(o.Joe, 20), discordLine(o.Triage, 20), discordLine(o.Outcome, 20))
+		if b.Len()+len(line)+20 > discordTextLimit {
+			fmt.Fprintf(&b, "\n...and %d more", len(d.Overrides)-i)
+			break
+		}
+		b.WriteString(line)
+	}
+	return b.String()
 }
 
 func (d TriageDigest) changesText() string {
