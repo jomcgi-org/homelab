@@ -97,3 +97,61 @@ def test_pr_scope_and_redaction(tmp_path, monkeypatch):
         git("add", ".")
         git("commit", "-m", "update route")
         assert run_scan().returncode == status
+
+
+def test_moves_scan_only_their_edits(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "test@example.org")
+    marker = "node" + "-1"
+    body = "".join(f"line {i}\n" for i in range(40))
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old/pure.yaml").write_text(marker + "\n" + body)
+    (tmp_path / "old/edited.yaml").write_text(body)
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("mv", "old", "new")
+    (tmp_path / "new/edited.yaml").write_text(body + "host: " + marker + "\n")
+    git("add", ".")
+    git("commit", "-m", "move the tree")
+    output = run_scan()
+    text = output.stdout + output.stderr
+    assert output.returncode == 1, text
+    assert "'new/edited.yaml': cluster node name" in text
+    assert "pure.yaml" not in text
+
+
+def test_path_edit_beside_an_existing_marker_passes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "test@example.org")
+    one, two = "node" + "-1", "node" + "-2"
+    doc = tmp_path / "doc.md"
+    doc.write_text(f"see [{one} setup](old/README.md#from-{one})\n")
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old/README.md").write_text("".join(f"line {i}\n" for i in range(20)))
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("mv", "old", "new")
+    doc.write_text(f"see [{one} setup](new/README.md#from-{one})\nnew host {two}\n")
+    git("add", ".")
+    git("commit", "-m", "edit")
+    output = run_scan()
+    text = output.stdout + output.stderr
+    assert output.returncode == 1, text
+    assert text.count("'doc.md': cluster node name") == 1
+    # Only the path changed: the same marker text adds nothing.
+    doc.write_text(f"see [{one} setup](new/README.md#from-{one})\n")
+    git("add", ".")
+    git("commit", "--amend", "-m", "edit")
+    assert run_scan().returncode == 0

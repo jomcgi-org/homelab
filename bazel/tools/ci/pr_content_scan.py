@@ -86,23 +86,53 @@ GATEWAY_ROUTE_FILES = {
 ROUTE_PORT = re.compile(r"( && destination\.port == )[0-9]+$")
 
 
+def rename_prefixes(pairs):
+    """Each renamed file's old directory prefix and its new one: the part
+    before the longest shared path suffix (old/a/b.yaml -> new/x/a/b.yaml
+    gives old/ -> new/x/). Git can pair look-alike files across directories,
+    so one old prefix may map to several new ones; all are kept."""
+    prefixes = set()
+    for old, new in pairs:
+        o, n = old.split("/"), new.split("/")
+        shared = 0
+        while shared < min(len(o), len(n)) and o[-1 - shared] == n[-1 - shared]:
+            shared += 1
+        if shared and shared < len(o):
+            prefixes.add(
+                (
+                    "/".join(o[: len(o) - shared]) + "/",
+                    "/".join(n[: len(n) - shared]) + "/",
+                )
+            )
+    return sorted(prefixes)
+
+
 def scan(base, head):
     found = False
     start = git("merge-base", base, head).decode().strip()
+    # Renames compare against the old blob, so a moved file adds only its
+    # edits. A layout move otherwise rescans every moved line as new.
     changes = git(
         "diff",
         "--raw",
         "--no-abbrev",
-        "--no-renames",
-        "--diff-filter=AMT",
+        "--find-renames",
+        "--diff-filter=AMTR",
         "-z",
         start,
         head,
         "--",
     )
     records = iter(changes.split(b"\0")[:-1])
-    for header, path in zip(records, records):
-        old_mode, new_mode, old_oid, new_oid, _ = header[1:].split()
+    files = []
+    renames = []
+    removed = []
+    for header in records:
+        old_mode, new_mode, old_oid, new_oid, status = header[1:].split()
+        path = next(records)
+        if status.startswith(b"R"):
+            old_path, path = path, next(records)
+            renames.append((os.fsdecode(old_path), os.fsdecode(path)))
         before = blob_lines(old_mode, old_oid)
         after = blob_lines(new_mode, new_oid)
         additions = []
@@ -122,7 +152,22 @@ def scan(base, head):
                         additions.append(new)
             elif op in ("replace", "insert"):
                 additions.extend(after[first:last])
-        found |= report(os.fsdecode(path), "\n".join(additions))
+            if op in ("replace", "delete"):
+                removed.extend(before[old_first:old_last])
+        files.append((os.fsdecode(path), additions))
+    # A line the PR removes, rewritten only by the PR's own renames, discloses
+    # nothing new where it reappears: a section moved to another file, or a
+    # link whose path moved beside a node name.
+    prefixes = rename_prefixes(renames)
+    moved = set()
+    for line in removed:
+        moved.add(line)
+        for old, new in prefixes:
+            if old in line:
+                moved.add(line.replace(old, new))
+    for path, additions in files:
+        kept = [line for line in additions if line not in moved]
+        found |= report(path, "\n".join(kept))
 
     messages = git("log", "-z", "--format=%H%x00%B", f"{start}..{head}", "--")
     records = iter(messages.decode(errors="replace").split("\0")[:-1])
