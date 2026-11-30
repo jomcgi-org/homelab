@@ -573,6 +573,13 @@ discord:
   # Bosun's verbatim message archive and history tools (HOME-909).
   archive:
     enabled: true
+  # Bosun's factory requests (HOME-940): the chart binds create_request and
+  # request_status to the routed agents. While the factory is paused, each
+  # request goes to Joe's "Needs Joe" view: Todo, assigned to joe, no
+  # delegate (Joe, 2026-11-30, HOME-941).
+  requests:
+    enabled: true
+    assignee: joe
 
 # factory-observe (HOME-504): read-only tools on this cluster, bound to the
 # homelab agent and, through toolsFrom, the gloves-off agent.
