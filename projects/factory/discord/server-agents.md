@@ -339,6 +339,8 @@ private Discord text off Joe's servers. `serverTools.webSearch` and
 `webToolsPrompt`. Factory access is the private bosun-requests server
 (see "Factory requests" below), not factory-mcp.jomcgi.dev (Joe, 2026-11-28,
 [HOME-940](https://factory-plan.jomcgi.dev/factory/issue/HOME-940#comment-13098)).
+Read access to the factory cluster is the in-cluster factory-observe server
+(see "Observe tools" below).
 Recall as a tool waits for a bank bound to the turn's server
 (see "Recall as a tool" below); the bridge still puts the turn's own
 server memories in each prompt. The notes vault tools are built
@@ -361,6 +363,7 @@ flowchart LR
 | GitHub `search_repositories`, `search_code`, `get_file_contents`, branches, tags, commits, releases, pull requests, issues (16 read tools) | github-mcp in factory-discord, read-only, public-repositories token | GitHub's API rate limit for the token | None |
 | Artifacts `put`, `template`, `list` (no `delete`) | bosun-artifacts in factory-discord, actor JWT | 2 MiB a file; bucket quota (see "Artifacts") | None |
 | Notes `notes_list`, `notes_read`, `notes_search`, `notes_write`, `notes_append`, `notes_delete` (to `.trash/`) | bosun-artifacts `/notes/mcp`, actor JWT, server from the bridge | 256 KiB a note (see "Notes vault") | None |
+| Observe `metrics`, `alerts`, `logs`, `rollout_status`, `k8s_get` (read-only) | factory-observe in factory-discord, actor JWT | 48 KiB an answer (see "Observe tools") | None |
 
 - **Narrow opening.** The kagent fork's Hermes runner (jomcgi-org/kagent#6)
   names only the bound MCP servers in `platform_toolsets.api_server`, so no
@@ -570,6 +573,52 @@ sequenceDiagram
 
 `request_status` shows only the current server's requests. After HOME-78,
 Done means verified live, so the reply then means live.
+
+### Observe tools (HOME-504)
+
+factory-observe is the read-only factory facade Joe chose on 2026-11-19
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-466#comment-5266),
+[HOME-504](https://factory-plan.jomcgi.dev/factory/issue/HOME-504)). Bound
+to Bosun, it lets Joe ask "why did you say 'I couldn't answer that right
+now'?" or "is the connector healthy?" in Discord. It is one Go MCP server
+in factory-discord (`projects/factory/observe`, `templates/observe.yaml`,
+`observe.enabled`) and ships in the connector image, as bosun-history
+does. Traces wait for Joe's Honeycomb read key (HOME-469, HOME-512).
+
+```mermaid
+flowchart LR
+  H["Hermes actor"] -- "MCP" --> G["Substrate egress gateway"]
+  G -- "actor JWT, aud factory-observe" --> O["factory-observe"]
+  O -- "PromQL, alerts" --> P["prometheus.prometheus:9090"]
+  O -- "get, list, pods/log" --> K["Kubernetes API"]
+```
+
+| Tool | Reads | Limits |
+| --- | --- | --- |
+| `metrics` | One PromQL query, instant or over a range | Range at most 168 h; 120 points a series; 50 series |
+| `alerts` | Pending and firing Prometheus alerts | 50 alerts |
+| `logs` | One pod, or up to 3 pods by label selector, in an allowlisted namespace | 24 h back; 500 lines a pod; `grep` filter |
+| `rollout_status` | An Argo CD Application's sync, health, last operation and unready resources; its authorized Kargo Stage and current Freight | 30 resources |
+| `k8s_get` | One object, or summaries, of an allowlisted kind | 50 objects |
+
+| Control | Where |
+| --- | --- |
+| Only the egress gateway reaches the service; the server admits only the actor JWT for the tooled Discord atespaces | `templates/observe.yaml` Cilium policy, `ACTOR_JWT_ATESPACES` |
+| RBAC is get and list only: the k8s_get kinds and `pods/log`, bound by a RoleBinding in each `observe.namespaces` entry and `argocd`, and nodes cluster-wide. No rule names Secrets or ConfigMaps | `templates/observe.yaml` |
+| The server refuses kinds and namespaces outside its allowlists, and names outside the Kubernetes name syntax | `observe/kube.go`, `observe/k8s.go` |
+| An object loses env literal values, `envFrom`, `managedFields`, most annotations and Argo CD Helm values | `observe/sanitize.go` |
+| Every answer passes a redaction of secret-shaped strings (JWTs, bearer tokens, GitHub, OpenAI, Anthropic, AWS, Slack and Google keys, private key blocks, URL credentials, secret-named pairs, long high-entropy tokens) and a 48 KiB cap | `observe/redact.go`, `observe/mcp.go` |
+| The gloves-off namespace is never in the allowlist, so its text cannot reach the normal agent | `templates/observe.yaml` fails the render |
+| Tool descriptions and the prompt mark log lines, events and alert text as untrusted | `observe/mcp.go`, `observe.prompt` |
+
+The allowlist (`observe.namespaces`) covers the factory, review, planner,
+Discord bridge, homelab agent, explorer, kagent, Argo CD, Kargo and
+Substrate (`ate-system`) namespaces. Each namespace must exist: it gets a
+RoleBinding. Like `discord.browser`, `observe.enabled` binds the tools
+(`observe.tools`) to every routed server agent, and to the gloves-off agent
+through `toolsFrom`, as MCP server `observe` with an actor JWT. It also
+adds `observe.prompt`, which names the tools in the Capabilities
+paragraph.
 
 ### Recall as a tool
 
@@ -1498,7 +1547,7 @@ agent with Bosun's baseline from the same week.
 
 A server's question set holds 5 questions about its own history (the answer
 is in its bank) and 5 general questions. The homelab set adds 3 questions
-that need factory MCP. The grader and the questions live beside the bridge
+that need the observe tools. The grader and the questions live beside the bridge
 tests; no Discord user text goes into the repository.
 
 ## 8. Rollout
@@ -1512,7 +1561,7 @@ the homelab server only.
 | 2 | Run a persistent homelab agent on ATE | The homelab session suspends when idle, writes an object to `ate-snapshots` and restores on the next turn |
 | 3 | Scope Hindsight recall to the actor's server | The homelab actor recalls bank `discord-1501965852042330302`; another bank, retain and reflect fail; the actor JWT binds the origin, or else a per-guild injectable token does |
 | 4 | Route homelab turns to its agent | A tag in the homelab server answers from the agent; the other three servers still answer from Bosun |
-| 5 | Give the homelab agent factory MCP read tools | The agent answers a run-status question; a write tool call fails |
+| 5 | Give the homelab agent read tools on the factory cluster (HOME-504, "Observe tools") | The agent answers a run-status question; a write tool call fails |
 | 6 | Measure the homelab agent against Bosun | p50, p90, tokens and the question-set score are recorded on HOME-905 for 7 days |
 | 7 | Move the other servers one at a time | Each server meets slice 6's targets, then Bosun's Agent is removed |
 

@@ -1,0 +1,374 @@
+package observe
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+)
+
+func TestRedactSecretShapes(t *testing.T) {
+	secrets := []string{
+		"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhY3RvciJ9.c2lnbmF0dXJlLXZhbHVl",
+		"Authorization: Bearer abcDEF123456789xyz",
+		"ghp_" + strings.Repeat("A1b2", 9),
+		"github_pat_" + strings.Repeat("Ab1_", 10),
+		"sk-ant-api03-" + strings.Repeat("xY9", 10),
+		"AKIA" + "IOSFODNN7EXAMPLE",
+		"-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA " + "PRIVATE KEY-----",
+		"-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+		"postgres://user:hunter2pass@factory-db:5432/x",
+		"password=correct-horse-battery",
+		`"api_key": "k3y-value-here"`,
+		"xoxb-123456789012-abcdefghij",
+		"token " + "Zx8Qp2Lm7Rt4Vb9Nc1Kd6Hs3Jf5Gw0Ye",
+	}
+	for _, s := range secrets {
+		got := Redact("before " + s + " after")
+		if !strings.Contains(got, Redacted) {
+			t.Errorf("Redact(%q) = %q, want a redaction", s, got)
+		}
+		for _, part := range []string{"hunter2pass", "correct-horse", "k3y-value", "MIIE", "A1b2A1b2", "xY9xY9", "IOSFODNN7"} {
+			if strings.Contains(s, part) && strings.Contains(got, part) {
+				t.Errorf("Redact(%q) = %q, still holds %q", s, got, part)
+			}
+		}
+	}
+	// Digests, commit SHAs, UUIDs, names, counts and paths stay.
+	plain := []string{
+		"image ghcr.io/jomcgi/homelab/projects/factory/connector@sha256:" + strings.Repeat("0a1b2c3d", 8),
+		"revision 8ef6486320a1b2c3d4e5f60718293a4b5c6d7e8f",
+		"uid 3ebed5f6-4906-481a-ae04-3bfa7624cad1",
+		"input_tokens=1234 output_tokens=56",
+		"pod discord-bridge-7c9d8f6b5-x2k4p restarted",
+		"/var/run/secrets/kubernetes.io/serviceaccount/token",
+		"token_refresh=true",
+		"projects/factory/discord/cmd/bosun-history/main.go",
+	}
+	for _, s := range plain {
+		if got := Redact(s); got != s {
+			t.Errorf("Redact(%q) = %q, want it unchanged", s, got)
+		}
+	}
+}
+
+func TestRedactValueSecretKeys(t *testing.T) {
+	v := RedactValue(map[string]any{
+		"clientSecret": "plain-looking",
+		"nested":       []any{map[string]any{"msg": "Bearer abcdefghijklmnop"}},
+		"count":        3.0,
+	}).(map[string]any)
+	if v["clientSecret"] != Redacted {
+		t.Errorf("clientSecret = %v", v["clientSecret"])
+	}
+	msg := v["nested"].([]any)[0].(map[string]any)["msg"]
+	if msg != "Bearer "+Redacted {
+		t.Errorf("msg = %v", msg)
+	}
+	if v["count"] != 3.0 {
+		t.Errorf("count = %v", v["count"])
+	}
+}
+
+func TestKindsNeverIncludeSecrets(t *testing.T) {
+	if len(Kinds) != len(KindNames) {
+		t.Fatalf("Kinds has %d entries, KindNames %d", len(Kinds), len(KindNames))
+	}
+	for _, name := range KindNames {
+		if _, ok := Kinds[name]; !ok {
+			t.Errorf("KindNames lists %s, Kinds does not", name)
+		}
+	}
+	for name, k := range Kinds {
+		for _, bad := range []string{"secrets", "configmaps", "serviceaccounts", "tokenreviews"} {
+			if k.Resource == bad || name == bad {
+				t.Errorf("kind %s reads %s", name, bad)
+			}
+		}
+	}
+}
+
+func TestSanitizeStripsEnvAndAnnotations(t *testing.T) {
+	var obj map[string]any
+	_ = json.Unmarshal([]byte(`{
+	  "metadata": {"name": "x", "managedFields": [{"manager": "kubectl"}],
+	    "annotations": {"kubectl.kubernetes.io/last-applied-configuration": "{\"token\":\"t\"}",
+	      "argocd.argoproj.io/sync-wave": "-1", "example.com/token": "abc"}},
+	  "spec": {"template": {"spec": {"containers": [{"name": "c", "image": "i",
+	    "env": [{"name": "A", "value": "literal-secret"}, {"name": "B", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}],
+	    "envFrom": [{"secretRef": {"name": "all"}}]}]}},
+	    "source": {"helm": {"values": "password: x", "valuesObject": {"a": 1}, "releaseName": "r"}}}
+	}`), &obj)
+	out := Sanitize(obj).(map[string]any)
+	b, _ := json.Marshal(out)
+	s := string(b)
+	for _, gone := range []string{"literal-secret", "envFrom", "managedFields", "last-applied", "example.com/token", "valuesObject", "password: x"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("sanitized object still holds %q: %s", gone, s)
+		}
+	}
+	for _, kept := range []string{`"name":"A"`, `"secretKeyRef"`, `"argocd.argoproj.io/sync-wave":"-1"`, `"releaseName":"r"`, `"image":"i"`} {
+		if !strings.Contains(s, kept) {
+			t.Errorf("sanitized object lost %q: %s", kept, s)
+		}
+	}
+}
+
+// fakeAPI serves canned API answers by path and records requests.
+type fakeAPI struct {
+	routes map[string]string
+	paths  []string
+}
+
+func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.paths = append(f.paths, r.URL.Path+"?"+r.URL.RawQuery)
+	body, ok := f.routes[r.URL.Path]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"message":"not found"}`)
+		return
+	}
+	_, _ = io.WriteString(w, body)
+}
+
+func newReader(t *testing.T, routes map[string]string) (*Reader, *fakeAPI) {
+	t.Helper()
+	api := &fakeAPI{routes: routes}
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	return &Reader{
+		Kube:       &Kube{Host: srv.URL, Client: srv.Client()},
+		Prom:       &Prom{URL: srv.URL, Client: srv.Client()},
+		Namespaces: NewNamespaces([]string{"factory", "argocd", "kargo-demo"}),
+		ArgoCDNS:   "argocd",
+	}, api
+}
+
+func TestNamespaceAllowlist(t *testing.T) {
+	r, api := newReader(t, nil)
+	ctx := context.Background()
+	var pe *ParamError
+	if _, err := r.K8sGet(ctx, GetArgs{Kind: "pods", Namespace: "kube-system"}); !errors.As(err, &pe) || pe.Param != "namespace" {
+		t.Errorf("k8s_get kube-system: %v", err)
+	}
+	if _, err := r.K8sGet(ctx, GetArgs{Kind: "secrets", Namespace: "factory"}); !errors.As(err, &pe) || pe.Param != "kind" {
+		t.Errorf("k8s_get secrets: %v", err)
+	}
+	if _, err := r.K8sGet(ctx, GetArgs{Kind: "pods"}); !errors.As(err, &pe) || pe.Param != "namespace" {
+		t.Errorf("k8s_get without namespace: %v", err)
+	}
+	if _, err := r.K8sGet(ctx, GetArgs{Kind: "nodes", Namespace: "factory"}); !errors.As(err, &pe) {
+		t.Errorf("k8s_get nodes in a namespace: %v", err)
+	}
+	if _, err := r.Logs(ctx, LogsArgs{Namespace: "kube-system", Pod: "x"}); !errors.As(err, &pe) || pe.Param != "namespace" {
+		t.Errorf("logs kube-system: %v", err)
+	}
+	if _, err := r.K8sGet(ctx, GetArgs{Kind: "pods", Namespace: "factory", Name: "../secrets/x"}); !errors.As(err, &pe) || pe.Param != "name" {
+		t.Errorf("k8s_get path name: %v", err)
+	}
+	if _, err := r.Logs(ctx, LogsArgs{Namespace: "factory", Selector: "a=b&watch=1"}); !errors.As(err, &pe) {
+		t.Errorf("logs selector injection: %v", err)
+	}
+	if len(api.paths) != 0 {
+		t.Errorf("refused calls reached the API: %v", api.paths)
+	}
+}
+
+func TestK8sGetListAndObject(t *testing.T) {
+	r, api := newReader(t, map[string]string{
+		"/api/v1/namespaces/factory/pods": `{"metadata":{},"items":[
+		  {"metadata":{"name":"a","namespace":"factory"},"spec":{"nodeName":"worker-a"},
+		   "status":{"phase":"Running","containerStatuses":[{"name":"c","ready":false,"restartCount":4,
+		     "state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}]}`,
+		"/apis/apps/v1/namespaces/factory/deployments/connector": `{"metadata":{"name":"connector",
+		  "annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{}"}},
+		  "spec":{"template":{"spec":{"containers":[{"name":"c","env":[{"name":"T","value":"ghp_` + strings.Repeat("x", 36) + `"}]}]}}}}`,
+	})
+	ctx := context.Background()
+	list, err := r.K8sGet(ctx, GetArgs{Kind: "pods", Namespace: "factory", Selector: "app.kubernetes.io/name=x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || list.Items[0]["ready"] != "0/1" || list.Items[0]["restarts"] != 4.0 {
+		t.Errorf("pod summary = %v", list.Items)
+	}
+	if !strings.Contains(api.paths[0], "labelSelector=app.kubernetes.io%2Fname%3Dx") {
+		t.Errorf("list query = %s", api.paths[0])
+	}
+	obj, err := r.K8sGet(ctx, GetArgs{Kind: "deployments", Namespace: "factory", Name: "connector"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(obj)
+	if strings.Contains(string(b), "ghp_") || strings.Contains(string(b), "last-applied") {
+		t.Errorf("object = %s", b)
+	}
+}
+
+func TestLogsGrepTailAndRedact(t *testing.T) {
+	r, api := newReader(t, map[string]string{
+		"/api/v1/namespaces/factory/pods/p/log": "t1 turn ok\nt2 ERROR turn failed Bearer abcdefghijklmnopqrst\nt3 turn ok\nt4 error again\n",
+	})
+	out, err := r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Grep: "error", Tail: 1, Since: "2h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Pods) != 1 || len(out.Pods[0].Lines) != 1 || out.Pods[0].Lines[0] != "t4 error again" || !out.Pods[0].Truncated {
+		t.Errorf("logs = %+v", out)
+	}
+	if !strings.Contains(api.paths[0], "sinceSeconds=7200") || !strings.Contains(api.paths[0], "tailLines=5000") {
+		t.Errorf("log query = %s", api.paths[0])
+	}
+	out, err = r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Grep: "failed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.Pods[0].Lines[0]; strings.Contains(got, "abcdefghij") {
+		t.Errorf("line not redacted: %q", got)
+	}
+	if !strings.Contains(out.Note, "untrusted") {
+		t.Errorf("note = %q", out.Note)
+	}
+	var pe *ParamError
+	if _, err := r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Since: "48h"}); !errors.As(err, &pe) {
+		t.Errorf("since 48h: %v", err)
+	}
+}
+
+func TestMetricsRangeBoundsPoints(t *testing.T) {
+	r, api := newReader(t, map[string]string{
+		"/api/v1/query_range": `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"job":"x"},"values":[[1,"1"],[2,"2"]]}]}}`,
+		"/api/v1/query":       `{"status":"error","errorType":"bad_data","error":"parse error"}`,
+	})
+	now := time.Unix(1_000_000, 0)
+	out, err := r.Metrics(context.Background(), MetricsArgs{Query: "up", Range: "2h", Step: "1s"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2h over at most 120 points is a 60 s step.
+	if out.Step != "1m0s" || len(out.Series) != 1 || !strings.Contains(api.paths[0], "step=60") {
+		t.Errorf("out = %+v, query = %s", out, api.paths[0])
+	}
+	var qe *QueryError
+	if _, err := r.Metrics(context.Background(), MetricsArgs{Query: "up{"}, now); !errors.As(err, &qe) {
+		t.Errorf("bad query: %v", err)
+	}
+	var pe *ParamError
+	if _, err := r.Metrics(context.Background(), MetricsArgs{Query: "up", Range: "30d"}, now); !errors.As(err, &pe) {
+		t.Errorf("30d range: %v", err)
+	}
+}
+
+func TestRolloutWithKargoStage(t *testing.T) {
+	r, _ := newReader(t, map[string]string{
+		"/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/demo": `{
+		  "metadata":{"name":"demo","annotations":{"kargo.akuity.io/authorized-stage":"kargo-demo:prod"}},
+		  "spec":{"source":{"repoURL":"ghcr.io/x","chart":"demo","targetRevision":"1.2.3","helm":{"values":"x"}}},
+		  "status":{"sync":{"status":"OutOfSync","revision":"1.2.3"},"health":{"status":"Degraded"},
+		    "operationState":{"phase":"Failed","message":"one or more objects failed"},
+		    "resources":[{"kind":"Deployment","name":"ok","status":"Synced","health":{"status":"Healthy"}},
+		      {"kind":"Deployment","name":"bad","status":"Synced","health":{"status":"Degraded","message":"crash"}}]}}`,
+		"/apis/kargo.akuity.io/v1alpha1/namespaces/kargo-demo/stages/prod": `{"status":{"health":{"status":"Healthy"},
+		  "freightHistory":[{"items":{"Warehouse/w":{"name":"f1"}}}],"lastPromotion":{"name":"p1","status":{"phase":"Succeeded"}}}}`,
+		"/apis/kargo.akuity.io/v1alpha1/namespaces/kargo-demo/freights/f1": `{"alias":"calm-fox","origin":{"name":"w"},
+		  "images":[{"repoURL":"ghcr.io/x","tag":"1"}],"status":{"verifiedIn":{"prod":{}}}}`,
+	})
+	out, err := r.Rollout(context.Background(), RolloutArgs{App: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.App["sync"] != "OutOfSync" || out.App["health"] != "Degraded" || out.App["resources"] != 2 {
+		t.Errorf("app = %v", out.App)
+	}
+	if bad := out.App["notReady"].([]map[string]any); len(bad) != 1 || bad[0]["name"] != "bad" {
+		t.Errorf("notReady = %v", out.App["notReady"])
+	}
+	f, _ := out.Kargo["freight"].(map[string]any)
+	if out.Kargo["health"] != "Healthy" || f["alias"] != "calm-fox" {
+		t.Errorf("kargo = %v", out.Kargo)
+	}
+	b, _ := json.Marshal(out)
+	if strings.Contains(string(b), `"values"`) {
+		t.Errorf("rollout carries Helm values: %s", b)
+	}
+	var pe *ParamError
+	if _, err := r.Rollout(context.Background(), RolloutArgs{App: "missing"}); !errors.As(err, &pe) {
+		t.Errorf("missing app: %v", err)
+	}
+}
+
+type fakeVerifier struct{ err error }
+
+func (f fakeVerifier) Verify(context.Context, string) (actorjwt.Identity, error) {
+	return actorjwt.Identity{Subject: "actor"}, f.err
+}
+
+func call(t *testing.T, h *Handler, auth, body string) (int, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func TestHandlerAuthAndTools(t *testing.T) {
+	r, _ := newReader(t, map[string]string{
+		"/api/v1/alerts": `{"status":"success","data":{"alerts":[{"labels":{"alertname":"Down","job":"x"},"state":"firing",
+		  "annotations":{"summary":"token=abcdef123456"}}]}}`,
+	})
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := &Handler{Reader: r, Verifier: fakeVerifier{}, Log: log}
+	if code, _ := call(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); code != http.StatusUnauthorized {
+		t.Errorf("no token: %d", code)
+	}
+	bad := &Handler{Reader: r, Verifier: fakeVerifier{err: errors.New("no")}, Log: log}
+	if code, _ := call(t, bad, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); code != http.StatusUnauthorized {
+		t.Errorf("bad token: %d", code)
+	}
+	_, out := call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	tools := out["result"].(map[string]any)["tools"].([]any)
+	var names []string
+	for _, tool := range tools {
+		m := tool.(map[string]any)
+		names = append(names, m["name"].(string))
+		if m["annotations"].(map[string]any)["readOnlyHint"] != true {
+			t.Errorf("%s is not read-only", m["name"])
+		}
+	}
+	if strings.Join(names, ",") != strings.Join(ToolNames, ",") {
+		t.Errorf("tools = %v, want %v", names, ToolNames)
+	}
+	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)
+	text := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, `"name":"Down"`) || strings.Contains(text, "abcdef123456") {
+		t.Errorf("alerts text = %s", text)
+	}
+	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"alerts","arguments":{"typo":1}}}`)
+	if out["result"].(map[string]any)["isError"] != true {
+		t.Errorf("unknown argument accepted: %v", out)
+	}
+}
+
+func TestRenderCapsText(t *testing.T) {
+	h := &Handler{Reader: &Reader{MaxResponse: 100}}
+	text, structured := h.render(map[string]any{"lines": strings.Repeat("é", 200)})
+	if structured != nil || !strings.Contains(text, "[truncated at 100 bytes") || len(text) > 200 {
+		t.Errorf("render = %q", text)
+	}
+	if !strings.HasPrefix(text, `{"lines":"`) || strings.ContainsRune(text, '�') {
+		t.Errorf("render cut badly: %q", text)
+	}
+}

@@ -55,6 +55,13 @@ agent's prompt, and abliteration.ai documents no code_execution.
 {{- if $browser }}
 {{- $mcp = append $mcp (dict "name" "playwright" "url" (printf "http://browser-mcp.%s.svc.cluster.local:8080/mcp" $d.bridge.namespace) "tools" $d.browser.tools) }}
 {{- end }}
+{{- /* observe (templates/observe.yaml, HOME-504) binds its read-only cluster tools to every tooled agent, with an actor JWT. */}}
+{{- $o := $.Values.observe | default dict }}
+{{- $observe := and $o.enabled $d.bridge.enabled $tooled }}
+{{- if $observe }}
+{{- range $m := $mcp }}{{- if eq $m.name "observe" }}{{- fail (printf "discord.serverAgents.%s.mcpServers must not name observe: observe.enabled binds it" $server) }}{{- end }}{{- end }}
+{{- $mcp = append $mcp (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $d.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" $o.tools) }}
+{{- end }}
 {{- if and $a.serverTools (eq ($a.provider | default "openAI") "openAI") }}
 {{- fail (printf "discord.serverAgents.%s.serverTools needs provider anthropic: only the Messages API runs them" $server) }}
 {{- end }}
@@ -331,7 +338,8 @@ spec:
       {{- $notesPrompt := "" }}
       {{- range $m := $mcp }}{{- if eq $m.name "notes" }}{{- $notesPrompt = ($d.notes | default dict).prompt | default "" }}{{- end }}{{- end }}
       {{- $memoryPrompt := ternary (($d.notes | default dict).memoryPrompt | default "") "" (not (empty $memory)) }}
-      systemPrompt: {{ printf "%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $notesPrompt $memoryPrompt | quote }}
+      {{- $observePrompt := ternary ($o.prompt | default "") "" $observe }}
+      systemPrompt: {{ printf "%s%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $observePrompt $notesPrompt $memoryPrompt | quote }}
       {{- else }}
       systemPrompt: {{ $a.systemPrompt | quote }}
       {{- end }}

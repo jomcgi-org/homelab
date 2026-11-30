@@ -1,0 +1,117 @@
+// Command factory-observe serves read-only MCP tools on the factory cluster
+// (projects/factory/observe, HOME-504): PromQL and alerts from Prometheus,
+// pod logs, Argo CD and Kargo rollout status, and allowlisted Kubernetes
+// objects. Callers are agents whose actor JWT Substrate's egress gateway
+// injects.
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"k8s.io/client-go/rest"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/observe"
+)
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := run(log); err != nil {
+		log.Error("factory-observe stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func list(name string) []string {
+	var out []string
+	for _, v := range strings.Split(os.Getenv(name), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }
+
+func run(log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+
+	atespaces := list("ACTOR_JWT_ATESPACES")
+	if len(atespaces) == 0 {
+		// An empty list would admit every atespace's actors.
+		return errorString("ACTOR_JWT_ATESPACES is required")
+	}
+	namespaces := list("OBSERVE_NAMESPACES")
+	if len(namespaces) == 0 {
+		return errorString("OBSERVE_NAMESPACES is required")
+	}
+	promURL := os.Getenv("PROMETHEUS_URL")
+	if promURL == "" {
+		return errorString("PROMETHEUS_URL is required")
+	}
+	argocd := os.Getenv("ARGOCD_NAMESPACE")
+	if argocd == "" {
+		argocd = "argocd"
+	}
+
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	kubeClient, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	kubeClient.Timeout = 30 * time.Second
+
+	verifier, err := actorjwt.New(actorjwt.Options{
+		Issuer:           os.Getenv("ACTOR_JWT_ISSUER"),
+		Audience:         os.Getenv("ACTOR_JWT_AUDIENCE"),
+		CAFile:           os.Getenv("ACTOR_JWT_CA_FILE"),
+		AllowedAtespaces: atespaces,
+		Logger:           log,
+	})
+	if err != nil {
+		return err
+	}
+	go verifier.Run(ctx)
+
+	reader := &observe.Reader{
+		Kube:       &observe.Kube{Host: cfg.Host, Client: kubeClient},
+		Prom:       &observe.Prom{URL: promURL, Client: &http.Client{Timeout: 30 * time.Second}},
+		Namespaces: observe.NewNamespaces(namespaces),
+		ArgoCDNS:   argocd,
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log})
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, WriteTimeout: time.Minute}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "prometheus", promURL)
+	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+		return err
+	}
+	return nil
+}
