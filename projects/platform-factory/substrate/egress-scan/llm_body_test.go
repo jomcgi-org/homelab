@@ -179,8 +179,10 @@ func BenchmarkLLMBody(b *testing.B) {
 	body := llmBody(maxBody-1024, "")
 	for _, name := range detectorNames {
 		b.Run(name, func(b *testing.B) {
-			host, err := detect.New(detect.Config{Name: name, Mode: detect.ModeEnforce, FailureMode: detect.FailDeny,
-				Limits: detect.Limits{MaxInputBytes: maxBody, Deadline: time.Minute}})
+			host, err := detect.New(detect.Config{
+				Name: name, Mode: detect.ModeEnforce, FailureMode: detect.FailDeny,
+				Limits: detect.Limits{MaxInputBytes: maxBody, Deadline: time.Minute},
+			})
 			if err != nil {
 				b.Fatal(err)
 			}

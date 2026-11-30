@@ -1335,7 +1335,9 @@ def test_gateway_timeout_covers_the_detector_deadline() -> None:
             timeout = check["policies"]["http"]["requestTimeout"]
             if route not in per_route:
                 assert timeout == _GATEWAY_TIMEOUT, route
-            _check_gateway_covers_detector(per_route.get(route, values["deadline"]), timeout)
+            _check_gateway_covers_detector(
+                per_route.get(route, values["deadline"]), timeout
+            )
     # A route deadline for a route that no policy names would do nothing.
     assert set(per_route) <= routes, set(per_route) - routes
     # The LLM provider route (abliteration.ai) carries a whole session.
