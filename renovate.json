@@ -313,6 +313,16 @@
       "separateMinorPatch": false
     },
     {
+      "description": "Keep the documented Python API compatibility bounds until their separate migrations.",
+      "matchPackageNames": ["pydantic-ai-slim"],
+      "allowedVersions": "<2"
+    },
+    {
+      "description": "Keep the pricing API compatibility bound from pyproject.toml.",
+      "matchPackageNames": ["genai-prices"],
+      "allowedVersions": "<0.2"
+    },
+    {
       "description": "Keep npm security override bounds; changing admission or compatibility policy needs a separate decision.",
       "matchManagers": ["npm"],
       "matchDepTypes": ["pnpm.overrides"],
