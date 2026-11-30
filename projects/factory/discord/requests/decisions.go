@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 )
 
 // Joe's triage decisions (HOME-386, Joe's decision of 2026-11-30): from his
@@ -16,7 +18,7 @@ import (
 // notes an open HOME issue that is not In Progress, each with a rationale.
 // This store inserts one joe_decision row. Its Discord IDs are a claim:
 // the connector checks in the message archive that Joe wrote the message
-// and that it names the issue and the action, then writes it to
+// and confirmed the bridge's exact proposal with ✅ (HOME-963), then writes it to
 // itsaplan as joesessions and records the old value
 // (connector/dispatch/joe_decisions.go). Only the connector holds that
 // account's password.
@@ -150,4 +152,51 @@ func (s *Store) decisions(ctx context.Context, tail string, args ...any) ([]Deci
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// Proposal is one decision whose proposal the bridge has not posted: the
+// bridge replies to Joe's message with archive.ProposalText and adds ✅
+// (HOME-963). Joe's ✅ on it confirms the decision.
+type Proposal struct {
+	ID      int64  `json:"decision_id"`
+	Guild   string `json:"guild_id"`
+	Channel string `json:"channel_id"`
+	Message string `json:"message_id"`
+	Issue   string `json:"issue"`
+	Field   string `json:"field"`
+	Value   string `json:"value"`
+}
+
+// maxProposals bounds one poll; proposalWindow is how long after the
+// decision the bridge may still post it (archive.ProposalWindow).
+const (
+	maxProposals   = 20
+	proposalWindow = "24 hours"
+)
+
+// Unproposed lists pending decisions of the servers whose proposal is not
+// posted, oldest first.
+func (s *Store) Unproposed(ctx context.Context, servers []string) ([]Proposal, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, guild_id, channel_id, message_id, issue_key, field, new_value FROM joe_decision
+		WHERE state = 'pending' AND proposed_at IS NULL AND guild_id = ANY($1) AND created_at > now() - interval '`+proposalWindow+`'
+		ORDER BY id LIMIT `+strconv.Itoa(maxProposals), pq.Array(servers))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Proposal{}
+	for rows.Next() {
+		var p Proposal
+		if err := rows.Scan(&p.ID, &p.Guild, &p.Channel, &p.Message, &p.Issue, &p.Field, &p.Value); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// MarkProposed records that the bridge posted a decision's proposal.
+func (s *Store) MarkProposed(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE joe_decision SET proposed_at = now() WHERE id = $1 AND proposed_at IS NULL`, id)
+	return err
 }

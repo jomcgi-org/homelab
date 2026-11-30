@@ -64,6 +64,30 @@ func (l *lazyStore) Reconcile(ctx context.Context, guildID, channelID, oldest, n
 	return s.Reconcile(ctx, guildID, channelID, oldest, newest, present)
 }
 
+func (l *lazyStore) ProposalFor(ctx context.Context, decisionID int64) (*archive.Proposal, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ProposalFor(ctx, decisionID)
+}
+
+func (l *lazyStore) RecordProposal(ctx context.Context, p archive.Proposal) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.RecordProposal(ctx, p)
+}
+
+func (l *lazyStore) ConfirmProposal(ctx context.Context, messageID, channelID, userID string, now time.Time) (bool, error) {
+	s, err := l.store()
+	if err != nil {
+		return false, err
+	}
+	return s.ConfirmProposal(ctx, messageID, channelID, userID, now)
+}
+
 func (l *lazyStore) RecordFailure(ctx context.Context, f archive.Failure) error {
 	s, err := l.store()
 	if err != nil {

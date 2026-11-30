@@ -103,6 +103,7 @@ func run(log *slog.Logger) error {
 	})
 	// The bridge's side: finished requests to answer (HOME-943).
 	(&requests.Replies{Store: store, Servers: list("REQUESTS_SERVERS"), Log: log}).Register(mux)
+	(&requests.Proposals{Store: store, Servers: list("REQUESTS_SERVERS"), Log: log}).Register(mux)
 	// Ready once the database answers. It reads no rows.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		pctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

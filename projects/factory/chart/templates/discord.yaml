@@ -450,6 +450,11 @@ spec:
             # Replies to Joe's finished factory requests (HOME-943).
             - name: DISCORD_REQUESTS_URL
               value: {{ printf "http://bosun-requests.%s.svc.cluster.local:8080" $ns | quote }}
+            {{- if and $d.requests.decisions $d.archive.enabled $operatorUser }}
+            # Joe's triage decision proposals and his ✅ (HOME-963).
+            - name: DISCORD_DECISION_PROPOSALS
+              value: "on"
+            {{- end }}
             {{- end }}
             {{- if $d.artifacts.enabled }}
             # Artifact share links (HOME-917, discord/share.go): signed with

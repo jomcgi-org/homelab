@@ -208,6 +208,20 @@ def test_joe_decisions_check_the_archive() -> None:
     }
     assert benv["ARCHIVE_JOE_ROLE"] == "factory_connector_archive"
     assert "DISCORD_OPERATOR_USER_FILE" in benv
+    # HOME-963: the bridge posts each proposal and records Joe's ✅; only it
+    # reaches bosun-requests' proposal routes.
+    assert benv["DISCORD_DECISION_PROPOSALS"] == "on"
+    assert "DISCORD_DECISION_PROPOSALS" not in str(off)
+    policy = _in(on, "CiliumNetworkPolicy", "factory-discord", "bosun-requests")
+    bridge_rules = [
+        (h["method"], h["path"])
+        for r in policy["spec"]["ingress"]
+        if r["fromEndpoints"][0]["matchLabels"].get("app.kubernetes.io/name")
+        == "factory-discord-bridge"
+        for h in r["toPorts"][0]["rules"]["http"]
+    ]
+    assert ("GET", "^/proposals$") in bridge_rules
+    assert ("POST", "^/proposals/[0-9]+/posted$") in bridge_rules
 
 
 def test_deploy_values_link_the_itsaplan_run() -> None:
