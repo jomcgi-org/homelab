@@ -1,8 +1,10 @@
-# Argo CD on the hub
+# Argo CD
 
-The hub Application consumes `values.yaml` and `values-gke.yaml`. Its UI stays
-unexposed. Kargo owns the workload chart revisions; the parent `hub` retains
-its existing revision ignores and `RespectIgnoreDifferences=true`.
+The factory cluster's `argocd` Application
+([application.yaml](../../platform-factory/argocd/application.yaml)) consumes
+`values.yaml` and `values-factory.yaml`. The UI is at
+`factory-argocd.jomcgi.dev` behind Authentik OIDC. The hub overlay left with
+the hub (HOME-262); the `hub-final` tag keeps it.
 
 ## Controller status ownership
 
@@ -30,12 +32,11 @@ control-plane upgrade, not a one-line runtime repair.
 ## Compatibility boundary
 
 - Argo components move together from 3.1.8 to 3.3.18. CRDs gain the upstream
-  3.3 schema. The hub's Argo Application already uses server-side apply; the
+  3.3 schema. The Argo Application uses server-side apply; the
   chart also annotates CRDs for it, avoiding the larger ApplicationSet CRD's
   client-side annotation limit.
-- Chart 9 removes old parameter defaults. The hub explicitly retains its
-  prior authentication, namespace, ApplicationSet policy, reconciliation and
-  worker settings. No route, principal, credential or Argo RBAC policy is added.
+- Chart 9 removes old parameter defaults. `values.yaml` explicitly retains the
+  prior namespace, ApplicationSet policy, reconciliation and worker settings.
 - Upstream narrows ApplicationSet lease RBAC to creation plus get/update of
   its named leader-election lease. No Kubernetes permission is expanded.
 - Redis 7.2.11 and Dex 2.44.0 remain pinned. This excludes the chart's unrelated
@@ -54,9 +55,9 @@ control-plane upgrade, not a one-line runtime repair.
 
 See the upstream [3.1 to 3.2](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/upgrading/3.1-3.2/)
 and [3.2 to 3.3](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/upgrading/3.2-3.3/)
-upgrade notes. Render both overlays and run `upgrade_test` before release.
-The regression guards the fixed image on every Argo container, retained auth
-and polling behavior, absence of a UI route, CRD apply mode and lease RBAC.
+upgrade notes. Run `upgrade_test` before release. It renders the factory
+overlay and guards the fixed image on every Argo container, CRD apply mode,
+lease RBAC, the factory route and OIDC, and the admin groups.
 
 ## Release and recovery boundaries
 

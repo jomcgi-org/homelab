@@ -5,11 +5,6 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # whose Django is not a Bazel dependency.
 # gazelle:exclude runtime/social.py
 
-exports_files(
-    ["values-gke.yaml"],
-    visibility = ["//projects/platform-gke/authentik:__pkg__"],
-)
-
 argocd_app(
     name = "authentik-factory",
     chart = "projects/platform/authentik",
@@ -58,23 +53,6 @@ py_test(
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
-    ],
-)
-
-argocd_app(
-    name = "authentik-gke",
-    chart = "projects/platform/authentik",
-    chart_files = ":chart",
-    namespace = "authentik",
-    release_name = "authentik",
-    tags = [
-        "helm",
-        "template",
-    ],
-    target_suffix = "_gke",
-    values_files = [
-        "values.yaml",
-        "values-gke.yaml",
     ],
 )
 
@@ -143,7 +121,6 @@ py_test(
         "Chart.lock",
         "Chart.yaml",
         "values.yaml",
-        "values-gke.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "templates/**/*",
@@ -165,7 +142,6 @@ py_test(
         "Chart.lock",
         "Chart.yaml",
         "values.yaml",
-        "values-gke.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "templates/**/*",

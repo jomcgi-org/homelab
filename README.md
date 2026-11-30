@@ -36,15 +36,15 @@ every change are in [AGENTS.md](AGENTS.md).
 
 ## Today and direction
 
-The factory runs on the factory home cluster: three k3s nodes at home. Older
-workloads still run on the GKE hub and move off it.
+Everything runs on the factory home cluster: three k3s nodes at home. The GKE
+hub is scaled to zero and retired (HOME-262); its data stays in snapshots.
 
 | Area | Today | Direction | Tracks |
 | --- | --- | --- | --- |
 | Factory and its platform | Factory home cluster | Unchanged | [factory-cluster](projects/factory-cluster/) |
-| Private apps (monolith, Grimoire, MCP gateway) | GKE hub, scaled to zero. Its code is at tag `hub-final` | Factory home cluster | [HOME-128](https://factory-plan.jomcgi.dev/factory/issue/HOME-128), [HOME-262](https://factory-plan.jomcgi.dev/factory/issue/HOME-262), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
+| Grimoire | Database on the factory home cluster; the app is not running. Hub code is at tag `hub-final` | Factory home cluster | [HOME-128](https://factory-plan.jomcgi.dev/factory/issue/HOME-128), [HOME-262](https://factory-plan.jomcgi.dev/factory/issue/HOME-262), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
 | Public site jomcgi.dev | Static site on Cloudflare with its data on R2 | Unchanged | [HOME-178](https://factory-plan.jomcgi.dev/factory/issue/HOME-178), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
-| Deploy | ArgoCD from Git. Kargo promotes the hub pipelines | Kargo for every app. Cilium, 1Password Connect, ArgoCD, cert-manager and Kargo stay on ArgoCD. Verified Freight closes the HOME issue | [HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116) |
+| Deploy | ArgoCD from Git | Kargo for every app. Cilium, 1Password Connect, ArgoCD, cert-manager and Kargo stay on ArgoCD. Verified Freight closes the HOME issue | [HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116) |
 | Pod-to-pod identity | Cilium network policy | SPIFFE workload identity | [HOME-254](https://factory-plan.jomcgi.dev/factory/issue/HOME-254) |
 | Model choice | One fixed model for each agent | Trial arms compared on production outcomes | [HOME-244](https://factory-plan.jomcgi.dev/factory/issue/HOME-244) |
 
@@ -77,17 +77,17 @@ Public apps at [jomcgi.dev/app](https://jomcgi.dev/app):
 See [docs/security.md](docs/security.md) for the security model and
 [docs/observability.md](docs/observability.md) for instrumentation.
 
-| Area | GKE hub | Factory home cluster |
-| --- | --- | --- |
-| Ingress | Cloudflare Tunnel to Envoy Gateway; Cloudflare Access on private routes | Cloudflare Tunnel to Envoy Gateway; Authentik sign-in on every route except Authentik's own sign-in endpoints |
-| Network | GKE Dataplane V2 | Cilium: default-deny, egress allowlists by domain name, WireGuard |
-| Sandboxing | None since EmberVM's removal (HOME-476) | gVisor workspaces from Agent Substrate |
-| Storage | GCE persistent disks, Cloudflare R2, GCS | Local disks; Garage and CloudNativePG keep three copies |
-| Secrets | 1Password Operator; nothing in Git | 1Password Operator; nothing in Git |
-| Observability | OpenTelemetry collector to Honeycomb | The same collector, plus Prometheus, Grafana and Discord alerts |
-| GitOps | ArgoCD and Kargo; `kubectl` is read-only | ArgoCD; Kargo pipelines come next |
+| Area | Factory home cluster |
+| --- | --- |
+| Ingress | Cloudflare Tunnel to Envoy Gateway; Authentik sign-in on every route except Authentik's own sign-in endpoints |
+| Network | Cilium: default-deny, egress allowlists by domain name, WireGuard |
+| Sandboxing | gVisor workspaces from Agent Substrate |
+| Storage | Local disks; Garage and CloudNativePG keep three copies; Cloudflare R2 for public data |
+| Secrets | 1Password Operator; nothing in Git |
+| Observability | OpenTelemetry collector to Honeycomb, plus Prometheus, Grafana and Discord alerts |
+| GitOps | ArgoCD; Kargo pipelines come next |
 
-Both clusters build amd64, non-root images with apko. `ci` validates locally
+Images are amd64 and non-root, built with apko. `ci` validates locally
 and BuildBuddy runs PR checks remotely.
 
 ## Repo layout

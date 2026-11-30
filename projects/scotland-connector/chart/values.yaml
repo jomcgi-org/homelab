@@ -1,5 +1,6 @@
 # Public Scotland connector. Every request is answered from memory; the only
-# dependency is two R2 objects the monolith's stars-refresh job writes every three hours,
+# dependency is the R2 objects a forecast producer publishes (on the factory
+# cluster, the stars-forecast and hikes generations in factory-public),
 # polled with conditional GETs. Pods are stateless and identical, so the HPA
 # can add and remove them freely.
 
@@ -136,10 +137,9 @@ networkPolicy:
     podLabels:
       gateway.envoyproxy.io/owning-gateway-name: cloudflare-ingress
       gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system
-  # Staged off, as the monolith's native egress policy is: Kubernetes
-  # NetworkPolicy has no audit mode, and DNS translation order on GKE Dataplane
-  # V2 is dataplane specific, so enable it only with a resolver address
-  # observed on the hub (#7248). Helm refuses an enabled render without one.
+  # Staged off: Kubernetes NetworkPolicy has no audit mode, and DNS
+  # translation order is dataplane specific, so enable it only with a
+  # resolver address observed on the target cluster (#7248). Helm refuses an enabled render without one.
   egress:
     enabled: false
     dnsServiceCidrs: []

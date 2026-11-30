@@ -29,12 +29,10 @@ MANIFEST_SETS = [
     "//projects/scotland-connector/deploy:manifests/all.yaml",
     # Platform charts rendered by argocd_app. The plain `manifests` target is
     # the chart's default-values render (the home overlay until #6914 retired
-    # it); `manifests_gke` is the hub overlay.
+    # it); `manifests_gke` is the retired hub overlay, kept where tests
+    # still read it.
     "//projects/platform/argo-workflows:manifests/all.yaml",
-    "//projects/platform/argo-workflows:manifests_gke/all.yaml",
     "//projects/platform/argocd:manifests/all.yaml",
-    "//projects/platform/argocd:manifests_gke/all.yaml",
-    "//projects/platform/authentik:manifests_gke/all.yaml",
     "//projects/platform/cert-manager:manifests/all.yaml",
     "//projects/platform/cloudflare-gateway:manifests/all.yaml",
     "//projects/platform/cloudflare-gateway:manifests_gke/all.yaml",
@@ -60,7 +58,7 @@ SKIPPED_MANIFEST_SETS = {
     "projects/jomcgi-site/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/jomcgi-site/deploy:template_test and //projects/jomcgi-site/chart:site_chart_test.",
     "projects/factory": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by :template_test and :chart_test and trialled on the factory cluster.",
     "projects/factory/deploy/values.yaml": "The factory chart's values; see projects/factory.",
-    "projects/platform/authentik": "Hub-only chart; rendered with its hub overlay by :manifests_gke.",
+    "projects/platform/authentik": "Rendered with the factory overlay by :authentik-factory and the chart's py_tests.",
     "projects/platform/cf-ingress-library": "Library chart, which renders nothing.",
     "projects/platform/cloudnative-pg/deploy/values.yaml": "Remote chart with no local Chart.yaml or render target.",
     "projects/platform-factory/edge/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by its own :template_test and trialled on the factory cluster.",

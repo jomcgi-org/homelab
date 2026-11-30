@@ -29,7 +29,7 @@ This has recurred at least three times: whenever git values and the OCI chart di
 
 ## Multi-app PR rollout ordering
 
-**Symptom:** a PR that changes two apps (e.g. fc-invoke enabling auth + monolith sending the token) produces a window of real errors (401s) between the two rollouts, because ArgoCD rolls the apps at different speeds.
+**Symptom:** a PR that changes two apps (e.g. one service enabling auth + another sending the token) produces a window of real errors (401s) between the two rollouts, because ArgoCD rolls the apps at different speeds.
 
 **Fix (prevention):** for a hard cutover, split into two PRs and ship the caller/compat side first, then the enforcing side. Post-merge errors during a known two-app rollout window are expected; verify both apps converged before debugging.
 
@@ -81,7 +81,7 @@ Each item carries `normalizedLiveState` and `predictedLiveState`. Diff those two
 
 **Fix:** DECLARE the defaulted field in the chart, so ArgoCD owns it and the prediction matches live. Prefer that to ignoring the field. An ignore also hides real changes to it, and the list for this class naturally includes `backendRefs[].weight`, which is live traffic shaping: a deliberate weight change would be silently dropped while the app still reported Synced. Same lesson as `/spec/replicas` in `projects/platform/argocd/values.yaml`.
 
-Ignore only when the manifest comes from an upstream chart you cannot edit. Kyverno's CRDs are the standing example: the chart emits `annotations: {}` and `labels: {}`, the apiserver drops empty maps on write, and `{} != absent`, so a normalizer deletes the map only when it is already empty.
+Ignore only when the manifest comes from an upstream chart you cannot edit. Kyverno's CRDs on the retired hub were the example: the chart emits `annotations: {}` and `labels: {}`, the apiserver drops empty maps on write, and `{} != absent`, so a normalizer deletes the map only when it is already empty.
 
 ## ignoreDifferences at the Application level
 

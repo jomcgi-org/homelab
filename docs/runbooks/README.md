@@ -38,13 +38,11 @@ project README.
 
 | Runbook | When |
 |---------|------|
-| [daily-digest.md](daily-digest.md) | Outstanding work digest (routine + on demand) |
 | [refresh-structure-docs.md](refresh-structure-docs.md) | Root README structural refresh |
 | [apko.md](apko.md) | apko.yaml + `apko_image` (locks via pre-commit / script) |
 
 Bazel and CI debugging live in `docs/agents/ci-triage.md` and the Commands
-section of [`docs/agents/reference.md`](../agents/reference.md#commands). Local Claude Code and Codex session collection is
-documented in [`tools/session_collector/README.md`](../../tools/session_collector/README.md).
+section of [`docs/agents/reference.md`](../agents/reference.md#commands).
 
 ## Format
 

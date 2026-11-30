@@ -1,7 +1,6 @@
 # A minimal subset of the Agent Substrate control API (see ateapi.proto). The
-# generated Go files are checked in, like projects/embervm/proto, so the
-# package builds without a protoc toolchain. Gazelle must not turn ateapi.proto
-# into proto rules.
+# generated Go files are checked in, so the package builds without a protoc
+# toolchain. Gazelle must not turn ateapi.proto into proto rules.
 # gazelle:proto disable
 
 load("@rules_go//go:def.bzl", "go_library")

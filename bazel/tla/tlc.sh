@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Run TLC (the TLA+ model checker) over one spec + cfg on the RBE executor, in
-# one of two expectation modes, for the ADR embervm/006 pilot.
-#
-# Invoked from the //projects/embervm/specs genrules. TLC writes scratch state
+# one of two expectation modes. Written for the ADR embervm/006 pilot, whose
+# specs were deleted with the hub (HOME-262). TLC writes scratch state
 # (a states/ dir, .st checkpoint droppings) NEXT TO the spec it checks, so the
 # driver stages the spec + cfg into a writable mktemp workdir before running,
 # the same "everything writable" discipline as bazel/erlang/mix_test.sh.

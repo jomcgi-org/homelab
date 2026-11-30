@@ -42,7 +42,7 @@ type WindowsQuery struct {
 	// then 1. Zero means the nights from tonight.
 	Night int32
 	// Now is the query clock. Hours before the top of its hour are dropped,
-	// matching the monolith's read-time filter.
+	// matching the retired monolith's read-time filter.
 	Now time.Time
 }
 

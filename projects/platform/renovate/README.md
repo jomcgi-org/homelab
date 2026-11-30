@@ -18,9 +18,8 @@ authentication, `jomcgi-factory-renovate[bot]` authorship and verified commits
 (#8075). #8041 then set `suspend: false` in `values-factory.yaml`; setting it
 back to `true` stops the scheduled writer. The factory owns weekly apko lock PRs through the same App. The weekly
 CronJob runs Mondays at 01:00 America/Vancouver with auto-merge disabled.
-After rollout, verify the first scheduled Job and its PR or current-lock log,
-confirm both hub schedules are suspended, then retire the hub deployment
-through a reviewed GitOps change.
+After rollout, verify the first scheduled Job and its PR or current-lock log.
+The hub schedules left with the hub (HOME-262).
 
 ## GitHub credential
 
@@ -51,10 +50,8 @@ and runs with `username: jomcgi-factory-renovate[bot]` and
 The init script never logs the key, JWT, token, API response bodies or raw
 errors. Authentication or bot lookup failure prevents Renovate from starting.
 
-The hub retains its existing `renovate-github` OnePasswordItem and PAT
-reference. This change neither edits that item nor deletes the PAT. After
-the manual run is verified and the factory schedule is enabled, Joe deletes
-the old PAT and `k8s-homelab/renovate-github`.
+The retired hub used the `renovate-github` OnePasswordItem and a PAT. Joe
+deletes the old PAT and `k8s-homelab/renovate-github`.
 
 ## Operations
 
@@ -118,11 +115,10 @@ A queued PR can have an empty `autoMergeRequest`.
    time on HOME-88. Complete this check before rollout and repeat it after
    the first daily scan under the new policy before relying on manual landing.
 
-The hub's weekly maintenance helper retains its separate default-off
-`MAINTENANCE_AUTOMERGE_ENABLED` flag. Its old dependency-evidence rollout
-instructions have been superseded for this factory deployment by #7945;
-this change does not claim to resolve the separate CI credential isolation
-work in [#7005](https://github.com/jomcgi-org/homelab/issues/7005).
+The chart's default CronWorkflow mode keeps its separate default-off
+`MAINTENANCE_AUTOMERGE_ENABLED` flag. #7945 superseded its old
+dependency-evidence rollout instructions. The separate CI credential isolation
+work is [#7005](https://github.com/jomcgi-org/homelab/issues/7005).
 
 ## Network
 
@@ -203,15 +199,13 @@ Required CI runs `//projects/platform/renovate:config_validator_test` in
 the Renovate image and checks that an unknown repository option fails validation.
 
 `ci` is the local validation entry point. CI runs the Bazel targets
-`//projects/platform/renovate:dependency_policy_test`,
-`//projects/platform/renovate:factory_deployment_test` and
-`//projects/platform/renovate:hub_deployment_test`, plus Helm rendering and
+`//projects/platform/renovate:dependency_policy_test` and
+`//projects/platform/renovate:factory_deployment_test`, plus Helm rendering and
 linting for the factory Application. The policy tests cover extraction,
 manual landing for all update types, retained holds and queue preflight.
-The deployment tests follow the actual ArgoCD roots and values order,
-check the App item, init container, memory-backed token handoff, absence of a
-Secret-backed `RENOVATE_TOKEN`, deadline and pod egress, and retain the hub's
-suspended render checks. The policy suite executes the init script with a
+The deployment test follows the actual ArgoCD roots and values order,
+checks the App item, init container, memory-backed token handoff, absence of a
+Secret-backed `RENOVATE_TOKEN`, deadline and pod egress. The policy suite executes the init script with a
 generated RSA key and mocked GitHub responses to check JWT claims/signatures,
 bot identity, file permissions and credential-safe failure handling.
 

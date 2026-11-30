@@ -34,7 +34,7 @@ helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
   Linux CI. Reuse the trusted branch autoformat writeback with `git add -u`,
   after parallel formatters finish; never nest Bazel in `run-generators.sh`.
   Keep main and merge-queue no-write guards. Do not check in other build
-  artifacts. The EmberVM Go protobuf targets are the pattern (#7066).
+  artifacts ([pattern](../../bazel/ARCHITECTURE.md#generated-sources-in-clean-checkouts), #7066).
 - Image push happens only in CI on merge to main.
 
 ## Delivery mechanics
@@ -80,8 +80,7 @@ they do not launch their own planner, review or landing sequence.
   through the verified authorship waiver in `REVIEW.md` "Joe decides"
   ([decision](https://github.com/jomcgi-org/homelab/issues/8049)). Review guidance:
   `docs/agents/review.md`.
-- `homelab pr land <n>` follows merge, chart writeback and rollout. Otherwise,
-  `gh pr merge <n> --auto` enters the merge queue; pass no strategy flag.
+- `gh pr merge <n> --auto` enters the merge queue; pass no strategy flag.
   Rebase only for conflicts or CI's branch writeback, not because main moved.
 - Queue entries can have `autoMergeRequest: null`; inspect
   `mergeQueueEntry{state}`. Read an ejection's failure before re-enqueueing.
@@ -385,14 +384,12 @@ Issues and existing PRs stay open for the human owner.
 
 ## Knowledge and production evidence
 
-Use `search_knowledge` for recurring failures; confirm results against current
-code and live state. Report durable findings with evidence and dispute facts
-shown wrong. Unavailable MCP tools are not a blocker; briefs for other agents
-must include the evidence they need.
+Use the Hindsight `memory` recall, when bound, for recurring failures; confirm
+results against current code and live state. Report durable findings with
+evidence and dispute facts shown wrong. Unavailable MCP tools are not a
+blocker; briefs for other agents must include the evidence they need.
 
-For production behaviour, use Polylane when available and read its review
-comment before landing production-path changes. Follow
-`docs/runbooks/argocd-outofsync.md` for rollout failures.
+Follow `docs/runbooks/argocd-outofsync.md` for rollout failures.
 
 ## Where to look next
 

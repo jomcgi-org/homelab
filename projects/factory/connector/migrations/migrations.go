@@ -1,5 +1,5 @@
 // Package migrations holds the connector's Postgres schema as ordered SQL
-// files, named <UTC timestamp>_<name>.sql like the monolith's Atlas
+// files, named <UTC timestamp>_<name>.sql like the retired monolith's Atlas
 // migrations, and applies the ones a database has not seen.
 package migrations
 

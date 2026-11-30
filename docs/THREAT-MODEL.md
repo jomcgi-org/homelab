@@ -2,9 +2,11 @@
 
 _Reviewed against commit ba14c060c._
 
-This page holds the structure of the threat model for both clusters: what
-is worth protecting, who attacks it, and where untrusted input crosses a
-boundary. The factory home cluster comes first. The GKE hub rows are marked.
+This page holds the structure of the threat model for the factory home
+cluster: what is worth protecting, who attacks it, and where untrusted input
+crosses a boundary. The GKE hub retired (HOME-262); tag
+[`hub-final`](https://github.com/jomcgi-org/homelab/blob/hub-final/docs/THREAT-MODEL.md)
+keeps its rows.
 `HOME-N` names an issue in itsaplan, the private tracker.
 [security.md](security.md#findings-and-threat-model) records why this page
 has this shape, and the
@@ -18,13 +20,10 @@ project's `STPA.md`.
 | --- | --- |
 | Merge authority on `main` | The GitHub ruleset, the reviewer App's `factory review` check, Joe's approval |
 | Deploy authority | ArgoCD on the factory home cluster. What merges is what runs |
-| Hub: deploy authority | ArgoCD and Kargo on the GKE hub |
 | Provider and GitHub credentials | The credential broker; 1Password through the 1Password Operator |
 | Agent memory and tracker text | Hindsight and itsaplan. Private: they must not reach the public repository or site |
 | Cluster state and backups | etcd, three Postgres clusters, Garage |
 | Public-site integrity: jomcgi.dev says what Joe published | The jomcgi-site Worker |
-| Hub: personal data (knowledge graph, notes, calendar, chat history) | Postgres, behind the monolith |
-| Hub: credentials held for workloads | 1Password Operator |
 
 ## Attacker positions
 
@@ -75,37 +74,6 @@ these directories gives each control a permanent ID.
 | jomcgi-site Worker as the public output path | Data that the factory publishes | The `data/sources.json` list of published objects ([jomcgi-site README](../projects/jomcgi-site/README.md)); `public_content.py` in the CI Format stage | None yet |
 
 The factory has no STPA security lens yet.
-
-### GKE hub
-
-The hub application set is declared in `projects/gke-apps/kustomization.yaml`. #8063 stopped the former hub factory conductor's reconciler. #8356 removed EmberVM from the hub application set. This review did not read the live hub.
-
-```mermaid
-graph LR
-    I["Internet<br/>(anonymous)"] --> CFE["Cloudflare edge<br/>tunnel + WAF"]
-    GH["GitHub<br/>PRs, dependencies"] --> CI["CI<br/>BuildBuddy runners,<br/>merge queue"]
-    CFE --> CFD
-    CI -- "publishes charts and images;<br/>ArgoCD pulls" --> K8S
-    subgraph K8S ["Cluster (GKE Dataplane V2, Kyverno, ArgoCD)"]
-        CFD["cloudflared"] --> GW["Envoy Gateway"]
-        GW --> PUB["Public tier<br/>jomcgi.dev, monolith-public"]
-        GW --> PRIV["Private tier<br/>private.jomcgi.dev<br/>Cloudflare Access + authentik"]
-        GW --> MCP["MCP gateway<br/>Context Forge<br/>authentik-issued tokens"]
-        MCP --> MONO["Monolith"]
-        POLY["Polylane agent<br/>cluster-wide read<br/>get/list, no secrets"]
-    end
-    POLY -- "outbound tunnel;<br/>topology and pod logs" --> PL["Polylane<br/>(third party)"]
-```
-
-These surfaces keep their deep models:
-
-| Surface | Untrusted input | Deep model |
-| --- | --- | --- |
-| Public tier | Anyone on the internet | [monolith STPA, security lens](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/monolith/STPA.md); [public-tier checklist](https://github.com/jomcgi-org/homelab/blob/hub-final/docs/runbooks/public-tier-checklist.md) |
-| Private tier | Signed-in humans, service tokens, GitHub webhooks (HMAC-gated) | [monolith STPA, security lens](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/monolith/STPA.md) |
-| MCP gateway | Agents, including prompt-injected ones | [monolith STPA, security lens](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/monolith/STPA.md) |
-| Polylane agent | None inbound; it reads the cluster and sends out | [Security lens](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/platform-gke/polylane/STPA.md#lens-security) |
-| Cluster baseline | Everything above sits on it | [security.md](security.md) |
 
 ## Open findings
 

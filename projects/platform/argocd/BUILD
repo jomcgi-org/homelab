@@ -2,11 +2,6 @@ load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(
-    ["values-gke.yaml"],
-    visibility = ["//projects/platform-gke/argocd:__pkg__"],
-)
-
-exports_files(
     ["values-factory.yaml"],
     visibility = ["//projects/platform-factory/argocd:__pkg__"],
 )
@@ -29,24 +24,7 @@ argocd_app(
     ],
     values_files = [
         "values.yaml",
-        "values-cluster.yaml",
-    ],
-)
-
-argocd_app(
-    name = "argocd-gke",
-    chart = "projects/platform/argocd",
-    chart_files = ":chart",
-    namespace = "argocd",
-    release_name = "argocd",
-    tags = [
-        "helm",
-        "template",
-    ],
-    target_suffix = "_gke",
-    values_files = [
-        "values.yaml",
-        "values-gke.yaml",
+        "values-factory.yaml",
     ],
 )
 
@@ -59,7 +37,6 @@ py_test(
         "Chart.yaml",
         "values.yaml",
         "values-factory.yaml",
-        "values-gke.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "templates/**/*",

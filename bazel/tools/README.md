@@ -7,13 +7,12 @@ Shared Bazel build tooling: rules, wrappers, and helper binaries used across the
 | [cluster](cluster/) | Session-authenticated ArgoCD API helper | `//bazel/tools/cluster:argocd_api`; `scripts/argocd-api.sh` |
 | [buildbuddy](buildbuddy/) | `bb_usage.py`: measures BuildBuddy cache traffic and stores dated snapshots | `docs/agents/buildbuddy-usage.md` |
 | [ci](ci/) | Unified local feedback loop: selective lint/regen + `bb remote` Linux test (matches Workflows Test flags) | `ci` on PATH via direnv; `bazel/tools/ci/ci` |
-| [embervm](embervm/) | Read-only Firecracker guest RSS and PSS overhead measurement for running EmberVM brick pods | Shell script + `sh_test` |
 | [format](format/) | The top-level `format` multirun target plus helper scripts for updating apko locks, Python requirements, and Atlas migration checksums | No new `.bzl` rules; orchestrates aspect_rules_lint |
 | [git](git/) | Git hook scripts: commit-message ASCII check, stale-PR guard, post-rewrite format trigger, and main-branch protection | Shell scripts; no `.bzl` files |
 | [hf2oci](hf2oci/README.md) | Go binary that streams HuggingFace model weights directly into OCI layers without writing temporary files to disk | See linked README |
-| [hooks](hooks/) | Minimal Claude PreToolUse hooks (prefer `ci`/`bb remote`, read-only kubectl, em-dash, public_reader grants, plans-retired, architecture-doc reminder) | Shell scripts + `sh_test` |
+| [hooks](hooks/) | Minimal Claude PreToolUse hooks (prefer `ci`/`bb remote`, CI pipe mask, read-only kubectl, em-dash, constant-change test grep, plans-retired, architecture-doc reminder) | Shell scripts + `sh_test` |
 | [http](http/) | `multiarch_http_file` downloads dual-arch binaries directly or extracts them from archives with `extract_path` and packages them as platform-specific tars for apko images | `//bazel/tools/http:multiarch_http_file.bzl` |
-| [image](image/README.md) | Builds the developer tools OCI image (vendored CLI tools, Node.js, Python, pnpm, prettier, homelab CLI) and exposes `multitool_tar`, `node_tar`, and `python_tar` macros | See linked README |
+| [image](image/README.md) | Builds the developer tools OCI image (vendored CLI tools, Node.js, Python, pnpm, prettier) and exposes `multitool_tar`, `node_tar`, and `python_tar` macros | See linked README |
 | [js](js/README.md) | Bazel helpers for frontend builds: `exec_filegroup` and `node_modules_tar` | See linked README |
 | [lint](lint/) | Go analyzers registered by `MODULE.bazel` | `//bazel/tools/lint:nogo` |
 | [mandoline](mandoline/) | Private OCI layer rule and its tests | `//bazel/tools/mandoline:private_layer.bzl` |

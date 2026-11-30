@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Python is projects/monolith/hikes/forecast.py sun_times on the same
+// Python is projects/monolith/hikes/forecast.py sun_times (tag hub-final) on the same
 // inputs; ephem is PyEphem with the -0:50 horizon.
 var sunReference = []struct {
 	place               string

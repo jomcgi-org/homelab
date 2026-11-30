@@ -9,19 +9,16 @@ set -euo pipefail
 # up on exit.
 #
 # Usage: argocd-api.sh <api-path> [curl-args...]
-# Example: argocd-api.sh /api/v1/applications/monolith/managed-resources
+# Example: argocd-api.sh /api/v1/applications/software-factory/managed-resources
 #
-# Uses the Tailscale operator context, which is how this cluster is reached.
-# The old local-homelab and ssh-homelab contexts pointed at the home k3s
-# cluster and an SSH tunnel, both retired. Override with ARGOCD_KUBE_CONTEXT.
+# Uses the current kubectl context. Override with ARGOCD_KUBE_CONTEXT.
 
-KUBE_CONTEXT="${ARGOCD_KUBE_CONTEXT:-tailscale-operator.tail33e678.ts.net}"
 CANDIDATE_PORTS=(8080 8081 8090 18080)
 READY_TIMEOUT_SECS=15
 
 if [ $# -lt 1 ]; then
 	echo "Usage: $0 <api-path> [curl-args...]" >&2
-	echo "Example: $0 /api/v1/applications/monolith/managed-resources" >&2
+	echo "Example: $0 /api/v1/applications/software-factory/managed-resources" >&2
 	exit 1
 fi
 
@@ -42,6 +39,8 @@ for bin in kubectl curl jq nc base64; do
 		exit 1
 	fi
 done
+
+KUBE_CONTEXT="${ARGOCD_KUBE_CONTEXT:-$(kubectl config current-context)}"
 
 is_port_open() {
 	nc -z -w1 127.0.0.1 "$1" &>/dev/null

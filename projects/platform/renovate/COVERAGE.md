@@ -7,8 +7,7 @@ GitHub and sets its username and noreply author; `platformCommit: enabled`
 uses the API for verified commits. The App is outside the ruleset's bypass
 list. Manual runs proved authentication, bot PR authorship and verified
 commits before the daily schedule was enabled; see [README.md](README.md).
-The hub's values and `renovate-github` item remain unchanged. Its weekly helper
-keeps its separate automerge flag off. A configured extractor
+A configured extractor
 proves discovery; registry lookup, artifact regeneration, independent review
 and CI must also pass before an update can merge.
 
@@ -24,10 +23,9 @@ and CI must also pass before an update can merge.
 | Root and workspace `package.json` files | `npm` | Maintains the shared `pnpm-lock.yaml`; lifecycle scripts remain disabled. Security override ranges remain in range. |
 | `Chart.yaml` dependencies | `helmv3` | Refreshes `Chart.lock` and committed subchart archives. Published wrapper versions and Application pins remain main-publish outputs. |
 | ArgoCD `application.yaml` | `argocd` | Upstream chart versions are tracked. Exact first-party chart identities and self-source URLs are excluded. |
-| `values.yaml` and `values-*.yaml` | `helm-values` | Includes cloudflare-gateway, polylane and hub overlays. Third-party digest updates remain available; CI/Kargo own first-party image versions. |
-| Polylane cloudflared tag and separate digest | custom regex | The native values manager ignores the separate digest field, so only this custom extractor owns that dependency. Both cloudflared deployments group into one PR. |
+| `values.yaml` and `values-*.yaml` | `helm-values` | Third-party digest updates remain available; CI/Kargo own first-party image versions. |
 | Literal helper images such as `iptablesImage` | custom regex | Tracks image tags and SHA256 digests that the structured values extractor misses. |
-| Raw hub and deploy YAML | `kubernetes` | Explicit file patterns activate this otherwise inert manager. Templated Helm YAML is rendered and tested by CI, not treated as raw Kubernetes input. |
+| Raw `projects/*/deploy/` YAML | `kubernetes` | Explicit file patterns activate this otherwise inert manager. Templated Helm YAML is rendered and tested by CI, not treated as raw Kubernetes input. |
 | `.github/workflows/*` | `github-actions` plus custom regex | SHA-pinned actions, supported tool versions and the browser workflow's pnpm, Playwright and PyYAML pins are extracted. Its Helm download reads the canonical tools lock. |
 | `.bazelversion` | two custom regex extractors | The BuildBuddy fork selector and the upstream Bazel version are separate dependencies. The native one-line manager is disabled. |
 | Bazel Node and pnpm toolchains | custom regex | pnpm changes group with `packageManager` in `package.json`. The documented pnpm 10 lock format stays below 11 pending migration. |

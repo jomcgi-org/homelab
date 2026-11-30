@@ -42,7 +42,7 @@ func observedStore(t *testing.T) *quota.Store {
 	return store
 }
 
-// EmberVM's dashboards and alerts depend on these exact names.
+// The default names stay as the retired EmberVM broker used them.
 func TestDefaultNamesUnchanged(t *testing.T) {
 	got := familyNames(t, New(), NewQuotaCollector(observedStore(t), []string{"codex"}))
 	want := []string{

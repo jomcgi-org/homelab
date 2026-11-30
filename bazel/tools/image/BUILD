@@ -146,57 +146,6 @@ WRAPPER
     """,
 )
 
-# Package the homelab CLI into the tools image.
-# Source files go into the python_deps runfiles tree so they're importable
-# via the shared Python runtime (tools.cli.main). A wrapper script at
-# /usr/bin/homelab execs the module.
-genrule(
-    name = "homelab_cli_tar",
-    srcs = [
-        "//tools:__init__.py",
-        "//tools/cli:__init__.py",
-        "//tools/cli:api.py",
-        "//tools/cli:auth.py",
-        "//tools/cli:knowledge_cmd.py",
-        "//tools/cli:main.py",
-        "//tools/cli:output.py",
-        "//tools/cli:pr_cmd.py",
-        "//tools/cli:scheduler_cmd.py",
-        "//tools/cli:tasks_cmd.py",
-    ],
-    outs = ["homelab_cli.tar"],
-    cmd = """
-        set -e
-        WORK=$$(mktemp -d)
-        # Place source files in the python_deps runfiles workspace root
-        # so `from tools.cli.main import app` resolves naturally.
-        DEST="$$WORK/bazel/tools/image/python_deps.runfiles/_main"
-        mkdir -p "$$DEST/tools/cli"
-        cp $(location //tools:__init__.py) "$$DEST/tools/__init__.py"
-        cp $(location //tools/cli:__init__.py) "$$DEST/tools/cli/__init__.py"
-        cp $(location //tools/cli:api.py) "$$DEST/tools/cli/api.py"
-        cp $(location //tools/cli:auth.py) "$$DEST/tools/cli/auth.py"
-        cp $(location //tools/cli:knowledge_cmd.py) "$$DEST/tools/cli/knowledge_cmd.py"
-        cp $(location //tools/cli:main.py) "$$DEST/tools/cli/main.py"
-        cp $(location //tools/cli:output.py) "$$DEST/tools/cli/output.py"
-        cp $(location //tools/cli:pr_cmd.py) "$$DEST/tools/cli/pr_cmd.py"
-        cp $(location //tools/cli:scheduler_cmd.py) "$$DEST/tools/cli/scheduler_cmd.py"
-        cp $(location //tools/cli:tasks_cmd.py) "$$DEST/tools/cli/tasks_cmd.py"
-        # Wrapper script — uses the vendored venv Python so pip packages resolve
-        mkdir -p "$$WORK/usr/bin"
-        cat > "$$WORK/usr/bin/homelab" << 'WRAPPER'
-#!/usr/bin/env bash
-SCRIPT_DIR="$$(cd "$$(dirname "$$0")/../.." && pwd)"
-RUNFILES="$$SCRIPT_DIR/bazel/tools/image/python_deps.runfiles/_main"
-PYTHON="$$RUNFILES/bazel/tools/image/.python_deps/bin/python3"
-exec env PYTHONPATH="$$RUNFILES" "$$PYTHON" -m tools.cli.main "$$@"
-WRAPPER
-        chmod 755 "$$WORK/usr/bin/homelab"
-        tar -cf $@ -C "$$WORK" .
-        rm -rf "$$WORK"
-    """,
-)
-
 # Shim py_venv_binary that declares all monorepo pip deps.
 # The binary itself does nothing — it exists solely so py_image_layer can
 # package its transitive dependency tree (interpreter + stdlib + pip packages).
@@ -207,9 +156,7 @@ py_venv_binary(
     main = "python_deps.py",
     deps = [
         # keep
-        "@pip//httpx",  # keep
         "@pip//pyyaml",  # keep
-        "@pip//typer",  # keep
     ],
 )
 
@@ -237,7 +184,6 @@ oci_image(
         ":python_tar_linux_amd64",
         ":pnpm_tar",
         ":prettier_tar",
-        ":homelab_cli_tar",
     ],
 )
 
@@ -252,7 +198,6 @@ oci_image(
         ":python_tar_linux_arm64",
         ":pnpm_tar",
         ":prettier_tar",
-        ":homelab_cli_tar",
     ],
 )
 
@@ -267,7 +212,6 @@ oci_image(
         ":python_tar_darwin_arm64",
         ":pnpm_tar",
         ":prettier_tar",
-        ":homelab_cli_tar",
     ],
 )
 
@@ -321,10 +265,8 @@ py_test(
     name = "python_deps_test",
     srcs = ["python_deps_test.py"],
     deps = [
-        "@pip//httpx",
         "@pip//pytest",
         "@pip//pyyaml",
-        "@pip//typer",
     ],
 )
 

@@ -1,4 +1,8 @@
-"""Prebuilt Erlang/OTP for the EmberVM control-plane build.
+"""Prebuilt Erlang/OTP, written for the EmberVM control-plane build.
+
+EmberVM was deleted with the hub (HOME-262; tag hub-final keeps it), so no
+current target builds Elixir. protoc (@protoc_linux_x86_64) is also fetched
+here and pinned for tools/setup-local-tests.sh.
 
 A prebuilt toolchain only works when it links the glibc the executor has, and
 the RBE executor was probed to be Ubuntu 22.04.5 (glibc 2.35). hex.pm publishes
@@ -258,5 +262,5 @@ def _erlang_impl(_ctx):
 
 erlang = module_extension(
     implementation = _erlang_impl,
-    doc = "Fetches the prebuilt ubuntu-22.04 OTP 27 (@otp_ubuntu2204_amd64), precompiled Elixir 1.18.4 (@elixir_1_18_4), the control-plane hex dependency tarballs (@hex_*), and the prebuilt protoc (@protoc_linux_x86_64) for node.proto codegen.",
+    doc = "Fetches the prebuilt ubuntu-22.04 OTP 27 (@otp_ubuntu2204_amd64), precompiled Elixir 1.18.4 (@elixir_1_18_4), the former control-plane hex dependency tarballs (@hex_*), and the prebuilt protoc (@protoc_linux_x86_64).",
 )
