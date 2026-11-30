@@ -117,7 +117,7 @@ func TestDecisionProposalsPostOnceAndJoeConfirms(t *testing.T) {
 		posts[0].MessageReference == nil || posts[0].MessageReference.MessageID != "800" {
 		t.Fatalf("posts = %+v", posts)
 	}
-	if p := store.props[42]; p.MessageID != "5000" || p.Text != want || p.ChannelID != "700" || p.GuildID != "100" {
+	if p := store.props[42]; p.MessageID != "5000" || p.SourceID != "800" || p.Text != want || p.ChannelID != "700" || p.GuildID != "100" {
 		t.Fatalf("recorded = %+v", p)
 	}
 	if len(reacts) != 1 || strings.Join(acks, ",") != "/proposals/42/posted,/proposals/43/posted" {

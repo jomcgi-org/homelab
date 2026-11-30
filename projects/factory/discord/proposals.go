@@ -129,7 +129,7 @@ func (q *DecisionProposals) Poll(ctx context.Context) error {
 			return err
 		}
 		// Recorded before the bot's ✅, so Joe's ✅ always finds it.
-		if err := q.Store.RecordProposal(ctx, archive.Proposal{MessageID: id, DecisionID: p.ID, GuildID: p.Guild, ChannelID: p.Channel, Text: text}); err != nil {
+		if err := q.Store.RecordProposal(ctx, archive.Proposal{MessageID: id, SourceID: p.Message, DecisionID: p.ID, GuildID: p.Guild, ChannelID: p.Channel, Text: text}); err != nil {
 			return err
 		}
 		// One tap for Joe. The bot's own reaction never confirms.
