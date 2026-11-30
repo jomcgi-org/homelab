@@ -12,7 +12,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 
 | Component | Purpose |
 | --- | --- |
-| [argocd](argocd/) | Reconciles the cluster from Git. Its root is `projects/factory-cluster/root/`, which syncs `projects/home-cluster/`. |
+| [argocd](argocd/) | Reconciles the cluster from Git. Its root is `projects/home-cluster/root/`, which syncs `projects/home-cluster/`. |
 | [kargo](kargo/) | Promotion controller. No pipelines yet (HOME-116). |
 | [renovate](renovate/) | Daily dependency updates and weekly apko lock maintenance as CronJobs. |
 | [authentik](authentik/) | Identity provider at `factory-auth.jomcgi.dev`. Providers and applications are blueprints in `chart/factory-blueprints/`. |

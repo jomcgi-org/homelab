@@ -5,14 +5,14 @@ For the request path, storage layout and planned changes, see the [cluster archi
 ## Layout
 
 ```
-projects/factory-cluster/   hand-applied root: factory-root-application.yaml, root/
-projects/home-cluster/      this directory: bootstrap scripts, nodes/, the root kustomization
+projects/home-cluster/      this directory: bootstrap scripts, nodes/, the root kustomization,
+                            and the hand-applied root (factory-root-application.yaml, root/)
   platform/<component>/     Application, resources/ and, for a first-party chart, chart/
 projects/factory/           the software factory, with its databases (db/, kagent-postgres/) and buckets/
 projects/<service>/         services: grimoire (data/), home-assistant, hindsight, hindsight-discord, ...
 ```
 
-`factory-root` syncs `projects/factory-cluster/root/`. Its `factory`
+`factory-root` syncs [root/](root/). Its `factory`
 Application syncs this directory, and
 [platform/kustomization.yaml](platform/kustomization.yaml) lists every
 Application. The [platform index](platform/README.md) describes each

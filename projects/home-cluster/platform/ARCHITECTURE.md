@@ -15,7 +15,7 @@ flowchart LR
 
 | Component | Role | Code | Pin | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
-| Factory ArgoCD | Reconciles factory Applications | [Parent](../../factory-cluster/factory-root-application.yaml) | [Application source](argocd/application.yaml) | Manifests and charts | Factory reconciliation service account |
+| Factory ArgoCD | Reconciles factory Applications | [Parent](../factory-root-application.yaml) | [Application source](argocd/application.yaml) | Manifests and charts | Factory reconciliation service account |
 | Factory ingress | Publishes factory hostnames and routes requests | [Factory edge](factory-edge/) | [Factory inventory](../ARCHITECTURE.md#ingress-and-identity) | HTTP requests and identity tokens | Factory tunnel credential and Envoy OIDC client secret |
 
 ## 1. Cluster

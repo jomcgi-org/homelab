@@ -75,11 +75,11 @@ Each server retains 20 etcd snapshots. Recovery of encrypted cluster state also 
 
 ## Reconciliation and workloads
 
-The [root](../factory-cluster/root/) delegates to the [platform Application list](platform/kustomization.yaml). Cilium supplies pod networking, WireGuard and default-deny policies. Connect supplies secrets from 1Password. Agent Substrate runs sandboxed actors using gVisor. ArgoCD installs the Kargo controller. The factory overlay disables Kargo's API/UI and external webhook server, and defines no promotion pipelines. [Kargo Application](platform/kargo/application.yaml) · [Factory values](platform/kargo/chart/values-factory.yaml)
+The [root](root/) delegates to the [platform Application list](platform/kustomization.yaml). Cilium supplies pod networking, WireGuard and default-deny policies. Connect supplies secrets from 1Password. Agent Substrate runs sandboxed actors using gVisor. ArgoCD installs the Kargo controller. The factory overlay disables Kargo's API/UI and external webhook server, and defines no promotion pipelines. [Kargo Application](platform/kargo/application.yaml) · [Factory values](platform/kargo/chart/values-factory.yaml)
 
 Prometheus stores local metrics for Grafana, Alertmanager sends alerts to Discord, and the OpenTelemetry collectors export selected telemetry to Honeycomb.
 
-**Why.** Cilium must supply pod networking before the in-cluster reconciler can run. Bootstrap hands ownership to ArgoCD so Git supplies the desired state after installation. Self-healing is on at both Application levels. Pruning is off at the outer root and deletion protection is on for the child Application, because cascading a root deletion could remove every platform Application. [Root sync policy](../factory-cluster/factory-root-application.yaml) · [Child protection](../factory-cluster/root/root-application.yaml) · [Bootstrap](bootstrap-gitops.sh) · [Applications](platform/kustomization.yaml)
+**Why.** Cilium must supply pod networking before the in-cluster reconciler can run. Bootstrap hands ownership to ArgoCD so Git supplies the desired state after installation. Self-healing is on at both Application levels. Pruning is off at the outer root and deletion protection is on for the child Application, because cascading a root deletion could remove every platform Application. [Root sync policy](factory-root-application.yaml) · [Child protection](root/root-application.yaml) · [Bootstrap](bootstrap-gitops.sh) · [Applications](platform/kustomization.yaml)
 
 ## Nodes and sandboxing
 
