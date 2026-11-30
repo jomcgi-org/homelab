@@ -358,18 +358,19 @@ func run(log *slog.Logger) error {
 	}
 	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
 	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
-		// The webhook goes first: a failure leaves the digest unsent and the
-		// next poll retries both. The notify sink deduplicates per day.
-		if webhook.File != "" {
-			if err := webhook.Post(ctx, d.DiscordText()); err != nil {
-				return err
-			}
-		}
+		// The notify sink goes first and deduplicates per day, so a webhook
+		// failure retries only the webhook on the next poll.
 		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
 		if d.IssueID > 0 {
 			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
 		}
-		return notifier.Notify(ctx, "info", text)
+		if err := notifier.Notify(ctx, "info", text); err != nil {
+			return err
+		}
+		if webhook.File == "" {
+			return nil
+		}
+		return webhook.Post(ctx, d.DiscordText())
 	}
 
 	// Wait for the writer lock: during a Recreate rollout the old pod may
