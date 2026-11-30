@@ -679,10 +679,11 @@ answer any request.
   per-client limits keyed on `CF-Connecting-IP` in the shape
   the retired `monolith-public` chart proved (tag `hub-final`; a fail-safe bucket for missing or
   malformed identities, a Distinct bucket per valid address), and Cloudflare
-  Worker subrequests denied. The gateway raises the route's
-  `max_dynamic_descriptors` to 10,000 (`publicRateLimitRoutes` in
-  `projects/platform/cloudflare-gateway/values.yaml`) so busy client buckets
-  are not evicted.
+  Worker subrequests denied. The retired hub gateway raised the route's
+  `max_dynamic_descriptors` to 10,000 with an EnvoyPatchPolicy (tag
+  `hub-final`). The factory edge keeps EnvoyPatchPolicy off, so Envoy keeps
+  only 20 client buckets and evicts exhausted ones.
+  `chart/rate_limit_acceptance_test.py` pins this as an expected failure.
 - Assistant egress gets one shared bucket (`route.assistantBucket`, 12,000
   a minute). Envoy Gateway keeps separate buckets per route rule
   (`/scotland/v1` and `/scotland/mcp` each) and per Envoy replica (two on

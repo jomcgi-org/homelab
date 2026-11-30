@@ -250,7 +250,8 @@ relative to `projects/monolith/` unless stated otherwise.
   Protocol `_meta` is read for negotiation (`mcp.go:228`); location/user/
   conversation hints are not consumed by tool dispatch. Gateway configuration
   does not override default access logging
-  (`projects/platform/cloudflare-gateway/templates/gateway-envoyproxy.yaml:8`).
+  (`projects/platform/cloudflare-gateway/templates/gateway-envoyproxy.yaml:8`
+  at tag `hub-final`).
   Envoy Gateway **v1.8.3** default fields include address, user agent and full
   request path, with no body field: https://raw.githubusercontent.com/envoyproxy/gateway/v1.8.3/internal/xds/translator/accesslog.go
   (retrieved 2026-11-09; SHA-256

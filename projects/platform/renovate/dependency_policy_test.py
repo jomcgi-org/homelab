@@ -747,7 +747,7 @@ def test_two_line_bazelversion_and_module_toolchains_are_extracted():
 def test_overlays_are_scanned_and_python_regeneration_is_root_only(values_files):
     config = json.loads((ROOT / "renovate.json").read_text())
     for path in (
-        "projects/platform/cloudflare-gateway/values.yaml",
+        "projects/platform-factory/edge/chart/values.yaml",
         "projects/platform/renovate/values-factory.yaml",
     ):
         assert any(

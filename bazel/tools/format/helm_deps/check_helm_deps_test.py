@@ -125,7 +125,7 @@ def test_tag_plus_digest_is_accepted():
 
 def test_unmanaged_upstream_image_is_ignored():
     """Nothing injects a digest for an upstream image and nothing skips pushing
-    it, so a bare tag there is correct (cloudflare-gateway envoy)."""
+    it, so a bare tag there is correct (an upstream envoy)."""
     line = 'image: "{{ .Values.servingEnvoy.image.repository }}:{{ .Values.servingEnvoy.image.tag }}"'
     assert bare_tag_refs(line, _MANAGED) == []
 

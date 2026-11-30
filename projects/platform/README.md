@@ -18,12 +18,6 @@ factory cluster to match. Its root is `projects/factory-cluster/`, which lists t
 `projects/platform-factory/` Applications over the charts in this directory. There is no
 `helm install` or `kubectl apply` in the normal workflow, only commits.
 
-## Ingress and traffic
-
-| Component                                    | Purpose                                                                                                                                                                                                                |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cloudflare-gateway` | The retired hub's Envoy Gateway and Cloudflare Tunnel. Deployed nowhere; the factory uses `projects/platform-factory/edge`. The Scotland connector's chart tests still read it. |
-
 ## Observability
 
 | Component                    | Purpose                                                                                                  |

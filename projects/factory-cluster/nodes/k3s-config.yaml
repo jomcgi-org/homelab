@@ -36,7 +36,8 @@ secrets-encryption: true
 
 # Spegel peer-to-peer registry mirror: each image is pulled over the home
 # uplink once and then served between nodes. The retired home cluster saturated
-# the shared uplink with simultaneous image pulls (cloudflare-gateway values).
+# the shared uplink with simultaneous image pulls (tag hub-final,
+# projects/platform/cloudflare-gateway/values.yaml).
 embedded-registry: true
 
 etcd-snapshot-schedule-cron: "0 */6 * * *"

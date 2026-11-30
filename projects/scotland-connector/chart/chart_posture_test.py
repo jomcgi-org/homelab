@@ -35,11 +35,6 @@ _CLIENT_IP_PATTERN = (
     r"|[0-9A-Fa-f]{1,4}:(?:(?::[0-9A-Fa-f]{1,4}){1,6})"
     r"|:(?:(?::[0-9A-Fa-f]{1,4}){1,7}|:))$"
 )
-# Carried by :gateway_test_inputs, so it sits at the same relative path in
-# Bazel runfiles as in the repository.
-_GATEWAY_VALUES = (
-    _CHART_DIR.parent.parent / "platform" / "cloudflare-gateway" / "values.yaml"
-)
 _ROUTE_ON = ["route.enabled=true", "route.hostname=connector.example.test"]
 
 
@@ -338,22 +333,6 @@ def test_hub_only_values_leave_the_factory_render_unchanged(tmp_path: Path) -> N
     assert _template(values=before) == _template(
         values=[_DEPLOY_VALUES, _FACTORY_VALUES]
     )
-
-
-def test_gateway_raises_the_routes_descriptor_cap() -> None:
-    # The per-client limit only holds if the gateway raises this route's
-    # max_dynamic_descriptors; Envoy Gateway accepts a patch whose jsonPath
-    # matches nothing, so a renamed route would silently fall back to 20.
-    route = _one(_render(["route.enabled=true"]), "HTTPRoute")
-    gateway = yaml.safe_load(_GATEWAY_VALUES.read_text())
-    entries = [
-        e
-        for e in gateway["gateway"]["publicRateLimitRoutes"]
-        if e["routeNamespace"] == route["metadata"]["namespace"]
-        and e["routeName"] == route["metadata"]["name"]
-    ]
-    assert len(entries) == 1, "no publicRateLimitRoutes entry for this route"
-    assert entries[0]["maxDynamicDescriptors"] >= 10000
 
 
 def test_rate_limit_rules_cannot_mix_units() -> None:
