@@ -983,7 +983,9 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         "toFQDNs": [{"matchName": "api.github.com"}],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
-    off = _render(["networkPolicy.cilium=false"])
+    off = _render(
+        ["networkPolicy.cilium=false", "connector.triageDigestWebhook.enabled=false"]
+    )
     assert not any(d["kind"] == "CiliumNetworkPolicy" for d in off)
 
 
