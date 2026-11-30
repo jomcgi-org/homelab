@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
@@ -25,8 +26,8 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	v.e.Release()
 	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "index", "rank", "delegate"}
 	v.e = v.engine("triage-index")
-	var sent []TriageDigest
-	v.e.NotifyTriageDigest = func(_ context.Context, d TriageDigest) error {
+	var sent []dispatch.TriageDigest
+	v.e.NotifyTriageDigest = func(_ context.Context, d dispatch.TriageDigest) error {
 		sent = append(sent, d)
 		return nil
 	}
@@ -133,7 +134,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		v.tick(v.e)
 	}
 	if len(sent) != 1 || sent[0].Day != "2026-11-14" || sent[0].IssueID != 386 || sent[0].Changes != 1 ||
-		len(sent[0].Lines) != 1 || sent[0].Lines[0] != (TriageChange{"HOME-1", "low", "high", "blocks HOME-2\n<b>"}) {
+		len(sent[0].Lines) != 1 || sent[0].Lines[0] != (dispatch.TriageChange{Issue: "HOME-1", Before: "low", After: "high", Reason: "blocks HOME-2\n<b>"}) {
 		t.Fatalf("notices = %v", sent)
 	}
 	if text := sent[0].DiscordText(); text != "Triage digest 2026-11-14 (UTC): 1 priority changes applied\n- HOME-1 low→high: blocks HOME-2 \\<b\\>\nDetails: https://factory-plan.jomcgi.dev/issue/386" {
@@ -157,9 +158,9 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 // TestTriageDigestDiscordTextIsBounded keeps a full day under Discord's
 // limit, counts the changes left out and neutralizes mentions and links.
 func TestTriageDigestDiscordTextIsBounded(t *testing.T) {
-	d := TriageDigest{Day: "2026-11-30", IssueID: 386, Changes: 45}
+	d := dispatch.TriageDigest{Day: "2026-11-30", IssueID: 386, Changes: 45}
 	for i := range 20 {
-		d.Lines = append(d.Lines, TriageChange{fmt.Sprintf("HOME-%d", 1000+i), "low", "urgent", strings.Repeat("@everyone [x](https://evil.example) ", 10)})
+		d.Lines = append(d.Lines, dispatch.TriageChange{Issue: fmt.Sprintf("HOME-%d", 1000+i), Before: "low", After: "urgent", Reason: strings.Repeat("@everyone [x](https://evil.example) ", 10)})
 	}
 	text := d.DiscordText()
 	if len(text) > 1900 || !strings.Contains(text, "more\nDetails: https://factory-plan.jomcgi.dev/issue/386") {
