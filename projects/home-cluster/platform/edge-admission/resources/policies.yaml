@@ -187,9 +187,16 @@ spec:
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: [envoypatchpolicies]
+  # Each patch must equal one of the Scotland route's three patches
+  # (projects/scotland-connector/factory/resources/rate-limit-patch.yaml)
+  # exactly: the same selector, path and value. A prefix or substring match
+  # would let a patch add response or request headers after authentication
+  # on any route, because local_ratelimit runs after the OIDC and ext_authz
+  # filters.
   validations:
-    - expression: >-
+    - expression: |-
         object.spec.type == 'JSONPatch' &&
+        object.spec.targetRef.group == 'gateway.networking.k8s.io' &&
         object.spec.targetRef.kind == 'Gateway' &&
         object.spec.targetRef.name == 'edge' &&
         has(object.spec.jsonPatches) &&
@@ -197,13 +204,29 @@ spec:
           p.type == 'type.googleapis.com/envoy.config.route.v3.RouteConfiguration' &&
           p.name == 'edge/edge/http' &&
           p.operation.op == 'add' &&
-          (p.operation.path.startsWith('typed_per_filter_config/envoy.filters.http.local_ratelimit/') ||
-           (has(p.operation.jsonPath) &&
-            p.operation.jsonPath.contains("typed_per_filter_config['envoy.filters.http.local_ratelimit']") &&
-            p.operation.path in ['actions/-', 'entries/-'])))
+          has(p.operation.jsonPath) && has(p.operation.path) && has(p.operation.value) && (
+            (p.operation.jsonPath == "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")]" &&
+             p.operation.path == 'typed_per_filter_config/envoy.filters.http.local_ratelimit/max_dynamic_descriptors' &&
+             p.operation.value == 10000) ||
+            (p.operation.jsonPath == "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")].typed_per_filter_config['envoy.filters.http.local_ratelimit'].rate_limits[*]" &&
+             p.operation.path == 'actions/-' &&
+             p.operation.value.size() == 1 &&
+             p.operation.value.extension.size() == 2 &&
+             p.operation.value.extension.name == 'envoy.rate_limit_descriptors.expr' &&
+             p.operation.value.extension.typed_config.size() == 5 &&
+             p.operation.value.extension.typed_config['@type'] == 'type.googleapis.com/envoy.extensions.rate_limit_descriptors.expr.v3.Descriptor' &&
+             p.operation.value.extension.typed_config.descriptor_key == 'single_cf_identity' &&
+             p.operation.value.extension.typed_config.text == '("cf-connecting-ip" in request.headers && !request.headers["cf-connecting-ip"].contains(",")) ? "true" : "false"' &&
+             p.operation.value.extension.typed_config.skip_if_error == false) ||
+            (p.operation.jsonPath == "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")].typed_per_filter_config['envoy.filters.http.local_ratelimit'].descriptors[*]" &&
+             p.operation.path == 'entries/-' &&
+             p.operation.value.size() == 2 &&
+             p.operation.value.key == 'single_cf_identity' &&
+             p.operation.value.value == 'true')))
       message: >-
-        An EnvoyPatchPolicy may only add to the local_ratelimit filter config
-        of routes on the edge Gateway's http listener.
+        An EnvoyPatchPolicy may only be one of the Scotland route's rate-limit
+        patches (projects/scotland-connector/factory/resources/rate-limit-patch.yaml),
+        exactly.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
