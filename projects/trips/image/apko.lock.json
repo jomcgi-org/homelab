@@ -129,22 +129,22 @@
       },
       {
         "name": "libcrypto3",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libcrypto3-3.5.9-r0.apk",
-        "version": "3.5.9-r0",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libcrypto3-3.5.9-r2.apk",
+        "version": "3.5.9-r2",
         "architecture": "x86_64",
         "signature": {
           "range": "bytes=0-722",
-          "checksum": "sha1-KP2BH+ZDVmUg7ukpTmN54FFSxag="
+          "checksum": "sha1-R0CgxrRiMgblyU0iVmMnzE3CJfY="
         },
         "control": {
-          "range": "bytes=723-1278",
-          "checksum": "sha1-oh3VN2UxBgaVmtvnt5CjXfB97sk="
+          "range": "bytes=723-1282",
+          "checksum": "sha1-GAkGX1sO/LpWkvXNhr7Cs7hwqfw="
         },
         "data": {
-          "range": "bytes=1279-1986878",
-          "checksum": "sha256-eAQYoj6lwORSo54XZsUlWlyml7fSBKsWUUptPZgDeb4="
+          "range": "bytes=1283-1986918",
+          "checksum": "sha256-AFZv48gXwrUazMW1nfoJCopztGebXcAH6A5EGQmPN1k="
         },
-        "checksum": "Q1oh3VN2UxBgaVmtvnt5CjXfB97sk="
+        "checksum": "Q1GAkGX1sO/LpWkvXNhr7Cs7hwqfw="
       },
       {
         "name": "ca-certificates",
@@ -414,22 +414,22 @@
       },
       {
         "name": "libexpat",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libexpat-2.10.0-r0.apk",
-        "version": "2.10.0-r0",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libexpat-2.11.0-r0.apk",
+        "version": "2.11.0-r0",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-720",
-          "checksum": "sha1-LdoAXp38ghJfD2c+vJX39CtP+ns="
+          "range": "bytes=0-721",
+          "checksum": "sha1-IMg1OUQ8U6yjMips3hp8K4TDSKc="
         },
         "control": {
-          "range": "bytes=721-1275",
-          "checksum": "sha1-HOwPuYAsDiIq7yeu88CrkNBm00s="
+          "range": "bytes=722-1274",
+          "checksum": "sha1-sSNcm9qryjUPegiGDrvjIepyBvU="
         },
         "data": {
-          "range": "bytes=1276-63750",
-          "checksum": "sha256-UtdwSgt4gJdtWRIvdV8pAlm5SXyDmiDgq3kBe/K4qIw="
+          "range": "bytes=1275-65381",
+          "checksum": "sha256-cZJSduKuY1/DlIQQDbuvVntqSxZ2K4gSaGlcpgzpvnQ="
         },
-        "checksum": "Q1HOwPuYAsDiIq7yeu88CrkNBm00s="
+        "checksum": "Q1sSNcm9qryjUPegiGDrvjIepyBvU="
       },
       {
         "name": "brotli-libs",
@@ -604,22 +604,22 @@
       },
       {
         "name": "libxml2",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libxml2-2.13.9-r1.apk",
-        "version": "2.13.9-r1",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libxml2-2.13.9-r2.apk",
+        "version": "2.13.9-r2",
         "architecture": "x86_64",
         "signature": {
           "range": "bytes=0-722",
-          "checksum": "sha1-Ce6X9bKgKMtF80k8oqTZagzsC3k="
+          "checksum": "sha1-0qJ/Yk2j5PU+A2iVSX8MIm+6tHA="
         },
         "control": {
-          "range": "bytes=723-1280",
-          "checksum": "sha1-pHA9t30YB6aTiNIJOrAITWr1umg="
+          "range": "bytes=723-1279",
+          "checksum": "sha1-BIChVbsfAAphtd9hvGyYpbNh8Xg="
         },
         "data": {
-          "range": "bytes=1281-496662",
-          "checksum": "sha256-nqfp/PNSbsZlHrufuKtV1jvIXT5t0FAuDBoUvlEW9cM="
+          "range": "bytes=1280-497116",
+          "checksum": "sha256-gus+/i/6cPQ2300F4XYAieQHTtbkWmEOxpTcWWMlbSs="
         },
-        "checksum": "Q1pHA9t30YB6aTiNIJOrAITWr1umg="
+        "checksum": "Q1BIChVbsfAAphtd9hvGyYpbNh8Xg="
       },
       {
         "name": "imagemagick-libs",
