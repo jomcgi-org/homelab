@@ -139,7 +139,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		len(sent[0].Lines) != 1 || sent[0].Lines[0] != (dispatch.TriageChange{Issue: "HOME-1", Before: "low", After: "high", Reason: "blocks HOME-2\n<b>"}) {
 		t.Fatalf("notices = %v", sent)
 	}
-	if msgs := sent[0].DiscordMessages(); len(msgs) != 1 || msgs[0] != "Triage digest 2026-11-14 (UTC): 1 priority changes applied\n- HOME-1 low→high: blocks HOME-2 \\<b\\>\nDetails: https://factory-plan.jomcgi.dev/issue/386"+
+	if msgs := sent[0].DiscordMessages(); len(msgs) != 1 || msgs[0] != "Triage digest 2026-11-14 (UTC): 1 priority changes applied\n- HOME-1 low→high, triage's reason: blocks HOME-2 \\<b\\>\nDetails: https://factory-plan.jomcgi.dev/issue/386"+
 		"\nTriage rank, top 2:\n1. HOME-2 (high, ?) — Second\n2. HOME-1 (high, S) — Adds one so two can start." {
 		t.Fatalf("discord messages = %q", msgs)
 	}
@@ -195,7 +195,7 @@ func TestTriageDigestDiscordMessagesAreBounded(t *testing.T) {
 			t.Fatalf("len %d or unescaped: %q", len(m), m)
 		}
 	}
-	if !strings.Contains(text, "more\nDetails: https://factory-plan.jomcgi.dev/issue/386") || !strings.Contains(text, "- HOME-1000 low→urgent: ") {
+	if !strings.Contains(text, "more\nDetails: https://factory-plan.jomcgi.dev/issue/386") || !strings.Contains(text, "- HOME-1000 low→urgent, triage's reason: ") {
 		t.Fatalf("changes: %q", text)
 	}
 	shown := strings.Count(text, "\n- HOME-")
