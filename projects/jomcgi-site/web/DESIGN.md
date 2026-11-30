@@ -43,9 +43,47 @@ No text is smaller than 12px, including chart labels and home key legends.
 - Controls and chips share the soft corner (`--radius-element`, 6px).
   Shadows are off.
 
+## Requirements for visual work
+
+Each requirement comes from Joe's review of the Factory pages on 2026-11-30
+([decisions](https://factory-plan.jomcgi.dev/factory/issue/HOME-965#comment-13870)).
+State in the PR how the change meets each one that applies.
+
+1. **Use Astryx, and fix Astryx.** Before you write a control, an overlay, a
+   layout or a data display, list the installed components
+   (`astryx component`) and use the one that fits. When a component is heavy,
+   lacks something or breaks a site rule, fix that where every page gets the
+   fix: the theme, a site stylesheet, a local copy or a gap report. Do not
+   write a hand-built piece in its place. A hand-built piece that stays has
+   its reason in the PR. Weight is not a reason: the budget is 500 KiB of
+   first-load JavaScript for each page, because this is a show site.
+2. **No text that says nothing.** Each visible label tells the reader
+   something that the text beside it does not. Do not show a placeholder or
+   a default string from the data, such as a headline that repeats the
+   section name or an event text that repeats its own heading.
+3. **No dead space.** A plot, a card and a column fill their box at 390 px
+   and at 1360 px. A chart's scale follows its data, and a series keeps at
+   most one empty slot. A blank area taller than a quarter of a phone screen
+   is a defect.
+4. **Look at the page before you ship it.** Render each changed page with
+   real data, at phone and desktop width, in the light and the dark scheme,
+   and read the screenshots. The tests do not see a gap, a placeholder or a
+   component that looks wrong. `browser.mjs` has the offline browser.
+5. **One meaning for each mark and each word.** A colour, a shape and a term
+   mean one thing on every page. "Shipped" is an issue's state and "merged"
+   is an event.
+6. **Keep the reader's place.** Back and Forward return to the same scroll
+   position with the same lists open. A first visit takes no focus and does
+   not scroll.
+7. **Say what would please a reader.** Correct is the floor. In the PR, name
+   the interaction or the visual that a reader would enjoy, and name the
+   weakest part of the page.
+
 ## Rules
 
-- Use Astryx components and the tokens above (`AGENTS.md`). Use the
-  theme tokens for colour and spacing.
+- Use the theme tokens for colour and spacing.
+- A component may set custom properties at runtime. The pre-rendered HTML
+  has no `style` attribute, and the sources have no inline style: the
+  policy `style-src 'self'` blocks both.
 - `a11y.test.tsx`, `contrast.test.tsx` and the browser tests check both
   schemes.
