@@ -47,6 +47,8 @@ type IssueUpdate struct {
 	Description    *string `json:"description,omitempty"`
 	DelegateUserID *string `json:"delegateUserId,omitempty"`
 	ColumnID       *int64  `json:"columnId,omitempty"`
+	// Priority is urgent, high, medium or low. Triage sets it (HOME-386).
+	Priority *string `json:"priority,omitempty"`
 }
 
 func (c *Client) UpdateIssue(ctx context.Context, id int64, in IssueUpdate) error {

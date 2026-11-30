@@ -1,0 +1,179 @@
+package dispatch_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/connector/planner"
+)
+
+func priority(p string) *string { return &p }
+
+// TestTriageIndexRanksAppliesPriorityAndDigests covers the compact index
+// (HOME-386): every open issue in the snapshot, summaries written for the
+// batch, a stored ranking, priority changes applied after a fresh read, and
+// one daily digest.
+func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "index", "rank", "delegate"}
+	v.e = v.engine("triage-index")
+	type digest struct {
+		day     string
+		issue   int64
+		changes int
+	}
+	var sent []digest
+	v.e.NotifyTriageDigest = func(_ context.Context, day string, issue int64, changes int) error {
+		sent = append(sent, digest{day, issue, changes})
+		return nil
+	}
+	joe := "joe-id"
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "First", ColumnID: 1, Priority: priority("low"), Description: "one"}
+	v.its.issues[2] = &itsaplan.Issue{
+		ID: 2, Identifier: "HOME-2", Title: "Second", ColumnID: 1, Priority: priority("medium"),
+		Links: []itsaplan.IssueLink{{Relation: "blocked_by", IssueID: 1}, {Relation: "blocked_by", IssueID: 4}},
+	}
+	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
+	v.its.issues[4] = &itsaplan.Issue{ID: 4, Identifier: "HOME-4", Title: "Done", ColumnID: 3}
+	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2}
+	v.cron(900, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	if len(sends) != 1 {
+		t.Fatalf("sends = %d", len(sends))
+	}
+	prompt := sends[0].msg.Parts[0].Text
+	// The index lists open issues only, with open blockers, and the title
+	// until a summary exists.
+	if !strings.Contains(prompt, `["HOME-2","medium","Todo","","HOME-1",0,"Second"]`) || strings.Contains(prompt, `["HOME-4"`) {
+		t.Fatalf("index missing from prompt: %s", prompt)
+	}
+	actions := []string{
+		`{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"blocks HOME-2\n<b>"}`,
+		`{"op":"set_priority","target":"HOME-3","args":{"priority":"high"},"reason":"human-owned"}`,
+		`{"op":"set_priority","target":"HOME-2","args":{"priority":"low"},"reason":"a person changes it first"}`,
+		`{"op":"index","target":"HOME-1","args":{"summary":"Adds one so two can start.","size":"S"},"reason":"new"}`,
+		`{"op":"index","target":"HOME-4","args":{"summary":"Closed.","size":"S"},"reason":"not open"}`,
+		`{"op":"rank","target":"HOME","args":{"order":["HOME-2","HOME-1"]},"reason":"two matters most"}`,
+		`{"op":"delegate","target":"HOME-1","args":{},"reason":"observed only"}`,
+	}
+	v.its.issues[2].Priority = priority("high")
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[`+strings.Join(actions, ",")+`],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	results := map[string]string{}
+	rows, err := v.st.DB.Query(`SELECT op||':'||target,result FROM triage_action`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var k, r string
+		if err := rows.Scan(&k, &r); err != nil {
+			t.Fatal(err)
+		}
+		results[k] = r
+	}
+	rows.Close()
+	want := map[string]string{
+		"set_priority:HOME-1": "done", "set_priority:HOME-3": "refused", "set_priority:HOME-2": "stale",
+		"index:HOME-1": "done", "rank:HOME": "done", "delegate:HOME-1": "observed",
+	}
+	if len(results) != len(want) {
+		t.Fatalf("results = %v", results)
+	}
+	for k, r := range want {
+		if results[k] != r {
+			t.Fatalf("results = %v, want %v", results, want)
+		}
+	}
+	if *v.its.issues[1].Priority != "high" || *v.its.issues[3].Priority != "low" || *v.its.issues[2].Priority != "high" || v.its.priorityWrites != 1 {
+		t.Fatalf("priorities %s %s %s after %d writes", *v.its.issues[1].Priority, *v.its.issues[2].Priority, *v.its.issues[3].Priority, v.its.priorityWrites)
+	}
+
+	// The next snapshot shows the summary and the rank, and asks again for a
+	// summary only when the description changed.
+	v.its.issues[2].Description = "changed"
+	raw, err := v.e.TriageSnapshot(v.ctx, "m-next", 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Index [][]any
+		Board map[string]struct{ NeedsSummary bool }
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Index) != 4 || s.Index[0][0] != "HOME-2" || s.Index[1][0] != "HOME-1" || s.Index[1][1] != "high" || s.Index[1][3] != "S" || s.Index[1][6] != "Adds one so two can start." {
+		t.Fatalf("index = %v", s.Index)
+	}
+	if s.Board["HOME-1"].NeedsSummary || !s.Board["HOME-2"].NeedsSummary {
+		t.Fatalf("board = %v", s.Board)
+	}
+	v.its.issues[1].Description = "one, edited"
+	raw, err = v.e.TriageSnapshot(v.ctx, "m-edit", 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &s); err != nil || !s.Board["HOME-1"].NeedsSummary {
+		t.Fatalf("edited description needs a summary: %v %v", s.Board, err)
+	}
+
+	// No digest until the UTC day ends; then one comment and one notice.
+	if len(sent) != 0 {
+		t.Fatalf("digest before the day ended: %v", sent)
+	}
+	v.clk.Advance(24 * time.Hour)
+	for range 3 {
+		v.tick(v.e)
+	}
+	if len(sent) != 1 || sent[0] != (digest{"2026-11-14", 386, 1}) {
+		t.Fatalf("notices = %v", sent)
+	}
+	var body string
+	for _, c := range v.its.Comments() {
+		if c.issueID == 386 {
+			if body != "" {
+				t.Fatal("two digest comments")
+			}
+			body = c.body
+		}
+	}
+	if !strings.Contains(body, "- HOME-1: low to high") || !strings.Contains(body, planner.EvidenceOpen+"\n> {") ||
+		strings.Contains(body, "<b>") || strings.Count(body, "\n> ") != 1 {
+		t.Fatalf("digest = %q", body)
+	}
+}
+
+// TestTriagePriorityRetriesAreBounded leaves a failing priority change
+// pending for a bounded number of attempts, then refuses it.
+func TestTriagePriorityRetriesAreBounded(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
+	v.e = v.engine("triage-retry")
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "First", ColumnID: 1, Priority: priority("low")}
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.its.issueErr = errors.New("itsaplan down")
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"r"}],"proposals":[],"cards":[]}`)
+	for range 10 {
+		v.tick(v.e)
+	}
+	var result string
+	var attempts int
+	if err := v.st.DB.QueryRow(`SELECT result,attempts FROM triage_action`).Scan(&result, &attempts); err != nil || result != "refused" || attempts != 5 {
+		t.Fatalf("result %s after %d attempts: %v", result, attempts, err)
+	}
+	if v.its.priorityWrites != 0 {
+		t.Fatal("a failed read wrote a priority")
+	}
+}

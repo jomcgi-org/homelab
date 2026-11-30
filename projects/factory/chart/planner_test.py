@@ -466,4 +466,6 @@ def test_reviewed_triage_schedule() -> None:
         "split",
         "grant_round",
         "recut",
+        "index",
+        "rank",
     ]

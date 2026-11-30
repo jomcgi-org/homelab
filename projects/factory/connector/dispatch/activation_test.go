@@ -79,6 +79,10 @@ func (f *fakeItsaplan) UpdateIssue(_ context.Context, id int64, patch itsaplan.I
 	if patch.LabelIDs != nil {
 		is.LabelIDs = patch.LabelIDs
 	}
+	if patch.Priority != nil {
+		f.priorityWrites++
+		is.Priority = patch.Priority
+	}
 	if patch.Description != nil {
 		if f.activationDescriptionErr != nil {
 			return f.activationDescriptionErr

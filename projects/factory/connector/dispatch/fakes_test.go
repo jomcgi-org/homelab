@@ -109,7 +109,9 @@ type fakeItsaplan struct {
 	// issueErr and runErr fail every GetIssue and GetRun while set.
 	issueErr   error
 	issueCalls int
-	runErr     error
+	// priorityWrites counts UpdateIssue calls that set a priority.
+	priorityWrites int
+	runErr         error
 	// columnsErr fails every ProjectColumns while set.
 	columnsErr error
 	// Event failures exercise journal replay before and after server acceptance.

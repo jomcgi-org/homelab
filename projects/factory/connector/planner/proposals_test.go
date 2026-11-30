@@ -178,3 +178,24 @@ func TestScheduleBatchSize(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveIndexAndRankArgs(t *testing.T) {
+	allow := []string{"index", "rank"}
+	targets := map[string]json.RawMessage{"HOME-1": []byte("{}"), "HOME": []byte("{}")}
+	for args, ok := range map[string]bool{
+		`{"op":"index","target":"HOME-1","reason":"r","args":{"summary":"Adds X so Y works.","size":"M"}}`:               true,
+		`{"op":"index","target":"HOME-1","reason":"r","args":{"summary":"Adds X.","size":"XL"}}`:                         false,
+		`{"op":"index","target":"HOME-1","reason":"r","args":{"summary":"two\nlines","size":"S"}}`:                       false,
+		`{"op":"index","target":"HOME-1","reason":"r","args":{"summary":" ","size":"S"}}`:                                false,
+		`{"op":"index","target":"HOME-1","reason":"r","args":{"summary":"` + strings.Repeat("a", 321) + `","size":"S"}}`: false,
+		`{"op":"rank","target":"HOME","reason":"r","args":{"order":["HOME-2","HOME-1"]}}`:                                true,
+		`{"op":"rank","target":"HOME","reason":"r","args":{"order":["HOME-1","HOME-1"]}}`:                                false,
+		`{"op":"rank","target":"HOME","reason":"r","args":{"order":["not a key"]}}`:                                      false,
+		`{"op":"rank","target":"HOME","reason":"r","args":{"order":[]}}`:                                                 false,
+	} {
+		got, dropped := Observe([]byte(`{"actions":[`+args+`],"proposals":[],"cards":[]}`), "homelab:factory", allow, targets, nil)
+		if (len(got) == 1) != ok || (dropped == 0) != ok {
+			t.Fatalf("%s: accepted %v, dropped %d", args, got, dropped)
+		}
+	}
+}
