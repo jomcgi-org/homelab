@@ -45,7 +45,7 @@ type TriageIndexRow struct {
 }
 
 // JoeDecision is one of Joe's triage decisions (HOME-386). Rationale is
-// Joe's text through Bosun.
+// Joe's words from the Discord message the connector checked.
 type JoeDecision struct {
 	ID        int64  `json:"decision_id"`
 	Field     string `json:"field"`
@@ -161,8 +161,8 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 		return TriageResult{}, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT i.rank,i.issue_key,i.title,coalesce(i.priority,''),i.status,coalesce(i.size,''),i.blocked_by,coalesce(i.summary,''),
- j.id,coalesce(j.field,''),coalesce(j.new_value,''),coalesce(j.rationale,''),j.applied_at
- FROM triage_index i LEFT JOIN LATERAL (SELECT d.id,d.field,d.new_value,d.rationale,d.applied_at FROM joe_decision d
+ j.id,coalesce(j.field,''),coalesce(j.new_value,''),coalesce(j.joe_words,''),j.applied_at
+ FROM triage_index i LEFT JOIN LATERAL (SELECT d.id,d.field,d.new_value,d.joe_words,d.applied_at FROM joe_decision d
  WHERE d.issue_key=i.issue_key AND d.state='done' ORDER BY d.id DESC LIMIT 1) j ON true
  ORDER BY i.rank NULLS LAST,i.issue_id LIMIT $1`, limit)
 	if err != nil {

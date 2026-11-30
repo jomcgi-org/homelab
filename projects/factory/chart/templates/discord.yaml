@@ -428,6 +428,11 @@ spec:
             # history_sql's per-server logins are members of this group.
             - name: ARCHIVE_SQL_ROLE
               value: factory_discord_sql
+            {{- if and $operatorUser $d.requests.decisions }}
+            # The connector's login reads only Joe's own messages (HOME-386).
+            - name: ARCHIVE_JOE_ROLE
+              value: factory_connector_archive
+            {{- end }}
             {{- with $d.archive.purge }}
             - name: ARCHIVE_PURGE
               value: {{ join "," . | quote }}

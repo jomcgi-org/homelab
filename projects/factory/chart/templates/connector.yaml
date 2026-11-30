@@ -300,6 +300,12 @@ spec:
                 secretKeyRef:
                   name: {{ $c.database.secretName }}
                   key: DATABASE_URL
+            {{- if .Values.discord.requests.decisions }}
+            # Joe's triage decisions (HOME-386): the archive login that reads
+            # only Joe's own Discord messages, to check each decision's source.
+            - name: FACTORY_CONNECTOR_JOE_ARCHIVE_URL_FILE
+              value: /var/run/secrets/joe-archive/database-url
+            {{- end }}
             - name: FACTORY_CONNECTOR_ITSAPLAN_URL
               value: {{ include "factory.itsaplanInternalURL" . | quote }}
             - name: FACTORY_CONNECTOR_KAGENT_URL
@@ -380,6 +386,11 @@ spec:
             - name: joe-sessions
               mountPath: /var/run/secrets/joe-sessions
               readOnly: true
+            {{- if .Values.discord.requests.decisions }}
+            - name: joe-archive
+              mountPath: /var/run/secrets/joe-archive
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/factory-connector
               readOnly: true
@@ -430,6 +441,16 @@ spec:
             items:
               - key: password
                 path: password
+        {{- if .Values.discord.requests.decisions }}
+        # factory-db-setup fills it (projects/platform-factory/factory-db).
+        - name: joe-archive
+          secret:
+            secretName: factory-connector-archive-db
+            optional: true
+            items:
+              - key: DATABASE_URL
+                path: database-url
+        {{- end }}
         {{- if .Values.runbookRevert.enabled }}
         {{- include "runbook.ownerVolumes" (dict "root" . "owner" "factory-connector") | nindent 8 }}
         {{- end }}

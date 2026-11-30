@@ -1245,9 +1245,12 @@ discord:
     assignee: ""
     # Joe's triage decision tools (HOME-386): set_priority, pin_rank,
     # defer_issue, cancel_issue, add_note and decision_status. Each needs a
-    # rationale; bosun-requests records it only from Joe's own turn, and the
-    # connector writes it to itsaplan as joesessions. Needs the connector's
-    # joe_decision migration first.
+    # rationale; bosun-requests records it only from Joe's own turn. The
+    # connector checks in the message archive that Joe wrote the message
+    # (the bridge grants factory_connector_archive his rows only, and the
+    # connector mounts factory-connector-archive-db), then writes it to
+    # itsaplan as joesessions. Needs archive.enabled, Joe's user ID and the
+    # connector's joe_decision migration.
     decisions: false
     resources:
       requests:
