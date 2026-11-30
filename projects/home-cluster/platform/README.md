@@ -32,7 +32,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [edge](edge/) | Envoy Gateway. Every published route signs in through Authentik. |
 | [edge-admission](edge-admission/) | Admission policies that guard the edge in every namespace. |
 | [edge-tunnel](edge-tunnel/) | Publishes the edge hostnames. Deployed last, removed first. |
-| [t3](t3/) | Relays authenticated admin browser traffic to the T3 socket on node-1. See [T3 browser access](../README.md#t3-browser-access). |
+| [t3](t3/) | Relays authenticated admin browser traffic to the T3 socket on the operator node. See [T3 browser access](../README.md#t3-browser-access). |
 
 ## Runtime and storage
 
