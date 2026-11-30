@@ -904,6 +904,7 @@
               "minInterval": { "type": "string", "minLength": 1 },
               "cooldown": { "type": "string", "minLength": 1 },
               "perRun": { "type": "integer", "minimum": 1, "maximum": 4 },
+              "batchSize": { "type": "integer", "minimum": 0, "maximum": 100 },
               "issueTitle": { "type": "string", "minLength": 1 },
               "instructions": { "type": "string", "minLength": 1 },
               "cron": {

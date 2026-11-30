@@ -663,13 +663,13 @@ func (e *Engine) scheduleBatch(name string) int {
 }
 
 // triageBatch picks at most batch open issues, least recently triaged first.
-// An issue's last triage is the newest planner run whose stored snapshot
-// holds it; an issue never triaged comes first. Ties go to the lower issue
+// An issue's last triage is the newest planner run in 30 days whose stored
+// snapshot holds it; an issue not triaged in that time comes first. Ties go to the lower issue
 // ID, so successive runs rotate through the whole open board.
 func (e *Engine) triageBatch(ctx context.Context, issues []itsaplan.Issue, closed map[int64]bool, batch int) ([]itsaplan.Issue, int, error) {
 	rows, err := e.st.DB.QueryContext(ctx, `SELECT k, max(r.started_at) FROM planner_run r,
  jsonb_object_keys(CASE WHEN jsonb_typeof(r.triage_snapshot->'Board')='object' THEN r.triage_snapshot->'Board' ELSE '{}'::jsonb END) k
- WHERE r.triage_snapshot IS NOT NULL GROUP BY k`)
+ WHERE r.triage_snapshot IS NOT NULL AND r.started_at > now() - interval '30 days' GROUP BY k`)
 	if err != nil {
 		return nil, 0, err
 	}
