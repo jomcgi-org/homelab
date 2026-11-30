@@ -1,6 +1,6 @@
 # Prometheus's alert rules (prometheus.yml loads them). Alertmanager
 # (../stack/alertmanager.yml) sends each one to the homelab Discord channel. The
-# runbook for each alert is in projects/factory-cluster/README.md, "Alerts".
+# runbook for each alert is in projects/home-cluster/README.md, "Alerts".
 groups:
   - name: nodes
     rules:
@@ -8,7 +8,7 @@ groups:
       # with the usage of the filesystem under it: the one that holds
       # containerd's images and layers. k3s keeps containerd, the kubelet
       # directory and the local-path volumes on the root filesystem, because
-      # projects/factory-cluster/nodes/k3s-config.yaml sets no other data
+      # projects/home-cluster/nodes/k3s-config.yaml sets no other data
       # directory. cAdvisor divides used bytes by all blocks. `df` divides
       # them by the blocks that ext4 does not reserve for root (5%), so `df`
       # reads about 4 points higher. Dividing by 0.95 gives the `df` value
@@ -36,7 +36,7 @@ groups:
             The disk-pressure taint was observed at about 80% by df, and
             then no new pod starts on the node. Image garbage collection
             starts at 85% and the kubelet evicts pods at 90% (the same file).
-            Runbook: projects/factory-cluster/README.md, "Alerts".
+            Runbook: projects/home-cluster/README.md, "Alerts".
       - alert: NodeDiskCritical
         expr: |
           max by (node) (
@@ -54,7 +54,7 @@ groups:
           summary: "{{ $labels.node }}'s root filesystem is {{ $value | humanizePercentage }} full by df (threshold 78%)"
           description: >-
             The disk-pressure taint was observed at about 80% by df. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
       # kube-state-metrics reports the kubelet's DiskPressure condition and
       # the taint that the node lifecycle controller adds with it. Either one
       # means that the scheduler places no new pod on the node.
@@ -75,7 +75,7 @@ groups:
           description: >-
             No new pod starts on the node. Pods that need a volume or a
             worker slot there stay Pending. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
       # kube-state-metrics sets this flag when the PodScheduled condition is
       # False with reason Unschedulable. That is the state that the scheduler's
       # FailedScheduling event reports. Kubernetes events are not metrics.
@@ -93,7 +93,7 @@ groups:
           description: >-
             The usual causes are a node with disk pressure or too few CPU,
             memory or volume resources. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
 
   - name: kagent
     rules:
@@ -159,7 +159,7 @@ groups:
           summary: "Codex grant {{ $labels.grant }} has used {{ $value }}% of its {{ $labels.window }} window (threshold 90%)"
           description: >-
             Coder and review turns stop at 100%. Plan a reset or another
-            account. Runbook: projects/factory-cluster/README.md, "Alerts".
+            account. Runbook: projects/home-cluster/README.md, "Alerts".
       - alert: FactoryCodexQuotaExhausted
         expr: max by (grant) (factory_broker_grant_quota_exhausted) == 1
         for: 5m
@@ -176,7 +176,7 @@ groups:
           # 100% lists every window's reset instead.
           description: >-
             Coder turns fail until then.
-            {{ $full := query (printf `max by (window) (factory_broker_grant_quota_used_percent{grant=%q}) >= 100` $labels.grant) }}{{ if $full }}{{ range $full }}{{ $w := .Labels.window }}{{ with query (printf `max(factory_broker_quota_resets_at_seconds{provider="codex",window=%q})` $w) }}The {{ $w }} window resets at {{ . | first | value | humanizeTimestamp }}. {{ else }}The {{ $w }} window has no reset time. {{ end }}{{ end }}{{ else }}{{ range query `max by (window) (factory_broker_quota_resets_at_seconds{provider="codex"})` }}The {{ .Labels.window }} window resets at {{ .Value | humanizeTimestamp }}. {{ end }}{{ end }}Runbook: projects/factory-cluster/README.md, "Alerts". Codex login: https://factory.jomcgi.dev/admin/codex/
+            {{ $full := query (printf `max by (window) (factory_broker_grant_quota_used_percent{grant=%q}) >= 100` $labels.grant) }}{{ if $full }}{{ range $full }}{{ $w := .Labels.window }}{{ with query (printf `max(factory_broker_quota_resets_at_seconds{provider="codex",window=%q})` $w) }}The {{ $w }} window resets at {{ . | first | value | humanizeTimestamp }}. {{ else }}The {{ $w }} window has no reset time. {{ end }}{{ end }}{{ else }}{{ range query `max by (window) (factory_broker_quota_resets_at_seconds{provider="codex"})` }}The {{ .Labels.window }} window resets at {{ .Value | humanizeTimestamp }}. {{ end }}{{ end }}Runbook: projects/home-cluster/README.md, "Alerts". Codex login: https://factory.jomcgi.dev/admin/codex/
       # Grouped by grant only, so a move between not-ready states keeps the
       # 10 min timer; the summary names the current state.
       - alert: FactoryCodexGrantNotReady
@@ -192,7 +192,7 @@ groups:
           summary: "Codex grant {{ $labels.grant }} is {{ range query (printf `max by (state) (factory_broker_codex_grant_state{grant=%q,state!=\"ready\"}) == 1` $labels.grant) }}{{ .Labels.state }}{{ end }} (non-ready flag {{ $value }} of 1)"
           description: >-
             The broker cannot relay Codex turns with this grant. Runbook:
-            projects/factory-cluster/README.md, "Alerts". Codex login:
+            projects/home-cluster/README.md, "Alerts". Codex login:
             https://factory.jomcgi.dev/admin/codex/
       # The alerts above use this reading; a stale or missing one would hide
       # them. The broker exports one reading time per provider; the newest
@@ -215,7 +215,7 @@ groups:
           summary: "{{ if eq $value 0.0 }}The broker has no Codex quota reading{{ else }}The broker has not read the Codex quota for {{ $value | humanizeDuration }}{{ end }} (maximum age 2h)"
           description: >-
             The quota alerts cannot fire on an old reading. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
 
 
   - name: factory-semgrep-sync
@@ -276,7 +276,7 @@ groups:
             $c.Labels.component }}{{ else }}none listed{{ end }}{{ end }} (healthy flag {{ $value }}, minimum 1)
           description: >-
             https://factory-data.jomcgi.dev/health.json reports status
-            unhealthy. Runbook: projects/factory-cluster/README.md, "Alerts".
+            unhealthy. Runbook: projects/home-cluster/README.md, "Alerts".
       # No series at all (no valid read since the exporter started, or no
       # scrape in 15 min) is 0.
       # Both branches have no labels, so a stale file whose exporter then
@@ -296,7 +296,7 @@ groups:
           summary: "{{ if eq $value 0.0 }}Prometheus read no health.json in 15m{{ else }}The newest health.json is {{ $value | humanizeDuration }} old{{ end }} (maximum age 10m)"
           description: >-
             Public readers see an old status. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
 
   - name: cloudflare
     rules:
@@ -330,7 +330,7 @@ groups:
           description: >-
             Each factory Cloudflare API token and R2 key fails until its IP
             filter allows the new address. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
       # An API token that Cloudflare refuses with 401 or 403 at its read-only
       # check, for 5 min of answered checks. After a check with no answer the
       # exporter keeps the last answer and sets check_success to 0. So a
@@ -376,7 +376,7 @@ groups:
             }}{{ .Labels.ip }} (last known){{ else }}unknown{{ end }}{{ end }}{{ end }} (auth success {{ $value }}, minimum 1)
           description: >-
             Its read-only check gets HTTP 401 or 403. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
 
   - name: relay
     rules:
@@ -432,7 +432,7 @@ groups:
           description: >-
             Argo CD stops automated retries after retry.limit and does not
             sync the same revision again by itself. Runbook:
-            projects/factory-cluster/README.md, "Alerts".
+            projects/home-cluster/README.md, "Alerts".
       # Without these series, ArgoCDAppStuck matches nothing and stays silent.
       - alert: ArgoCDAppMetricsMissing
         expr: (count(argocd_application_sync_status{job="kube-state-metrics"}) or vector(0)) < 1
@@ -443,7 +443,7 @@ groups:
           action: "Check the kube-state-metrics logs for its custom resource config and its access to applications.argoproj.io."
           graph: 'count(argocd_application_sync_status{job="kube-state-metrics"}) or vector(0)'
           threshold: "1"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory-cluster/README.md#argocdappstuck"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#argocdappstuck"
           summary: "Prometheus has {{ $value }} Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
 
   - name: factory-connector
@@ -511,7 +511,7 @@ groups:
           action: "Read the scanner logs for the failing reason, then the dashboard panel Detector failures by reason."
           graph: 'sum(increase(factory_egress_scan_detector_failures_total{job="egress-scan",reason={{ printf "%q" $labels.reason }}}[5m]))'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/platform-factory/substrate/egress-scan/README.md#alerts"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
           summary: "The egress scan detector had {{ $value | humanize }} call(s) with no verdict ({{ $labels.reason }}, {{ $labels.mode }} mode) in the last 5 min"
 
       - alert: EgressScanBlockSpike
@@ -522,7 +522,7 @@ groups:
           action: "Check the dashboard panels Block findings by route and Block findings by source, then the scanner logs. A real credential may be leaving."
           graph: 'sum(increase(factory_egress_scan_detector_findings_total{job="egress-scan",class="block",route={{ printf "%q" $labels.route }}}[5m]))'
           threshold: "5"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/platform-factory/substrate/egress-scan/README.md#alerts"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
           summary: "The egress scanner found {{ $value | humanize }} credential block finding(s) for route {{ $labels.route }} in the last 5 min (threshold 5)"
 
       - alert: EgressScanScrapeDown
@@ -534,7 +534,7 @@ groups:
           action: "Check that both egress-scan pods in ate-system are ready and that Prometheus can reach port 9090."
           graph: 'count(up{job="egress-scan"} == 1) or vector(0)'
           threshold: "2"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/platform-factory/substrate/egress-scan/README.md#alerts"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
           summary: "Prometheus scrapes {{ $value }} egress scanner pod(s) (minimum 2, the chart replica count)"
 
   - name: capacity-shadow
@@ -623,5 +623,5 @@ groups:
           action: "Check the latest scheduled backup and its retention cleanup logs."
           graph: '(time() - min(cnpg_collector_first_recoverability_point{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}} > 0)) / 86400'
           threshold: '{{ if eq $labels.cluster "kagent-pg" }}3{{ else }}16{{ end }}'
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory-cluster/README.md#cnpgbackupretentionexceeded"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cnpgbackupretentionexceeded"
           summary: '{{ $labels.cluster }} first recoverability point is {{ printf "%.2f" $value }} days old (threshold {{ if eq $labels.cluster "kagent-pg" }}3{{ else }}16{{ end }} days)'
