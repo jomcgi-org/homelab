@@ -6,7 +6,9 @@ load("@rules_python_gazelle_plugin//modules_mapping:def.bzl", "modules_mapping")
 
 _PLATFORM_WHEELS = {
     "colorama": "@manifest_colorama//file",
-    "tzdata": "@manifest_tzdata//file",
+    "httpx2_jsfetch": "@manifest_httpx2_jsfetch//file",
+    "pywin32": "@manifest_pywin32//file",
+    "pywin32_ctypes": "@manifest_pywin32_ctypes//file",
 }
 
 # Fetches metadata for python packages we depend on.

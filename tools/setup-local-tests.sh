@@ -76,7 +76,8 @@ if [[ ! -x "$state/venv/bin/python" ]]; then
 	uv venv "$state/venv"
 fi
 uv pip install --python "$state/venv/bin/python" --constraint "$state/constraints.txt" \
-	pytest pytest-asyncio PyYAML jsonschema packaging boto3 'psycopg[binary]'
+	pytest pytest-asyncio sqlmodel PyYAML httpx jsonschema kubernetes-asyncio pgvector \
+	opentelemetry-api genai-prices dbos fastapi
 printf 'Local tools ready. Source %s/env.sh; Python: %s/venv/bin/python\n' "$state" "$state"
 go version
 protoc --version
