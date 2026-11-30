@@ -68,6 +68,13 @@ LOGINS = [
         "factory-discord",
         "bosun-requests-db",
     ),
+    # factory-observe's triage tool (HOME-386).
+    (
+        "factory-db-observe-login",
+        "factory_observe",
+        "factory-discord",
+        "factory-observe-db",
+    ),
     # history_sql (HOME-909): one login per Discord server.
     (
         "factory-db-discord-sql-185442367703220224-login",
@@ -102,6 +109,7 @@ DATABASES = {
     "factory_leaderboard": "factory_connector",
     "factory_discord_archive_reader": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
+    "factory_observe": "factory_connector",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",
