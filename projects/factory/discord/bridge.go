@@ -156,6 +156,9 @@ type Bridge struct {
 	// Share signs artifact share links after Joe confirms (share.go); nil
 	// turns share blocks off.
 	Share *Sharing
+	// Proposals records Joe's ✅ on a triage decision proposal
+	// (proposals.go, HOME-963); nil records none.
+	Proposals ProposalStore
 	// SessionPlaces records each server agent session's server and channel
 	// before its turn (HOME-918); nil records none.
 	SessionPlaces *SessionPlaces

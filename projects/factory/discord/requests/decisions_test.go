@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -86,5 +87,22 @@ func TestDecisionToolsRecordJoesTurn(t *testing.T) {
 	var n int
 	if err := admin.QueryRow(`SELECT count(*) FROM joe_decision`).Scan(&n); err != nil || n != 5 {
 		t.Fatalf("rows = %d, %v", n, fmt.Sprint(err))
+	}
+	// The bridge lists the proposals to post and marks each posted, through
+	// the same login (HOME-963).
+	store := h.Store.(*Store)
+	props, err := store.Unproposed(context.Background(), []string{guild})
+	if err != nil || len(props) != 5 || props[0].Issue != "HOME-7" || props[0].Field != "priority" || props[0].Value != "high" ||
+		props[0].Message != "1600000000000000001" || props[0].Channel != channel {
+		t.Fatalf("proposals = %+v %v", props, err)
+	}
+	if err := store.MarkProposed(context.Background(), props[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if props, err := store.Unproposed(context.Background(), []string{guild}); err != nil || len(props) != 4 {
+		t.Fatalf("after posting: %d %v", len(props), err)
+	}
+	if props, err := store.Unproposed(context.Background(), []string{"1"}); err != nil || len(props) != 0 {
+		t.Fatalf("other server: %d %v", len(props), err)
 	}
 }

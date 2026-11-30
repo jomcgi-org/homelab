@@ -585,12 +585,34 @@ HOME issue key and a required `rationale`, Bosun's summary of Joe's reason.
 bosun-requests refuses a turn by anyone but Joe, an issue the triage index
 shows In Progress ("stop the run first") and a defer date that is not later
 than today (UTC). It inserts one `joe_decision` row per message, issue and
-field. The row's Discord IDs are a claim. The connector checks the message
-in the archive with `factory_connector_archive`, a login whose row security
-shows only Joe's own messages: same server and channel, at most 30 minutes
-before the row, not deleted, and it names the issue key and the action.
-Then it writes as `joesessions` with a fixed decision line and Joe's quoted
-words; the summary and note stay in the row. It refuses an issue that is In Progress or closed when it writes
+field. The row's Discord IDs are a claim. The bridge polls bosun-requests
+(`GET /proposals`), replies to Joe's message with the exact proposal
+("Decision 42: cancel HOME-5?"), records it in the archive and adds ✅
+itself, so Joe confirms with one tap ([HOME-963](https://factory-plan.jomcgi.dev/factory/issue/HOME-963#comment-13862)).
+The bridge records only Joe's own ✅, never the bot's, within 24 hours. The
+connector reads the archive with `factory_connector_archive`, a login whose
+row security shows only Joe's own messages: the message must be in the same
+server and channel, at most 30 minutes before the row and not deleted, and
+the confirmed proposal must be exactly this decision's text. Then it writes
+as `joesessions` with a fixed decision line and Joe's quoted words; the
+summary and note stay in the row.
+
+```mermaid
+sequenceDiagram
+  participant J as Joe
+  participant H as Hermes
+  participant R as bosun-requests
+  participant B as bridge
+  participant C as connector
+  J->>H: "cancel HOME-5, superseded"
+  H->>R: cancel_issue (row: a claim)
+  B->>R: GET /proposals
+  B->>J: reply "Decision 42: cancel HOME-5?" + bot ✅
+  J->>B: ✅ (Joe's user ID)
+  B->>B: record confirmation in archive
+  C->>C: check message + confirmation in archive
+  C->>C: write as joesessions
+``` It refuses an issue that is In Progress or closed when it writes
 ([triage](../connector/triage.md) "Joe's decisions"). `decision_status`
 shows each decision's state, old value and refusal.
 
@@ -599,6 +621,7 @@ shows each decision's state, old value and refusal.
 | Only a turn by Joe's Discord user ID decides or reads decisions | `requests/mcp.go` |
 | The login may insert a decision, read `joe_decision` and read `triage_index` key and status only; it cannot set `joe_words`, `verified_at` or `state` | connector migration `20261130160000_joe_decision.sql` |
 | A decision applies only from a message the archive shows as Joe's | `connector/dispatch/joe_decisions.go`, `archive.Migrate` (policy `joe_own`) |
+| A decision applies only after Joe's own ✅ on the bot's exact proposal, within 24 hours | `proposals.go`, `archive/proposals.go`, `connector/dispatch/joe_decisions.go` |
 | Only the connector holds the `joesessions` password | `connector/itsaplan/decision.go` (`Sessions`) |
 
 ### Observe tools (HOME-504)

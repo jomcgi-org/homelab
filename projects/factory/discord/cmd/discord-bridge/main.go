@@ -169,7 +169,10 @@ func run(log *slog.Logger) error {
 	// A server with `ingest` stores every human message (HOME-833). The
 	// ingestor outlives the gateway so the last turns' lines are stored.
 	intents := discord.IntentsFor(policy)
-	if bridge.Share != nil || bridge.Unsafe != nil {
+	// Joe's ✅ confirms a triage decision proposal (discord/proposals.go).
+	proposals := os.Getenv("DISCORD_DECISION_PROPOSALS") == "on" && os.Getenv("DISCORD_REQUESTS_URL") != "" &&
+		os.Getenv("ARCHIVE_DATABASE_URL_FILE") != ""
+	if bridge.Share != nil || bridge.Unsafe != nil || proposals {
 		// Joe's ✅ confirms a share link (discord/share.go); his 🥊 takes a
 		// gloves-off offer (discord/offer.go).
 		intents |= discord.IntentGuildMessageReactions
@@ -197,6 +200,9 @@ func run(log *slog.Logger) error {
 	// does, so the last events are written.
 	bridge.TurnMetrics = discord.NewTurnMetrics(reg)
 	archiver, archiveStore := newArchive(log, policy, bridge.Places, reg)
+	if proposals && archiveStore != nil {
+		bridge.Proposals = archiveStore
+	}
 	if archiver != nil {
 		archiver.Unsafe = bridge       // Unsafe mode turns are never archived (HOME-938).
 		bridge.Archive = archiver      // A refused message's row is cleared (HOME-938).
@@ -252,6 +258,15 @@ func run(log *slog.Logger) error {
 		}
 		go replies.Run(ctx)
 		log.Info("request replies on", "url", u)
+		if bridge.Proposals != nil {
+			// Joe's triage decision proposals (HOME-963).
+			dp := &discord.DecisionProposals{
+				URL: u, REST: rest, Store: archiveStore, Log: log,
+				Allowed: func(g string) bool { _, ok := policy.Guilds[g]; return ok },
+			}
+			go dp.Run(ctx)
+			log.Info("decision proposals on")
+		}
 	}
 	backfillDone := make(chan struct{})
 	if backfill != nil {

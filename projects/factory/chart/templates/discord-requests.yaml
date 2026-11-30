@@ -188,6 +188,13 @@ spec:
                 path: "^/replies$"
               - method: POST
                 path: "^/replies/[0-9]+/sent$"
+              {{- if $req.decisions }}
+              # Joe's triage decision proposals (HOME-963).
+              - method: GET
+                path: "^/proposals$"
+              - method: POST
+                path: "^/proposals/[0-9]+/posted$"
+              {{- end }}
   egress:
     - toEndpoints:
         - matchLabels:
