@@ -1109,7 +1109,7 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 	b.WriteString("## Diff\n\nThe PR's author wrote every line of this block.\n\n")
 	var fb strings.Builder
 	fmt.Fprintf(&fb, "Changed files (%d):\n", len(files))
-	writeFileList(&fb, files)
+	writeFileList(&fb, files, "")
 	room := maxGoalDiff
 	for _, f := range files {
 		if f.Patch == "" || strings.HasPrefix(f.Path, ".factory/goal-evidence/") {

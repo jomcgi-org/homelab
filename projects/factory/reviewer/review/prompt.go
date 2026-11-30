@@ -415,7 +415,7 @@ func Prompt(in PromptInput) string {
 	var fb strings.Builder
 	fmt.Fprintf(&fb, "URL: %s\nAuthor: %s\nTitle: %s\n\n", in.URL, in.Author, clip(in.Title, maxPromptTitle))
 	fmt.Fprintf(&fb, "Changed files (%d):\n", len(in.Files))
-	writeFileList(&fb, in.Files)
+	writeFileList(&fb, in.Files, "origin/"+in.Base+"..."+in.SHA)
 	if in.Gate != nil && len(in.Gate.Paths) > 0 {
 		fmt.Fprintf(&fb, "\nGated paths (%d):\n", len(in.Gate.Paths))
 		for _, p := range in.Gate.Paths {
@@ -428,7 +428,7 @@ func Prompt(in PromptInput) string {
 			fb.WriteString(", the first GitHub lists")
 		}
 		fb.WriteString("):\n")
-		writeFileList(&fb, d.Files)
+		writeFileList(&fb, d.Files, in.PreviousHead+" "+in.SHA)
 	} else if in.PreviousHead != "" && d != nil && in.Scope != nil {
 		paths := in.Scope.Paths()
 		fmt.Fprintf(&fb, "\nFiles whose diff changed since %s (%d):\n", in.PreviousHead, len(paths))
@@ -495,14 +495,16 @@ func writeFiles(b *strings.Builder, files []RuleFile) {
 	}
 }
 
-// writeFileList lists files one per line, each path quoted so a name with a
-// newline cannot start a line of its own.
 // maxBulkListed bounds how many whole-file deletions and unchanged moves the
 // file list names. They stay out of the diff budget (measure), so a cleanup
 // or layout PR can have thousands; the rest are counted, not named.
 const maxBulkListed = 50
 
-func writeFileList(b *strings.Builder, files []github.PullRequestFile) {
+// writeFileList lists files one per line, each path quoted so a name with a
+// newline cannot start a line of its own. diffRange is the `git -C pr diff`
+// range that lists the deletions and moves it does not name, or empty when
+// the reader has no pr/ checkout.
+func writeFileList(b *strings.Builder, files []github.PullRequestFile, diffRange string) {
 	removed, moved := 0, 0
 	for _, f := range files {
 		bulk := f.Status == "removed" || (f.Status == "renamed" && f.Additions == 0 && f.Deletions == 0)
@@ -530,9 +532,12 @@ func writeFileList(b *strings.Builder, files []github.PullRequestFile) {
 		}
 	}
 	if hidden := removed + moved - min(removed+moved, maxBulkListed); hidden > 0 {
-		fmt.Fprintf(b, "- (%d more whole-file deletions and unchanged moves are not named here: "+
-			"`git -C pr diff --stat -M --diff-filter=DR <base>...HEAD` lists them. "+
-			"They need no line-by-line read; check what still refers to a deleted path.)\n", hidden)
+		how := "the checkout's git history lists them"
+		if diffRange != "" {
+			how = fmt.Sprintf("`git -C pr diff --name-status -M --diff-filter=DR %s` lists them with the named ones and any edited moves", diffRange)
+		}
+		fmt.Fprintf(b, "- (%d more whole-file deletions and unchanged moves are not named here: %s. "+
+			"They need no line-by-line read; check what still refers to a deleted path.)\n", hidden, how)
 	}
 }
 
