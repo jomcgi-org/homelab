@@ -497,13 +497,42 @@ func writeFiles(b *strings.Builder, files []RuleFile) {
 
 // writeFileList lists files one per line, each path quoted so a name with a
 // newline cannot start a line of its own.
+// maxBulkListed bounds how many whole-file deletions and unchanged moves the
+// file list names. They stay out of the diff budget (measure), so a cleanup
+// or layout PR can have thousands; the rest are counted, not named.
+const maxBulkListed = 50
+
 func writeFileList(b *strings.Builder, files []github.PullRequestFile) {
+	removed, moved := 0, 0
 	for _, f := range files {
+		bulk := f.Status == "removed" || (f.Status == "renamed" && f.Additions == 0 && f.Deletions == 0)
+		if bulk {
+			if removed+moved >= maxBulkListed {
+				if f.Status == "removed" {
+					removed++
+				} else {
+					moved++
+				}
+				continue
+			}
+		}
 		fmt.Fprintf(b, "- %s %s", oneLine(f.Status, 20), quotePath(f.Path))
 		if f.PreviousPath != "" {
 			fmt.Fprintf(b, " (from %s)", quotePath(f.PreviousPath))
 		}
 		fmt.Fprintf(b, " (+%d -%d)\n", f.Additions, f.Deletions)
+		if bulk {
+			if f.Status == "removed" {
+				removed++
+			} else {
+				moved++
+			}
+		}
+	}
+	if hidden := removed + moved - min(removed+moved, maxBulkListed); hidden > 0 {
+		fmt.Fprintf(b, "- (%d more whole-file deletions and unchanged moves are not named here: "+
+			"`git -C pr diff --stat -M --diff-filter=DR <base>...HEAD` lists them. "+
+			"They need no line-by-line read; check what still refers to a deleted path.)\n", hidden)
 	}
 }
 
