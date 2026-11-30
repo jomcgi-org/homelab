@@ -637,6 +637,17 @@ func TestGlobsGatesAndBudget(t *testing.T) {
 	if d := measure(b, []github.PullRequestFile{{Path: "a.go", Additions: 11}}); !d.over(b) {
 		t.Fatalf("size %+v is within the budget", d)
 	}
+	// A whole-file deletion and an unchanged move leave the budget; a move
+	// with edits counts its edits.
+	d = measure(b, []github.PullRequestFile{
+		{Path: "old.go", Status: "removed", Deletions: 5000},
+		{Path: "new/a.go", PreviousPath: "a.go", Status: "renamed"},
+		{Path: "new/b.go", PreviousPath: "b.go", Status: "renamed", Additions: 1, Deletions: 1},
+		{Path: "c.go", Status: "modified", Deletions: 3},
+	})
+	if d.Lines != 5 || d.Files != 2 || d.Removed != 1 || d.Moved != 1 || d.over(b) {
+		t.Fatalf("size = %+v", d)
+	}
 }
 
 func TestGatesAndRulesCoverOddPaths(t *testing.T) {
