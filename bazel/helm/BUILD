@@ -29,12 +29,9 @@ MANIFEST_SETS = [
     "//projects/scotland-connector/deploy:manifests/all.yaml",
     # Platform charts rendered by argocd_app. The plain `manifests` target is
     # the chart's default-values render (the home overlay until #6914 retired
-    # it). cloudflare-gateway keeps its retired hub overlay because the
-    # Scotland connector's rate-limit tests still render it.
+    # it).
     "//projects/platform/argocd:manifests/all.yaml",
     "//projects/platform/cert-manager:manifests/all.yaml",
-    "//projects/platform/cloudflare-gateway:manifests/all.yaml",
-    "//projects/platform/cloudflare-gateway:manifests_gke/all.yaml",
     "//projects/platform/kargo:manifests/all.yaml",
     "//projects/platform/onepassword:manifests/all.yaml",
     "//projects/platform/otel-collector:manifests/all.yaml",

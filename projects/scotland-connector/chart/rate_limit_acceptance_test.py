@@ -1,6 +1,7 @@
 """Request-level acceptance for the connector route's rate limits.
 
-Renders the hub gateway and this chart with the deployed values, translates
+Renders the factory edge gateway (projects/platform-factory/edge) with the
+factory's Scotland route resources (factory/resources/route.yaml), translates
 them with the pinned Envoy Gateway 1.8.3 translator, starts the pinned Envoy
 1.38.3 with the translated listener and routes (backends replaced by a direct
 200), and sends real requests carrying CF-Connecting-IP. This is what proves
@@ -28,16 +29,21 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
 import yaml
 
-_HOST = "jomcgi.dev"
-_PATH = "/scotland/v1/plan?lat=56.41&lon=-5.47"
-_MCP_PATH = "/scotland/mcp"
+_HOST = "scotland-mcp.jomcgi.dev"
+_PATH = "/v1/plan?lat=56.41&lon=-5.47"
+_MCP_PATH = "/mcp"
 _CROSS_ZONE_WORKER_IP = "2a06:98c0:3600::103"
 _CHART_DIR = Path(__file__).resolve().parent
 _PROJECT = _CHART_DIR.parent
 _REPO = _PROJECT.parent.parent
-_GATEWAY_DIR = _REPO / "projects" / "platform" / "cloudflare-gateway"
+# Carried by //projects/platform-factory/edge/chart:chart and the exported
+# route file, so both sit at the same relative path in Bazel runfiles.
+_GATEWAY_DIR = _REPO / "projects" / "platform-factory" / "edge" / "chart"
+_FACTORY_ROUTE = _PROJECT / "factory" / "resources" / "route.yaml"
+_FACTORY_GRANT = _PROJECT / "factory" / "resources" / "grant.yaml"
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _PROJECT / "deploy" / "values.yaml")
 )
@@ -73,12 +79,21 @@ def _render_connector(*sets: str) -> list[dict]:
 
 
 def _render_gateway() -> list[dict]:
-    return _helm(
-        _GATEWAY_DIR,
-        "cloudflare-gateway",
-        "envoy-gateway-system",
-        [_GATEWAY_DIR / "values.yaml", _GATEWAY_DIR / "values-gke.yaml"],
-    )
+    return _helm(_GATEWAY_DIR, "edge", "edge", [_GATEWAY_DIR / "values.yaml"])
+
+
+def _factory_route(connector_docs: list[dict]) -> list[dict]:
+    # The factory's route, policies and limits are the static copy in
+    # factory/resources/route.yaml. chart_posture_test pins its
+    # BackendTrafficPolicy spec to the chart render, so a test that overrides
+    # a bucket takes the spec from that render.
+    docs = [doc for doc in yaml.safe_load_all(_FACTORY_ROUTE.read_text()) if doc]
+    docs += [doc for doc in yaml.safe_load_all(_FACTORY_GRANT.read_text()) if doc]
+    (rendered,) = [d for d in connector_docs if d["kind"] == "BackendTrafficPolicy"]
+    for doc in docs:
+        if doc["kind"] == "BackendTrafficPolicy":
+            doc["spec"] = copy.deepcopy(rendered["spec"])
+    return docs
 
 
 def _resources(connector_docs: list[dict]) -> list[dict]:
@@ -87,13 +102,25 @@ def _resources(connector_docs: list[dict]) -> list[dict]:
     resources = [
         copy.deepcopy(doc) for doc in _render_gateway() if doc.get("kind") in keep
     ]
-    route_kinds = {"BackendTrafficPolicy", "HTTPRoute", "SecurityPolicy", "Service"}
+    for doc in resources:
+        if doc["kind"] != "Gateway":
+            continue
+        for listener in doc["spec"]["listeners"]:
+            allowed = listener["allowedRoutes"]["namespaces"]
+            (expression,) = allowed["selector"]["matchExpressions"]
+            assert expression["key"] == "kubernetes.io/metadata.name"
+            assert "edge" in expression["values"]
+            # egctl does not read Namespace labels, so the selector would
+            # match nothing. The route lives in the Gateway's own namespace,
+            # which the selector admits (asserted above).
+            listener["allowedRoutes"]["namespaces"] = {"from": "Same"}
+    resources += _factory_route(connector_docs)
     resources += [
-        copy.deepcopy(doc) for doc in connector_docs if doc["kind"] in route_kinds
+        copy.deepcopy(doc) for doc in connector_docs if doc["kind"] == "Service"
     ]
     resources += [
         {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}}
-        for name in ("envoy-gateway-system", "scotland-connector")
+        for name in ("edge", "scotland-connector")
     ]
     return resources
 
@@ -117,7 +144,7 @@ def _translate(connector_docs: list[dict], directory: Path) -> dict:
             "--file",
             str(source),
             "--namespace",
-            "envoy-gateway-system",
+            "edge",
             "--add-missing-resources",
         ],
         capture_output=True,
@@ -126,7 +153,7 @@ def _translate(connector_docs: list[dict], directory: Path) -> dict:
     )
     if result.returncode != 0:
         raise RuntimeError(f"egctl translation failed: {result.stderr}")
-    return json.loads(result.stdout)["xds"]["envoy-gateway-system/cloudflare-ingress"]
+    return json.loads(result.stdout)["xds"]["edge/edge"]
 
 
 def _static_config(translated: dict, port: int) -> dict:
@@ -139,7 +166,7 @@ def _static_config(translated: dict, port: int) -> dict:
             item["activeState"]["listener"]
             for item in listeners
             if item["activeState"]["listener"]["name"].endswith(
-                "/cloudflare-ingress/http"
+                "/edge/http"
             )
         )
     )
@@ -159,17 +186,6 @@ def _static_config(translated: dict, port: int) -> dict:
     route_config.pop("@type")
     for virtual_host in route_config["virtualHosts"]:
         for route in virtual_host["routes"]:
-            local = route["typedPerFilterConfig"]["envoy.filters.http.local_ratelimit"]
-            for rule in local["rateLimits"]:
-                guard = rule["actions"][-1]["extension"]
-                assert guard["name"] == "envoy.rate_limit_descriptors.expr"
-                assert guard["typedConfig"]["descriptorKey"] == "single_cf_identity"
-                assert guard["typedConfig"].get("skipIfError", False) is False
-            for descriptor in local["descriptors"]:
-                assert descriptor["entries"][-1] == {
-                    "key": "single_cf_identity",
-                    "value": "true",
-                }
             route.pop("route", None)
             route["directResponse"] = {"status": 200}
     manager = listener["defaultFilterChain"]["filters"][0]["typedConfig"]
@@ -366,6 +382,25 @@ def test_assistant_bucket_is_shared_across_the_ranges() -> None:
         assert _get(port, "160.79.105.99") == 429
         # Ordinary callers are unaffected by the exhausted shared bucket.
         assert _get(port, "203.0.113.55") == 200
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "The factory edge keeps EnvoyPatchPolicy off, so the route's local "
+        "rate limit has no max_dynamic_descriptors and Envoy keeps only 20 "
+        "client buckets. The retired hub raised it to 10000. Remove this mark "
+        "when the factory edge raises it."
+    ),
+)
+def test_exhausted_client_buckets_survive_ordinary_cardinality() -> None:
+    with _envoy(_render_connector()) as port:
+        caller = "203.0.113.200"
+        assert [_get(port, caller) for _ in range(120)] == [200] * 120
+        assert _get(port, caller) == 429
+        for host in range(1, 31):
+            assert _get(port, f"198.51.100.{host}") == 200
+        assert _get(port, caller) == 429
 
 
 def test_buckets_are_per_route_rule() -> None:

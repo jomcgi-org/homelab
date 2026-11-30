@@ -115,7 +115,7 @@ def bare_tag_refs(template_text: str, managed_paths: set[str]) -> list[str]:
     """Image renders that pin a bazel-managed image by tag with no digest.
 
     Only paths in the chart's `helm_chart(images = ...)` map are managed, so an
-    upstream image pinned by tag (cloudflare-gateway's envoy) is correctly
+    upstream image pinned by tag (an upstream envoy) is correctly
     ignored: nothing injects a digest for it and nothing skips pushing it.
     """
     offenders = []

@@ -43,7 +43,6 @@ py_test(
         "Chart.yaml",
         "values.yaml",
         "//projects/platform-factory/edge-tunnel/resources:route.yaml",
-        "//projects/platform/cloudflare-gateway:gateway_test_inputs",
         "//projects/scotland-connector/deploy:deploy_values",
         "//projects/scotland-connector/factory:resources/route.yaml",
         "//projects/scotland-connector/factory:values.yaml",
@@ -66,8 +65,10 @@ py_test(
     data = [
         "Chart.yaml",
         "values.yaml",
-        "//projects/platform/cloudflare-gateway:gateway_test_inputs",
+        "//projects/platform-factory/edge/chart",
         "//projects/scotland-connector/deploy:deploy_values",
+        "//projects/scotland-connector/factory:resources/grant.yaml",
+        "//projects/scotland-connector/factory:resources/route.yaml",
         "//projects/scotland-connector/internal/meter:meter_source",
         "@envoy_gateway_egctl//:binary",
         "@envoy_proxy_test_bin//:binary",
@@ -83,5 +84,8 @@ py_test(
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
     ],
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

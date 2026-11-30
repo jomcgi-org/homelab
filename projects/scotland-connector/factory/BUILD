@@ -1,5 +1,6 @@
 exports_files(
     [
+        "resources/grant.yaml",
         "resources/route.yaml",
     ],
     visibility = ["//projects/scotland-connector/chart:__pkg__"],
