@@ -12,9 +12,9 @@ from pathlib import Path
 import yaml
 
 _HERE = Path(__file__).resolve().parent
-_IMAGE = "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/credential-provider"
+_IMAGE = "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/credential-provider"
 _SCANNER_IMAGE = (
-    "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan"
+    "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan"
 )
 
 
@@ -1065,7 +1065,7 @@ def test_engine_provisioning_is_not_wired() -> None:
 
 
 _GATE_IMAGE = (
-    "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/gate"
+    "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate"
 )
 # Every object ../egress-scan/gate/manifests renders. A new object there changes
 # the cluster, so it must be listed here in the same change.
