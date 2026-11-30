@@ -8,6 +8,7 @@ go_library(
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/observe",
+        "@com_github_lib_pq//:pq",
         "@io_k8s_client_go//rest",
     ],
 )

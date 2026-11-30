@@ -137,8 +137,9 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		len(sent[0].Lines) != 1 || sent[0].Lines[0] != (dispatch.TriageChange{Issue: "HOME-1", Before: "low", After: "high", Reason: "blocks HOME-2\n<b>"}) {
 		t.Fatalf("notices = %v", sent)
 	}
-	if text := sent[0].DiscordText(); text != "Triage digest 2026-11-14 (UTC): 1 priority changes applied\n- HOME-1 low→high: blocks HOME-2 \\<b\\>\nDetails: https://factory-plan.jomcgi.dev/issue/386" {
-		t.Fatalf("discord text = %q", text)
+	if msgs := sent[0].DiscordMessages(); len(msgs) != 1 || msgs[0] != "Triage digest 2026-11-14 (UTC): 1 priority changes applied\n- HOME-1 low→high: blocks HOME-2 \\<b\\>\nDetails: https://factory-plan.jomcgi.dev/issue/386"+
+		"\nTriage rank, top 2:\n1. HOME-2 (high, ?) — Second\n2. HOME-1 (high, S) — Adds one so two can start." {
+		t.Fatalf("discord messages = %q", msgs)
 	}
 	var body string
 	for _, c := range v.its.Comments() {
@@ -153,25 +154,56 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		strings.Contains(body, "<b>") || strings.Count(body, "\n> ") != 1 {
 		t.Fatalf("digest = %q", body)
 	}
+
+	// A day without changes still sends the ranking, with no comment.
+	comments := len(v.its.Comments())
+	v.clk.Advance(24 * time.Hour)
+	for range 3 {
+		v.tick(v.e)
+	}
+	if len(sent) != 2 || sent[1].Day != "2026-11-15" || sent[1].Changes != 0 || len(sent[1].Lines) != 0 || len(sent[1].Ranked) != 2 ||
+		sent[1].Ranked[0] != (dispatch.TriageRanked{Rank: 1, Issue: "HOME-2", Priority: "high", Text: "Second"}) {
+		t.Fatalf("notices = %v", sent)
+	}
+	if len(v.its.Comments()) != comments {
+		t.Fatal("a day without changes wrote a comment")
+	}
+	if msgs := sent[1].DiscordMessages(); len(msgs) != 1 || !strings.HasPrefix(msgs[0], "Triage digest 2026-11-15 (UTC): 0 priority changes applied\n") ||
+		!strings.Contains(msgs[0], "\n1. HOME-2 (high, ?) — Second") {
+		t.Fatalf("discord messages = %q", msgs)
+	}
 }
 
-// TestTriageDigestDiscordTextIsBounded keeps a full day under Discord's
-// limit, counts the changes left out and neutralizes mentions and links.
-func TestTriageDigestDiscordTextIsBounded(t *testing.T) {
+// TestTriageDigestDiscordMessagesAreBounded keeps a full day and the top 20
+// under Discord's limit, counts the changes left out and neutralizes
+// mentions and links.
+func TestTriageDigestDiscordMessagesAreBounded(t *testing.T) {
 	d := dispatch.TriageDigest{Day: "2026-11-30", IssueID: 386, Changes: 45}
 	for i := range 20 {
 		d.Lines = append(d.Lines, dispatch.TriageChange{Issue: fmt.Sprintf("HOME-%d", 1000+i), Before: "low", After: "urgent", Reason: strings.Repeat("@everyone [x](https://evil.example) ", 10)})
+		d.Ranked = append(d.Ranked, dispatch.TriageRanked{Rank: i + 1, Issue: fmt.Sprintf("HOME-%d", 2000+i), Priority: "medium", Size: "M", Text: strings.Repeat("<@123> **bold**\n", 20)})
 	}
-	text := d.DiscordText()
-	if len(text) > 1900 || !strings.Contains(text, "more\nDetails: https://factory-plan.jomcgi.dev/issue/386") {
-		t.Fatalf("len %d: %q", len(text), text)
+	msgs := d.DiscordMessages()
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %q", msgs)
 	}
-	if strings.Contains(text, "@everyone") || strings.Contains(text, "[x](") || !strings.Contains(text, "- HOME-1000 low→urgent: ") {
-		t.Fatalf("unescaped: %q", text)
+	text, ranked := msgs[0], msgs[1]
+	for _, m := range msgs {
+		if len(m) > 1900 || strings.Contains(m, "@everyone") || strings.Contains(m, "<@") || strings.Contains(m, "[x](") || strings.Contains(m, "**") {
+			t.Fatalf("len %d or unescaped: %q", len(m), m)
+		}
+	}
+	if !strings.Contains(text, "more\nDetails: https://factory-plan.jomcgi.dev/issue/386") || !strings.Contains(text, "- HOME-1000 low→urgent: ") {
+		t.Fatalf("changes: %q", text)
 	}
 	shown := strings.Count(text, "\n- HOME-")
 	if !strings.Contains(text, fmt.Sprintf("...and %d more", 45-shown)) || shown == 0 {
 		t.Fatalf("shown %d: %q", shown, text)
+	}
+	// All 20 ranked issues fit, each on one line.
+	if !strings.HasPrefix(ranked, "Triage rank, top 20:\n1. HOME-2000 (medium, M) — ") || !strings.Contains(ranked, "\n20. HOME-2019 (medium, M) — ") ||
+		strings.Count(ranked, "\n") != 20 || strings.Contains(ranked, "more") {
+		t.Fatalf("ranked: %q", ranked)
 	}
 }
 

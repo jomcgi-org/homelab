@@ -357,6 +357,8 @@ func run(log *slog.Logger) error {
 		return notifier.Notify(ctx, "error", notify.Text{Key: "itsaplan-outage/" + phase, Title: "Factory itsaplan outage", Status: "failed"})
 	}
 	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+	// The engine's poll loop is the only caller, so the map needs no lock.
+	digestPosted := map[string]int{}
 	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
 		// The notify sink goes first and deduplicates per day, so a webhook
 		// failure retries only the webhook on the next poll.
@@ -370,7 +372,15 @@ func run(log *slog.Logger) error {
 		if webhook.File == "" {
 			return nil
 		}
-		return webhook.Post(ctx, d.DiscordText())
+		// A retry skips the messages this process already posted for the day.
+		msgs := d.DiscordMessages()
+		for i := digestPosted[d.Day]; i < len(msgs); i++ {
+			if err := webhook.Post(ctx, msgs[i]); err != nil {
+				return err
+			}
+			digestPosted[d.Day] = i + 1
+		}
+		return nil
 	}
 
 	// Wait for the writer lock: during a Recreate rollout the old pod may

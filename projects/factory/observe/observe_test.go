@@ -348,8 +348,9 @@ func TestHandlerAuthAndTools(t *testing.T) {
 			t.Errorf("%s is not read-only", m["name"])
 		}
 	}
-	if strings.Join(names, ",") != strings.Join(ToolNames, ",") {
-		t.Errorf("tools = %v, want %v", names, ToolNames)
+	// Without a database the triage tool, last, is left out.
+	if want := ToolNames[:len(ToolNames)-1]; strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("tools = %v, want %v", names, want)
 	}
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)
 	text := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)

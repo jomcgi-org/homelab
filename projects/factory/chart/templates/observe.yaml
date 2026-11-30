@@ -1,7 +1,11 @@
 {{- /*
 factory-observe (HOME-504, projects/factory/observe): read-only MCP tools on
 the factory cluster for Bosun. metrics and alerts read Prometheus; logs,
-rollout_status and k8s_get read the Kubernetes API.
+rollout_status and k8s_get read the Kubernetes API. triage reads the triage
+planner's index and action audit in factory_connector (HOME-386) with
+factory_observe (factory-observe-db, filled by factory-db-setup), a login
+that may only SELECT triage_index, triage_action and the triage_run view.
+The Secret is optional: without it the tool is left out.
 
 Callers are the actors of the routed server agents and of the gloves-off
 agent (toolsFrom), as for bosun-history. Substrate's egress gateway injects
@@ -181,6 +185,12 @@ spec:
               value: /run/substrate-servicedns/trust-bundle.pem
             - name: ACTOR_JWT_ATESPACES
               value: {{ join "," $atespaces | quote }}
+            - name: TRIAGE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: factory-observe-db
+                  key: DATABASE_URL
+                  optional: true
           ports:
             - name: http
               containerPort: 8080
@@ -215,7 +225,8 @@ spec:
 {{- if .Values.networkPolicy.cilium }}
 ---
 # Only Substrate's egress gateway connects in. Out: the API server,
-# Prometheus and the actor JWT issuer. DNS is the cluster baseline's.
+# Prometheus, factory-db and the actor JWT issuer. DNS is the cluster
+# baseline's.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -251,6 +262,14 @@ spec:
       toPorts:
         - ports:
             - port: "9090"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-db
+            cnpg.io/cluster: factory-db
+      toPorts:
+        - ports:
+            - port: "5432"
               protocol: TCP
     - toEndpoints:
         - matchLabels:
