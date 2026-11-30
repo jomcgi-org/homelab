@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
@@ -10,6 +11,15 @@ import (
 // HandlePlannerClaim hands a claimed itsaplan run to planner admission.
 func (e *Engine) HandlePlannerClaim(ctx context.Context, run *itsaplan.Run) error {
 	return e.handlePlannerClaim(ctx, run)
+}
+
+// TriageSnapshot builds one bounded triage snapshot as JSON.
+func (e *Engine) TriageSnapshot(ctx context.Context, message string, batch int) ([]byte, error) {
+	s, err := e.triageSnapshot(ctx, message, batch)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(s)
 }
 
 // AwaitWorker exposes the worker wait to the package's tests.

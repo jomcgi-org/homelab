@@ -112,7 +112,10 @@ func TestScheduleNameAndTrackedAndMarker(t *testing.T) {
 		" " + RunPromptPrefix + "a-b":     "a-b",
 		RunPromptPrefix + " smoke":        "",
 		"Please " + RunPromptPrefix + "x": "",
-		"":                                "",
+		// itsaplan 1.10 frames a claimed schedule run's prompt.
+		"Carry out the following task:\n\n" + RunPromptPrefix + "triage": "triage",
+		"Carry out this:\n\n" + RunPromptPrefix + "triage":               "",
+		"": "",
 	} {
 		if got := ScheduleName(prompt); got != want {
 			t.Errorf("ScheduleName(%q) = %q, want %q", prompt, got, want)
@@ -152,6 +155,26 @@ func TestObserveRequiresReviewedOpsAndSnapshotTargets(t *testing.T) {
 		got, dropped := Observe(raw, "homelab:factory", allow, map[string]json.RawMessage{"HOME-1": []byte("{}")}, map[int]bool{1: true})
 		if len(got) != len(allow) || dropped != 7-len(allow) {
 			t.Fatalf("allow %v: accepted %v, dropped %d", allow, got, dropped)
+		}
+	}
+}
+
+func TestScheduleBatchSize(t *testing.T) {
+	s := Schedule{
+		Name: "triage", Namespace: "homelab:factory", MinInterval: time.Hour, Cooldown: time.Hour,
+		PerRun: 1, IssueTitle: "t", Instructions: "i",
+	}
+	if s.Validate() != nil || s.Batch() != DefaultBatchSize {
+		t.Fatalf("default batch = %d", s.Batch())
+	}
+	s.BatchSize = 7
+	if s.Validate() != nil || s.Batch() != 7 {
+		t.Fatalf("batch = %d", s.Batch())
+	}
+	for _, bad := range []int{-1, MaxBatchSize + 1} {
+		s.BatchSize = bad
+		if s.Validate() == nil {
+			t.Fatalf("batchSize %d passed validation", bad)
 		}
 	}
 }

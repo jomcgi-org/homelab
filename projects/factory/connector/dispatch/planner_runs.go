@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
+	"github.com/lib/pq"
 )
 
 // PlannerRuntime starts planner sessions for itsaplan cron runs (HOME-546).
@@ -304,7 +307,7 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 			if err := e.guard(ctx); err != nil {
 				return err
 			}
-			data, err := e.triageSnapshot(ctx, r.MessageID)
+			data, err := e.triageSnapshot(ctx, r.MessageID, e.scheduleBatch(r.Schedule))
 			if errors.Is(err, errTriageRefusal) {
 				return e.failPlannerRun(ctx, r, "triage snapshot credential refusal limit")
 			}
@@ -623,12 +626,88 @@ type triagePR struct {
 	Checks string
 }
 
+// triageSnapshot is one bounded batch of the open HOME board. Board holds
+// at most the schedule's batch of open issues; State and PRs cover only them.
+// OpenIssues counts the whole open board, so the planner knows it sees a part.
 type triageSnapshot struct {
-	Columns map[int64]string
-	Labels  map[int64]string
-	Board   map[string]json.RawMessage
-	State   json.RawMessage
-	PRs     []triagePR
+	Columns    map[int64]string
+	Labels     map[int64]string
+	Board      map[string]json.RawMessage
+	OpenIssues int
+	State      json.RawMessage
+	PRs        []triagePR
+}
+
+// triageDescriptionBytes bounds one issue description in a triage snapshot.
+const triageDescriptionBytes = 2 << 10
+
+// truncateDescription cuts a description to max bytes on a rune boundary.
+func truncateDescription(d string, max int) string {
+	if len(d) <= max {
+		return d
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(d[cut]) {
+		cut--
+	}
+	return d[:cut] + "\n[truncated]"
+}
+
+func (e *Engine) scheduleBatch(name string) int {
+	for _, s := range e.cfg.PlannerSchedules {
+		if s.Name == name {
+			return s.Batch()
+		}
+	}
+	return planner.DefaultBatchSize
+}
+
+// triageBatch picks at most batch open issues, least recently triaged first.
+// An issue's last triage is the newest planner run whose stored snapshot
+// holds it; an issue never triaged comes first. Ties go to the lower issue
+// ID, so successive runs rotate through the whole open board.
+func (e *Engine) triageBatch(ctx context.Context, issues []itsaplan.Issue, closed map[int64]bool, batch int) ([]itsaplan.Issue, int, error) {
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT k, max(r.started_at) FROM planner_run r,
+ jsonb_object_keys(CASE WHEN jsonb_typeof(r.triage_snapshot->'Board')='object' THEN r.triage_snapshot->'Board' ELSE '{}'::jsonb END) k
+ WHERE r.triage_snapshot IS NOT NULL GROUP BY k`)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	last := map[string]time.Time{}
+	for rows.Next() {
+		var key string
+		var at time.Time
+		if err := rows.Scan(&key, &at); err != nil {
+			return nil, 0, err
+		}
+		last[key] = at
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	var open []itsaplan.Issue
+	for _, i := range issues {
+		if !closed[i.ColumnID] && i.ArchivedAt == nil {
+			open = append(open, i)
+		}
+	}
+	sort.SliceStable(open, func(a, b int) bool {
+		ta, oka := last[open[a].Identifier]
+		tb, okb := last[open[b].Identifier]
+		if oka != okb {
+			return !oka
+		}
+		if !ta.Equal(tb) {
+			return ta.Before(tb)
+		}
+		return open[a].ID < open[b].ID
+	})
+	total := len(open)
+	if len(open) > batch {
+		open = open[:batch]
+	}
+	return open, total, nil
 }
 
 func (e *Engine) scheduleActions(name string) []string {
@@ -640,7 +719,7 @@ func (e *Engine) scheduleActions(name string) []string {
 	return nil
 }
 
-func (e *Engine) triageSnapshot(ctx context.Context, message string) (triageSnapshot, error) {
+func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) (triageSnapshot, error) {
 	s := triageSnapshot{Board: map[string]json.RawMessage{}}
 	b := e.binding("homelab")
 	if b == nil || b.ItsaplanProject != "HOME" {
@@ -652,8 +731,10 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string) (triageSnap
 		return s, err
 	}
 	s.Columns = map[int64]string{}
+	closed := map[int64]bool{}
 	for _, c := range project.Columns {
 		s.Columns[c.ID] = c.Name
+		closed[c.ID] = c.StateType == "completed" || c.StateType == "canceled"
 	}
 	s.Labels = map[int64]string{}
 	for _, l := range project.Labels {
@@ -663,26 +744,33 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string) (triageSnap
 	if err != nil {
 		return s, err
 	}
+	issues, s.OpenIssues, err = e.triageBatch(ctx, issues, closed, batch)
+	if err != nil {
+		return s, err
+	}
+	keys := make([]string, 0, len(issues))
 	for _, i := range issues {
+		keys = append(keys, i.Identifier)
 		detail, err := readTriage(ctx, &journal, "issue", fmt.Sprint(i.ID), func() (*itsaplan.Issue, error) { return e.its.GetIssue(ctx, i.ID) })
 		if err != nil {
 			return s, err
 		}
-		raw, err := json.Marshal(map[string]any{"key": i.Identifier, "column": i.ColumnID, "priority": i.Priority, "position": i.Position, "assignee": i.AssigneeUserID, "delegate": i.DelegateUserID, "labels": i.LabelIDs, "links": detail.Links, "title": detail.Title, "description": detail.Description})
+		raw, err := json.Marshal(map[string]any{"key": i.Identifier, "column": i.ColumnID, "priority": i.Priority, "position": i.Position, "assignee": i.AssigneeUserID, "delegate": i.DelegateUserID, "labels": i.LabelIDs, "links": detail.Links, "title": detail.Title, "description": truncateDescription(detail.Description, triageDescriptionBytes)})
 		if err != nil {
 			return s, err
 		}
 		s.Board[i.Identifier] = raw
 	}
-	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,review_rounds,rebase_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab'),
+	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,review_rounds,rebase_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab' AND issue_key = ANY($1::text[])),
  runs AS (SELECT r.id,r.work_item_id,r.state,r.origin,r.attempt,r.stopped_reason FROM run r JOIN work w ON w.id=r.work_item_id),
  attempts AS (SELECT a.id,a.run_id,a.seq,a.state FROM delivery_attempt a JOIN runs r ON r.id=a.run_id),
  holds AS (SELECT h.id,h.work_item_id,h.state,h.reason FROM recovery_hold h JOIN work w ON w.id=h.work_item_id)
- SELECT json_build_object('work_items',(SELECT json_agg(work) FROM work),'runs',(SELECT json_agg(runs) FROM runs),'attempts',(SELECT json_agg(attempts) FROM attempts),'holds',(SELECT json_agg(holds) FROM holds))`).Scan(&s.State)
+ SELECT json_build_object('work_items',(SELECT json_agg(work) FROM work),'runs',(SELECT json_agg(runs) FROM runs),'attempts',(SELECT json_agg(attempts) FROM attempts),'holds',(SELECT json_agg(holds) FROM holds))`, pq.Array(keys)).Scan(&s.State)
 	if err != nil {
 		return s, err
 	}
-	rows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,number,head_sha FROM pull_request JOIN work_item ON work_item.id=work_item_id WHERE binding_name='homelab' ORDER BY number`)
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,number,head_sha FROM pull_request JOIN work_item ON work_item.id=work_item_id
+ WHERE binding_name='homelab' AND issue_key = ANY($1::text[]) ORDER BY number`, pq.Array(keys))
 	if err != nil {
 		return s, err
 	}

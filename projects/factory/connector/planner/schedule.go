@@ -24,6 +24,24 @@ type Schedule struct {
 	Actions []string `yaml:"actions,omitempty"`
 	Cron    string   `yaml:"cron"`
 	Prompt  string   `yaml:"prompt"`
+	// BatchSize bounds the open issues one triage run reads (HOME-386).
+	// Zero means DefaultBatchSize.
+	BatchSize int `yaml:"batchSize,omitempty"`
+}
+
+// DefaultBatchSize is the triage batch when a schedule sets none, and
+// MaxBatchSize its upper bound.
+const (
+	DefaultBatchSize = 25
+	MaxBatchSize     = 100
+)
+
+// Batch returns the number of open issues one triage run reads.
+func (s Schedule) Batch() int {
+	if s.BatchSize == 0 {
+		return DefaultBatchSize
+	}
+	return s.BatchSize
 }
 
 // MaxPromptBytes bounds a schedule's analysis prompt.
@@ -34,9 +52,16 @@ const MaxPromptBytes = 16 << 10
 // and never sends the itsaplan prompt to a model.
 const RunPromptPrefix = "factory-planner-schedule:"
 
+// runPromptFrame is the text itsaplan 1.10 puts before the prompt of a
+// claimed schedule or manual run (framePrompt in the runner service). The
+// queue shows the bare prompt; a claim returns the framed one.
+const runPromptFrame = "Carry out the following task:\n\n"
+
 // ScheduleName returns the schedule an itsaplan run prompt selects, or "".
+// It accepts the bare prompt and the prompt itsaplan frames on claim.
 func ScheduleName(runPrompt string) string {
-	name, ok := strings.CutPrefix(strings.TrimSpace(runPrompt), RunPromptPrefix)
+	prompt, _ := strings.CutPrefix(runPrompt, runPromptFrame)
+	name, ok := strings.CutPrefix(strings.TrimSpace(prompt), RunPromptPrefix)
 	if !ok || strings.TrimSpace(name) != name {
 		return ""
 	}
@@ -94,6 +119,8 @@ func (s Schedule) Validate() error {
 		return fmt.Errorf("prompt must be at most %d bytes", MaxPromptBytes)
 	case s.Cron != "" && len(strings.Fields(s.Cron)) != 5:
 		return fmt.Errorf("cron must have five fields")
+	case s.BatchSize < 0 || s.BatchSize > MaxBatchSize:
+		return fmt.Errorf("batchSize must be between 0 and %d", MaxBatchSize)
 	}
 	return nil
 }

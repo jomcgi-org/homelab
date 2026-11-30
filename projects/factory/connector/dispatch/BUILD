@@ -41,6 +41,7 @@ go_library(
         "//projects/factory/connector/planner",
         "//projects/factory/connector/provenance",
         "//projects/factory/connector/store",
+        "@com_github_lib_pq//:pq",
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_trace//:trace",
     ],

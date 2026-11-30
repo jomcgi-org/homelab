@@ -1,7 +1,9 @@
 package dispatch_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -40,12 +42,17 @@ func plannerRuntimeEnv(t *testing.T) *env {
 	return v
 }
 
-// cron queues a run as itsaplan's schedule does.
+// claimFrame is what itsaplan 1.10 puts before a claimed schedule run's
+// prompt (framePrompt in the runner service).
+const claimFrame = "Carry out the following task:\n\n"
+
+// cron queues a run as itsaplan's schedule does. A claim returns the prompt
+// framed, as itsaplan 1.10 does.
 func (v *env) cron(id int64, prompt string) {
 	v.its.mu.Lock()
 	defer v.its.mu.Unlock()
 	v.its.runs = append(v.its.runs, &fakeRun{
-		run:   itsaplan.Run{ID: id, Trigger: "schedule", Prompt: prompt},
+		run:   itsaplan.Run{ID: id, Trigger: "schedule", Prompt: claimFrame + prompt},
 		agent: "planner", status: "pending", offsets: map[int]int{}, events: map[int][]itsaplan.Event{},
 	})
 }
@@ -134,6 +141,28 @@ func TestPlannerRunAdmitsSendsFilesAndReports(t *testing.T) {
 	}
 }
 
+// TestPlannerAdmitsRealClaimPayload decodes the claim body itsaplan 1.10
+// returns for a cron run (runs 425-428 were refused on it) and admits it.
+func TestPlannerAdmitsRealClaimPayload(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.tick(v.e)
+	var out struct {
+		Run *itsaplan.Run `json:"run"`
+	}
+	body := `{"run":{"traceEvents":true,"id":425,"trigger":"schedule",` +
+		`"prompt":"Carry out the following task:\n\nfactory-planner-schedule:smoke",` +
+		`"systemPrompt":"## Run mode","attempts":1,"issueId":null,"issueIdentifier":null}}`
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.HandlePlannerClaim(v.ctx, out.Run); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.ToFloat64(v.m.PlannerRuns.WithLabelValues("smoke", "admitted")); got != 1 {
+		t.Fatalf("admitted runs = %v, results %+v", got, v.its.Results(425))
+	}
+}
+
 func TestPlannerRefusedAdmissionStartsNoSession(t *testing.T) {
 	cases := map[string]struct {
 		prompt string
@@ -174,7 +203,7 @@ func TestPlannerReplayedClaimStartsNoSecondSession(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.cron(902, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
-	run := &itsaplan.Run{ID: 902, Trigger: "schedule", Prompt: planner.RunPromptPrefix + "smoke", Attempts: 2}
+	run := &itsaplan.Run{ID: 902, Trigger: "schedule", Prompt: claimFrame + planner.RunPromptPrefix + "smoke", Attempts: 2}
 	for range 3 {
 		if err := v.e.HandlePlannerClaim(v.ctx, run); err != nil {
 			t.Fatal(err)
@@ -617,5 +646,50 @@ func TestTriageResultProcessingNeedsNoExternalClient(t *testing.T) {
 	var observed int
 	if err := v.st.DB.QueryRow(`SELECT count(*) FROM triage_action JOIN planner_run USING(run_id) WHERE itsaplan_run_id=900 AND result='observed' AND processed`).Scan(&observed); err != nil || observed != 1 {
 		t.Fatalf("observed %d: %v", observed, err)
+	}
+}
+
+// TestTriageSnapshotReadsBoundedBatches reads open issues only, at most one
+// batch, least recently triaged first, with short descriptions.
+func TestTriageSnapshotReadsBoundedBatches(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.tick(v.e)
+	for id, column := range map[int64]int64{1: 1, 2: 2, 3: 5, 4: 1, 5: 3, 6: 4} {
+		v.its.issues[id] = &itsaplan.Issue{ID: id, Identifier: fmt.Sprintf("HOME-%d", id), ColumnID: column, Description: strings.Repeat("é", 2000)}
+	}
+	read := func(message string) (keys []string, open int) {
+		t.Helper()
+		calls := v.its.issueCalls
+		raw, err := v.e.TriageSnapshot(v.ctx, message, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s struct {
+			Board      map[string]struct{ Description string }
+			OpenIssues int
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		for k, i := range s.Board {
+			keys = append(keys, k)
+			if len(i.Description) > 2100 || !strings.HasSuffix(i.Description, "[truncated]") {
+				t.Fatalf("%s description is %d bytes", k, len(i.Description))
+			}
+		}
+		if got := v.its.issueCalls - calls; got != len(keys) {
+			t.Fatalf("issue reads = %d for %d issues", got, len(keys))
+		}
+		if _, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,finished_at,triage_snapshot) VALUES ($1,'smoke',now(),$2)`, message, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		sort.Strings(keys)
+		return keys, s.OpenIssues
+	}
+	for _, want := range [][]string{{"HOME-1", "HOME-2"}, {"HOME-3", "HOME-4"}, {"HOME-1", "HOME-2"}} {
+		keys, open := read(fmt.Sprintf("m-%v", want) + fmt.Sprint(v.plannerRows()))
+		if open != 4 || strings.Join(keys, ",") != strings.Join(want, ",") {
+			t.Fatalf("batch = %v of %d open, want %v of 4", keys, open, want)
+		}
 	}
 }
