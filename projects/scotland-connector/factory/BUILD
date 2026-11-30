@@ -1,6 +1,7 @@
 exports_files(
     [
         "resources/grant.yaml",
+        "resources/rate-limit-patch.yaml",
         "resources/route.yaml",
     ],
     visibility = ["//projects/scotland-connector/chart:__pkg__"],

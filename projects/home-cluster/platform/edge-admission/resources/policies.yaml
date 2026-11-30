@@ -168,6 +168,54 @@ spec:
   policyName: factory-edge-envoy-resources
   validationActions: [Deny]
 ---
+# EnvoyPatchPolicy is on only to tune local rate limits (the Scotland route's
+# bucket capacity and single-identity descriptor). A patch may only add to the
+# local_ratelimit filter config of an edge route, so it cannot drop the OIDC
+# or authorization filters or add a route or backend.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: factory-edge-patch-scope
+  annotations:
+    # Deleting this Application must not drop the guards while the edge runs.
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gateway.envoyproxy.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [envoypatchpolicies]
+  validations:
+    - expression: >-
+        object.spec.type == 'JSONPatch' &&
+        object.spec.targetRef.kind == 'Gateway' &&
+        object.spec.targetRef.name == 'edge' &&
+        has(object.spec.jsonPatches) &&
+        object.spec.jsonPatches.all(p,
+          p.type == 'type.googleapis.com/envoy.config.route.v3.RouteConfiguration' &&
+          p.name == 'edge/edge/http' &&
+          p.operation.op == 'add' &&
+          (p.operation.path.startsWith('typed_per_filter_config/envoy.filters.http.local_ratelimit/') ||
+           (has(p.operation.jsonPath) &&
+            p.operation.jsonPath.contains("typed_per_filter_config['envoy.filters.http.local_ratelimit']") &&
+            p.operation.path in ['actions/-', 'entries/-'])))
+      message: >-
+        An EnvoyPatchPolicy may only add to the local_ratelimit filter config
+        of routes on the edge Gateway's http listener.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: factory-edge-patch-scope
+  annotations:
+    # Deleting this Application must not drop the guards while the edge runs.
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  policyName: factory-edge-patch-scope
+  validationActions: [Deny]
+---
 # A route on the tunnel publishes a hostname. Any parentRef into cfgate-system
 # counts, whatever the Gateway's name. Only an HTTPRoute in edge may attach,
 # its only backend is the edge-proxy Service, and it carries no filters (a

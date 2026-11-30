@@ -29,7 +29,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import pytest
 import yaml
 
 _HOST = "scotland-mcp.jomcgi.dev"
@@ -44,6 +43,7 @@ _REPO = _PROJECT.parent.parent
 _GATEWAY_DIR = _REPO / "projects" / "home-cluster" / "platform" / "edge" / "chart"
 _FACTORY_ROUTE = _PROJECT / "factory" / "resources" / "route.yaml"
 _FACTORY_GRANT = _PROJECT / "factory" / "resources" / "grant.yaml"
+_FACTORY_PATCH = _PROJECT / "factory" / "resources" / "rate-limit-patch.yaml"
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _PROJECT / "deploy" / "values.yaml")
 )
@@ -89,6 +89,7 @@ def _factory_route(connector_docs: list[dict]) -> list[dict]:
     # a bucket takes the spec from that render.
     docs = [doc for doc in yaml.safe_load_all(_FACTORY_ROUTE.read_text()) if doc]
     docs += [doc for doc in yaml.safe_load_all(_FACTORY_GRANT.read_text()) if doc]
+    docs += [doc for doc in yaml.safe_load_all(_FACTORY_PATCH.read_text()) if doc]
     (rendered,) = [d for d in connector_docs if d["kind"] == "BackendTrafficPolicy"]
     for doc in docs:
         if doc["kind"] == "BackendTrafficPolicy":
@@ -184,6 +185,18 @@ def _static_config(translated: dict, port: int) -> dict:
     route_config.pop("@type")
     for virtual_host in route_config["virtualHosts"]:
         for route in virtual_host["routes"]:
+            local = route["typedPerFilterConfig"]["envoy.filters.http.local_ratelimit"]
+            assert local["maxDynamicDescriptors"] == 10000
+            for rule in local["rateLimits"]:
+                guard = rule["actions"][-1]["extension"]
+                assert guard["name"] == "envoy.rate_limit_descriptors.expr"
+                assert guard["typedConfig"]["descriptorKey"] == "single_cf_identity"
+                assert guard["typedConfig"].get("skipIfError", False) is False
+            for descriptor in local["descriptors"]:
+                assert descriptor["entries"][-1] == {
+                    "key": "single_cf_identity",
+                    "value": "true",
+                }
             route.pop("route", None)
             route["directResponse"] = {"status": 200}
     manager = listener["defaultFilterChain"]["filters"][0]["typedConfig"]
@@ -382,15 +395,6 @@ def test_assistant_bucket_is_shared_across_the_ranges() -> None:
         assert _get(port, "203.0.113.55") == 200
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "The factory edge keeps EnvoyPatchPolicy off, so the route's local "
-        "rate limit has no max_dynamic_descriptors and Envoy keeps only 20 "
-        "client buckets. The retired hub raised it to 10000. Remove this mark "
-        "when the factory edge raises it."
-    ),
-)
 def test_exhausted_client_buckets_survive_ordinary_cardinality() -> None:
     with _envoy(_render_connector()) as port:
         caller = "203.0.113.200"

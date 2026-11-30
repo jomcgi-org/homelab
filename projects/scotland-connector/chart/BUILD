@@ -70,6 +70,7 @@ py_test(
         "//projects/home-cluster/platform/edge/chart",
         "//projects/scotland-connector/deploy:deploy_values",
         "//projects/scotland-connector/factory:resources/grant.yaml",
+        "//projects/scotland-connector/factory:resources/rate-limit-patch.yaml",
         "//projects/scotland-connector/factory:resources/route.yaml",
         "//projects/scotland-connector/internal/meter:meter_source",
         "@envoy_gateway_egctl//:binary",
