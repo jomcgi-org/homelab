@@ -180,8 +180,10 @@ def test_egress_scan_changes_only_the_scanned_routes() -> None:
     )
     assert tls_check["failureMode"] == "deny"
     assert tls_check["protocol"]["grpc"]["context"] == {"route": "abliteration"}
-    for key in ("host", "includeRequestBody", "policies"):
+    for key in ("host", "includeRequestBody"):
         assert tls_check[key] == checks[0][key], key
+    # An LLM session scans under the route deadline of 2s (test below).
+    assert tls_check["policies"] == {"http": {"requestTimeout": "2005ms"}}
     assert config == yaml.safe_load((_HERE / "atenet-egress-config.yaml").read_text())
 
 
@@ -1284,8 +1286,9 @@ def test_workerpool_crd_has_the_fork_platform_field() -> None:
 
 
 # The gateway gives the whole check requestTimeout. The scanner gives its one
-# detector `detector.deadline` (75ms), so the timeout is the deadline plus a
-# margin: shorter and the gateway cancels a check that the scanner would still
+# detector `detector.deadline` (75ms), or the route deadline of the check's
+# gateway route (`detector.routeDeadlines`), so the timeout is that deadline plus
+# a margin: shorter and the gateway cancels a check that the scanner would still
 # answer. The second scan tier (Semgrep) left on 2026-11-24 (egress-scan/
 # ARCHITECTURE.md "Decided" 9 and 10).
 _GATEWAY_MARGIN_MS = 5
@@ -1321,11 +1324,22 @@ def _check_gateway_covers_detector(deadline: str, gateway_timeout: str) -> None:
 
 
 def test_gateway_timeout_covers_the_detector_deadline() -> None:
-    policy = yaml.safe_load((_HERE / "egress-scan" / "gateway-policy.yaml").read_text())
-    for check in policy["conditional"]:
-        timeout = check["policies"]["http"]["requestTimeout"]
-        assert timeout == _GATEWAY_TIMEOUT
-        _check_gateway_covers_detector(_detector_values()["deadline"], timeout)
+    values = _detector_values()
+    per_route = values.get("routeDeadlines") or {}
+    routes = set()
+    for name in ("gateway-policy.yaml", "gateway-policy-tls.yaml"):
+        policy = yaml.safe_load((_HERE / "egress-scan" / name).read_text())
+        for check in policy["conditional"]:
+            route = check["protocol"]["grpc"]["context"]["route"]
+            routes.add(route)
+            timeout = check["policies"]["http"]["requestTimeout"]
+            if route not in per_route:
+                assert timeout == _GATEWAY_TIMEOUT, route
+            _check_gateway_covers_detector(per_route.get(route, values["deadline"]), timeout)
+    # A route deadline for a route that no policy names would do nothing.
+    assert set(per_route) <= routes, set(per_route) - routes
+    # The LLM provider route (abliteration.ai) carries a whole session.
+    assert per_route.get("abliteration") == "2s"
 
 
 def test_the_coupling_check_fails_when_the_gateway_is_too_short() -> None:
@@ -1343,7 +1357,8 @@ def test_the_application_names_its_detector_explicitly() -> None:
     # A typo in the key would leave the chart default without a failure.
     app = yaml.safe_load(Path(os.environ["SCANNER_APPLICATION"]).read_text())
     given = app["spec"]["sources"][0]["helm"]["valuesObject"]
-    assert set(given) == {"detector"} and set(given["detector"]) == {"name"}
+    assert set(given) == {"detector"}
+    assert set(given["detector"]) == {"name", "routeDeadlines"}
     assert given["detector"]["name"] in _DETECTORS
 
 

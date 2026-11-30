@@ -33,6 +33,20 @@ type scanner struct {
 	slots   chan struct{}
 	metrics *detectorMetrics
 	labels  *labeler
+	// routeDeadlines replaces the detector deadline for the gateway routes it
+	// names (the context.route of the gateway policy). An LLM call carries a
+	// session of up to 512 KiB, and its scan takes longer than 75 ms.
+	routeDeadlines map[string]time.Duration
+}
+
+// deadline is the scan time of one check: the route deadline of its gateway
+// route, else the detector deadline. The gateway sets the route name, not the
+// client (labels.go contextRoute).
+func (s *scanner) deadline(check *authv3.CheckRequest) time.Duration {
+	if d, ok := s.routeDeadlines[check.GetAttributes().GetContextExtensions()[contextRoute]]; ok {
+		return d
+	}
+	return s.host.Config().Limits.Deadline
 }
 
 func (s *scanner) Check(ctx context.Context, check *authv3.CheckRequest) (*authv3.CheckResponse, error) {
@@ -43,8 +57,13 @@ func (s *scanner) Check(ctx context.Context, check *authv3.CheckRequest) (*authv
 	}
 	defer func() { <-s.slots }()
 	begin := time.Now()
-	scanCtx, cancel := context.WithTimeout(ctx, maxScanTime)
-	defer cancel()
+	deadline := s.deadline(check)
+	scanCtx := ctx
+	if deadline > 0 {
+		var cancel context.CancelFunc
+		scanCtx, cancel = context.WithTimeout(ctx, deadline)
+		defer cancel()
+	}
 
 	req := check.GetAttributes().GetRequest().GetHttp()
 	if req == nil || req.GetMethod() == "" || req.GetSize() != int64(len(req.GetRawBody())) || req.GetBody() != "" {
@@ -144,7 +163,7 @@ func (s *scanner) Check(ctx context.Context, check *authv3.CheckRequest) (*authv
 	// itself and tells a caller that left (no verdict) from a deadline (a
 	// failure). The budget is what the request has left of the one window that
 	// the JSON decoding above shares with the detector.
-	verdict := s.host.ScanWithin(ctx, s.host.Config().Limits.Deadline-time.Since(begin), inputs...)
+	verdict := s.host.ScanWithin(ctx, deadline-time.Since(begin), inputs...)
 	route, source := s.labels.labels(check)
 	s.metrics.record(s.host, verdict, route, source)
 	if verdict.Canceled != nil {

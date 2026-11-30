@@ -33,6 +33,12 @@ spec:
         valuesObject:
           detector:
             name: betterleaks
+            # LLM provider routes carry a whole session (up to 512 KiB). Its
+            # scan takes about 430 ms at 505 KiB, over the 75 ms deadline
+            # (egress-scan/README.md "Route deadlines"). The gateway policy
+            # gives the route a requestTimeout 5 ms above it.
+            routeDeadlines:
+              abliteration: 2s
     - repoURL: https://github.com/jomcgi-org/homelab.git
       targetRevision: HEAD
       path: projects/platform-factory/substrate/resources

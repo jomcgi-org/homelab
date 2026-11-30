@@ -17,6 +17,11 @@ detector:
   deadline: 75ms
   # Largest input in bytes that one call takes. Larger is a failure, not a skip.
   maxInputBytes: 524288
+  # Deadline for each gateway route named here (the context.route of the gateway
+  # policy), in place of deadline. An LLM provider route carries a session of
+  # up to 512 KiB, which takes about 0.85 ms for each KiB to scan. Keep that
+  # route's requestTimeout at least 5ms above it (a test enforces this).
+  routeDeadlines: {}
   # Mounted path of the private data of a detector that holds any. Empty for
   # gitleaks and betterleaks.
   dataPath: ""

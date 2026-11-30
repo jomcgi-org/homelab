@@ -22,7 +22,8 @@ Route authorization runs before Substrate injects the upstream credential.
 The scanner checks the path, query, headers and UTF-8 JSON or plain text
 body. It rejects unsupported encodings and bodies over 512 KiB. Matching
 stops at the first finding. The scanner denies requests that exceed its
-75 ms scan deadline or exhaust the budget of 64 suppressed matches.
+scan deadline (75 ms, or the route deadline below) or exhaust the budget of
+64 suppressed matches.
 
 ```yaml
 policies:
@@ -40,7 +41,8 @@ policies:
         requestTimeout: 80ms
 ```
 
-The timeout is 80 ms: the detector scans for at most 75 ms.
+The timeout is 80 ms: the detector scans for at most 75 ms. A route with a
+route deadline gets a timeout 5 ms above that deadline.
 
 Admit only the gateway to the scanner's listener. The Hindsight pilot and
 its cluster latency check are tracked in
@@ -65,6 +67,7 @@ value under `detector`:
 | `--detector-failure-mode` | `deny` | What a call without a verdict does: `deny` or `allow` |
 | `--detector-deadline` | `75ms` | Time for one request. Keep the gateway `requestTimeout` at least 5 ms above it (a test enforces this) |
 | `--detector-max-input-bytes` | `524288` | Largest input of one call. A larger input is a failure, never a skip |
+| `--detector-route-deadlines` | empty | `route=duration` pairs (chart `detector.routeDeadlines`). The deadline for the gateway routes named, in place of `--detector-deadline`. See "Route deadlines" |
 | `--detector-data-path` | empty | Mounted path of the private data of a detector that holds any |
 | `--rules` | empty | Operator rule file (the `gitleaks` detector only) |
 
@@ -72,6 +75,33 @@ The interface, the swap procedure and the conformance test are in
 `detect/doc.go` and [DESIGN-detectors.md](DESIGN-detectors.md). A private
 detector (for example an exact-match index of known private content) joins by a
 file `detectors_private.go` in a private build: the public code does not change.
+
+## Route deadlines
+
+An LLM provider route carries the whole session in each request: the system
+prompt, the channel context and the tool results. It reaches the 512 KiB gateway
+cap. On 2026-11-30 the gloves-off agent (atespace `discord-unsafe`) got 32 denials
+with 503 `request exceeds scan work limit` on `api.abliteration.ai`. The gateway
+log shows each one at 76 to 82 ms: the 75 ms deadline (`timeout`), not the size
+limit or the match budget.
+
+The scan is linear in the body, about 0.85 ms for each KiB on one node-1 core
+(`BenchmarkLLMBody`, an Anthropic Messages body of 505 KiB, escaped JSON with a
+rule keyword on every line):
+
+| Detector | 505 KiB session | Memory for each scan |
+| --- | --- | --- |
+| `betterleaks` | 424 ms | 7.1 MB |
+| `gitleaks` | 417 ms | 5.8 MB |
+
+So 75 ms covers about 90 KiB. The gateway policy names each route
+(`context.route`) and the scanner gives the routes in
+`--detector-route-deadlines` their own deadline. The client cannot set the name.
+The `abliteration` route has 2 s (about 4.7 times the measured cost) and a
+`requestTimeout` of 2005 ms. Detection, the size limit and failure mode deny
+stay the same. Other routes keep 75 ms. A check holds one of the 8 scan slots of
+its pod for as long as it scans. `api.anthropic.com` is not scanned. Give it a
+route deadline when it gets a scan policy.
 
 ## Metrics
 

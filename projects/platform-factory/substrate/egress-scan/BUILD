@@ -45,6 +45,7 @@ go_test(
     name = "egress-scan_test",
     srcs = [
         "labels_test.go",
+        "llm_body_test.go",
         "scan_test.go",
     ],
     embed = [":egress-scan_lib"],

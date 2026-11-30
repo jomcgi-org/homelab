@@ -112,7 +112,7 @@ data:
                   packAsBytes: true
                 policies:
                   http:
-                    requestTimeout: 80ms
+                    requestTimeout: 2005ms
       - protocol: HTTP
         routes:
         - backends:
