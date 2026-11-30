@@ -24,11 +24,24 @@ flowchart LR
 one batch of open HOME issues: at most the schedule's `batchSize` (default
 25), least recently triaged first, so successive runs cover the open board.
 Done, Canceled and archived issues are not read. Each issue gives key,
-column, priority, position, assignee, delegate, labels, links, title and a
-description cut to 2 KiB. For the batch only, the snapshot adds the
+column, priority, position, assignee, delegate, labels, links, title, a
+description cut to 2 KiB and `needsSummary`. For the batch only, the snapshot adds the
 connector's work items, runs, attempts, rounds, stops and holds, and the
 newest `factory review` and `pr-checks` conclusion on each owned PR.
-`OpenIssues` gives the open board size. The snapshot enters the prompt as quoted data under the
+`OpenIssues` gives the open board size.
+
+**Index.** `Index` lists every open HOME issue in short form, so a run can
+weigh the whole board (about 15k tokens for 350 issues). Each row is
+`[key, priority, status, size, blockedBy, rank, text]`. The `triage_index`
+table in factory-db holds the rows; itsaplan stays the record. Each snapshot
+refreshes key, priority, status (the column), open blockers and the
+description hash from the board. A triage run writes size (S, M or L), rank
+and the summary: one or two sentences on what the issue does and why it
+matters. Text is the summary, or the title until a run writes one. The
+connector sets `needsSummary` on a batch issue that has no summary, or whose
+description changed after its summary was written, so the index fills in
+over successive runs. Summaries are model text: they reach only later
+triage snapshots, never a coder. The snapshot enters the prompt as quoted data under the
 planner exception. Logs come later, from the read-only factory MCP (HOME-504).
 
 **Output.** The final message holds three lists: `actions`
@@ -54,11 +67,13 @@ drop.
 | Op | Joe's item | The connector checks | Effect | Per run |
 | --- | --- | --- | --- | --- |
 | `delegate` | Delegate ready work, start unblocked follow-ups | Todo in a bound project; no delegate; not human-owned; no `deferred` label; no recorded stop; every `blocked_by` issue completed; a `Done when` checklist; title and description each last written by a trusted writer, or a `split` child whose title and description still have the hashes the connector recorded | Delegate to the binding's coding agent | Free coding slots, at most 4 |
-| `set_priority` | Priority in HOME | Open; not human-owned; new value `low`, `medium` or `high` | Change the priority | 10, shared with `move` |
+| `set_priority` | Priority in HOME; applies ([Joe, 2026-11-30](#decision-history)) | Open; not human-owned; not `urgent`; new value `low`, `medium` or `high`; the issue read again still has the snapshot's priority | Change the priority | 10, shared with `move` |
 | `move` | Order in HOME | Open; not human-owned; same column | Change the position | 10, shared with `set_priority` |
 | `cancel` | Close obsolete work | Open; not human-owned; no active work; a `duplicates` link that a trusted writer added | Move to Canceled | 3 |
 | `split` | Split work | Backlog or Todo; no delegate; not human-owned; no active work; title and description each last written by a trusted writer; two or more `Done when` items; a partition that uses each item once | Create sub-tasks that copy the parent's description with their own items, titled "\<parent title\> (part i of n)"; record each child's title and description hashes; block the parent on them | 2 |
 | `grant_round` | Raise the round cap by one round | Work item at `round_limit`; no recorded stop; no critical finding and no human-gate marker on the head's review check; no earlier grant on this work item | Allow one more review round on this work item | 3 |
+| `index` | Compact index | A batch issue whose summary is missing or was written for another description; summary of 320 bytes or fewer on one line; size `S`, `M` or `L` | Write the summary, size and description hash to `triage_index` | Batch |
+| `rank` | Rank the whole board | Target `HOME`; unique issue keys | Store each listed issue's position as its rank; clear the others | 1 |
 | `recut` | Re-cut a PR that lost review history or has a merge conflict | Factory-authored PR; no human hold; no recorded stop; no re-cut of this issue in 7 days; and either the reviewer's incomplete-state notice on the head check, or a conflict past the rebase cap while the head's review check has no blocking finding | Close the PR with a link; a fixed-text round squashes the work onto `origin/main` on a new branch; the connector opens a new PR that links the old one | 2 |
 
 `delegate`, `grant_round` and `recut` can start or resume work. Each one reads
@@ -108,11 +123,20 @@ the cluster. It sends a card for each of these. Live repairs run only as
 reviewed runbook actions (HOME-339) that the job's allowlist names. Until
 then the job files a fix or sends a card.
 
-**Rollout and audit.** The job starts in observe mode: the connector records
-each action it would run as `observed` and runs none. Reviewed values turn on
+**Rollout and audit.** The job started in observe mode: the connector
+records each action it would run as `observed` and runs none. `index` and
+`rank` write only factory-db, at once. `set_priority` applies: the connector
+records it as `pending`, then reads the issue again, checks the table's
+preconditions and writes the priority. A person's priority edit since the
+snapshot makes it `stale`. Removing `set_priority` from the schedule's
+`actions` stops it. Every other op stays observed; reviewed values turn on
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
-reason, state before the action and result (`done`, `refused`, `stale` or
-`observed`). `connector triage revert <id>` restores the priority, position,
+reason, state before the action and result (`pending`, `done`, `refused`,
+`stale` or `observed`). After each UTC day with applied priority changes,
+the connector comments one digest on HOME-386: each change as key, old and
+new priority, and the reasons as one quoted evidence line. It sends the
+count and the HOME-386 link through the notify sink, which ships off
+([notify](../deploy/notify.md)). `connector triage revert <id>` restores the priority, position,
 column or delegate from that row. Three runs in a row in which the connector
 refuses most actions return the job to observe mode and send a card.
 
@@ -132,3 +156,4 @@ The rule is [REVIEW.md](../REVIEW.md) "Planner exception".
 | --- | --- | --- |
 | Scheduled triage job fixes the factory, delegates, prioritises and sends one digest | 2026-11-18 | [HOME-386](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-3915) |
 | Write this contract before HOME-40 is Done; block each part only on the HOME-40 parts it uses | 2026-11-19 | [HOME-386](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-6071) |
+| A compact index in factory-db that each run reads whole; priority changes apply with a reason and a daily digest; other ops stay observed; dispatch considers only the top ranked ready issues (follow-up) | 2026-11-30 | Joe, in a session on his account; not yet recorded on HOME-386 |

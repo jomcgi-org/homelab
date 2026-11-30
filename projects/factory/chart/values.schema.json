@@ -896,7 +896,9 @@
                     "cancel",
                     "split",
                     "grant_round",
-                    "recut"
+                    "recut",
+                    "index",
+                    "rank"
                   ]
                 }
               },

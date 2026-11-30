@@ -193,18 +193,21 @@ func MinDispatchWindow(callTimeout time.Duration) time.Duration {
 type Engine struct {
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
-	phaseFailures            map[string]time.Time
-	cfg                      Config
-	st                       *store.Store
-	its                      Itsaplan
-	tasks                    Tasks
-	sessions                 Sessions
-	gh                       GitHub
-	m                        *metrics.Metrics
-	log                      *slog.Logger
-	w                        *store.Writer
-	locks                    sync.Map   // run ID -> *sync.Mutex
-	starts                   sync.Mutex // serialize slot checks and starts across admission and delivery
+	// NotifyTriageDigest sends the day's count of applied triage priority
+	// changes and the digest issue through the notify sink (HOME-386).
+	NotifyTriageDigest func(ctx context.Context, day string, issueID int64, changes int) error
+	phaseFailures      map[string]time.Time
+	cfg                Config
+	st                 *store.Store
+	its                Itsaplan
+	tasks              Tasks
+	sessions           Sessions
+	gh                 GitHub
+	m                  *metrics.Metrics
+	log                *slog.Logger
+	w                  *store.Writer
+	locks              sync.Map   // run ID -> *sync.Mutex
+	starts             sync.Mutex // serialize slot checks and starts across admission and delivery
 	// checked holds when each running attempt's session was last checked.
 	checked sync.Map // attempt ID -> sessionCheck
 	// workers is the state of the worker wait (workers.go).

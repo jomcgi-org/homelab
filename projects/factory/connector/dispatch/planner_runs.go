@@ -72,6 +72,14 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("planner run %s: %w", runs[i].ID, err))
 		}
 	}
+	for _, step := range []func(context.Context) error{e.applyTriage, e.digestTriage} {
+		if err := step(ctx); err != nil {
+			if fatal(err) {
+				return err
+			}
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -628,10 +636,12 @@ type triagePR struct {
 
 // triageSnapshot is one bounded batch of the open HOME board. Board holds
 // at most the schedule's batch of open issues; State and PRs cover only them.
-// OpenIssues counts the whole open board, so the planner knows it sees a part.
+// OpenIssues counts the whole open board, and Index gives every open issue
+// in short form, so the planner can weigh the whole board.
 type triageSnapshot struct {
 	Columns    map[int64]string
 	Labels     map[int64]string
+	Index      []indexRow
 	Board      map[string]json.RawMessage
 	OpenIssues int
 	State      json.RawMessage
@@ -744,6 +754,14 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	if err != nil {
 		return s, err
 	}
+	if err := e.refreshTriageIndex(ctx, issues, closed, s.Columns); err != nil {
+		return s, err
+	}
+	index, needsSummary, err := e.readTriageIndex(ctx)
+	if err != nil {
+		return s, err
+	}
+	s.Index = index
 	issues, s.OpenIssues, err = e.triageBatch(ctx, issues, closed, batch)
 	if err != nil {
 		return s, err
@@ -755,7 +773,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		if err != nil {
 			return s, err
 		}
-		raw, err := json.Marshal(map[string]any{"key": i.Identifier, "column": i.ColumnID, "priority": i.Priority, "position": i.Position, "assignee": i.AssigneeUserID, "delegate": i.DelegateUserID, "labels": i.LabelIDs, "links": detail.Links, "title": detail.Title, "description": truncateDescription(detail.Description, triageDescriptionBytes)})
+		raw, err := json.Marshal(map[string]any{"key": i.Identifier, "column": i.ColumnID, "priority": i.Priority, "position": i.Position, "assignee": i.AssigneeUserID, "delegate": i.DelegateUserID, "labels": i.LabelIDs, "links": detail.Links, "title": detail.Title, "description": truncateDescription(detail.Description, triageDescriptionBytes), "needsSummary": needsSummary[i.Identifier]})
 		if err != nil {
 			return s, err
 		}

@@ -61,14 +61,14 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			for _, pr := range data.PRs {
 				prs[pr.Number] = true
 			}
-			actions, dropped := planner.Observe([]byte(message), namespace, e.scheduleActions(schedule), data.Board, prs)
-			for _, a := range actions {
-				_, err := tx.ExecContext(ctx, `INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result) VALUES ($1,$2,$3,$4,$5,$6,'observed')`, run, a.Op, a.Target, string(a.Args), a.Reason, string(data.Board[a.Target]))
-				if err != nil {
-					return err
-				}
+			targets := triageTargets(data)
+			actions, dropped := planner.Observe([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
+			more, err := recordTriageActions(ctx, tx, run, actions, data, targets)
+			if err != nil {
+				return err
 			}
-			_, err := tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
+			dropped += more
+			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
 			return err
 		}
 		items, dropped, parseErr := planner.Parse([]byte(message), namespace)

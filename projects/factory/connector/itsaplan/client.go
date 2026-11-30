@@ -385,6 +385,10 @@ type IssueLink struct {
 	Kind      string   `json:"kind"`
 	Direction string   `json:"direction"`
 	Issue     IssueRef `json:"issue"`
+	// The project board gives a link as its relation from this issue and the
+	// other issue's ID (BoardIssueLinkResponse in itsaplan 1.10).
+	Relation string `json:"relation,omitempty"`
+	IssueID  int64  `json:"issueId,omitempty"`
 }
 
 // BlockedBy excludes outward, unrelated and undirected links.

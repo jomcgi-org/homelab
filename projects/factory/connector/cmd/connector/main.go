@@ -355,6 +355,13 @@ func run(log *slog.Logger) error {
 	eng.NotifyOutage = func(ctx context.Context, phase string) error {
 		return notifier.Notify(ctx, "error", notify.Text{Key: "itsaplan-outage/" + phase, Title: "Factory itsaplan outage", Status: "failed"})
 	}
+	eng.NotifyTriageDigest = func(ctx context.Context, day string, issueID int64, changes int) error {
+		text := notify.Text{Key: "triage-digest/" + day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(changes, 9999)}
+		if issueID > 0 {
+			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", issueID)
+		}
+		return notifier.Notify(ctx, "info", text)
+	}
 
 	// Wait for the writer lock: during a Recreate rollout the old pod may
 	// still hold it.

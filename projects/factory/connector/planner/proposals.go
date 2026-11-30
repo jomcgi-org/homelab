@@ -152,6 +152,13 @@ func exactObject(raw []byte, fields map[string]any) bool {
 	return len(fields) == 0
 }
 
+// MaxSummaryBytes bounds one index summary, and MaxRank one ranking
+// (HOME-386 compact index).
+const (
+	MaxSummaryBytes = 320
+	MaxRank         = 1000
+)
+
 type Action struct {
 	Op, Target, Reason string
 	Args               json.RawMessage
@@ -162,6 +169,8 @@ func validArgs(a Action) bool {
 	var priority string
 	var position *float64
 	var partition [][]int
+	var summary, size string
+	var order []string
 	switch a.Op {
 	case "delegate", "cancel", "grant_round", "recut":
 	case "set_priority":
@@ -170,6 +179,10 @@ func validArgs(a Action) bool {
 		fields["position"] = &position
 	case "split":
 		fields["partition"] = &partition
+	case "index":
+		fields["summary"], fields["size"] = &summary, &size
+	case "rank":
+		fields["order"] = &order
 	default:
 		return false
 	}
@@ -177,6 +190,21 @@ func validArgs(a Action) bool {
 		return false
 	}
 	switch a.Op {
+	case "index":
+		return (size == "S" || size == "M" || size == "L") && strings.TrimSpace(summary) != "" &&
+			len(summary) <= MaxSummaryBytes && !strings.ContainsFunc(summary, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
+	case "rank":
+		if len(order) == 0 || len(order) > MaxRank {
+			return false
+		}
+		seen := map[string]bool{}
+		for _, key := range order {
+			if seen[key] || !issueKeyShape.MatchString(key) {
+				return false
+			}
+			seen[key] = true
+		}
+		return true
 	case "set_priority":
 		return priority == "low" || priority == "medium" || priority == "high"
 	case "move":
