@@ -57,5 +57,5 @@ kubectl -n argocd rollout status deploy/argocd-server --timeout=5m
 kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=5m
 
 # 3. The parent Application. From here ArgoCD owns the cluster.
-apply <"${ROOT}/projects/factory-cluster/factory-root-application.yaml"
+apply <"${ROOT}/projects/home-cluster/factory-root-application.yaml"
 echo "factory-root applied; watch: kubectl -n argocd get applications -w"

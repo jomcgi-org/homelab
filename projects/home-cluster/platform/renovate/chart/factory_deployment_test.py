@@ -46,10 +46,9 @@ def _render() -> list[dict]:
 
 def test_factory_root_reaches_the_shared_chart_and_namespace_policy():
     cluster = ROOT / "projects/home-cluster"
-    anchor = ROOT / "projects/factory-cluster"
-    parent = _load(anchor / "factory-root-application.yaml")
-    assert parent["spec"]["source"]["path"] == "projects/factory-cluster/root"
-    root = _load(anchor / "root/root-application.yaml")
+    parent = _load(cluster / "factory-root-application.yaml")
+    assert parent["spec"]["source"]["path"] == "projects/home-cluster/root"
+    root = _load(cluster / "root/root-application.yaml")
     assert root["spec"]["source"]["path"] == "projects/home-cluster"
     assert "./platform" in _load(cluster / "kustomization.yaml")["resources"]
     assert "./renovate" in _load(FACTORY / "kustomization.yaml")["resources"]

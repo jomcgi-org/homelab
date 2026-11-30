@@ -1,0 +1,27 @@
+# Parent of the home cluster's root Application, the one object applied by
+# hand (by projects/home-cluster/bootstrap-gitops.sh). It syncs only root/, so a
+# bad commit to the root is repaired by the next commit there.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: factory-root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/jomcgi-org/homelab.git
+    targetRevision: HEAD
+    path: projects/home-cluster/root
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
