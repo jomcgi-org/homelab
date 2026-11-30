@@ -234,15 +234,8 @@
       "matchFileNames": ["pyproject.toml", "bazel/requirements/overrides.txt"]
     },
     {
-      "description": "First-party charts and the manual mcp-stack mirror are maintained outside Renovate.",
-      "matchPackageNames": [
-        "ghcr.io/jomcgi/homelab/charts/embervm",
-        "ghcr.io/jomcgi/homelab/charts/scotland-connector",
-        "ghcr.io/jomcgi/homelab/charts/context-forge",
-        "ghcr.io/jomcgi/homelab/charts/inference",
-        "ghcr.io/jomcgi/homelab/charts/oci-model-cache-operator",
-        "ghcr.io/jomcgi/homelab/charts/mcp-stack"
-      ],
+      "description": "First-party charts are maintained outside Renovate.",
+      "matchPackageNames": ["ghcr.io/jomcgi/homelab/charts/scotland-connector"],
       "enabled": false
     },
     {

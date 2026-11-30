@@ -92,9 +92,9 @@ def test_chart_lock_is_ignored():
 
 
 def test_source_entries_key_on_chart_name_not_directory(tmp_path):
-    """homelab-library lives in `.../homelab-library/chart`, cf-ingress in
-    `.../cf-ingress-library`. Keying on the directory makes every member look
-    both added and removed, i.e. every chart permanently stale."""
+    """homelab-library lives in `.../homelab-library/chart`. Keying on the
+    directory makes every member look both added and removed, i.e. every chart
+    permanently stale."""
     chart_dir = tmp_path / "chart"
     (chart_dir / "templates").mkdir(parents=True)
     (chart_dir / "Chart.yaml").write_text("name: homelab-library\nversion: 0.6.0\n")

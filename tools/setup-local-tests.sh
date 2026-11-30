@@ -38,10 +38,10 @@ if not (state/version/'go/bin/go').is_file():
     (state/version).mkdir(exist_ok=True)
     with tarfile.open(path) as source:
         source.extractall(state/version, filter='data')
-config = (repo/'bazel/erlang/repositories.bzl').read_text()
-block = config[config.index('name = "protoc_linux_x86_64"'):]
-url = re.search(r'urls = \["([^"]+)"\]', block)[1]
-checksum = re.search(r'sha256 = "([0-9a-f]+)"', block)[1]
+# protoc for regenerating checked-in .pb.go files (for example
+# projects/platform-factory/substrate/egress-scan/gate/ateapi/generate.sh).
+url = 'https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-linux-x86_64.zip'
+checksum = '6930ebf62bd4ea607b98fff052596c6ee564b9835b4ce172c75a3f53ae9d91b7'
 protoc_dir = state/('protoc-'+checksum[:12])
 if not (protoc_dir/'bin/protoc').is_file():
     archive = state/'protoc.zip'

@@ -92,7 +92,6 @@ def test_backups_can_be_disabled():
     docs = documents(render("factory", CHART, "cnpg.backup.enabled=false"))
     assert "backup" not in docs["Cluster", "authentik-pg"]["spec"]
     assert ("ScheduledBackup", "authentik-pg-daily") not in docs
-    assert ("OnePasswordItem", "authentik-pg-backup-gcs") not in docs
 
 
 def test_s3_requires_an_endpoint():

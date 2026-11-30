@@ -13,17 +13,6 @@
 # still needs the existing authentik-secrets; its 1Password copy and restore
 # drills remain on #7952. Never regenerate it or the OIDC client secrets.
 
-blueprintsDirectory: factory-blueprints
-
-grimoireOidc:
-  enabled: false
-
-grimoireDiscordSource:
-  enabled: false
-
-platformManagement:
-  enabled: false
-
 authentik:
   global:
     # Both pods read authentik-secrets through envFrom, only at start, and the
@@ -158,7 +147,6 @@ cnpg:
   # restore drills remain on #7952 (projects/factory-cluster/README.md).
   backup:
     enabled: true
-    provider: s3
     destinationPath: s3://authentik-pg-backups/
     serverName: authentik-pg-v1
     endpointURL: http://garage.garage.svc:3900

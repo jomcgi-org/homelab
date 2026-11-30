@@ -4,9 +4,6 @@ image:
   tag: "44.14.10-full"
   pullPolicy: IfNotPresent
 
-# The factory overlay uses Kubernetes Jobs. The CronWorkflow default served the
-# retired hub.
-workloadKind: CronWorkflow
 schedule: "0 4 * * *"
 timezone: America/Vancouver
 suspend: false
@@ -31,8 +28,6 @@ workspace:
   sizeLimit: 4Gi
 
 apkoLockMaintenance:
-  # #7186 may enable this only after the App-bound evidence gate is enforced.
-  automerge: false
   schedule: "0 1 * * 1"
   timezone: America/Vancouver
   suspend: false

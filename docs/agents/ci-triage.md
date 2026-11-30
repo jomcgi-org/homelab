@@ -77,8 +77,8 @@ M tests` line (`docs/agents/reference.md`, Commands).
 ## Retrigger discipline
 
 Never retrigger a red run before reading the failing log and naming the
-failure. A red `pr-checks` run whose bazel summary looks green is usually the
-Elixir mix test genrule failing inside the build. A known flake that recurs is
+failure. A red `pr-checks` run whose bazel summary looks green is usually a
+build action failing inside the build. A known flake that recurs is
 still new evidence, not the same flake.
 
 Fix a flaky test at its cause. Do not skip it, or make it pass with a sleep, a

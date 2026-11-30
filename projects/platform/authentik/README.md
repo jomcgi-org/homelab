@@ -45,69 +45,24 @@ The database password is generated and managed by CloudNativePG through the
 `authentik-pg-app` Secret. The authentik chart reads that password by reference,
 so it is never committed to this repository.
 
-The Gateway API route publishes the Authentik login interface at
-`https://auth.jomcgi.dev`. Blueprints define separate OAuth2 providers and
-applications for `dev`, `kargo`, `preview`, `moving` and `grimoire`. The MCP
-blueprint updates the existing `mcp-friends` provider's mappings and application
-gate, and creates the `mcp-agents` client-credentials provider and application.
-The browser lanes use their own policy bindings; the agent lane is bound to
-`kg-agents`.
-
-Grimoire's provider and invitation-required enrollment flow are included by
-default. `grimoireLinkEnrollment` gates the separate campaign-link flow;
-`platformManagement` is enabled by default and adds protected profile claims.
-The optional platform enrollment flow was retired in #7075. Its former shared
-Grimoire profile mapping remains management-owned with the same object identity.
-
-`grimoireDiscordSource` (off in the base and factory values; the retired hub
-enabled it on 2026-11-12, #7461) splices a Discord OAuth source,
-a verified-email enrollment gate and a Grimoire-only sign-in flow into the
-Grimoire blueprint, and points the Grimoire provider at that flow. Every other
-application keeps the shared default login. It reads `client-id` and
-`client-secret` from the 1Password item at `grimoireDiscordSource.itemPath`,
-`vaults/k8s-homelab/items/discord-bosun`: the shared Bosun Discord
-application, whose redirect is
-`https://auth.jomcgi.dev/source/oauth/callback/discord/`. Discord identities
-match by account id only, never by email, and create external users under the
-`grimoire` path with no group.
-
-With the flag off, the Grimoire blueprint contains only a splice-marker
-comment: no Discord source, OnePasswordItem or environment reference is
-rendered. An overlay that enables it must give the server and worker required
-references to the `grimoire-discord-oauth` Secret, so a pod waits for the
-Secret and the change rolls the pods; a newly created Secret alone would not
-restart them.
-Joe registered the application, provisioned the credentials and approved
-enablement on 2026-11-12. Any Discord account with a verified email can now
-enrol, and campaign creation is open to every account while platform
-enforcement is off. Disposable-account checks of the live flow, campaign-creation
-restrictions and the invitation/platform-auth decisions remain in #7461.
-
-The source contract was checked against Authentik's pinned
-[`version/2026.5.6`](https://github.com/goauthentik/authentik/tree/version/2026.5.6):
-`authentik/sources/oauth/views/callback.py` supplies `info` to property mappings
-and `oauth_userinfo` to the flow policy context; `core/sources/flow_manager.py`
-carries that context into enrollment. `sources/oauth/types/discord.py` requests
-`email` and `identify`. `stages/identification/stage.py` validates the embedded
-password against the selected stage's backends. These source checks and real-Helm
-render tests do not establish a working Discord sign-in; disposable-account
-validation of the live flow is still outstanding.
+The edge Gateway publishes the Authentik login interface at
+`https://factory-auth.jomcgi.dev` and blocks the admin interface and the
+initial-setup flow (`projects/platform-factory/edge/`). The blueprints in
+`factory-blueprints/` define the factory providers, applications, groups and
+social sources. The retired hub's blueprint set (`dev`, `kargo`, `preview`,
+`moving`, `grimoire` and MCP) is at tag `hub-final`.
 
 authentik serves discovery per application at
-`/application/o/<slug>/.well-known/openid-configuration`. Ember's browser SSO
-remains intentionally unconfigured under ADR 032.
+`/application/o/<slug>/.well-known/openid-configuration`.
 
 Friend applications should use separate HTTPRoutes with Envoy OIDC policies.
 Do not attach those policies to the Authentik route itself or the login flow
 will recurse.
 
-Two properties of the published surface are worth knowing before changing it.
-Cloudflare Access covers `auth.jomcgi.dev/if/admin*`, which is the admin
-console, not the admin API: `/api/v3` is authorized by authentik session or
-token, so MFA on the account is the control that matters, not the edge path
-rule. And the login flow and the setup flow share the
-`/api/v3/flows/executor/` prefix, so the login endpoint cannot be gated by
-path without breaking authentication for everyone.
+The login flow and the setup flow share the `/api/v3/flows/executor/` prefix,
+so the login endpoint cannot be gated by path without breaking authentication
+for everyone. `/api/v3` is authorized by authentik session or token, so MFA on
+the account is the control that matters.
 
 authentik ships no CRDs. Declarative configuration is done with blueprints,
 mounted through `blueprints.configMaps` or `blueprints.secrets` and applied by

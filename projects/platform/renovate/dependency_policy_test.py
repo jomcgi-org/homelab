@@ -24,7 +24,7 @@ def _render(*values_files: str) -> list[dict]:
         "renovate",
         str(HERE),
         "--namespace",
-        "monolith-workflows",
+        "renovate",
     ]
     for name in values_files:
         argv.extend(["--values", str(HERE / name)])
@@ -35,12 +35,13 @@ def _render(*values_files: str) -> list[dict]:
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
 
 
-def _cron_suspensions(docs: list[dict]) -> dict[str, bool]:
-    return {
-        doc["metadata"]["name"]: doc["spec"]["suspend"]
-        for doc in docs
-        if doc.get("kind") == "CronWorkflow"
-    }
+def _factory() -> list[dict]:
+    return _render("values.yaml", "values-factory.yaml")
+
+
+def _cron_job_container(docs: list[dict], name: str) -> dict:
+    job = next(d for d in docs if d.get("kind") == "CronJob" and d["metadata"]["name"] == name)
+    return job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
 
 
 @pytest.mark.parametrize(
@@ -552,14 +553,7 @@ def _dependency_is_disabled(
 
 def test_first_party_chart_exclusions_match_extracted_oci_names():
     config = json.loads((ROOT / "renovate.json").read_text())
-    charts = (
-        "embervm",
-        "scotland-connector",
-        "context-forge",
-        "inference",
-        "oci-model-cache-operator",
-    )
-    for chart in charts:
+    for chart in ("scotland-connector",):
         # Renovate 44.14.10 lib/modules/manager/argocd/extract.ts processSource
         # emits registryURL/chart as depName with datasource=docker for an OCI
         # repoURL, including protocol-less ghcr.io/jomcgi/homelab/charts.
@@ -585,27 +579,6 @@ def test_first_party_chart_exclusions_match_extracted_oci_names():
             assert not _dependency_is_disabled(config, chart, upstream_name), (
                 upstream_name
             )
-
-
-def test_mirrored_helmv3_chart_stays_disabled_without_excluding_upstream():
-    config = json.loads((ROOT / "renovate.json").read_text())
-    # Renovate 44.14.10 helmv3/extract.ts keeps the Chart.yaml dependency's
-    # bare depName. helmv3/utils.ts parseRepository qualifies OCI packageName.
-    # context-forge-gateway/chart/Chart.yaml declares mcp-stack 1.0.7 from
-    # oci://ghcr.io/jomcgi/homelab/charts, with a manual mirror update procedure.
-    assert _dependency_is_disabled(
-        config, "mcp-stack", "ghcr.io/jomcgi/homelab/charts/mcp-stack"
-    ), "Mirrored mcp-stack must stay disabled by its helmv3 packageName"
-    for package_name in (
-        "mcp-stack",
-        "ghcr.io/ibm/mcp-context-forge/mcp-stack",
-        "ghcr.io/jomcgi/other/charts/mcp-stack",
-        "ghcr.io/jomcgi/homelab/charts-other/mcp-stack",
-        "registry.example.com/jomcgi/homelab/charts/mcp-stack",
-    ):
-        assert not _dependency_is_disabled(config, "mcp-stack", package_name), (
-            package_name
-        )
 
 
 def test_upstream_chart_dependencies_remain_enabled():
@@ -675,7 +648,7 @@ def test_active_managers_and_upstream_chart_updates_remain_available():
         for rule in config["packageRules"]
         if rule.get("enabled") is False
     ] == [
-        "First-party charts and the manual mcp-stack mirror are maintained outside Renovate.",
+        "First-party charts are maintained outside Renovate.",
         (
             "Self-referential git sources (deploy values pulled from our own repo) "
             "are not upgrade targets."
@@ -686,7 +659,7 @@ def test_active_managers_and_upstream_chart_updates_remain_available():
 
 
 def test_all_lock_jobs_request_platform_merge_without_approving():
-    docs = _render("values.yaml", "values-gke.yaml")
+    docs = _factory()
     data = next(
         d["data"]
         for d in docs
@@ -694,7 +667,7 @@ def test_all_lock_jobs_request_platform_merge_without_approving():
     )
     script = data["maintain.sh"]
     publisher = data["pull-request.mjs"]
-    assert "for mode in apko python atlas helm op claude" in script
+    assert script.rstrip().endswith("maintain apko")
     assert "//bazel/requirements:runtime -- --upgrade --no-build" in script
     assert "//bazel/requirements:requirements.all -- --upgrade --no-build" in script
     assert "enablePullRequestAutoMerge" in publisher
@@ -704,10 +677,6 @@ def test_all_lock_jobs_request_platform_merge_without_approving():
     assert 'pull.user.type !== "Bot"' in publisher
     assert "hold|blocked|needs-human|do-not-merge|manual|agent-skip" in publisher
     assert 'labels: ["dependencies"]' in publisher
-    assert _cron_suspensions(docs) == {
-        "renovate": True,
-        "renovate-apko-lock-maintenance": True,
-    }
 
 
 def _custom_extract(config: dict, filename: str, content: str) -> list[dict]:
@@ -772,7 +741,6 @@ def test_two_line_bazelversion_and_module_toolchains_are_extracted():
     "values_files",
     [
         ("values.yaml",),
-        ("values.yaml", "values-gke.yaml"),
         ("values.yaml", "values-factory.yaml"),
     ],
 )
@@ -780,7 +748,6 @@ def test_overlays_are_scanned_and_python_regeneration_is_root_only(values_files)
     config = json.loads((ROOT / "renovate.json").read_text())
     for path in (
         "projects/platform/cloudflare-gateway/values.yaml",
-        "projects/platform/renovate/values-gke.yaml",
         "projects/platform/renovate/values-factory.yaml",
     ):
         assert any(
@@ -805,20 +772,9 @@ def test_overlays_are_scanned_and_python_regeneration_is_root_only(values_files)
     helm = [r for r in config["packageRules"] if r.get("matchManagers") == ["helmv3"]]
     assert helm[0]["postUpdateOptions"] == ["helmUpdateSubChartArchives"]
     # Check the effective runner after Helm resolves the shared container
-    # template, for both the hub workflows and the factory Job.
-    workload = next(
-        doc
-        for doc in _render(*values_files)
-        if doc["kind"] in {"CronWorkflow", "CronJob"}
-        and doc["metadata"]["name"] == "renovate"
-    )
-    assert "bump-renovated-chart" not in json.dumps(workload)
-    if workload["kind"] == "CronJob":
-        container = workload["spec"]["jobTemplate"]["spec"]["template"]["spec"][
-            "containers"
-        ][0]
-    else:
-        container = workload["spec"]["workflowSpec"]["templates"][0]["container"]
+    # template.
+    container = _cron_job_container(_render(*values_files), "renovate")
+    assert "bump-renovated-chart" not in json.dumps(container)
     env = {entry["name"]: entry for entry in container["env"]}
     assert env["RENOVATE_REPOSITORIES"]["value"] == "jomcgi-org/homelab"
     assert json.loads(env["RENOVATE_ALLOWED_COMMANDS"]["value"]) == [
@@ -840,9 +796,11 @@ def test_envoy_family_is_held_but_cloudflared_and_other_upstreams_are_eligible()
         assert _dependency_is_disabled(config, name)
     for name in ("cloudflare/cloudflared", "docker.io/istio/proxyv2", "node", "pnpm"):
         assert not _dependency_is_disabled(config, name)
-    assert _dependency_is_disabled(config, "ghcr.io/jomcgi/homelab/projects/monolith")
+    assert _dependency_is_disabled(
+        config, "ghcr.io/jomcgi/homelab/projects/factory/connector"
+    )
     assert not _dependency_is_disabled(
-        config, "ghcr.io/upstream/homelab/projects/monolith"
+        config, "ghcr.io/upstream/homelab/projects/factory/connector"
     )
 
 
@@ -1082,10 +1040,10 @@ def test_custom_atlas_and_op_preserve_binary_flavour_and_skip_downgrades():
 
 
 @pytest.mark.parametrize("generator_exit", [3, 17])
-def test_failed_or_held_maintenance_never_pushes_and_other_modes_continue(
+def test_failed_or_held_maintenance_never_pushes(
     tmp_path, generator_exit
 ):
-    docs = _render("values.yaml", "values-gke.yaml")
+    docs = _factory()
     data = next(
         d["data"]
         for d in docs
@@ -1114,11 +1072,16 @@ def test_failed_or_held_maintenance_never_pushes_and_other_modes_continue(
             + "\n"
         )
         stub.chmod(0o755)
+    token_dir = tmp_path / "token"
+    token_dir.mkdir()
+    (token_dir / "token").write_text("mock-token")
+    (token_dir / "git-author").write_text("bot <bot@example.test>")
     script = tmp_path / "maintain.sh"
     script.write_text(
         data["maintain.sh"]
         .replace("/tmp/dependency-maintenance", str(workspace))
         .replace("/tmp/renovate-git-askpass", str(tmp_path / "askpass"))
+        .replace("/var/run/renovate-token", str(token_dir))
     )
     result = subprocess.run(
         ["bash", str(script)],
@@ -1131,14 +1094,10 @@ def test_failed_or_held_maintenance_never_pushes_and_other_modes_continue(
         text=True,
         timeout=20,
     )
-    assert result.returncode == 1, result.stderr
+    assert result.returncode != 0, result.stderr
     output = log.read_text()
     assert "apko bazel run" in output
     assert "apko git commit" not in output and "apko git push" not in output
-    assert "helm git commit" not in output and "helm git push" not in output
-    for mode in ("python", "atlas", "op", "claude"):
-        assert f"{mode} git push" in output
-        assert f"{mode} node /opt/renovate-apko/pull-request.mjs publish" in output
 
 
 def test_bot_pr_with_human_ownership_is_never_rewritten_or_armed():
@@ -1340,13 +1299,7 @@ def test_app_token_minting_verifies_identity_and_never_logs_credentials(tmp_path
 
 
 def test_native_uv_artifacts_cannot_execute_source_build_backends():
-    docs = _render("values.yaml", "values-gke.yaml")
-    workflow = next(
-        d
-        for d in docs
-        if d.get("kind") == "CronWorkflow" and d["metadata"]["name"] == "renovate"
-    )
-    env = workflow["spec"]["workflowSpec"]["templates"][0]["container"]["env"]
+    env = _cron_job_container(_factory(), "renovate")["env"]
     custom = next(
         row["value"] for row in env if row["name"] == "RENOVATE_CUSTOM_ENV_VARIABLES"
     )
@@ -1388,9 +1341,9 @@ def test_publisher_preflight_preserves_armed_or_queued_prs(state, expected):
 
 
 def test_maintenance_automerge_requires_an_explicit_activation_flag():
-    # Exercise the rendered publisher that existing/manual workflows can load.
+    # Exercise the rendered publisher that the maintenance Job loads.
     # Missing, false and malformed flags must never even query merge state.
-    docs = _render("values.yaml", "values-gke.yaml")
+    docs = _factory()
     source = next(
         doc["data"]["pull-request.mjs"]
         for doc in docs
@@ -1441,37 +1394,7 @@ def test_maintenance_automerge_requires_an_explicit_activation_flag():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_default_and_hub_workflows_cannot_enable_maintenance_automerge(tmp_path):
-    for values in (("values.yaml",), ("values.yaml", "values-gke.yaml")):
-        docs = _render(*values)
-        workflow = next(
-            doc
-            for doc in docs
-            if doc.get("kind") == "CronWorkflow"
-            and doc["metadata"]["name"] == "renovate-apko-lock-maintenance"
-        )
-        env = workflow["spec"]["workflowSpec"]["templates"][0]["container"]["env"]
-        assert [
-            row.get("value")
-            for row in env
-            if row["name"] == "MAINTENANCE_AUTOMERGE_ENABLED"
-        ] == ["false"]
-
-    # Prove the documented owner opt-in reaches the actual consumer, rather
-    # than introducing a flag that is permanently inert or shadowed by defaults.
-    activation = tmp_path / "activation.yaml"
-    activation.write_text("apkoLockMaintenance:\n  automerge: true\n")
-    docs = _render("values.yaml", "values-gke.yaml", str(activation))
-    workflow = next(
-        doc
-        for doc in docs
-        if doc.get("kind") == "CronWorkflow"
-        and doc["metadata"]["name"] == "renovate-apko-lock-maintenance"
-    )
-    env = workflow["spec"]["workflowSpec"]["templates"][0]["container"]["env"]
-    assert [
-        row.get("value")
-        for row in env
-        if row["name"] == "MAINTENANCE_AUTOMERGE_ENABLED"
-    ] == ["true"]
-    assert workflow["spec"]["suspend"] is True
+def test_maintenance_job_never_enables_automerge():
+    # The publisher fails closed while the flag is unset (tested above).
+    env = _cron_job_container(_factory(), "renovate-apko-lock-maintenance")["env"]
+    assert "MAINTENANCE_AUTOMERGE_ENABLED" not in {row["name"] for row in env}

@@ -56,7 +56,3 @@ kargo:
 # The hub's Scotland connector pipeline.
 promotion:
   enabled: false
-
-# The hub's private.jomcgi.dev/app/kargo route.
-cfIngress:
-  enabled: false

@@ -46,32 +46,6 @@ data:
           http:
             endpoint: 0.0.0.0:4318
       {{- end }}
-      {{- if .Values.httpcheck.enabled }}
-      # Component type is http_check, not httpcheck. The receiver was renamed to
-      # match snake_case; httpcheck still resolves but only as a deprecated
-      # alias that logs a warning, so it is not safe to depend on.
-      http_check:
-        collection_interval: {{ .Values.httpcheck.intervalSeconds }}s
-        targets:
-          {{- range .Values.httpcheck.targets }}
-          {{- if kindIs "string" . }}
-          - endpoint: {{ . | quote }}
-            method: GET
-          {{- /* A structured target with enabled: false stays staged until the CA mount is on. hasKey preserves an explicit false. */}}
-          {{- else if or (not (hasKey . "enabled")) .enabled $.Values.httpcheck.caMount.enabled }}
-          - endpoint: {{ .endpoint | quote }}
-            method: {{ .method | default "GET" }}
-            {{- with .tls }}
-            tls:
-              {{- toYaml . | nindent 14 }}
-            {{- end }}
-          {{- end }}
-          {{- end }}
-          {{- if .Values.loom.enabled }}
-          - endpoint: {{ .Values.loom.probeEndpoint | quote }}
-            method: GET
-          {{- end }}
-      {{- end }}
 
     processors:
       # memory_limiter runs FIRST in every pipeline. Without one, a collector
@@ -279,11 +253,11 @@ data:
           exporters: [{{ $hcExporter }}]
         {{- end }}
         {{- $otlpMetrics := and .Values.allowedServices .Values.otlpMetrics }}
-        {{- if or .Values.httpcheck.enabled $otlpMetrics }}
+        {{- if $otlpMetrics }}
         # Allow OTLP metrics only when at least one service is already opted in
-        # to the shared receiver. Probe-only renders remain closed to OTLP.
+        # to the shared receiver.
         metrics:
-          receivers: [{{ if .Values.httpcheck.enabled }}http_check{{ if $otlpMetrics }}, {{ end }}{{ end }}{{ if $otlpMetrics }}otlp{{ end }}]
+          receivers: [otlp]
           processors: [memory_limiter{{ if .Values.environment }}, resource/environment{{ end }}, batch]
           exporters: [{{ $hcMetricsExporter }}]
         {{- end }}

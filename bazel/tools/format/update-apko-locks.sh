@@ -12,7 +12,7 @@ cd "${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}"
 # out as linux_arm64: the wrong CPU on an amd64 Linux box, and on a Mac a binary
 # that cannot run at all, failing with "cannot execute binary file: Exec format
 # error". Keep pinning the host platform so a future registration cannot do it
-# again; the renovate-apko-lock-maintenance CronWorkflow forces linux_x86_64
+# again; the renovate-apko-lock-maintenance CronJob forces linux_x86_64
 # for the same reason.
 case "$(uname -s)" in
 Darwin) exec_platform="//bazel/tools/platforms:darwin_aarch64" ;;
@@ -32,13 +32,13 @@ trap 'rm -f "$out"' EXIT
 while IFS= read -r config; do
 	# apko records the config path into the lock's `name` field verbatim, so a
 	# leading "./" from `find .` would rewrite that field in every lock, and the
-	# renovate-apko-lock-maintenance CronWorkflow (which finds without the dot)
+	# renovate-apko-lock-maintenance CronJob (which finds without the dot)
 	# would flip them all back on its next run. Strip it so both agree.
 	config="${config#./}"
 
 	# A real apko config has a top-level `contents:` block. The find below also
 	# matches Helm templates that merely BEGIN with "apko-" (the renovate
-	# apko-lock CronWorkflow and its ConfigMap), which are Kubernetes manifests
+	# apko-lock maintenance ConfigMap), which are Kubernetes manifests
 	# apko can never resolve. Left in, they failed on every run, and because this
 	# script exits non-zero when ANY config fails, the update-apko-locks
 	# pre-commit hook rejected every commit that touched any apko.yaml anywhere
@@ -78,7 +78,7 @@ done < <(
 	# to whatever Wolfi ships today, and each rewritten lock re-bakes that
 	# guest's multi-GB rootfs on every brick. Committing one apko.yaml should not
 	# quietly drag a fleet-wide re-bake along with it. Keeping everything current
-	# is the renovate-apko-lock-maintenance CronWorkflow's job, on its own
+	# is the renovate-apko-lock-maintenance CronJob's job, on its own
 	# schedule, where the resulting diff gets reviewed as its own change.
 	if [ "$#" -gt 0 ]; then
 		printf '%s\n' "$@"

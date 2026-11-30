@@ -1,32 +1,3 @@
-# Path-based private ingress. Off by default; values-factory.yaml sets the
-# factory route.
-#
-# `enabled` gates the ArgoCD UI route.
-cfIngress:
-  enabled: false
-  tier: trusted
-  hostname: private.jomcgi.dev
-  pathPrefix: /app/argocd
-  serviceName: argocd-server
-  servicePort: 80
-  gateway:
-    name: cloudflare-ingress
-    namespace: envoy-gateway-system
-  # GitHub push webhook ingress, gated separately from the UI route.
-  #
-  # Deliberately NO SecurityPolicy on this route: GitHub bypasses Cloudflare
-  # Access at the edge via the "Github Webhooks" Access app's IP-allowlist
-  # Bypass policy and sends no Access JWT, so a cf-access SecurityPolicy would
-  # reject every real delivery. The edge IP allowlist is the access control,
-  # and ArgoCD treats the hook as an unsigned refresh trigger.
-  githubWebhook:
-    enabled: false
-    # The gateway rewrites the external /webhooks/github/argocd path to
-    # argocd-server's real webhook endpoint. That endpoint sits under
-    # server.rootpath, so a values file that changes rootpath must point this
-    # at the matching path.
-    rewritePrefix: /api/webhook
-
 argo-cd:
   # Supported 3.3 patch line includes upstream #28201 (live status replay).
   # The 9.5 chart line supplies matching 3.3 CRDs; keep its patch image current.

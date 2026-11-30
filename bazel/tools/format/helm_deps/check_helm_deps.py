@@ -79,9 +79,9 @@ def tarball_entries(raw: bytes) -> tuple[dict[str, bytes], str | None]:
 def chart_name(chart_dir: Path) -> str:
     """The chart's declared name, which is what `helm package` keys members by.
 
-    NOT the directory name. `homelab-library` lives in `.../homelab-library/chart`
-    and `cf-ingress` in `.../cf-ingress-library`, so keying on the directory makes
-    every member look both added and removed, and every chart look stale.
+    NOT the directory name. `homelab-library` lives in `.../homelab-library/chart`,
+    so keying on the directory makes every member look both added and removed,
+    and every chart look stale.
     """
     match = re.search(
         r"^name:\s*(\S+)", (chart_dir / "Chart.yaml").read_text(), re.MULTILINE

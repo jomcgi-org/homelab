@@ -89,9 +89,6 @@ sh_test(
     ],
     data = [
         "docs/agents/stpa.md",
-        "//projects:platform/STPA.md",
-        "//projects:platform/stpa/security.json",
-        "//projects:platform/stpa/structure.json",
         "@jq_toolchains//:resolved_toolchain",
     ],
 )

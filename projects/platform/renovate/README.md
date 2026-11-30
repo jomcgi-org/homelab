@@ -115,10 +115,9 @@ A queued PR can have an empty `autoMergeRequest`.
    time on HOME-88. Complete this check before rollout and repeat it after
    the first daily scan under the new policy before relying on manual landing.
 
-The chart's default CronWorkflow mode keeps its separate default-off
-`MAINTENANCE_AUTOMERGE_ENABLED` flag. #7945 superseded its old
-dependency-evidence rollout instructions. The separate CI credential isolation
-work is [#7005](https://github.com/jomcgi-org/homelab/issues/7005).
+The maintenance CronJob does not set `MAINTENANCE_AUTOMERGE_ENABLED`, so its
+publisher never arms auto-merge. The separate CI credential isolation work is
+[#7005](https://github.com/jomcgi-org/homelab/issues/7005).
 
 ## Network
 

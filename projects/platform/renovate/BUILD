@@ -16,7 +16,7 @@ argocd_app(
     name = "renovate",
     chart = "projects/platform/renovate",
     chart_files = ":chart",
-    namespace = "monolith-workflows",
+    namespace = "renovate",
     release_name = "renovate",
     tags = [
         "helm",
@@ -24,23 +24,6 @@ argocd_app(
     ],
     values_files = [
         "values.yaml",
-    ],
-)
-
-argocd_app(
-    name = "renovate-gke",
-    chart = "projects/platform/renovate",
-    chart_files = ":chart",
-    namespace = "monolith-workflows",
-    release_name = "renovate",
-    tags = [
-        "helm",
-        "template",
-    ],
-    target_suffix = "_gke",
-    values_files = [
-        "values.yaml",
-        "values-gke.yaml",
     ],
 )
 

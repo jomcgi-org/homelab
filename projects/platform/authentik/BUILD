@@ -57,99 +57,13 @@ py_test(
 )
 
 # Hand-written test target because this directory is gazelle-excluded for Python.
-# The `data` glob materializes the blueprints/*.yaml files as runfiles so the
+# The `data` glob materializes the factory-blueprints/*.yaml files as runfiles so the
 # test can read them during execution. See blueprint_tags_test.py for why this
 # test exists: it guards against malformed !Env tags breaking blueprints discovery.
 py_test(
     name = "blueprint_tags_test",
     srcs = ["blueprint_tags_test.py"],
-    data = glob([
-        "blueprints/*.yaml",
-        "factory-blueprints/*.yaml",
-        "dev/mcp-recovery.yaml",
-    ]),
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-# Guards the operators group entitlement and the single-writer ownership of
-# the intended human's memberships. See operator_membership_test.py.
-py_test(
-    name = "operator_membership_test",
-    srcs = ["operator_membership_test.py"],
-    data = glob(["blueprints/*.yaml"]),
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "grimoire_refresh_test",
-    srcs = ["grimoire_refresh_test.py"],
-    data = ["blueprints/grimoire-auth.yaml"],
-    deps = ["@pip//pyyaml"],
-)
-
-py_test(
-    name = "grimoire_join_enrollment_test",
-    srcs = ["grimoire_join_enrollment_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.yaml",
-        "@multitool//tools/helm",
-    ] + glob([
-        "templates/**/*",
-        "charts/**/*",
-        "blueprints/*.yaml",
-        "optional/*.yaml",
-    ]),
-    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "grimoire_discord_source_test",
-    srcs = ["grimoire_discord_source_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.yaml",
-        "@multitool//tools/helm",
-    ] + glob([
-        "templates/**/*",
-        "charts/**/*",
-        "blueprints/*.yaml",
-        "optional/*.yaml",
-    ]),
-    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "platform_management_test",
-    srcs = ["platform_management_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.yaml",
-        "@multitool//tools/helm",
-    ] + glob([
-        "templates/**/*",
-        "charts/**/*",
-        "blueprints/*.yaml",
-        "optional/*.yaml",
-    ]),
-    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    data = glob(["factory-blueprints/*.yaml"]),
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

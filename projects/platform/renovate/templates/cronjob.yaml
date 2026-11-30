@@ -1,5 +1,4 @@
 {{- /* invariant: HOME-88-1 */ -}}
-{{- if eq .Values.workloadKind "CronJob" }}
 {{- $jobs := dict "renovate" .Values }}
 {{- if (.Values.githubApp | default dict).enabled }}
 {{- $_ := set $jobs "renovate-apko-lock-maintenance" .Values.apkoLockMaintenance }}
@@ -140,6 +139,5 @@ spec:
             - name: workspace
               emptyDir:
                 sizeLimit: {{ $job.workspaceSizeLimit | default .Values.workspace.sizeLimit }}
-{{- end }}
 {{- end }}
 {{- end }}

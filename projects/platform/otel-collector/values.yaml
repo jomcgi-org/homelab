@@ -3,45 +3,13 @@ image:
   tag: "0.159.0"
   pullPolicy: IfNotPresent
 
-# The gateway Deployment (traces, probes, backup check). A cluster that ships
+# The gateway Deployment (traces and OTLP metrics). A cluster that ships
 # only node and cluster telemetry, such as the factory home cluster, turns it
 # off; with it on and nothing else enabled it would have no pipeline at all.
 gateway:
   enabled: true
 
 replicas: 1
-
-# Opt-in defaults for #7002. The GKE overlay enables the shared checker.
-# Scheduling, image and resources retain the existing loom.backupCheck keys;
-# one job serves these targets and conditionally Loom, never two jobs.
-backupCheck:
-  enabled: false
-  targets:
-    - namespace: authentik
-      cluster: authentik-pg
-    - namespace: mcp
-      cluster: context-forge-pg
-  status:
-    enabled: false
-    configMapName: cnpg-backup-status
-
-# Enable only after #6605 has the Loom Application Synced and Healthy.
-loom:
-  enabled: false
-  # Switch to /healthz once weave-hand/loom#694 ships.
-  probeEndpoint: "http://loom-query-api.loom.svc:8080/docs"
-  namespace: loom
-  cnpgCluster: loom-pg
-  backupCheck:
-    schedule: "*/30 * * * *"
-    # Third-party Python image pinned by digest.
-    image: cgr.dev/chainguard/python@sha256:125969103add9ace8bdbad31acbb07d2e5740e065312688534f0c666a181b987
-    resources:
-      requests:
-        cpu: 10m
-        memory: 32Mi
-      limits:
-        memory: 32Mi
 
 onepassword:
   # Disabled by default so the chart renders inert outside prod.
@@ -73,22 +41,6 @@ environment: ""
 # agents, so data from two clusters stays separable within one dataset or
 # query. Empty renders nothing.
 clusterName: ""
-
-# Public health route for external metamonitoring. Disabled by default so the
-# chart renders inert; see templates/httproute.yaml for why this is a direct
-# route rather than a proxy through the public frontend.
-cfIngress:
-  enabled: false
-  tier: public
-  hostname: ""
-  pathPrefix: /health/otel-collector
-  # The health_check extension serves at the root, so the prefix is stripped.
-  rewritePrefix: /
-  serviceName: otel-collector
-  servicePort: 13133
-  gateway:
-    name: cloudflare-ingress
-    namespace: envoy-gateway-system
 
 # Services permitted to send traces, matched on resource attribute
 # service.name.
@@ -260,32 +212,6 @@ sampling:
   factory:
     serviceName: monolith-backend
     spanNamePattern: "^(swarm\\.|drain\\.|agent_sessions\\.|factory)"
-
-# Endpoints the http_check receiver probes. Empty by default. Targets may be
-# legacy URL strings or objects with endpoint, method, and tls settings.
-#
-# A structured target may carry enabled: false to stage it: the template
-# skips it while httpcheck.caMount.enabled is false and renders it once the
-# mount is on. That keeps a tls.ca_file target from ever rendering without
-# its CA volume mount, which would fail every probe for that target. String
-# targets always render.
-#
-# These probes are the only signal that leaves the cluster while
-# allowedServices is empty, and they are what replaces the SigNoz synthetic
-# monitors.
-httpcheck:
-  enabled: false
-  intervalSeconds: 60
-  targets: []
-  caMount:
-    # Opt in by setting caCert below: the chart renders the named ConfigMap
-    # from it. Keeping this off renders no ConfigMap, volume or mount.
-    enabled: false
-    configMapName: argocd-server-ca
-    key: ca.crt
-    mountPath: /etc/otel/argocd-ca/ca.crt
-    # Public PEM, rendered into the ConfigMap, required when the mount is on.
-    caCert: ""
 
 resources:
   requests:
