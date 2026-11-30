@@ -581,18 +581,24 @@ Done means verified live, so the reply then means live.
 **Joe's triage decisions (HOME-386).** With `discord.requests.decisions`,
 the chart also binds `set_priority`, `pin_rank`, `defer_issue`,
 `cancel_issue`, `add_note` and `decision_status`. Each write tool takes a
-HOME issue key and a required `rationale`. bosun-requests refuses a turn by
-anyone but Joe, an issue the triage index shows In Progress ("stop the run
-first") and a defer date that is not later than today (UTC). It inserts one
-`joe_decision` row per message, issue and field. The connector writes it as
-`joesessions` and refuses an issue that is In Progress or closed when it
-writes ([triage](../connector/triage.md) "Joe's decisions").
-`decision_status` shows each decision's state, old value and refusal.
+HOME issue key and a required `rationale`, Bosun's summary of Joe's reason.
+bosun-requests refuses a turn by anyone but Joe, an issue the triage index
+shows In Progress ("stop the run first") and a defer date that is not later
+than today (UTC). It inserts one `joe_decision` row per message, issue and
+field. The row's Discord IDs are a claim. The connector checks the message
+in the archive with `factory_connector_archive`, a login whose row security
+shows only Joe's own messages: same server and channel, at most 30 minutes
+before the row, not deleted, and it names the issue key. Then it writes as
+`joesessions` and quotes Joe's words, with the summary labelled as model
+text. It refuses an issue that is In Progress or closed when it writes
+([triage](../connector/triage.md) "Joe's decisions"). `decision_status`
+shows each decision's state, old value and refusal.
 
 | Control | Where |
 | --- | --- |
 | Only a turn by Joe's Discord user ID decides or reads decisions | `requests/mcp.go` |
-| The login may insert a decision, read `joe_decision` and read `triage_index` key and status only | connector migration `20261130160000_joe_decision.sql` |
+| The login may insert a decision, read `joe_decision` and read `triage_index` key and status only; it cannot set `joe_words`, `verified_at` or `state` | connector migration `20261130160000_joe_decision.sql` |
+| A decision applies only from a message the archive shows as Joe's | `connector/dispatch/joe_decisions.go`, `archive.Migrate` (policy `joe_own`) |
 | Only the connector holds the `joesessions` password | `connector/itsaplan/decision.go` (`Sessions`) |
 
 ### Observe tools (HOME-504)

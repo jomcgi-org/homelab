@@ -14,7 +14,9 @@ import (
 // Joe's triage decisions (HOME-386, Joe's decision of 2026-11-30): from his
 // own Discord turn, Joe sets a priority, pins a rank, defers, cancels or
 // notes an open HOME issue that is not In Progress, each with a rationale.
-// This store inserts one joe_decision row; the connector writes it to
+// This store inserts one joe_decision row. Its Discord IDs are a claim:
+// the connector checks in the message archive that Joe wrote the message
+// and that it names the issue, then writes it to
 // itsaplan as joesessions and records the old value
 // (connector/dispatch/joe_decisions.go). Only the connector holds that
 // account's password.

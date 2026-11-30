@@ -55,15 +55,15 @@ func triageDB(t *testing.T) (owner, observer *sql.DB) {
 func TestTriageShowsJoesDecisionsAndAgreement(t *testing.T) {
 	owner, db := triageDB(t)
 	for _, q := range []string{
-		`INSERT INTO joe_decision(issue_key,field,new_value,rationale,guild_id,channel_id,message_id,author_id,state,applied_at)
-		 VALUES ('HOME-1','priority','low','Cost first.','1','2','3','4','done',now()-interval '5 hours'),
-		        ('HOME-2','rank','top','Next up.','1','2','4','4','done',now()-interval '5 hours'),
-		        ('HOME-1','note','Pairs with two.','Context.','1','2','5','4','pending',NULL)`,
+		`INSERT INTO joe_decision(issue_key,field,new_value,joe_words,guild_id,channel_id,message_id,author_id,state,applied_at,rationale,verified_at)
+		 VALUES ('HOME-1','priority','low','Cost first.','1','2','3','4','done',now()-interval '5 hours','Bosun summary.',now()),
+		        ('HOME-2','rank','top','Next up.','1','2','4','4','done',now()-interval '5 hours','Bosun summary.',now()),
+		        ('HOME-1','note','Pairs with two.','Context.','1','2','5','4','pending',NULL,'Bosun summary.',NULL)`,
 		`INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result,overrides,applied_at)
 		 VALUES ('busy','set_priority','HOME-1','{"priority":"high","overrides":1}','Cost matters less than the release.','{}','done',1,now()-interval '1 hour'),
 		        ('busy','rank','HOME-2','{"decision":2}','Two waits on one.','{}','done',2,now()-interval '1 hour')`,
-		`INSERT INTO joe_decision(issue_key,field,new_value,rationale,guild_id,channel_id,message_id,author_id,state,applied_at)
-		 VALUES ('HOME-1','priority','low','Still cost first.','1','2','6','4','done',now())`,
+		`INSERT INTO joe_decision(issue_key,field,new_value,joe_words,guild_id,channel_id,message_id,author_id,state,applied_at,rationale,verified_at)
+		 VALUES ('HOME-1','priority','low','Still cost first.','1','2','6','4','done',now(),'Bosun summary.',now())`,
 	} {
 		if _, err := owner.Exec(q); err != nil {
 			t.Fatal(err)

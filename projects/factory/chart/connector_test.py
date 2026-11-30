@@ -182,6 +182,34 @@ def test_triage_queue_reaches_the_connector() -> None:
     assert _config(_render(["connector.triageQueue=20"]))["triageQueue"] == 20
 
 
+def test_joe_decisions_check_the_archive() -> None:
+    # HOME-386: with Joe's decision tools on, the connector mounts the archive
+    # login that reads only Joe's messages, and the bridge grants it his rows.
+    off = _render()
+    assert "FACTORY_CONNECTOR_JOE_ARCHIVE_URL_FILE" not in _env(off)
+    assert "ARCHIVE_JOE_ROLE" not in str(off)
+    on = _render(["discord.requests.decisions=true"])
+    assert (
+        _env(on)["FACTORY_CONNECTOR_JOE_ARCHIVE_URL_FILE"]
+        == "/var/run/secrets/joe-archive/database-url"
+    )
+    volumes = {v["name"]: v for v in _pod(on)["spec"]["volumes"]}
+    assert volumes["joe-archive"]["secret"] == {
+        "secretName": "factory-connector-archive-db",
+        "optional": True,
+        "items": [{"key": "DATABASE_URL", "path": "database-url"}],
+    }
+    mounts = {m["name"]: m for m in _container(on)["volumeMounts"]}
+    assert mounts["joe-archive"]["readOnly"] is True
+    bridge = _in(on, "Deployment", "factory-discord", "discord-bridge")
+    benv = {
+        e["name"]: e.get("value")
+        for e in bridge["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    assert benv["ARCHIVE_JOE_ROLE"] == "factory_connector_archive"
+    assert "DISCORD_OPERATOR_USER_FILE" in benv
+
+
 def test_deploy_values_link_the_itsaplan_run() -> None:
     # HOME-119: PR bodies and assessment comments link the run page. The page
     # stays behind Authentik; only the URL is public.
