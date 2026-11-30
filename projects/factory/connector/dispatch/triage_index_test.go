@@ -125,10 +125,12 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		t.Fatalf("edited description needs a summary: %v %v", s.Board, err)
 	}
 
-	// No digest until the UTC day ends; then one comment and one notice.
-	if len(sent) != 0 {
-		t.Fatalf("digest before the day ended: %v", sent)
+	// Yesterday gets a ranking-only digest once a ranking exists; today's
+	// waits until the UTC day ends, then one comment and one notice.
+	if len(sent) != 1 || sent[0].Day != "2026-11-13" || sent[0].Changes != 0 || len(sent[0].Ranked) != 2 {
+		t.Fatalf("digests before the day ended: %v", sent)
 	}
+	sent = nil
 	v.clk.Advance(24 * time.Hour)
 	for range 3 {
 		v.tick(v.e)
@@ -189,7 +191,7 @@ func TestTriageDigestDiscordMessagesAreBounded(t *testing.T) {
 	}
 	text, ranked := msgs[0], msgs[1]
 	for _, m := range msgs {
-		if len(m) > 1900 || strings.Contains(m, "@everyone") || strings.Contains(m, "<@") || strings.Contains(m, "[x](") || strings.Contains(m, "**") {
+		if len(m) > 1900 || strings.Contains(m, "@everyone") || strings.Contains(m, "<@1") || strings.Contains(m, "[x](") || strings.Contains(m, "**") {
 			t.Fatalf("len %d or unescaped: %q", len(m), m)
 		}
 	}

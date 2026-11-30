@@ -475,15 +475,19 @@ var discordEscape = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\
 	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "<", `\<`, ">", `\>`, "#", `\#`, "@", "@\u200b")
 
 // discordLine joins model text into one line without control or format
-// characters, clips it to n bytes and escapes it.
+// characters, escapes it and clips it so the escaped text has at most n
+// bytes.
 func discordLine(text string, n int) string {
 	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 	}), " ")
-	if len(text) > n {
-		text = clip(text, n-3) + "..."
+	out := discordEscape.Replace(text)
+	// Escaping can grow the text, so clip the source until the result fits.
+	for keep := len(text); len(out) > n && keep > 0; {
+		keep = min(keep-1, n-3)
+		out = discordEscape.Replace(clip(text, keep)) + "..."
 	}
-	return discordEscape.Replace(text)
+	return out
 }
 
 // DiscordMessages renders the digest for the alert webhook. The first
