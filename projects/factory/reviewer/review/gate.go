@@ -675,22 +675,38 @@ func gateFinding(b *Binding, g *Gate) Finding {
 	}
 }
 
-// DiffSize is a PR's size without its generated files.
+// DiffSize is a PR's size without its generated files, whole-file
+// deletions and unchanged renames.
 type DiffSize struct {
 	Lines     int
 	Files     int
 	Generated int
+	// Removed counts whole-file deletions and Moved counts renames with no
+	// content change. Neither counts toward the budget: the review still sees
+	// them, but a deleted file or an unchanged move needs no line-by-line read.
+	Removed int
+	Moved   int
 	// Capped is set when GitHub's file listing was cut off.
 	Capped bool
 }
 
 // measure sizes the diff, leaving out files generated at their new path: a
-// file renamed away from a generated path is reviewed like any other.
+// file renamed away from a generated path is reviewed like any other. A
+// whole-file deletion and a rename with no content change leave the budget
+// too (Joe, 2026-11-30): cleanup and layout PRs are mostly those.
 func measure(b *Binding, files []github.PullRequestFile) DiffSize {
 	var d DiffSize
 	for _, f := range files {
 		if matchAny(b.GeneratedPaths, f.Path) {
 			d.Generated++
+			continue
+		}
+		if f.Status == "removed" {
+			d.Removed++
+			continue
+		}
+		if f.Status == "renamed" && f.Additions == 0 && f.Deletions == 0 {
+			d.Moved++
 			continue
 		}
 		d.Files++
@@ -714,9 +730,10 @@ func SplitOutcome(b *Binding, d DiffSize, footer string) Outcome {
 	return Outcome{
 		Conclusion: ConclusionFailure,
 		Output: github.CheckRunOutput{Title: "Split this PR", Summary: fmt.Sprintf(
-			"This PR has %s, not counting %d generated files. The review budget is %d lines in %d files, "+
+			"This PR has %s, not counting %d generated files, %d deleted files and %d unchanged moves. "+
+				"The review budget is %d lines in %d files, "+
 				"and the reviewer never reviews part of a diff. Split this PR into smaller ones.\n\n%s",
-			size, d.Generated, b.MaxDiffLines, b.MaxDiffFiles, footer)},
+			size, d.Generated, d.Removed, d.Moved, b.MaxDiffLines, b.MaxDiffFiles, footer)},
 		Comment: &CommentUpdate{
 			Verdict: VerdictChanges, Headline: "Split this PR",
 			Note: fmt.Sprintf("%s; the budget is %d lines in %d files.", size, b.MaxDiffLines, b.MaxDiffFiles),
