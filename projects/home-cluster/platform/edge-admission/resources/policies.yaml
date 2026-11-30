@@ -445,6 +445,9 @@ spec:
         ||
         (request.resource.resource == 'replicasets' &&
          request.userInfo.username == 'system:serviceaccount:kube-system:deployment-controller')
+        ||
+        (request.operation == 'UPDATE' && has(oldObject.metadata.deletionTimestamp) &&
+         request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector')
       message: Argo CD and the Deployment controller own the T3 relay workloads.
 ---
 apiVersion: admissionregistration.k8s.io/v1
