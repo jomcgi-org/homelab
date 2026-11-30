@@ -8,6 +8,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 var (
@@ -133,6 +134,7 @@ func TestUnchangedTreeKeepsTheEarlierReview(t *testing.T) {
 // with a new comment is reviewed in full. The pass it earns then carries to
 // an empty commit, which keeps both the finding cleared and its decision.
 func TestDecisionClearsThroughAFullReviewThenCarriesToReusedHeads(t *testing.T) {
+	exporter := captureReviewSpans(t)
 	h, _ := reuseHarness(t)
 	e, ctx, _ := h.start()
 	reviewOne(t, h, e, shaA, report(t, map[string]any{"summary": "s", "findings": []any{
@@ -177,6 +179,33 @@ func TestDecisionClearsThroughAFullReviewThenCarriesToReusedHeads(t *testing.T) 
 	if st.DecisionComment != 42 {
 		t.Fatalf("reused decision watermark = %d, want 42", st.DecisionComment)
 	}
+	// HOME-800: the reused head's code review span says no task was sent.
+	if got := codeReviewScopes(exporter.GetSpans())[shaC]; got != ScopeReused {
+		t.Fatalf("reused head review.scope = %q, want %q", got, ScopeReused)
+	}
+}
+
+// codeReviewScopes maps each head to the review.scope of its code review span.
+func codeReviewScopes(spans tracetest.SpanStubs) map[string]string {
+	out := map[string]string{}
+	for _, s := range spans {
+		if s.Name != "code review" {
+			continue
+		}
+		head, scope := "", ""
+		for _, a := range s.Attributes {
+			switch a.Key {
+			case "pr.head_sha":
+				head = a.Value.AsString()
+			case "review.scope":
+				scope = a.Value.AsString()
+			}
+		}
+		if scope != "" {
+			out[head] = scope
+		}
+	}
+	return out
 }
 
 // Anything that could change the code review, or cannot be shown not to, gives

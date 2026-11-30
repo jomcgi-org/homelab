@@ -2086,6 +2086,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 						rec.Semgrep = in.semgrep.stamp().Digest
 					}
 					e.m.ReviewSessions.WithLabelValues(b.Name, PathReused, reasonUnchangedTree).Inc()
+					code.SetAttributes(attribute.String("review.scope", ScopeReused))
 					l.InfoContext(ctx, "reusing the earlier head's code review; no review task is sent", "previous_head", in.priorHead, "task", in.reuse.task.ID)
 				}
 			}
@@ -3282,14 +3283,16 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 	if plan.reason == reasonUnsettled || plan.reason == reasonUnreadable {
 		return nil, errUnsettledTurn
 	}
-	text := Prompt(PromptInput{
+	pin := PromptInput{
 		Repo: repo, Number: pr.Number, URL: pr.URL, Base: b.BaseBranch, SHA: pr.HeadSHA,
 		Title: pr.Title, Body: pr.Body, Author: pr.Author, Files: in.files, Rules: rules,
 		OptionalIDs: in.prior.OptionalIDs, Previous: in.prior.Previous(), Cleared: joeDecisions(b, pr, comments).Revalidate(in.prior.Cleared), PreviousHead: in.priorHead, Interdiff: interdiff, Scope: scope, PreviousUnknown: in.priorUnknown,
 		Resumed: plan.resume != nil, RulesHeld: plan.resume != nil && plan.rules != "" && plan.resume.Rules == plan.rules,
 		Comments: comments, DroppedComments: dropped, Cited: cited, Commits: &commits, Gate: in.gate, Attempt: attempt,
 		InvariantScopes: in.invariantScopes, InvariantBase: in.invariantBase, CheckName: e.cfg.CheckName, Semgrep: in.semgrep,
-	})
+	}
+	text, scopeName := Prompt(pin), pin.ReviewScope()
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("review.scope", scopeName))
 	id, contextID := AttemptMessageID(repo, pr.Number, pr.HeadSHA, run.ID, attempt), ""
 	if plan.resume != nil {
 		id, contextID = id+"/resume", plan.resume.ContextID
@@ -3317,7 +3320,7 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 		"rules", rules.Paths(), "rules_commit", rules.Commit, "previous_head", in.priorHead, "previous_unknown", in.priorUnknown,
 		"previous_findings", len(in.prior.Previous()), "trusted_comments", len(comments), "dropped_comments", dropped,
 		"cited", len(cited), "commits", len(commits.List), "commits_since", commits.Since, "commits_unread", commits.Unread,
-		"path", plan.path(), "reason", plan.reason, "context_id", contextID, "prompt_bytes", len(text))
+		"path", plan.path(), "reason", plan.reason, "scope", scopeName, "context_id", contextID, "prompt_bytes", len(text))
 	return msg, nil
 }
 

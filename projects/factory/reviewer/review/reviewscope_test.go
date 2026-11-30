@@ -3,6 +3,8 @@ package review
 import (
 	"strings"
 	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
 )
 
 var shaOther = strings.Repeat("e", 40)
@@ -44,4 +46,33 @@ func TestReviewAfterChecksHoldsTheReviewUntilCIIsGreen(t *testing.T) {
 	}
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
 	runReview(t, h, e, ctx, 7, shaA)
+}
+
+// HOME-800: review.scope names what the prompt asks the agent to review again.
+// Each case that Prompt answers with "review the whole change" is full.
+func TestReviewScopeFollowsThePrompt(t *testing.T) {
+	ahead := &github.CommitComparison{Status: "ahead"}
+	diverged := &github.CommitComparison{Status: "diverged"}
+	for _, tc := range []struct {
+		name string
+		in   PromptInput
+		want string
+	}{
+		{"first review", PromptInput{}, ScopeFull},
+		{"earlier head gone", PromptInput{PreviousHead: shaA, Scope: &Scope{}}, ScopeFull},
+		{"truncated interdiff", PromptInput{PreviousHead: shaA, Interdiff: ahead}, ScopeFull},
+		{"lost history", PromptInput{PreviousHead: shaA, Interdiff: ahead, Scope: &Scope{}, PreviousUnknown: "expired"}, ScopeFull},
+		{"rebase with no earlier diff", PromptInput{PreviousHead: shaA, Interdiff: diverged}, ScopeFull},
+		{"interdiff", PromptInput{PreviousHead: shaA, Interdiff: ahead, Scope: &Scope{}}, ScopeInterdiff},
+		{"rebase", PromptInput{PreviousHead: shaA, Interdiff: diverged, Scope: &Scope{}}, ScopeRebased},
+	} {
+		if got := tc.in.ReviewScope(); got != tc.want {
+			t.Errorf("%s: scope %q, want %q", tc.name, got, tc.want)
+		}
+		full := strings.Contains(Prompt(tc.in), "review the whole change again") || tc.in.PreviousHead == "" ||
+			tc.in.PreviousUnknown != "" || strings.Contains(Prompt(tc.in), "The list is incomplete")
+		if full != (tc.want == ScopeFull) {
+			t.Errorf("%s: scope %q disagrees with the prompt", tc.name, tc.want)
+		}
+	}
 }

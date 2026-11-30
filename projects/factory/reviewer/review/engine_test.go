@@ -4954,6 +4954,7 @@ func TestReviewTrace(t *testing.T) {
 		"code review/pr.head_sha":          shaA,
 		"code review/review.round":         "1",
 		"code review/review.verdict":       "failure",
+		"code review/review.scope":         ScopeFull,
 		"goal check/pr.number":             "7",
 		"goal check/pr.head_sha":           shaA,
 		"goal check/review.round":          "1",

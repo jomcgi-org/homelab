@@ -89,6 +89,32 @@ type PromptInput struct {
 	CheckName string
 }
 
+// Review scopes, the code review span's review.scope attribute (HOME-800).
+const (
+	// ScopeFull reviews the whole change: a first review, missing or
+	// incomplete earlier state, no interdiff, or no scope to hold to.
+	ScopeFull = "full"
+	// ScopeInterdiff starts from the files changed since the earlier head.
+	ScopeInterdiff = "interdiff"
+	// ScopeRebased starts from the files whose own diff changed in a rebase.
+	ScopeRebased = "rebased"
+	// ScopeReused sends no task: the earlier head's code review is kept.
+	ScopeReused = "reused"
+)
+
+// ReviewScope names how much of the change the prompt asks the agent to
+// review again. It follows the cases Prompt writes under "Previous review".
+func (in PromptInput) ReviewScope() string {
+	switch d := in.Interdiff; {
+	case in.PreviousHead == "" || in.PreviousUnknown != "" || d == nil || in.Scope == nil:
+		return ScopeFull
+	case d.Status == "ahead":
+		return ScopeInterdiff
+	default:
+		return ScopeRebased
+	}
+}
+
 // Prompt bounds.
 const (
 	maxPromptTitle   = 300
