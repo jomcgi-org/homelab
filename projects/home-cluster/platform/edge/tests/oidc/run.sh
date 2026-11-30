@@ -194,3 +194,40 @@ for mount in / /run /var/run /var/run/t3-cluster/t3.sock; do
 	fi
 	[[ "$output" == *'Only the t3 relay may mount'* ]]
 done
+
+# Admission keeps EnvoyPatchPolicy to adds inside the local_ratelimit config:
+# the Scotland patch passes, a patch that rewrites the listener does not.
+kubectl -n edge create --dry-run=server \
+	-f "$projects/scotland-connector/factory/resources/rate-limit-patch.yaml"
+cat >"$tmp/listener-patch.yaml" <<'YAML'
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyPatchPolicy
+metadata:
+  name: listener-probe
+  namespace: edge
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: edge
+  type: JSONPatch
+  jsonPatches:
+    - type: type.googleapis.com/envoy.config.listener.v3.Listener
+      name: edge/edge/http
+      operation:
+        op: remove
+        path: /default_filter_chain/filters/0/typed_config/http_filters/0
+YAML
+denied=false
+for _ in {1..15}; do
+	if output=$(kubectl -n edge create --dry-run=server -f "$tmp/listener-patch.yaml" 2>&1); then
+		sleep 1
+	elif [[ "$output" == *'may only add to the local_ratelimit'* ]]; then
+		denied=true
+		break
+	else
+		printf '%s\n' "$output" >&2
+		exit 1
+	fi
+done
+[[ "$denied" == true ]]

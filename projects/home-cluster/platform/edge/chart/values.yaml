@@ -18,6 +18,12 @@ gateway-helm:
     enabled: false
   deployment:
     priorityClassName: factory-platform
+    pod:
+      annotations:
+        # Envoy Gateway reads its config (config.envoyGateway below) only at
+        # start. Change this value with any config change so the controller
+        # restarts and applies it.
+        factory.jomcgi.dev/config-revision: envoy-patch-policy
     envoyGateway:
       resources:
         requests:
@@ -39,9 +45,14 @@ gateway-helm:
           # network identity.
           deploy:
             type: GatewayNamespace
-      # EnvoyPatchPolicy and the Backend API stay off (the defaults): either
-      # could route around the gateway-wide SecurityPolicy.
-      extensionApis: {}
+      # EnvoyPatchPolicy is on for one job: raising the Scotland route's
+      # rate-limit capacity and adding its single-identity descriptor
+      # (projects/scotland-connector/factory/resources/rate-limit-patch.yaml).
+      # edge-admission admits only "add" operations inside the local_ratelimit
+      # filter config, so no patch can route around the gateway-wide
+      # SecurityPolicy. The Backend API stays off.
+      extensionApis:
+        enableEnvoyPatchPolicy: true
 
 gateway-crds-helm:
   crds:

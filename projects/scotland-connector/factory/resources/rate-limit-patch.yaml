@@ -1,0 +1,56 @@
+# Envoy Gateway 1.8.3 gives this route its own LocalRateLimit config because
+# its BackendTrafficPolicy keys buckets with clientSelectors (route.yaml).
+# Envoy uses that config instead of the listener's, and its omitted
+# max_dynamic_descriptors defaults to 20: about 20 distinct clients evict an
+# exhausted client's bucket. This raises it to 10000, as the retired hub did
+# (tag hub-final, projects/platform/cloudflare-gateway).
+#
+# It also adds the single_cf_identity descriptor. A HeaderMatcher matches any
+# duplicate CF-Connecting-IP entry while the descriptor uses the first, so
+# only a request with exactly one identity selects a per-client bucket; any
+# other request keeps the route-wide fallback bucket.
+#
+# edge-admission (factory-edge-patch-scope) admits only "add" operations
+# inside the local_ratelimit filter config.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyPatchPolicy
+metadata:
+  name: scotland-connector-rate-limit-capacity
+  namespace: edge
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: edge
+  type: JSONPatch
+  jsonPatches:
+    - type: type.googleapis.com/envoy.config.route.v3.RouteConfiguration
+      name: edge/edge/http
+      operation:
+        op: add
+        jsonPath: "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")]"
+        path: typed_per_filter_config/envoy.filters.http.local_ratelimit/max_dynamic_descriptors
+        value: 10000
+    - type: type.googleapis.com/envoy.config.route.v3.RouteConfiguration
+      name: edge/edge/http
+      operation:
+        op: add
+        jsonPath: "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")].typed_per_filter_config['envoy.filters.http.local_ratelimit'].rate_limits[*]"
+        path: actions/-
+        value:
+          extension:
+            name: envoy.rate_limit_descriptors.expr
+            typed_config:
+              '@type': type.googleapis.com/envoy.extensions.rate_limit_descriptors.expr.v3.Descriptor
+              descriptor_key: single_cf_identity
+              text: '("cf-connecting-ip" in request.headers && !request.headers["cf-connecting-ip"].contains(",")) ? "true" : "false"'
+              skip_if_error: false
+    - type: type.googleapis.com/envoy.config.route.v3.RouteConfiguration
+      name: edge/edge/http
+      operation:
+        op: add
+        jsonPath: "..routes[?(@.name=~\"^httproute/edge/scotland-connector/\")].typed_per_filter_config['envoy.filters.http.local_ratelimit'].descriptors[*]"
+        path: entries/-
+        value:
+          key: single_cf_identity
+          value: "true"
