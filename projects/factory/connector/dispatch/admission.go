@@ -88,7 +88,18 @@ func (e *Engine) stepAdmissions(ctx context.Context) error {
 					queue = append(queue, r)
 				}
 			}
-			e.orderAdmissions(queue)
+			// The triage queue holds ready runs past the top N of the triage
+			// rank. A failed read leaves it off for this pass.
+			window, places, err := e.triageQueue(e.admissionCtx, queue)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("triage queue: %w", err))
+				if fatal(err) {
+					return
+				}
+				window, places = nil, nil
+			}
+			ctx = context.WithValue(ctx, triageQueueKey{}, window)
+			e.orderAdmissions(queue, places)
 			for _, r := range queue {
 				if span == nil {
 					ctx, span = tracing.StartAdmission(ctx)
@@ -389,6 +400,15 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	}
 	if strings.TrimSpace(current.Description) == "" {
 		return false, e.holdAdmission(ctx, r, "Waiting for an issue brief: the description is empty.", []admissionNotice{briefNotice(r)})
+	}
+	// A deferred issue (Joe's defer sets its start date) waits for the date.
+	if start, err := time.Parse(time.DateOnly, current.StartDate); err == nil && start.After(e.cfg.Now().UTC()) {
+		return false, e.holdAdmission(ctx, r, "Waiting for the issue's start date, "+current.StartDate+".", nil)
+	}
+	// The triage queue comes last, so it counts only runs that pass every
+	// other check (triage_queue.go).
+	if w, _ := ctx.Value(triageQueueKey{}).(*triageWindow); !w.take(r.ID) {
+		return false, e.holdAdmission(ctx, r, triageQueueHold(w.n), nil)
 	}
 	if err := e.guard(ctx); err != nil {
 		return false, err

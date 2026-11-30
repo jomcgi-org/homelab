@@ -72,6 +72,9 @@ type File struct {
 	// gets each filed request with no delegate, so no coding run starts.
 	// Empty delegates the request to the binding's coding agent.
 	BosunRequestsAssignee string `yaml:"bosunRequestsAssignee"`
+	// TriageQueue bounds first admissions to the top ready runs in triage
+	// rank order (HOME-386). Zero selects 15; negative turns it off.
+	TriageQueue int `yaml:"triageQueue"`
 }
 
 // Links are URL templates for PR bodies and Done comments; see dispatch.Links.

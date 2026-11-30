@@ -15,7 +15,9 @@ import (
 //  1. Due: the issue's dueDate is on or before today + DueWindow (UTC dates).
 //     Overdue first, then the nearest date, then priority, then wait age.
 //  2. Starved: the run has waited StarveAfter or longer. Oldest first.
-//  3. Priority urgent > high > medium > low > none, then oldest first.
+//  3. Triage rank, when the triage queue is on (triage_queue.go): ranked
+//     before unranked, best first. Then priority urgent > high > medium >
+//     low > none, then oldest first.
 //
 // Wait age is the time since the connector claimed the run. Equal keys keep
 // the older last-poll order, then the run ID. Only runs with no delivery
@@ -75,6 +77,9 @@ type admissionCandidate struct {
 	created time.Time
 	polled  time.Time
 	rank    admissionRank
+	// triage is the run's place among the ready runs in triage rank order,
+	// 1 first; 0 when the triage queue is off or the issue is not indexed.
+	triage int
 }
 
 // admissionTier is 0 for due, 1 for starved and 2 otherwise.
@@ -104,6 +109,12 @@ func sortAdmissions(cs []admissionCandidate, now time.Time, window, starve time.
 		if tier[a.id] == 0 && !a.rank.due.Equal(b.rank.due) {
 			return a.rank.due.Before(b.rank.due)
 		}
+		if tier[a.id] == 2 && a.triage != b.triage {
+			if (a.triage > 0) != (b.triage > 0) {
+				return a.triage > 0
+			}
+			return a.triage < b.triage
+		}
 		if tier[a.id] != 1 && a.rank.priority != b.rank.priority {
 			return a.rank.priority > b.rank.priority
 		}
@@ -118,12 +129,13 @@ func sortAdmissions(cs []admissionCandidate, now time.Time, window, starve time.
 }
 
 // orderAdmissions orders runs for one pass with the ranks the last admission
-// reads recorded. A run with no rank yet ranks as none.
-func (e *Engine) orderAdmissions(runs []*store.Run) {
+// reads recorded and the triage places triageQueue found. A run with no rank
+// yet ranks as none.
+func (e *Engine) orderAdmissions(runs []*store.Run, triage map[int64]int) {
 	cs := make([]admissionCandidate, len(runs))
 	byID := make(map[int64]*store.Run, len(runs))
 	for i, r := range runs {
-		c := admissionCandidate{id: r.ID, created: r.CreatedAt}
+		c := admissionCandidate{id: r.ID, created: r.CreatedAt, triage: triage[r.ID]}
 		if at, ok := e.admissionPolled.Load(r.ID); ok {
 			c.polled = at.(time.Time)
 		}

@@ -12,7 +12,7 @@ flowchart LR
   D -- yes --> T1["1 Due: nearest date first,<br/>overdue first"]
   D -- no --> S{"Waited 7 days<br/>or more?"}
   S -- yes --> T2["2 Starved: oldest first"]
-  S -- no --> T3["3 Priority: urgent, high,<br/>medium, low, none"]
+  S -- no --> T3["3 Triage rank, then priority:<br/>urgent, high, medium, low, none"]
   T1 --> W["Ties: priority, then wait age,<br/>then last poll, then run ID"]
   T3 --> W
 ```
@@ -23,6 +23,18 @@ adds no reads. A run not yet read, such as a new claim or any run after a
 restart, ranks as `none` for its first pass, and a changed priority applies on
 the next pass. A slow read of a new claim never delays older holds.
 `DueWindow` (72 h) and `StarveAfter` (168 h) set the two bounds.
+
+**Triage queue.** With a fresh triage ranking (refreshed in the last 24 h),
+at most `triageQueue` (default 15) indexed runs pass one admission pass,
+taken in rank order, Joe's pins included ([triage](triage.md) "Queue").
+The queue is the last check, after the terminal-state checks, so a run
+takes a place only when it passes every other check, read live from
+itsaplan (blockers, start date, brief, workflow state). Other ready runs
+hold with one fixed reason, and a held run takes
+no slot, so the claim phase keeps claiming and the queue sees the whole
+delegated board. Tier 3 orders by that rank before priority. A due run and a
+run whose issue is not indexed yet are never held by the queue. A run whose
+issue has a later `startDate` holds until that date.
 
 **Claim pool.** Only claimed runs are ordered. itsaplan hands out runs in its
 own order, and the claim phase asks for more only while the agent's active
