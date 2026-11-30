@@ -546,9 +546,11 @@ Joe tags Bosun with a request; the connector files a HOME ticket; Bosun
 replies to the same message with the ticket and PR links when the ticket
 is Done or Canceled. With `discord.requests.assignee` set, the ticket goes
 to that member in Todo with no delegate, so it waits in Joe's "Needs Joe"
-view and no coding run starts. Empty, the task agent builds it. bosun-requests (`requests/`, `templates/discord-requests.yaml`)
-is in-cluster only: Cilium admits the egress gateway on `POST /mcp` and the
-bridge on the reply routes.
+view and no coding run starts. Empty, the task agent builds it.
+bosun-requests (`requests/`, `templates/discord-requests.yaml`) is
+in-cluster only: Cilium admits the egress gateway on `POST /mcp` and the
+bridge on the reply routes. With `discord.requests.enabled`, the chart
+binds `create_request` and `request_status` to every routed agent.
 
 ```mermaid
 sequenceDiagram
@@ -1385,7 +1387,8 @@ stateDiagram-v2
 - **Not one-way.** An artifact that it publishes shows in the normal
   agent's `list` by path. Reactions, pins, polls and events carry no text
   from the model into a later prompt. Factory requests (bosun-requests)
-  stay off for it, and the chart fails a `toolsFrom` that would copy them.
+  stay off for it: the chart binds them to routed agents only, and fails
+  a `toolsFrom` that would copy them.
 - **Restart.** A restart ends gloves off with no message. The catch-up
   after it leaves unanswered a tag of Joe's that Bosun's notices place in
   gloves off; it reads one page before its window to find the notice, and
