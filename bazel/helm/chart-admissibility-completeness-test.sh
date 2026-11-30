@@ -38,8 +38,10 @@ check_chart_dir() {
 	local rel="${path#"$repo_root"/}"
 	local parent="${rel%/chart}"
 	local render="//${parent}/deploy:manifests/all.yaml"
+	# A platform chart renders in its own package (platform/<c>/chart).
+	local own="//${rel}:manifests/all.yaml"
 
-	if grep -Fq "\"${render}\"" "$registry" || is_skipped "$rel" || is_skipped "$parent"; then
+	if grep -Fq "\"${render}\"" "$registry" || grep -Fq "\"${own}\"" "$registry" || is_skipped "$rel" || is_skipped "$parent"; then
 		return
 	fi
 	echo "missing chart admissibility coverage: $rel" >&2

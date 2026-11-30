@@ -41,7 +41,7 @@ _PROJECT = _CHART_DIR.parent
 _REPO = _PROJECT.parent.parent
 # Carried by //projects/home-cluster/platform/edge/chart:chart and the exported
 # route file, so both sit at the same relative path in Bazel runfiles.
-_GATEWAY_DIR = _REPO / "projects" / "platform-factory" / "edge" / "chart"
+_GATEWAY_DIR = _REPO / "projects" / "home-cluster" / "platform" / "edge" / "chart"
 _FACTORY_ROUTE = _PROJECT / "factory" / "resources" / "route.yaml"
 _FACTORY_GRANT = _PROJECT / "factory" / "resources" / "grant.yaml"
 _DEPLOY_VALUES = Path(
