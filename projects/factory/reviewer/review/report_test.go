@@ -1611,3 +1611,24 @@ func TestDeferredDetailsFitPassingState(t *testing.T) {
 		t.Fatalf("lost deferred findings: %+v", state)
 	}
 }
+
+func TestFileListCountsBulkDeletionsPastTheLimit(t *testing.T) {
+	var files []github.PullRequestFile
+	files = append(files, github.PullRequestFile{Path: "kept.go", Status: "modified", Additions: 1})
+	for i := range maxBulkListed + 7 {
+		files = append(files, github.PullRequestFile{Path: fmt.Sprintf("old/%d.go", i), Status: "removed", Deletions: 10})
+	}
+	files = append(files, github.PullRequestFile{Path: "new/edited.go", PreviousPath: "edited.go", Status: "renamed", Additions: 2})
+	var b strings.Builder
+	writeFileList(&b, files)
+	out := b.String()
+	if !strings.Contains(out, `kept.go`) || !strings.Contains(out, `new/edited.go`) {
+		t.Fatalf("an edited file is always named:\n%s", out)
+	}
+	if got := strings.Count(out, "- removed "); got != maxBulkListed {
+		t.Fatalf("named %d deletions, want %d", got, maxBulkListed)
+	}
+	if !strings.Contains(out, "(7 more whole-file deletions and unchanged moves") {
+		t.Fatalf("the rest are counted:\n%s", out)
+	}
+}
