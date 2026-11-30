@@ -264,10 +264,7 @@ oci_image_info(
 py_test(
     name = "python_deps_test",
     srcs = ["python_deps_test.py"],
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
+    deps = ["@pip//pyyaml"],
 )
 
 py_test(

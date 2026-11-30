@@ -40,7 +40,9 @@ def _factory() -> list[dict]:
 
 
 def _cron_job_container(docs: list[dict], name: str) -> dict:
-    job = next(d for d in docs if d.get("kind") == "CronJob" and d["metadata"]["name"] == name)
+    job = next(
+        d for d in docs if d.get("kind") == "CronJob" and d["metadata"]["name"] == name
+    )
     return job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
 
 
@@ -1040,9 +1042,7 @@ def test_custom_atlas_and_op_preserve_binary_flavour_and_skip_downgrades():
 
 
 @pytest.mark.parametrize("generator_exit", [3, 17])
-def test_failed_or_held_maintenance_never_pushes(
-    tmp_path, generator_exit
-):
+def test_failed_or_held_maintenance_never_pushes(tmp_path, generator_exit):
     docs = _factory()
     data = next(
         d["data"]

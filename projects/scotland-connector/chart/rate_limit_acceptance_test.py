@@ -165,9 +165,7 @@ def _static_config(translated: dict, port: int) -> dict:
         next(
             item["activeState"]["listener"]
             for item in listeners
-            if item["activeState"]["listener"]["name"].endswith(
-                "/edge/http"
-            )
+            if item["activeState"]["listener"]["name"].endswith("/edge/http")
         )
     )
     listener.pop("@type")
