@@ -218,7 +218,7 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 	s, err := b.Operator.Session(ctx, m.ChannelID)
 	if err != nil {
 		l.WarnContext(ctx, "operator session unavailable", "error", err)
-		b.reply(ctx, m, ReplyFailed)
+		b.reply(ctx, m, FailureReply(b.turnFailed(ctx, l, m, FailAgentOperator, err)))
 		return
 	}
 	var earlier []OperatorLine
@@ -228,13 +228,13 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 	// The operator Agent runs on the Codex harness, which takes no images.
 	answer, err := b.Operator.Turn(ctx, m.ChannelID, m.ID, OperatorPrompt(m, b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions), earlier))
 	if err != nil {
-		l.WarnContext(ctx, "operator turn failed", "error", err)
-		if ContentBlocked(err) {
+		reason := b.turnFailed(ctx, l, m, FailAgentOperator, err)
+		if reason == FailPolicyBlock {
 			b.block(m.ID) // A restored session leaves it out.
 			b.reply(ctx, m, ReplyBlocked)
 			return
 		}
-		b.reply(ctx, m, ReplyFailed)
+		b.reply(ctx, m, FailureReply(reason))
 		return
 	}
 	text, _, files := Visuals(ctx, b.Render, answer)

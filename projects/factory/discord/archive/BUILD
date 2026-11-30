@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "archive",
     srcs = [
+        "failures.go",
         "mcp.go",
         "read.go",
         "sql.go",
@@ -20,6 +21,7 @@ go_test(
     name = "archive_test",
     srcs = [
         "archive_test.go",
+        "failures_test.go",
         "sql_test.go",
     ],
     data = ["@postgres_test//:postgres"],

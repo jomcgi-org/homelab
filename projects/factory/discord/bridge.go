@@ -168,6 +168,10 @@ type Bridge struct {
 	// OfferWriter writes a gloves-off offer's line on the gloves-off Agent,
 	// one stateless turn per offer (offer.go); nil uses canned lines.
 	OfferWriter Agent
+	// Failures keeps each failed turn's reason (failure.go); nil keeps
+	// none. TurnMetrics counts them; nil counts none.
+	Failures    FailureRecorder
+	TurnMetrics *TurnMetrics
 
 	mu    sync.Mutex
 	botID string
@@ -660,18 +664,18 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		b.SessionPlaces.Record(session, SessionPlace{Server: m.GuildID, Channel: m.ChannelID})
 	}
 	if err != nil && gloves {
-		if CreditsExhausted(err) {
+		reason := b.turnFailed(ctx, l, m, FailAgentGloves, err)
+		if reason == FailCredits {
 			b.noCredits(ctx, l, m, w, attempt) // credits.go
 			return
 		}
-		l.WarnContext(ctx, "turn failed", "error", err)
-		b.reply(ctx, m, withUnsafeFooter(ReplyFailed, w.end))
+		b.reply(ctx, m, withUnsafeFooter(FailureReply(reason), w.end))
 		return
 	}
 	if err != nil {
-		l.WarnContext(ctx, "turn failed", "error", err)
+		reason := b.turnFailed(ctx, l, m, FailAgentNormal, err)
 		b.restoreResults(m.ChannelID, research) // The next turn gets them.
-		if ContentBlocked(err) {
+		if reason == FailPolicyBlock {
 			// Later turns leave the message out of their context, so it
 			// cannot trip the filter again; nor do Hindsight and the
 			// archive keep it.
@@ -682,7 +686,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			}
 			return
 		}
-		b.reply(ctx, m, ReplyFailed)
+		b.reply(ctx, m, FailureReply(reason))
 		return
 	}
 	actor, _ := b.Replies.(Actor)
