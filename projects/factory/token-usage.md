@@ -175,7 +175,9 @@ To get tokens per review step, run an environment-wide query in `homelab`:
 group by `factory.session.id`, sum the three `gen_ai.usage.*` columns where
 they are 0 or more, and take `MAX(pr.number)` and `MAX(review.round)`. A
 resumed review session holds several heads, so its total covers all of
-them. A step that changed session names only its last session.
+them and counts at its last round. A step that changed session names only
+its last session. For example, a goal check confirmation replaces the first
+goal session, and that session's tokens then join no PR.
 
 ## Reproduce the accounting checks
 
