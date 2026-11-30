@@ -26,7 +26,9 @@ import (
 // Bounds match the joe_decision table's checks.
 const (
 	MaxRationale = 2000
-	MaxNote      = 2000
+	// MaxNote is below the table's 2000: the proposal quotes the note in
+	// full and must fit one Discord message.
+	MaxNote = 1500
 	// recentDecisions is how many decisions decision_status lists.
 	recentDecisions = 10
 )
