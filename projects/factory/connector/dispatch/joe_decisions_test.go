@@ -433,6 +433,9 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	archive.msgs["11"].Author = "9"
 	v.joeDecides(archive, 12, "HOME-12", "note", "Old note.", "x")
 	archive.msgs["12"].SentAt = archive.msgs["12"].SentAt.Add(-time.Hour)
+	// Twelve rows fill more than one batch of ten.
+	v.tick(v.e)
+	v.due()
 	v.tick(v.e)
 	got := v.decisions()
 	for k, w := range map[string]string{
