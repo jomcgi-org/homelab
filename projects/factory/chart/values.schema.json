@@ -829,6 +829,19 @@
             }
           }
         },
+        "triageDigestWebhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "secretName", "itemPath"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "secretName": { "type": "string", "minLength": 1 },
+            "itemPath": {
+              "type": "string",
+              "pattern": "^vaults/[^/]+/items/[^/]+$"
+            }
+          }
+        },
         "enabled": { "type": "boolean" },
         "image": {
           "type": "object",

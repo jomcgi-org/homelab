@@ -82,6 +82,15 @@ spec:
             - port: "8080"
               protocol: TCP
     {{- end }}
+    {{- if $c.triageDigestWebhook.enabled }}
+    # The alert Discord webhook, for the daily triage digest (HOME-386).
+    - toFQDNs:
+        - matchName: discord.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
     {{- range .Values.repositories }}
     {{- if and .memory (eq .name "homelab") }}
     - toEndpoints:

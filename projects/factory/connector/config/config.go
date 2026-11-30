@@ -37,6 +37,10 @@ type Config struct {
 	NotifyURL          string // FACTORY_CONNECTOR_NOTIFY_URL; empty disables notify
 	NotifyPasswordFile string // FACTORY_CONNECTOR_NOTIFY_PASSWORD_FILE
 
+	// TriageDigestWebhookFile holds the alert Discord webhook URL; empty
+	// sends no triage digest to Discord (HOME-386).
+	TriageDigestWebhookFile string // FACTORY_CONNECTOR_TRIAGE_DIGEST_WEBHOOK_FILE
+
 	File File
 }
 
@@ -243,6 +247,8 @@ func Load(getenv func(string) string) (*Config, error) {
 		Holder:             getenv("POD_NAME"),
 		NotifyURL:          getenv("FACTORY_CONNECTOR_NOTIFY_URL"),
 		NotifyPasswordFile: getenv("FACTORY_CONNECTOR_NOTIFY_PASSWORD_FILE"),
+
+		TriageDigestWebhookFile: getenv("FACTORY_CONNECTOR_TRIAGE_DIGEST_WEBHOOK_FILE"),
 	}
 	if c.MetricsAddr == "" {
 		c.MetricsAddr = ":9090"

@@ -196,9 +196,9 @@ func MinDispatchWindow(callTimeout time.Duration) time.Duration {
 type Engine struct {
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
-	// NotifyTriageDigest sends the day's count of applied triage priority
-	// changes and the digest issue through the notify sink (HOME-386).
-	NotifyTriageDigest func(ctx context.Context, day string, issueID int64, changes int) error
+	// NotifyTriageDigest sends the day's applied triage priority changes
+	// to the notify sink and the alert Discord webhook (HOME-386).
+	NotifyTriageDigest func(ctx context.Context, d TriageDigest) error
 	phaseFailures      map[string]time.Time
 	cfg                Config
 	st                 *store.Store
