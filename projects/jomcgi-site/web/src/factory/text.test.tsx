@@ -74,6 +74,44 @@ it("reads a long run of brackets in linear time", () => {
   expect(container.textContent).toHaveLength(100_000);
 });
 
+it("reads a long line under a table row in linear time", () => {
+  // A divider pattern with adjacent space runs took seconds on this input.
+  const started = performance.now();
+  const { container } = render(
+    <Text text={`Before\n| a |\n${" ".repeat(100_000)}x\n| b |`} />,
+  );
+  expect(performance.now() - started).toBeLessThan(1_000);
+  expect(container.querySelector("table")).toBeNull();
+});
+
+it("keeps an anchor free of anchors and inside this repository", () => {
+  const repository = "https://github.com/jomcgi-org/homelab";
+  const { container } = render(
+    <IssueLinksProvider value={() => "/factory/issues/any"}>
+      <Text
+        text={[
+          `[${repository}/pull/8890 for HOME-1](${repository}/pull/8890)`,
+          `[out](${repository}/../../other/repo) ${repository}/../../other/repo`,
+          `[escaped](${repository}/%2e%2e/%2e%2e/other/repo)`,
+          `The repository is ${repository}/.`,
+        ].join("\n\n")}
+      />
+    </IssueLinksProvider>,
+  );
+  expect(container.querySelectorAll("a a")).toHaveLength(0);
+  expect(
+    [...container.querySelectorAll("a")].map((a) => [
+      a.textContent,
+      a.getAttribute("href"),
+    ]),
+  ).toEqual([
+    [`${repository}/pull/8890 for HOME-1`, `${repository}/pull/8890`],
+  ]);
+  // An address that leaves the repository, or names nothing in it, is text.
+  expect(container.textContent).toContain(`out ${repository}/../../other/repo`);
+  expect(container.textContent).toContain(`The repository is ${repository}/.`);
+});
+
 it("tallies durations and counts into fixed columns", () => {
   expect(tallyHours([0.5, 6, 23.9, 24, 500]).map(({ value }) => value)).toEqual(
     [1, 1, 1, 1, 0, 1],
