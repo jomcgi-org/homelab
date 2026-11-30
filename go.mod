@@ -6,7 +6,7 @@ tool google.golang.org/grpc/cmd/protoc-gen-go-grpc
 
 require (
 	github.com/bazelbuild/bazel-gazelle v0.52.2
-	github.com/bazelbuild/buildtools v0.0.0-20250930140053-2eb4fccefb52
+	github.com/bazelbuild/buildtools v0.0.0-20260904073137-eaa4d125b423
 	github.com/betterleaks/betterleaks/v2 v2.0.0-rc.11
 	github.com/envoyproxy/go-control-plane v0.14.0
 	github.com/envoyproxy/go-control-plane/envoy v1.37.0
