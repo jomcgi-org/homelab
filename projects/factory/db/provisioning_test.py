@@ -68,6 +68,13 @@ LOGINS = [
         "factory-discord",
         "bosun-requests-db",
     ),
+    # The connector's check of Joe's triage decisions (HOME-386).
+    (
+        "factory-db-connector-archive-login",
+        "factory_connector_archive",
+        "factory",
+        "factory-connector-archive-db",
+    ),
     # factory-observe's triage tool (HOME-386).
     (
         "factory-db-observe-login",
@@ -110,6 +117,7 @@ DATABASES = {
     "factory_discord_archive_reader": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
     "factory_observe": "factory_connector",
+    "factory_connector_archive": "factory_discord_archive",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",

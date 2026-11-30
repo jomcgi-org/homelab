@@ -195,6 +195,21 @@ spec:
         connectionLimit: 4
         passwordSecret:
           name: factory-db-bosun-requests-login
+      # The connector's check of Joe's triage decisions (HOME-386): it reads
+      # factory_discord_archive, where the bridge's row security shows it
+      # only Joe's own messages (archive.Migrate), nothing else.
+      - name: factory_connector_archive
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 2
+        passwordSecret:
+          name: factory-db-connector-archive-login
       # factory-observe's triage tool (HOME-386): SELECT on the triage index
       # and audit in factory_connector, nothing else.
       - name: factory_observe
