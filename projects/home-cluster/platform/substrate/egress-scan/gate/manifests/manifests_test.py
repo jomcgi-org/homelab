@@ -12,9 +12,7 @@ from pathlib import Path
 import yaml
 
 _HERE = Path(__file__).resolve().parent
-_IMAGE = (
-    "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate"
-)
+_IMAGE = "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate"
 
 
 def _docs() -> list[dict]:

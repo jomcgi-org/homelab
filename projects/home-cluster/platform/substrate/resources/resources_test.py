@@ -12,7 +12,9 @@ from pathlib import Path
 import yaml
 
 _HERE = Path(__file__).resolve().parent
-_IMAGE = "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/credential-provider"
+_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/credential-provider"
+)
 _SCANNER_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan"
 )
