@@ -442,7 +442,7 @@ spec:
               - key: password
                 path: password
         {{- if .Values.discord.requests.decisions }}
-        # factory-db-setup fills it (projects/platform-factory/factory-db).
+        # factory-db-setup fills it (projects/factory/db).
         - name: joe-archive
           secret:
             secretName: factory-connector-archive-db
