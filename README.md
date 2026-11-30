@@ -98,7 +98,8 @@ projects/               # Services, operators and sites, each with its deploy co
 ├── home-cluster/       #   Home cluster: k3s nodes, Argo CD root and platform/<component> (chart + Application)
 ├── factory-cluster/    #   factory-root Application only, until an operator moves it
 ├── grimoire/           #   Grimoire and its data (database, buckets, identities)
-├── hindsight/          #   Hindsight memory service; hindsight-discord holds the Discord bank
+├── hindsight/          #   Hindsight memory service for the factory agents
+├── hindsight-discord/  #   Hindsight memory bank for the Discord agents
 ├── home-assistant/     #   Home Assistant and Zigbee2MQTT
 ├── factory-landing/    #   Private landing page at factory.jomcgi.dev
 ├── factory-public/     #   Garage bucket and R2 mirror for public factory data
