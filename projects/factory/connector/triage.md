@@ -20,11 +20,15 @@ flowchart LR
   C --> A[("triage_action audit")]
 ```
 
-**Input.** Before the session starts, the connector builds one snapshot: the
-HOME board (key, column, priority, position, assignee, delegate, labels,
-links, title and description), its own work items, runs, attempts, rounds,
-stops and holds, and the newest `factory review` and `pr-checks` conclusion
-on each owned PR. The snapshot enters the prompt as quoted data under the
+**Input.** Before the session starts, the connector builds one snapshot of
+one batch of open HOME issues: at most the schedule's `batchSize` (default
+25), least recently triaged first, so successive runs cover the open board.
+Done, Canceled and archived issues are not read. Each issue gives key,
+column, priority, position, assignee, delegate, labels, links, title and a
+description cut to 2 KiB. For the batch only, the snapshot adds the
+connector's work items, runs, attempts, rounds, stops and holds, and the
+newest `factory review` and `pr-checks` conclusion on each owned PR.
+`OpenIssues` gives the open board size. The snapshot enters the prompt as quoted data under the
 planner exception. Logs come later, from the read-only factory MCP (HOME-504).
 
 **Output.** The final message holds three lists: `actions`
