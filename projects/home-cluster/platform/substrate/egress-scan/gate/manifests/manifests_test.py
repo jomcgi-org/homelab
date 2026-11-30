@@ -13,7 +13,7 @@ import yaml
 
 _HERE = Path(__file__).resolve().parent
 _IMAGE = (
-    "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/gate"
+    "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate"
 )
 
 

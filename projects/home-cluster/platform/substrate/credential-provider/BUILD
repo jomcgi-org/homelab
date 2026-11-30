@@ -27,7 +27,7 @@ go_test(
 go_image(
     name = "image",
     binary = ":credential-provider",
-    repository = "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/credential-provider",
+    repository = "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/credential-provider",
 )
 
 # The pushed image's digest, which resources/ pins and resources_test checks.

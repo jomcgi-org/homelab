@@ -14,7 +14,7 @@ resources:
 
 images:
   - name: engine-gate
-    newName: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/gate
+    newName: ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate
     # The digest of the image that main's CI published (apko, //projects/home-cluster/platform/substrate/egress-scan/gate/image).
     # resources_test.py fails when it differs from the Bazel image digest: the
     # change that edits the gate's code or its image config updates this line in

@@ -1,5 +1,5 @@
 image:
-  repository: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan
+  repository: ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan
   digest: "" # Supplied by the image build during packaging.
 
 # The detector of the scanner: exactly one, chosen by name. The host enforces the

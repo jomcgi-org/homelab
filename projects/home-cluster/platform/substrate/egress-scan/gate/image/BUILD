@@ -22,7 +22,7 @@ apko_image(
     arm64 = False,
     config = "apko.yaml",
     contents = "@egress_scan_engine_gate_lock//:contents",
-    repository = "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/gate",
+    repository = "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate",
     tars = [
         ":engine_gate_tar_amd64",
     ],
