@@ -68,6 +68,12 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 			dropped += more
+			ops := map[string]int{}
+			for _, a := range actions {
+				ops[a.Op]++
+			}
+			// Op names are the schedule's fixed list; no model text is logged.
+			e.log.InfoContext(ctx, "triage actions recorded", "run", run, "ops", ops, "dropped", dropped)
 			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
 			return err
 		}

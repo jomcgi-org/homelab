@@ -9,6 +9,7 @@ go_library(
         "//projects/factory/connector:__subpackages__",
         "//projects/factory/discord/archive:__pkg__",
         "//projects/factory/discord/requests:__pkg__",
+        "//projects/factory/observe:__pkg__",
         "//projects/trips/export:__pkg__",
         "//projects/trips/ingest:__pkg__",
     ],

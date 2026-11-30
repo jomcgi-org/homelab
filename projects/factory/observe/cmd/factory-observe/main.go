@@ -1,12 +1,14 @@
 // Command factory-observe serves read-only MCP tools on the factory cluster
 // (projects/factory/observe, HOME-504): PromQL and alerts from Prometheus,
 // pod logs, Argo CD and Kargo rollout status, and allowlisted Kubernetes
-// objects. Callers are agents whose actor JWT Substrate's egress gateway
+// objects, and the triage planner's ranking and action audit in
+// factory_connector. Callers are agents whose actor JWT Substrate's egress gateway
 // injects.
 package main
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/lib/pq"
 	"k8s.io/client-go/rest"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -93,6 +96,17 @@ func run(log *slog.Logger) error {
 		Namespaces: observe.NewNamespaces(namespaces),
 		ArgoCDNS:   argocd,
 	}
+	// The triage tool is on when its SELECT-only login is set (HOME-386).
+	if dsn := os.Getenv("TRIAGE_DATABASE_URL"); dsn != "" {
+		db, err := sql.Open("postgres", dsn)
+		if err != nil {
+			return errorString("TRIAGE_DATABASE_URL is not a connection string")
+		}
+		defer db.Close()
+		db.SetMaxOpenConns(2)
+		db.SetConnMaxIdleTime(5 * time.Minute)
+		reader.TriageDB = db
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -109,7 +123,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "prometheus", promURL)
+	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "prometheus", promURL, "triage", reader.TriageDB != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}

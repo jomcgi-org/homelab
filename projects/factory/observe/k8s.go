@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"sort"
@@ -53,6 +54,9 @@ type Reader struct {
 	Namespaces  Namespaces
 	ArgoCDNS    string
 	MaxResponse int
+	// TriageDB reads the triage index and audit; nil leaves the triage tool
+	// out.
+	TriageDB *sql.DB
 }
 
 // K8sGet reads one object of an allowlisted kind, or lists them.

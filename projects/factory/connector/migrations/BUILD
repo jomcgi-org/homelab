@@ -70,6 +70,7 @@ go_library(
         "20261128140000_bosun_requests.sql",
         "20261128150000_triage.sql",
         "20261130120000_triage_index.sql",
+        "20261130140000_triage_observe.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
     visibility = ["//visibility:public"],

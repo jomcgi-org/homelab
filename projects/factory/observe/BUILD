@@ -10,6 +10,7 @@ go_library(
         "redact.go",
         "rollout.go",
         "sanitize.go",
+        "triage.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/observe",
     visibility = ["//visibility:public"],
@@ -18,7 +19,14 @@ go_library(
 
 go_test(
     name = "observe_test",
-    srcs = ["observe_test.go"],
+    srcs = [
+        "observe_test.go",
+        "triage_test.go",
+    ],
+    data = ["@postgres_test//:postgres"],
     embed = [":observe"],
-    deps = ["//projects/factory/broker/actorjwt"],
+    deps = [
+        "//projects/factory/broker/actorjwt",
+        "//projects/factory/connector/internal/pgtest",
+    ],
 )

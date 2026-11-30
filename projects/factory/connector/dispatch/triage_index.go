@@ -35,6 +35,12 @@ const (
 	triageDigestLines = 100
 	// triageDigestDiscordLines bounds one Discord digest message.
 	triageDigestDiscordLines = 20
+	// triageDigestRanked is how many ranked issues the daily Discord digest
+	// lists (Joe, 2026-11-30).
+	triageDigestRanked = 20
+	// discordTextLimit keeps each Discord message under its 2000-character
+	// limit.
+	discordTextLimit = 1900
 )
 
 // indexRow is one index entry as the snapshot gives it: a JSON array of
@@ -343,15 +349,20 @@ func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, h
 }
 
 // digestTriage records one digest for the oldest UTC day before today with
-// applied priority changes: a comment on HOME-386 and a notify-sink message
-// with fixed fields. Model reasons appear only as one quoted evidence line.
+// applied priority changes, and one for yesterday while the index has a
+// ranking, so Joe gets the ranking daily even without changes (Joe,
+// 2026-11-30). A day with changes gets a comment on HOME-386. Each digest
+// sends a notify-sink message with fixed fields and the Discord text. Model
+// reasons appear only as one quoted evidence line.
 func (e *Engine) digestTriage(ctx context.Context) error {
 	now := e.cfg.Now().UTC()
 	today := now.Format(time.DateOnly)
 	var pendingDay sql.NullString
-	if err := e.st.DB.QueryRowContext(ctx, `SELECT to_char(min((applied_at AT TIME ZONE 'UTC')::date),'YYYY-MM-DD') FROM triage_action a
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT to_char(min(day),'YYYY-MM-DD') FROM (
+ SELECT (applied_at AT TIME ZONE 'UTC')::date AS day FROM triage_action
  WHERE op='set_priority' AND result='done' AND (applied_at AT TIME ZONE 'UTC')::date < $1::date
- AND NOT EXISTS (SELECT FROM triage_digest d WHERE d.day=(a.applied_at AT TIME ZONE 'UTC')::date)`, today).Scan(&pendingDay); err != nil {
+ UNION ALL SELECT $1::date-1 WHERE EXISTS (SELECT FROM triage_index WHERE rank IS NOT NULL)) c
+ WHERE NOT EXISTS (SELECT FROM triage_digest d WHERE d.day=c.day)`, today).Scan(&pendingDay); err != nil {
 		return err
 	}
 	if pendingDay.Valid {
@@ -374,6 +385,9 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 		if digest.Lines, err = triageDigestChanges(ctx, e.st.DB, d, triageDigestDiscordLines); err != nil {
 			return err
 		}
+		if digest.Ranked, err = triageRanked(ctx, e.st.DB, triageDigestRanked); err != nil {
+			return err
+		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
@@ -388,12 +402,40 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 }
 
 // TriageDigest is one UTC day's applied priority changes. Lines holds at
-// most triageDigestDiscordLines of them, in the order they applied.
+// most triageDigestDiscordLines of them, in the order they applied. Ranked
+// is the head of the current triage ranking.
 type TriageDigest struct {
 	Day     string
 	IssueID int64
 	Changes int
 	Lines   []TriageChange
+	Ranked  []TriageRanked
+}
+
+// TriageRanked is one ranked index row. Text is the model's summary, or the
+// title until a triage run writes one.
+type TriageRanked struct {
+	Rank                        int
+	Issue, Priority, Size, Text string
+}
+
+// triageRanked reads the first limit ranked index rows.
+func triageRanked(ctx context.Context, q queryer, limit int) ([]TriageRanked, error) {
+	rows, err := q.QueryContext(ctx, `SELECT rank,issue_key,coalesce(priority,''),coalesce(size,''),coalesce(summary,title)
+ FROM triage_index WHERE rank IS NOT NULL ORDER BY rank,issue_id LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TriageRanked
+	for rows.Next() {
+		var r TriageRanked
+		if err := rows.Scan(&r.Rank, &r.Issue, &r.Priority, &r.Size, &r.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // TriageChange is one applied priority change. Reason is model text.
@@ -432,10 +474,36 @@ func triageDigestChanges(ctx context.Context, q queryer, day string, limit int) 
 var discordEscape = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "'", "|", `\|`,
 	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "<", `\<`, ">", `\>`, "#", `\#`, "@", "@\u200b")
 
-// DiscordText renders the digest for the alert webhook: the day, the count,
-// one line per change with the model's reason clipped, and the HOME-386
-// link. It stays under Discord's 2000-character limit.
-func (d TriageDigest) DiscordText() string {
+// discordLine joins model text into one line without control or format
+// characters, clips it to n bytes and escapes it.
+func discordLine(text string, n int) string {
+	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}), " ")
+	if len(text) > n {
+		text = clip(text, n-3) + "..."
+	}
+	return discordEscape.Replace(text)
+}
+
+// DiscordMessages renders the digest for the alert webhook. The first
+// message has the day, the count, one line per change with the model's
+// reason clipped, and the HOME-386 link. The ranking follows in the same
+// message when it fits, else in a second one. Each message stays under
+// Discord's 2000-character limit.
+func (d TriageDigest) DiscordMessages() []string {
+	changes := d.changesText()
+	if len(d.Ranked) == 0 {
+		return []string{changes}
+	}
+	ranked := d.rankedText()
+	if len(changes)+1+len(ranked) <= discordTextLimit {
+		return []string{changes + "\n" + ranked}
+	}
+	return []string{changes, ranked}
+}
+
+func (d TriageDigest) changesText() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Triage digest %s (UTC): %d priority changes applied", d.Day, d.Changes)
 	tail := ""
@@ -444,14 +512,8 @@ func (d TriageDigest) DiscordText() string {
 	}
 	shown := 0
 	for _, c := range d.Lines {
-		reason := strings.Join(strings.FieldsFunc(c.Reason, func(r rune) bool {
-			return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
-		}), " ")
-		if len(reason) > 120 {
-			reason = clip(reason, 117) + "..."
-		}
-		line := fmt.Sprintf("\n- %s %s→%s: %s", discordEscape.Replace(c.Issue), discordEscape.Replace(c.Before), discordEscape.Replace(c.After), discordEscape.Replace(reason))
-		if b.Len()+len(line)+len(tail)+40 > 1900 {
+		line := fmt.Sprintf("\n- %s %s→%s: %s", discordEscape.Replace(c.Issue), discordEscape.Replace(c.Before), discordEscape.Replace(c.After), discordLine(c.Reason, 120))
+		if b.Len()+len(line)+len(tail)+40 > discordTextLimit {
 			break
 		}
 		b.WriteString(line)
@@ -461,6 +523,31 @@ func (d TriageDigest) DiscordText() string {
 		fmt.Fprintf(&b, "\n...and %d more", more)
 	}
 	b.WriteString(tail)
+	return b.String()
+}
+
+// rankedText lists the ranking, one line per issue: rank, key, priority,
+// size and the summary, which is clipped so all lines fit one message.
+func (d TriageDigest) rankedText() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Triage rank, top %d:", len(d.Ranked))
+	// Each line gets an even share of the message; the prefix is short.
+	text := max((discordTextLimit-b.Len()-40)/len(d.Ranked)-32, 24)
+	for i, r := range d.Ranked {
+		p, size := r.Priority, r.Size
+		if p == "" {
+			p = "none"
+		}
+		if size == "" {
+			size = "?"
+		}
+		line := fmt.Sprintf("\n%d. %s (%s, %s) — %s", r.Rank, discordEscape.Replace(r.Issue), discordEscape.Replace(p), discordEscape.Replace(size), discordLine(r.Text, text))
+		if b.Len()+len(line)+20 > discordTextLimit {
+			fmt.Fprintf(&b, "\n...and %d more", len(d.Ranked)-i)
+			break
+		}
+		b.WriteString(line)
+	}
 	return b.String()
 }
 
@@ -487,7 +574,8 @@ func (e *Engine) writeTriageDigest(ctx context.Context, tx *sql.Tx, day string) 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO triage_digest(day,changes,issue_id) VALUES ($1::date,$2,$3)`, day, changes, issue); err != nil {
 		return err
 	}
-	if !issue.Valid {
+	// A day without changes posts the ranking only.
+	if !issue.Valid || changes == 0 {
 		return nil
 	}
 	quoted, err := json.Marshal(reasons)
