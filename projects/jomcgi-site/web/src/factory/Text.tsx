@@ -23,7 +23,19 @@ function shortName(url: string): string {
   return commit ? commit[1]!.slice(0, 10) : path;
 }
 
-function inline(text: string, link: IssueLink): ReactNode[] {
+/** The address as the browser reads it, when it stays in this repository.
+ * Dot segments and escapes cannot lead a link out of it. */
+function inRepository(address: string): string | undefined {
+  try {
+    const href = new URL(address).href;
+    return href.startsWith(repository) ? href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `anchors` is false inside an anchor: its text holds no anchor. */
+function inline(text: string, link: IssueLink, anchors = true): ReactNode[] {
   const nodes: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(inlinePattern)) {
@@ -32,29 +44,38 @@ function inline(text: string, link: IssueLink): ReactNode[] {
     let end = match.index + match[0].length;
     if (match[1] !== undefined) nodes.push(<code key={key}>{match[1]}</code>);
     else if (match[2] !== undefined)
-      nodes.push(<strong key={key}>{inline(match[2], link)}</strong>);
+      nodes.push(<strong key={key}>{inline(match[2], link, anchors)}</strong>);
     else if (match[3] !== undefined)
-      nodes.push(<em key={key}>{inline(match[3], link)}</em>);
+      nodes.push(<em key={key}>{inline(match[3], link, anchors)}</em>);
     else if (match[5] !== undefined) {
-      // Text inside an anchor stays free of nested anchors.
-      if (match[5].startsWith(repository))
+      const href = anchors ? inRepository(match[5]) : undefined;
+      if (href)
         nodes.push(
-          <a key={key} href={match[5]}>
-            {inline(match[4]!, () => undefined)}
+          <a key={key} href={href}>
+            {inline(match[4]!, link, false)}
           </a>,
         );
-      else nodes.push(<Fragment key={key}>{inline(match[4]!, link)}</Fragment>);
+      else
+        nodes.push(
+          <Fragment key={key}>{inline(match[4]!, link, anchors)}</Fragment>,
+        );
     } else if (match[6] !== undefined) {
       // A sentence's closing mark is not part of the address.
       const url = match[6].replace(/[.,;:!?'"]+$/, "");
       end = match.index + url.length;
+      const href = anchors ? inRepository(url) : undefined;
+      const name = href && shortName(href);
       nodes.push(
-        <a key={key} href={url}>
-          {shortName(url)}
-        </a>,
+        name ? (
+          <a key={key} href={href}>
+            {name}
+          </a>
+        ) : (
+          url
+        ),
       );
     } else {
-      const href = link(match[7]!);
+      const href = anchors ? link(match[7]!) : undefined;
       nodes.push(
         href ? (
           <a key={key} href={href}>
@@ -77,7 +98,6 @@ const itemPattern = /^(\s*)(?:([-*])|(\d+)[.)])\s+(.*)$/;
 const taskPattern = /^\[([ xX])\]\s+/;
 const rulePattern = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const rowPattern = /^\s*\|.*\|\s*$/;
-const dividerPattern = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 /** One line that holds a JSON object: a record an agent wrote for a tool. */
 const recordPattern = /^\s*\{".*\}\s*$/;
 type Item = { indent: number; ordered: boolean; lines: string[] };
@@ -130,9 +150,11 @@ export function Text({ text }: { text: string }) {
   const link = useContext(IssueLinks);
   const blocks: ReactNode[] = [];
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  // The line under a table's first row holds only dashes in each cell.
+  // Splitting it reads a long line in linear time.
   const tableAt = (index: number) =>
     rowPattern.test(lines[index] ?? "") &&
-    dividerPattern.test(lines[index + 1] ?? "");
+    cells(lines[index + 1] ?? "").every((cell) => /^:?-{3,}:?$/.test(cell));
   /** A line that starts a block of its own ends the paragraph before it. */
   const startsBlock = (index: number) =>
     fencePattern.test(lines[index]!) ||
