@@ -67,6 +67,8 @@ SKIPPED_MANIFEST_SETS = {
 # from their wrapper chart, so their version-pinned definitions are additional
 # hermetic inputs.
 EXTERNAL_CRD_SOURCES = [
+    # Envoy Gateway and Gateway API CRDs from the pinned edge chart.
+    "//projects/platform-factory/edge/chart:manifests_crds/all.yaml",
     "@atlasmigration_crd_0_7_28//file",
     "@cloudnative_pg_cluster_crd_1_30_0//file",
     "@cloudnative_pg_database_crd_1_30_0//file",

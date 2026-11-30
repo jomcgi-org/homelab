@@ -1,0 +1,7 @@
+# Schema source for //bazel/helm:chart_admissibility_test only; not deployed.
+# k3s installs the Gateway API CRDs on the cluster, so the deployed values keep
+# them off. This overlay renders them with the same pinned chart.
+gateway-crds-helm:
+  crds:
+    gatewayAPI:
+      enabled: true
