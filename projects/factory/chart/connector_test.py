@@ -917,9 +917,11 @@ def test_triage_digest_webhook_mounts_alert_item_and_allows_discord() -> None:
         == "/var/run/secrets/factory-alerts-discord/webhook-url"
     )
     item = _in(docs, "OnePasswordItem", _NS, "factory-alerts-discord")
-    assert item["spec"] == {
-        "itemPath": "vaults/k8s-homelab/items/factory-alerts-discord"
-    }
+    # The item Alertmanager uses, in the vault of the image pull secret.
+    pull = _in(docs, "OnePasswordItem", _NS, "ghcr-imagepull-secret")
+    vault = pull["spec"]["itemPath"].rsplit("/", 1)[0]
+    assert vault.count("/") == 2
+    assert item["spec"] == {"itemPath": f"{vault}/factory-alerts-discord"}
     pod = _pod(docs)["spec"]
     volume = next(v for v in pod["volumes"] if v["name"] == "triage-digest-webhook")
     assert volume["secret"] == {
@@ -944,7 +946,7 @@ def test_triage_digest_webhook_mounts_alert_item_and_allows_discord() -> None:
     [
         "networkPolicy.cilium=false",
         "connector.triageDigestWebhook.secretName=",
-        "connector.triageDigestWebhook.itemPath=",
+        "connector.triageDigestWebhook.item=",
     ],
 )
 def test_triage_digest_webhook_rejects_incomplete_configuration(override) -> None:

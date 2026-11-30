@@ -537,7 +537,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
-  itemPath: {{ required "connector.triageDigestWebhook.itemPath is required" $c.triageDigestWebhook.itemPath | quote }}
+  itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "connector.triageDigestWebhook.item is required" $c.triageDigestWebhook.item) | quote }}
 {{- end }}
 {{- end }}
 {{- if and .Values.connector.enabled .Values.broker.enabled }}

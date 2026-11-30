@@ -1450,11 +1450,12 @@ connector:
     secretName: factory-notify
     itemPath: vaults/k8s-homelab/items/factory-bridge-notify
   # The daily triage digest (HOME-386) also posts to the alert Discord
-  # webhook, the item Alertmanager uses. Needs networkPolicy.cilium.
+  # webhook, the item Alertmanager uses, in the image pull secret's vault.
+  # Needs networkPolicy.cilium.
   triageDigestWebhook:
     enabled: false
     secretName: factory-alerts-discord
-    itemPath: vaults/k8s-homelab/items/factory-alerts-discord
+    item: factory-alerts-discord
   # Off by default. Turning it on needs itsaplan and the broker on, and kagent
   # authenticating ServiceAccount tokens:
   # kagent.config.server.auth.serviceAccount.authority, which is part of every
