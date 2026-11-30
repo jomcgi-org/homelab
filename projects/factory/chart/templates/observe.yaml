@@ -22,9 +22,9 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- $name := "factory-observe" }}
 {{- $atespaces := include "factory.discordToolAtespaces" . | fromJsonArray }}
 {{- $namespaces := concat ($o.namespaces | default (list)) (list $o.argocdNamespace) | uniq | sortAlpha }}
-{{- /* The planner's namespace exists only when the planner is on. */}}
+{{- /* A planner namespace exists only when the planner is on. */}}
 {{- if not .Values.planner.enabled }}
-{{- $namespaces = without $namespaces (include "factory.plannerNamespace" .) }}
+{{- range $n := $namespaces }}{{- if hasSuffix "-planner" $n }}{{- $namespaces = without $namespaces $n }}{{- end }}{{- end }}
 {{- end }}
 {{- /* The gloves-off agent's text must never reach the normal agent (HOME-938). */}}
 {{- range $glove := include "factory.discordGlovesAtespaces" . | fromJsonArray }}

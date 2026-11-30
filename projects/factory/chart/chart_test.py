@@ -3518,7 +3518,9 @@ def test_observe_reads_only_allowlisted_kinds_through_the_gateway() -> None:
     domain = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())["clusterDomain"]
     assert env["PROMETHEUS_URL"] == f"http://prometheus.prometheus.svc.{domain}:9090"
     namespaces = env["OBSERVE_NAMESPACES"].split(",")
-    assert sorted(set(chart["namespaces"]) | {"argocd"}) == namespaces
+    # The chart's planner is off, so its namespace gets no binding.
+    allowed = {n for n in chart["namespaces"] if not n.endswith("-planner")}
+    assert sorted(allowed | {"argocd"}) == namespaces
     assert "discord-unsafe" not in namespaces
     assert pod["serviceAccountName"] == "factory-observe"
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
