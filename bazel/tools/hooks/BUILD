@@ -32,24 +32,6 @@ sh_test(
 )
 
 sh_test(
-    name = "check_public_reader_grant_test",
-    srcs = ["check-public-reader-grant_test.sh"],
-    data = [
-        ":check-public-reader-grant.sh",
-        ":testlib.sh",
-    ],
-)
-
-sh_test(
-    name = "check_large_migration_sql_test",
-    srcs = ["check-large-migration-sql_test.sh"],
-    data = [
-        ":check-large-migration-sql.sh",
-        ":testlib.sh",
-    ],
-)
-
-sh_test(
     name = "check_constant_change_test_grep_test",
     srcs = ["check-constant-change-test-grep_test.sh"],
     data = [

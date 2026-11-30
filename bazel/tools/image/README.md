@@ -19,7 +19,6 @@ Python services), those live in [`//bazel/tools/oci`](../oci/README.md).
 | Python runtime + stdlib + pip packages | `py_image_layer` from `@aspect_rules_py`, with platform transitions |
 | `pnpm`                                 | `@pnpm//:pkg` (aspect_rules_js)                            |
 | `prettier` (+ `prettier-plugin-svelte`, peer `svelte`) | `//:node_modules/*` (pnpm lockfile); wrapper sets `NODE_PATH` |
-| `homelab` CLI                          | Source from `//tools/cli:*`, wrapped in a bash exec script |
 
 All commands land under `/usr/bin/`; Python's stdlib is in the runfiles tree
 alongside the interpreter. pnpm and prettier (with the Svelte plugin) are
@@ -58,7 +57,7 @@ BUILD generation therefore runs in CI's Format stage, via
 | `:image_linux_amd64`      | Single-arch `oci_image` for linux/amd64                                     |
 | `:image_linux_arm64`      | Single-arch `oci_image` for linux/arm64                                     |
 | `:image_darwin_arm64`     | Single-arch `oci_image` for darwin/arm64 (experimental)                     |
-| `:python_deps_test`       | `py_test` verifying that pip deps (`httpx`, `typer`) are importable         |
+| `:python_deps_test`       | `py_test` verifying that the pip dep (`yaml`) is importable                 |
 | `:tools_image_test`       | Inspects all three platform layers and executes the linux/amd64 commands from a relocated root |
 | `:tools_image_linux_arm64_test` | Native Linux ARM64 runtime target; no execution coverage is currently claimed |
 | `:tools_image_darwin_arm64_test` | Local-only Darwin ARM64 runtime target; this repository has no macOS CI executor |
@@ -158,23 +157,9 @@ the binary does nothing at runtime.
 
 ## Python deps shim
 
-`python_deps.py` imports `httpx` and `typer` (the pip packages needed by the
-homelab CLI) so `py_image_layer` discovers and packages their transitive
-dependency trees. `python_deps_test.py` verifies these imports resolve at
-test time, catching cases where a package is dropped or a `BUILD` declaration
-drifts.
-
-## homelab CLI
-
-The `homelab_cli_tar` genrule copies `//tools/cli:*` source files into the
-Python runfiles tree and installs a wrapper at `/usr/bin/homelab` that execs:
-
-```bash
-exec env PYTHONPATH="$RUNFILES" "$PYTHON" -m tools.cli.main "$@"
-```
-
-The wrapper uses the vendored venv Python packaged by `python_tar`, so all pip
-packages resolve without any host Python installation.
+`python_deps.py` imports `yaml` (needed by `ci` lint for invariant records)
+so `py_image_layer` discovers and packages its transitive dependency tree.
+`python_deps_test.py` verifies the import resolves at test time.
 
 ## Relationship to bazel/tools/oci
 

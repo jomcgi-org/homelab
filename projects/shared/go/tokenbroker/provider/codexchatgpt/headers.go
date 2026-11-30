@@ -11,8 +11,9 @@ import (
 )
 
 // ParseQuotaHeaders reads the x-codex-* rate-limit headers the ChatGPT
-// backend sets on a Codex response. It follows the EmberVM egress proxy's
-// parser (projects/firecracker/substrate/egress-proxy/cmd/quota.go): a
+// backend sets on a Codex response. It follows the retired EmberVM egress
+// proxy's parser (projects/firecracker/substrate/egress-proxy/cmd/quota.go at
+// tag hub-final): a
 // response with no quota windows is an observation only when it is a
 // rejection, so routing headers on an allowed turn never replace a real
 // reading.

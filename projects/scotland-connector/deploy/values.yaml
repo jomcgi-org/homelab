@@ -1,18 +1,14 @@
-# Values of the hub copy of the Scotland connector. The factory copy
-# (application.yaml here) layers factory/values.yaml on top of this file.
+# Base values of the Scotland connector. application.yaml layers
+# factory/values.yaml on top of this file.
 
-# HOME-540 scales the hub copy to zero pods with no autoscaler. The hub
-# Application cannot take a new values file, because Argo CD keeps its sources
-# as Kargo set them (projects/gke-cluster/root/root-application.yaml). So the
-# hub-only keys go here, and factory/values.yaml restores the chart defaults
-# for the factory copy. The namespace, the R2 Secret and the Kargo stage stay.
+# The retired hub copy ran with these replica and autoscaler values (HOME-540).
+# factory/values.yaml overrides them.
 replicas: 0
 autoscaling:
   enabled: false
 
 config:
-  # Cloudflare R2 account endpoint, the one the monolith's stars-refresh job
-  # writes stars/sites.json and stars/history-map.json to.
+  # Cloudflare R2 account endpoint of the buckets the connector reads.
   r2Endpoint: https://7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com
   # Where the route below serves the API; method_url and the OpenAPI servers
   # entry are built from it.
@@ -22,9 +18,9 @@ config:
 
 r2Credentials:
   onepassword:
-    # The existing read-only R2 token monolith-public already uses for the
-    # same stars objects. A token scoped to the stars bucket alone would be
-    # tighter; it needs a new R2 token and 1Password item.
+    # The shared read-only R2 token. A token scoped to the connector's
+    # buckets alone would be tighter; it needs a new R2 token and 1Password
+    # item.
     itemPath: vaults/k8s-homelab/items/r2-s3-public-read
 
 route:

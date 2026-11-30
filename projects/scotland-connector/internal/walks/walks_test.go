@@ -22,7 +22,7 @@ func hoursAt(offsets ...int) []Hour {
 	return out
 }
 
-// The same cases as TestLongestGoodRun in projects/monolith/hikes/router_test.py.
+// The same cases as TestLongestGoodRun in projects/monolith/hikes/router_test.py (tag hub-final).
 func TestLongestRunMatchesHikes(t *testing.T) {
 	for _, c := range []struct {
 		offsets []int
@@ -50,7 +50,7 @@ func TestLongestRunMatchesHikes(t *testing.T) {
 	}
 }
 
-// The same cases as TestDoableDays in projects/monolith/hikes/router_test.py.
+// The same cases as TestDoableDays in projects/monolith/hikes/router_test.py (tag hub-final).
 func TestDoableMatchesHikes(t *testing.T) {
 	for _, c := range []struct {
 		offsets  []int

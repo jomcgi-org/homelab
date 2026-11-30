@@ -27,10 +27,8 @@ Loader.add_constructor(
 )
 
 
-def render(enabled, *, management=True, hub=False):
+def render(enabled, *, management=True):
     command = [os.environ.get("HELM_BIN", "helm"), "template", "authentik", str(CHART)]
-    if hub:
-        command += ["-f", str(CHART / "values-gke.yaml")]
     command += [
         "--set",
         f"grimoireDiscordSource.enabled={str(enabled).lower()}",
@@ -83,10 +81,9 @@ def test_disabled_by_default_with_no_secret_references():
 
 
 @pytest.mark.parametrize("management", [False, True])
-@pytest.mark.parametrize("hub", [False, True])
-def test_enabled_changes_only_grimoire_and_resolves_in_creation_order(management, hub):
-    before, _ = render(False, management=management, hub=hub)
-    after, items = render(True, management=management, hub=hub)
+def test_enabled_changes_only_grimoire_and_resolves_in_creation_order(management):
+    before, _ = render(False, management=management)
+    after, items = render(True, management=management)
     assert "grimoire-discord-oauth" in items
     assert set(after) == set(before)
     assert {k for k in after if after[k] != before[k]} == {"grimoire-auth.yaml"}
@@ -253,51 +250,3 @@ def test_mapping_uses_stable_username_and_verified_email_only():
     assert unverified["username"] == "discord-1234"
     assert unverified["name"] == "rowan"
     assert unverified["email"] is None
-
-
-def test_hub_enables_the_source_from_the_shared_discord_application():
-    hub = yaml.safe_load((CHART / "values-gke.yaml").read_text())
-    assert hub["grimoireDiscordSource"] == {"enabled": True}
-    result = subprocess.run(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "authentik",
-            str(CHART),
-            "-f",
-            str(CHART / "values-gke.yaml"),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stderr
-    (item,) = [
-        d
-        for d in yaml.safe_load_all(result.stdout)
-        if d and d["kind"] == "OnePasswordItem" and "discord" in d["metadata"]["name"]
-    ]
-    # The cluster Secret keeps its name; the credentials come from Bosun's item.
-    assert item["metadata"]["name"] == "grimoire-discord-oauth"
-    assert item["spec"]["itemPath"] == "vaults/k8s-homelab/items/discord-bosun"
-    # Both pods that read the blueprint's !Env values wait for the Secret:
-    # an optional reference would start them without credentials.
-    deployments = {
-        d["metadata"]["name"]: d
-        for d in yaml.safe_load_all(result.stdout)
-        if d and d["kind"] == "Deployment"
-    }
-    assert set(deployments) == {"authentik-server", "authentik-worker"}
-    for deployment in deployments.values():
-        (container,) = deployment["spec"]["template"]["spec"]["containers"]
-        env = {e["name"]: e for e in container["env"]}
-        assert len(env) == len(container["env"]), "duplicate environment names"
-        for name, key in (
-            ("GRIMOIRE_DISCORD_CLIENT_ID", "client-id"),
-            ("GRIMOIRE_DISCORD_CLIENT_SECRET", "client-secret"),
-        ):
-            assert env[name]["valueFrom"]["secretKeyRef"] == {
-                "name": "grimoire-discord-oauth",
-                "key": key,
-            }

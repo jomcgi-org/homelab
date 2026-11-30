@@ -1,4 +1,4 @@
-"""Render the hub to guard the status-replay repair's compatibility boundary."""
+"""Render the factory overlay to guard the status-replay repair's compatibility boundary."""
 
 import os
 import re
@@ -23,7 +23,7 @@ def resources():
             "-f",
             str(chart / "values.yaml"),
             "-f",
-            str(chart / "values-gke.yaml"),
+            str(chart / "values-factory.yaml"),
         ],
         capture_output=True,
         text=True,
@@ -46,55 +46,14 @@ def test_every_argo_component_uses_fixed_vendor_image(resources):
     }
     argo = {image for image in images if "argoproj/argocd:" in image}
     assert len(argo) == 1
-    version = tuple(map(int, re.search(r":v(\d+)\.(\d+)\.(\d+)$", argo.pop()).groups()))
+    version = tuple(map(int, re.search(r":v(\d+)\.(\d+)\.(\d+)(?:@sha256:[0-9a-f]{64})?$", argo.pop()).groups()))
     # This supported patch contains upstream #28201; don't fall back to the
     # chart's older appVersion or upgrade major/minor without migration review.
     assert version[:2] == (3, 3) and version[2] >= 18
-    assert "ecr-public.aws.com/docker/library/redis:7.2.11-alpine" in images
-    assert "ghcr.io/dexidp/dex:v2.44.0" in images
+    assert any(i.startswith("docker.io/library/redis:7.2.11-alpine@") for i in images)
+    assert any(i.startswith("ghcr.io/dexidp/dex:v2.44.0@") for i in images)
 
 
-def test_hub_auth_and_reconciliation_defaults_survive_chart_upgrade(resources):
-    params = resources["ConfigMap", "argocd-cmd-params-cm"]["data"]
-    expected = {
-        "server.disable.auth": "false",
-        "server.insecure": "false",
-        "server.enable.proxy.extension": "false",
-        "server.rootpath": "",
-        "server.basehref": "/",
-        "application.namespaces": "",
-        "applicationsetcontroller.namespaces": "",
-        "applicationsetcontroller.policy": "sync",
-        "hydrator.enabled": "false",
-        "reposerver.repo.cache.expiration": "10m",
-        "controller.operation.processors": "10",
-        "controller.status.processors": "20",
-    }
-    assert expected.items() <= params.items()
-    cm = resources["ConfigMap", "argocd-cm"]["data"]
-    assert cm["admin.enabled"] == "true"
-    assert cm["accounts.mcp-agent"] == "apiKey"
-    assert cm["timeout.reconciliation"] == "180s"
-    assert cm["timeout.reconciliation.jitter"] == "0s"
-    assert not cm.get("oidc.config") and not cm.get("dex.config")
-    assert resources["ConfigMap", "argocd-rbac-cm"]["data"][
-        "policy.csv"
-    ].splitlines() == [
-        "p, mcp-agent, applications, *, */*, allow",
-        "p, mcp-agent, projects, get, *, allow",
-        "p, mcp-agent, clusters, get, *, allow",
-    ]
-
-
-def test_upgrade_does_not_expose_ui_or_change_webhook(resources):
-    routes = [doc for (kind, _), doc in resources.items() if kind == "HTTPRoute"]
-    assert len(routes) == 1
-    assert routes[0]["metadata"]["name"] == "argocd-github-webhook"
-    assert (
-        routes[0]["spec"]["rules"][0]["matches"][0]["path"]["value"]
-        == "/webhooks/github/argocd"
-    )
-    assert not any(kind == "Ingress" for kind, _ in resources)
 
 
 def test_large_crds_use_server_side_apply(resources):

@@ -47,18 +47,15 @@ MCP_MAPPING = {
 }
 
 
-def render(management, link, hub, *, retired_flag=False):
+def render(management, link, *, retired_flag=False):
     command = [os.environ.get("HELM_BIN", "helm"), "template", "authentik", str(CHART)]
-    if hub:
-        command += ["-f", str(CHART / "values-gke.yaml")]
     command += [
         "--set",
         f"platformManagement.enabled={str(management).lower()}",
         "--set",
         f"grimoireLinkEnrollment.enabled={str(link).lower()}",
-        # The hub overlay enables the Discord source, which splices into the
-        # Grimoire blueprint. That splice has its own test; this one compares
-        # the blueprints as authored.
+        # The Discord source splices into the Grimoire blueprint. That splice
+        # has its own test; this one compares the blueprints as authored.
         "--set",
         "grimoireDiscordSource.enabled=false",
     ]
@@ -94,9 +91,8 @@ def references(value):
 
 @pytest.mark.parametrize("management", [False, True])
 @pytest.mark.parametrize("link", [False, True])
-@pytest.mark.parametrize("hub", [False, True])
-def test_management_render_contract_and_keyof_creation_order(management, link, hub):
-    data = render(management, link, hub)
+def test_management_render_contract_and_keyof_creation_order(management, link):
+    data = render(management, link)
     assert "platform-enrollment.yaml" not in data
     expected_names = {path.name for path in (CHART / "blueprints").glob("*.yaml")}
     if link:
@@ -143,7 +139,7 @@ def test_management_render_contract_and_keyof_creation_order(management, link, h
     assert gate["attrs"]["expression"] == (
         'return request.user.is_active and request.user.type != "service_account" and bool(request.user.email)\n'
     )
-    assert render(management, link, hub, retired_flag=True) == data
+    assert render(management, link, retired_flag=True) == data
 
 
 def test_retired_configuration_and_sources_are_absent():
@@ -164,7 +160,7 @@ def test_retired_configuration_and_sources_are_absent():
 
 @pytest.mark.parametrize("user_type", ["internal", "external", "service_account"])
 def test_management_claim_values(user_type):
-    data = render(True, False, False)
+    data = render(True, False)
 
     def groups(field, *, flat):
         assert (field, flat) == ("name", True)

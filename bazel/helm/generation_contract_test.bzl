@@ -19,9 +19,8 @@ _observe = aspect(implementation = _observe_impl)
 
 def _admissibility_consumers_test_impl(ctx):
     data = ctx.attr.admissibility[_Contract].data
-    for output in ["manifests/all.yaml", "manifests_gke/all.yaml"]:
-        if "//projects/platform/argocd:" + output not in data:
-            fail("admissibility gate lost " + output)
+    if "//projects/platform/argocd:manifests/all.yaml" not in data:
+        fail("admissibility gate lost manifests/all.yaml")
     return _success(ctx)
 
 def _success(ctx):

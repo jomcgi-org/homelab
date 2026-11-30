@@ -1,7 +1,9 @@
 # Argo Workflows configuration for the homelab.
 #
 # Purpose: an off-pod execution engine for the hub monolith's batch jobs. The
-# monolith was deleted (HOME-262); no workload submits workflows now.
+# hub and the monolith are retired (HOME-262); no cluster deploys this chart.
+# It stays only because its CRDs validate the renovate chart's default
+# CronWorkflow render in the admissibility gate.
 #
 # Scope: NAMESPACE-SCOPED. singleNamespace=true makes the controller and server
 # run with --namespaced and creates Roles (not ClusterRoles) bound only in the

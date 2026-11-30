@@ -18,9 +18,9 @@ func SunElevation(t time.Time, lat, lon float64) float64 {
 }
 
 // SunTimes is sunrise and sunset on the UTC calendar day of day at lat, lon,
-// by the NOAA sunrise equation, the same one the monolith's hikes job gates
-// daylight hours with (projects/monolith/hikes/forecast.py sun_times), so the
-// two agree to the second. ok is false in polar night or day, which Scotland
+// by the NOAA sunrise equation, the same one the retired monolith's hikes job
+// gated daylight hours with (projects/monolith/hikes/forecast.py sun_times at
+// tag hub-final), so the two agree to the second. ok is false in polar night or day, which Scotland
 // never reaches.
 func SunTimes(day time.Time, lat, lon float64) (rise, set time.Time, ok bool) {
 	y, m, d := day.UTC().Date()

@@ -42,11 +42,12 @@ type SecretStore struct {
 	Namespace string
 	Context   context.Context
 	// NamePrefix names each grant's Secret as NamePrefix+grant. Empty keeps
-	// EmberVM's DefaultSecretPrefix.
+	// DefaultSecretPrefix.
 	NamePrefix string
 }
 
-// DefaultSecretPrefix is EmberVM's grant Secret name prefix.
+// DefaultSecretPrefix is the grant Secret name prefix of the retired EmberVM
+// broker. The factory broker sets its own NamePrefix.
 const DefaultSecretPrefix = "embervm-oauth-grant-"
 
 // RequestTimeout bounds each grant read or read/update operation.

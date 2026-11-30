@@ -86,7 +86,7 @@ done
 PUSH_TGZ="$CHART_TGZ"
 
 # BUILD_WORKSPACE_DIRECTORY is set by `bazel run` and points to the repo root.
-# CHART_DIR is relative (e.g., "projects/agent_platform/chart"), so prefix it.
+# CHART_DIR is relative (e.g., "projects/factory/chart"), so prefix it.
 WORKSPACE="${BUILD_WORKSPACE_DIRECTORY:-}"
 if [[ -n "$WORKSPACE" ]] && [[ -n "$CHART_DIR" ]]; then
   ABS_CHART_DIR="${WORKSPACE}/${CHART_DIR}"

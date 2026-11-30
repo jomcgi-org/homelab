@@ -14,7 +14,8 @@ type Metrics struct {
 	CodexUsage      *prometheus.CounterVec
 }
 
-// DefaultPrefix is EmberVM's metric name prefix.
+// DefaultPrefix is the metric name prefix of the retired EmberVM broker.
+// The factory broker sets its own with NewWithPrefix.
 const DefaultPrefix = "tokenbroker"
 
 // New returns the metrics under DefaultPrefix.

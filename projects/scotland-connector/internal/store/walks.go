@@ -109,7 +109,7 @@ func (s *WalkStore) refreshLogged(ctx context.Context) {
 	switch {
 	case err == nil:
 	case errors.Is(err, r2.ErrNotFound) && s.cur.Load() == nil:
-		// Expected until the monolith's hikes job first writes walks.json.
+		// Expected until the hikes writer first publishes a walk snapshot.
 		s.log.Info("walk snapshot not published yet", "key", s.key)
 	default:
 		s.log.Warn("walk snapshot refresh failed; serving previous", "err", err)

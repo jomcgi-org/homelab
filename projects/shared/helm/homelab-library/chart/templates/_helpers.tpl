@@ -99,8 +99,8 @@ neither push ran). The digest is what push-changed.sh proves is published, so
 it is the only ref that is correct by construction.
 
 It also stops the churn: an unchanged image renders an identical Deployment, so
-a chart republish no longer rolls the pods. The hand-written monolith and
-embervm templates have always done this; the library is catching up.
+a chart republish no longer rolls the pods. The retired hand-written monolith
+and embervm templates did this too.
 
 The tag fallback is load-bearing for upstream images that never go through
 helm_images_values and so carry no digest key (imgproxy pins its own digest

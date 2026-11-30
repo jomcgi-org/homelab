@@ -1,8 +1,6 @@
-"""Factory HA/backups and byte-identical hub rendering (HOME-37, #7952)."""
+"""Factory HA and backups (HOME-37)."""
 
-import difflib
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -90,40 +88,8 @@ def test_factory_two_instances_and_garage_backups():
     assert not any(kind == "OnePasswordItem" for kind, _ in docs)
 
 
-def test_hub_render_unchanged(tmp_path):
-    # These are the three pre-S3 templates from 4176392aa. Render the complete
-    # chart with those templates and the same hub values, then compare bytes.
-    before = tmp_path / "before"
-    shutil.copytree(CHART, before)
-    for template in (CHART / "testdata/cnpg-before").glob("*.yaml"):
-        shutil.copyfile(template, before / "templates" / template.name)
-    old = render("gke", before)
-    new = render("gke")
-    assert old == new, "".join(
-        difflib.unified_diff(
-            old.decode().splitlines(keepends=True),
-            new.decode().splitlines(keepends=True),
-            fromfile="hub-before",
-            tofile="hub-after",
-        )
-    )
-    spec = documents(new)["Cluster", "authentik-pg"]["spec"]
-    assert spec["instances"] == 1
-    assert "affinity" not in spec
-    store = spec["backup"]["barmanObjectStore"]
-    assert store["serverName"] == "authentik-pg-gke"
-    assert store["googleCredentials"] == {
-        "applicationCredentials": {
-            "name": "authentik-pg-backup-gcs",
-            "key": "service-account-key.json",
-        }
-    }
-    assert "s3Credentials" not in store
-
-
-@pytest.mark.parametrize("overlay", ["factory", "gke"])
-def test_backups_can_be_disabled(overlay):
-    docs = documents(render(overlay, CHART, "cnpg.backup.enabled=false"))
+def test_backups_can_be_disabled():
+    docs = documents(render("factory", CHART, "cnpg.backup.enabled=false"))
     assert "backup" not in docs["Cluster", "authentik-pg"]["spec"]
     assert ("ScheduledBackup", "authentik-pg-daily") not in docs
     assert ("OnePasswordItem", "authentik-pg-backup-gcs") not in docs

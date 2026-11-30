@@ -19,9 +19,8 @@ Locally you edit `apko.yaml` and BUILD files, regenerate locks when they change,
 ## Architecture
 
 Images are amd64. `apko_image` defaults `arm64 = True` and all callers
-pass `arm64 = False`: the hub nodes and the RBE executor are amd64, no chart
-pins an arch, and the aarch64 half of an index had no consumer.
-`projects/embervm/noded/image` uses explicit amd64 `tars`. Most configs declare
+pass `arm64 = False`: the factory nodes and the RBE executor are amd64, no chart
+pins an arch, and the aarch64 half of an index had no consumer. Most configs declare
 only `x86_64` in `archs`. Building arm64 also requires declaring `aarch64` and
 regenerating the lock, which checksums the whole config. apko ignores a
 declared arch nobody builds.

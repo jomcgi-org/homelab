@@ -775,7 +775,7 @@ The reviewer calls `/github/reviewer-*` on the `factory-review-broker` Service i
 `projects/factory/broker`, one replica with `Recreate`. It reuses the Codex
 OAuth code in `projects/shared/go/tokenbroker`, with the grant Secret prefix
 (`factory-broker-grant-`), metric prefix (`factory_broker_`) and refresh
-window configured per consumer; EmberVM keeps its defaults. No Lease: grant
+window configured per consumer. No Lease: grant
 writes are newer-only and a `refresh_token_reused` answer rereads the Secret
 and retries once, using a newer durable grant when available. Repeated reuse
 stops further provider calls for that token and exposes `refresh_blocked` in

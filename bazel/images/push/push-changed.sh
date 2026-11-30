@@ -29,9 +29,8 @@
 #
 #   grep -rn 'image.repository }}:{{' projects/*/chart/templates projects/*/*/chart/templates
 #
-# Legitimate hits are upstream images this never pushes (embervm servingEnvoy,
-# context-forge toolRefresh, cloudflare-gateway, renovate). embervm tokenBroker
-# renders `repo:tag@digest`, where the digest still decides.
+# Legitimate hits are upstream images this never pushes. A `repo:tag@digest`
+# render is also fine, because the digest still decides.
 #
 # FAIL CLOSED. An image is pushed whenever we cannot prove it is unnecessary:
 # no manifest entry, a blank repository or digest, or any registry lookup that

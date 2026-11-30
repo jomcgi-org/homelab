@@ -1,9 +1,9 @@
-// Package walks holds the walk forecast snapshot (walks.json, written by the
-// monolith's hikes-refresh-forecasts job) and answers "which walks near here
-// have a long enough dry, calm daylight slot on which days".
+// Package walks holds the walk forecast snapshot (walks.json, published by
+// cmd/hikes-writer) and answers "which walks near here have a long enough
+// dry, calm daylight slot on which days".
 //
-// The day rule is the hikes app's (projects/monolith/hikes/router.py
-// _doable_days): a day is doable when its good hours hold a run of at least
+// The day rule is the retired hikes app's (projects/monolith/hikes/router.py
+// _doable_days at tag hub-final): a day is doable when its good hours hold a run of at least
 // 80% of the walk's estimated duration, tolerating one bad hour inside the
 // run, with two hours of dark-shoulder credit for walks over seven hours.
 package walks
@@ -491,8 +491,8 @@ type Limits struct {
 	MaxPrecipMM, MaxWindKmh, MinTempC *float64
 }
 
-// The default good-hour test, the hikes job's viability rule
-// (projects/monolith/hikes/forecast.py).
+// The default good-hour test, the retired hikes job's viability rule
+// (projects/monolith/hikes/forecast.py at tag hub-final).
 const (
 	DefaultMaxPrecipMM = 2.0
 	DefaultMaxWindKmh  = 80.0

@@ -9,7 +9,7 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
-  # The hub's operator release and values (projects/platform-gke/cloudnative-pg),
+  # The shared operator values (projects/platform/cloudnative-pg/deploy),
   # this cluster's overrides (values.yaml beside this file), plus this
   # cluster's network policy for the namespace.
   sources:

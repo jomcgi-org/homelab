@@ -47,7 +47,7 @@ _VERSION = re.compile(r"^version:\s*(\S+)", re.MULTILINE)
 
 # `image: "{{ .Values.<path>.repository }}:{{ ... }}"` with no `@` anywhere in
 # the rendered string. The `@` test is what lets `repo:tag@digest` through: the
-# digest still decides which bytes run (embervm tokenBroker renders that way).
+# digest still decides which bytes run.
 _IMAGE_LINE = re.compile(r'image:\s*"([^"]*\{\{[^"]*)"')
 _REPOSITORY_REF = re.compile(r"\.Values\.([A-Za-z0-9_.]+)\.repository")
 
@@ -115,9 +115,8 @@ def bare_tag_refs(template_text: str, managed_paths: set[str]) -> list[str]:
     """Image renders that pin a bazel-managed image by tag with no digest.
 
     Only paths in the chart's `helm_chart(images = ...)` map are managed, so an
-    upstream image pinned by tag (cloudflare-gateway's envoy, embervm's
-    servingEnvoy) is correctly ignored: nothing injects a digest for it and
-    nothing skips pushing it.
+    upstream image pinned by tag (cloudflare-gateway's envoy) is correctly
+    ignored: nothing injects a digest for it and nothing skips pushing it.
     """
     offenders = []
     for line in template_text.splitlines():

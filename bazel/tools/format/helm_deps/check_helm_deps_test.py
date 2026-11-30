@@ -118,15 +118,14 @@ def test_digest_render_is_accepted():
 
 
 def test_tag_plus_digest_is_accepted():
-    """embervm tokenBroker renders `repo:tag@digest`; the digest still decides."""
+    """A `repo:tag@digest` render passes; the digest still decides."""
     line = 'image: "{{ .Values.web.image.repository }}:{{ .Values.web.image.tag }}@{{ .Values.web.image.digest }}"'
     assert bare_tag_refs(line, _MANAGED) == []
 
 
 def test_unmanaged_upstream_image_is_ignored():
     """Nothing injects a digest for an upstream image and nothing skips pushing
-    it, so a bare tag there is correct (cloudflare-gateway envoy, embervm
-    servingEnvoy)."""
+    it, so a bare tag there is correct (cloudflare-gateway envoy)."""
     line = 'image: "{{ .Values.servingEnvoy.image.repository }}:{{ .Values.servingEnvoy.image.tag }}"'
     assert bare_tag_refs(line, _MANAGED) == []
 

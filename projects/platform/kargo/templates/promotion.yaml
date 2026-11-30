@@ -155,10 +155,9 @@ private chart repositories opt into credentialItemPath. ADR 009 called the git
 write credential "the
 main new surface"; this design removes it.
 
-Kargo owns targetRevision on the live Application. The hub root preserves it
-with ignoreDifferences and RespectIgnoreDifferences=true, configured in
-projects/gke-cluster/root/root-application.yaml and reconciled by hub-root.
-Land and reconcile that ownership configuration before arming a new pipeline.
+Kargo owns targetRevision on the live Application. The root Application must
+preserve it with ignoreDifferences and RespectIgnoreDifferences=true. Land and
+reconcile that ownership configuration before arming a new pipeline.
 Git pins remain bootstrap/revert floors; see the README for the source-array
 drift caveat and Git-based ownership changes.
 */}}

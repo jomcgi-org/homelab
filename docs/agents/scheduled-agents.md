@@ -226,7 +226,7 @@ actors, installed App permissions and repository scope with an approved
 baseline. Include CODEOWNERS, trusted reviewer/approver lists and human-gate
 paths/labels from main and rendered live configuration. Compare Cilium
 default-deny and Envoy/Authentik route policy on the factory cluster with
-their accepted manifests; keep GKE's separate policy model distinct
+their accepted manifests
 ([platform rules](../../projects/platform-factory/REVIEW.md),
 [factory boundary](../../projects/factory/ARCHITECTURE.md#merge-authority)).
 

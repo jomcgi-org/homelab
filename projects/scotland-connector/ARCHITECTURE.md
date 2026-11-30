@@ -666,13 +666,13 @@ answer any request.
 - Ingress NetworkPolicy admits only the Envoy Gateway data plane
   (`envoy-gateway-system`, the `cloudflare-ingress` owning-gateway labels)
   on 8080. Egress allow-list (DNS, then 443 to public addresses only) is
-  rendered but staged off until the hub's resolver address is validated
-  (#7248), as the monolith's is.
+  rendered but staged off until a resolver address on the target cluster
+  is validated (#7248).
 - HPA 2 to 10 on container CPU at 60%, scaling up by up to 100% every 30
   seconds and down by one pod a minute; PDB `maxUnavailable: 1`; replicas
   spread across nodes. A new pod is ready after two R2 GETs. The hub copy
-  runs zero pods and no HPA since HOME-540.
-- The hub route, off since HOME-540, shares the `jomcgi.dev` apex with
+  ran zero pods from HOME-540 until the hub retired (HOME-262).
+- The hub route, off since HOME-540, shared the `jomcgi.dev` apex with
   `monolith-public` under `route.pathPrefix` `/scotland`. It matches only
   `/scotland/v1` and `/scotland/mcp`, rewrites each back to `/v1` and `/mcp`,
   and wins over the apex catch-all `/` by Gateway API longest-path precedence. It carries

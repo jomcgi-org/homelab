@@ -59,8 +59,8 @@ default. `grimoireLinkEnrollment` gates the separate campaign-link flow;
 The optional platform enrollment flow was retired in #7075. Its former shared
 Grimoire profile mapping remains management-owned with the same object identity.
 
-`grimoireDiscordSource` (off in the base values, on in the hub overlay since
-2026-11-12, #7461) splices a Discord OAuth source,
+`grimoireDiscordSource` (off in the base and factory values; the retired hub
+enabled it on 2026-11-12, #7461) splices a Discord OAuth source,
 a verified-email enrollment gate and a Grimoire-only sign-in flow into the
 Grimoire blueprint, and points the Grimoire provider at that flow. Every other
 application keeps the shared default login. It reads `client-id` and
@@ -73,9 +73,10 @@ match by account id only, never by email, and create external users under the
 
 With the flag off, the Grimoire blueprint contains only a splice-marker
 comment: no Discord source, OnePasswordItem or environment reference is
-rendered. The hub overlay gives the server and worker required references to
-the `grimoire-discord-oauth` Secret, so a pod waits for the Secret and the
-change rolls the pods; a newly created Secret alone would not restart them.
+rendered. An overlay that enables it must give the server and worker required
+references to the `grimoire-discord-oauth` Secret, so a pod waits for the
+Secret and the change rolls the pods; a newly created Secret alone would not
+restart them.
 Joe registered the application, provisioned the credentials and approved
 enablement on 2026-11-12. Any Discord account with a verified email can now
 enrol, and campaign creation is open to every account while platform

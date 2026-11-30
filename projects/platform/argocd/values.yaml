@@ -1,10 +1,7 @@
-# Path-based private ingress. The connection details below are the same on both
-# clusters; each cluster's values file only toggles the two routes on or off.
+# Path-based private ingress. Off by default; values-factory.yaml sets the
+# factory route.
 #
-# `enabled` gates the ArgoCD UI route (https://private.jomcgi.dev/app/argocd,
-# which replaced the former argocd.jomcgi.dev tunnel route retired in PR #2534).
-# The hub leaves it off deliberately (docs/security.md) and reaches ArgoCD
-# through the Kubernetes API over the tailnet.
+# `enabled` gates the ArgoCD UI route.
 cfIngress:
   enabled: false
   tier: trusted
@@ -15,10 +12,7 @@ cfIngress:
   gateway:
     name: cloudflare-ingress
     namespace: envoy-gateway-system
-  # GitHub push webhook ingress, gated separately from the UI route because the
-  # hub serves no UI but still needs GitHub POSTs to reach argocd-server. With
-  # no route here they fall through to the monolith's private route, whose
-  # cf-access SecurityPolicy answers 401.
+  # GitHub push webhook ingress, gated separately from the UI route.
   #
   # Deliberately NO SecurityPolicy on this route: GitHub bypasses Cloudflare
   # Access at the edge via the "Github Webhooks" Access app's IP-allowlist
@@ -29,9 +23,8 @@ cfIngress:
     enabled: false
     # The gateway rewrites the external /webhooks/github/argocd path to
     # argocd-server's real webhook endpoint. That endpoint sits under
-    # server.rootpath, which is per cluster: the hub leaves rootpath at the
-    # default, the home cluster sets it to /app/argocd. Cluster values files
-    # point this at the matching path.
+    # server.rootpath, so a values file that changes rootpath must point this
+    # at the matching path.
     rewritePrefix: /api/webhook
 
 argo-cd:
@@ -71,7 +64,7 @@ argo-cd:
       # after this lands, ArgoCD's own components included.
       #
       # Do NOT reintroduce these as a startswith("OTEL_") match if injection ever
-      # returns: charts define their own OTEL vars (monolith sets
+      # returns: charts define their own OTEL vars (for example
       # OTEL_EXPORTER_OTLP_TRACES_ENDPOINT), and a
       # prefix match would strip those from the live side and manufacture a fresh
       # diff.
@@ -100,9 +93,8 @@ argo-cd:
         jsonPointers:
           - /spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt
           # /spec/replicas used to be ignored HERE, fleet-wide. It is now scoped
-          # to the three Applications that actually have a controller owning
-          # replicas (monolith, monolith-public, embervm), via ignoreDifferences
-          # on each Application.
+          # to the Applications that actually have a controller owning
+          # replicas, via ignoreDifferences on each Application.
           #
           # The old rationale was "the chart omits replicas so the HPA owns it",
           # which is true for the HPA charts and false for every other chart in

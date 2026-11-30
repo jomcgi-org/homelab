@@ -1,6 +1,7 @@
 // Package stars holds the in-memory dark-sky dataset the connector answers
-// from. It is built from the two snapshots the monolith's stars-refresh job
-// materializes to R2 (projects/monolith/stars/materialize.py):
+// from. It is built from two snapshots in R2, in the shapes the retired
+// monolith's stars-refresh job materialized (projects/monolith/stars/materialize.py
+// at tag hub-final):
 //
 //   - sites.json: every grid site with its upcoming clear hours (a capped list)
 //     and full-horizon clear-dark and clear-twilight counts.

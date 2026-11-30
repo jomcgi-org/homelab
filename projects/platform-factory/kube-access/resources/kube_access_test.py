@@ -318,7 +318,6 @@ def test_session_permissions():
                 "coordination.k8s.io",
                 "deuxfleurs.fr",
                 "discovery.k8s.io",
-                "embervm.dev",
                 "events.k8s.io",
                 "external-secrets.io",
                 "flowcontrol.apiserver.k8s.io",

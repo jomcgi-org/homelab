@@ -1,4 +1,6 @@
-# Kargo owns chart revisions for the hub's four promotion pipelines.
+# Kargo owns chart revisions for the pipelines listed under promotion.pipelines.
+# The one pipeline below served the retired hub; values-factory.yaml turns
+# promotion off on the factory.
 #
 # Everything not needed for that is off, because each enabled integration
 # widens the controller's RBAC and the chart's own docs say explicitly

@@ -18,11 +18,11 @@ credential broker (#7817) can reuse it. EmberVM was deleted with the hub
 | `quota`                  | Quota observation store and read-time pacing                                             |
 | `metrics`                | Refresh and quota metrics, `tokenbroker_*` by default                                    |
 
-EmberVM uses the defaults: grant Secrets named `embervm-oauth-grant-<grant>`,
+The defaults are EmberVM's: grant Secrets named `embervm-oauth-grant-<grant>`,
 `tokenbroker_*` metrics, and refresh 5 minutes before expiry or at 7 days. A
-second consumer sets `store.SecretStore.NamePrefix`, `metrics.NewWithPrefix`
+consumer sets `store.SecretStore.NamePrefix`, `metrics.NewWithPrefix`
 and `NewQuotaCollectorWithPrefix`, and `Broker.SetRefreshPolicy`; the factory
-broker (`projects/factory/broker`) does.
+broker (`projects/factory/broker`), the only consumer, does.
 
 Device logins carry a `login_id` and `login_generation` in their grant Secret.
 Each login proposes the stored generation plus one; Kubernetes resourceVersion

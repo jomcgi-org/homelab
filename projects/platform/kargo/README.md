@@ -1,25 +1,14 @@
 # Kargo
 
-Kargo owns the live chart revision of one Application on the GKE hub,
-`scotland-connector`.
-The UI is at `private.jomcgi.dev/app/kargo`, behind Cloudflare Access and
-Authentik. The `homelab-admin` group has promotion rights.
+The factory cluster's `kargo` Application
+([application.yaml](../../platform-factory/kargo/application.yaml)) loads this
+chart with `values.yaml` and `values-factory.yaml`. It installs CRDs,
+namespaces and RBAC only: no controller, Project, Warehouse or Stage. The
+factory's own pipelines arrive with HOME-116. The base `values.yaml` pipeline (`scotland-connector`) and the
+`private.jomcgi.dev/app/kargo` route served the retired GKE hub; the factory
+overlay turns both off. Tag `hub-final` keeps the hub's Kargo guide.
 
-## Hub pipelines
-
-The hub's `kargo` Application in `projects/platform-gke/kargo/application.yaml`
-loads this chart with `values.yaml` only. There is no additional values overlay
-in that Application. `promotion.enabled` and every Stage's `autoPromotion`
-are true in this configuration.
-
-| Pipeline | Project / namespace | Warehouse | Stage: Application |
-| --- | --- | --- | --- |
-| scotland-connector | kargo-scotland-connector | scotland-connector-chart | prod: scotland-connector |
-
-The Application lives in `argocd`. The pipeline subscribes directly to its
-Warehouse and has no upstream Stage or soak. EmberVM's pipeline left the hub
-with EmberVM in HOME-476. The monolith, monolith-agents and monolith-public
-pipelines left with the monolith in HOME-262.
+## Pipeline template
 
 Each Warehouse polls its OCI chart under `ghcr.io/jomcgi/homelab/charts` every
 five minutes, subject to its configured semver constraint and discovery limit.
@@ -49,19 +38,18 @@ The template also supports a functional check after `argocd-wait`. A Stage
 with `verdictURL` gets a `conformance` HTTP step that polls a runner's verdict
 endpoint and accepts a pass only when `chart_version` matches the Freight
 being promoted. Missing or stale verdicts keep polling. Two consecutive failed
-cycles for that chart fail the step. No hub Stage sets `verdictURL`. This gate
+cycles for that chart fail the step. No Stage sets `verdictURL`. This gate
 is separate from `promotion.revisionGate`.
 
 A Stage with `upstream` requests Freight from that Stage, and
-`requiredSoakTime` holds it there first. No hub Stage has an upstream.
+`requiredSoakTime` holds it there first. No Stage has an upstream.
 Argo Rollouts integration and Kargo's separate `verification` block are unused.
 The assertions live in promotion steps, and a Stage without a `verification`
 block marks Freight verified when its Promotion succeeds.
 
 ### Revision gate remains disabled
 
-`promotion.revisionGate.enabled` is false in the effective hub configuration.
-No hub Stage carries `revisionURL` since the monolith left (HOME-262), and no
+`promotion.revisionGate.enabled` is false. No Stage carries `revisionURL`, and no
 `rollout-version` step is rendered while the flag is false.
 `promotion_gate_test.py` checks with a fixture pipeline that this wiring is
 inert and that enabling it leaves conformance steps intact.
@@ -75,31 +63,17 @@ it or claim that operational prerequisite has been verified (#4745).
 
 ## Keep promotions across root syncs
 
-`hub` is the root Application, defined in
-`projects/gke-cluster/root/root-application.yaml`. Its parent, `hub-root`, syncs
-that directory; the parent definition is
-`projects/gke-cluster/hub-root-application.yaml`. Root ownership changes belong
-in Git and deploy through that parent.
-
-The root's `ignoreDifferences` list covers `scotland-connector` at
-`/spec/sources/0/targetRevision`. It is paired with
+Kargo uses the controller's Kubernetes RBAC to update Applications, without a
+Git write credential. Live `targetRevision` is Kargo-owned, so a Git pin is a
+bootstrap/revert floor, not evidence of the deployed version. The root
+Application needs an `ignoreDifferences` entry for each promoted
+Application's `/spec/sources/0/targetRevision`, paired with
 `RespectIgnoreDifferences=true`. Diff suppression alone hides drift; the sync
 option also prevents a later apply from stamping the Git pin over a promotion.
-
-Kargo uses the controller's Kubernetes RBAC to update Applications, without a
-Git write credential. Live `targetRevision` is Kargo-owned. Pins under
-`projects/gke-apps/` are bootstrap/revert floors, so a Git pin is not evidence
-of the deployed version. Returning revision ownership to Git requires an
-explicit Git-based handoff with the intended pin and promotion policy reviewed
-together.
-
-There is a source-array caveat: the root manifest records that these JSON
-pointers combined with `RespectIgnoreDifferences` can leave other
-`spec.sources` fields unchanged, including `repoURL`, chart names and value-file
-paths, while ArgoCD reports success. After source changes, an operator should
-compare live Applications with the rendered Git definitions using
-`bazel/tools/ci/check-application-drift.sh` against the hub. See
-`docs/runbooks/argocd-outofsync.md` for related root and sync diagnostics.
+These JSON pointers with `RespectIgnoreDifferences` can leave other
+`spec.sources` fields unchanged while ArgoCD reports success. After source
+changes, compare live Applications with the rendered Git definitions using
+`bazel/tools/ci/check-application-drift.sh`.
 
 When arming another pipeline through Git:
 
@@ -107,7 +81,7 @@ When arming another pipeline through Git:
    `kargo.akuity.io/authorized-stage` annotation. Each Stage must match that
    source exactly.
 2. Add the root's revision ignore entry and retain
-   `RespectIgnoreDifferences=true`. Let `hub-root` reconcile this change before
+   `RespectIgnoreDifferences=true`. Let the root reconcile this change before
    arming promotion, and confirm the live root has it.
 3. Enable the pipeline only after its Application, ownership rules and any
    upstream or functional prerequisites are in place. Check source drift and
@@ -130,21 +104,7 @@ eligible for that Stage. The `kargo_promote` tool checks eligibility and refuses
 to override gates or overlap a running/queued Promotion. It does not approve
 Freight. Inspect the failure before retrying, then verify the resulting rollout.
 
-## Read-only verification
-
-Set `HUB_CONTEXT` to your kubeconfig context for `homelab-hub`. These examples
-inspect hub objects and do not approve Freight, promote, sync or patch anything:
-
-```sh
-kubectl --context "${HUB_CONTEXT:?Set the homelab-hub context}" -n argocd get application hub -o yaml
-for project in kargo-scotland-connector; do
-  kubectl --context "$HUB_CONTEXT" -n "$project" get warehouses,stages,promotions,freights
-done
-for app in scotland-connector; do
-  kubectl --context "$HUB_CONTEXT" -n argocd get application "$app" \
-    -o jsonpath='{.metadata.name}{" "}{.spec.sources[0].targetRevision}{" "}{.status.sync.status}{" "}{.status.health.status}{"\n"}'
-done
-```
+## Verification
 
 Compare the live revision with the intended eligible Freight and inspect its
 Promotion and Stage status. Record an explicit Freight approval as a bypass.

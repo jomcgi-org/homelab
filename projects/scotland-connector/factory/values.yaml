@@ -1,5 +1,6 @@
-# Layered on deploy/values.yaml, which scales the hub copy to zero (HOME-540).
-# The factory copy keeps the chart's autoscaler and its fallback count.
+# Layered on deploy/values.yaml, which keeps the retired hub copy's zero
+# replicas (HOME-540). The factory copy keeps the chart's autoscaler and its
+# fallback count.
 replicas: 2
 autoscaling:
   enabled: true
