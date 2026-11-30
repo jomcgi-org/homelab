@@ -983,7 +983,7 @@ const file_ateapi_proto_rawDesc = "" +
 	"\vResumeActor\x12'.substrate.ateapi.v1.ResumeActorRequest\x1a(.substrate.ateapi.v1.ResumeActorResponse\"\x00\x12T\n" +
 	"\vDeleteActor\x12'.substrate.ateapi.v1.DeleteActorRequest\x1a\x1a.substrate.ateapi.v1.Actor\"\x00\x12_\n" +
 	"\n" +
-	"ListActors\x12&.substrate.ateapi.v1.ListActorsRequest\x1a'.substrate.ateapi.v1.ListActorsResponse\"\x00B^Z\\github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/gate/ateapi;ateapib\x06proto3"
+	"ListActors\x12&.substrate.ateapi.v1.ListActorsRequest\x1a'.substrate.ateapi.v1.ListActorsResponse\"\x00BcZagithub.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/gate/ateapi;ateapib\x06proto3"
 
 var (
 	file_ateapi_proto_rawDescOnce sync.Once

@@ -39,6 +39,8 @@ go_binary(
 go_image(
     name = "image",
     binary = ":egress-scan",
+    # The registry name predates the move to home-cluster; keep it.
+    repository = "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan",
 )
 
 go_test(

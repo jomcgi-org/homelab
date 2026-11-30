@@ -17,8 +17,13 @@ def applications(kustomization):
     out = set()
     for entry in kustomization.get("resources") or []:
         parts = entry.split("/")
-        if len(parts) == 3 and parts[0] == ".." and parts[2] == "deploy":
-            out.add(parts[1])
+        # ../<project>/deploy, with as many ../ as the kustomization's depth.
+        if (
+            len(parts) >= 3
+            and parts[-1] == "deploy"
+            and all(p == ".." for p in parts[:-2])
+        ):
+            out.add(parts[-2])
     return out - NOT_APPLICATIONS
 
 

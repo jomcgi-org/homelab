@@ -1060,10 +1060,10 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 		fi
 		case "$scenario" in
 		social-pr | missing-parent | diff-failure | partial-diff)
-			grep -q 'tool .*authentik/runtime/check.sh' "$TRACE" || fail "workflow_${scenario}_social" 'social flow check was skipped'
+			grep -q 'tool .*authentik/chart/runtime/check.sh' "$TRACE" || fail "workflow_${scenario}_social" 'social flow check was skipped'
 			;;
 		*)
-			if grep -q 'tool .*authentik/runtime/check.sh' "$TRACE"; then
+			if grep -q 'tool .*authentik/chart/runtime/check.sh' "$TRACE"; then
 				fail "workflow_${scenario}_social" 'unrelated change ran social flow check'
 			fi
 			;;
