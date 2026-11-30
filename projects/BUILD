@@ -33,8 +33,8 @@ filegroup(
 filegroup(
     name = "factory_renovate_enrollment_manifests",
     srcs = [
-        "factory-cluster/factory-root-application.yaml",
-        "factory-cluster/root/root-application.yaml",
+        "home-cluster/factory-root-application.yaml",
+        "home-cluster/root/root-application.yaml",
         "home-cluster/kustomization.yaml",
         "home-cluster/platform/kustomization.yaml",
     ],
