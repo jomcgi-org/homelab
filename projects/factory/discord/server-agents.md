@@ -686,8 +686,9 @@ a purge of a server deletes them.
 **Read.** `turn_failures` on bosun-history: `server`, `since` (default the
 last 7 days), `limit` (10, at most 50); newest first, with each row's
 link. The counter `factory_discord_turn_failures_total{agent,reason}`
-answers through the observe `metrics` tool. Bosun calls `turn_failures`
-once deploy values add it to the `history` binding's tools.
+answers through the observe `metrics` tool. Deploy values bind
+`turn_failures` with the history tools, and the tools prompt says to call
+it, not guess, when asked why an answer failed.
 
 ### Recall as a tool
 
@@ -1237,7 +1238,7 @@ the rows stay until the database is dropped.
 (`discord.serverAgents.homelab.mcpServers`, HOME-915): RemoteMCPServer
 `history` at `http://bosun-history.factory-discord.svc.cluster.local:8080/mcp`,
 `actorJwt.audiences: [bosun-history]`, tools `history_search`,
-`history_around`, `history_day` and `history_sql`. The tools prompt says
+`history_around`, `history_day`, `history_sql` and `turn_failures`. The tools prompt says
 when to use history and when memories, and the Capabilities paragraph lists
 it.
 

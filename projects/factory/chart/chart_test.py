@@ -1963,6 +1963,7 @@ def test_discord_server_agent_runs_hermes_with_only_its_listed_tools() -> None:
                     "history_around",
                     "history_day",
                     "history_sql",
+                    "turn_failures",
                 ],
             }
         },
@@ -2010,6 +2011,8 @@ def test_discord_server_agent_runs_hermes_with_only_its_listed_tools() -> None:
         "you can also search and fetch web pages",
         # Counts come from history_sql, never estimates (HOME-909).
         "query history_sql and use its numbers; never estimate or invent them",
+        # Failed turns carry a reason code (HOME-504).
+        "When asked why an answer failed, call turn_failures and give its reason code; never guess a reason.",
     ):
         assert line in prompt, line
     assert "You have no tools" not in prompt
