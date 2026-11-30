@@ -52,6 +52,43 @@ indexed yet, or that is due within the due window, is never held by the
 queue. An index with no ranking, or refreshed more than 24 h ago, turns the
 queue off ([admission order](admission-order.md)).
 
+**Joe's decisions.** Joe sets a priority, pins a rank (a position, `top`
+or `bottom`), defers to a date, cancels or notes a Backlog or Todo issue
+through Bosun's write tools. bosun-requests stores a `joe_decision` row
+for a turn by Joe's Discord user ID. Its Discord IDs are only a claim. The
+connector checks the claim in the bridge's message archive, through a
+login whose row security shows only messages Joe wrote: the message must
+be in the claimed server and channel, at most 30 minutes before the row,
+and not deleted. The bridge then posts the exact proposal ("Decision 42:
+cancel HOME-5?") as a reply and adds ✅ itself, so Joe confirms with one
+tap. The bridge records Joe's own ✅ (not the bot's) in the archive, and the
+connector applies the row only when the confirmed text is exactly the
+proposal for this decision, issue, action and value. A proposal expires
+after 24 hours. The connector refuses a row that fails, and keeps
+Joe's words from the message. It then reads the issue again, refuses an In
+Progress issue or one with a running coder run ("stop the run first"), and
+writes as `joesessions`: the field (priority, start date or the Canceled
+column; a pin and a note change no field), then a comment with a fixed
+heading, the old and new value and Joe's quoted words. A note's proposal
+holds the exact note text ("add note to HOME-5: '...'?"); the comment
+quotes that confirmed text, and the connector never reads the source
+message again. Bosun's summary stays in the row. Each step is recorded, so a retry after a partial
+write posts the comment once. Errors back off per row, and only failed
+writes count toward the five attempts. `JoeDecisions` in the snapshot lists
+Joe's latest decision per open issue and field: `{id, key, field, value,
+rationale, ageHours}`, where `rationale` is Joe's words. It is the
+strongest evidence. There is no lock: a `set_priority` that differs
+from Joe's latest priority applies only with `args.overrides` set to that
+decision's ID, and its reason must answer Joe's rationale. A `rank` keeps
+each pin unless `args.overrides` lists `{decision, answer}` for it. The
+connector refuses an unanswered priority override, also when it applies
+the action and Joe's latest decision is newer than the snapshot, and
+applies each pin that the ranking does not name. Each override is a `triage_action` row
+with `overrides` set. The `triage_override` view scores it against Joe's
+next decision on that issue and field: reverted (another value, or any
+later pin), confirmed (the same priority) or standing (none). Kept is
+confirmed plus standing; each overridden decision counts once.
+
 **Output.** The final message holds three lists: `actions`
 (`{op, target, args, reason}`), `proposals` (the planner shape) and `cards`
 (`{pr, findings, recommendation}`). The connector parses them strictly, as
@@ -141,11 +178,13 @@ Removing `set_priority` from the schedule's `actions` stops new changes;
 pending ones finish on the next tick. Every other op stays observed; reviewed values turn on
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
-`stale` or `observed`). After each UTC day with applied priority changes,
+`stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,
 the connector comments one digest on HOME-386: each change as key, old and
 new priority, and the reasons as one quoted evidence line. It sends the
 count and the HOME-386 link through the notify sink, which ships off
-([notify](../deploy/notify.md)). Not built yet: `connector triage revert <id>`,
+([notify](../deploy/notify.md)). The daily Discord digest also lists that
+day's overrides of Joe's decisions, each with its issue, field, values
+and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
 which restores the priority, position, column or delegate from that row, and
 the return to observe mode after three runs in a row in which the connector
 refuses most actions. Until then, a `done` row's `state_before` holds the
@@ -168,3 +207,5 @@ The rule is [REVIEW.md](../REVIEW.md) "Planner exception".
 | Scheduled triage job fixes the factory, delegates, prioritises and sends one digest | 2026-11-18 | [HOME-386](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-3915) |
 | Write this contract before HOME-40 is Done; block each part only on the HOME-40 parts it uses | 2026-11-19 | [HOME-386](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-6071) |
 | A compact index in factory-db that each run reads whole; priority changes apply with a reason and a daily digest; other ops stay observed; dispatch considers only the top ranked ready issues (follow-up) | 2026-11-30 | Joe, in a session on his account; not yet recorded on HOME-386 |
+| Joe's write tools (priority, pin, defer, cancel, note) on issues not In Progress, each with a rationale, written as joesessions; no lock, triage overrides only with an answer, flagged and scored; dispatch takes the top 15 ranked ready runs | 2026-11-30 | [HOME-963](https://factory-plan.jomcgi.dev/factory/issue/HOME-963#comment-13862) |
+| A decision applies as joesessions only when the connector checks that Joe wrote the Discord message it came from and Joe confirmed the bot's exact proposal with a one-tap ✅ (24 h expiry); itsaplan records only Joe's own words and the fixed decision line, never model text | 2026-11-30 | [HOME-963](https://factory-plan.jomcgi.dev/factory/issue/HOME-963#comment-13862) |

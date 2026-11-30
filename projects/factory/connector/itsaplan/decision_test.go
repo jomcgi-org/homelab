@@ -161,3 +161,36 @@ func TestDecisionRejectsEditAfterInitialRead(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// WriteIssue posts no comment when comment is empty, and no patch when
+// patch is nil (Joe's triage decisions, HOME-386).
+func TestSessionsWriteIssueSkipsEmptyParts(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			w.Write([]byte(`{"columns":[],"assignees":[{"username":"joesessions","kind":"member","userId":"sessions"}]}`))
+		case "/api/auth/sign-in/email":
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "test"})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "sessions"}})
+		case "/api/auth/sign-out":
+		default:
+			calls = append(calls, r.Method+" "+r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	s := &Sessions{
+		Plan:     &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "coordinator"}, HTTP: srv.Client()},
+		Password: func() (string, error) { return "p", nil },
+	}
+	v := "high"
+	if err := s.WriteIssue(context.Background(), "HOME", 7, &IssueUpdate{Priority: &v}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteIssue(context.Background(), "HOME", 7, nil, "note"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(calls, ",") != "PATCH /issues/7,POST /issues/7/comments" {
+		t.Fatalf("calls = %v", calls)
+	}
+}

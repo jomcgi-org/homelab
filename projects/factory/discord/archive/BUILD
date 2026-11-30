@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "failures.go",
         "mcp.go",
+        "proposals.go",
         "read.go",
         "sql.go",
         "store.go",

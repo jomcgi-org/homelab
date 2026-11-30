@@ -357,6 +357,22 @@ func run(log *slog.Logger) error {
 	eng.NotifyOutage = func(ctx context.Context, phase string) error {
 		return notifier.Notify(ctx, "error", notify.Text{Key: "itsaplan-outage/" + phase, Title: "Factory itsaplan outage", Status: "failed"})
 	}
+	// Joe's triage decisions from Bosun go to itsaplan as joesessions, whose
+	// password only the connector holds (HOME-386).
+	eng.JoeSessions = &itsaplan.Sessions{
+		Plan: &itsaplan.Client{
+			Limits: limits, BaseURL: cfg.ItsaplanURL, KeyFunc: keys.Key,
+			Coordinator: cfg.File.Coordinator.Key, HTTP: &http.Client{Timeout: 30 * time.Second},
+		},
+		Origin:   os.Getenv("ITSAPLAN_APP_URL"),
+		Password: func() (string, error) { return config.ReadKey("/var/run/secrets/joe-sessions/password") },
+	}
+	// Each decision must come from a Discord message Joe wrote: the
+	// connector reads it from the archive with a login that sees only his
+	// messages. Unset, decisions stay pending.
+	if f := os.Getenv("FACTORY_CONNECTOR_JOE_ARCHIVE_URL_FILE"); f != "" {
+		eng.JoeMessages = &dispatch.ArchiveMessages{URLFile: f}
+	}
 	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
 	// The engine's poll loop is the only caller, so the map needs no lock.
 	digestPosted := map[string]int{}

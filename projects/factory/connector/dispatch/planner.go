@@ -63,7 +63,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			}
 			targets := triageTargets(data)
 			actions, dropped := planner.Observe([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
-			more, err := recordTriageActions(ctx, tx, run, actions, data, targets)
+			more, err := recordTriageActions(ctx, tx, run, actions, data, targets, e.cfg.Now())
 			if err != nil {
 				return err
 			}

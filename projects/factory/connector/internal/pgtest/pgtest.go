@@ -232,6 +232,7 @@ func start() (*Server, error) {
 				CREATE ROLE factory_bosun_requests LOGIN NOINHERIT;
 				CREATE ROLE factory_observe LOGIN NOINHERIT;
 				CREATE ROLE factory_discord_archive_reader LOGIN NOINHERIT;
+				CREATE ROLE factory_connector_archive LOGIN NOINHERIT;
 				CREATE ROLE factory_discord_sql NOLOGIN NOINHERIT;
 				CREATE ROLE factory_discord_sql_1501965852042330302 LOGIN IN ROLE factory_discord_sql;
 				CREATE ROLE factory_discord_sql_1290668195249917964 LOGIN IN ROLE factory_discord_sql`)

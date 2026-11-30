@@ -637,15 +637,18 @@ type triagePR struct {
 // triageSnapshot is one bounded batch of the open HOME board. Board holds
 // at most the schedule's batch of open issues; State and PRs cover only them.
 // OpenIssues counts the whole open board, and Index gives every open issue
-// in short form, so the planner can weigh the whole board.
+// in short form, so the planner can weigh the whole board. JoeDecisions
+// holds Joe's latest decision per open issue and field, with its rationale
+// and age: the strongest evidence (joe_decisions.go).
 type triageSnapshot struct {
-	Columns    map[int64]string
-	Labels     map[int64]string
-	Index      []indexRow
-	Board      map[string]json.RawMessage
-	OpenIssues int
-	State      json.RawMessage
-	PRs        []triagePR
+	Columns      map[int64]string
+	Labels       map[int64]string
+	Index        []indexRow
+	JoeDecisions []joeDecisionRow
+	Board        map[string]json.RawMessage
+	OpenIssues   int
+	State        json.RawMessage
+	PRs          []triagePR
 }
 
 // triageDescriptionBytes bounds one issue description in a triage snapshot.
@@ -762,6 +765,9 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		return s, err
 	}
 	s.Index = index
+	if s.JoeDecisions, err = e.latestJoeDecisions(ctx); err != nil {
+		return s, err
+	}
 	issues, s.OpenIssues, err = e.triageBatch(ctx, issues, closed, batch)
 	if err != nil {
 		return s, err

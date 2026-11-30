@@ -49,6 +49,14 @@ CREATE INDEX IF NOT EXISTS discord_message_channel_time ON discord_message (guil
 CREATE INDEX IF NOT EXISTS discord_message_guild_time ON discord_message (guild_id, sent_at);
 `
 
+// JoeReader is a login that may read only Joe's own messages: the
+// connector's check of where a triage decision came from (HOME-386). The
+// policy names Joe's Discord user ID, which only the bridge holds; without a
+// valid ID the login reads no row.
+type JoeReader struct {
+	Role, UserID string
+}
+
 // Migrate applies Schema and turns on row-level security on the table, and
 // applies FailureSchema (failures.go).
 // reader (a login role; empty for none) may read every row, for the fixed
@@ -56,10 +64,14 @@ CREATE INDEX IF NOT EXISTS discord_message_guild_time ON discord_message (guild_
 // the per-server history_sql logins, each named sqlGroup + "_" + guild ID:
 // a member reads only the rows of the guild in its own login name. The
 // policy keys on current_user, which a SELECT cannot change; the owner (the
-// bridge) is not subject to row security.
-func Migrate(ctx context.Context, db *sql.DB, reader, sqlGroup string) error {
+// bridge) is not subject to row security. joe.Role is skipped while the
+// role does not exist, so the archive starts before factory-db adds it.
+func Migrate(ctx context.Context, db *sql.DB, reader, sqlGroup string, joe JoeReader) error {
 	if _, err := db.ExecContext(ctx, Schema); err != nil {
 		return fmt.Errorf("archive schema: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, ProposalSchema); err != nil {
+		return fmt.Errorf("archive proposal schema: %w", err)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -70,6 +82,7 @@ func Migrate(ctx context.Context, db *sql.DB, reader, sqlGroup string) error {
 		"ALTER TABLE discord_message ENABLE ROW LEVEL SECURITY",
 		"DROP POLICY IF EXISTS reader_all ON discord_message",
 		"DROP POLICY IF EXISTS sql_own_server ON discord_message",
+		"DROP POLICY IF EXISTS joe_own ON discord_message",
 	}
 	if reader != "" {
 		r := pq.QuoteIdentifier(reader)
@@ -84,6 +97,20 @@ func Migrate(ctx context.Context, db *sql.DB, reader, sqlGroup string) error {
 			"GRANT SELECT ON discord_message TO "+g,
 			"CREATE POLICY sql_own_server ON discord_message FOR SELECT TO "+g+
 				" USING (guild_id = substring(current_user::text from "+pq.QuoteLiteral(pattern)+")::bigint)")
+	}
+	if joe.Role != "" {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)", joe.Role).Scan(&exists); err != nil {
+			return fmt.Errorf("archive grants: %w", err)
+		}
+		if exists {
+			r := pq.QuoteIdentifier(joe.Role)
+			stmts = append(stmts, "GRANT SELECT ON discord_message TO "+r, "GRANT SELECT ON discord_decision_proposal TO "+r)
+			if _, err := strconv.ParseUint(joe.UserID, 10, 64); err == nil {
+				stmts = append(stmts, "CREATE POLICY joe_own ON discord_message FOR SELECT TO "+r+
+					" USING (author_id = "+joe.UserID+" AND NOT author_bot AND NOT bosun)")
+			}
+		}
 	}
 	for _, q := range stmts {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
