@@ -62,6 +62,10 @@ agent's prompt, and abliteration.ai documents no code_execution.
 {{- range $m := $mcp }}{{- if eq $m.name "observe" }}{{- fail (printf "discord.serverAgents.%s.mcpServers must not name observe: observe.enabled binds it" $server) }}{{- end }}{{- end }}
 {{- $mcp = append $mcp (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $d.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" $o.tools) }}
 {{- end }}
+{{- /* discord.requests (templates/discord-requests.yaml) binds Bosun's factory requests to every routed agent only: bosun-requests admits routed agents, and gloves off never files a request. The gateway injects an actor JWT. */}}
+{{- if and ($d.requests | default dict).enabled $d.bridge.enabled $a.route }}
+{{- $mcp = append $mcp (dict "name" "requests" "url" (printf "http://bosun-requests.%s.svc.%s:8080/mcp" $d.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "bosun-requests")) "tools" (list "create_request" "request_status")) }}
+{{- end }}
 {{- if and $a.serverTools (eq ($a.provider | default "openAI") "openAI") }}
 {{- fail (printf "discord.serverAgents.%s.serverTools needs provider anthropic: only the Messages API runs them" $server) }}
 {{- end }}

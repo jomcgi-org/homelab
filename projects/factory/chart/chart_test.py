@@ -3130,6 +3130,23 @@ def test_bosun_requests_is_private_and_files_through_the_connector() -> None:
     assert len(config) == 1
     assert "bosunRequestsAssignee: joe" in str(config[0]["data"])
 
+    # The chart binds the tools to the routed agent only when requests are on.
+    def requests_tools(rendered: list[dict[str, Any]]) -> list[Any]:
+        inline = _in(rendered, "Agent", _HOMELAB_NS, "homelab")["spec"]["template"][
+            "inline"
+        ]
+        return [
+            t["mcp"]["tools"]
+            for t in inline["tools"]
+            if t["mcp"]["server"]["name"] == "requests"
+        ]
+
+    assert requests_tools(off) == []
+    assert requests_tools(docs) == [["create_request", "request_status"]]
+    server = _in(docs, "RemoteMCPServer", _HOMELAB_NS, "requests")["spec"]
+    assert server["actorJwt"] == {"audiences": ["bosun-requests"]}
+    assert server["url"] == benv["DISCORD_REQUESTS_URL"]["value"] + "/mcp"
+
 
 _EXPLORER_NS = "discord-explorer"
 _EXPLORER = [
@@ -3391,8 +3408,12 @@ def test_discord_unsafe_mode_agent_gets_the_routed_agents_tools_one_way() -> Non
             (t["mcp"]["server"]["name"], t["mcp"]["tools"]) for t in inline["tools"]
         ]
 
-    assert tools(ns, "unsafe") == tools(homelab, "homelab")
+    # Everything but factory requests, which bind to routed agents only.
+    assert tools(ns, "unsafe") == [
+        t for t in tools(homelab, "homelab") if t[0] != "requests"
+    ]
     names = [n for n, _ in tools(ns, "unsafe")]
+    assert "requests" not in names
     assert {"artifacts", "history", "notes", "playwright"} <= set(names)
     assert _in(docs, "Harness", ns, "hermes")["spec"]["hermes"] == {}
     assert "memory" in _in(docs, "Harness", homelab, "hermes")["spec"]["hermes"]
