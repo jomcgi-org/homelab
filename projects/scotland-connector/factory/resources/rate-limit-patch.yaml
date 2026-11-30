@@ -10,8 +10,8 @@
 # only a request with exactly one identity selects a per-client bucket; any
 # other request keeps the route-wide fallback bucket.
 #
-# edge-admission (factory-edge-patch-scope) admits only "add" operations
-# inside the local_ratelimit filter config.
+# edge-admission (factory-edge-patch-scope) admits only this policy, by name,
+# with exactly these patches. Change the policy with the patches.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyPatchPolicy
 metadata:

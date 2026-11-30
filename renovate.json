@@ -370,7 +370,7 @@
       "groupName": "cloudflared"
     },
     {
-      "description": "Preserve the pytest-asyncio major bound in the compiled requirement security floors.",
+      "description": "Preserve the pytest-asyncio major bound from pyproject.toml.",
       "matchPackageNames": ["pytest-asyncio"],
       "allowedVersions": "<2"
     }
