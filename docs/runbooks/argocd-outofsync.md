@@ -118,7 +118,7 @@ An agent has read-only cluster access. Capture the `operationState` JSON and giv
 
 ## Fleet-wide freeze via the root app
 
-`factory-root` syncs `projects/factory-cluster/root`, whose Application `factory` syncs `projects/home-cluster`. If either is wedged, nothing downstream deploys, including merged chart bumps that look fine in git.
+`factory-root` syncs `projects/home-cluster/root`, whose Application `factory` syncs `projects/home-cluster`. If either is wedged, nothing downstream deploys, including merged chart bumps that look fine in git.
 
 Known wedge modes:
 
