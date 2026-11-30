@@ -175,6 +175,13 @@ def test_deploy_values_turn_the_connector_on() -> None:
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
 
 
+def test_triage_queue_reaches_the_connector() -> None:
+    # HOME-386: 0 leaves the connector default; a value overrides it.
+    assert "triageQueue" not in _config(_render())
+    assert _config(_render(["connector.triageQueue=-1"]))["triageQueue"] == -1
+    assert _config(_render(["connector.triageQueue=20"]))["triageQueue"] == 20
+
+
 def test_deploy_values_link_the_itsaplan_run() -> None:
     # HOME-119: PR bodies and assessment comments link the run page. The page
     # stays behind Authentik; only the URL is public.
