@@ -1550,10 +1550,15 @@ def test_discord_bridge_reaches_only_its_expected_peers() -> None:
     item = _in(docs, "OnePasswordItem", ns, "discord-bot")
     assert item["spec"]["itemPath"] == "vaults/k8s-homelab/items/factory-discord"
     egress = _in(docs, "CiliumNetworkPolicy", ns, "discord-bridge")["spec"]
-    # Only the notes tools' session lookup connects in (HOME-918).
+    # Only the notes tools' session lookup (HOME-918) and bosun-requests'
+    # (HOME-940) connect in.
     assert [r["fromEndpoints"] for r in egress.get("ingress", [])] in (
         [],
         [[{"matchLabels": {"app.kubernetes.io/name": "bosun-artifacts"}}]],
+        [
+            [{"matchLabels": {"app.kubernetes.io/name": "bosun-artifacts"}}],
+            [{"matchLabels": {"app.kubernetes.io/name": "bosun-requests"}}],
+        ],
     )
     fqdns = [f for rule in egress["egress"] for f in rule.get("toFQDNs", [])]
     assert fqdns == [
@@ -2700,7 +2705,9 @@ def test_discord_notes_take_the_server_from_the_bridge_and_their_own_key() -> No
         "discord.serverAgents.homelab.route=true",
         "discord.artifacts.enabled=true",
     ]
-    off = _render(base + ["discord.notes.enabled=false"])
+    off = _render(
+        base + ["discord.notes.enabled=false", "discord.requests.enabled=false"]
+    )
     assert "NOTES_" not in str(
         _in(off, "Deployment", "factory-discord", "bosun-artifacts")
     )
@@ -3042,12 +3049,14 @@ def test_bosun_requests_is_private_and_files_through_the_connector() -> None:
         "discord.bridge.enabled=true",
         "discord.serverAgents.homelab.route=true",
     ]
-    off = _render(base)
+    off = _render(base + ["discord.requests.enabled=false"])
     assert not [d for d in off if d["metadata"]["name"] == "bosun-requests"]
     assert "DISCORD_REQUESTS_URL" not in str(off)
     assert "bosunRequests" not in str(off)
 
-    docs = _render(base + ["discord.requests.enabled=true"])
+    docs = _render(
+        base + ["discord.requests.enabled=true", "discord.requests.assignee="]
+    )
     deployment = _in(docs, "Deployment", "factory-discord", "bosun-requests")
     pod = deployment["spec"]["template"]["spec"]
     (container,) = pod["containers"]
