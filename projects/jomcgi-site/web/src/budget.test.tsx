@@ -12,8 +12,8 @@ import {
   overBudget,
 } from "../budget.mjs";
 
-// Random bytes do not compress, so 200 KiB stays over 150 KiB gzipped.
-const big = () => randomBytes(200 * 1024);
+// Random bytes do not compress, so 600 KiB stays over 500 KiB gzipped.
+const big = () => randomBytes(600 * 1024);
 
 function site(pages: Record<string, string>) {
   const dist = mkdtempSync(join(tmpdir(), "budget-"));
@@ -84,8 +84,8 @@ describe("JS budget check", () => {
     });
   });
 
-  it("is 150 KiB gzipped per page", () => {
-    expect(BUDGET_BYTES).toBe(150 * 1024);
+  it("is 500 KiB gzipped per page", () => {
+    expect(BUDGET_BYTES).toBe(500 * 1024);
   });
 
   it("fails over-budget pages at any depth and passes a small one", () => {

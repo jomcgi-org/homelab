@@ -1,5 +1,14 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
+import { Button } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
+import {
+  HoverCard as AstryxHoverCard,
+  type HoverCardProps,
+} from "@astryxdesign/core/HoverCard";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import type {
   Goal,
   Issue,
@@ -37,11 +46,18 @@ import { BurnUp } from "./Charts";
 import { useExpanded } from "./memory";
 import { excerpt, IssueLinksProvider, Text, type IssueLink } from "./Text";
 
+/* The installed HoverCard types mark its optional surface props as required
+ * (a gap in Astryx 0.7.17). This is the component with the documented props. */
+const HoverCard = AstryxHoverCard as unknown as (
+  props: Omit<HoverCardProps, "className" | "style"> & { className?: string },
+) => ReactNode;
+
 /** A long list shows this many rows; the rest open on request. */
 const listLimit = 12;
-/** A weekly chart shows at least this many weeks, so a new series starts
- * at the left and grows to the right. */
-const weekSlots = 8;
+/** A weekly chart keeps one empty slot for the week to come, and at least
+ * four columns, so a short series does not leave half the plot empty. */
+const weekSlots = (points: readonly unknown[]) =>
+  Math.max(points.length + 1, 4);
 /** A session with more turns than this shows numbers, not a line for each. */
 const excerptLimit = 6;
 
@@ -110,15 +126,21 @@ function Trail({
   issueKey?: string;
 }) {
   return (
-    <nav className="trail" aria-label="Breadcrumb">
-      <a href="/factory">Factory</a>
-      {goalId && (
-        <a href={paths.goal(goalId)}>
-          {(snapshot && lookup(snapshot.goals, goalId)?.title) ?? goalId}
-        </a>
-      )}
-      {issueKey && <a href={paths.issue(issueKey)}>{issueKey}</a>}
-    </nav>
+    <div className="trail">
+      <Breadcrumbs variant="supporting">
+        <BreadcrumbItem href="/factory">Factory</BreadcrumbItem>
+        {goalId && (
+          <BreadcrumbItem href={paths.goal(goalId)}>
+            {(snapshot && lookup(snapshot.goals, goalId)?.title) ?? goalId}
+          </BreadcrumbItem>
+        )}
+        {issueKey && (
+          <BreadcrumbItem href={paths.issue(issueKey)}>
+            {issueKey}
+          </BreadcrumbItem>
+        )}
+      </Breadcrumbs>
+    </div>
   );
 }
 function SectionHead({
@@ -222,10 +244,9 @@ function IssueList({
       </ul>
       {long && (
         <div className="records-more">
-          {/* A plain button: the Astryx Button takes the page's first load
-           * over the JavaScript budget (budget.mjs). */}
-          <button
-            type="button"
+          <Button
+            label={open ? "Show fewer" : `Show all ${issues.length}`}
+            size="sm"
             aria-expanded={open}
             aria-controls={id}
             onClick={() => {
@@ -236,9 +257,7 @@ function IssueList({
                 list.scrollIntoView();
               setOpen(!open);
             }}
-          >
-            {open ? "Show fewer" : `Show all ${issues.length}`}
-          </button>
+          />
           {!open && (
             <p>
               {listLimit} of {issues.length} shown
@@ -273,7 +292,6 @@ function Floor({
   issues: [string, Issue | null | undefined][];
   stateHref?: (state: State) => string;
 }) {
-  const [pointed, setPointed] = useState<string | null>(null);
   const sorted = useMemo(
     () => [...issues].sort(([a], [b]) => natural.compare(a, b)),
     [issues],
@@ -285,40 +303,39 @@ function Floor({
       count: sorted.filter(([, issue]) => issue?.state === state).length,
     }))
     .filter(({ count }) => count > 0);
-  const named = pointed
-    ? sorted.find(([key]) => key === pointed)?.[1]
-    : undefined;
   return (
     <div className="floor">
-      <div
-        className="floor-grid"
-        aria-hidden="true"
-        onMouseOver={(event) =>
-          setPointed((event.target as HTMLElement).dataset.key ?? null)
-        }
-        onMouseLeave={() => setPointed(null)}
-      >
+      <div className="floor-grid" aria-hidden="true">
         {sorted.map(([key, issue]) => (
-          <a
+          // A card beside the square names its issue under a pointer. A
+          // press on a touch screen opens the issue, as the square is a link.
+          <HoverCard
             key={key}
-            href={paths.issue(key)}
-            tabIndex={-1}
-            data-key={key}
-            data-state={issue?.state}
-          />
+            label={key}
+            delay={80}
+            hideDelay={60}
+            focusTrigger="never"
+            hasHoverIndication={false}
+            content={
+              <div className="floor-card">
+                <span className="key">{key}</span>
+                <span className="floor-card-title">
+                  {issue?.title ?? "No record"}
+                </span>
+                {issue && <Status state={issue.state} />}
+              </div>
+            }
+          >
+            <a
+              href={paths.issue(key)}
+              tabIndex={-1}
+              data-key={key}
+              data-state={issue?.state}
+            />
+          </HoverCard>
         ))}
       </div>
-      <p className="floor-readout" aria-hidden="true">
-        {pointed ? (
-          <>
-            <span className="key">{pointed}</span>
-            <span className="floor-title">{named?.title ?? "No record"}</span>
-            {named && <Status state={named.state} />}
-          </>
-        ) : (
-          "One square for each issue, oldest first."
-        )}
-      </p>
+      <p className="floor-readout">One square for each issue, oldest first.</p>
       <ul className="floor-key">
         {counts.map(({ state, count }) => (
           <li key={state} data-state={state}>
@@ -349,10 +366,11 @@ function Progress({
   if (total <= 0) return <p>No issues yet.</p>;
   return (
     <div className="progress">
-      <progress
-        max={total}
+      <ProgressBar
+        label={`${title}: ${shipped} shipped of ${total} issues`}
+        isLabelHidden
         value={shipped}
-        aria-label={`${title}: ${shipped} shipped of ${total} issues`}
+        max={total}
       />
       <p className="progress-label">
         <strong>{Math.round((shipped / total) * 100)}%</strong> {shipped}{" "}
@@ -399,9 +417,12 @@ export function StoryPage({
   const onlyGoal = story.goals.length === 1 ? story.goals[0] : undefined;
   return (
     <>
-      <header className="lead story-lead">
-        <Heading level={1}>{fillStats(story.headline, story.stats)}</Heading>
-        {statement && <p className="statement">{statement}</p>}
+      {/* The count is the page's title. The publisher's headline names the
+       * page only when there are no issues to count. */}
+      <header className="lead story-lead" data-title="">
+        <Heading level={1}>
+          {statement ?? fillStats(story.headline, story.stats)}
+        </Heading>
         {story.narrative.length ? (
           <Narrative paragraphs={story.narrative} stats={story.stats} />
         ) : (
@@ -457,10 +478,11 @@ export function StoryPage({
             unit="issues"
             category="Week"
             points={story.charts.shippedPerWeek}
-            slots={weekSlots}
+            slots={weekSlots(story.charts.shippedPerWeek)}
             slotLabels={weeksAfter(
               story.charts.shippedPerWeek,
-              weekSlots - story.charts.shippedPerWeek.length,
+              weekSlots(story.charts.shippedPerWeek) -
+                story.charts.shippedPerWeek.length,
             )}
           />
           <DashboardChart
@@ -489,11 +511,11 @@ export function StoryPage({
             unit="%"
             category="Week"
             points={story.charts.firstPassReviewRate}
-            maximum={100}
-            slots={weekSlots}
+            slots={weekSlots(story.charts.firstPassReviewRate)}
             slotLabels={weeksAfter(
               story.charts.firstPassReviewRate,
-              weekSlots - story.charts.firstPassReviewRate.length,
+              weekSlots(story.charts.firstPassReviewRate) -
+                story.charts.firstPassReviewRate.length,
             )}
           />
         </div>
@@ -773,7 +795,7 @@ function SessionRow({
                 title={lines ? undefined : preview(event) || undefined}
               >
                 <span className="turn-number">
-                  <span className="sr-only">{name}, turn </span>
+                  <VisuallyHidden>{name}, turn </VisuallyHidden>
                   {event.turn}
                 </span>
                 {text && <span className="turn-excerpt">{text}</span>}
@@ -1025,7 +1047,7 @@ export function SessionPage({
             {turns.map(({ number }) => (
               <li key={number}>
                 <a href={`#turn-${number}`}>
-                  <span className="sr-only">Turn </span>
+                  <VisuallyHidden>Turn </VisuallyHidden>
                   {number}
                 </a>
               </li>
@@ -1138,15 +1160,12 @@ function Page({
   return (
     <>
       <Trail />
-      <header className="lead">
-        <Heading level={1}>Record not available</Heading>
-        <p>
-          The published snapshot has no record at <code>{path}</code>.
-        </p>
-        <p>
-          <a href="/factory">Go to the Factory overview</a>
-        </p>
-      </header>
+      <EmptyState
+        headingLevel={1}
+        title="Record not available"
+        description={`The published snapshot has no record at ${path}.`}
+        actions={<Button label="Go to the Factory overview" href="/factory" />}
+      />
     </>
   );
 }

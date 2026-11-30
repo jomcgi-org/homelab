@@ -1,4 +1,5 @@
 import { createContext, Fragment, useContext, type ReactNode } from "react";
+import { Code } from "@astryxdesign/core/Code";
 
 /* Issue and transcript text is written as Markdown. This renders the common
  * subset as React elements, so the source never becomes HTML. A link becomes
@@ -42,7 +43,12 @@ function inline(text: string, link: IssueLink, anchors = true): ReactNode[] {
     if (match.index > last) nodes.push(text.slice(last, match.index));
     const key = match.index;
     let end = match.index + match[0].length;
-    if (match[1] !== undefined) nodes.push(<code key={key}>{match[1]}</code>);
+    if (match[1] !== undefined)
+      nodes.push(
+        <Code key={key} size="inherit">
+          {match[1]}
+        </Code>,
+      );
     else if (match[2] !== undefined)
       nodes.push(<strong key={key}>{inline(match[2], link, anchors)}</strong>);
     else if (match[3] !== undefined)

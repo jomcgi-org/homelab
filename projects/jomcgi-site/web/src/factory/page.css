@@ -11,13 +11,14 @@
 .factory :where(section, article, div, figure) {
   min-width: 0;
 }
-.factory a {
+/* Links in the page's own content. An Astryx component styles its own. */
+.factory a:not(:where([class*="astryx-"], [class*="astryx-"] *)) {
   color: var(--color-text-primary);
   text-decoration-color: var(--color-border-emphasized);
   text-decoration-thickness: 1px;
   text-underline-offset: 0.25em;
 }
-.factory a:hover {
+.factory a:not(:where([class*="astryx-"], [class*="astryx-"] *)):hover {
   text-decoration-color: currentcolor;
 }
 .factory :focus-visible {
@@ -46,14 +47,6 @@
 .factory .skip-link:focus {
   transform: translateY(0);
 }
-.factory .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 .factory .arrow {
   flex: none;
   width: 0.875em;
@@ -81,7 +74,6 @@
 .factory .state,
 .factory .facts,
 .factory time,
-.factory .trail,
 .factory summary,
 .factory .chart-note,
 .factory .progress-label,
@@ -139,26 +131,15 @@
   border-radius: var(--radius-element);
 }
 
-/* Breadcrumb: the way back up, one quiet row. */
+/* Breadcrumb: the way back up, one quiet row above the title. */
 .factory .trail {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.6rem;
+  margin-bottom: 0.5rem;
 }
-.factory .trail a {
-  max-width: 100%;
-  color: var(--color-text-secondary);
-  text-decoration: none;
+/* The site sets every list item to body size. The trail keeps the size
+ * of its supporting variant. */
+.factory .trail li {
+  font-size: 0.875rem;
 }
-.factory .trail a:hover {
-  color: var(--color-text-primary);
-}
-.factory .trail a + a::before {
-  content: "/";
-  margin-right: 0.6rem;
-  color: var(--color-border-emphasized);
-}
-.factory .trail a,
 .factory-footer > a {
   min-height: 44px;
   display: inline-flex;
@@ -184,16 +165,8 @@
   line-height: 1.15;
   max-width: 30ch;
 }
-/* The story's title is a label; its statement is the headline. */
+/* The story's title is its count, set large. */
 .factory .story-lead h1 {
-  font-size: 0.875rem;
-  font-weight: 500;
-  letter-spacing: 0;
-  line-height: 1.6;
-  color: var(--color-text-secondary);
-  margin-block: 0 0.5rem;
-}
-.factory .statement {
   margin: 0 0 1.25rem;
   max-width: 14ch;
   font-size: clamp(2.5rem, 8.5vw, 5.5rem);
@@ -391,7 +364,7 @@
   flex-wrap: wrap;
   gap: 3px;
 }
-.factory .floor-grid a {
+.factory .floor-grid a[data-key] {
   width: 22px;
   height: 22px;
   border-radius: var(--radius-inner);
@@ -399,23 +372,23 @@
   transition: opacity 120ms ease-out;
 }
 /* The pointer's mark is ink. Blue stays the mark of review and of focus. */
-.factory .floor-grid a:hover {
+.factory .floor-grid a[data-key]:hover {
   outline: 2px solid var(--color-text-primary);
   outline-offset: 1px;
 }
-.factory .floor-grid [data-state="Working"] {
+.factory .floor-grid a[data-state="Working"] {
   background: none;
   box-shadow: inset 0 0 0 2px var(--factory-review);
 }
-.factory .floor-grid [data-state="Shipped"],
-.factory .floor-grid [data-state="In merge queue"] {
+.factory .floor-grid a[data-state="Shipped"],
+.factory .floor-grid a[data-state="In merge queue"] {
   background: var(--color-text-primary);
 }
-.factory .floor-grid [data-state="In merge queue"] {
+.factory .floor-grid a[data-state="In merge queue"] {
   opacity: 0.55;
 }
-.factory .floor-grid a:not([data-state]),
-.factory .floor-grid [data-state="Stopped"] {
+.factory .floor-grid a[data-key]:not([data-state]),
+.factory .floor-grid a[data-state="Stopped"] {
   background: none;
   box-shadow: inset 0 0 0 2px var(--factory-stopped);
 }
@@ -423,41 +396,50 @@
 .factory
   .floor:has(.floor-key [data-state="Working"]:is(:hover, :focus-within))
   .floor-grid
-  a:not([data-state="Working"]),
+  a[data-key]:not([data-state="Working"]),
 .factory
   .floor:has(.floor-key [data-state="In review"]:is(:hover, :focus-within))
   .floor-grid
-  a:not([data-state="In review"]),
+  a[data-key]:not([data-state="In review"]),
 .factory
   .floor:has(.floor-key [data-state="In merge queue"]:is(:hover, :focus-within))
   .floor-grid
-  a:not([data-state="In merge queue"]),
+  a[data-key]:not([data-state="In merge queue"]),
 .factory
   .floor:has(.floor-key [data-state="Shipped"]:is(:hover, :focus-within))
   .floor-grid
-  a:not([data-state="Shipped"]),
+  a[data-key]:not([data-state="Shipped"]),
 .factory
   .floor:has(.floor-key [data-state="Stopped"]:is(:hover, :focus-within))
   .floor-grid
-  a:not([data-state="Stopped"]) {
+  a[data-key]:not([data-state="Stopped"]) {
   opacity: 0.15;
 }
-/* One line that names the square under the pointer. It keeps its height,
- * so the page below never moves. */
 .factory .floor-readout {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
-  height: 1.6em;
   margin: 0.75rem 0 0;
-  overflow: hidden;
-  white-space: nowrap;
 }
-.factory .floor-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* The card beside a square: the key, the title, the state. */
+.floor-card {
+  display: grid;
+  gap: 0.15rem;
+  width: max-content;
+  max-width: min(22rem, 80vw);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.floor-card-title {
   color: var(--color-text-primary);
+  font-weight: 500;
+}
+.floor-card .key {
+  font: 500 0.8125rem/1.6 var(--font-family-code);
+  color: var(--color-text-secondary);
+}
+.floor-card .state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-text-secondary);
 }
 .factory .floor-key {
   list-style: none;
@@ -557,27 +539,6 @@
   color: var(--color-text-primary);
   margin-right: 0.35rem;
 }
-.factory progress {
-  display: block;
-  width: 100%;
-  height: 0.5rem;
-  border: 0;
-  border-radius: 1rem;
-  overflow: hidden;
-  appearance: none;
-  background: var(--color-border);
-  accent-color: var(--color-text-primary);
-}
-.factory progress::-webkit-progress-bar {
-  background: var(--color-border);
-}
-.factory progress::-webkit-progress-value {
-  background: var(--color-text-primary);
-}
-.factory progress::-moz-progress-bar {
-  background: var(--color-text-primary);
-}
-
 /* Measures: the name, the sentence and its basis on the left, the evidence
  * on the right. */
 .factory .chart {
@@ -760,21 +721,6 @@
   align-items: center;
   gap: 0.25rem 1rem;
   margin-top: 0.75rem;
-}
-.factory .records-more button {
-  min-height: 2.25rem;
-  padding: 0.4rem 0.9rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-element);
-  background: none;
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--color-text-primary);
-  cursor: pointer;
-}
-.factory .records-more button:hover {
-  border-color: var(--color-border-emphasized);
 }
 .factory .records-more p {
   margin: 0;
@@ -1077,7 +1023,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .factory .floor-grid a {
+  .factory .floor-grid a[data-key] {
     transition: none;
   }
 }
@@ -1088,7 +1034,7 @@
   .factory .floor-grid {
     gap: 2px;
   }
-  .factory .floor-grid a {
+  .factory .floor-grid a[data-key] {
     width: 14px;
     height: 14px;
     border-radius: 2px;

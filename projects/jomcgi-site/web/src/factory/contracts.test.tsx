@@ -10,7 +10,7 @@ import { Pages } from "./Pages";
 import { fixtureSnapshot, mockFiles } from "./test-fixtures";
 
 const pages = [
-  ["/factory", "A reading list that keeps your place"],
+  ["/factory", "1 of 5 issues shipped."],
   ["/factory/goals/reading-list", "Return to the reading list"],
   ["/factory/issues/DEMO-104", "Open a saved reading list"],
   ["/factory/sessions/demo-build", "Remember the saved reading list"],
@@ -87,9 +87,18 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
           targets: nodes.map((node) => node.target),
         })),
       ).toEqual([]);
-      expect(container.querySelectorAll("[style], script, style")).toHaveLength(
-        0,
-      );
+      expect(container.querySelectorAll("script, style")).toHaveLength(0);
+      // The site's sources hold no inline style, and the pre-rendered shell
+      // has no style attribute (factory-built.test.mjs), because the CSP
+      // blocks one in HTML. A component may set custom properties at
+      // runtime through the CSS object model, which the CSP allows
+      // (HOME-965). Any other declaration is a style written by hand.
+      for (const element of container.querySelectorAll("[style]"))
+        for (const declaration of (element.getAttribute("style") ?? "")
+          .split(";")
+          .map((part) => part.trim())
+          .filter(Boolean))
+          expect(declaration, element.className).toMatch(/^--/);
       expect([...document.querySelectorAll("style")]).toEqual(styles);
     },
   );
