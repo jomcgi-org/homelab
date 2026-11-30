@@ -685,7 +685,7 @@ func (d TriageDigest) changesText() string {
 	}
 	shown := 0
 	for _, c := range d.Lines {
-		line := fmt.Sprintf("\n- %s %s→%s: %s", discordEscape.Replace(c.Issue), discordEscape.Replace(c.Before), discordEscape.Replace(c.After), discordLine(c.Reason, 120))
+		line := fmt.Sprintf("\n- %s %s→%s, triage's reason: %s", discordEscape.Replace(c.Issue), discordEscape.Replace(c.Before), discordEscape.Replace(c.After), discordLine(c.Reason, 120))
 		if b.Len()+len(line)+len(tail)+40 > discordTextLimit {
 			break
 		}
