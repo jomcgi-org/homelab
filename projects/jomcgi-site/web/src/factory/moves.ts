@@ -101,6 +101,8 @@ export function useMoves(root: RefObject<HTMLElement | null>) {
       if (
         !touch ||
         event.touches.length > 1 ||
+        // On a zoomed page a sideways stroke pans the view.
+        (window.visualViewport?.scale ?? 1) > 1.01 ||
         touch.clientX < swipe.edge ||
         touch.clientX > window.innerWidth - swipe.edge ||
         scrollsSideways(event.target, element)

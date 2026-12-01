@@ -17,12 +17,18 @@ function fade(update: () => void, move?: Move) {
   if (!start || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
     return update();
   const root = document.documentElement;
+  const turn = ++turns;
   if (move) root.dataset.factoryMove = move;
   else delete root.dataset.factoryMove;
-  start(() => flushSync(update)).finished.finally(() => {
-    delete root.dataset.factoryMove;
-  });
+  start(() => flushSync(update))
+    .finished.catch(() => {})
+    .finally(() => {
+      // A later move that started during this one keeps its own slide.
+      if (turn === turns) delete root.dataset.factoryMove;
+    });
 }
+/** Counts page changes, so a finished one clears only its own slide. */
+let turns = 0;
 
 /** How the reader came to the address, which decides where the page rests. */
 type Place = { url: string; arrival: "load" | "link" | "history" };
