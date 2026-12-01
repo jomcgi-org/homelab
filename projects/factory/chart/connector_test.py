@@ -675,6 +675,7 @@ def test_policy_egress_only_to_its_peers() -> None:
         }
     ]
     assert peers == [
+        ([{"matchLabels": {"app.kubernetes.io/name": "factory-reaper"}}], None, "9090"),
         (
             [
                 {

@@ -2044,7 +2044,7 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 		}
 		if gone {
 			return e.st.AttemptTx(ctx, e.w, r, wi, a, func(tx *sql.Tx) error {
-				return e.st.RequestQuietCancel(ctx, tx, a.ID, r.ID, store.CancelLeaseExpired, a.EventCount)
+				return e.st.RequestWorkerLossCancel(ctx, tx, a)
 			})
 		}
 	}
@@ -2541,6 +2541,26 @@ func (e *Engine) stepCancellation(ctx context.Context, c *store.Cancellation) er
 	}
 	if kagent.Terminal(t.Status.State) {
 		return e.confirmCancel(ctx, c, a, strings.ToLower(strings.TrimPrefix(t.Status.State, "TASK_STATE_")))
+	}
+	if c.WorkerLoss && c.Requests == 0 {
+		gone, err := e.st.WorkerGone(ctx, a)
+		if err != nil {
+			return err
+		}
+		if !gone {
+			var withdrawn bool
+			err = e.w.Tx(ctx, func(tx *sql.Tx) error {
+				if stopped, err := e.st.LockStop(ctx, tx, wi.ID, r.ID); err != nil || stopped {
+					return err
+				}
+				var err error
+				withdrawn, err = e.st.WithdrawQuietCancel(ctx, tx, c.ID, "worker loss superseded")
+				return err
+			})
+			if err != nil || withdrawn {
+				return err
+			}
+		}
 	}
 	if escalate {
 		return e.forceDelete(ctx, c, r, wi, a)

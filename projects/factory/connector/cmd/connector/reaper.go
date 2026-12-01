@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -19,6 +22,29 @@ import (
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 )
+
+func currentCrash(ctx context.Context, space, session, uid string, version int64) (bool, error) {
+	q := url.Values{"space": {space}, "session": {session}, "uid": {uid}, "version": {strconv.FormatInt(version, 10)}}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://factory-reaper:9090/crash?"+q.Encode(), nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		return true, nil
+	case http.StatusConflict:
+		return false, nil
+	default:
+		return false, fmt.Errorf("reaper crash check: %s", resp.Status)
+	}
+}
 
 func runReaper(log *slog.Logger) error {
 	// FACTORY_REAPER_POOLS lists the pools whose demand the reaper publishes
@@ -51,6 +77,25 @@ func runReaper(log *slog.Logger) error {
 		addr = ":9090"
 	}
 	mux := http.NewServeMux()
+	actors := openActorDB()
+	defer actors.Close()
+	mux.HandleFunc("GET /crash", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		version, err := strconv.ParseInt(q.Get("version"), 10, 64)
+		if err != nil || version <= 0 || q.Get("uid") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		current, err := reaper.CurrentCrash(r.Context(), actors, q.Get("space"), q.Get("session"), q.Get("uid"), version)
+		switch {
+		case err != nil:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case current:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusConflict)
+		}
+	})
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -75,8 +120,7 @@ func runReaper(log *slog.Logger) error {
 		return err
 	}
 	defer st.DB.Close()
-	actors := openActorDB()
-	defer actors.Close()
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	// The census runs on its own timer, so a slow scan cannot let the census

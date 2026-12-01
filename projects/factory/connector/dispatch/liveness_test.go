@@ -1,6 +1,7 @@
 package dispatch_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -398,6 +399,9 @@ func checkGoneWorkerRetry(t *testing.T, observedPlacement bool) {
 			t.Fatal(err)
 		}
 	}
+	v.st.CurrentCrash = func(ctx context.Context, space, session, uid string, version int64) (bool, error) {
+		return reaper.CurrentCrash(ctx, v.st.DB, space, session, uid, version)
+	}
 	if observedPlacement {
 		scan()
 	}
@@ -427,6 +431,31 @@ func checkGoneWorkerRetry(t *testing.T, observedPlacement bool) {
 			t.Fatal(err)
 		}
 		scan()
+		if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode('0a151a116163746f722d696e6361726e6174696f6e20142a020802','hex')`); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.st.RequestWorkerLossCancel(v.ctx, v.st.DB, a); err != nil {
+			t.Fatal(err)
+		}
+		v.tick(v.e)
+		if len(v.kg.Forced()) != 0 || v.latest(1).ID != a.ID {
+			t.Fatal("recovered session deleted or retried")
+		}
+		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
+			t.Fatalf("after actor recovered: gone=%v err=%v", gone, err)
+		}
+		if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode('0a191a116163746f722d696e6361726e6174696f6e2013320208642a020805','hex')`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.st.DB.Exec(`UPDATE codex_call SET started_at=to_timestamp(101) WHERE delivery_attempt_id=$1`, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
+			t.Fatalf("after later call: gone=%v err=%v", gone, err)
+		}
+		if _, err := v.st.DB.Exec(`UPDATE codex_call SET started_at=to_timestamp(50) WHERE delivery_attempt_id=$1`, a.ID); err != nil {
+			t.Fatal(err)
+		}
 		scan()
 	}
 	// A replacement is still running after the observed revision. Evidence

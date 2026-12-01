@@ -11,7 +11,10 @@ CREATE TABLE unassigned_worker_loss (
     attempt_id bigint PRIMARY KEY REFERENCES delivery_attempt(id),
     session_id text NOT NULL,
     actor_uid text NOT NULL,
+    crashed_at timestamptz NOT NULL,
     actor_version bigint NOT NULL CHECK (actor_version > 0)
 );
 GRANT SELECT ON accepted_actor_call TO factory_reaper;
 GRANT INSERT ON unassigned_worker_loss TO factory_reaper;
+
+ALTER TABLE cancellation ADD COLUMN worker_loss boolean NOT NULL DEFAULT false;
