@@ -29,6 +29,7 @@ type snapshot struct {
 	Walks     []walk     `json:"walks"`
 }
 type manifest struct {
+	Hills string `json:"hills,omitempty"`
 	Walks string `json:"walks"`
 }
 
@@ -184,9 +185,9 @@ func run(mode string) error {
 		return err
 	}
 	var data snapshot
+	var m manifest
 	obj, err := c.Get(ctx, bucket, "latest.json", "", 4096)
 	if err == nil {
-		var m manifest
 		if err = json.Unmarshal(obj.Body, &m); err != nil {
 			return err
 		}
@@ -226,6 +227,7 @@ func run(mode string) error {
 	switch mode {
 	case "catalogue", "bootstrap":
 		merge(&data, updates)
+		m.Hills = ""
 		if os.Getenv("HIKES_HILLS_ENABLED") == "true" {
 			file, err := os.Open(os.Getenv("HIKES_DOBIH_CSV_PATH"))
 			if err != nil {
@@ -236,7 +238,8 @@ func run(mode string) error {
 			if err != nil {
 				return err
 			}
-			if err := c.Put(ctx, bucket, "hills.json", body, "public, max-age=60"); err != nil {
+			m.Hills = fmt.Sprintf("hills-%x.json", sha256.Sum256(body))
+			if err := c.Put(ctx, bucket, m.Hills, body, "public, max-age=31536000, immutable"); err != nil {
 				return err
 			}
 		}
@@ -294,7 +297,8 @@ func run(mode string) error {
 	if err = c.PutReader(ctx, bucket, key, file, size, digest, "public, max-age=31536000, immutable"); err != nil {
 		return err
 	}
-	index, _ := json.Marshal(manifest{key})
+	m.Walks = key
+	index, _ := json.Marshal(m)
 	return c.Put(ctx, bucket, "latest.json", index, "public, max-age=60")
 }
 

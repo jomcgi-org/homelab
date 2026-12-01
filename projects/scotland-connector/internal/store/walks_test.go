@@ -98,3 +98,24 @@ func TestWalkManifestResolvesPayloadUnderItsPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestJoinsSummits(t *testing.T) {
+	route := strings.NewReplacer(`"name":"A"`, `"name":"Mountain Track","summit_names":["Ben Nevis"]`, `"lat":57,"lon":-4`, `"lat":56.8,"lon":-5.01`).Replace(walksV1)
+	hills := `{"schema_version":1,"source":{"name":"DoBIH","version":"18.6","attribution":"The Database of British and Irish Hills v18.6","url":"https://www.hill-bagging.co.uk/dobih/","license":"https://creativecommons.org/licenses/by/4.0/","modifications":"Filtered and joined to walks."},"hills":[{"number":1347,"name":"Ben Nevis","classes":["Munro"],"height_m":1345,"lat":56.79685,"lon":-5.00351}]}`
+	wk := fmt.Sprintf("walks-%x.json", sha256.Sum256([]byte(route)))
+	hk := fmt.Sprintf("hills-%x.json", sha256.Sum256([]byte(hills)))
+	f := &fakeR2{calls: map[string]int{}, objects: map[string]r2.Object{
+		"hikes/latest.json": {Body: []byte(fmt.Sprintf(`{"walks":%q,"hills":%q}`, wk, hk)), ETag: "manifest"},
+		"hikes/" + wk:       {Body: []byte(route), ETag: "walks"},
+		"hikes/" + hk:       {Body: []byte(hills), ETag: "hills"},
+	}}
+	s := NewWalksManifest("factory-public", "hikes/latest.json", time.Minute, f, slog.Default())
+	if err := s.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ds := s.Current()
+	w := ds.Walks[0]
+	if ds.HillSource == nil || ds.HillSource.Version != "18.6" || w.HillsInferred || len(w.Hills) != 1 || w.Hills[0].Name != "Ben Nevis" || w.Hills[0].Class != "Munro" || w.Hills[0].HeightM != 1345 {
+		t.Fatalf("unexpected joined walk %+v", w)
+	}
+}
