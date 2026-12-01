@@ -172,11 +172,19 @@ English".
 
 ## Factory PRs
 
-The connector writes the body of a PR it opens and rewrites it after every
-turn. Today that body holds only provenance: the issue, run, session and
-delivery attempt (`prBody` in
-`projects/factory/connector/dispatch/delivery.go`). The coder's final
-message reaches only the itsaplan issue, so the reviewer sees no stated
-intent beyond the issue key.
-[HOME-114](https://factory-plan.jomcgi.dev/factory/issue/HOME-114) puts the
-coder's description, in this shape, at the top of the body.
+In the final message of an initial or revision turn, put the complete public
+PR description between these markers, each on its own line.
+
+```markdown
+<!-- pr-description -->
+## Change
+
+Describe the change and include public verification evidence.
+<!-- /pr-description -->
+```
+
+The connector saves the last complete description and places it above
+collapsed delivery provenance. A turn without a complete block keeps the
+previous description. Keep private issue text and evidence outside the
+block. Put human additions outside the marked sections so they survive
+updates. New PR titles end with the issue key in parentheses.

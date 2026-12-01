@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
 	"go.opentelemetry.io/otel/attribute"
@@ -252,10 +253,15 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
-		if _, err := e.deliveryDetail(ctx, repo, pr.Number); err != nil {
+		detail, err := e.deliveryDetail(ctx, repo, pr.Number)
+		if err != nil {
 			return nil, err
 		}
 		if err := e.guard(ctx); err != nil {
+			return nil, err
+		}
+		body, err = mergePublicBody(detail.Body, body)
+		if err != nil {
 			return nil, err
 		}
 		got, err := e.gh.UpdatePullRequest(ctx, repo, pr.Number, github.PullRequestUpdate{Body: &body})
@@ -603,9 +609,13 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 	}
 	title := strings.TrimSpace(cmp.HeadSubject)
 	if title == "" || privateSubject.MatchString(title) {
-		title = wi.IssueKey + ": factory delivery"
+		title = "Factory delivery"
 	}
 	if err := e.guard(ctx); err != nil {
+		return nil, err
+	}
+	body, err = mergePublicBody("", body)
+	if err != nil {
 		return nil, err
 	}
 	// Commit the intent before sending. A timeout or writer crash leaves
@@ -621,7 +631,7 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 		return nil, err
 	}
 	created, err := e.gh.CreatePullRequest(ctx, repo, github.NewPullRequest{
-		Title: title, Head: wi.Branch, Base: b.BaseBranch, Body: body,
+		Title: openingTitle(title, wi.IssueKey), Head: wi.Branch, Base: b.BaseBranch, Body: body,
 	})
 	if err == nil {
 		if err := e.checkDeliverySource(ctx, repo, created); err != nil {
@@ -808,6 +818,10 @@ func (e *Engine) adoptPR(ctx context.Context, repo string, b *Binding, pr *githu
 	if err := e.guard(ctx); err != nil {
 		return nil, err
 	}
+	body, err := mergePublicBody(pr.Body, body)
+	if err != nil {
+		return nil, err
+	}
 	return e.gh.UpdatePullRequest(ctx, repo, pr.Number, github.PullRequestUpdate{Body: &body})
 }
 
@@ -890,7 +904,15 @@ func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attemp
 	if b := e.binding(wi.BindingName); b != nil && b.Review.atCap(wi) {
 		s.WriteString(capNote + github.ReviewCapMarker + "\n")
 	}
-	return s.String()
+	provenance := s.String()
+	if wi.PRDescription != "" {
+		provenance = "<details><summary>Factory provenance</summary>\n\n" + provenance + "\n</details>"
+	}
+	body := ownedStart + "\n" + provenance + "\n" + ownedEnd
+	if wi.PRDescription != "" {
+		body = descStart + "\n" + wi.PRDescription + "\n" + descEnd + "\n\n" + body
+	}
+	return body
 }
 
 // capNote explains the review-cap marker in the PR body.
@@ -908,6 +930,11 @@ func (e *Engine) markReviewCap(ctx context.Context, wi *store.WorkItem, b *Bindi
 	}
 	body := strings.ReplaceAll(d.Body, github.ReviewCapMarker, "")
 	body = strings.TrimRight(body, "\n") + "\n" + capNote + github.ReviewCapMarker + "\n"
+	before, description, after := splitSection(body, descStart, descEnd)
+	body, err := fitPublicBody(before, description, after)
+	if err != nil {
+		return err
+	}
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
@@ -1609,7 +1636,7 @@ func recutPrompt(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *githu
 		"The factory opens a new PR only for a new tip.\n",
 		wi.Recuts+1, wi.IssueKey, pr.Number, pr.URL, why, d.HeadSHA, wi.Branch,
 		b.BaseBranch, b.BaseBranch, d.HeadSHA, wi.Branch)
-	s.WriteString("\n" + reviewResponse)
+	s.WriteString("\n" + publicBrief + "\n" + reviewResponse)
 	if review != nil {
 		fmt.Fprintf(&s, "\n### Feedback on the closed PR\n\nCheck %q concluded %s (%s): %s\n\n%s\n",
 			review.Name, review.Conclusion, review.URL, review.Title, clip(review.Summary, maxCheckFeedback))
@@ -1833,7 +1860,7 @@ func roundPrompt(p *ReviewPolicy, wi *store.WorkItem, pr *store.PullRequest, d *
 		s.WriteString("\nThe PR is over the reviewer's size budget, so the reviewer read none of it. Reduce it to one " +
 			"coherent part of the change within the budget, and name the parts you removed in the commit message.\n")
 	}
-	s.WriteString("\n" + reviewResponse)
+	s.WriteString("\n" + publicBrief + "\n" + reviewResponse)
 	s.WriteString("\n### Feedback\n")
 	for _, c := range acting {
 		fmt.Fprintf(&s, "\n%s\n", c.text)
@@ -2738,7 +2765,7 @@ func (e *Engine) replacementContext(ctx context.Context, wi *store.WorkItem, b *
 	if err != nil {
 		return "", err
 	}
-	brief := renderIssueBrief(s.String(), wi.IssueKey, issue, attachments)
+	brief := renderIssueBrief(s.String()+publicBrief+"\n", wi.IssueKey, issue, attachments)
 	s.Reset()
 	s.WriteString(brief)
 	if e.gh == nil {
@@ -3055,4 +3082,117 @@ func (e *Engine) resolveMergedReviews(ctx context.Context, b *Binding, now time.
 		}
 	}
 	return nil
+}
+
+const (
+	descStart   = "<!-- pr-description -->"
+	descEnd     = "<!-- /pr-description -->"
+	ownedStart  = "<!-- factory-provenance -->"
+	ownedEnd    = "<!-- /factory-provenance -->"
+	publicBrief = "In your final message put the public change description between " + descStart + " and " + descEnd + " on separate lines. Follow docs/agents/pull-requests.md. Keep issue text and private evidence outside this block."
+)
+
+func openingTitle(title, key string) string {
+	suffix := " (" + key + ")"
+	title = strings.TrimSpace(title)
+	for strings.HasSuffix(title, suffix) {
+		title = strings.TrimSpace(strings.TrimSuffix(title, suffix))
+	}
+	return title + suffix
+}
+
+func publicDescription(answer string) (string, bool) {
+	start := -1
+	var last string
+	var complete bool
+	offset := 0
+	for line := range strings.SplitAfterSeq(answer, "\n") {
+		switch strings.TrimSpace(line) {
+		case descStart:
+			start = offset + len(line)
+		case descEnd:
+			if start >= 0 {
+				last = answer[start:offset]
+				complete = true
+				start = -1
+			}
+		}
+		offset += len(line)
+	}
+	last = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(unicode.Variation_Selector, r) || (unicode.IsControl(r) && r != '\n' && r != '\t') {
+			return -1
+		}
+		return r
+	}, last)
+	for {
+		i := strings.Index(last, "<!--")
+		if i < 0 {
+			break
+		}
+		_, rest, ok := strings.Cut(last[i+4:], "-->")
+		if !ok {
+			rest = ""
+		}
+		last = last[:i] + rest
+	}
+	return strings.TrimSpace(last), complete
+}
+
+func splitSection(body, start, end string) (before, section, after string) {
+	before, tail, ok := strings.Cut(body, start)
+	if ok {
+		content, after, ok := strings.Cut(tail, end)
+		if ok {
+			return before, start + content + end, after
+		}
+	}
+	return body, "", ""
+}
+
+// Legacy bodies had no opening delimiter. Match the original generated lines
+// individually as one contiguous block so adjoining prose survives migration.
+var (
+	legacyProvenance = regexp.MustCompile(`(?m)^Factory delivery for [^\n]+\.\n\n- Issue: [^\n]*\n- Run: [^\n]*\n(?:- Replaces: [^\n]*\n)?- Session: [^\n]*\n- Attempt: [^\n]*\n\nAfter merge, [^\n]*\n\n<!-- factory-connector work-item=[0-9]+ -->\n?`)
+	workMarker       = regexp.MustCompile(`<!-- factory-connector work-item=[0-9]+ -->`)
+)
+
+func mergePublicBody(existing, generated string) (string, error) {
+	// A factory write must never attest a human-supplied review-cap marker.
+	existing = strings.ReplaceAll(existing, capNote+github.ReviewCapMarker, "")
+	existing = strings.ReplaceAll(existing, github.ReviewCapMarker, "")
+	if !strings.Contains(existing, ownedStart) {
+		existing = legacyProvenance.ReplaceAllString(existing, "")
+	}
+	existing = workMarker.ReplaceAllString(existing, "")
+	before, _, after := splitSection(existing, ownedStart, ownedEnd)
+	_, provenance, _ := splitSection(generated, ownedStart, ownedEnd)
+	if before == existing && existing != "" {
+		before += "\n\n"
+	}
+	body := before + provenance + after
+	before, old, after := splitSection(body, descStart, descEnd)
+	_, description, _ := splitSection(generated, descStart, descEnd)
+	if old == "" {
+		before = ""
+		after = body
+		if description != "" {
+			after = "\n\n" + after
+		}
+	}
+	return fitPublicBody(before, description, after)
+}
+
+func fitPublicBody(before, description, after string) (string, error) {
+	const limit = 65536
+	if len(before)+len(description)+len(after) > limit {
+		const notice = "\n\n[Public description clipped.]\n"
+		budget := limit - len(before) - len(after) - len(descStart) - len(descEnd) - len(notice)
+		if budget < 0 || description == "" {
+			return "", errors.New("human PR text and factory provenance exceed GitHub body limit")
+		}
+		content := strings.TrimSuffix(strings.TrimPrefix(description, descStart), descEnd)
+		description = descStart + clip(content, budget) + notice + descEnd
+	}
+	return before + description + after, nil
 }

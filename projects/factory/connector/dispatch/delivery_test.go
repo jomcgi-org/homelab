@@ -676,7 +676,7 @@ func TestFinishedTurnOpensOnePullRequestLinkingIssueRunSessionAttempt(t *testing
 	v := newDeliveryEnv(t)
 	session := v.delivered()
 	pr := v.gh.PRs()[0]
-	if pr.pr.HeadRef != "factory/HL-7" || pr.pr.BaseRef != "main" || pr.pr.Title != "fix(test): stop the flake" {
+	if pr.pr.HeadRef != "factory/HL-7" || pr.pr.BaseRef != "main" || pr.pr.Title != "fix(test): stop the flake (HL-7)" {
 		t.Fatalf("PR = %+v", pr.pr)
 	}
 	for _, want := range []string{
@@ -4753,4 +4753,45 @@ func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator st
 		}
 	}
 	return "", err
+}
+
+func TestPublicDescription(t *testing.T) {
+	block := func(s string) string { return descStart + "\n" + s + "\n" + descEnd }
+	diagram := "```mermaid\ngraph TD\nA-->B\n```"
+	answer := block("old") + "\nprivate context\n" + block(diagram+"<!-- private -->\u200b\u202e") + "\n" + descStart + "\nunfinished"
+	if got, ok := publicDescription(answer); !ok || got != diagram {
+		t.Fatalf("description = %q", got)
+	}
+	for _, input := range []string{"private", descStart + "\nprivate"} {
+		if got, ok := publicDescription(input); ok || got != "" {
+			t.Fatalf("unexpected replacement %q", got)
+		}
+	}
+}
+
+func TestPublicBodyUpdate(t *testing.T) {
+	provenance := ownedStart + "\n<!-- factory-connector work-item=1 -->\n" + ownedEnd
+	existing := "prefix\n" + descStart + "old" + descEnd + "\nhuman\n" + provenance + "\nsuffix"
+	generated := descStart + strings.Repeat("é", 65536) + descEnd + "\n\n" + provenance
+	body, err := mergePublicBody(existing, generated)
+	if err != nil || len(body) > 65536 || !strings.HasPrefix(body, "prefix\n") || !strings.HasSuffix(body, "\nhuman\n"+provenance+"\nsuffix") || !strings.Contains(body, "description clipped.") {
+		t.Fatalf("update length %d, error %v", len(body), err)
+	}
+	if got := openingTitle("feat: publish (HOME-1) (HOME-1)", "HOME-1"); got != "feat: publish (HOME-1)" {
+		t.Fatal(got)
+	}
+}
+
+func TestCompletedTurnStoresOnlyPublicDescription(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-1", "fix: one")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "private evidence\n"+descStart+"\nPublic change.\n"+descEnd, nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	body := v.gh.PRs()[0].body
+	if v.work(101).PRDescription != "Public change." || strings.Contains(body, "private evidence") || !strings.HasPrefix(body, descStart+"\nPublic change.") || !strings.Contains(body, "<details>") {
+		t.Fatal(body)
+	}
 }
