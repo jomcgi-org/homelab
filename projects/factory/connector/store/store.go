@@ -1672,12 +1672,13 @@ func (s *Store) OutboxKeyExists(ctx context.Context, dedupe string) (bool, error
 
 // PendingOutbox lists undelivered side effects that are due, in order. A
 // failing item backs off, so it does not hold newer ones back.
-func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int) ([]*OutboxItem, error) {
+func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int, includeRetain bool) ([]*OutboxItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, kind, dedupe_key, coalesce(run_id, 0), coalesce(agent_key, ''), payload, tries,
 			send_started_at IS NOT NULL
 		FROM outbox WHERE delivered_at IS NULL AND abandoned_at IS NULL AND next_attempt_at <= $1
-		ORDER BY id LIMIT $2`, now, limit)
+		AND ($3 OR kind <> 'retain')
+		ORDER BY id LIMIT $2`, now, limit, includeRetain)
 	if err != nil {
 		return nil, err
 	}

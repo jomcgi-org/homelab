@@ -206,7 +206,7 @@ func checkManualFeedbackDelivery(t *testing.T, bindings []Binding, f *manualFeed
 	}
 	onlyPending := func() *store.OutboxItem {
 		t.Helper()
-		pending, err := st.PendingOutbox(ctx, now, 10)
+		pending, err := st.PendingOutbox(ctx, now, 10, true)
 		if err != nil || len(pending) != 1 {
 			t.Fatalf("expected one queued feedback: %d, %v", len(pending), err)
 		}

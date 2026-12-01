@@ -151,6 +151,14 @@ def _env(docs: list[dict[str, Any]]) -> dict[str, Any]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in c["env"]}
 
 
+def test_memory_token_is_optional() -> None:
+    assert _env(_render())["FACTORY_MEMORY_KEY"]["secretKeyRef"] == {
+        "name": "hindsight-connector",
+        "key": "token",
+        "optional": True,
+    }
+
+
 def test_memory_retain_url_override() -> None:
     endpoint = "http://memory.example.test:8888/ext/connector/retain"
     assert (

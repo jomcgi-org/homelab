@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -321,6 +322,9 @@ func New(cfg Config, st *store.Store, its Itsaplan, tasks Tasks, sessions Sessio
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
+	}
+	if os.Getenv("FACTORY_MEMORY_KEY") == "" {
+		log.Info("memory retain is off", "reason", "FACTORY_MEMORY_KEY is empty")
 	}
 	return &Engine{cfg: cfg, st: st, its: its, tasks: tasks, sessions: sessions, gh: gh, m: m, log: log}
 }
@@ -2905,7 +2909,7 @@ const (
 // outboxMaxTries.
 // invariant: FACT-16
 func (e *Engine) flushOutbox(ctx context.Context) error {
-	items, err := e.st.PendingOutbox(ctx, e.cfg.Now(), outboxBatch)
+	items, err := e.st.PendingOutbox(ctx, e.cfg.Now(), outboxBatch, os.Getenv("FACTORY_MEMORY_KEY") != "")
 	if err != nil {
 		return err
 	}

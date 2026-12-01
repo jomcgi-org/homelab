@@ -288,6 +288,7 @@ spec:
                 secretKeyRef:
                   name: hindsight-connector
                   key: token
+                  optional: true
             - name: FACTORY_MEMORY_REPO
               value: {{ printf "%s/%s" .owner .repo | quote }}
             - name: FACTORY_MEMORY_URL
