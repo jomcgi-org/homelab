@@ -59,7 +59,6 @@ SKIPPED_MANIFEST_SETS = {
     "projects/home-cluster/platform/external-secrets/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/home-cluster/platform/external-secrets/chart:external_secrets_test and :lint_test; server-side admission checks are documented in its README.",
     "projects/shared/helm/factory-library/admission/testdata/chart": "Render-only fixture for the factory library's admission rules, not deployed. //projects/shared/helm/factory-library/admission:admission_test renders it and applies it to a private Kubernetes API server.",
     "projects/shared/helm/factory-library": "Library chart, which renders nothing on its own. Workload renders and refusals are covered by //projects/shared/helm/factory-library:library_test; the first consumer is covered by //projects/factory-landing/chart:landing_test.",
-    "projects/shared/helm/homelab-library": "Library chart, which renders nothing.",
 }
 
 # Most CRD definitions are present in the rendered charts and are converted at
@@ -153,7 +152,7 @@ sh_test(
     data = [
         ":test.bzl",
         ":testlib.sh",
-        "//projects/shared/helm/homelab-library/chart",
+        "//projects/shared/helm/factory-library/chart",
         "@multitool//tools/helm",
     ],
 )
