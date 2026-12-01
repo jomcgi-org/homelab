@@ -102,7 +102,7 @@ func awaitAnswer(ctx context.Context, a *kagent.A2A, agent kagent.AgentRef, task
 		}
 		next, err := a.GetTask(ctx, agent, task.ID)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, kagent.ErrTaskNotFound) {
 				return "", err
 			}
 			continue // A transient read error; the next poll tries again.

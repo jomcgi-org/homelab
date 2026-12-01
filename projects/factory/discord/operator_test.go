@@ -470,7 +470,9 @@ type a2aServer struct {
 	tasks map[string]int // context ID -> tasks
 	sends []kagent.Message
 	// fail, when set, fails each task with this status message.
-	fail string
+	fail           string
+	firstReadError int
+	reads          int
 }
 
 func (s *a2aServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -499,12 +501,22 @@ func (s *a2aServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.sends = append(s.sends, p.Message)
 		s.tasks[p.Message.ContextID]++
 		state, text := kagent.StateCompleted, "ok"
+		if s.firstReadError != 0 {
+			state = kagent.StateWorking
+		}
 		if s.fail != "" {
 			state, text = kagent.StateFailed, s.fail
 		}
 		result = map[string]any{"task": map[string]any{"id": p.Message.MessageID, "contextId": p.Message.ContextID, "status": map[string]any{
 			"state": state, "message": map[string]any{"messageId": "a", "role": "ROLE_AGENT", "parts": []any{map[string]any{"text": text}}},
 		}}}
+	case "GetTask":
+		s.reads++
+		if s.reads == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": s.firstReadError, "message": "read failed"}})
+			return
+		}
+		result = kagent.Task{Status: kagent.TaskStatus{State: kagent.StateCompleted, Message: &kagent.Message{Parts: []kagent.Part{{Text: "answer"}}}}}
 	case "ListTasks":
 		var p struct {
 			ContextID string `json:"contextId"`
@@ -602,5 +614,41 @@ func TestKagentOperatorChecksAndRepairsTheSession(t *testing.T) {
 	}
 	if s, err := k.Session(context.Background(), "2"); err != nil || s.ContextID != "y" {
 		t.Errorf("crashed session = %+v, %v", s, err)
+	}
+}
+
+func TestKagentOperatorTaskReadError(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		code      int
+		wantReads int
+	}{
+		{"missing", -32001, 1},
+		{"transient", -32603, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gw := &a2aServer{firstReadError: tc.code}
+			srv := httptest.NewServer(gw)
+			defer srv.Close()
+			k := newKagentOperator(t, srv.URL, &fakeSessions{})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			answer, err := k.Turn(ctx, opThread, "m", "prompt")
+			if tc.name == "missing" {
+				if !errors.Is(err, kagent.ErrTaskNotFound) {
+					t.Fatalf("turn error = %v, want missing task", err)
+				}
+				if reason, _ := ClassifyFailure(err); reason != FailAgentUnavailable || ctx.Err() != nil || answer != "" {
+					t.Fatalf("answer = %q, reason = %s, context error = %v", answer, reason, ctx.Err())
+				}
+			} else if err != nil || answer != "answer" {
+				t.Fatalf("turn = %q, %v", answer, err)
+			}
+			gw.mu.Lock()
+			defer gw.mu.Unlock()
+			if len(gw.sends) != 1 || gw.reads != tc.wantReads {
+				t.Errorf("sends = %d, reads = %d; want 1, %d", len(gw.sends), gw.reads, tc.wantReads)
+			}
+		})
 	}
 }
