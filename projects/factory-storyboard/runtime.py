@@ -9,8 +9,15 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from brief import brief_text
-from connector_source import delivery, messages_view_ready, session_messages
+from brief import brief_text, review_findings
+from connector_source import (
+    delivery,
+    messages_view_ready,
+    pull_requests,
+    reviews,
+    reviews_view_ready,
+    session_messages,
+)
 from delivery_stats import delivery_statistics
 from publisher import gitleaks, public_issue, public_texts, public_turns, publish
 
@@ -63,8 +70,12 @@ def read_board(key):
     return project, get("/issues/board")["issues"]
 
 
-def documents(cursor, key, project, board, scan=gitleaks):
-    """Return the snapshot documents, or None if the connector view is absent."""
+def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
+    """Return the snapshot documents, or None if the connector view is absent.
+
+    review_detail adds PR titles and review findings. The site's schema must
+    accept these fields before they publish (HOME-965).
+    """
     if not messages_view_ready(cursor):
         # Fail closed: before the connector migration applies, publish
         # nothing and keep the last manifest.
@@ -73,6 +84,12 @@ def documents(cursor, key, project, board, scan=gitleaks):
             "migration has not applied; this cycle published nothing"
         )
         return None
+    review_ready = reviews_view_ready(cursor)
+    if not review_ready:
+        LOG.warning(
+            "connector views storyboard_pull_requests and storyboard_reviews are "
+            "absent: this cycle publishes no pull request or review events"
+        )
     labels = {entry["id"]: entry["name"] for entry in project["labels"]}
     users = [entry["userId"] for entry in project["assignees"]]
     goal_id = key.lower()
@@ -92,24 +109,41 @@ def documents(cursor, key, project, board, scan=gitleaks):
             continue
         if row["issue_key"] != item["identifier"]:
             raise ValueError("connector issue key mismatch")
-        eligible.append((item, row, session_messages(cursor, key, item["id"])))
-    # One scan covers every title and description.
-    texts = public_texts(
-        [
-            text
-            for item, _, _ in eligible
-            for text in (item["title"], brief_text(item.get("description") or ""))
-        ],
-        users,
-        scan,
-    )
+        # The label gate above runs before these reads too.
+        prs, verdicts = (
+            (pull_requests(cursor, key, item["id"]), reviews(cursor, key, item["id"]))
+            if review_ready
+            else ([], [])
+        )
+        eligible.append(
+            (item, row, session_messages(cursor, key, item["id"]), prs, verdicts)
+        )
+    # One scan covers every title, description, PR title and review text.
+    # Each issue's texts start at its offset: title, description, then the
+    # PR titles and review findings when review_detail is set.
+    sources, offsets = [], []
+    for item, _, _, prs, verdicts in eligible:
+        offsets.append(len(sources))
+        sources += [item["title"], brief_text(item.get("description") or "")]
+        if review_detail:
+            sources += [pr["title"] or "" for pr in prs]
+            sources += [review_findings(v["title"], v["summary"]) for v in verdicts]
+    texts = public_texts(sources, users, scan)
     rows, issues, sessions, summaries = [], {}, {}, []
-    for index, (item, row, messages) in enumerate(eligible):
+    for index, (item, row, messages, prs, verdicts) in enumerate(eligible):
         issue_key = row["issue_key"]
         state = STATES[row["state"]]
-        title, description = texts[2 * index : 2 * index + 2]
+        start = offsets[index]
+        title, description = texts[start : start + 2]
         if title is None or description is None:
             LOG.warning("withheld issue text of %s: secret scan", issue_key)
+        if review_detail:
+            pr_titles = texts[start + 2 : start + 2 + len(prs)]
+            findings = texts[
+                start + 2 + len(prs) : start + 2 + len(prs) + len(verdicts)
+            ]
+        else:
+            pr_titles, findings = [""] * len(prs), [""] * len(verdicts)
         summary = dict(
             goalId=goal_id, title=title or issue_key, state=state, issueKey=issue_key
         )
@@ -151,6 +185,40 @@ def documents(cursor, key, project, board, scan=gitleaks):
                     text="Session turn",
                 )
             )
+        for pr in prs:
+            if pr["opened_at"]:
+                timeline.append(
+                    dict(
+                        kind="pullRequest",
+                        at=timestamp(pr["opened_at"]),
+                        prNumber=pr["pr_number"],
+                        text="Pull request opened",
+                    )
+                )
+        # Each reviewer verdict is one round of its PR, in completion order.
+        rounds = Counter()
+        for verdict, text in zip(verdicts, findings):
+            rounds[verdict["pr_number"]] += 1
+            approved = verdict["conclusion"] == "success"
+            event = dict(
+                kind="review",
+                at=timestamp(verdict["completed_at"]),
+                prNumber=verdict["pr_number"],
+                round=rounds[verdict["pr_number"]],
+                outcome="Approved" if approved else "Changes requested",
+                text="Review approved" if approved else "Changes requested",
+            )
+            if text:
+                event["findings"] = text
+            elif text is None:
+                # A withheld review keeps only the event header.
+                LOG.warning(
+                    "withheld review %d of PR %d in %s: secret scan",
+                    event["round"],
+                    event["prNumber"],
+                    issue_key,
+                )
+            timeline.append(event)
         if row["merged_at"]:
             timeline.append(
                 dict(
@@ -160,7 +228,7 @@ def documents(cursor, key, project, board, scan=gitleaks):
                     text="Pull request merged",
                 )
             )
-        issues[issue_key] = dict(
+        issue = dict(
             version=1,
             kind="issue",
             key=issue_key,
@@ -172,6 +240,21 @@ def documents(cursor, key, project, board, scan=gitleaks):
                 timeline, key=lambda event: datetime.fromisoformat(event["at"])
             ),
         )
+        if review_detail:
+            # A PR whose title the scan matches, or that has none, is left out.
+            issue["pullRequests"] = [
+                dict(number=pr["pr_number"], title=pr_title)
+                for pr, pr_title in zip(prs, pr_titles)
+                if pr_title
+            ]
+            for pr, pr_title in zip(prs, pr_titles):
+                if pr_title is None:
+                    LOG.warning(
+                        "withheld title of PR %d in %s: secret scan",
+                        pr["pr_number"],
+                        issue_key,
+                    )
+        issues[issue_key] = issue
     # One scan covers every turn. A matching turn keeps only its header.
     public = iter(
         public_turns(
@@ -256,7 +339,13 @@ def main():
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as db:
         with db.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            docs = documents(cursor, key, project, board)
+            docs = documents(
+                cursor,
+                key,
+                project,
+                board,
+                review_detail=os.environ.get("PUBLISH_REVIEW_DETAIL") == "true",
+            )
     if docs is None:
         return
     publish(

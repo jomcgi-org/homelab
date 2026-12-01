@@ -49,3 +49,29 @@ def brief_text(description: str) -> str:
         lines.append(line.rstrip())
     # Removed lines leave no run of blank lines at the start, end or middle.
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
+
+
+# The reviewer check's provenance footer, and any enqueue history after it.
+_REVIEW_FOOTER = re.compile(
+    r"^Reviewed [0-9a-f]{7,40} by the kagent agent .*\Z", re.MULTILINE | re.DOTALL
+)
+# Help text for the coder: what each kind of blocking finding asks for.
+_KIND_HELP = re.compile(r"^What each kind asks for:\n\n(?:- .*\n?)*", re.MULTILINE)
+# The footer line of the reviewer's PR comment.
+_SUB_LINE = re.compile(r"^<sub>.*</sub>[ \t]*$", re.MULTILINE)
+
+
+def review_findings(title: str, summary: str) -> str:
+    """A reviewer verdict as a reader sees it: the check title and the findings.
+
+    The check summary carries hidden state markers, a footer that names the
+    agent and its task, and help text for the coder. None of them is a
+    finding.
+    """
+    text = _COMMENT.sub("", summary.replace("\r\n", "\n"))
+    text = _REVIEW_FOOTER.sub("", text)
+    text = _KIND_HELP.sub("", text)
+    text = _SUB_LINE.sub("", text)
+    text = "\n".join(line.rstrip() for line in text.split("\n"))
+    text = re.sub(r"\n{3,}", "\n\n", text).strip("\n")
+    return "\n\n".join(part for part in (title.strip(), text) if part)

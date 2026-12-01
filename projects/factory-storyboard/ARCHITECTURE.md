@@ -36,6 +36,7 @@ in place of per-message owner approval
 flowchart LR
   I["itsaplan (HOME issues and labels)"] -->|read-only key| P[Publisher]
   V["storyboard_prose_messages view (HOME, completed, binding agent)"] -->|read-only login| P
+  R["storyboard_pull_requests and storyboard_reviews views (HOME)"] -->|read-only login| P
   P -->|redact, gitleaks| G[(Garage factory-public)]
   G -->|mirror| R[(R2 factory-data.jomcgi.dev)]
 ```
@@ -48,6 +49,14 @@ boundary. The store holds no labels, so the publisher skips issues labelled
 private or security in itsaplan. It withholds each turn that the secret scan
 matches. The publisher has no network path to the kagent controller, whose
 trusted-proxy listener accepts unverified bearer tokens.
+
+Two more HOME views give each PR's title and opening time and the trusted
+reviewer check's verdict on each head (HOME-965). The connector records them
+from its PR polls, so the publisher needs no GitHub access. Each verdict is a
+`review` event. With `PUBLISH_REVIEW_DETAIL=true`, PR titles and review
+findings also publish, after the same redaction and secret scan as issue
+text; a matched text keeps only the event header. The site rejects unknown
+fields, so the flag waits until the site's prod build has this schema.
 Every five minutes it commits immutable objects and then the manifest to
 Garage. The existing mirror copies them to R2. The site checks each hash
 before it copies the object into its deployment.

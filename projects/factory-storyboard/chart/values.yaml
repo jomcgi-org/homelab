@@ -24,6 +24,10 @@ workloads:
         - {peer: itsaplan-api, port: 3000}
     env:
       - {name: PUBLIC_PROJECT, value: HOME}
+      # PR titles and review findings (HOME-965). The deployed site rejects
+      # unknown fields, so enable this only after jomcgi.dev prod runs a
+      # build whose storyboard schema has pullRequests and findings.
+      - {name: PUBLISH_REVIEW_DETAIL, value: "false"}
       - {name: ITSAPLAN_URL, value: "http://factory-itsaplan-api.factory.svc:3000"}
       - name: AWS_ACCESS_KEY_ID
         valueFrom:

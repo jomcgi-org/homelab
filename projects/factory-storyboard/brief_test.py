@@ -1,4 +1,4 @@
-from brief import brief_text
+from brief import brief_text, review_findings
 
 
 def test_drops_the_commit_trailer_instruction():
@@ -49,3 +49,50 @@ def test_keeps_text_that_only_mentions_the_words():
 
 def test_removes_a_comment_across_lines():
     assert brief_text("a\n<!-- one\ntwo -->\nb") == "a\n\nb"
+
+
+# The shape of a factory review check summary (PR #8824, head 942a5759).
+REVIEW_SUMMARY = """Reviewed all seven changed files at 942a5759.
+
+### Blocking
+
+- **high** HOME-924: stated problem not addressed (`HOME-924:goal`): The goal check found a gap.
+  Raised in the previous review and still present.
+
+What each kind asks for:
+
+- **Defect**: change the code so that the failure no longer occurs.
+
+### Optional
+
+- **low** HOME-924 criterion 2: to check after rollout (`HOME-924:goal:criterion-2`).
+
+<!-- factory-review:ticket-reply-reviewed 2060 -->
+
+Reviewed 942a5759c007 by the kagent agent `factory-r-homelab-review/homelab-reviewer` \
+as task `01a222b7-4e6a-72da-b662-eb47760e8e71`. The reviewer service decides the \
+conclusion from the findings' severities.
+
+Enqueued at 2026-11-28T15:00:00Z."""
+
+
+def test_review_findings_keep_only_the_findings():
+    assert review_findings("2 blocking findings", REVIEW_SUMMARY) == (
+        "2 blocking findings\n\n"
+        "Reviewed all seven changed files at 942a5759.\n\n"
+        "### Blocking\n\n"
+        "- **high** HOME-924: stated problem not addressed (`HOME-924:goal`): "
+        "The goal check found a gap.\n"
+        "  Raised in the previous review and still present.\n\n"
+        "### Optional\n\n"
+        "- **low** HOME-924 criterion 2: to check after rollout "
+        "(`HOME-924:goal:criterion-2`)."
+    )
+
+
+def test_review_findings_drop_a_comment_footer_and_markers():
+    summary = "<!-- factory-review:comment v1 -->\n### ✅ Approved\n\n<sub><code>8754baa</code></sub>\n"
+    assert review_findings("No blocking findings", summary) == (
+        "No blocking findings\n\n### ✅ Approved"
+    )
+    assert review_findings("", "") == ""

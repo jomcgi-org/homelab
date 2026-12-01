@@ -467,6 +467,9 @@
             },
             "outcome": {
               "enum": ["Changes requested", "Approved"]
+            },
+            "findings": {
+              "type": "string"
             }
           },
           "required": ["kind", "at", "text", "prNumber", "round", "outcome"],
@@ -580,6 +583,24 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/event"
+          }
+        },
+        "pullRequests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["number", "title"],
+            "additionalProperties": false
           }
         }
       },
