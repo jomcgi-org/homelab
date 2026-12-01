@@ -22,9 +22,11 @@ own the nonroot Node runtime. `GET /api/status` proxies the connector's fixed
 `CONNECTOR_STATUS_URL` without credentials or visitor headers (two-second
 timeout, generic 503). The page refreshes every 30 seconds; tool links work if
 status fails. CI publishes the image and chart and pins the chart version.
-The chart owns the connector status Service and its Cilium grant: only the
-landing pods reach port 8082, and that is their only application egress. Its
-render test checks both policies and the unchanged private route.
+The [factory chart](../factory/chart/templates/connector-status.yaml) owns the
+`factory-connector-status` Service and the `factory-landing-status` Cilium ingress
+policy. The landing chart supplies the egress policy that lets landing pods reach
+the connector on TCP port 8082. Its [render test](chart/landing_test.py) checks
+that both factory-owned resources are absent and verifies the private route.
 
 Validate with `ci`; PR CI covers factory guests without the local toolchain.
 Live acceptance after rollout: an anonymous `/` redirects to Authentik;
