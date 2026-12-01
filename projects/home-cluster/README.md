@@ -1594,6 +1594,13 @@ after a newer sync Job replaces the failed one, unless that Job also fails.
 Inspect the alert-relay Deployment and pod events in the prometheus namespace.
 Restore one ready replica and post the test alert above to verify delivery.
 
+#### ReviewerGitHubQuotaLow
+
+Check the installation and resource in the alert. For core quota, compare changed and
+unchanged reads in `factory_reviewer_github_conditional_reads_total`. For GraphQL,
+inspect the open PR backlog and merge queue. Space reviewer polls further apart
+if usage continues to fall before the hourly reset.
+
 #### FactoryCodexQuotaLow, FactoryCodexQuotaExhausted
 
 Read the grant's usage

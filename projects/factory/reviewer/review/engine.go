@@ -46,6 +46,7 @@ import (
 
 // GitHub is the part of the GitHub client the reviewer uses.
 type GitHub interface {
+	GetPullRequest(ctx context.Context, repo string, number int) (*github.PullRequest, error)
 	PullRequestAppComments(ctx context.Context, repo string, number int, author string, appID int64, limit int) ([]github.AppComment, int, bool, error)
 	ListPullRequests(ctx context.Context, repo, base string) ([]github.PullRequest, bool, error)
 	ListCheckRuns(ctx context.Context, repo, sha string, f github.CheckRunFilter) ([]github.CheckRun, error)
@@ -111,6 +112,8 @@ type Binding struct {
 	closedScanDone         bool
 	closedScanSince        time.Time
 	closedScanAfter        time.Time
+	emptyQueueUntil        time.Time
+	emptyQueuePRs          map[int]queuePollPR
 	closedPages            map[int]string
 	closedFinished         map[int]bool
 	Name                   string
@@ -576,7 +579,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		if err != nil {
 			e.ghError(ctx, bl, b, "creation_boundary", err)
 			snapshot.Complete = false
-			e.mergeGroups(ctx, b, nil)
+			e.mergeGroups(ctx, b, nil, nil)
 			return
 		}
 		b.startupBefore = &boundary
@@ -585,7 +588,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	if err != nil {
 		e.ghError(ctx, bl, b, "list_pulls", err)
 		snapshot.Complete = false
-		e.mergeGroups(ctx, b, nil)
+		e.mergeGroups(ctx, b, nil, nil)
 		return
 	}
 	if !complete {
@@ -806,7 +809,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		}
 		break
 	}
-	e.mergeGroups(ctx, b, reviews)
+	e.mergeGroups(ctx, b, prs, reviews)
 }
 
 // quotaRecorded reports the pause recorded on this head's current check.
@@ -1368,6 +1371,9 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 		return recoveryUnknown, nil
 	}
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+	if err == nil && hist.HeadSHA != pr.HeadSHA {
+		err = errors.New("PR head changed during history read")
+	}
 	if err != nil {
 		e.ghError(ctx, l, b, "pull_request_heads", err)
 		return recoveryPending, err
@@ -2238,7 +2244,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			// Record the usage kagent reported before revalidation, which
 			// can return early. Each span counts each task once.
 			recordUsage(ctx, t)
-			current, err := e.gh.PullRequestQueue(ctx, b.repo(), pr.Number)
+			current, err := e.gh.GetPullRequest(ctx, b.repo(), pr.Number)
 			if err != nil {
 				e.ghError(ctx, l, b, "pull_request", err)
 				endFinished(t, "revalidation_failed")
@@ -2251,8 +2257,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}}, l)
 				return
 			}
-			currentPR := pr
-			currentPR.Labels = current.Labels
+
 			prs, complete, err := e.gh.ListPullRequests(ctx, b.repo(), b.BaseBranch)
 			if err != nil {
 				e.ghError(ctx, l, b, "list_pulls", err)
@@ -2280,7 +2285,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}}, l)
 				return
 			}
-			currentPR = prs[listed] // Body/branch references can change on the same head.
+			currentPR := prs[listed] // Body/branch references can change on the same head.
 			if in.gate == nil {
 				in.gate = &Gate{ObservedLabels: []string{}}
 			}
@@ -2521,6 +2526,9 @@ func (e *Engine) previousState(ctx context.Context, b *Binding, pr github.PullRe
 	defer func() { e.recordHistoryRead(key, err != nil) }()
 
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+	if err == nil && hist.HeadSHA != pr.HeadSHA {
+		err = errors.New("PR head changed during history read")
+	}
 	if err != nil {
 		e.ghError(ctx, e.prLog(b, pr), b, "pull_request_heads", err)
 		return State{}, "", "", err
@@ -2555,6 +2563,9 @@ func (e *Engine) recoverRoots(ctx context.Context, b *Binding, prs []github.Pull
 			continue
 		}
 		page, err := e.gh.PullRequestHeadsBefore(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID}, scan.before)
+		if err == nil && page.HeadSHA != pr.HeadSHA {
+			err = errors.New("PR head changed during history read")
+		}
 		if err != nil {
 			e.ghError(ctx, e.prLog(b, pr), b, "pull_request_heads", err)
 			continue
@@ -2601,6 +2612,9 @@ func (e *Engine) endClosedReviews(ctx context.Context, b *Binding) bool {
 		}
 		cursor := b.closedPages[pr.Number]
 		hist, err := e.gh.PullRequestHeadsPage(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID}, cursor, maxPreviousLookups)
+		if err == nil && hist.HeadSHA != pr.HeadSHA {
+			err = errors.New("PR head changed during history read")
+		}
 		if err != nil {
 			e.ghError(ctx, e.prLog(b, pr.PullRequest), b, "pull_request_heads", err)
 			done, failed = false, true
@@ -2978,6 +2992,9 @@ func (e *Engine) recoverState(ctx context.Context, b *Binding, pr github.PullReq
 	unread := func() (State, replay) { return saved, replayUnread }
 	gap := func() (State, replay) { return carryKnown(saved, known, overflow), replayGap }
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+	if err == nil && hist.HeadSHA != pr.HeadSHA {
+		err = errors.New("PR head changed during history read")
+	}
 	if err != nil {
 		return unread()
 	}
@@ -4356,6 +4373,12 @@ func (e *Engine) requiredGreen(ctx context.Context, b *Binding, sha string, l *s
 // maxGroups bounds the merge group commits remembered.
 const maxGroups = 1000
 
+type queuePollPR struct {
+	head             string
+	updated          time.Time
+	passed, enqueued bool
+}
+
 // mergeGroups posts the review check on each merge group commit, whose
 // required checks GitHub evaluates again: success when the queued PR's head
 // passed review, failure otherwise. A group posted as passing is checked on
@@ -4363,12 +4386,32 @@ const maxGroups = 1000
 // review), the group gets a failing check, so the queue cannot merge it on
 // the earlier pass. The group's other PRs are ahead of it in the queue and
 // carry their own groups.
-func (e *Engine) mergeGroups(ctx context.Context, b *Binding, reviews map[int]*github.CheckRun) {
+func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun) {
+	// Only an empty queue can wait for discovery. A known group must always
+	// have its approval revalidated, including when the PR listing failed.
+	stamp := make(map[int]queuePollPR, len(prs))
+	for _, pr := range prs {
+		run := reviews[pr.Number]
+		stamp[pr.Number] = queuePollPR{
+			head: pr.HeadSHA, updated: pr.UpdatedAt,
+			passed:   reviewPassed(run),
+			enqueued: run != nil && strings.Contains(run.Summary, enqueuedMarker),
+		}
+	}
+	now := e.cfg.Now()
+	if reviews != nil && now.Before(b.emptyQueueUntil) && maps.Equal(stamp, b.emptyQueuePRs) {
+		return
+	}
+	b.emptyQueueUntil = time.Time{}
 	repo := b.repo()
 	entries, err := e.gh.MergeQueueEntries(ctx, repo, b.BaseBranch)
 	if err != nil {
 		e.ghError(ctx, e.log.With("binding", b.Name, "repo", repo), b, "merge_queue", err)
 		return
+	}
+	if len(entries) == 0 && reviews != nil {
+		b.emptyQueueUntil = now.Add(5 * time.Minute)
+		b.emptyQueuePRs = stamp
 	}
 	if len(e.groups) > maxGroups {
 		clear(e.groups)

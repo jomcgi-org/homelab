@@ -1839,3 +1839,43 @@ func TestReviewedBlocking(t *testing.T) {
 		t.Fatal("text without a state passed")
 	}
 }
+
+func TestConditionalPRStateAndQuota(t *testing.T) {
+	const repo = "example-org/homelab"
+	srv := &conditionalServer{}
+	remaining := 4999
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" || r.URL.Path != "/repos/"+repo+"/pulls/7" {
+			http.Error(w, "unexpected request", 403)
+			return
+		}
+		w.Header().Set("X-RateLimit-Resource", "core")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+		srv.ServeHTTP(w, r)
+	}))
+	defer gh.Close()
+	observed := 0
+	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}, ETags: &ETagCache{}, ObserveQuota: func(repository, resource string, left, limit int) {
+		observed++
+		if repository != repo || resource != "core" || left != remaining || limit != 5000 {
+			t.Fatalf("quota for %s/%s = %d/%d", repository, resource, left, limit)
+		}
+	}}
+	for _, change := range []struct {
+		sha, state string
+		version    int
+	}{{"a", "open", 1}, {"a", "open", 1}, {"b", "closed", 2}} {
+		srv.mu.Lock()
+		srv.version = change.version
+		srv.body = fmt.Sprintf(`{"number":7,"state":%q,"head":{"sha":%q},"user":{"login":"joe"}}`, change.state, change.sha)
+		srv.mu.Unlock()
+		pr, err := c.GetPullRequest(context.Background(), repo, 7)
+		if err != nil || pr.HeadSHA != change.sha || pr.State != change.state {
+			t.Fatalf("PR = %+v, error %v", pr, err)
+		}
+	}
+	if srv.full != 2 || srv.unmod != 1 || observed != 3 {
+		t.Fatalf("full=%d unchanged=%d quota observations=%d", srv.full, srv.unmod, observed)
+	}
+}

@@ -131,9 +131,9 @@ type fakeGitHub struct {
 	failCheckSHA string
 	// failCommentPage rejects one page of the reviewer's comment lookup.
 	failCommentPage int
-	// afterQueueRead changes metadata after its GraphQL snapshot was returned.
+	// afterPullRead changes metadata after its REST snapshot was returned.
 	// It runs once under mu, before the caller's subsequent open-PR listing.
-	afterQueueRead   func()
+	afterPullRead    func()
 	afterReviewsRead func()
 	// fail answers "METHOD /path" with a status code; failGQL fails a
 	// GraphQL call by kind.
@@ -390,7 +390,13 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.graphql(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/pulls/") && pullNumberErr == nil:
 		if pr := f.prs[pullNumber]; pr != nil {
-			f.get(w, r, f.pullJSON(pr))
+			out := f.pullJSON(pr)
+			out["user"] = map[string]string{"login": pr.Author}
+			f.get(w, r, out)
+			if after := f.afterPullRead; after != nil {
+				f.afterPullRead = nil
+				after()
+			}
 			return
 		}
 		http.NotFound(w, r)
@@ -1025,7 +1031,7 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 				"oid": h, "checkSuites": map[string]any{"nodes": sn},
 			}})
 		}
-		reply(map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"timelineItems": map[string]any{
+		reply(map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"headRefOid": pr.Head, "timelineItems": map[string]any{
 			"pageInfo": map[string]any{"hasPreviousPage": pr.TimelineTruncated || start > 0, "startCursor": strconv.Itoa(start)}, "nodes": nodes,
 		}}}})
 	case strings.Contains(req.Query, "mergeQueueEntry"):
@@ -1052,10 +1058,7 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 			"baseRefName": pr.Base, "baseRefOid": f.baseHead, "mergeQueueEntry": entry,
 			"labels": map[string]any{"nodes": labels, "pageInfo": map[string]bool{"hasNextPage": false}},
 		}}})
-		if after := f.afterQueueRead; after != nil {
-			f.afterQueueRead = nil
-			after()
-		}
+
 	default:
 		f.t.Errorf("unexpected GraphQL query %s", req.Query)
 	}

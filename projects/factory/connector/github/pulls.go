@@ -611,6 +611,7 @@ func (c *Client) MergeQueueEntries(ctx context.Context, repo, branch string) ([]
 const pullRequestHeadsQuery = `query PullRequestHeads($owner: String!, $name: String!, $number: Int!, $appId: Int!, $check: String!, $before: String, $last: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      headRefOid
       timelineItems(last: $last, before: $before, itemTypes: [PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT]) {
         pageInfo { hasPreviousPage startCursor }
         nodes {
@@ -649,6 +650,7 @@ type Head struct {
 // HeadHistory lists a PR's possible heads, oldest first. Truncated is set
 // when its timeline holds older events than were read.
 type HeadHistory struct {
+	HeadSHA     string
 	Heads       []Head
 	Truncated   bool
 	StartCursor string
@@ -697,6 +699,7 @@ func (c *Client) PullRequestHeadsPage(ctx context.Context, repo string, number i
 	var out struct {
 		Repository struct {
 			PullRequest *struct {
+				HeadSHA       string `json:"headRefOid"`
 				TimelineItems struct {
 					PageInfo struct {
 						StartCursor     string `json:"startCursor"`
@@ -724,7 +727,7 @@ func (c *Client) PullRequestHeadsPage(ctx context.Context, repo string, number i
 	if p == nil {
 		return nil, ErrNotFound
 	}
-	h := &HeadHistory{StartCursor: p.TimelineItems.PageInfo.StartCursor, Truncated: p.TimelineItems.PageInfo.HasPreviousPage}
+	h := &HeadHistory{HeadSHA: p.HeadSHA, StartCursor: p.TimelineItems.PageInfo.StartCursor, Truncated: p.TimelineItems.PageInfo.HasPreviousPage}
 	for _, n := range p.TimelineItems.Nodes {
 		for _, cm := range []*commit{n.Commit, n.BeforeCommit, n.AfterCommit} {
 			if cm == nil || cm.OID == "" {

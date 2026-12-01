@@ -51,6 +51,8 @@ type Tokens interface {
 
 // Client calls the GitHub API.
 type Client struct {
+	// ObserveQuota receives primary quota headers for the installation serving repo.
+	ObserveQuota func(repo, resource string, remaining, limit int)
 	// BaseURL is the REST root, https://api.github.com by default. GraphQL is
 	// served at BaseURL + /graphql.
 	BaseURL string
@@ -434,6 +436,14 @@ func (c *Client) once(ctx context.Context, repo, method, path string, body, out 
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if c.ObserveQuota != nil {
+		remaining, re := strconv.Atoi(resp.Header.Get("X-RateLimit-Remaining"))
+		limit, le := strconv.Atoi(resp.Header.Get("X-RateLimit-Limit"))
+		resource := resp.Header.Get("X-RateLimit-Resource")
+		if re == nil && le == nil && limit > 0 && remaining >= 0 && resource != "" {
+			c.ObserveQuota(repo, resource, remaining, limit)
+		}
+	}
 	c.RateLimit.observe(req, resp, body, data)
 	if err != nil {
 		return err
