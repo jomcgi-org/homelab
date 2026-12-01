@@ -104,6 +104,10 @@ it("turns a quick sideways swipe into the next or previous page", () => {
   stroke([300, 200], [270, 200]); // too short
   stroke([300, 200], [100, 200], 2000); // too slow
   stroke([5, 200], [200, 200]); // from the edge: the browser's gesture
+  // On a zoomed page a sideways stroke pans the view.
+  vi.stubGlobal("visualViewport", { scale: 2 });
+  stroke([300, 200], [150, 210]);
+  vi.unstubAllGlobals();
   expect(hrefs).toEqual(["/factory/issues/HOME-3", "/factory/issues/HOME-1"]);
 });
 
