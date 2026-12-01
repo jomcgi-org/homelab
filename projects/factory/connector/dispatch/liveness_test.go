@@ -535,7 +535,6 @@ func TestEndedRuntimeDuringToolCall(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := newEnv(t)
-			v.cfg.Bindings[0].MaxEngineeringRetries = 0
 			v.its.add(1, "coder", 101, "HL-1", "Do it.")
 			v.tick(v.e)
 			a := v.latest(1)
@@ -575,10 +574,16 @@ func TestEndedRuntimeDuringToolCall(t *testing.T) {
 				t.Fatalf("first pass sent %d deletes", n)
 			}
 			v.kg.forceErr = nil
-			v.tickUntil(30*time.Second, 8, func() bool {
-				active, err := v.st.CountActiveRuns(v.ctx, "coder")
-				return err == nil && active == 0
-			})
+			v.clk.Advance(30 * time.Second)
+			v.tick(v.e)
+			busy, err := v.st.CountBusyRuns(v.ctx, "coder", 0)
+			if err != nil || busy != 0 {
+				t.Fatalf("busy on confirmation pass=%d err=%v", busy, err)
+			}
+			active, err = v.st.CountActiveRuns(v.ctx, "coder")
+			if err != nil || active != 0 {
+				t.Fatalf("active on confirmation pass=%d err=%v", active, err)
+			}
 			if _, _, _, confirmed, _ := v.forced(a.ContextID); !confirmed {
 				t.Fatal("slot released before deletion was confirmed")
 			}

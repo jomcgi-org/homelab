@@ -391,6 +391,9 @@ func (s *Store) CountActiveRuns(ctx context.Context, agentKey string) (int, erro
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT count(*) FROM run r WHERE r.agent_key = $1 AND r.state NOT IN ('closed', 'stale')
 			AND r.hold_reason = ''
+			AND NOT (r.state = 'waiting' AND coalesce((
+				SELECT a.error_class FROM delivery_attempt a WHERE a.run_id = r.id ORDER BY a.id DESC LIMIT 1
+			), '') = 'abandoned')
 			AND NOT (r.state = 'waiting' AND EXISTS (
 				SELECT 1 FROM work_item w
 				LEFT JOIN grant_block g ON g.scope = 'kagent:' || w.kagent_namespace || '/' || w.kagent_agent
@@ -1134,7 +1137,7 @@ func (s *Store) SupersededGrantFailure(ctx context.Context, tx *sql.Tx, r *Run, 
 		SELECT 1 FROM run r JOIN delivery_attempt a ON a.run_id = r.id
 		WHERE r.id = $1 AND r.work_item_id = $2 AND r.attempt = $3 AND r.state = 'waiting'
 			AND r.stopped_reason IS NULL
-			AND a.id = $4 AND a.state = 'failed' AND a.error_class IN ('credential', 'quota')
+			AND a.id = $4 AND a.state = 'failed' AND a.error_class IN ('credential', 'quota', 'abandoned')
 			AND a.id = (SELECT max(id) FROM delivery_attempt WHERE run_id = r.id)
 			AND EXISTS (SELECT 1 FROM delivery_attempt newer JOIN run nr ON nr.id = newer.run_id
 				WHERE nr.work_item_id = r.work_item_id AND nr.id <> r.id AND newer.id > a.id
@@ -1181,7 +1184,7 @@ func (s *Store) attemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkI
 					JOIN run other_run ON other_run.id = other.run_id
 					WHERE other_run.work_item_id = w.id AND other.id > a.id
 						AND NOT (r.state = 'waiting' AND a.state = 'failed'
-							AND coalesce(a.error_class, '') IN ('credential', 'quota')
+							AND coalesce(a.error_class, '') IN ('credential', 'quota', 'abandoned')
 							AND other.run_id <> a.run_id AND other.state IN ('failed', 'canceled')
 							AND coalesce(other.task_id, '') = ''))
 				AND NOT EXISTS (SELECT 1 FROM cancellation c JOIN run cr ON cr.id = c.run_id

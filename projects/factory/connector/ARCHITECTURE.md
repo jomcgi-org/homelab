@@ -400,7 +400,7 @@ is dequeued. The stop is announced on the issue. A new itsaplan run on the
 issue resumes delivery; a closed PR must be reopened by a person first.
 
 A matching current session reported deleted, or failed with crash or death evidence, triggers automatic force deletion for a running turn even during pending cancellation.
-A refused delete holds the slot until confirmed deletion or terminal task evidence.
+HOME-1075 releases the coder slot on the poll that confirms deletion. An open tool call does not delay cleanup. A refused delete retains the slot pending deletion or terminal task evidence, and an abandoned turn must reacquire capacity for its retry.
 A missing accepted task, deleting, missing or unrecoverable session, or unsent continuation with uncertain runtime enters an explicit fencing hold.
 A positive original task
 clears a missing-task hold; a lifecycle hold remains sticky until attested,

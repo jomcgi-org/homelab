@@ -258,7 +258,10 @@ func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *sto
 		}
 	}
 	e.log.WarnContext(ctx, "turn abandoned after its liveness lease", "run", r.ID, "attempt", a.Seq, "outcome", outcome)
-	return e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptFailed, ClassAbandoned, msg)
+	if err := e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptFailed, ClassAbandoned, msg); err != nil {
+		return err
+	}
+	return e.st.SetRunState(ctx, tx, r.ID, store.RunWaiting, "")
 }
 
 // leaseYields withdraws a lease_expired cancellation that has sent no

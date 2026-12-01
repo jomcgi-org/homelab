@@ -1478,10 +1478,10 @@ func (e *Engine) resumeWaiting(ctx context.Context, r *store.Run) error {
 		return err
 	}
 	// Fence before ready can inspect or cancel tasks in the current session.
-	if grantFailure(a) && a.WorkItemEpoch != wi.Epoch {
+	if waitingFailure(a) && a.WorkItemEpoch != wi.Epoch {
 		return e.failRun(ctx, e.st.DB, r, "superseded: the work item was reassigned to another agent")
 	}
-	if grantFailure(a) {
+	if waitingFailure(a) {
 		if finished, err := e.finishSupersededGrantFailure(ctx, r, a); err != nil || finished {
 			return err
 		}
@@ -1496,10 +1496,10 @@ func (e *Engine) resumeWaiting(ctx context.Context, r *store.Run) error {
 	if err != nil || busy >= e.concurrency(r.AgentKey) {
 		return err
 	}
-	if grantFailure(a) && a.ErrorClass == ClassQuota {
+	if waitingFailure(a) && a.ErrorClass == ClassQuota {
 		return e.resumeQuotaFailure(ctx, r, wi, b, a)
 	}
-	if grantFailure(a) {
+	if waitingFailure(a) {
 		return e.engineeringFailure(ctx, r, wi, a, a.Error)
 	}
 	return e.sendNext(ctx, r, wi, b, 0)
@@ -1556,12 +1556,10 @@ func (e *Engine) resumeQuotaFailure(ctx context.Context, r *store.Run, wi *store
 	return e.issue(ctx, r, wi, b, next)
 }
 
-// grantFailure is durable evidence that a terminal external task needs a
-// resend once its grant is unblocked: an engineering retry after a
-// credential failure, a quota resume after a quota failure.
-func grantFailure(a *store.Attempt) bool {
+// waitingFailure identifies terminal attempts whose retry must reacquire capacity.
+func waitingFailure(a *store.Attempt) bool {
 	return a != nil && a.State == store.AttemptFailed &&
-		(a.ErrorClass == ClassCredential || a.ErrorClass == ClassQuota)
+		(a.ErrorClass == ClassCredential || a.ErrorClass == ClassQuota || a.ErrorClass == ClassAbandoned)
 }
 
 func (e *Engine) concurrency(agent string) int {
@@ -2046,7 +2044,7 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 	// A stale waiting run resumes as dispatched on transport redelivery.
 	// Its finished grant failure still requires waiting admission, including
 	// the reassignment fence for attempts that need no cancellation.
-	if grantFailure(a) {
+	if waitingFailure(a) {
 		if err := e.setRunState(ctx, r.ID, store.RunWaiting, ""); err != nil {
 			return err
 		}
@@ -2067,10 +2065,6 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 				return e.st.RequestWorkerLossCancel(ctx, tx, a)
 			})
 		}
-	}
-	if a.State == store.AttemptFailed && a.ErrorClass == ClassAbandoned {
-		// The liveness lease ended the turn; retry within the budget.
-		return e.engineeringFailure(ctx, r, wi, a, a.Error)
 	}
 	switch a.State {
 	case store.AttemptSending, store.AttemptAmbiguous:
