@@ -250,9 +250,42 @@ it("renders a deep link without reading unrelated transcripts and reuses it on B
   expect(reads(pendingPath)).toBe(0);
 });
 
+it("preserves the destination scroll position while its transcript loads", async () => {
+  const files = fixtureFiles();
+  const fetch = mockFiles(files);
+  const respond = fetch.getMockImplementation()!;
+  const path = fixtureManifest().sessions["demo-build"]!;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetch.mockImplementation(async (url) => {
+    if (url.endsWith(path)) await pending;
+    return respond(url);
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "1 of 5 issues shipped." });
+  act(() => {
+    window.history.replaceState(
+      { factory: { y: 712 } },
+      "",
+      "/factory/sessions/demo-build",
+    );
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new Event("scroll"));
+  });
+  await new Promise((resolve) => window.setTimeout(resolve, 180));
+  expect(window.history.state.factory.y).toBe(712);
+  release();
+  await screen.findByRole("heading", {
+    name: "Remember the saved reading list",
+  });
+});
+
 it("captures the destination goal with the last validated manifest", async () => {
   const files = fixtureFiles();
   const fetch = mockFiles(files);
+  const interval = vi.spyOn(window, "setInterval");
   render(<App />);
   const goal = await screen.findByRole("link", {
     name: "Return to the reading list",
@@ -273,7 +306,11 @@ it("captures the destination goal with the last validated manifest", async () =>
     expect(
       fetch.mock.calls.filter(([url]) => url.endsWith("/manifest.json")),
     ).toHaveLength(1);
+    expect(interval.mock.calls.filter(([, ms]) => ms === 60_000)).toHaveLength(
+      1,
+    );
   } finally {
+    interval.mockRestore();
     Reflect.deleteProperty(document, "startViewTransition");
   }
 });
