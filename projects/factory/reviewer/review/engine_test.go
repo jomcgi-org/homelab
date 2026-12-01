@@ -389,8 +389,8 @@ func TestPassEnqueuesOnlyWhenRequiredChecksGreenAndHeadCurrent(t *testing.T) {
 	e.Tick(ctx) // pr-checks has not reported
 	h.gh.setStatus(shaA, "pr-checks", "success", "someone-else")
 	e.Tick(ctx) // green, but not from the trusted creator
-	if n := h.gh.graphqlCalls("pull_request"); n != 1 {
-		t.Fatalf("PR reads = %d; only review completion reads it before CI is green", n)
+	if n := h.gh.graphqlCalls("pull_request"); n != 0 {
+		t.Fatalf("GraphQL PR reads before CI is green = %d, want zero", n)
 	}
 
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
@@ -876,11 +876,21 @@ func TestUnchangedPollsAreAnswered304(t *testing.T) {
 	eventually(t, "the check to pass", func() bool { return h.gh.check(shaA).Conclusion == ConclusionSuccess })
 	eventually(t, "the completed worker", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 	e.Tick(ctx)
+	queueReads := h.gh.graphqlCalls("merge_queue")
 	before := h.gh.notModified
 	pulls := h.gh.countCalls("GET /repos/" + testRepo + "/pulls")
 	e.Tick(ctx)
+	if h.gh.graphqlCalls("merge_queue") != queueReads {
+		t.Fatal("unchanged empty queue triggered GraphQL")
+	}
 	if h.gh.countCalls("GET /repos/"+testRepo+"/pulls") != pulls+1 || h.gh.notModified < before+3 {
 		t.Fatalf("304s %d -> %d; want the PR list, the review check and the statuses unchanged", before, h.gh.notModified)
+	}
+	now := e.cfg.Now()
+	e.cfg.Now = func() time.Time { return now.Add(5 * time.Minute) }
+	e.Tick(ctx)
+	if h.gh.graphqlCalls("merge_queue") != queueReads+1 {
+		t.Fatal("empty queue did not refresh after five minutes")
 	}
 }
 
@@ -3667,13 +3677,13 @@ func TestCompletionRetriesCurrentGateReadWithoutAnotherTask(t *testing.T) {
 	h.gh.review(7, "jomcgi", "APPROVED", shaA, "")
 	e, ctx, _ := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
-	h.gh.failGraphQL("pull_request", true)
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 502)
 	h.k.finish(task, kagent.StateCompleted, report(t, passing))
 	eventually(t, "failed current PR read", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 	check := h.gh.check(shaA)
 	failIf(t, check.Status != "in_progress" || RecordedTask(check.Summary).ID != task, "failed read lost the attached task: %+v", check)
 	h.gh.label(7, "needs-human")
-	h.gh.failGraphQL("pull_request", false)
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 0)
 	e, ctx, _ = h.start()
 	e.Tick(ctx)
 	eventually(t, "the held check after reattach", func() bool { return h.gh.check(shaA).Status == "completed" })
@@ -4044,7 +4054,7 @@ func TestCompletionUsesTheLatestListedPRContext(t *testing.T) {
 				h.gh.addPR(&fakePR{Number: 8, Head: shaB})
 			}
 			h.gh.mu.Lock()
-			h.gh.afterQueueRead = func() {
+			h.gh.afterPullRead = func() {
 				if change == "different sole PR" {
 					h.gh.prs[7].Head, h.gh.prs[8].Head = shaB, shaA
 				} else {
@@ -4266,7 +4276,7 @@ func TestOnlyListedAuthorsAreEnqueued(t *testing.T) {
 			eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 			e.Tick(ctx)
 			e.Tick(ctx)
-			if q := h.gh.enqueues(); len(q) != 0 || h.gh.graphqlCalls("pull_request") != 1 {
+			if q := h.gh.enqueues(); len(q) != 0 || h.gh.graphqlCalls("pull_request") != 0 {
 				t.Fatalf("enqueued a PR by %s: %v", author, q)
 			}
 		})
@@ -4494,7 +4504,7 @@ func TestGatePathFailsClosed(t *testing.T) {
 		eventually(t, "the check to pass", func() bool { return h.gh.check(shaA).Conclusion == ConclusionSuccess })
 		eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 		e.Tick(ctx)
-		if len(h.gh.enqueues()) != 0 || h.gh.graphqlCalls("pull_request") != 1 {
+		if len(h.gh.enqueues()) != 0 || h.gh.graphqlCalls("pull_request") != 0 {
 			t.Fatal("enqueued without reading the required statuses")
 		}
 		if got := testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "statuses")); got == 0 {
@@ -5339,6 +5349,7 @@ func TestPriorStateReplayRetriesRateLimit(t *testing.T) {
 	e := h.engine()
 	b := &e.cfg.Bindings[0]
 	pr := github.PullRequest{Number: 7, HeadSHA: sha40('b')}
+	h.gh.prs[7].Head = pr.HeadSHA
 	hist := &github.HeadHistory{Heads: []github.Head{{SHA: shaA, Checked: true}}}
 	read := func() (State, string, string, error) { return e.previousStateFrom(context.Background(), b, pr, hist) }
 	want, head, unknown, err := read()
@@ -5368,7 +5379,7 @@ func (p *historyProbe) PullRequestHeads(context.Context, string, int, github.Che
 	if p.failed {
 		return nil, errors.New("history unavailable")
 	}
-	return &github.HeadHistory{}, nil
+	return &github.HeadHistory{HeadSHA: shaA}, nil
 }
 
 func TestPriorHistoryRetryDelayAndReset(t *testing.T) {
@@ -5402,4 +5413,13 @@ func TestPriorHistoryRetryDelayAndReset(t *testing.T) {
 	read(true)
 	now = now.Add(time.Minute)
 	read(true)
+}
+
+func TestPreviousStateRejectsHeadChangedSinceListing(t *testing.T) {
+	h := newPR7Harness(t)
+	e := h.engine()
+	_, _, _, err := e.previousState(context.Background(), &e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: sha40('b')})
+	if err == nil {
+		t.Fatal("accepted history for a different head")
+	}
 }

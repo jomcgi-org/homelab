@@ -496,18 +496,14 @@ func TestRestartAfterFailedRevalidationCountsTaskOnce(t *testing.T) {
 	addPR7(h)
 	e, ctx, stop := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
-	h.gh.mu.Lock()
-	h.gh.failGQL = map[string]bool{"pull_request": true}
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 502)
 	h.k.stamp(task, map[string]any{"inputTokens": float64(5), "outputTokens": float64(1)})
 	h.k.finish(task, kagent.StateCompleted, report(t, passing))
 	eventually(t, "failed revalidation", func() bool {
-		return h.gh.graphqlCalls("pull_request") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
+		return h.gh.countCalls("GET /repos/"+testRepo+"/pulls/7") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
 	})
 	stop()
-	h.gh.mu.Lock()
-	h.gh.failGQL = nil
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 0)
 	e, ctx, stop = h.start()
 	e.Tick(ctx)
 	eventually(t, "review passes", func() bool {
@@ -529,17 +525,13 @@ func TestFailedRevalidationKeepsCodeSpanUsage(t *testing.T) {
 	addPR7(h)
 	e, ctx, stop := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
-	h.gh.mu.Lock()
-	h.gh.failGQL = map[string]bool{"pull_request": true}
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 502)
 	h.k.stamp(task, map[string]any{"inputTokens": float64(5), "outputTokens": float64(1)})
 	h.k.finish(task, kagent.StateCompleted, report(t, passing))
 	eventually(t, "failed revalidation", func() bool {
-		return h.gh.graphqlCalls("pull_request") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
+		return h.gh.countCalls("GET /repos/"+testRepo+"/pulls/7") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
 	})
-	h.gh.mu.Lock()
-	h.gh.failGQL = nil
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 0)
 	e.Tick(ctx)
 	eventually(t, "review passes", func() bool {
 		return h.gh.check(shaA).Conclusion == ConclusionSuccess

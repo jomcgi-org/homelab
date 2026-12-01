@@ -138,7 +138,16 @@ func run(log *slog.Logger) error {
 		_ = srv.Shutdown(sctx)
 	}()
 
+	quota := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "factory_reviewer_github_quota_remaining_ratio",
+		Help: "Fraction of primary GitHub quota remaining for an App installation (App ID and account).",
+	}, []string{"installation", "resource"})
+	reg.MustRegister(quota)
 	gh := &github.Client{
+		ObserveQuota: func(repo, resource string, remaining, limit int) {
+			owner, _, _ := strings.Cut(repo, "/")
+			quota.WithLabelValues(fmt.Sprintf("%d/%s", cfg.AppID, strings.ToLower(owner)), resource).Set(float64(remaining) / float64(limit))
+		},
 		BaseURL: cfg.GitHubURL,
 		Tokens: &github.BrokerTokens{
 			URL: cfg.ReviewBrokerURL, Path: reviewerTokenPath, Bearer: fileToken(cfg.ReviewBrokerTokenFile),
