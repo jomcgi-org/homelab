@@ -18,6 +18,7 @@ flowchart LR
 | Component | Untrusted input | Credentials held |
 | --- | --- | --- |
 | Writer | Route HTML and meteorological forecasts | Read and write access to the hikes Garage bucket |
+| Offline UKV sampler | Local decoded UKV grid and declared walk starts | None |
 | Bootstrap hook | The jomcgi.dev copy of the hub walk snapshot, and route HTML | The writer's Garage key |
 | Source mirror, in namespace `factory-public` | Public Garage objects | Garage read key and the `factory-public` R2 token |
 
