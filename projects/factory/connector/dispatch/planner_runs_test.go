@@ -3,8 +3,11 @@ package dispatch_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -691,5 +694,85 @@ func TestTriageSnapshotReadsBoundedBatches(t *testing.T) {
 		if open != 4 || strings.Join(keys, ",") != strings.Join(want, ",") {
 			t.Fatalf("batch = %v of %d open, want %v of 4", keys, open, want)
 		}
+	}
+}
+
+func TestPlannerResultRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		firstStatus int
+		lastStatus  int
+		tries       int
+	}{
+		{"recover", http.StatusServiceUnavailable, http.StatusNoContent, 2},
+		{"exhaust", http.StatusServiceUnavailable, http.StatusServiceUnavailable, dispatch.OutboxMaxTries},
+		{"missing", http.StatusNotFound, http.StatusNotFound, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := plannerRuntimeEnv(t)
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				call := int(calls.Add(1))
+				var result itsaplan.Result
+				if r.Method != http.MethodPost || r.URL.Path != "/agent-runs/950/result" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				if err := json.NewDecoder(r.Body).Decode(&result); err != nil || result.Attempt != 2 || result.Status != "failed" || !strings.Contains(result.Error, "boom") {
+					t.Errorf("result = %+v, decode error = %v", result, err)
+				}
+				status := tc.firstStatus
+				if call >= tc.tries {
+					status = tc.lastStatus
+				}
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(server.Close)
+			v.e.Release()
+			v.plan = &httpResultPlan{Itsaplan: v.its, client: &itsaplan.Client{
+				BaseURL: server.URL, HTTP: server.Client(), Keys: map[string]string{"planner": "planner-fixture"},
+			}}
+			v.e = v.engine("planner-before-restart")
+			v.its.lease = 24 * time.Hour
+			v.cron(950, planner.RunPromptPrefix+"smoke")
+			v.its.get(950).attempts = 1
+			v.tick(v.e)
+			v.endPlannerTask(kagent.StateFailed, "boom")
+			v.tick(v.e)
+
+			for want := 1; want <= tc.tries; want++ {
+				v.tick(v.e)
+				var attempts int
+				var reported bool
+				var after time.Time
+				if err := v.st.DB.QueryRow(`SELECT report_attempts, reported_at IS NOT NULL, report_after FROM planner_run`).Scan(&attempts, &reported, &after); err != nil {
+					t.Fatal(err)
+				}
+				if got := int(calls.Load()); got != want || attempts != want || reported != (want == tc.tries) {
+					t.Fatalf("try %d: calls=%d attempts=%d reported=%t", want, got, attempts, reported)
+				}
+				if want == tc.tries {
+					break
+				}
+				if want == 1 {
+					v.e.Release()
+					v.e = v.engine("planner-after-restart")
+				}
+				delay := after.Sub(v.clk.Now())
+				if delay <= 0 {
+					t.Fatalf("retry deadline is not in the future: %v", delay)
+				}
+				v.clk.Advance(delay - time.Microsecond)
+				v.tick(v.e)
+				if got := int(calls.Load()); got != want {
+					t.Fatalf("before deadline: calls=%d, want %d", got, want)
+				}
+				v.clk.Advance(time.Microsecond)
+			}
+			v.clk.Advance(time.Hour)
+			v.tick(v.e)
+			if got, sends := int(calls.Load()), len(v.kg.Sends()); got != tc.tries || sends != 1 {
+				t.Fatalf("after terminal report: calls=%d sends=%d", got, sends)
+			}
+		})
 	}
 }
