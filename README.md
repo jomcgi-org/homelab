@@ -82,7 +82,7 @@ See [docs/security.md](docs/security.md) for the security model and
 | Ingress | Cloudflare Tunnel to Envoy Gateway; Authentik sign-in on every route except Authentik's own sign-in endpoints |
 | Network | Cilium: default-deny, egress allowlists by domain name, WireGuard |
 | Sandboxing | gVisor workspaces from Agent Substrate |
-| Storage | Local disks; Garage and CloudNativePG keep three copies; Cloudflare R2 for public data |
+| Storage | Local disks. [Garage](projects/home-cluster/platform/garage/resources/garage.toml#L10) uses a replication factor of 3. CloudNativePG instance counts vary by database ([2 for Factory](projects/factory/db/resources/cluster.yaml#L26), [1 for Grimoire](projects/grimoire/data/resources/database.yaml#L15)). Cloudflare R2 stores public data. |
 | Secrets | 1Password Operator; nothing in Git |
 | Observability | OpenTelemetry collector to Honeycomb, plus Prometheus, Grafana and Discord alerts |
 | GitOps | ArgoCD; Kargo pipelines come next |
