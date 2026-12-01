@@ -889,8 +889,15 @@ func mdLink(text, url string) string {
 // attempt of the latest finished turn.
 func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attempt, r *store.Run, commitMessage string) (string, error) {
 	description := wi.PRDescription
-	if published, complete := publicDescription(commitMessage); complete && descriptionDigest(published) == wi.PRDescriptionDigest && published != description {
-		res, err := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_description=$2 WHERE id=$1 AND turn_attempt_id=$3 AND pr_description_digest=$4`, wi.ID, published, a.ID, wi.PRDescriptionDigest)
+	if published, complete := publicDescription(commitMessage); complete && descriptionDigest(published) == wi.PRDescriptionDigest && published != "" {
+		description = published
+	}
+	if description == "" {
+		subject, _, _ := strings.Cut(commitMessage, "\n")
+		description = publicSubject(cleanDescription(subject))
+	}
+	if description != wi.PRDescription {
+		res, err := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_description=$2 WHERE id=$1 AND turn_attempt_id=$3 AND pr_description_digest=$4`, wi.ID, description, a.ID, wi.PRDescriptionDigest)
 		if err != nil {
 			return "", err
 		}
@@ -899,11 +906,6 @@ func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attemp
 		} else if n != 1 {
 			return "", errors.New("description belongs to a superseded turn")
 		}
-		description = published
-	}
-	if description == "" {
-		subject, _, _ := strings.Cut(commitMessage, "\n")
-		description = publicSubject(cleanDescription(subject))
 	}
 	var s strings.Builder
 	fmt.Fprintf(&s, "Factory delivery for %s.\n\n", wi.IssueKey)

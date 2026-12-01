@@ -4782,7 +4782,18 @@ func TestUnpublishedReplyFallsBackToCommitSubject(t *testing.T) {
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
 	body := v.gh.PRs()[0].body
-	if strings.Contains(body, "confidential fixture") || v.work(101).PRDescription != "" || !strings.Contains(body, "fix: use public subject") || !strings.Contains(body, "<details>") {
+	if strings.Contains(body, "confidential fixture") || v.work(101).PRDescription != "fix: use public subject" || !strings.Contains(body, "fix: use public subject") || !strings.Contains(body, "<details>") {
 		t.Fatal(body)
+	}
+	v.its.add(2, "coder", 101, "HL-7", "Revise the change.")
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-2", "fix: routine revision")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	body = v.gh.PRs()[0].body
+	if !strings.Contains(body, "fix: use public subject") || strings.Contains(body, "fix: routine revision") || !strings.Contains(body, "itsaplan run 2") {
+		t.Fatalf("revision did not retain the opening description: %s", body)
 	}
 }
