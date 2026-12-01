@@ -26,6 +26,8 @@ function Menu({
       if (!details?.open) return;
       if (event instanceof KeyboardEvent) {
         if (event.key !== "Escape") return;
+        // The press closes the menu and does nothing else on the page.
+        event.preventDefault();
         details.querySelector("summary")?.focus();
       } else if (details.contains(event.target as Node)) return;
       details.open = false;

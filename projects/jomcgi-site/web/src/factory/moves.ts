@@ -1,0 +1,137 @@
+import { useEffect, type RefObject } from "react";
+
+/* Keys and swipes that move between factory pages. Each move follows a link
+ * that is already on the page, so it goes where a click would go, and a page
+ * without that link has no move. */
+
+/** Previous and next follow the page's pager; up goes to the parent page. */
+export type Move = "prev" | "next" | "up";
+
+/** The link a move follows, if the page has one. */
+export function linkFor(root: ParentNode, move: Move) {
+  if (move === "up") {
+    // The trail ends with this page, which is not a link: the last link is
+    // the page above.
+    const trail = root.querySelectorAll<HTMLAnchorElement>(".trail a[href]");
+    return trail[trail.length - 1];
+  }
+  return root.querySelector<HTMLAnchorElement>(`.pager a[rel~="${move}"]`);
+}
+
+/** The move a link makes, so the page change can slide that way. */
+export function moveOf(anchor: Element): Move | undefined {
+  const rel = anchor.getAttribute("rel") ?? "";
+  if (anchor.closest(".pager")) {
+    if (/\bprev\b/.test(rel)) return "prev";
+    if (/\bnext\b/.test(rel)) return "next";
+  }
+  if (anchor.closest(".trail")) return "up";
+  return undefined;
+}
+
+const keys: Record<string, Move> = {
+  ArrowLeft: "prev",
+  ArrowRight: "next",
+  Escape: "up",
+};
+
+/** True when a key press belongs to the thing that has focus. */
+function ownsKeys(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"], .site-menu[open]',
+    ),
+  );
+}
+
+/** True when the element or one around it scrolls sideways, so a sideways
+ * key or swipe scrolls it instead of changing the page. */
+function scrollsSideways(target: EventTarget | null, stop: Element) {
+  for (
+    let element = target instanceof Element ? target : null;
+    element && element !== stop;
+    element = element.parentElement
+  ) {
+    if (element.scrollWidth <= element.clientWidth + 1) continue;
+    const overflow = getComputedStyle(element).overflowX;
+    if (overflow === "auto" || overflow === "scroll") return true;
+  }
+  return false;
+}
+
+/** A swipe is a quick sideways stroke, well away from the screen edges,
+ * where the browser has its own back and forward gestures. */
+const swipe = { distance: 64, edge: 24, time: 600 };
+
+/** Moves between pages with ← and →, Esc, and sideways swipes. */
+export function useMoves(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const follow = (move: Move) => {
+      const link = linkFor(element, move);
+      if (!link) return false;
+      link.click();
+      return true;
+    };
+    // On the window, so a layer such as a menu or a hover card handles its
+    // own Escape first and marks the event.
+    const keydown = (event: KeyboardEvent) => {
+      const move = keys[event.key];
+      if (
+        !move ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        ownsKeys(event.target) ||
+        (move !== "up" && scrollsSideways(event.target, element))
+      )
+        return;
+      if (follow(move)) event.preventDefault();
+    };
+    let start: { x: number; y: number; at: number } | undefined;
+    const touchstart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      start = undefined;
+      if (
+        !touch ||
+        event.touches.length > 1 ||
+        touch.clientX < swipe.edge ||
+        touch.clientX > window.innerWidth - swipe.edge ||
+        scrollsSideways(event.target, element)
+      )
+        return;
+      start = { x: touch.clientX, y: touch.clientY, at: performance.now() };
+    };
+    const touchend = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      const from = start;
+      start = undefined;
+      if (!from || !touch || performance.now() - from.at > swipe.time) return;
+      const dx = touch.clientX - from.x;
+      const dy = touch.clientY - from.y;
+      // Mostly sideways, and not the end of selecting text.
+      if (Math.abs(dx) < swipe.distance || Math.abs(dx) < 2 * Math.abs(dy))
+        return;
+      if (!document.getSelection()?.isCollapsed) return;
+      // The page follows the finger: a swipe to the left brings the next one.
+      follow(dx < 0 ? "next" : "prev");
+    };
+    const cancel = () => (start = undefined);
+    window.addEventListener("keydown", keydown);
+    element.addEventListener("touchstart", touchstart, { passive: true });
+    element.addEventListener("touchend", touchend, { passive: true });
+    element.addEventListener("touchcancel", cancel, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", keydown);
+      element.removeEventListener("touchstart", touchstart);
+      element.removeEventListener("touchend", touchend);
+      element.removeEventListener("touchcancel", cancel);
+    };
+  }, [root]);
+}

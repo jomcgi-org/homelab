@@ -118,6 +118,7 @@ component. These stay, for these reasons (HOME-965):
 | Transcript turns (`TranscriptTurn`)                 | A turn shows an agent's report, its tool calls and its diff in a reading column. Astryx `ChatMessage` is a two-sided chat bubble layout.                             |
 | Notices (`.notice`, `.withheld`, `NotAvailable`)    | One status line inside a list, a turn or a section. Astryx `Banner` is a page-level message.                                                                         |
 | Site header menus (`details` in `Shell.tsx`)        | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
+| Page moves (`factory/moves.ts`)                     | ← and → follow the pager, Esc follows the trail up, and a sideways swipe follows the pager. Astryx has no page-level shortcuts; key caps use Astryx `Kbd`.           |
 
 ## Rules
 
