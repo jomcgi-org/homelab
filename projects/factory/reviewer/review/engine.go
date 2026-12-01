@@ -2642,6 +2642,7 @@ func (e *Engine) previousStateFrom(ctx context.Context, b *Binding, pr github.Pu
 }
 
 func (e *Engine) previousStateWalk(ctx context.Context, b *Binding, pr github.PullRequest, hist *github.HeadHistory, inherit bool, exhaustedRound *int) (st State, head, unknown string, found bool, err error) {
+	var merged State
 	seen := map[string]bool{pr.HeadSHA: true}
 	looked := 0
 	for i := len(hist.Heads) - 1; i >= 0; i-- {
@@ -2664,6 +2665,19 @@ func (e *Engine) previousStateWalk(ctx context.Context, b *Binding, pr github.Pu
 			}
 			continue
 		}
+		if inherit {
+			// Recovery replays this PR's own reports. Missing foreign history
+			// stays incomplete alongside findings from other shared heads.
+			if head == "" {
+				head, merged = h.SHA, st
+			} else {
+				mergeInheritedState(&merged, st)
+			}
+			if st.Incomplete {
+				unknown = "an inherited review state is incomplete"
+			}
+			continue
+		}
 		if st.Incomplete {
 			recovered, rec := e.recoverState(ctx, b, pr, run, st)
 			if rec == replayDone {
@@ -2676,7 +2690,20 @@ func (e *Engine) previousStateWalk(ctx context.Context, b *Binding, pr github.Pu
 		}
 		return st, h.SHA, "", true, nil
 	}
-	return State{}, "", "", false, nil
+	return merged, head, unknown, head != "", nil
+}
+
+func mergeInheritedState(merged *State, st State) {
+	merged.Incomplete = merged.Incomplete || st.Incomplete
+	merged.Overflow = merged.Overflow || st.Overflow
+	merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
+	merged.Capped = mergeFindings(merged.Capped, st.Capped)
+	if st.Gate != nil {
+		if merged.Gate == nil {
+			merged.Gate = &Gate{}
+		}
+		merged.Gate.Findings = mergeFindings(merged.Gate.Findings, st.Gate.Findings)
+	}
 }
 
 // statefulReview is the newest completed review check on sha that keeps
@@ -2731,16 +2758,7 @@ func (e *Engine) statefulReview(ctx context.Context, b *Binding, pr int, sha str
 				}
 				continue
 			}
-			merged.Incomplete = merged.Incomplete || st.Incomplete
-			merged.Overflow = merged.Overflow || st.Overflow
-			merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
-			merged.Capped = mergeFindings(merged.Capped, st.Capped)
-			if st.Gate != nil {
-				if merged.Gate == nil {
-					merged.Gate = &Gate{}
-				}
-				merged.Gate.Findings = mergeFindings(merged.Gate.Findings, st.Gate.Findings)
-			}
+			mergeInheritedState(&merged, st)
 			continue
 		}
 		if st, ok := LoadState(r.Text); ok {
