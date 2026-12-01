@@ -24,7 +24,7 @@ import type {
   Turn,
 } from "../../../../factory-storyboard/schema/types";
 import { states } from "../../../../factory-storyboard/schema/types";
-import type { Snapshot } from "./data";
+import { factoryRoute, type Snapshot } from "./data";
 import {
   axisLabel,
   elapsed,
@@ -1421,21 +1421,15 @@ function Page({
         </section>
       </>
     );
-  const match = /^\/factory\/(goals|issues|sessions)\/([^/]+)\/?$/.exec(path);
-  let id = "";
-  try {
-    id = decodeURIComponent(match?.[2] ?? "");
-  } catch {
-    /* Invalid routes show the same unavailable state. */
-  }
-  if (match?.[1] === "goals") {
+  const { kind, id } = factoryRoute(path);
+  if (kind === "goals") {
     const goal = lookup(snapshot.goals, id);
     if (goal)
       return <GoalPage goal={goal} snapshot={snapshot} current={hash} />;
-  } else if (match?.[1] === "issues") {
+  } else if (kind === "issues") {
     const issue = lookup(snapshot.issues, id);
     if (issue) return <IssuePage issue={issue} snapshot={snapshot} />;
-  } else if (match?.[1] === "sessions") {
+  } else if (kind === "sessions") {
     const session = lookup(snapshot.sessions, id);
     if (session)
       return (

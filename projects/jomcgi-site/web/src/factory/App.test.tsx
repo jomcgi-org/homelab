@@ -210,6 +210,46 @@ it("shows an initial manifest failure with a route back to the overview", async 
   );
 });
 
+it("renders a deep link without reading unrelated transcripts and reuses it on Back", async () => {
+  const files = fixtureFiles();
+  const manifest = fixtureManifest();
+  const pendingPath = "objects/" + "a".repeat(64) + ".json";
+  files.set(
+    "/data/factory/manifest.json",
+    JSON.stringify({
+      ...manifest,
+      sessions: { ...manifest.sessions, pending: pendingPath },
+    }),
+  );
+  const fetch = mockFiles(files);
+  const respond = fetch.getMockImplementation()!;
+  fetch.mockImplementation((url) =>
+    url.endsWith(pendingPath) ? new Promise<Response>(() => {}) : respond(url),
+  );
+  const build = "/factory/sessions/demo-build";
+  window.history.replaceState(null, "", build);
+  render(<App />);
+  const title = { level: 1, name: "Remember the saved reading list" };
+  await screen.findByRole("heading", title);
+  const reads = (path: string) =>
+    fetch.mock.calls.filter(([url]) => url === "/data/factory/" + path).length;
+  expect(reads(manifest.sessions["demo-correction"]!)).toBe(0);
+  expect(reads(pendingPath)).toBe(0);
+  const move = (path: string) =>
+    act(() => {
+      window.history.replaceState(null, "", path);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+  move("/factory/sessions/demo-correction");
+  await waitFor(() =>
+    expect(reads(manifest.sessions["demo-correction"]!)).toBe(1),
+  );
+  move(build);
+  await screen.findByRole("heading", title);
+  expect(reads(manifest.sessions["demo-build"]!)).toBe(1);
+  expect(reads(pendingPath)).toBe(0);
+});
+
 it("navigates across pages, focuses the new content, and handles browser history", async () => {
   mockFiles();
   render(<App />);
@@ -218,15 +258,19 @@ it("navigates across pages, focuses the new content, and handles browser history
   );
   expect(window.location.pathname).toBe("/factory/goals/reading-list");
   fireEvent.click(
-    screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
+    await screen.findByRole("link", {
+      name: "DEMO-104: Open a saved reading list",
+    }),
   );
-  fireEvent.click(screen.getByRole("button", { name: /Session demo-build/ }));
   fireEvent.click(
-    screen.getByRole("link", {
+    await screen.findByRole("button", { name: /Session demo-build/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("link", {
       name: "Open Session demo-build on its own page",
     }),
   );
-  fireEvent.click(screen.getByRole("link", { name: "Turn 7" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Turn 7" }));
   expect(window.location.pathname + window.location.hash).toBe(
     "/factory/sessions/demo-build#turn-7",
   );
@@ -237,14 +281,18 @@ it("navigates across pages, focuses the new content, and handles browser history
       ({ id }) => id,
     ),
   ).toEqual(["turn-7"]);
-  fireEvent.click(screen.getByRole("link", { name: "Back to DEMO-104" }));
-  expect(document.activeElement?.id).toBe("factory-content");
+  fireEvent.click(
+    await screen.findByRole("link", { name: "Back to DEMO-104" }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement?.id).toBe("factory-content"),
+  );
   act(() => {
     window.history.replaceState(null, "", "/factory/goals/reading-list");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
   expect(
-    screen.getByRole("heading", {
+    await screen.findByRole("heading", {
       level: 1,
       name: "Return to the reading list",
     }),
@@ -428,13 +476,13 @@ it("leaves a first visit alone, starts a new page at its top and returns Back to
   // The entry the reader leaves keeps the place.
   expect(replace).toHaveBeenCalledWith({ factory: { y: 640 } }, "");
   expect(window.history.state).toBeNull();
-  expect(scrollTo).toHaveBeenLastCalledWith(0, 0);
+  await waitFor(() => expect(scrollTo).toHaveBeenLastCalledWith(0, 0));
   expect(document.activeElement?.id).toBe("factory-content");
   act(() => {
     window.history.replaceState({ factory: { y: 640 } }, "", "/factory");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  expect(scrollTo).toHaveBeenLastCalledWith(0, 640);
+  await waitFor(() => expect(scrollTo).toHaveBeenLastCalledWith(0, 640));
   vi.restoreAllMocks();
 });
 
