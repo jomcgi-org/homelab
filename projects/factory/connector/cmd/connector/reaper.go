@@ -134,11 +134,9 @@ func runReaper(log *slog.Logger) error {
 	for {
 		pass, cancel := context.WithTimeout(ctx, 45*time.Second)
 		if !schemaReady {
-			var installed bool
-			err = st.DB.QueryRowContext(pass, `SELECT to_regclass('public.worker_loss_scan_ready') IS NOT NULL`).Scan(&installed)
-			if err == nil && installed {
-				err = st.DB.QueryRowContext(pass, `SELECT ready FROM public.worker_loss_scan_ready`).Scan(&schemaReady)
-			}
+			// Apply commits the loss table, its grants and the migration record
+			// in one transaction. Other connections see them together.
+			err = st.DB.QueryRowContext(pass, `SELECT to_regclass('public.unassigned_worker_loss') IS NOT NULL`).Scan(&schemaReady)
 		}
 		if err == nil && schemaReady && lease == nil {
 			lease, err = reaper.TryLease(pass, st.DB)
