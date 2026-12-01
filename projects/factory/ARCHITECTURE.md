@@ -1039,6 +1039,74 @@ the reviewer fails the group on its next poll and the queue drops it.
 The organization-admin bypass covers Joe's emergency access and the chart
 version write-back.
 
+## Proposed GitHub webhook receiver
+
+```mermaid
+flowchart LR
+    author[jomcgi-factory App] --> edge[Cloudflare]
+    review[jomcgi-factory-review App] --> edge
+    edge --> hook["POST /webhooks/github · signature required"]
+    hook --> db[(factory-db)]
+    db --> reviewer[Independent reviewer]
+    db --> connector[Connector]
+```
+
+### Authenticate before storing
+
+Give each App its own webhook secret. Deliver both to the receiver through
+the 1Password Operator. Bound the request body to 25 MiB while reading,
+including chunked requests. Before parsing JSON, compute HMAC-SHA256 over
+the exact request body bytes and compare the digest in constant time with
+the hex digest in `X-Hub-Signature-256` (required prefix `sha256=`).
+Identify the App by the matching secret and validate its allowed installation,
+repository and event shape. Require a valid delivery GUID in `X-GitHub-Delivery`.
+Return empty responses with fixed status codes (413 for oversize, 401 for
+signature failure, 400 for malformed input, 503 for storage failure).
+Keep payloads, private issue text, signatures and internal errors out of
+public responses and PR comments. Store only the fields consumers need.
+
+### State and wakeups
+
+In one PostgreSQL transaction insert a receipt unique on (App ID, delivery
+GUID), update the affected state and signal its consumers. A receipt conflict
+is a successful no-op. Acknowledge with 204 after commit. Failure rolls back
+the receipt with the state so a redelivery can succeed. Both Apps may report
+the same change with different GUIDs, so upserts also use GitHub object keys.
+
+- Key a PR by (repository ID, PR number). `pull_request` records lifecycle,
+  base and current head SHA. Key head facts by (repository ID, full SHA).
+  `pull_request_review` records review ID, state and reviewed commit under
+  the PR. Apply a review to the head it covered.
+- Under the head key, upsert `check_run` and `check_suite` by their respective
+  IDs and `status` by context, retaining the latest status ID. `merge_group`
+  tracks the queue's synthetic head and its lifecycle separately from PR heads.
+  For `push` to `refs/heads/main`, advance the stored ref only when its
+  current SHA matches the delivery's before SHA. Reconcile gaps from GitHub.
+- Serialize updates per object. Compare source versions or update times before
+  replacing facts. Ignore older versions and identical repeats. On ambiguous
+  ordering, mark the object for a GitHub refresh before acting. A delayed
+  check on a superseded SHA updates only that SHA's facts.
+- Advance a durable change version only for a state transition. Use transactional
+  PostgreSQL NOTIFY so wakeups become visible after commit. Each consumer reads
+  changed rows against its own checkpoint, rechecks the current head and existing
+  gates, and advances its checkpoint after idempotent processing. On restart
+  or a missed signal, replay from the checkpoint. The receiver has no review
+  or enqueue authority. See [Merge authority](#merge-authority).
+
+### Routing and recovery
+
+Stage through GitOps under the [repository boundaries](../../AGENTS.md#boundaries).
+Provision the database schema, scoped roles and both signing secrets first.
+Deploy the private receiver with network policy allowing ingress from the
+Cloudflare tunnel and database access from the receiver. Verify signed,
+duplicate and invalid deliveries internally before enabling the exact public
+POST route. Configure one App at a time, compare stored facts with GitHub,
+then enable consumer wakeups. Both consumers reconcile active PRs, heads,
+queue groups and main against GitHub roughly every 10 minutes to repair
+missed deliveries. To roll back, restore polling, disable App deliveries and
+remove the route before withdrawing the receiver. Receipts and projected
+state remain in factory-db for inspection.
+
 ## Direction
 
 | Direction | Tracks | State |
