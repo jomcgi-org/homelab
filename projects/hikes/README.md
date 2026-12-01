@@ -76,3 +76,11 @@ The hub is retired (HOME-262), so its Hikes schedules no longer run.
 2. To stop the mirror, set the `hikes` source in `projects/factory-public/chart/values.yaml` to `suspend: true`. R2 keeps what it has.
 
 The readers then keep the last generation in R2, and the hikes page shows it as stale. To put the connector back on a direct key, clear `config.hikesManifestBucket` and `config.hikesManifestKey`.
+
+The offline roadworks replay uses the nightly SRWR disruptions export, credited
+to the Scottish Road Works Commissioner under the [Open Government Licence
+v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+Run the Hikes image with argument `roadworks`, a read-only
+`/input/CurrentActivities.csv`, and RFC 3339 export and replay clocks in
+`SRWR_SOURCE_MODIFIED_AT` and `SRWR_COLLECTED_AT`. The result is
+`/tmp/roadworks.json`. The chart omits the schedule by default.

@@ -7,6 +7,11 @@
 {{- $walkhighlands := dict "peer" "walkhighlands" "fqdn" "www.walkhighlands.co.uk" "port" 443 }}
 {{- $resources := dict "requests" (dict "cpu" "50m" "memory" "64Mi") "limits" (dict "memory" "256Mi") }}
 {{- $writers := dict }}
+{{- if and .Values.roadworks.enabled (not .Values.suspendWriters) }}
+{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "8Mi")) "schedule" .Values.roadworks.schedule "args" (list "roadworks") "resources" $resources }}
+{{ include "factory-library.cronjob" (dict "root" . "name" "hikes-roadworks" "workload" $workload) }}
+---
+{{- end }}
 {{- range $mode, $schedule := .Values.jobs }}
 {{- $egress := list }}
 {{- if eq $mode "catalogue" }}
