@@ -37,7 +37,7 @@ def pull_requests(cursor, project, issue_id):
 
 def reviews(cursor, project, issue_id):
     # HOME only: the trusted reviewer check's verdict on each PR head, with
-    # the connector's review round when it completed (HOME-1039).
+    # the connector's review round when it completed (HOME-1074).
     cursor.execute(
         """SELECT pr_number, head_sha, conclusion, title, summary, completed_at,
                   review_round
@@ -50,7 +50,7 @@ def reviews(cursor, project, issue_id):
 
 
 def reviews_view_ready(cursor):
-    # The views arrive with connector migrations HOME-1038 and HOME-1039,
+    # The views arrive with connector migrations HOME-1038 and HOME-1074,
     # which adds review_round. Until then the timeline has no PR or review
     # events.
     cursor.execute(
