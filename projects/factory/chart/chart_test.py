@@ -3750,3 +3750,31 @@ def test_egress_gateway_reaches_factory_observe() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
     } in gateway["spec"]["egress"]
+
+
+def test_github_receiver_projects_only_signing_fields():
+    digest = "sha256:" + "1" * 64
+    docs = _render(
+        [
+            "githubReceiver.enabled=true",
+            "string:githubReceiver.repositoryIds[0]=123",
+            f"githubReceiver.image.digest={digest}",
+        ]
+    )
+    deployment = next(
+        doc
+        for doc in docs
+        if doc["kind"] == "Deployment"
+        and doc["metadata"]["name"] == "factory-github-receiver"
+    )
+    pod = deployment["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["containers"][0]["image"].endswith("@" + digest)
+    secrets = {v["secret"]["secretName"]: v["secret"]["items"] for v in pod["volumes"]}
+    assert set(secrets) == {"factory-github-app", "factory-review-webhook"}
+    for items in secrets.values():
+        assert {item["key"] for item in items} == {
+            "webhook-secret",
+            "installation-id",
+            "app-id",
+        }

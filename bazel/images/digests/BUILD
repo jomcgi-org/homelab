@@ -20,6 +20,7 @@ oci_digest_manifest(
         "//projects/factory/codex-code-mode:image.info": "//projects/factory/codex-code-mode:image.push",
         "//projects/factory/connector/image:image.info": "//projects/factory/connector/image:image.push",
         "//projects/factory/discord/render:image.info": "//projects/factory/discord/render:image.push",
+        "//projects/factory/github-receiver/image:image.info": "//projects/factory/github-receiver/image:image.push",
         "//projects/factory/harness/claude:image.info": "//projects/factory/harness/claude:image.push",
         "//projects/factory/harness/codex:image.info": "//projects/factory/harness/codex:image.push",
         "//projects/factory/harness/hermes:image.info": "//projects/factory/harness/hermes:image.push",

@@ -1,0 +1,93 @@
+{{- if .Values.githubReceiver.enabled }}
+{{- $cfg := .Values.githubReceiver }}
+{{- if not (and .Values.networkPolicy.cilium .Values.broker.enabled .Values.broker.githubApp.enabled (eq .Values.broker.namespace "factory") $cfg.repositoryIds) }}
+{{- fail "githubReceiver requires Cilium, the factory author App and allowed repository IDs" }}
+{{- end }}
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-review-webhook
+  namespace: factory
+spec:
+  itemPath: {{ $cfg.reviewSigningItemPath | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: factory-github-receiver}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: factory-github-receiver}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "factory.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: receiver
+          image: {{ printf "%s@%s" $cfg.image.repository (required "pin the githubReceiver image digest" $cfg.image.digest) | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: factory-webhook-db, key: DATABASE_URL}}
+            - name: REPOSITORY_IDS
+              value: {{ join "," $cfg.repositoryIds | quote }}
+          volumeMounts:
+            - {name: author, mountPath: /etc/factory-github-app, readOnly: true}
+            - {name: review, mountPath: /etc/factory-review-github-app, readOnly: true}
+      volumes:
+        {{- range $name, $secret := dict "author" "factory-github-app" "review" "factory-review-webhook" }}
+        - name: {{ $name }}
+          secret:
+            secretName: {{ $secret }}
+            items:
+              - {key: app-id, path: app-id}
+              - {key: installation-id, path: installation-id}
+              - {key: webhook-secret, path: webhook-secret}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+spec:
+  selector: {app.kubernetes.io/name: factory-github-receiver}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: factory-github-receiver}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cfgate-system
+            app.kubernetes.io/name: cloudflared
+            app.kubernetes.io/managed-by: cfgate
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-db
+            cnpg.io/cluster: factory-db
+      toPorts: [{ports: [{port: "5432", protocol: TCP}]}]
+{{- end }}
