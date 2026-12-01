@@ -114,7 +114,7 @@ func TestOutboxAllowsEveryKind(t *testing.T) {
 	for _, kind := range []string{
 		store.OutboxResult, store.OutboxComment, store.OutboxIssueDone, store.OutboxIssueReviewing,
 		store.OutboxDeferredStart, store.OutboxReviewFollowup, store.OutboxActivation, "retain", "assessment",
-		"manual_goal_feedback",
+		"manual_goal_feedback", store.OutboxIssueTags,
 	} {
 		if _, err := st.DB.Exec(`INSERT INTO outbox (kind, dedupe_key, payload) VALUES ($1, $1, '{}')`, kind); err != nil {
 			t.Errorf("insert outbox kind %q: %v", kind, err)

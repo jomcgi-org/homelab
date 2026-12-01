@@ -336,6 +336,24 @@
                   }
                 }
               }
+            },
+            "areaLabels": {
+              "description": "The project's label group and the labels it must hold; bootstrap creates only what is missing.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["group", "labels"],
+              "properties": {
+                "group": { "type": "string", "minLength": 1 },
+                "labels": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "factoryPageField": {
+              "description": "The project's url field for an issue's public factory page; empty for none.",
+              "type": "string"
             }
           }
         },

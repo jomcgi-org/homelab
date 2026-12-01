@@ -1410,6 +1410,29 @@ itsaplan:
       - username: factory-storyboard
         name: Factory storyboard
         readOnly: true
+    # The project's Area label group and its labels (HOME-965). Bootstrap
+    # creates the group and each missing label; it never renames, moves or
+    # deletes one. The connector adds one Area label to a merged issue by
+    # these names (connector/itsaplan/areas.go).
+    areaLabels:
+      group: Area
+      labels:
+        - Factory
+        - Sandboxes
+        - Cluster
+        - Site
+        - Build
+        - Docs
+        - Hindsight
+        - Home Assistant
+        - Grimoire
+        - Scotland
+        - Forecasts
+        - Trips
+        - Retired
+    # The project's url field that holds an issue's public factory page.
+    # Bootstrap creates it when missing; the connector sets it on merge.
+    factoryPageField: Factory page
   # Settings written to the api's environment over the chart's.
   env: {}
   resources:

@@ -640,6 +640,11 @@ The connector uses separate identities to claim coding work and coordinate issue
   `work_items read` in HOME. The bootstrap proves that access with each
   agent's own key, then writes the key to `factory-itsaplan-agent-<username>`
   ([HOME-543](https://factory-plan.jomcgi.dev/factory/issue/HOME-543)).
+  In HOME it also creates the `Area` label group with its labels and the
+  `Factory page` url field from `itsaplan.bootstrap.areaLabels` and
+  `factoryPageField`. It adds only what is missing and never renames,
+  moves or deletes a label or field
+  ([HOME-965](https://factory-plan.jomcgi.dev/factory/issue/HOME-965)).
 - **Public api surface.** The route answers 404 for MCP and for the runner
   feeds (`claim`, `heartbeat`, `events`, `result` of runs and chats), so
   claiming and reporting runs happens only inside the cluster. An agent key

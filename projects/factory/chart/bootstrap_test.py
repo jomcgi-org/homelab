@@ -609,6 +609,123 @@ def test_deferred_labels_cover_all_bindings_and_resume(bootstrap, interrupted):
     ]
 
 
+class TagAPI:
+    """HOME's labels, label groups and custom fields as the admin sees them."""
+
+    def __init__(self, labels=(), groups=(), fields=()):
+        self.labels = [dict(label) for label in labels]
+        self.groups = [dict(group) for group in groups]
+        self.fields = [dict(field) for field in fields]
+        self.writes = []
+        self.lose_next = False
+
+    def call(self, method, path, body=None):
+        if method == "GET" and path == "/projects/7.HOME":
+            return {"labels": list(self.labels), "labelGroups": list(self.groups)}
+        if method == "GET" and path == "/projects/7.HOME/custom-fields":
+            return list(self.fields)
+        assert method == "POST", (method, path)
+        self.writes.append((path, body))
+        if path == "/projects/7.HOME/label-groups":
+            created = {"id": 50 + len(self.groups), **body}
+            self.groups.append(created)
+        elif path == "/projects/7.HOME/labels":
+            assert not any(label["name"] == body["name"] for label in self.labels)
+            created = {"id": 100 + len(self.labels), **body}
+            self.labels.append(created)
+        elif path == "/projects/7.HOME/custom-fields":
+            created = {"id": 1 + len(self.fields), **body}
+            self.fields.append(created)
+        else:
+            pytest.fail(f"unexpected API call: {method} {path}")
+        if self.lose_next:
+            self.lose_next = False
+            raise OSError("response lost after creation")
+        return created
+
+
+_AREAS = {"group": "Area", "labels": ["Factory", "Docs", "Retired"]}
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_area_labels_create_only_what_is_missing(bootstrap, interrupted):
+    script, _, _ = bootstrap
+    script.CONFIG["areaLabels"] = _AREAS
+    api = TagAPI(labels=[{"id": 4, "name": "deferred", "groupId": None}])
+    api.lose_next = interrupted
+    if interrupted:
+        with pytest.raises(OSError):
+            script.ensure_area_labels(api, 7)
+    script.ensure_area_labels(api, 7)
+    script.ensure_area_labels(api, 7)
+    assert [g["name"] for g in api.groups] == ["Area"]
+    group = api.groups[0]["id"]
+    assert {(label["name"], label["groupId"]) for label in api.labels} == {
+        ("deferred", None),
+        ("Factory", group),
+        ("Docs", group),
+        ("Retired", group),
+    }
+    assert len(api.writes) == 4
+
+
+def test_area_labels_preserve_a_persons_labels(bootstrap):
+    script, _, _ = bootstrap
+    script.CONFIG["areaLabels"] = _AREAS
+    api = TagAPI(
+        groups=[{"id": 1, "name": "Area", "color": "#123456"}],
+        labels=[
+            {"id": 2, "name": "Factory", "groupId": 1, "color": "#abcdef"},
+            {"id": 3, "name": "Docs", "groupId": None},
+            {"id": 9, "name": "Kitchen", "groupId": 1},
+        ],
+    )
+    script.ensure_area_labels(api, 7)
+    assert api.writes == [
+        ("/projects/7.HOME/labels", {"name": "Retired", "groupId": 1})
+    ]
+    assert {"id": 9, "name": "Kitchen", "groupId": 1} in api.labels
+    assert {"id": 3, "name": "Docs", "groupId": None} in api.labels
+
+
+def test_area_labels_off_without_config(bootstrap):
+    script, _, _ = bootstrap
+    script.CONFIG.pop("areaLabels", None)
+    script.CONFIG.pop("factoryPageField", None)
+    api = TagAPI()
+    script.ensure_area_labels(api, 7)
+    script.ensure_factory_page_field(api, 7)
+    assert api.writes == []
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_factory_page_field_is_created_once(bootstrap, interrupted):
+    script, _, _ = bootstrap
+    script.CONFIG["factoryPageField"] = "Factory page"
+    api = TagAPI(fields=[{"id": 1, "name": "Notes", "fieldType": "text"}])
+    api.lose_next = interrupted
+    if interrupted:
+        with pytest.raises(OSError):
+            script.ensure_factory_page_field(api, 7)
+    script.ensure_factory_page_field(api, 7)
+    script.ensure_factory_page_field(api, 7)
+    assert api.writes == [
+        (
+            "/projects/7.HOME/custom-fields",
+            {"name": "Factory page", "fieldType": "url"},
+        )
+    ]
+
+
+def test_factory_page_field_keeps_a_field_of_another_type(bootstrap):
+    script, _, _ = bootstrap
+    script.CONFIG["factoryPageField"] = "Factory page"
+    api = TagAPI(fields=[{"id": 1, "name": "Factory page", "fieldType": "text"}])
+    script.ensure_factory_page_field(api, 7)
+    assert api.writes == []
+    assert api.fields == [{"id": 1, "name": "Factory page", "fieldType": "text"}]
+
+
 def test_reviewing_column_bootstrap_preserves_existing_settings(bootstrap):
     script, _, _ = bootstrap
 
