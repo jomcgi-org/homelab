@@ -17,9 +17,6 @@ dependencies = [
     "jsonschema>=4",
     "packaging>=24",
     "psycopg[binary]>=3.1",
-    # pytest 9 (closes CVE-2025-71176) requires pytest-asyncio 1.x; the two are
-    # bumped together.
     "pytest>=9.0.3",
-    "pytest-asyncio>=1.4,<2",
     "pyyaml~=6.0",
 ]

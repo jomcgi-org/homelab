@@ -27,7 +27,6 @@ manifest:
     pygments: pygments
     pyproj: pyproj
     pytest: pytest
-    pytest_asyncio: pytest_asyncio
     referencing: referencing
     rpds: rpds_py
     s3transfer: s3transfer
@@ -38,4 +37,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 76868281f333e5a1b08d62ddcf077e68e55e75f8534697f47b4e1471e4825ac3
+integrity: 7301db9ad0ccef9d08869fc8c9905761855aa9782cfc7b7f531c9d9b5bad66f3
