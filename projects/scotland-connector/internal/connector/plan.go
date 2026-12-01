@@ -62,8 +62,9 @@ type PlanDay struct {
 
 // PlanResult is plan's data.
 type PlanResult struct {
-	Query PlanQuery `json:"query"`
-	Days  []PlanDay `json:"days"`
+	HourlyUntil *string   `json:"hourly_until"`
+	Query       PlanQuery `json:"query"`
+	Days        []PlanDay `json:"days"`
 }
 
 func activities(raw []string) ([]string, error) {
@@ -275,8 +276,16 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 		return nil, warningExclusion
 	case len(top) == 0 && unknown != nil:
 		// An unknown day may yet be good, so it outranks "none fits".
-		o, _ := walkOption(ds, unknown, day, now, ask)
-		return nil, o.Why
+		d := ds.DayWithin(unknown, day, now, ask.lim)
+		weather := unknown.Assess(d, ds.HourlyUntil)
+		if weather.Verdict == verdict.Unknown && !unknown.Horizon(ds.HourlyUntil).IsZero() {
+			weather.Why = "Walk weather uncertain. No long enough slot in the available hours."
+			if d.Coverage == walks.CoverageNone {
+				weather.Why = "Walk weather unknown."
+			}
+		}
+		_, why := screen.walk(day, unknown, weather)
+		return nil, why
 	case len(top) == 0 && screen != nil:
 		o, _ := walkOption(ds, inRange[0].w, day, now, ask)
 		return nil, o.Why
@@ -368,7 +377,7 @@ func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, scre
 	}
 	ranked := make([]rankedNight, len(windows))
 	for i := range windows {
-		o, score := nightOption(ds, &windows[i], night, now, screens...)
+		o, score := nightOption(ds, &windows[i], night, now, firstScreen(screens), stars.NightAssessmentOptions{OmitHourlyUntil: true})
 		ranked[i] = rankedNight{o, score}
 	}
 	sort.SliceStable(ranked, func(i, j int) bool {
@@ -409,7 +418,7 @@ func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, scre
 	// The shortlist can omit sites with incomplete entity coverage or capped
 	// clear-hour lists. Neither is evidence that every site is cloudy.
 	if site := ds.UncertainNear(q.Lat, q.Lon, q.RadiusKm, night); site != nil {
-		if o, ok := siteNight(ds, site, q.Lat, q.Lon, night, now, screens...); ok {
+		if o, ok := siteNight(ds, site, q.Lat, q.Lon, night, now, firstScreen(screens), stars.NightAssessmentOptions{OmitHourlyUntil: true}); ok {
 			return nil, fmt.Sprintf("At site %s, %.1f km away: %s", o.SiteID, o.FromPointKm, o.Why)
 		}
 	}
@@ -455,7 +464,14 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	if wk != nil {
 		inRange = walksInRange(wk, q)
 	}
-	res := PlanResult{Query: q, Days: []PlanDay{}}
+	var until time.Time
+	if sky != nil {
+		until = sky.HourlyUntil
+	}
+	if wk != nil && wk.HourlyUntil.After(until) {
+		until = wk.HourlyUntil
+	}
+	res := PlanResult{HourlyUntil: timep(until), Query: q, Days: []PlanDay{}}
 	results := 0
 	for day := from; day <= to; day++ {
 		pd := PlanDay{Date: dayName(day), SkyOut: skyAt(day, q.Lat, q.Lon)}
@@ -475,9 +491,9 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	}
 	meta := s.meta(sky, wk, now, sources)
 	screen.annotate(&meta)
-	meta.Notes = []string{noteVerdicts}
+	meta.Notes = []string{"Verdicts are go, marginal, no or unknown. Reasons use UK local time. Hourly weather is unknown beyond hourly_until. Individual walks and sites can lose coverage earlier."}
 	if wk != nil {
 		meta.Notes = append(meta.Notes, noteWalkStart)
 	}
-	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("plan-v2", meta.DataVersion, meta.AsOf, canonical(q)), Results: results}, nil
+	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("plan-v3", meta.DataVersion, meta.AsOf, canonical(q)), Results: results}, nil
 }

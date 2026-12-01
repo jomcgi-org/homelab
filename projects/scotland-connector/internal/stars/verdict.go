@@ -61,7 +61,7 @@ type NightAssessment struct {
 // NightAssessmentOptions avoids duplicate lunar computation for callers such
 // as light that already return date-specific moon events and illumination.
 // The suitability rules and coverage remain identical.
-type NightAssessmentOptions struct{ OmitMoonAdvice bool }
+type NightAssessmentOptions struct{ OmitMoonAdvice, OmitHourlyUntil bool }
 
 func localDay(t time.Time) string { return t.In(london).Format("Mon 15:04") }
 
@@ -95,6 +95,9 @@ func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.
 	}()
 	if a.Coverage == CoverageNone {
 		a.Verdict, a.Why = verdict.Unknown, "Beyond the hourly forecast, which reaches "+localDay(until)+"."
+		if len(options) > 0 && options[0].OmitHourlyUntil {
+			a.Why = "Night weather unknown."
+		}
 		if until.IsZero() {
 			a.Why = "No successful forecast fetch is recorded for this site."
 		}
@@ -116,6 +119,9 @@ func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.
 	case a.Coverage == CoveragePartial:
 		a.Verdict = verdict.Unknown
 		a.Why = "The hourly forecast reaches only " + localDay(until) + "; the rest of the night is not forecast yet."
+		if len(options) > 0 && options[0].OmitHourlyUntil {
+			a.Why = "Weather uncertain for the rest of the night."
+		}
 	case site.Truncated() && site.listedUntil().Before(localHour(night+1, nightEndHour)):
 		// The snapshot lists a site's first clear hours only (#7246), so a
 		// night past the last listed hour reads as fewer than it has.

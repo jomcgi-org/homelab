@@ -20,7 +20,7 @@ MET Norway's forecast is hourly for about two and a half days, and the
 connector counts 48 hours from each fetch as hourly. Days further out, up to
 13 days ahead, come back **unknown**; for nights the `why` quotes how often
 the site has been clear in that month. A plan lists only go and marginal
-options; a day with none says why in `walk_note` or `stargazing_note`.
+options. Plan data includes `hourly_until`, the latest UTC cutoff among the requested datasets (null if unavailable). Individual locations may end earlier. A day with none says why in `walk_note` or `stargazing_note`.
 
 ## Walks
 

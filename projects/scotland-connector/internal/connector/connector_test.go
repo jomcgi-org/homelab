@@ -145,7 +145,7 @@ func TestPlanDefaults(t *testing.T) {
 // Only options that fit come back, go before marginal; when none fit, the
 // day says why instead.
 func TestPlanVerdicts(t *testing.T) {
-	env, res := plan(t, connector.PlanParams{Lat: f(57.19), Lon: f(-3.83)})
+	env, res := plan(t, connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), To: s("2026-10-22")})
 	today, tomorrow, after := res.Days[0], res.Days[1], res.Days[2]
 	if len(today.Walks) != 0 || !strings.Contains(today.WalkNote, "None of the 2 walks") {
 		t.Errorf("today walks = %+v %q", today.Walks, today.WalkNote)
@@ -164,8 +164,15 @@ func TestPlanVerdicts(t *testing.T) {
 			t.Errorf("tonight %s verdict %s", o.SiteID, o.Verdict)
 		}
 	}
-	if len(after.Walks) != 0 || len(after.Stargazing) != 0 || !strings.Contains(after.StarNote, "Beyond the hourly forecast") || !strings.Contains(after.WalkNote, "hourly forecast reaches only") {
+	if len(after.Walks) != 0 || len(after.Stargazing) != 0 || !strings.HasPrefix(after.StarNote, "Night weather unknown.") || !strings.HasPrefix(after.WalkNote, "Walk weather uncertain.") {
 		t.Errorf("day 3 = %+v", after)
+	}
+	last := res.Days[3]
+	if len(last.Walks)+len(last.Stargazing) != 0 || last.WalkNote != "Walk weather unknown." || !strings.HasPrefix(last.StarNote, "Night weather unknown.") {
+		t.Errorf("day 4 = %+v", last)
+	}
+	if res.HourlyUntil == nil || *res.HourlyUntil != "2026-10-21T14:20:00Z" || strings.Count(strings.Join(env.Meta.Notes, " "), "hourly_until") != 1 {
+		t.Fatalf("cutoff %v, notes %v", res.HourlyUntil, env.Meta.Notes)
 	}
 	if env.Results != 1+1+1 {
 		t.Errorf("results = %d", env.Results)

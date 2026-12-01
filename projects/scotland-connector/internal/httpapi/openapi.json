@@ -759,8 +759,13 @@
       },
       "PlanResult": {
         "type": "object",
-        "required": ["query", "days"],
+        "required": ["query", "days", "hourly_until"],
         "properties": {
+          "hourly_until": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Latest hourly cutoff among requested datasets, or null when unavailable. Individual locations can end earlier."
+          },
           "query": {
             "type": "object",
             "description": "The inputs as used, after defaults and rounding.",
