@@ -522,13 +522,13 @@ type WorkItem struct {
 	// Recuts counts re-cuts at the review cap (HOME-756). RecutPR and
 	// RecutHead journal the capped PR the connector closes, and RecutClosed
 	// records that the close is done.
-	Recuts             int
-	RecutPR            int
-	RecutHead          string
-	RecutClosed        bool
+	Recuts      int
+	RecutPR     int
+	RecutHead   string
+	RecutClosed bool
 	// GrantedRounds is the one extra review round a triage grant_round
 	// gave this work item (HOME-566).
-	GrantedRounds int
+	GrantedRounds      int
 	ID                 int64
 	BindingName        string
 	IssueID            int64
