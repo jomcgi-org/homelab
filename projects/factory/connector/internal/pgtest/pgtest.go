@@ -43,10 +43,13 @@ func Main(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, "pgtest:", err)
 		return 1
 	}
+	defer srv.stop()
+	if err := srv.createTemplate(); err != nil {
+		fmt.Fprintln(os.Stderr, "pgtest template:", err)
+		return 1
+	}
 	current = srv
-	code := m.Run()
-	srv.stop()
-	return code
+	return m.Run()
 }
 
 var (
@@ -57,6 +60,25 @@ var (
 // DSN returns a connection string for the named database.
 func (s *Server) DSN(db string) string {
 	return fmt.Sprintf("host=127.0.0.1 port=%d user=test dbname=%s sslmode=disable", s.port, db)
+}
+
+// Migrate once per server under the production owner. PostgreSQL copies
+// the schema, grants and migration ledger into each isolated test database.
+func (s *Server) createTemplate() error {
+	admin, err := sql.Open("postgres", s.DSN("postgres"))
+	if err != nil {
+		return err
+	}
+	defer admin.Close()
+	if _, err := admin.Exec("CREATE DATABASE migrated_template OWNER factory_connector"); err != nil {
+		return err
+	}
+	db, err := sql.Open("postgres", strings.Replace(s.DSN("migrated_template"), "user=test", "user=factory_connector", 1))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return migrations.Apply(context.Background(), db)
 }
 
 // NewDB creates an empty, migrated database for one test and returns its DSN.
@@ -73,21 +95,19 @@ func NewDB(t testing.TB) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
-	if _, err := admin.Exec("CREATE DATABASE " + name + " OWNER factory_connector"); err != nil {
+	t.Cleanup(func() { admin.Close() })
+	if _, err := admin.Exec("CREATE DATABASE " + name + " TEMPLATE migrated_template OWNER factory_connector"); err != nil {
 		t.Fatal(err)
 	}
-	// Apply as the production owner, without superuser or CREATEROLE.
-	dsn := strings.Replace(srv.DSN(name), "user=test", "user=factory_connector", 1)
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := migrations.Apply(context.Background(), db); err != nil {
-		t.Fatal(err)
-	}
-	return dsn
+	// Release the database when this test (including its subtests) finishes.
+	// Keeping every migrated database until TestMain exits makes the disk
+	// requirement grow with the total number of dispatch fixtures.
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP DATABASE " + name + " WITH (FORCE)"); err != nil {
+			t.Errorf("drop test database %s: %v", name, err)
+		}
+	})
+	return strings.Replace(srv.DSN(name), "user=test", "user=factory_connector", 1)
 }
 
 // AsRole connects to an existing test database as a separate login, so tests
