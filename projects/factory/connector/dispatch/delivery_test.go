@@ -1200,6 +1200,78 @@ func TestRefusedReplacementRetryKeepsContext(t *testing.T) {
 	}
 }
 
+// refusedRound starts a review round on a delivered session that refuses
+// every send, as a crash during the suspend after a turn leaves it
+// (HOME-141), and spends the round's refusal budget.
+func (v *env) refusedRound() (*store.Run, string) {
+	v.t.Helper()
+	session := v.delivered()
+	v.cfg.MaxIssues, v.cfg.FinalLookups = 1, 1
+	v.e.Release()
+	v.e = v.engine("connector-b")
+	v.kg.quiescing = map[string]bool{session: true}
+	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Handle the timeout.")
+	v.poll()
+	round := v.rounds()[0]
+	v.tickReconciliation(1, v.cfg.DispatchWindow)
+	if a := v.latest(round.ID); a.Issues != 2 || a.State != store.AttemptSending || a.Reverted || v.kg.reverts != 0 {
+		v.t.Fatalf("refused round = %+v, reverts = %d; want the budget spent without a revert", a, v.kg.reverts)
+	}
+	return round, session
+}
+
+func TestRefusedContinuationRevertsSessionAndResends(t *testing.T) {
+	v := newDeliveryEnv(t)
+	round, session := v.refusedRound()
+	original := v.latest(round.ID)
+	v.tickReconciliation(1, v.cfg.DispatchWindow)
+	a := v.latest(round.ID)
+	if v.kg.reverts != 1 || a.ID != original.ID || !a.Reverted || a.State != store.AttemptAccepted || a.ContextID != session {
+		t.Fatalf("attempt = %+v, reverts = %d; want the same message accepted in the reverted session", a, v.kg.reverts)
+	}
+	if r := v.run(round.ID); r.State != store.RunDispatched || v.work(101).EngineeringRetries != 0 {
+		t.Fatalf("run = %s, retries = %d; want the round running without a retry", r.State, v.work(101).EngineeringRetries)
+	}
+}
+
+func TestRefusedContinuationAfterRevertFails(t *testing.T) {
+	v := newDeliveryEnv(t)
+	round, _ := v.refusedRound()
+	v.kg.notAccepted = 100 // the revert does not restore the session
+	v.tickReconciliation(1, v.cfg.DispatchWindow)
+	original := v.latest(round.ID)
+	if v.kg.reverts != 1 || !original.Reverted || original.Issues != 3 || original.State != store.AttemptSending {
+		t.Fatalf("attempt = %+v, reverts = %d; want one revert and one more refused send", original, v.kg.reverts)
+	}
+	v.tickReconciliation(1, v.cfg.DispatchWindow)
+	a, err := v.st.GetAttempt(v.ctx, original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.kg.reverts != 1 || a.State != store.AttemptFailed || a.Error != "kagent definitively refused every send" {
+		t.Fatalf("attempt = %+v, reverts = %d; want the existing failure after one revert", a, v.kg.reverts)
+	}
+	if next := v.latest(round.ID); next.ID == original.ID || next.Reverted || v.work(101).EngineeringRetries != 1 {
+		t.Fatalf("next = %+v, retries = %d; want the existing engineering retry", next, v.work(101).EngineeringRetries)
+	}
+}
+
+func TestRefusedContinuationWithLostSessionHoldsForRecovery(t *testing.T) {
+	v := newDeliveryEnv(t)
+	round, _ := v.refusedRound()
+	v.kg.revertErr = []error{fmt.Errorf("%w: session deleted", kagent.ErrSessionNotFound)}
+	sends := len(v.kg.Sends())
+	v.tickReconciliation(2, v.cfg.DispatchWindow)
+	a := v.latest(round.ID)
+	if v.kg.reverts != 1 || len(v.kg.Sends()) != sends || !a.Open() || !strings.Contains(a.Error, "session lifecycle requires fencing") {
+		t.Fatalf("attempt = %+v, reverts = %d, sends %d after %d; want a lifecycle hold", a, v.kg.reverts, len(v.kg.Sends()), sends)
+	}
+	var holds int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE dedupe_key LIKE 'comment/recovery-held/%'`).Scan(&holds); err != nil || holds != 1 {
+		t.Fatalf("operator holds announced = %d, %v; want one", holds, err)
+	}
+}
+
 func TestReviewRoundOpeningSessionIncludesIssue(t *testing.T) {
 	v := newDeliveryEnv(t)
 	old := v.delivered()
