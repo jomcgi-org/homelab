@@ -6,12 +6,15 @@ import {
 } from "../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js";
 import { render as prerender } from "./prerender";
 
+// The formatter changes only the space around punctuation and the last
+// semicolon of a block. Every other character must match, case included.
 const compact = (css: string) =>
   css
     .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\s+/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*([{}:;,()])\s*/g, "$1")
     .replace(/;}/g, "}")
-    .toLowerCase();
+    .trim();
 
 it("ships the Astryx layer position rules as a file, for the site policy", () => {
   // Astryx adds these rules in a style element at runtime. The policy

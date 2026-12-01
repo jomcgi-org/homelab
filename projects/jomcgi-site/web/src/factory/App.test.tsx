@@ -487,3 +487,21 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
     screen.getByRole("navigation", { name: "Issues in this goal" }),
   ).toBeDefined();
 });
+
+it("lists the pages above in the breadcrumb and marks none as current", async () => {
+  const snapshot = await fixtureSnapshot();
+  render(<Pages snapshot={snapshot} path="/factory/sessions/demo-build" />);
+  const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+  expect(
+    within(trail)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")),
+  ).toEqual([
+    "/factory",
+    "/factory/goals/reading-list",
+    "/factory/issues/DEMO-104",
+  ]);
+  // Astryx marks the last item as the current page unless told not to.
+  await waitFor(() => expect(trail.querySelector("li")).not.toBeNull());
+  expect(trail.querySelector("[aria-current]")).toBeNull();
+});

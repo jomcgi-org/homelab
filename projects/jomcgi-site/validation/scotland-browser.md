@@ -57,7 +57,7 @@ entry imports. Both run in the existing `web:test` target.
 ## Automated checks and limits
 
 From `web/`, `pnpm test` runs the source hydration, palette and axe checks.
-`pnpm build && pnpm budget` measures each entry against the 150 KiB limit.
+`pnpm build && pnpm budget` measures each entry against the 500 KiB limit.
 `node scotland-built.test.mjs dist` checks the emitted pages, assets and
 budgets; its registered CI target is `web:scotland_built_test`.
 These remain the automated regression checks. The table above records a

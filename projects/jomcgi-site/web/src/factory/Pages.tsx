@@ -128,14 +128,18 @@ function Trail({
   return (
     <div className="trail">
       <Breadcrumbs variant="supporting">
-        <BreadcrumbItem href="/factory">Factory</BreadcrumbItem>
+        {/* The trail lists the pages above this one. Without isCurrent
+         * set to false, Astryx marks the last of them as the current page. */}
+        <BreadcrumbItem href="/factory" isCurrent={false}>
+          Factory
+        </BreadcrumbItem>
         {goalId && (
-          <BreadcrumbItem href={paths.goal(goalId)}>
+          <BreadcrumbItem href={paths.goal(goalId)} isCurrent={false}>
             {(snapshot && lookup(snapshot.goals, goalId)?.title) ?? goalId}
           </BreadcrumbItem>
         )}
         {issueKey && (
-          <BreadcrumbItem href={paths.issue(issueKey)}>
+          <BreadcrumbItem href={paths.issue(issueKey)} isCurrent={false}>
             {issueKey}
           </BreadcrumbItem>
         )}
