@@ -11,7 +11,7 @@ actions from any other schedule.
 
 ```mermaid
 flowchart LR
-  S["itsaplan cron, every 3 h"] --> C["Connector"]
+  S["itsaplan cron, every hour"] --> C["Connector"]
   C -->|"snapshot as quoted data"| T["Triage session, read-only"]
   T -->|"actions, proposals, cards"| C
   C -->|"allowlisted action after checks"| X["itsaplan and GitHub"]
