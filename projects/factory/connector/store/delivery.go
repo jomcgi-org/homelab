@@ -133,16 +133,18 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 
 // SetPolled records a poll of the PR and what it showed. Keep the latest
 // synthetic commit when the queue entry disappears so its checks remain
-// available after an ejection or a connector restart.
-func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueState, mergeGroupSHA string, held bool, at time.Time) error {
+// available after an ejection or a connector restart. An empty title keeps
+// the recorded one.
+func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueState, mergeGroupSHA, title string, held bool, at time.Time) error {
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE pull_request SET head_sha = $2, state = $3, merge_queue_state = nullif($4, ''), polled_at = $5,
+			title = coalesce(nullif($8, ''), title),
             held_duration = held_duration + CASE WHEN NOT $7 AND held_since IS NOT NULL
                 THEN greatest($5::timestamptz - held_since, interval '0') ELSE interval '0' END,
             held_since = CASE WHEN $7 THEN coalesce(held_since, $5) END,
 			merge_group_sha = coalesce(nullif($6, ''), merge_group_sha),
 			updated_at = now()
-		WHERE id = $1`, id, headSHA, state, queueState, at, mergeGroupSHA, held)
+		WHERE id = $1`, id, headSHA, state, queueState, at, mergeGroupSHA, held, title)
 	return err
 }
 
@@ -313,6 +315,33 @@ func (s *Store) RecordEvent(ctx context.Context, q Querier, ev ReviewEvent) (cha
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// ReviewVerdict is the trusted reviewer check's result on one PR head. The
+// public storyboard shows it as a review round (HOME-965).
+type ReviewVerdict struct {
+	PullRequestID int64
+	HeadSHA       string
+	Number        int
+	Conclusion    string // success | failure
+	Title         string
+	Summary       string
+	CompletedAt   time.Time
+}
+
+// RecordVerdict records the reviewer's verdict on a head. A later run on the
+// same head replaces it; an unchanged verdict writes nothing.
+func (s *Store) RecordVerdict(ctx context.Context, v ReviewVerdict) error {
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET number = excluded.number,
+			conclusion = excluded.conclusion, title = excluded.title, summary = excluded.summary,
+			completed_at = excluded.completed_at
+		WHERE review_verdict.completed_at <> excluded.completed_at
+			OR review_verdict.conclusion <> excluded.conclusion`,
+		v.PullRequestID, v.HeadSHA, v.Number, v.Conclusion, v.Title, v.Summary, v.CompletedAt)
+	return err
 }
 
 // ErrNotReview means the work item left review, for example because
