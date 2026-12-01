@@ -338,16 +338,19 @@ func recordClaim(ctx context.Context, transact func(context.Context, func(*sql.T
 		}
 		state := existing.State
 		if state == RunStale {
-			var pendingResult bool
+			// A retry that released its slot on confirmed runtime loss must
+			// reacquire capacity. An older cancellation cannot park a later send.
 			err := tx.QueryRowContext(ctx, `
-				SELECT EXISTS (SELECT 1 FROM outbox WHERE run_id = $1 AND kind = 'result'
-					AND delivered_at IS NULL AND abandoned_at IS NULL)`, c.ID).Scan(&pendingResult)
+				SELECT CASE
+					WHEN EXISTS (SELECT 1 FROM outbox WHERE run_id = $1 AND kind = 'result'
+						AND delivered_at IS NULL AND abandoned_at IS NULL) THEN 'finishing'
+					WHEN EXISTS (SELECT 1 FROM delivery_attempt a JOIN cancellation c ON c.delivery_attempt_id = a.id
+						WHERE a.id = (SELECT max(id) FROM delivery_attempt WHERE run_id = $1)
+							AND a.state = 'failed' AND a.error_class = 'abandoned'
+							AND c.runtime_ended AND c.state = 'confirmed') THEN 'waiting'
+					ELSE 'dispatched' END`, c.ID).Scan(&state)
 			if err != nil {
 				return err
-			}
-			state = RunDispatched
-			if pendingResult {
-				state = RunFinishing
 			}
 		}
 		run, err = scanRun(tx.QueryRowContext(ctx, `

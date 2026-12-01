@@ -587,6 +587,28 @@ func TestEndedRuntimeDuringToolCall(t *testing.T) {
 			if _, _, _, confirmed, _ := v.forced(a.ContextID); !confirmed {
 				t.Fatal("slot released before deletion was confirmed")
 			}
+			if tc.name == "crashed" {
+				fr := v.its.Run(1)
+				if err := v.st.MarkStale(v.ctx, v.st.DB, 1, fr.attempts); err != nil {
+					t.Fatal(err)
+				}
+				v.its.holdElsewhere(1)
+				v.its.add(2, "coder", 102, "HL-2", "Use a released slot.")
+				v.its.add(3, "coder", 103, "HL-3", "Fill the other slot.")
+				v.tick(v.e)
+				if busy, err := v.st.CountBusyRuns(v.ctx, "coder", 0); err != nil || busy != 2 {
+					t.Fatalf("before redelivery busy=%d err=%v", busy, err)
+				}
+				fr = v.its.Run(1)
+				claim := fr.run
+				claim.Attempts = fr.attempts
+				if err := v.e.HandleClaim(v.ctx, "coder", &claim); err != nil {
+					t.Fatal(err)
+				}
+				if v.run(1).State != store.RunWaiting || v.latest(1).ID != a.ID {
+					t.Fatal("redelivery retried the abandoned turn without a free slot")
+				}
+			}
 		})
 	}
 }
