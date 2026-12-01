@@ -288,7 +288,12 @@ try {
       await expect(firstSite).toHaveText("Site 2");
       await button("Historical").click();
       await button("February").click();
-      await button("Site 1").click();
+      await button("Site 1").press("Enter");
+      await expect(
+        page.getByRole("heading", { name: "Site 1", exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(button("Close site card")).toBeFocused();
       await expect(page.locator(".stars-month-chart rect")).toHaveCount(12);
       await expect(page.locator(".stars-metrics dd").first()).toHaveText("2");
       await button("March").click();
@@ -299,7 +304,8 @@ try {
         1,
       );
       await check("history card and month filter");
-      await button("Close site card").click();
+      await button("Close site card").press("Enter");
+      await expect(button("Site 1")).toBeFocused();
       await page.locator("canvas.maplibregl-canvas").waitFor();
       await check("map");
       assert.ok(
@@ -321,7 +327,8 @@ try {
       await expect(page.getByText(/The map could not load/)).toBeHidden();
       await check("keyboard map selection");
       // A scheme change loads the other base style and keeps the site cells.
-      await button("Close site card").click();
+      await button("Close site card").press("Enter");
+      await expect(page.locator("canvas.maplibregl-canvas")).toBeFocused();
       await page.emulateMedia({ colorScheme: other });
       await expect.poll(() => requests.includes(style(other))).toBe(true);
       await expect(async () => {

@@ -4,6 +4,7 @@ import {
   Suspense,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -254,6 +255,18 @@ export function StarsPage() {
     ],
   );
   const selected = rows.find((site) => site.id === selectedId);
+  const origin = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus();
+  }, [selected?.id]);
+
+  function selectSite(id: Site["id"] | null, control: HTMLElement) {
+    origin.current = control;
+    if (id === selectedId) heading.current?.focus();
+    setSelectedId(id);
+  }
+
   const lastPage = Math.max(0, Math.ceil(rows.length / 30) - 1);
   const currentPage = Math.min(sitePage, lastPage);
   const pageStart = currentPage * 30;
@@ -289,7 +302,7 @@ export function StarsPage() {
                 darkness={darkness}
                 activeNights={activeNights}
                 now={now}
-                onSelect={setSelectedId}
+                onSelect={selectSite}
               />
             </Suspense>
           </MapBoundary>
@@ -450,7 +463,11 @@ export function StarsPage() {
           darkness={darkness}
           nights={activeNights}
           now={now}
-          onClose={() => setSelectedId(null)}
+          headingRef={heading}
+          onClose={() => {
+            setSelectedId(null);
+            origin.current?.focus();
+          }}
         />
       )}
       {(view.mode === "live" ? snapshot : history) && (
@@ -476,7 +493,9 @@ export function StarsPage() {
                     <button
                       type="button"
                       aria-pressed={selectedId === site.id}
-                      onClick={() => setSelectedId(site.id)}
+                      onClick={(event) =>
+                        selectSite(site.id, event.currentTarget)
+                      }
                     >
                       {siteName(site)}
                     </button>{" "}

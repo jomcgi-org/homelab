@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import {
   coordinates,
   MONTHS,
@@ -13,6 +14,7 @@ export function StarsCard({
   darkness,
   nights,
   now,
+  headingRef,
   onClose,
 }: {
   site: Site;
@@ -20,6 +22,7 @@ export function StarsCard({
   darkness: string;
   nights: Set<string>;
   now: number;
+  headingRef?: Ref<HTMLHeadingElement>;
   onClose: () => void;
 }) {
   const hours = selectedWindows(site, darkness, nights, now)
@@ -35,7 +38,9 @@ export function StarsCard({
   return (
     <section className="stars-card" aria-label={title}>
       <header>
-        <h2>{siteName(site)}</h2>
+        <h2 ref={headingRef} tabIndex={-1}>
+          {siteName(site)}
+        </h2>
         <button type="button" onClick={onClose}>
           Close site card
         </button>
