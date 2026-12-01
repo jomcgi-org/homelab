@@ -70,6 +70,15 @@ py_test(
 )
 
 py_test(
+    name = "brief_test",
+    srcs = [
+        "brief.py",
+        "brief_test.py",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
     name = "delivery_stats_test",
     srcs = [
         "delivery_stats.py",
@@ -81,6 +90,7 @@ py_test(
 py_venv_binary(
     name = "runtime",
     srcs = [
+        "brief.py",
         "connector_source.py",
         "delivery_stats.py",
         "publisher.py",
@@ -115,6 +125,7 @@ py3_image(
 py_test(
     name = "runtime_test",
     srcs = [
+        "brief.py",
         "connector_source.py",
         "delivery_stats.py",
         "publisher.py",
