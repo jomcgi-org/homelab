@@ -255,9 +255,7 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
   const tick = call[0] as () => void;
   files.delete("/data/factory/manifest.json");
   act(tick);
-  expect(
-    await screen.findByText(/Showing the last available snapshot/),
-  ).toBeDefined();
+  expect(await screen.findByText(/Showing the snapshot from/)).toBeDefined();
   expect(
     screen.getByRole("heading", {
       level: 1,
@@ -280,9 +278,7 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
     await screen.findByText("The next reading list chapter"),
   ).toBeDefined();
   await waitFor(() =>
-    expect(
-      screen.queryByText(/Showing the last available snapshot/),
-    ).toBeNull(),
+    expect(screen.queryByText(/Showing the snapshot from/)).toBeNull(),
   );
   unmount();
   expect(clear).toHaveBeenCalled();
@@ -472,7 +468,7 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
     />,
   );
   expect(document.querySelector(".facts")?.textContent).toBe(
-    "ShippedOpened 1 May 2030, merged 36 hours later, in one session of one turn.",
+    "Shipped Opened 1 May 2030, merged 36 hours later, in one session of one turn.",
   );
   expect(document.querySelector(".turn-excerpt")?.textContent).toBeTruthy();
   // The exporter's default text does not repeat under its own heading.

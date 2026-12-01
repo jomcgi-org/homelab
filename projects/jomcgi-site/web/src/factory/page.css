@@ -176,7 +176,7 @@
   color: var(--color-text-secondary);
 }
 .factory .facts .state {
-  margin-right: 0.75rem;
+  margin-right: 0.5rem;
   font-size: 1rem;
   color: var(--color-text-primary);
 }
