@@ -8,9 +8,12 @@
 {{- $resources := dict "requests" (dict "cpu" "50m" "memory" "64Mi") "limits" (dict "memory" "256Mi") }}
 {{- $writers := dict }}
 {{- if and .Values.roadworks.enabled (not .Values.suspendWriters) }}
-{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "8Mi")) "schedule" .Values.roadworks.schedule "args" (list "roadworks") "resources" $resources }}
-{{ include "factory-library.cronjob" (dict "root" . "name" "hikes-roadworks" "workload" $workload) }}
----
+{{- $env := list }}
+{{- range $name, $value := dict "SRWR_SOURCE_MODIFIED_AT" .Values.roadworks.sourceModifiedAt "SRWR_COLLECTED_AT" .Values.roadworks.collectedAt }}
+{{- $env = append $env (dict "name" $name "value" (required (printf "hikes: %s is required for roadworks" $name) $value)) }}
+{{- end }}
+{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "8Mi")) "env" $env "schedule" .Values.roadworks.schedule "args" (list "roadworks") "resources" $resources }}
+{{- $_ := set $writers "hikes-roadworks" (include "factory-library.cronjob" (dict "root" . "name" "hikes-roadworks" "workload" $workload)) }}
 {{- end }}
 {{- range $mode, $schedule := .Values.jobs }}
 {{- $egress := list }}
@@ -46,9 +49,16 @@ succeeds. */}}
 {{- else }}
 {{- $pod = $resource.spec.template.spec }}
 {{- end }}
+{{- if eq $name "hikes-roadworks" }}
+{{- $claim := required "hikes: roadworks.exportClaim is required" $.Values.roadworks.exportClaim }}
+{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "export" "persistentVolumeClaim" (dict "claimName" $claim "readOnly" true))) }}
+{{- $container := first $pod.containers }}
+{{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "export" "mountPath" "/input/CurrentActivities.csv" "subPath" "CurrentActivities.csv" "readOnly" true)) }}
+{{- else }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "writer-lock" "persistentVolumeClaim" (dict "claimName" "hikes-writer-lock"))) }}
 {{- $container := first $pod.containers }}
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "writer-lock" "mountPath" "/var/lock/hikes" "readOnly" true)) }}
+{{- end }}
 {{- end }}
 ---
 {{ toYaml $resource }}

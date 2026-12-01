@@ -163,7 +163,12 @@ def test_seed_url_must_be_https():
 def test_roadworks_replay_is_opt_in():
     _, default = render()
     assert all(d["metadata"]["name"] != "hikes-roadworks" for d in default)
-    _, enabled = render("roadworks.enabled=true")
+    _, enabled = render(
+        "roadworks.enabled=true",
+        "roadworks.exportClaim=srwr-test",
+        "roadworks.sourceModifiedAt=2026-10-01T01:00:00Z",
+        "roadworks.collectedAt=2026-10-01T02:00:00Z",
+    )
     cron = next(
         d
         for d in enabled
@@ -171,4 +176,19 @@ def test_roadworks_replay_is_opt_in():
     )
     container = pod_of(cron)["containers"][0]
     assert container["args"] == ["roadworks"]
-    assert not container.get("env")
+    assert {entry["name"]: entry["value"] for entry in container["env"]} == {
+        "SRWR_SOURCE_MODIFIED_AT": "2026-10-01T01:00:00Z",
+        "SRWR_COLLECTED_AT": "2026-10-01T02:00:00Z",
+    }
+    volumes = {v["name"]: v for v in pod_of(cron)["volumes"]}
+    assert volumes["export"]["persistentVolumeClaim"] == {
+        "claimName": "srwr-test",
+        "readOnly": True,
+    }
+    assert {
+        "name": "export",
+        "mountPath": "/input/CurrentActivities.csv",
+        "subPath": "CurrentActivities.csv",
+        "readOnly": True,
+    } in container["volumeMounts"]
+    assert volumes["tmp"]["emptyDir"]["sizeLimit"] == "8Mi"
