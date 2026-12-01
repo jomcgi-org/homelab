@@ -109,6 +109,9 @@ func awaitAnswer(ctx context.Context, a *kagent.A2A, agent kagent.AgentRef, task
 		}
 		task = next
 	}
+	if r, ok := ctx.Value(turnRecordKey{}).(*turnRecord); ok {
+		r.readTask(task)
+	}
 	if task.Status.State != kagent.StateCompleted {
 		f := &TurnFailure{State: task.Status.State}
 		if task.Status.Message != nil {
@@ -117,6 +120,36 @@ func awaitAnswer(ctx context.Context, a *kagent.A2A, agent kagent.AgentRef, task
 		return "", f
 	}
 	return AnswerText(task), nil
+}
+
+// readTask sums the per-call usage reported by kagent in the task history.
+func (r *turnRecord) readTask(task *kagent.Task) {
+	r.model, _ = task.Metadata["model"].(string)
+	var input, output float64
+	var hasInput, hasOutput bool
+	for _, msg := range task.History {
+		if msg == nil {
+			continue
+		}
+		usage, _ := msg.Metadata[kagent.UsageMetadataKey].(map[string]any)
+		if model, ok := usage["model"].(string); ok {
+			r.model = model
+		}
+		if n, ok := usage["inputTokens"].(float64); ok {
+			input += n
+			hasInput = true
+		}
+		if n, ok := usage["outputTokens"].(float64); ok {
+			output += n
+			hasOutput = true
+		}
+	}
+	if hasInput {
+		r.tokens = append(r.tokens, slog.Int64("input_tokens", int64(input)))
+	}
+	if hasOutput {
+		r.tokens = append(r.tokens, slog.Int64("output_tokens", int64(output)))
+	}
 }
 
 // deleteSession runs after the turn on its own deadline, so a cancelled
