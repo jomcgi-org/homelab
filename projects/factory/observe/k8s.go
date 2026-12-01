@@ -267,14 +267,14 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 			continue
 		}
 		var lines []string
-		for _, line := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimRight(Redact(string(raw)), "\n"), "\n") {
 			if line == "" || (grep != "" && !strings.Contains(strings.ToLower(line), grep)) {
 				continue
 			}
 			if len(line) > maxLogLine {
 				line = line[:maxLogLine] + "…"
 			}
-			lines = append(lines, Redact(line))
+			lines = append(lines, line)
 		}
 		if len(lines) > tail {
 			lines, pl.Truncated = lines[len(lines)-tail:], true

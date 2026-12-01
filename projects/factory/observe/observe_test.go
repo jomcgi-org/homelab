@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,6 +242,30 @@ func TestLogsGrepTailAndRedact(t *testing.T) {
 	var pe *ParamError
 	if _, err := r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Since: "48h"}); !errors.As(err, &pe) {
 		t.Errorf("since 48h: %v", err)
+	}
+}
+
+func TestLogsRedactBeforeSelection(t *testing.T) {
+	prefix := strings.Repeat(".", maxLogLine-6)
+	for _, tc := range []struct {
+		name, raw, grep string
+		want            []string
+	}{
+		{"hidden marker", "retry password=synthetic-marker", "marker", nil},
+		{"adjacent word", "retry password=synthetic-marker", "RETRY", []string{"retry password=" + Redacted}},
+		{"multiline key", "before\n-----BEGIN " + "PRIVATE KEY-----\nsynthetic-body\n-----END " + "PRIVATE KEY-----\nafter", "", []string{"before", Redacted, "after"}},
+		{"clipped token", prefix + "ghp_" + strings.Repeat("x", 24), "", []string{prefix + Redacted[:6] + "…"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := newReader(t, map[string]string{"/api/v1/namespaces/factory/pods/p/log": tc.raw})
+			out, err := r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Grep: tc.grep})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out.Pods[0].Lines; !slices.Equal(got, tc.want) {
+				t.Errorf("lines = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
