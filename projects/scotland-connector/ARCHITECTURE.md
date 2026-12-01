@@ -2,7 +2,7 @@
 
 ## Hosting decision (HOME-259)
 
-The proposed public endpoint is `https://scotland-mcp.jomcgi.dev`. The shorter
+The public endpoint is `https://scotland-mcp.jomcgi.dev`. The shorter
 `mcp.jomcgi.dev/mcp` already serves authenticated Context Forge clients.
 Use the factory cluster with the existing stateless Go binary and R2 reader.
 
@@ -26,14 +26,16 @@ The factory route is public, with no sign-in, as Joe decided
 ([HOME-259 #comment-3908](https://factory-plan.jomcgi.dev/factory/issue/HOME-259#comment-3908)).
 Its route-level SecurityPolicy replaces the gateway OIDC policy with the hub's
 origin rules, and native Envoy rate limits match the hub's. The factory tunnel
-publishes scotland-mcp.jomcgi.dev. The cutover is staged
-([HOME-259 #comment-3953](https://factory-plan.jomcgi.dev/factory/issue/HOME-259#comment-3953)).
-The plugin, the site's Scotland page and its catalog point at the new hostname
-(#8338). The jomcgi-site Worker answers `jomcgi.dev/scotland/mcp` and
-`/scotland/v1/*` with a 308 to the same path on scotland-mcp.jomcgi.dev
-(HOME-475). HOME-540 scales the hub copy to zero: `deploy/values.yaml` gives
-it zero pods, no autoscaler and no route, and `factory/values.yaml` restores
-the factory copy's autoscaler.
+publishes scotland-mcp.jomcgi.dev. The plugin, the site's Scotland page and its
+catalog point at this hostname. The jomcgi-site Worker redirects the legacy
+`jomcgi.dev/scotland/mcp` and `/scotland/v1/*` paths to `/mcp` and `/v1/*`
+on scotland-mcp.jomcgi.dev with HTTP 308.
+
+The factory Argo CD Application `scotland-connector` deploys to the in-cluster
+`scotland-connector` namespace. Helm reads [deploy/values.yaml](deploy/values.yaml)
+first, then applies [factory/values.yaml](factory/values.yaml) as overrides.
+The base replica and autoscaler settings describe the retired hub deployment.
+See the [Application manifest](deploy/application.yaml).
 
 **Cutover record (HOME-540 criterion 1).** Prod synced jomcgi-site chart 0.51.1
 (#8375) at 2026-11-20 07:58:01Z, with the last sync Succeeded. The probes below
@@ -58,29 +60,6 @@ content-type: application/json
  "serverInfo": {"name": "scotland-connector", "title": "Scotland outdoors", "version": "0.60.51"},
  "capabilities": {"tools": {}}, "instructions": "Read-only answers to Scottish outdoor trip questions from fo…"}}
 ```
-
-After the hub copy reaches zero, run the same three probes again. Both legacy
-paths must still answer 308. The `initialize` request above must answer
-HTTP 200 with a JSON-RPC `result` that names `serverInfo.name`
-`scotland-connector` and the requested `protocolVersion`.
-
-**Hub copy rollback.** Do not restore the replica ignore in the same change as
-the replica count. The HPA does not scale a Deployment whose desired count is
-zero, so an ignore that Argo CD applies first keeps the live zero. Use this
-order:
-
-1. Revert the values part of HOME-540 (`replicas`, `autoscaling` and `route` in
-   `deploy/values.yaml`, and the overrides in `factory/values.yaml`). Keep the
-   hub Application without `ignoreDifferences` on `/spec/replicas`, so Argo CD
-   applies the chart's replica count.
-2. On the hub, check that `kubectl -n scotland-connector get deploy
-   scotland-connector` shows ready pods, that the HPA exists, and that the
-   HTTPRoute is accepted.
-3. Then, in a second PR, restore the `/spec/replicas` ignore and
-   `RespectIgnoreDifferences` on the hub Application.
-4. Only with a ready hub backend, remove the two Worker route patterns
-   (`projects/jomcgi-site/README.md`, "Scotland and drafts migration"), so the legacy
-   paths reach the hub again.
 
 ## Shape
 
