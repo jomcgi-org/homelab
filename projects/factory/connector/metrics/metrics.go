@@ -51,16 +51,20 @@ type Metrics struct {
 
 // DispatchSnapshot holds the queue gauges for a single scrape.
 type DispatchSnapshot struct {
-	BusyRuns       *prometheus.GaugeVec
-	DispatchedRuns *prometheus.GaugeVec
-	RunnableRuns   prometheus.Gauge
+	UnresolvedPRCreates     prometheus.Gauge
+	OldestPRCreateTimestamp prometheus.Gauge
+	BusyRuns                *prometheus.GaugeVec
+	DispatchedRuns          *prometheus.GaugeVec
+	RunnableRuns            prometheus.Gauge
 }
 
 func NewDispatchSnapshot() *DispatchSnapshot {
 	return &DispatchSnapshot{
-		BusyRuns:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_busy_runs", Help: "Runs occupying scheduler slots by agent."}, []string{"agent"}),
-		DispatchedRuns: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_dispatched_runs", Help: "Runs currently dispatched by agent."}, []string{"agent"}),
-		RunnableRuns:   prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_runnable_runs", Help: "Queued runs without an admission, work item or grant block."}),
+		UnresolvedPRCreates:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_unresolved_pr_creates", Help: "Review items with an unacknowledged PR create."}),
+		OldestPRCreateTimestamp: prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_pr_create_timestamp_seconds", Help: "Unix timestamp of the oldest unacknowledged review PR create, or zero."}),
+		BusyRuns:                prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_busy_runs", Help: "Runs occupying scheduler slots by agent."}, []string{"agent"}),
+		DispatchedRuns:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_dispatched_runs", Help: "Runs currently dispatched by agent."}, []string{"agent"}),
+		RunnableRuns:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_runnable_runs", Help: "Queued runs without an admission, work item or grant block."}),
 	}
 }
 

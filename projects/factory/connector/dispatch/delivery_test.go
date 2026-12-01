@@ -766,6 +766,36 @@ func TestStoppedCreateAppearsAfterTimeout(t *testing.T) {
 	checkPending(false)
 }
 
+func TestUnresolvedPRCreateMetrics(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-1", "fix: one")
+	v.gh.rejectCreate = &github.HTTPError{Status: 503}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	check := func(count, timestamp float64) {
+		t.Helper()
+		if err := v.e.RefreshDispatchMetrics(v.ctx, v.snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if got := testutil.ToFloat64(v.snapshot.UnresolvedPRCreates); got != count {
+			t.Fatalf("unresolved creates = %v, want %v", got, count)
+		}
+		if got := testutil.ToFloat64(v.snapshot.OldestPRCreateTimestamp); got != timestamp {
+			t.Fatalf("oldest timestamp = %v, want %v", got, timestamp)
+		}
+	}
+	check(1, float64(v.cfg.Now().Unix()))
+	if _, err := v.gh.CreatePullRequest(v.ctx, "jomcgi-org/homelab", github.NewPullRequest{Head: "factory/HL-7", Base: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	v.clk.Advance(time.Minute)
+	v.tick(v.e)
+	check(0, 0)
+}
+
 func TestRejectedCreateClearsPendingHandoff(t *testing.T) {
 	for name, rejection := range map[string]error{
 		"remote":    &github.HTTPError{Status: 422},

@@ -462,6 +462,13 @@ groups:
   - name: factory-dispatch
     interval: 10s
     rules:
+      - alert: FactoryUnresolvedPRCreate
+        expr: time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0) > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "Factory has waited over 15 minutes to find a pull request after creation"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
       - record: factory_connector:runnable_runs:max
         # An unavailable queue breaks the observed stall window.
         expr: max(factory_connector_runnable_runs{job="factory-connector"}) or vector(0)

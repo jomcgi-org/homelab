@@ -571,6 +571,19 @@ func (e *Engine) RefreshDispatchMetrics(ctx context.Context, snapshot *metrics.D
 		total += runnable
 	}
 	snapshot.RunnableRuns.Set(float64(total))
+	// Stopped items use this column to schedule reconciliation.
+	var count int
+	var oldest sql.NullTime
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT count(*), min(pr_create_check_at) FROM work_item
+ WHERE state = 'review' AND pr_create_check_at IS NOT NULL`).Scan(&count, &oldest); err != nil {
+		return err
+	}
+	snapshot.UnresolvedPRCreates.Set(float64(count))
+	timestamp := float64(0)
+	if oldest.Valid {
+		timestamp = float64(oldest.Time.Unix())
+	}
+	snapshot.OldestPRCreateTimestamp.Set(timestamp)
 	return nil
 }
 
