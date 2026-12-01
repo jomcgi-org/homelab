@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
+
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
@@ -149,5 +151,56 @@ func TestWarningAgeUsesRequestClockWithinHour(t *testing.T) {
 	y, _ := json.Marshal(plain.Data.(connector.LightResult).Days)
 	if string(x) != string(y) {
 		t.Fatal("warnings changed geometry or cloud support")
+	}
+}
+
+func TestOtherDatesKeepSelectedSiteRegion(t *testing.T) {
+	// The neighbour has more clear hours on the alternative night.
+	sites := strings.Replace(fixture.Sites, `"warning_region":"gr","lat":57.10,"lon":-3.90`, `"warning_region":"he","lat":57.301,"lon":-3.70`, 1)
+	sites = strings.Replace(sites, `{"time":"2026-10-19T23:00:00+00:00","cloud_area_fraction":8.0,"dark":true}`, `{"time":"2026-10-20T21:00:00Z","dark":true},{"time":"2026-10-20T22:00:00Z","dark":true},{"time":"2026-10-20T23:00:00Z","dark":true}`, 1)
+	sites = strings.Replace(sites, `"clear_twilight_hours":30`, `"clear_twilight_hours":3`, 1)
+	ds, err := stars.Parse([]byte(sites), []byte(fixture.History), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := fixture.Service(true)
+	svc.Data = fixture.Source{DS: ds}
+	snap := warningSnapshot("Amber")
+	item := &snap.Regions[2].Items[0]
+	item.Description = strings.Replace(item.Description, "1600 Mon 19", "1600 Tue 20", 1)
+	svc.WarningsData = warningSource{snap}
+	lat, lon := 57.30, -3.70
+	e, err := svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "stargaze", Date: "2026-10-19", Lat: &lat, Lon: &lon}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := e.Data.(connector.CheckResult).Items[0]
+	if result.Night == nil || result.Night.SiteID != "scotland-0001" {
+		t.Fatal(result)
+	}
+	for _, day := range result.OtherDays {
+		if day.Date == "2026-10-20" {
+			t.Fatal("neighbour supplied an alternative for the warned site", day)
+		}
+	}
+}
+
+func TestEmptyPlanExplainsWarningExclusion(t *testing.T) {
+	svc := fixture.Service(true)
+	ds := fixture.WalkDataset()
+	ds.Walks[0], ds.Walks[1] = ds.Walks[1], ds.Walks[0]
+	ds.Walks[0].WarningRegion = "he"
+	svc.Walks = fixture.WalkSource{DS: ds}
+	snap := warningSnapshot("Amber")
+	svc.WarningsData = warningSource{snap}
+	lat, lon, date := 57.17, -3.67, "2026-10-20"
+	e, err := svc.Plan(connector.PlanParams{Lat: &lat, Lon: &lon, From: &date, To: &date, Activities: []string{"walk"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := e.Data.(connector.PlanResult).Days[0]
+	item := snap.Regions[2].Items[0]
+	if len(day.Walks) != 0 || !strings.Contains(day.WalkNote, item.Description) || !strings.Contains(day.WalkNote, item.Link) {
+		t.Fatal(day)
 	}
 }

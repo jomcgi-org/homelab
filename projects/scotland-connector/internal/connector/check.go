@@ -282,7 +282,7 @@ func (s *Service) checkNight(ds *stars.Dataset, cp checkPlan, now time.Time, scr
 	today := stars.FirstNight(now)
 	last := stars.NightDay(ds.HourlyUntil)
 	r.OtherDays = otherDays(today, cp.day, last, func(night int32) (verdict.Verdict, string) {
-		ws := ds.Windows(stars.WindowsQuery{Lat: best.Lat, Lon: best.Lon, RadiusKm: 0.5, Nights: 1, Night: night, Limit: 1, Now: now})
+		ws := ds.Windows(stars.WindowsQuery{SiteID: best.SiteID, Lat: best.Lat, Lon: best.Lon, RadiusKm: 0.5, Nights: 1, Night: night, Limit: 1, Now: now})
 		if len(ws) == 0 {
 			return verdict.Unknown, ""
 		}

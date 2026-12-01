@@ -34,6 +34,8 @@ func NightName(day int32) string {
 
 // WindowsQuery asks for the best sites near a point over the next few nights.
 type WindowsQuery struct {
+	// SiteID restricts follow-up assessments to the originally selected site.
+	SiteID   string
 	Lat, Lon float64
 	RadiusKm float64
 	Nights   int
@@ -180,6 +182,9 @@ func (d *Dataset) Windows(q WindowsQuery) []Window {
 	// sorted window of k beats sorting every candidate in a wide radius.
 	top := make([]Window, 0, q.Limit+1)
 	d.visit(q.Lat, q.Lon, q.RadiusKm, func(site *Site, dist float64) {
+		if q.SiteID != "" && q.SiteID != site.ID {
+			return
+		}
 		until := site.Horizon(d.HourlyUntil)
 		w := Window{Site: site, DistanceKm: dist}
 		hours := site.Hours

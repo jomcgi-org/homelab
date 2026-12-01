@@ -244,6 +244,7 @@ func walksInRange(ds *walks.Dataset, q PlanQuery) []walkCandidate {
 func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int32, now time.Time, screens ...*warningScreen) ([]WalkOption, string) {
 	var top []walkCandidate // the best q.Limit that fit, best first
 	var unknown *walks.Walk
+	var warningExclusion string
 	screen := firstScreen(screens)
 	ask := walkAsk{lim: q.WeatherLimits.walks(), warnings: screen}
 	for _, c := range inRange {
@@ -251,7 +252,12 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 		d := ds.DayWithin(w, day, now, ask.lim)
 		v := w.Verdict(d)
 		if screen != nil {
-			v, _ = screen.walk(day, w, w.Assess(d, ds.HourlyUntil))
+			weather := w.Assess(d, ds.HourlyUntil)
+			var reason string
+			v, reason = screen.walk(day, w, weather)
+			if warningExclusion == "" && (weather.Verdict == verdict.Go || weather.Verdict == verdict.Marginal) && (v == verdict.No || v == verdict.Unknown) {
+				warningExclusion = reason
+			}
 		}
 		if v != verdict.Go && v != verdict.Marginal {
 			if v == verdict.Unknown && unknown == nil {
@@ -265,6 +271,8 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	switch {
 	case len(inRange) == 0:
 		return nil, fmt.Sprintf("No walk starts within %.0f km that matches the filters.", q.RadiusKm)
+	case len(top) == 0 && warningExclusion != "":
+		return nil, warningExclusion
 	case len(top) == 0 && unknown != nil:
 		// An unknown day may yet be good, so it outranks "none fits".
 		o, _ := walkOption(ds, unknown, day, now, ask)
