@@ -2,7 +2,9 @@ package reaper
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -94,4 +96,23 @@ func RecordCapacity(ctx context.Context, lease *Lease, pods core.PodsGetter, poo
 		return err
 	}
 	return lease.record(ctx, caps)
+}
+
+// ApplyCensus publishes capacity and updates worker costs for one pass.
+// It returns nil when the writer must acquire a new lease next pass.
+func (l *Lease) ApplyCensus(ctx context.Context, log *slog.Logger, pods core.PodsGetter, pools []Pool, demand *Demand) *Lease {
+	census, fresh := demand.Latest()
+	if !fresh {
+		return l
+	}
+	if err := RecordCapacity(ctx, l, pods, pools, census.Busy); errors.Is(err, ErrNotLeader) {
+		l.Close()
+		return nil
+	} else if err != nil {
+		log.Error("worker pool capacity", "error", err)
+	}
+	if err := ProtectBusyWorkers(ctx, pods, pools, census.Pods); err != nil {
+		log.Error("worker deletion cost", "error", err)
+	}
+	return l
 }

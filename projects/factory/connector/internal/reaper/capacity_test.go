@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -93,4 +94,52 @@ func pgtestDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { db.Close() })
 	return db
+}
+
+func TestApplyCensusDropsStaleLeaseBeforePatchingWorkers(t *testing.T) {
+	ctx := context.Background()
+	db := pgtestDB(t)
+	acquire := func() *Lease {
+		t.Helper()
+		lease, err := TryLease(ctx, db)
+		if err != nil || lease == nil {
+			t.Fatalf("acquire lease: %v, %v", lease, err)
+		}
+		t.Cleanup(func() { lease.Close() })
+		return lease
+	}
+	pool := Pool{"factory-r-homelab", "homelab-codex"}
+	pools := []Pool{pool}
+	freed := worker("freed", pool.Name, corev1.PodRunning, corev1.ConditionTrue, false)
+	freed.Annotations = map[string]string{deletionCost: "1"}
+	busy := worker("busy", pool.Name, corev1.PodRunning, corev1.ConditionTrue, false)
+	client := fake.NewSimpleClientset(freed, busy)
+	demand := NewDemand(nil)
+	demand.Observe(Snapshot{Busy: map[Pool]int{}})
+	stale := acquire()
+	if _, err := db.Exec("UPDATE reaper_writer SET epoch = epoch + 1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := stale.ApplyCensus(ctx, slog.Default(), client.CoreV1(), pools, demand); got != nil {
+		t.Fatal("pass retained stale lease")
+	}
+	if err := stale.conn.PingContext(ctx); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("stale lease connection: %v", err)
+	}
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "patch" {
+			t.Fatalf("stale pass sent %v", action)
+		}
+	}
+
+	current := acquire()
+	demand.Observe(Snapshot{Busy: map[Pool]int{pool: 1}, Pods: map[Pool]map[string]struct{}{pool: {"busy": {}}}})
+	if got := current.ApplyCensus(ctx, slog.Default(), client.CoreV1(), pools, demand); got != current {
+		t.Fatal("pass dropped current lease")
+	}
+	for name, want := range map[string]string{"freed": "0", "busy": "1"} {
+		if got := costOf(t, client, pool.Namespace, name); got != want {
+			t.Errorf("deletion cost of %s = %q, want %q", name, got, want)
+		}
+	}
 }
