@@ -11,6 +11,23 @@ path. The Codex driver uses `turn/start` for accepted input.
 [Runtime admission](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/go/harness/runtime/a2a/executor.go#L729-L754) ·
 [Codex driver](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/go/harness/codex/internal/driver/process.go)
 
+## Observed steering behavior
+
+The pinned runtime's CI ran `TestBusyAndCancellation` in the A2A executor
+package. The first message enters a runner that blocks until cancellation.
+While it is running, a second `Execute` with a fresh task ID returns
+`errBusy`. The runner is entered only once (a second entry would close the
+same channel twice and fail the test). Canceling the first task lets that
+runner return. This supports queuing steering for a **new turn** after
+completion. The test uses a fake model runner and exercises the real
+executor. [Passing job](https://github.com/jomcgi-org/kagent/actions/runs/46127430919/job/140925030386) ·
+[Test selection](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/.github/workflows/jomcgi-images.yaml#L30-L38) ·
+[Test assertions](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/go/harness/runtime/a2a/executor_test.go#L306-L331)
+
+Running the admission probe below against that same revision printed
+`active: both sends refused; idle: new task admitted` (exit 0). It also
+checks the attempt to target the current task by ID.
+
 ## Reproduce the admission test
 
 With Git, Go and a checkout of jomcgi-org/kagent as the working directory,
