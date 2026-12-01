@@ -464,6 +464,16 @@ groups:
 
   - name: factory-connector
     rules:
+      - alert: FactoryPlannerBreakerOpen
+        expr: max by (schedule) (factory_connector_planner_breaker_open{job="factory-connector"}) == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "Planner breaker open for {{ $labels.schedule }}"
+          action: "Inspect recent planner runs and reset the schedule if appropriate."
+          threshold: "1"
+          graph: 'max(factory_connector_planner_breaker_open{schedule={{ printf "%q" $labels.schedule }}})'
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/connector/planner.md"
       - alert: FactoryItsaplanOutage
         expr: max by (phase) (factory_connector_itsaplan_unavailable{job="factory-connector"}) == 1
         for: 10m

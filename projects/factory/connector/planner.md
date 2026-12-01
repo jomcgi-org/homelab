@@ -25,7 +25,7 @@ flowchart TD
   schedule, a disabled schedule or one with no prompt is refused.
 - **Admission.** `admit_planner_run` runs before any model call. It refuses a
   run during a schedule's minimum interval, while another run is active, or
-  after four consecutive low-yield runs. A refused run gets a successful result
+  while its low-yield score is four. A refused run gets a successful result
   that says it was not admitted. The claim, the admission and the run's
   itsaplan ID commit in one transaction. A redelivered claim finds its row and
   starts nothing (invariant HOME-40-1).
@@ -62,3 +62,15 @@ connector quotes and sanitizes planner text so it cannot close its evidence
 block. Copied text stays quoted evidence. The rule is [REVIEW.md](../REVIEW.md) "Planner
 exception". A single planner slot keeps a runaway schedule from taking coding
 capacity.
+
+After four consecutive low-yield completions, a schedule can retry once
+when six hours have passed since admission. If that retry also yields
+nothing, the breaker stays open until a useful outcome or operator reset.
+When FactoryPlannerBreakerOpen fires, inspect the schedule's recent runs.
+To clear its score immediately, connect to the connector database as an
+operator with schedule write access and run the following with the affected
+schedule name. The function returns true when the schedule exists.
+
+```sql
+SELECT reset_planner_breaker('delivery-health');
+```
