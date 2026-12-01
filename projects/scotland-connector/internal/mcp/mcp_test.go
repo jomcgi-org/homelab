@@ -567,7 +567,7 @@ func TestReferenceDiscovery(t *testing.T) {
 			for _, entry := range call("tools/list", "", "").Result["tools"].([]any) {
 				toolNames = append(toolNames, entry.(map[string]any)["name"].(string))
 			}
-			if got := strings.Join(toolNames, ","); got != "outlook,light,plan,check" {
+			if got := strings.Join(toolNames, ","); got != "outlook,light,aurora,plan,check" {
 				t.Fatalf("tools/list returned %s", got)
 			}
 			listed := call("prompts/list", "", "").Result["prompts"].([]any)
