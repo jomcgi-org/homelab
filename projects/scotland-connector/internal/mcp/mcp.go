@@ -98,15 +98,17 @@ func (h *Handler) aurora() bool { return h.svc.AuroraData != nil }
 
 // tools is the tool list this deployment serves. tools/call still answers a
 // client holding an older list that names aurora.
-func (h *Handler) tools() []Tool {
-	if h.aurora() {
-		return Tools
-	}
+func (h *Handler) tools(version string) []Tool {
+	auroraEnabled := h.aurora()
 	out := make([]Tool, 0, len(Tools))
 	for _, t := range Tools {
-		if t.Name != "aurora" {
-			out = append(out, t)
+		if t.Name == "aurora" && !auroraEnabled {
+			continue
 		}
+		if version != "2025-03-26" {
+			t.OutputSchema = outputSchemas[t.Name]
+		}
+		out = append(out, t)
 	}
 	return out
 }
@@ -436,7 +438,7 @@ func (h *Handler) dispatch(r *http.Request, e era, req request) (any, int, *rpcE
 		}
 		return nil, notFound, &rpcError{Code: -32002, Message: "Unknown resource"}
 	case "tools/list":
-		out := map[string]any{"tools": h.tools()}
+		out := map[string]any{"tools": h.tools(e.version)}
 		if e.modern {
 			out["ttlMs"] = 3600000
 			out["cacheScope"] = "public"

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	_ "embed"
 	"encoding/json"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
@@ -8,11 +9,12 @@ import (
 
 // Tool is one MCP tool definition as tools/list returns it.
 type Tool struct {
-	Name        string          `json:"name"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-	Annotations Annotations     `json:"annotations"`
+	Name         string          `json:"name"`
+	Title        string          `json:"title"`
+	Description  string          `json:"description"`
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
+	Annotations  Annotations     `json:"annotations"`
 }
 
 // Annotations are the behaviour hints the Claude directory requires.
@@ -29,6 +31,19 @@ func readOnly(title string) Annotations {
 	// nothing outside the service is reached at call time.
 	return Annotations{Title: title, ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: false}
 }
+
+//go:generate python3 generate_schemas.py
+//go:generate prettier --write output_schemas.json
+//go:embed output_schemas.json
+var outputSchemaJSON []byte
+
+var outputSchemas = func() map[string]json.RawMessage {
+	var schemas map[string]json.RawMessage
+	if err := json.Unmarshal(outputSchemaJSON, &schemas); err != nil {
+		panic(err)
+	}
+	return schemas
+}()
 
 // Tools is the fixed tool list, in a deterministic order.
 var Tools = []Tool{
