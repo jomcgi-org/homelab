@@ -474,6 +474,13 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
   expect(document.querySelector(".facts")?.textContent).toBe(
     "Shipped Opened 1 May 2030, merged 36 hours later, in one session of one turn.",
   );
+  // The pull request is one row under the title, which opens it on GitHub.
+  const prs = screen.getByRole("list", { name: "Pull requests" });
+  expect(prs.textContent).toContain("Pull request #900004");
+  expect(prs.textContent).toContain("Merged 2 May 2030");
+  expect(within(prs).getByRole("link").getAttribute("href")).toBe(
+    "https://github.com/jomcgi-org/homelab/pull/900004",
+  );
   expect(document.querySelector(".turn-excerpt")?.textContent).toBeTruthy();
   // The exporter's default text does not repeat under its own heading.
   expect(screen.queryByText("Pull request merged")).toBeNull();

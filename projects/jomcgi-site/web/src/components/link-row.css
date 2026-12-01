@@ -1,0 +1,12 @@
+/* A list of LinkRow. The rows sit on the text's edge; the pointer's band
+ * reaches a little past it, so the text does not move. */
+.link-rows {
+  list-style: none;
+  margin: 0 -0.5rem;
+  padding: 0;
+  max-width: 34rem;
+}
+.link-rows > .link-row {
+  max-width: none;
+  border-radius: var(--radius-element);
+}
