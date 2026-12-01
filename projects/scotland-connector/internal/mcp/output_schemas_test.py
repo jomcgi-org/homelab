@@ -29,3 +29,32 @@ def test_check_structured_content():
             },
         }
     )
+
+
+def test_aurora_structured_content_with_missing_weather_hours():
+    at = "2026-12-01T23:00:00Z"
+    schema = json.loads(OUTPUT.read_text())["aurora"]
+    Draft202012Validator(schema).validate(
+        {
+            "data": {
+                "at": at,
+                "policy": "aurora-point-v1",
+                "verdict": "unknown",
+                "why": "Missing weather hours",
+                "weather": {"issued_at": at, "collected_at": at, "hours": None},
+                "evidence": {
+                    source: {"status": "unknown", "why": "No supporting sample"}
+                    for source in ("noaa", "weather", "terrain", "darkness")
+                },
+            },
+            "meta": {
+                "api_version": "v1",
+                "generated_at": at,
+                "as_of": at,
+                "forecast_fetched_at": None,
+                "data_version": "fixture",
+                "method_url": "/v1/method",
+                "sources": [],
+            },
+        }
+    )
