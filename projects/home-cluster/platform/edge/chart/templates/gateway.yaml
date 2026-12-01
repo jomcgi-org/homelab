@@ -26,6 +26,20 @@ metadata:
   name: edge
   namespace: {{ .Release.Namespace }}
 spec:
+  telemetry:
+    accessLog:
+      settings:
+        - format:
+            type: JSON
+            # Share credentials travel in the request target, including after rewrite.
+            json:
+              route: "%ROUTE_NAME%"
+              status: "%RESPONSE_CODE%"
+              request_id: "%REQ(X-REQUEST-ID)%"
+          sinks:
+            - type: File
+              file:
+                path: /dev/stdout
   provider:
     type: Kubernetes
     kubernetes:

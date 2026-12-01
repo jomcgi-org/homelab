@@ -915,3 +915,22 @@ def test_kagent_hostname_is_owned_and_published():
             ],
         }
     ]
+
+
+def test_edge_access_log(docs):
+    access_log = docs["EnvoyProxy", "edge"]["spec"]["telemetry"]["accessLog"]
+    assert access_log == {
+        "settings": [
+            {
+                "format": {
+                    "type": "JSON",
+                    "json": {
+                        "route": "%ROUTE_NAME%",
+                        "status": "%RESPONSE_CODE%",
+                        "request_id": "%REQ(X-REQUEST-ID)%",
+                    },
+                },
+                "sinks": [{"type": "File", "file": {"path": "/dev/stdout"}}],
+            }
+        ]
+    }
