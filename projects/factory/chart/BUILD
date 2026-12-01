@@ -53,6 +53,12 @@ helm_chart(
     ],
 )
 
+alias(
+    name = "collector_test_chart",
+    actual = ":chart.package",
+    visibility = ["//projects/home-cluster/platform/otel-collector/chart:__pkg__"],
+)
+
 # Kept here, not generated from deploy/application.yaml, because gazelle
 # resets chart visibility otherwise.
 argocd_app(
