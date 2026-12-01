@@ -509,9 +509,14 @@ export function StoryPage({
             <article className="chapter" key={goal.goalId}>
               <div className="section-band">
                 <h3>
-                  <a href={paths.goal(goal.goalId)}>
+                  <Link
+                    href={paths.goal(goal.goalId)}
+                    type="inherit"
+                    weight="semibold"
+                    color="inherit"
+                  >
                     {projectName(goal.goalId, goal.title)}
-                  </a>
+                  </Link>
                 </h3>
                 <Status state={goal.state} />
               </div>
@@ -731,7 +736,14 @@ export function GoalPage({
           .filter(({ issue }) => !issue)
           .map(({ key }) => (
             <div key={key}>
-              <a href={paths.issue(key)}>{key}</a>
+              <Link
+                href={paths.issue(key)}
+                type="inherit"
+                color="inherit"
+                hasUnderline
+              >
+                {key}
+              </Link>
               <NotAvailable label={`Issue ${key}`} />
             </div>
           ))}
@@ -1256,10 +1268,15 @@ export function SessionPage({
         {!turns.length && <p>No turns published yet.</p>}
       </div>
       <p id="transcript-end" tabIndex={-1}>
-        <a href={paths.issue(session.issueKey)}>
+        <Link
+          href={paths.issue(session.issueKey)}
+          type="inherit"
+          color="inherit"
+          hasUnderline
+        >
           <Arrow to="left" />
           Back to {session.issueKey}
-        </a>
+        </Link>
       </p>
     </>
   );
@@ -1313,7 +1330,14 @@ function Page({
           {Object.entries(snapshot.goals).map(([id, goal]) => (
             <article className="chapter" key={id}>
               <h3>
-                <a href={paths.goal(id)}>{projectName(id, goal?.title)}</a>
+                <Link
+                  href={paths.goal(id)}
+                  type="inherit"
+                  color="inherit"
+                  hasUnderline
+                >
+                  {projectName(id, goal?.title)}
+                </Link>
               </h3>
               {goal ? (
                 <Narrative paragraphs={goal.chapter} stats={{}} />

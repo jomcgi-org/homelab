@@ -904,6 +904,12 @@
 .factory #transcript-end {
   margin-top: 1.25rem;
 }
+/* An Astryx Link wraps its words in one span; keep an arrow on their line. */
+.factory :is(#transcript-end, .event-heading) a > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
 .factory #transcript-end a {
   display: inline-flex;
   align-items: center;
