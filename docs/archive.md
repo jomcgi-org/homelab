@@ -10,6 +10,7 @@ hub restore drill uses it.
 
 | Project | What it was | Removed in | Source | Replaced by |
 |---|---|---|---|---|
+| design-system | Hub frontend Svelte components and CSS tokens | HOME-986 | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/design-system) | Frontend-local Astryx styles |
 | embervm | Firecracker agent substrate for the hub | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/embervm) | ate (`projects/platform-factory/substrate`) |
 | firecracker | Guest images and utilities for Firecracker VMs | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/firecracker) | ate |
 | model-bench | CLI that ran agent task fixtures and ranked models | [#8720](https://github.com/jomcgi-org/homelab/pull/8720) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/model-bench) | Production trial arms (HOME-244) |

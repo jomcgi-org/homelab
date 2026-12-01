@@ -59,7 +59,7 @@ current state, its direction and the reasons.
 - [**Public site**](projects/jomcgi-site/): static Astryx pages on a Cloudflare Worker. It replaced the monolith's public pages.
 - [**Trips**](projects/trips/) stages a Go service for private photo uploads and a daily export of approved trip points and photo derivatives.
 - [**Scotland connector**](projects/scotland-connector/): Go service that answers Scottish dark-sky and walk-weather questions over REST and MCP.
-- [**Design system**](projects/design-system/): the shared `--ds-*` token contract the frontends build against.
+- Both frontends use Astryx with local styles. See the [public site palette](projects/jomcgi-site/web/src/palette.css) and [factory landing palette](projects/factory-landing/web/src/palette.css).
 - [**Build system**](bazel/): Bazel rules for Helm and OCI images. Builds run remotely on BuildBuddy.
 - **Retired hub code**: the monolith (knowledge graph, Discord bot, private apps) and its public tier, EmberVM, the Firecracker guests, oom-inference, the OCI Model Cache operator, Sextant, model-bench and the GKE hub overlays were deleted with the hub (HOME-262). Tag [`hub-final`](https://github.com/jomcgi-org/homelab/tree/hub-final) keeps them; [docs/archive.md](docs/archive.md) indexes each one.
 
@@ -106,8 +106,7 @@ projects/               # Services, operators and sites, each with its deploy co
 ├── factory-storyboard/ #   Public factory snapshot schema and invented fixtures
 ├── hikes/              #   Factory jobs that publish WalkHighlands routes and daylight forecasts
 ├── jomcgi-site/        #   Public jomcgi.dev: static Astryx pages on a Cloudflare Worker
-├── scotland-connector/ #   Scottish dark-sky and walk-weather service
-└── design-system/      #   Shared design tokens
+└── scotland-connector/ #   Scottish dark-sky and walk-weather service
 bazel/                  # Build rules, tools and images
 docs/                   # Cross-domain documentation and runbooks
 ```
