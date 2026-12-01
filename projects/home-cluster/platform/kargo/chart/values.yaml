@@ -1,58 +1,8 @@
-# Kargo owns chart revisions for the pipelines listed under promotion.pipelines.
-# The one pipeline below served the retired hub; values-factory.yaml turns
-# promotion off on the factory.
-#
-# Everything not needed for that is off, because each enabled integration
-# widens the controller's RBAC and the chart's own docs say explicitly
-# disabling is preferable to leaving an integration on and unused.
 kargo:
   api:
-    # The UI at private.jomcgi.dev/app/kargo. Off until now because it needed
-    # TLS, an ingress and an auth decision; all three are answered below and
-    # none of them cost a new credential.
-    enabled: true
-    host: private.jomcgi.dev
-    # Requires >= v1.11.0. The API server ALWAYS serves at the root, so the
-    # gateway strips this prefix before forwarding; basePath only tells the
-    # server what to put in issued URLs and what to inject as
-    # window.__KARGO_BASE_PATH__ for the UI to compose absolute links with.
-    basePath: /app/kargo
-    tls:
-      # Plain HTTP in-cluster: Cloudflare terminates TLS at the edge and the
-      # gateway talks to a Service, so a self-signed cert here would only give
-      # the gateway something it has to be told to distrust.
-      enabled: false
-      # LOAD-BEARING, and the one setting in this block still honoured when
-      # tls.enabled is false. Without it every URL the server issues is
-      # http://, including ADMIN_ACCOUNT_TOKEN_ISSUER and the OIDC redirect,
-      # while the browser arrives over https://. That mismatch presents as a
-      # login redirect loop or a rejected token, with nothing anywhere
-      # mentioning a protocol.
-      terminatedUpstream: true
+    enabled: false
     adminAccount:
-      # No local password. authentik is the identity provider, so a second
-      # credential here would be one more thing to hold, rotate and leak.
       enabled: false
-    oidc:
-      enabled: true
-      # authentik derives the issuer from the APPLICATION slug, not the
-      # provider name. Must match blueprints/kargo-auth.yaml's `slug: kargo`.
-      issuerURL: https://auth.jomcgi.dev/application/o/kargo/
-      clientID: kargo
-      admins:
-        # authentik emits `groups` in the default profile scope, which the
-        # blueprint's property_mappings include. This is Kargo's OWN authz,
-        # separate from authentik's policy binding: authentik decides who may
-        # obtain a token, this decides what a token holder may do. Both name
-        # homelab-admin so neither alone grants production promotion rights.
-        claims:
-          groups:
-            - homelab-admin
-      dex:
-        # Kargo bundles Dex to adapt IDPs that cannot do PKCE. authentik can,
-        # so Kargo talks to it directly and this stays off: Dex would be a
-        # second identity hop and a second thing to upgrade.
-        enabled: false
     rollouts:
       integrationEnabled: false
 
@@ -74,79 +24,11 @@ kargo:
       # leaving it on to be auto-detected as absent.
       integrationEnabled: false
 
-# The promotion pipeline. Gated so the controller can land and be observed
-# before it is given anything to promote.
-#
-# Named `promotion` rather than `devPromotion` since it acquired a production
-# stage. A key called devPromotion that owns the production Application is the
-# same class of trap this chart's templates already warn about twice: a name
-# that reads narrower than what it controls.
+# Configure pipelines explicitly before enabling promotion.
 promotion:
-  enabled: true
-  # Written out because the CRD server-side defaults all three, and a field the
-  # chart omits but the API server sets is a diff ArgoCD can never close. The
-  # Warehouse sat permanently OutOfSync from the first install because of it.
-  #
-  # That is not cosmetic, and the failure it caused is worth the comment.
-  # selfHeal responds to drift by syncing ONLY the drifted resources, so a
-  # resource that can never converge emits a continuous stream of targeted
-  # single-resource syncs. Each one preempts the full sync, which then dies
-  # before reaching wave 1. Stage/prod was planned (`nil->obj`) and never
-  # applied, seven seconds before a Warehouse-only sync replaced the operation,
-  # and the Application reported Succeeded throughout because that targeted
-  # sync did succeed.
-  #
-  # So one unconvergeable resource starves every other resource in the same
-  # Application, with a green status the whole time. Values match what the API
-  # server sets; changing them here is fine, omitting them is not.
+  enabled: false
   warehouseInterval: 5m0s
   freightCreationPolicy: Automatic
-  # REVISION-AWARE HEALTH GATE (#4745), staged and OFF. When enabled, every
-  # Stage that carries a `revisionURL` gains an `http` step after argocd-wait
-  # that polls that URL until its JSON body reports
-  # `chart_version == <the Freight's chart version>`, which closes the
-  # argocd-wait residual race (a Healthy computed against the pre-apply pods)
-  # without Argo Rollouts. The step's construction is the conformance step's,
-  # minus the verdict; see templates/promotion.yaml.
-  #
-  # Off, and no pipeline below sets revisionURL since the hub monolith was
-  # deleted (HOME-262). Turn it on only with a workload whose /healthz carries
-  # chart_version; otherwise every promotion polls until verdictTimeout, then
-  # fails. The step is rendered nowhere while this is false.
   revisionGate:
     enabled: false
-  # One entry per workload whose chart version Kargo owns. Adding a workload
-  # here is the whole change: the template is generic and this is the only
-  # copy of it, so a second pipeline cannot drift from the first.
-  #
-  # waitTimeout is PER PIPELINE, not shared, and that is measured rather than
-  # tidy. A healthy EmberVM roll (pipeline removed in HOME-476) took 12m50s,
-  # so a shared 10m0s would have failed it. A gate that reds a healthy rollout
-  # teaches the operator that red means nothing. Any new pipeline needs its
-  # own measurement, not this default.
-  pipelines:
-    - name: scotland-connector
-      warehouse: scotland-connector-chart
-      project: kargo-scotland-connector
-      chartRepo: oci://ghcr.io/jomcgi/homelab/charts/scotland-connector
-      # Floor at the first published version, the hub Application's bootstrap
-      # pin, so the first promotion is forward-only.
-      semverConstraint: ">=0.1.3"
-      discoveryLimit: 20
-      appSourceRepo: ghcr.io/jomcgi/homelab/charts
-      appSourceChart: scotland-connector
-      desiredRevisionExpr: "${{ chartFrom('oci://ghcr.io/jomcgi/homelab/charts/scotland-connector').Version }}"
-      # UNMEASURED and deliberately generous: undershooting fails a healthy
-      # roll. A pod is ready after two R2 GETs and
-      # the rollout surges one pod at a time over a floor of two, so a healthy
-      # roll should take well under a minute. Replace with a measured number
-      # once a few promotions have run. Written as 10m0s, not 10m: the API
-      # server stores the 0s-suffixed form, and `10m` is a diff Argo CD never
-      # closes.
-      waitTimeout: 10m0s
-      stages:
-        # Prod only: no dev Application exists on this cluster.
-        - name: prod
-          application: scotland-connector
-          upstream: []
-          autoPromotion: true
+  pipelines: []

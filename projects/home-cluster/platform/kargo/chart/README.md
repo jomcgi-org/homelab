@@ -4,9 +4,9 @@ The factory cluster's `kargo` Application
 ([application.yaml](../application.yaml)) loads this
 chart with `values.yaml` and `values-factory.yaml`. It installs CRDs,
 namespaces and RBAC only: no controller, Project, Warehouse or Stage. The
-factory's own pipelines arrive with HOME-116. The base `values.yaml` pipeline (`scotland-connector`) and the
-`private.jomcgi.dev/app/kargo` route served the retired GKE hub; the factory
-overlay turns both off. Tag `hub-final` keeps the hub's Kargo guide.
+base chart disables the API and promotion. To render a pipeline, supply its
+configuration in `promotion.pipelines` and set `promotion.enabled` to true.
+Tag `hub-final` keeps the retired hub's Kargo guide.
 
 ## Pipeline template
 
@@ -26,7 +26,7 @@ chart repository. No pipeline sets it now.
 Every Stage runs `argocd-update`, then `argocd-wait`. The first updates the
 matching chart source's `targetRevision` and waits for its sync operation.
 The second waits for sync, operation and health together: Synced, no sync in
-flight, and Healthy. The per-pipeline timeout is ten minutes.
+flight, and Healthy. Each pipeline sets its own wait timeout.
 
 These checks establish point-in-time Kubernetes readiness. They do not prove
 functional correctness or HTTP reachability from the controller to a workload.

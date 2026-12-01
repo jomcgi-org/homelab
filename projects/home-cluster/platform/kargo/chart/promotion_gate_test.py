@@ -17,10 +17,6 @@ because either regresses silently:
      failureExpression. The conformance step and this one share a template
      block, so a change to one can drop the other.
 
-No hub Stage carries `verdictURL` since EmberVM left the hub (HOME-476), and
-none carries `revisionURL` since the monolith was deleted (HOME-262). The
-gate tests render a fixture pipeline beside the hub pipelines.
-
 Both renders need helm: HELM_BIN comes from the BUILD target under Bazel and
 falls back to `helm` on PATH locally. values.yaml sits beside Chart.yaml, in the
 repo and in the runfiles tree alike.
@@ -98,8 +94,8 @@ _REVISION_URL = "http://fixture.fixture.svc.cluster.local:8000/healthz"
 
 
 def _revision_values(tmp_path: Path) -> list[str]:
-    """Helm args: the hub pipelines plus one prod Stage with a revisionURL."""
-    values = _values()
+    """Helm args: one prod Stage with a revisionURL."""
+    values = {"promotion": {"enabled": True, "pipelines": []}}
     values["promotion"]["pipelines"].append(
         {
             "name": "revision-fixture",
@@ -133,8 +129,8 @@ def _revision_values(tmp_path: Path) -> list[str]:
 
 
 def _conformance_values(tmp_path: Path, scenarios: list[str]) -> tuple[Path, dict]:
-    """The hub pipelines plus one dev Stage that polls a conformance runner."""
-    values = _values()
+    """One dev Stage that polls a conformance runner."""
+    values = {"promotion": {"enabled": True, "pipelines": []}}
     values["promotion"]["pipelines"].append(
         {
             "name": "conformance-fixture",
@@ -175,18 +171,16 @@ def _conformance_values(tmp_path: Path, scenarios: list[str]) -> tuple[Path, dic
     return path, values
 
 
-def test_hub_pipelines_exclude_retired_workloads():
-    """EmberVM (HOME-476) and the monolith tiers (HOME-262) left the hub. Pin
-    the one hub pipeline so their Projects, Warehouses and Stages cannot come
-    back by accident."""
-    pipelines = _values()["promotion"]["pipelines"]
-    assert [p["name"] for p in pipelines] == ["scotland-connector"]
-    docs = _render()
-    projects = sorted(d["metadata"]["name"] for d in docs if d.get("kind") == "Project")
-    assert projects == ["kargo-scotland-connector"]
-    rendered = yaml.safe_dump_all(docs)
-    assert "embervm" not in rendered
-    assert "monolith" not in rendered
+def test_base_has_no_pipeline_or_hub_login():
+    values = _values()
+    assert values["promotion"]["pipelines"] == []
+    assert values["promotion"]["enabled"] is False
+    assert values["kargo"]["api"]["enabled"] is False
+    assert "private.jomcgi.dev" not in str(values)
+    assert "auth.jomcgi.dev" not in str(values)
+    assert {doc["kind"] for doc in _render()}.isdisjoint(
+        {"Warehouse", "Project", "Stage"}
+    )
 
 
 def test_gate_is_off_by_default():
@@ -213,10 +207,9 @@ def test_default_render_equals_render_with_no_revision_urls(tmp_path):
     and verdictTimeout on a stage must change nothing, so the wiring is
     provably inert rather than merely unexercised."""
     args = _revision_values(tmp_path)
-    index = len(_values()["promotion"]["pipelines"])
     baseline = _render(args)
     stripped = _render(
-        [*args, f"--set=promotion.pipelines[{index}].stages[0].revisionURL=null"]
+        [*args, "--set=promotion.pipelines[0].stages[0].revisionURL=null"]
     )
     assert _REVISION in _stages(baseline)
     assert _stages(baseline) == _stages(stripped)
