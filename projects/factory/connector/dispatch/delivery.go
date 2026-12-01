@@ -1549,7 +1549,7 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 				"%s used its %d review rounds on PR #%d (%s), and the review of %s still fails on a critical or high finding. "+
 					"The factory closes that PR and starts re-cut %d of %d in a fresh kagent session; a new PR follows.",
-				wi.IssueKey, p.MaxReviewRounds, pr.Number, pr.URL, short(d.HeadSHA), wi.Recuts+1, p.MaxRecuts)})
+				wi.IssueKey, p.roundCap(wi), pr.Number, pr.URL, short(d.HeadSHA), wi.Recuts+1, p.MaxRecuts)})
 	})
 	if err != nil {
 		return false, err

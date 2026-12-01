@@ -65,7 +65,11 @@ func (e *Engine) applyTriageDelivery(ctx context.Context) error {
 			}
 			e.countRefusal(roleCoordinator, "triage_apply", err)
 			errs = append(errs, fmt.Errorf("triage action %d: %w", p.ID, err))
-			continue
+			if result == "" {
+				continue
+			}
+			// The write committed and only a later step failed, such as the
+			// re-cut send, which the run's own retry repeats: record the result.
 		}
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE triage_action SET result=$2,applied_at=CASE WHEN $2='done' THEN $3::timestamptz END
@@ -124,6 +128,15 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 		return "", "", err
 	}
 	review := newestReview(&b.Review, d.HeadSHA, checks)
+	onHead := review != nil && review.Status == "completed"
+	if !onHead {
+		// With reviewAfterChecks the reviewer does not review a head whose
+		// required checks fail, so read the trusted review of the newest
+		// earlier head that the connector recorded a verdict for.
+		if review, err = e.priorReview(ctx, b, pr, d.HeadSHA); err != nil {
+			return "", "", err
+		}
+	}
 	critical, gate, others, incomplete, ok := false, false, 0, false, false
 	if review != nil && review.Status == "completed" {
 		critical, gate, others, incomplete, ok = github.ReviewedBlocking(review.Text)
@@ -142,7 +155,8 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 		}
 		return e.grantRound(ctx, wi, b, pr)
 	case "recut":
-		return e.triageRecut(ctx, wi, b, pr, d, review, ok, others, incomplete)
+		// The incomplete-state notice counts only on the current head.
+		return e.triageRecut(ctx, wi, b, pr, d, review, ok, others, onHead && incomplete)
 	}
 	return "refused", "unknown_op", nil
 }
@@ -197,6 +211,9 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 		return "refused", "recut_within_7d", nil
 	}
 	p := &b.Review
+	if wi.Recuts >= p.MaxRecuts {
+		return "refused", "recut_bound", nil
+	}
 	var why, cause, ci string
 	switch {
 	case ok && incomplete:
@@ -248,6 +265,28 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 		return "", "", err
 	}
 	return "done", cause, e.dispatchReviewRound(ctx, wi, round)
+}
+
+// priorReview returns the trusted reviewer check on the newest earlier head
+// of the PR with a recorded verdict, or nil.
+func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequest, head string) (*github.CheckRun, error) {
+	var prior string
+	err := e.st.DB.QueryRowContext(ctx, `SELECT head_sha FROM review_verdict WHERE pull_request_id=$1 AND head_sha<>$2
+ ORDER BY completed_at DESC LIMIT 1`, pr.ID, head).Scan(&prior)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := e.guard(ctx); err != nil {
+		return nil, err
+	}
+	checks, err := e.gh.CheckRuns(ctx, b.repo(), prior)
+	if err != nil {
+		return nil, err
+	}
+	return newestReview(&b.Review, prior, checks), nil
 }
 
 // newestReview is the trusted reviewer check with the highest ID on head.
