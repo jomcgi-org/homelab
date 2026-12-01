@@ -295,6 +295,7 @@ it("captures the destination goal with the last validated manifest", async () =>
   const transition = vi.fn((update: () => void) => {
     update();
     captured = document.querySelector("h1")?.textContent ?? undefined;
+    return { finished: Promise.resolve() };
   });
   Object.defineProperty(document, "startViewTransition", {
     configurable: true,
@@ -366,6 +367,40 @@ it("navigates across pages, focuses the new content, and handles browser history
       name: "Return to the reading list",
     }),
   ).toBeDefined();
+});
+
+it("retries an interrupted manifest poll on the destination page", async () => {
+  const interval = vi.spyOn(window, "setInterval");
+  const fetch = mockFiles();
+  render(<App />);
+  const goal = await screen.findByRole("link", {
+    name: "Return to the reading list",
+  });
+  const respond = fetch.getMockImplementation()!;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetch.mockImplementationOnce(async (url) => {
+    await pending;
+    return respond(url);
+  });
+  try {
+    const tick = interval.mock.calls.find(
+      ([, delay]) => delay === 60_000,
+    )![0] as () => void;
+    act(tick);
+    fireEvent.click(goal);
+    await screen.findByRole("heading", { name: "Return to the reading list" });
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(([url]) => url.endsWith("/manifest.json")),
+      ).toHaveLength(3),
+    );
+  } finally {
+    release();
+    interval.mockRestore();
+  }
 });
 
 it("polls every minute, keeps the last snapshot on failure, recovers and cleans up", async () => {
