@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { BUDGET_BYTES } from "../web/budget.mjs";
 import { gzipSync } from "node:zlib";
 import {
   checkFreshness,
@@ -240,7 +241,9 @@ test("deployed pages, 404, headers, links, assets and the transfer budget fail c
           } else if (req.url === "/assets/app.js") {
             compressed(
               res,
-              failure === "budget" ? randomBytes(200_000) : script,
+              failure === "budget"
+                ? randomBytes(BUDGET_BYTES + 50_000)
+                : script,
               "text/javascript",
             );
           } else if (req.url === "/assets/style.css") {
