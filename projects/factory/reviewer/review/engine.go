@@ -2698,6 +2698,17 @@ func mergeInheritedState(merged *State, st State) {
 	merged.Overflow = merged.Overflow || st.Overflow
 	merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
 	merged.Capped = mergeFindings(merged.Capped, st.Capped)
+	// A blocker on any shared head needs accounting at its highest severity.
+	merged.Capped = slices.DeleteFunc(merged.Capped, func(f Finding) bool {
+		i := slices.IndexFunc(merged.Blocking, func(b Finding) bool { return b.ID == f.ID })
+		if i < 0 {
+			return false
+		}
+		if rank(f.Severity) < rank(merged.Blocking[i].Severity) {
+			merged.Blocking[i] = f
+		}
+		return true
+	})
 	if st.Gate != nil {
 		if merged.Gate == nil {
 			merged.Gate = &Gate{}
