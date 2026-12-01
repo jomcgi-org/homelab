@@ -587,6 +587,9 @@ discord:
   requests:
     enabled: true
     assignee: joe
+    # Joe's triage decision tools (HOME-963): Joe asked for them on
+    # 2026-11-30, in session, and confirms each one with a reaction.
+    decisions: true
 
 # factory-observe (HOME-504): read-only tools on this cluster, bound to the
 # homelab agent and, through toolsFrom, the gloves-off agent.
