@@ -339,6 +339,12 @@ connector:
   # only the URL is public (HOME-119).
   links:
     run: https://factory-plan.jomcgi.dev/factory/HOME/agents/queue/{run}
+  # CI evidence for revision rounds (HOME-125): coders cannot read BuildBuddy
+  # logs, so a PR whose pr-checks failed stayed stuck. The key is the chart's
+  # default 1Password item; only the connector pod mounts it.
+  buildbuddy:
+    enabled: true
+    host: jomcgi.buildbuddy.io
   # These values replace the chart's list. The connector runs one planner
   # session at a time, and a run takes at most planner.runTimeout (30m), so
   # triage starts on the hour and every other schedule at minute 35, each in
