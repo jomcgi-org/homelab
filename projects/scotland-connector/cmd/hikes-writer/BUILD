@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "catalogue.go",
         "forecast.go",
+        "hills.go",
         "main.go",
         "roadworks.go",
     ],
@@ -13,6 +14,7 @@ go_library(
     deps = [
         "//projects/scotland-connector/internal/astro",
         "//projects/scotland-connector/internal/r2",
+        "//projects/scotland-connector/internal/walks",
         "@com_github_google_uuid//:uuid",
         "@org_golang_x_net//html",
     ],

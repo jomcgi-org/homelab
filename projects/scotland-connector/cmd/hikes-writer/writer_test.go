@@ -166,3 +166,44 @@ func TestCatalogueMergeSummitNames(t *testing.T) {
 		t.Fatal("catalogue update did not retain explicit empty coverage")
 	}
 }
+
+func TestPublishedHillIndex(t *testing.T) {
+	body, err := hillIndex(strings.NewReader("Number,Name,Country,Classification,Metres,Latitude,Longitude\n1347,Ben Nevis,S,M,1345,56.79685,-5.00351\n"), "18.6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hills, err := walks.ParseHills(body, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hills.Hills[0]
+	if h.Number != 1347 || h.Lat != 56.79685 || h.Lon != -5.00351 || hills.Source.Version != "18.6" {
+		t.Fatal(h)
+	}
+	const html = `<link rel="canonical" href="https://www.walkhighlands.co.uk/fixture.shtml"><h1 class="wtitle">Mountain Track</h1>
+<a href="https://www.google.com/maps/search/56.81,-5.076/">Map</a><dl id="col">
+<dt>Distance</dt><dd>17 km</dd><dt>Time</dt><dd>9 hours</dd><dt>Ascent</dt><dd>1350 m</dd>
+<dt>Munros</dt><dd><a href="/hill">Ben Nevis</a></dd></dl>`
+	t.Setenv("HIKES_HILLS_ENABLED", "false")
+	_, disabled, err := page(strings.NewReader(html), nil, 3)
+	if err != nil || disabled.SummitNames != nil {
+		t.Fatalf("disabled: %+v, %v", disabled, err)
+	}
+	t.Setenv("HIKES_HILLS_ENABLED", "true")
+	_, w, err := page(strings.NewReader(html), nil, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload bytes.Buffer
+	if err := encode(&payload, snapshot{Walks: []walk{w}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := walks.Parse(payload.Bytes(), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := ds.WithHills(hills).Walks[0]
+	if len(joined.Hills) != 1 || joined.Hills[0] != (walks.HillMatch{Name: "Ben Nevis", Class: "Munro", HeightM: 1345}) {
+		t.Fatal(joined.Hills)
+	}
+}
