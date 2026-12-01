@@ -102,13 +102,22 @@ State in the PR how the change meets each one that applies.
 Requirement 1 asks for a reason for each piece that is not an Astryx
 component. These stay, for these reasons (HOME-965):
 
-| Piece                                        | Reason                                                                                                                                    |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Pull-request glyph in `LinkRow`              | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.                      |
-| Issue history rail (`ol.timeline`)           | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`.                    |
-| Factory floor squares                        | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                                         |
-| Tool-call folds in a turn (`details.tool`)   | Each fold holds raw tool input and output as preformatted text; a native `details` keeps it out of the page until opened, with no script. |
-| Site header menus (`details` in `Shell.tsx`) | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                |
+| Piece                                               | Reason                                                                                                                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pull-request glyph in `LinkRow`                     | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.                                                 |
+| Issue history rail (`ol.timeline`)                  | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`.                                               |
+| Factory floor squares                               | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                                                                    |
+| Tool-call folds in a turn (`details.tool`)          | Each fold holds raw tool input and output as preformatted text; a native `details` keeps it out of the page until opened, with no script.                            |
+| State mark (`Status` in `factory/Pages.tsx`)        | Shape tells the states apart without colour: solid, outline and faded squares. Astryx `StatusDot` has no outline form, and `Badge` is for exceptions, not every row. |
+| Arrow glyph (`Arrow`)                               | Astryx icons have no plain left or right arrow. The glyph follows the text colour.                                                                                   |
+| Issue rows (`IssueRows`, `a.record`)                | A row can hold a second link, to its project. Astryx `ListItem` forbids interactive content inside an interactive row.                                               |
+| Project rows (`.chapter`)                           | Each row lays out a title, state, progress bar and arrow in one grid. Astryx `ClickableCard` is the next candidate.                                                  |
+| Previous and next issue (`Neighbours`, `nav.pager`) | Astryx `Pagination` numbers pages; it cannot name the neighbouring issues.                                                                                           |
+| Floor key links (`.floor-key`)                      | Each link holds a state mark and a count with one target; a press filters the floor to that state.                                                                   |
+| Session turn index (`ol.turns`)                     | Jump links to turns on the same page. Astryx `Pagination` pages through results and cannot target an anchor.                                                         |
+| Transcript turns (`TranscriptTurn`)                 | A turn shows an agent's report, its tool calls and its diff in a reading column. Astryx `ChatMessage` is a two-sided chat bubble layout.                             |
+| Notices (`.notice`, `.withheld`, `NotAvailable`)    | One status line inside a list, a turn or a section. Astryx `Banner` is a page-level message.                                                                         |
+| Site header menus (`details` in `Shell.tsx`)        | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
 
 ## Rules
 
