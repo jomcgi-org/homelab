@@ -107,7 +107,8 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := mcp.New(svc, metrics, log, mcp.ServerInfo{Name: "fixture"}, nil)
+	methodText, openAPIText := api.Documents()
+	m := mcp.New(svc, metrics, log, mcp.ServerInfo{Name: "fixture"}, nil, methodText, openAPIText)
 	assert := func(want string) {
 		t.Helper()
 		q := url.Values{"lat": {"58"}, "lon": {"-4"}, "at": {"2026-12-01T23:00:00Z"}}

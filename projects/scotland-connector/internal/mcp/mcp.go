@@ -64,11 +64,12 @@ type ServerInfo struct {
 
 // Handler serves the MCP endpoint.
 type Handler struct {
-	svc     *connector.Service
-	meter   *meter.Meter
-	log     *slog.Logger
-	info    ServerInfo
-	origins map[string]bool
+	svc       *connector.Service
+	meter     *meter.Meter
+	log       *slog.Logger
+	info      ServerInfo
+	resources []resource
+	origins   map[string]bool
 }
 
 // Instructions are returned by server/discover and initialize when the
@@ -117,8 +118,12 @@ func (h *Handler) instructions() string {
 
 // New builds the handler. allowedOrigins lists the browser origins accepted;
 // requests without an Origin header (every server-side connector) always pass.
-func New(svc *connector.Service, m *meter.Meter, log *slog.Logger, info ServerInfo, allowedOrigins []string) *Handler {
+func New(svc *connector.Service, m *meter.Meter, log *slog.Logger, info ServerInfo, allowedOrigins []string, methodText, openAPIText string) *Handler {
 	h := &Handler{svc: svc, meter: m, log: log, info: info, origins: map[string]bool{}}
+	h.resources = []resource{
+		{"scotland://reference/method", "method", "text/markdown", methodText},
+		{"scotland://reference/openapi", "openapi", "application/json", openAPIText},
+	}
 	for _, o := range allowedOrigins {
 		if o = strings.TrimSpace(o); o != "" {
 			h.origins[strings.TrimRight(o, "/")] = true
@@ -126,6 +131,27 @@ func New(svc *connector.Service, m *meter.Meter, log *slog.Logger, info ServerIn
 	}
 	return h
 }
+
+type resource struct {
+	URI  string `json:"uri"`
+	Name string `json:"name"`
+	MIME string `json:"mimeType"`
+	text string
+}
+
+type prompt struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	message     string
+}
+
+var prompts = []prompt{
+	{"plan-trip", "Plan a Scottish outdoor trip", "Ask for my starting place, dates and interests. Use plan to suggest outings and explain the forecast coverage and sources."},
+	{"check-walk", "Check conditions for a specific walk", "Ask which Scottish walk and date I have in mind. Use check to explain the verdict, uncertainty and sources."},
+	{"photo-light", "Find photography light windows", "Ask for my location and local date. Use light to suggest golden or blue hour windows and explain any gaps in cloud coverage."},
+}
+
+var capabilities = map[string]struct{}{"tools": {}, "prompts": {}, "resources": {}}
 
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -226,6 +252,7 @@ func negotiate(r *http.Request, req request) (era, int, *rpcError) {
 
 	var params struct {
 		Meta map[string]json.RawMessage `json:"_meta"`
+		URI  *string                    `json:"uri"`
 		Name *string                    `json:"name"`
 	}
 	if len(req.Params) > 0 {
@@ -267,10 +294,13 @@ func negotiate(r *http.Request, req request) (era, int, *rpcError) {
 	if m := r.Header.Get("Mcp-Method"); m != req.Method {
 		return era{}, http.StatusBadRequest, &rpcError{Code: codeHeaderMismatch, Message: fmt.Sprintf("Header mismatch: Mcp-Method header value '%s' does not match body value '%s'", m, req.Method)}
 	}
-	if req.Method == "tools/call" {
+	if req.Method == "tools/call" || req.Method == "prompts/get" || req.Method == "resources/read" {
+		if req.Method == "resources/read" {
+			params.Name = params.URI
+		}
 		raw, present := r.Header["Mcp-Name"]
 		if !present || len(raw) == 0 {
-			return era{}, http.StatusBadRequest, &rpcError{Code: codeHeaderMismatch, Message: "Header mismatch: Mcp-Name header is required for tools/call"}
+			return era{}, http.StatusBadRequest, &rpcError{Code: codeHeaderMismatch, Message: "Header mismatch: Mcp-Name header is required for " + req.Method}
 		}
 		name, ok := decodeHeaderValue(raw[0])
 		if !ok || params.Name == nil || name != *params.Name {
@@ -359,7 +389,7 @@ func (h *Handler) dispatch(r *http.Request, e era, req request) (any, int, *rpcE
 	case "initialize":
 		return map[string]any{
 			"protocolVersion": e.version,
-			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"capabilities":    capabilities,
 			"serverInfo":      h.info,
 			"instructions":    h.instructions(),
 		}, 0, nil
@@ -371,11 +401,38 @@ func (h *Handler) dispatch(r *http.Request, e era, req request) (any, int, *rpcE
 		}
 		return h.result(e, map[string]any{
 			"supportedVersions": []string{ModernVersion},
-			"capabilities":      map[string]any{"tools": map[string]any{}},
+			"capabilities":      capabilities,
 			"instructions":      h.instructions(),
 			"ttlMs":             3600000,
 			"cacheScope":        "public",
 		}), 0, nil
+	case "prompts/list":
+		return h.result(e, map[string]any{"prompts": prompts}), 0, nil
+	case "resources/list":
+		return h.result(e, map[string]any{"resources": h.resources}), 0, nil
+	case "prompts/get":
+		var params struct{ Name string }
+		if json.Unmarshal(req.Params, &params) == nil {
+			for _, p := range prompts {
+				if p.Name == params.Name {
+					message := map[string]any{"role": "user", "content": map[string]string{"type": "text", "text": p.message}}
+					return h.result(e, map[string]any{"messages": []any{message}}), 0, nil
+				}
+			}
+		}
+		return nil, http.StatusBadRequest, &rpcError{Code: codeInvalidParams, Message: "Unknown prompt"}
+	case "resources/read":
+		var params struct{ URI string }
+		if json.Unmarshal(req.Params, &params) != nil || params.URI == "" {
+			return nil, http.StatusBadRequest, &rpcError{Code: codeInvalidParams, Message: "resources/read needs a URI"}
+		}
+		for _, doc := range h.resources {
+			if doc.URI == params.URI {
+				content := map[string]string{"uri": doc.URI, "mimeType": doc.MIME, "text": doc.text}
+				return h.result(e, map[string]any{"contents": []any{content}}), 0, nil
+			}
+		}
+		return nil, notFound, &rpcError{Code: -32002, Message: "Unknown resource"}
 	case "tools/list":
 		out := map[string]any{"tools": h.tools()}
 		if e.modern {
