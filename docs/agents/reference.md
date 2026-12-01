@@ -328,14 +328,19 @@ On a PR, `human` means a person owns it and `needs-human` asks for a decision.
 Both hold the PR at the connector and the reviewer, and agents must not add or
 remove them without an explicit handoff instruction.
 
-When the connector records an event as `round_limit`, check which budget it
-needs. A `conflicting` event needs `rebase_rounds < maxRebaseRounds`. Other
-events, including changes-requested reviews, need `review_rounds < maxReviewRounds`.
-If a reviewed values change raises the matching bound above the rounds used,
-the connector can reconsider the existing event on its next poll without a new
-review, provided the event still matches the current PR head. Events on older
-heads remain stale. The connector still checks for duplicates by event ID and
-by event kind and source already acted on for that head.
+When the connector records an event as `round_limit`, check both the event
+lookup and the dispatch budget. On its next poll, the connector can reconsider
+a recorded `conflicting` event if `rebase_rounds < maxRebaseRounds`. For any
+other recorded `round_limit` event, including a split-required check failure,
+lookup requires `review_rounds < maxReviewRounds`. The event must still match
+the current PR head and pass the duplicate checks for event ID and for event
+kind and source already acted on for that head.
+
+At dispatch, an eligible conflict makes the whole batch use the rebase budget.
+If the sole eligible event is a split-required check failure, dispatch requires
+`split_rounds < maxSplitRounds`. All other batches use the review budget.
+For recovery, raise each exhausted bound needed for lookup and dispatch through
+a reviewed values change. The next poll can then act without a new review.
 
 A `jomcgi` changes-requested review restarts a PR only when two things hold:
 its work item has review rounds left (`review_rounds < maxReviewRounds`, for
