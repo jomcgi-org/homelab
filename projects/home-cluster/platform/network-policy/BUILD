@@ -13,6 +13,37 @@ py_test(
     deps = ["@pip//pyyaml"],
 )
 
+py_test(
+    name = "consumer_dns_test",
+    srcs = ["consumer_dns_test.py"],
+    args = ["$(rootpath consumer_dns_test.py)"],
+    data = [
+        "dns_preflight.py",
+        "resources/baseline.yaml",
+        "//projects/factory-landing/chart",
+        "//projects/factory-landing/deploy:application.yaml",
+        "//projects/factory-public/chart",
+        "//projects/factory-public/deploy:application.yaml",
+        "//projects/factory-storyboard/chart",
+        "//projects/factory-storyboard/deploy:application.yaml",
+        "//projects/hikes/chart",
+        "//projects/hikes/deploy:application.yaml",
+        "//projects/jomcgi-site/chart",
+        "//projects/jomcgi-site/deploy:application.yaml",
+        "//projects/jomcgi-site/deploy:application-prod.yaml",
+        "//projects/stars-forecast/chart",
+        "//projects/stars-forecast/deploy:application.yaml",
+        "//projects/trips/chart",
+        "//projects/trips/deploy:application.yaml",
+        "@multitool//tools/helm",
+    ],
+    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 exports_files(
     ["resources/argocd.yaml"],
     visibility = [
