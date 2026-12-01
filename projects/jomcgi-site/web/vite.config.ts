@@ -24,7 +24,40 @@ export default defineConfig({
   define: homeDefines,
   base: "/",
   resolve: { conditions: ["browser", "module", "import", "default"] },
-  plugins: [blogContent(), svelte(), factoryFixtures()],
+  plugins: [
+    blogContent(),
+    svelte(),
+    factoryFixtures(),
+    {
+      name: "stars-module-worker",
+      apply: "build",
+      enforce: "pre",
+      async resolveId(source, importer) {
+        if (
+          !importer?.endsWith("/stars-map.tsx") ||
+          source !== "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
+        )
+          return;
+        const worker = await this.resolve(
+          source.slice(0, source.indexOf("?")),
+          importer,
+        );
+        if (!worker) this.error("Cannot resolve the Stars map worker");
+        return "\0stars-worker-url:" + worker.id;
+      },
+      load(id) {
+        const prefix = "\0stars-worker-url:";
+        if (!id.startsWith(prefix)) return;
+        // Emit the worker in the page graph so Rollup shares its MapLibre dependencies.
+        const ref = this.emitFile({
+          type: "chunk",
+          id: id.slice(prefix.length),
+          name: "maplibre-gl-worker-csp2",
+        });
+        return `export default import.meta.ROLLUP_FILE_URL_${ref}`;
+      },
+    },
+  ],
   esbuild: { jsx: "automatic" },
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
   worker: {
