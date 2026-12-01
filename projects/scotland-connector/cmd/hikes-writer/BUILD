@@ -34,5 +34,8 @@ go_test(
     ],
     data = glob(["testdata/**"]),
     embed = [":hikes-writer_lib"],
-    deps = ["//projects/scotland-connector/internal/walks"],
+    deps = [
+        "//projects/scotland-connector/internal/fixture",
+        "//projects/scotland-connector/internal/walks",
+    ],
 )

@@ -11,7 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-func TestRoadNotesAndETagTransitions(t *testing.T) {
+func TestRoadNotesNoStoreAndExpiry(t *testing.T) {
 	svc := fixture.RoadworksService()
 	roads := fixture.WalkRoadworks()
 	svc.RoadworksData = roads
@@ -32,26 +32,17 @@ func TestRoadNotesAndETagTransitions(t *testing.T) {
 			t.Fatal(o)
 		}
 	}
-	tag := r.Header().Get("ETag")
-	r, _ = get(t, h, url, "If-None-Match", tag)
-	if r.Code != 304 {
-		t.Fatal(r.Code)
-	}
-	roads.DS.Version = "replacement"
-	r, _ = get(t, h, url, "If-None-Match", tag)
-	if r.Code != 200 || r.Header().Get("ETag") == tag {
-		t.Fatal("replacement retained 304")
+	if r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Cloudflare-CDN-Cache-Control") != "no-store" {
+		t.Fatal(r.Header())
 	}
 	// Expire inside the same as-of hour to isolate the freshness transition.
 	now := fixture.Now
 	roads.DS.SourceModifiedAt = now.Add(-36 * time.Hour).Add(time.Second)
 	roads.DS.CollectedAt = now.Add(-time.Minute)
 	svc.Now = func() time.Time { return now }
-	r, _ = get(t, h, url)
-	tag = r.Header().Get("ETag")
 	now = now.Add(time.Second)
-	r, body = get(t, h, url, "If-None-Match", tag)
-	if r.Code != 200 || r.Header().Get("ETag") == tag {
+	r, body = get(t, h, url, "If-None-Match", "*")
+	if r.Code != 200 || r.Header().Get("ETag") != "" {
 		t.Fatal("expiry retained 304")
 	}
 	options = body["data"].(map[string]any)["days"].([]any)[0].(map[string]any)["walks"].([]any)

@@ -19,9 +19,3 @@ go_library(
         "//projects/scotland-connector/internal/walks",
     ],
 )
-
-filegroup(
-    name = "roadworks_contract",
-    srcs = ["testdata/roadworks.json"],
-    visibility = ["//projects/monolith:__pkg__"],
-)

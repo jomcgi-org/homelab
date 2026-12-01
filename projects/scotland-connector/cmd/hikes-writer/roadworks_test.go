@@ -8,14 +8,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
 )
 
 func TestRoadworksReplay(t *testing.T) {
 	csv, err := os.ReadFile("testdata/CurrentActivities.csv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected, err := os.ReadFile("testdata/roadworks.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +24,7 @@ func TestRoadworksReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got, want any
-	if json.Unmarshal(actual, &got) != nil || json.Unmarshal(expected, &want) != nil || !reflect.DeepEqual(got, want) {
+	if json.Unmarshal(actual, &got) != nil || json.Unmarshal(fixture.RoadworksJSON, &want) != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("snapshot differs from consumer fixture: %s", actual)
 	}
 	if bytes.Contains(actual, []byte("PK001-S24936")) {

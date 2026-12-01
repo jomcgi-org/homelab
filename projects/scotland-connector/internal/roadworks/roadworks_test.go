@@ -52,7 +52,7 @@ func TestPythonContractAndWindows(t *testing.T) {
 
 func TestDistanceBoundaryOrderingAndCap(t *testing.T) {
 	s := sample(t)
-	a := s.Activities[2]
+	a := s.Activities[1]
 	s.Activities = []roadworks.Activity{a}
 	// Haversine uses the same 6371 km sphere as documented stars.DistanceKm.
 	for _, tc := range []struct {
@@ -173,7 +173,7 @@ func TestInvalidContractAndEmpty(t *testing.T) {
 func TestSingleDayProviderWindow(t *testing.T) {
 	s := sample(t)
 	for _, a := range s.Activities {
-		if a.Reference == "BT067-1463228" || a.Reference == "PK001-S24936" {
+		if a.Reference == "BT067-1463228" {
 			one := *s
 			one.Activities = []roadworks.Activity{a}
 			date := a.Start.In(time.FixedZone("UTC", 0)).Format("2006-01-02")
