@@ -2,11 +2,13 @@ package warnings
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type rss struct {
@@ -132,4 +134,47 @@ func parseFeed(body []byte, name string) ([]Item, error) {
 		out = append(out, i)
 	}
 	return out, nil
+}
+
+// Collect fetches exactly six fixed public destinations, with no credentials,
+// redirects, revalidation or configurable upstream URL. A failure emits a region
+// with Complete=false and no source clock. Every successful read is a full 200.
+func Collect(ctx context.Context, transport http.RoundTripper, now func() time.Time) *Snapshot {
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	s := &Snapshot{Version: 1}
+	for _, code := range Regions {
+		r := Region{Code: code}
+		func() {
+			req, e := http.NewRequestWithContext(ctx, http.MethodGet, FeedBase+code, nil)
+			if e != nil {
+				return
+			}
+			req.Header.Set("User-Agent", "scotland-connector-warnings/1 (+https://jomcgi.dev/scotland/v1/method)")
+			req.Header.Set("Cache-Control", "no-cache")
+			resp, e := client.Do(req)
+			if e != nil {
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return
+			}
+			// Reject known intermediary cache age: collection must observe upstream.
+			if age := resp.Header.Get("Age"); age != "" && age != "0" {
+				return
+			}
+			b, e := io.ReadAll(io.LimitReader(resp.Body, MaxFeedBytes+1))
+			if e != nil {
+				return
+			}
+			items, e := ParseFeed(b, code)
+			if e != nil {
+				return
+			}
+			r.Items, r.Complete, r.CheckedAt = items, true, now().UTC()
+		}()
+		s.Regions = append(s.Regions, r)
+	}
+	s.CreatedAt = now().UTC()
+	return s
 }
