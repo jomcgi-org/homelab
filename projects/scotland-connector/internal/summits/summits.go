@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -13,7 +14,9 @@ import (
 const (
 	MaxBytes   = 16 << 20
 	License    = "https://creativecommons.org/licenses/by-sa/4.0/"
-	Source     = "s3://met-office-atmospheric-model-data/uk-deterministic-2km/"
+	bucket     = "met-office-atmospheric-model-data"
+	modelPath  = "/uk-deterministic-2km/"
+	Source     = "https://" + bucket + ".s3.amazonaws.com" + modelPath
 	Adaptation = "UKV hourly fields sampled at declared points; no elevation correction or summit inference."
 )
 
@@ -58,6 +61,12 @@ func utc(t time.Time, hourly bool) bool {
 	return !t.IsZero() && offset == 0 && (!hourly || t.Equal(t.Truncate(time.Hour)))
 }
 
+// Accept the original producer URI and its public HTTPS equivalent.
+func validSource(source string) bool {
+	legacy := url.URL{Scheme: "s3", Host: bucket, Path: modelPath}
+	return source == Source || source == legacy.String()
+}
+
 func Parse(body []byte) (*Snapshot, error) {
 	if len(body) > MaxBytes {
 		return nil, fmt.Errorf("summits: byte limit")
@@ -66,7 +75,7 @@ func Parse(body []byte) (*Snapshot, error) {
 	if err := json.Unmarshal(body, &d); err != nil {
 		return nil, err
 	}
-	if d.SchemaVersion != 1 || !utc(d.RunAt, true) || !utc(d.GeneratedAt, false) || d.GeneratedAt.Before(d.RunAt) || d.GeneratedAt.Sub(d.RunAt) > 12*time.Hour || d.Source != Source || d.LicenseURI != License || d.Adaptation != Adaptation || len(d.Points) == 0 || len(d.Points) > 8192 {
+	if d.SchemaVersion != 1 || !utc(d.RunAt, true) || !utc(d.GeneratedAt, false) || d.GeneratedAt.Before(d.RunAt) || d.GeneratedAt.Sub(d.RunAt) > 12*time.Hour || !validSource(d.Source) || d.LicenseURI != License || d.Adaptation != Adaptation || len(d.Points) == 0 || len(d.Points) > 8192 {
 		return nil, fmt.Errorf("summits: invalid header")
 	}
 	seen := map[string]bool{}
