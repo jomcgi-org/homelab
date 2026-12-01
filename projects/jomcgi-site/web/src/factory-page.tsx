@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Shell } from "./Shell";
 import { Pages, NotAvailable } from "./factory/Pages";
-import { formatInstant, useSnapshot } from "./factory/data";
+import { useSnapshot } from "./factory/data";
 import { recall, remember } from "./factory/memory";
 import "./factory/page.css";
+
+/** A change of page cross-fades, so the eye keeps its place. The new page,
+ * with its scroll position, is drawn before the fade starts. A reader who
+ * asks for less motion gets the change at once. */
+function fade(update: () => void) {
+  const start = document.startViewTransition?.bind(document);
+  if (!start || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    return update();
+  start(() => flushSync(update));
+}
 
 /** How the reader came to the address, which decides where the page rests. */
 type Place = { url: string; arrival: "load" | "link" | "history" };
@@ -23,7 +34,7 @@ export function FactoryPage() {
     setPlace({ url: here(), arrival: "load" });
     const moved = () => {
       window.clearTimeout(saving.current);
-      setPlace({ url: here(), arrival: "history" });
+      fade(() => setPlace({ url: here(), arrival: "history" }));
     };
     // The page restores its own scroll position: the browser would do it
     // before the page for that address is drawn.
@@ -106,9 +117,12 @@ export function FactoryPage() {
       "",
       url.pathname + url.search + url.hash,
     );
-    setPlace({ url: url.pathname + url.hash, arrival: "link" });
+    const go = () =>
+      setPlace({ url: url.pathname + url.hash, arrival: "link" });
+    // A jump within the page scrolls; only a new page fades.
+    if (within) go();
+    else fade(go);
   };
-  const story = /^\/factory\/?$/.test(path);
 
   return (
     <Shell current="/factory">
@@ -126,6 +140,12 @@ export function FactoryPage() {
               {snapshot
                 ? " Showing the last available snapshot."
                 : " Trying again every minute."}
+              {!snapshot && !/^\/factory\/?$/.test(path) && (
+                <>
+                  {" "}
+                  <a href="/factory">Factory overview</a>
+                </>
+              )}
             </p>
           )}
           {snapshot ? (
@@ -154,17 +174,6 @@ export function FactoryPage() {
                 </section>
               ))}
             </>
-          )}
-        </div>
-        <div className="factory-footer">
-          {!story && <a href="/factory">Factory overview</a>}
-          {snapshot && (
-            <p>
-              Snapshot:{" "}
-              <time dateTime={snapshot.manifest.generatedAt}>
-                {formatInstant(snapshot.manifest.generatedAt)}
-              </time>
-            </p>
           )}
         </div>
       </div>

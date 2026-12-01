@@ -121,16 +121,19 @@ function Trail({
   snapshot,
   goalId,
   issueKey,
+  current,
 }: {
   snapshot?: Snapshot;
   goalId?: string;
   issueKey?: string;
+  /** This page's own name, as the last item. */
+  current?: string;
 }) {
   return (
     <div className="trail">
       <Breadcrumbs variant="supporting">
-        {/* The trail lists the pages above this one. Without isCurrent
-         * set to false, Astryx marks the last of them as the current page. */}
+        {/* The trail lists the pages above this one, then this page. Without
+         * isCurrent set to false, Astryx marks a page above as current. */}
         <BreadcrumbItem href="/factory" isCurrent={false}>
           Factory
         </BreadcrumbItem>
@@ -144,6 +147,7 @@ function Trail({
             {issueKey}
           </BreadcrumbItem>
         )}
+        {current && <BreadcrumbItem>{current}</BreadcrumbItem>}
       </Breadcrumbs>
     </div>
   );
@@ -428,13 +432,20 @@ export function StoryPage({
         <Heading level={1}>
           {statement ?? fillStats(story.headline, story.stats)}
         </Heading>
-        {story.narrative.length ? (
-          <Narrative paragraphs={story.narrative} stats={story.stats} />
-        ) : (
-          <div className="narrative">
-            <p>{standfirst}</p>
-          </div>
-        )}
+        <div className="narrative">
+          {story.narrative.map((text, index) => (
+            <p key={index}>{fillStats(text, story.stats)}</p>
+          ))}
+          {/* The time of the data ends the opening paragraph, once. */}
+          <p>
+            {!story.narrative.length && `${standfirst} `}
+            Updated{" "}
+            <time dateTime={snapshot.manifest.generatedAt}>
+              {formatInstant(snapshot.manifest.generatedAt)}
+            </time>
+            .
+          </p>
+        </div>
         <Floor
           issues={floor}
           stateHref={
@@ -614,11 +625,10 @@ export function GoalPage({
     <>
       <Trail />
       <header className="lead">
-        <p className="eyebrow">Goal</p>
         <Heading level={1}>{goal.title}</Heading>
-        <div className="facts">
+        <p className="facts">
           <Status state={goal.state} />
-        </div>
+        </p>
         {issues.length > 0 && (
           <Progress
             title={goal.title}
@@ -813,25 +823,28 @@ function SessionRow({
     </div>
   );
 }
-/** The facts a reader wants before the detail: when, how long, how much. */
-function issueFacts(issue: Issue): string[] {
-  const facts: string[] = [];
+/** The facts a reader wants before the detail, as one sentence: when,
+ * how long, how much work. */
+export function issueSentence(issue: Issue): string {
+  const parts: string[] = [];
   const opened = lastOf(issue, "opened")?.at;
   const merged = lastOf(issue, "merged")?.at;
-  if (opened) facts.push(`Opened ${formatDay(opened)}`);
+  if (opened) parts.push(`Opened ${formatDay(opened)}`);
   if (merged) {
     const took = opened && elapsed(opened, merged);
-    facts.push(took ? `Merged ${took} later` : `Merged ${formatDay(merged)}`);
+    parts.push(took ? `merged ${took} later` : `merged ${formatDay(merged)}`);
   }
   const turns = issue.timeline.filter(
     (event): event is SessionEvent => event.kind === "session",
   );
   const sessions = new Set(turns.map(({ sessionId }) => sessionId)).size;
   if (sessions)
-    facts.push(
-      `${sessions} ${sessions === 1 ? "session" : "sessions"}, ${turns.length} ${turns.length === 1 ? "turn" : "turns"}`,
+    parts.push(
+      `${parts.length ? "in " : ""}${sessions === 1 ? "one session" : `${sessions} sessions`} of ${turns.length === 1 ? "one turn" : `${turns.length} turns`}`,
     );
-  return facts;
+  if (!parts.length) return "";
+  const sentence = parts.join(", ");
+  return `${sentence[0]!.toUpperCase()}${sentence.slice(1)}.`;
 }
 /** The issue before and the issue after, in the goal's key order. */
 function Neighbours({ issue, snapshot }: { issue: Issue; snapshot: Snapshot }) {
@@ -874,21 +887,16 @@ export function IssuePage({
   issue: Issue;
   snapshot: Snapshot;
 }) {
-  const facts = issueFacts(issue);
+  const sentence = issueSentence(issue);
   return (
     <>
-      <Trail snapshot={snapshot} goalId={issue.goalId} />
+      <Trail snapshot={snapshot} goalId={issue.goalId} current={issue.key} />
       <header className="lead record-lead">
-        <p className="eyebrow">
-          Issue <span className="key">{issue.key}</span>
-        </p>
         <Heading level={1}>{issue.title}</Heading>
-        <div className="facts">
+        <p className="facts">
           <Status state={issue.state} />
-          {facts.map((fact) => (
-            <span key={fact}>{fact}</span>
-          ))}
-        </div>
+          {sentence && <span>{sentence}</span>}
+        </p>
       </header>
       <div className="record-body">
         <section className="record-text" aria-labelledby="brief-heading">
@@ -1027,24 +1035,21 @@ export function SessionPage({
         snapshot={snapshot}
         goalId={session.goalId}
         issueKey={session.issueKey}
+        current={`Session ${sessionLabel(session.id)}`}
       />
       <header
         className="lead record-lead"
         data-title={`Transcript: ${session.title}`}
       >
-        <p className="eyebrow">
-          Session transcript{" "}
-          <span className="key">{sessionLabel(session.id)}</span>
-        </p>
         <Heading level={1}>{session.title}</Heading>
-        <div className="facts">
+        <p className="facts">
           <Status state={session.state} />
           <span>
-            {turns.length} {turns.length === 1 ? "turn" : "turns"}
+            {turns.length === 1 ? "One turn" : `${turns.length} turns`}
+            {turns[0] && ` on ${formatDay(turns[0].at)}`}.
+            {tools && " Tool calls open on request."}
           </span>
-          {turns[0] && <span>{formatDay(turns[0].at)}</span>}
-          {tools && <span>Tool calls open on request</span>}
-        </div>
+        </p>
       </header>
       {turns.length > excerptLimit && (
         <nav className="turn-index" aria-label="Turns">

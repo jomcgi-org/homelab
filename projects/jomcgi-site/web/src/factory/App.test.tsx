@@ -472,7 +472,7 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
     />,
   );
   expect(document.querySelector(".facts")?.textContent).toBe(
-    "ShippedOpened 1 May 2030Merged 36 hours later1 session, 1 turn",
+    "ShippedOpened 1 May 2030, merged 36 hours later, in one session of one turn.",
   );
   expect(document.querySelector(".turn-excerpt")?.textContent).toBeTruthy();
   // The exporter's default text does not repeat under its own heading.
@@ -488,7 +488,7 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
   ).toBeDefined();
 });
 
-it("lists the pages above in the breadcrumb and marks none as current", async () => {
+it("lists the pages above in the breadcrumb, then this page as current", async () => {
   const snapshot = await fixtureSnapshot();
   render(<Pages snapshot={snapshot} path="/factory/sessions/demo-build" />);
   const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
@@ -501,7 +501,11 @@ it("lists the pages above in the breadcrumb and marks none as current", async ()
     "/factory/goals/reading-list",
     "/factory/issues/DEMO-104",
   ]);
-  // Astryx marks the last item as the current page unless told not to.
+  // Only this page's own name, which is not a link, is the current page.
   await waitFor(() => expect(trail.querySelector("li")).not.toBeNull());
-  expect(trail.querySelector("[aria-current]")).toBeNull();
+  expect(
+    [...trail.querySelectorAll("[aria-current]")].map(
+      (item) => item.textContent,
+    ),
+  ).toEqual(["Session demo-build"]);
 });

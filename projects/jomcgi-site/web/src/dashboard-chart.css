@@ -3,7 +3,7 @@
 }
 /* The plot uses the page's typeface. Axis text is quiet; values are ink. */
 .dashboard-chart-plot svg text {
-  font: 0.8125rem var(--font-family-body);
+  font: 0.875rem var(--font-family-body);
   fill: var(--color-text-secondary);
 }
 .dashboard-chart-plot [aria-label="bottom axis"] line {
