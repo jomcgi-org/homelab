@@ -141,7 +141,7 @@ second; the simplified astronomical model has lower physical accuracy.
 
 The optional `kinds` filter selects golden, blue, civil, nautical, astronomical,
 darkness or milky_way windows. Pass a comma-separated query value to REST or
-an array to MCP. Omission selects all windows. By default, windows retain RFC3339 `from` and `until` and a nested `cloud` verdict. Opt in with `compact=true` (MCP boolean `true`) for the following representation. Each window’s `from_s` and
+an array to MCP. Omission selects all windows. By default, windows retain RFC3339 `from` and `until` and a nested `cloud` verdict. For unknown windows, `cloud.why` is an empty string and the enclosing day supplies `cloud_why`. Opt in with `compact=true` (MCP boolean `true`) for the following representation. Each window’s `from_s` and
 `until_s` are elapsed seconds from Europe/London midnight on the day’s date,
 including on clock-change days. Each window reports its own `coverage`.
 The day’s `cloud_why` explains unknown support once. Omitted sample counts

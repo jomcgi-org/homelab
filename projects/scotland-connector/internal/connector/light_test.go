@@ -236,6 +236,27 @@ func TestLightValidationAndAstronomyWithoutSnapshot(t *testing.T) {
 	}
 }
 
+func TestLightDefaultDailyCloudReason(t *testing.T) {
+	p := fixture.LightParams()
+	to := "2026-10-25"
+	p.To = &to
+	env, err := fixture.Service(true).Light(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range env.Data.(connector.LightResult).Days {
+		raw, err := json.Marshal(day)
+		if err != nil || day.CloudWhy == "" || strings.Count(string(raw), day.CloudWhy) != 1 {
+			t.Fatalf("%s: expected one daily reason: %v", day.Date, err)
+		}
+		for _, w := range day.Windows {
+			if w.Verdict == "unknown" && (w.Why != "" || w.Coverage == "") {
+				t.Fatal(w)
+			}
+		}
+	}
+}
+
 func TestLightFixtureCloudAndProvenance(t *testing.T) {
 	svc := fixture.Service(true)
 	p := connector.LightParams{Lat: f(57.3), Lon: f(-3.7), Compact: true, To: s("2026-10-25")}
