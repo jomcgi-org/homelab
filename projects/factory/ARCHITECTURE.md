@@ -1078,7 +1078,8 @@ the same change with different GUIDs, so upserts also use GitHub object keys.
   `pull_request_review` records review ID, state and reviewed commit under
   the PR. Apply a review to the head it covered.
 - Under the head key, upsert `check_run` and `check_suite` by their respective
-  IDs and `status` by context, retaining the latest status ID. `merge_group`
+  IDs and `status` by (context, creator login), retaining the latest status ID
+  per pair so consumers can select the trusted creator. `merge_group`
   tracks the queue's synthetic head and its lifecycle separately from PR heads.
   For `push` to `refs/heads/main`, advance the stored ref only when its
   current SHA matches the delivery's before SHA. Reconcile gaps from GitHub.
@@ -1099,8 +1100,11 @@ Stage through GitOps under the [repository boundaries](../../AGENTS.md#boundarie
 Provision the database schema, scoped roles and both signing secrets first.
 Deploy the private receiver with network policy allowing ingress from the
 Cloudflare tunnel and database access from the receiver. Verify signed,
-duplicate and invalid deliveries internally before enabling the exact public
-POST route. Configure one App at a time, compare stored facts with GitHub,
+duplicate and invalid deliveries internally. The [platform edge policy](../home-cluster/platform/REVIEW.md)
+requires Authentik and limits its public-route exception to the Scotland connector.
+Keep this receiver private and consumers polling until Joe authorizes a reviewed
+platform exception for the exact signed POST route. Record that authorization
+in the route PR before enabling public ingress. Configure one App at a time, compare stored facts with GitHub,
 then enable consumer wakeups. Both consumers reconcile active PRs, heads,
 queue groups and main against GitHub roughly every 10 minutes to repair
 missed deliveries. To roll back, restore polling, disable App deliveries and
