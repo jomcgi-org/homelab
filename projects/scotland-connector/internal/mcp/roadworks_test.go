@@ -13,7 +13,7 @@ import (
 func TestRoadworksPlanAndCheckUseSharedSemantics(t *testing.T) {
 	svc := fixture.RoadworksService()
 	svc.RoadworksData = fixture.WalkRoadworks()
-	h := New(svc, meter.New(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)), ServerInfo{Name: "test", Version: "test"}, nil)
+	h := New(svc, meter.New(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)), ServerInfo{Name: "test", Version: "test"}, nil, "method text", "OpenAPI text")
 	for name, args := range map[string]string{
 		"plan":  `{"lat":57.17,"lon":-3.67,"activities":["walk"],"from":"2026-10-20","to":"2026-10-20"}`,
 		"check": `{"items":[{"activity":"walk","walk_id":"wh-cairn-gorm","date":"2026-10-20"}]}`,
