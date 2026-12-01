@@ -37,3 +37,27 @@ func TestOutlookWithoutSnapshot(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestOutlookCalendarBounds(t *testing.T) {
+	svc := Service{Now: time.Now}
+	lat, lon := 57.0, -4.0
+	for _, tc := range []struct {
+		from, to string
+		valid    bool
+	}{
+		{"9999-12-01", "", false},
+		{"9999-12-31", "9999-12-31", false},
+		{"9999-12-30", "9999-12-30", true},
+		{"9999-01-01", "", true},
+		{"0000-01-01", "", false},
+	} {
+		p := LightParams{Lat: &lat, Lon: &lon, From: &tc.from}
+		if tc.to != "" {
+			p.To = &tc.to
+		}
+		_, err := svc.Outlook(p)
+		if (err == nil) != tc.valid {
+			t.Errorf("from %s to %q: %v", tc.from, tc.to, err)
+		}
+	}
+}

@@ -613,6 +613,7 @@ func TestWarningsNoStoreAcrossTransitionsAndConditionalRequests(t *testing.T) {
 		t.Fatal(rec.Code, rec.Header())
 	}
 }
+
 func TestOutlookHTTPParity(t *testing.T) {
 	h := handler(true)
 	url := "/v1/outlook?lat=57.3&lon=-3.7&from=2026-10-19&to=2026-10-21"
