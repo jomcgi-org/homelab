@@ -35,6 +35,8 @@ for _ in {1..60}; do
 done
 kubectl create namespace hikes
 kubectl create namespace ate-system
+kubectl create namespace factory
+kubectl create namespace capacity-forecast
 kubectl create namespace argocd
 kubectl create -f projects/home-cluster/platform/onepassword/chart/charts/connect/crds/onepassworditem-crd.yaml
 kubectl wait --for=condition=Established crd/onepassworditems.onepassword.com

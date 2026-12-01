@@ -26,3 +26,5 @@ YAML
 check hikes vaults/k8s-homelab/items/ghcr-read-permissions listed
 check hikes vaults/k8s-homelab/items/factory-gh-app unlisted
 check ate-system vaults/k8s-homelab/items/ghcr-read-permissions listed
+check factory vaults/k8s-homelab/items/factory-semgrep-sync listed
+check capacity-forecast vaults/k8s-homelab/items/ghcr-read-permissions listed
