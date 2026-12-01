@@ -35,12 +35,12 @@ type Place = { url: string; arrival: "load" | "link" | "history" };
 
 /** All deep links hydrate the same pre-rendered shell before reading the URL. */
 export function FactoryPage() {
-  const { snapshot, error } = useSnapshot();
   const [place, setPlace] = useState<Place>({
-    url: "/factory",
+    url: "",
     arrival: "load",
   });
   const [path, hash] = place.url.split("#") as [string, string | undefined];
+  const { snapshot, error } = useSnapshot(path);
   const saving = useRef(0);
   const factory = useRef<HTMLDivElement>(null);
   useMoves(factory);

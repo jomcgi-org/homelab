@@ -106,7 +106,7 @@ export function createLoader() {
       ),
     );
   }
-  return async (signal: AbortSignal): Promise<Snapshot> => {
+  return async (signal: AbortSignal, route?: string): Promise<Snapshot> => {
     const manifest: unknown = await (
       await read("/data/factory/manifest.json", signal)
     ).json();
@@ -119,30 +119,60 @@ export function createLoader() {
       ...Object.values(manifest.sessions),
     ]);
     for (const path of cache.keys()) if (!current.has(path)) cache.delete(path);
-    const [story, goals, issues, sessions] = await Promise.all([
+    const [story, goals, issues] = await Promise.all([
       object("story", manifest.story, signal),
       collection("goal", manifest.goals, signal),
       collection("issue", manifest.issues, signal),
-      collection("session", manifest.sessions, signal),
     ]);
+    let entries = manifest.sessions;
+    if (route !== undefined) {
+      const { kind, id } = factoryRoute(route);
+      const ids = new Set<string>();
+      if (kind === "sessions") ids.add(id);
+      if (kind === "issues" && Object.hasOwn(issues, id)) {
+        for (const event of issues[id]?.timeline ?? [])
+          if (event.kind === "session") ids.add(event.sessionId);
+      }
+      entries = Object.fromEntries(
+        [...ids]
+          .filter((key) => Object.hasOwn(manifest.sessions, key))
+          .map((key) => [key, manifest.sessions[key]!]),
+      );
+    }
+    const sessions = await collection("session", entries, signal);
     signal.throwIfAborted();
     return { manifest, story, goals, issues, sessions };
   };
 }
 
-export function useSnapshot() {
+export function factoryRoute(path: string) {
+  const match = /^\/factory\/(goals|issues|sessions)\/([^/]+)\/?$/.exec(path);
+  let id = "";
+  try {
+    id = decodeURIComponent(match?.[2] ?? "");
+  } catch {
+    /* Invalid routes show the same unavailable state. */
+  }
+  return { kind: match?.[1], id };
+}
+
+export function useSnapshot(path: string) {
+  const [load] = useState(createLoader);
+  const [loadedPath, setLoadedPath] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
+    if (!path) return;
     const controller = new AbortController();
-    const load = createLoader();
+
     let pending = false;
     const refresh = async () => {
       if (pending) return;
       pending = true;
       try {
-        const next = await load(controller.signal);
+        const next = await load(controller.signal, path);
         if (!controller.signal.aborted) {
+          setLoadedPath(path);
           setSnapshot(next);
           setError(false);
         }
@@ -158,8 +188,8 @@ export function useSnapshot() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, []);
-  return { snapshot, error };
+  }, [load, path]);
+  return { snapshot: loadedPath === path ? snapshot : null, error };
 }
 
 const short = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
