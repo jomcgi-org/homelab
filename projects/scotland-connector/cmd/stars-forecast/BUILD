@@ -8,7 +8,10 @@ go_library(
     ],
     importpath = "github.com/jomcgi/homelab/projects/scotland-connector/cmd/stars-forecast",
     visibility = ["//visibility:private"],
-    deps = ["//projects/scotland-connector/internal/r2"],
+    deps = [
+        "//projects/scotland-connector/internal/r2",
+        "//projects/scotland-connector/internal/stars",
+    ],
 )
 
 go_binary(
