@@ -1,3 +1,4 @@
+-- HOME-1038: PR titles and reviewer verdicts for the public storyboard.
 -- The public storyboard shows each PR's title and the independent reviewer's
 -- verdict on each head (HOME-965). The connector records both from the PR
 -- polls that it already makes, so the publisher needs no GitHub access.
