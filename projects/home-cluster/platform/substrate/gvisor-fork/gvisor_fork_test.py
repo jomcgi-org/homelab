@@ -154,7 +154,23 @@ def test_asset_job_reaches_only_garage_and_github_releases() -> None:
         "app": "gvisor-fork-assets-init"
     }
     assert "ingress" not in policy
-    garage, github = policy["egress"]
+    dns, garage, github = policy["egress"]
+    assert dns == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "kube-system",
+                    "k8s:k8s-app": "kube-dns",
+                }
+            }
+        ],
+        "toPorts": [
+            {
+                "ports": [{"port": "53", "protocol": "ANY"}],
+                "rules": {"dns": github["toFQDNs"]},
+            }
+        ],
+    }
     assert garage["toEndpoints"] == [
         {
             "matchLabels": {

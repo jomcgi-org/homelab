@@ -165,9 +165,27 @@ def test_authentik_external_egress_is_limited_to_provider_https():
         name = policy["metadata"]["name"]
         if name not in expected:
             continue
-        database, *external = sorted(
+        dns, database, *external = sorted(
             policy["spec"]["egress"], key=lambda rule: "toFQDNs" in rule
         )
+        assert dns == {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "kube-system",
+                        "k8s:k8s-app": "kube-dns",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "53", "protocol": "ANY"}],
+                    "rules": {
+                        "dns": [peer for rule in external for peer in rule["toFQDNs"]]
+                    },
+                }
+            ],
+        }
         assert database["toEndpoints"] == [
             {"matchLabels": {"cnpg.io/cluster": "authentik-pg"}}
         ]
