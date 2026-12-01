@@ -635,6 +635,15 @@ func TestReferenceDiscovery(t *testing.T) {
 	}
 }
 
+func TestOutlookRejectsLightOptions(t *testing.T) {
+	for _, args := range []string{`{"lat":57.3,"lon":-3.7,"compact":true}`, `{"lat":57.3,"lon":-3.7,"kinds":["blue"]}`} {
+		r := callTool(t, handler(), "outlook", args)
+		if r.Result["isError"] != true {
+			t.Fatalf("outlook accepted %s", args)
+		}
+	}
+}
+
 func TestOutlookToolParity(t *testing.T) {
 	r := callTool(t, handler(), "outlook", fixture.LightArgs)
 	if r.Error != nil || r.Result["isError"] != false {

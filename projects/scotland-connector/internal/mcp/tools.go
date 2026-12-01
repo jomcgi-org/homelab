@@ -140,11 +140,17 @@ func call(svc *connector.Service, name string, args json.RawMessage) (*connector
 	}
 	switch name {
 	case "outlook":
-		var p connector.LightParams
+		var p struct {
+			Lat      *float64 `json:"lat"`
+			Lon      *float64 `json:"lon"`
+			RadiusKm *float64 `json:"radius_km"`
+			From     *string  `json:"from"`
+			To       *string  `json:"to"`
+		}
 		if err := strictDecode(args, &p); err != nil {
 			return nil, err
 		}
-		return svc.Outlook(p)
+		return svc.Outlook(connector.LightParams{Lat: p.Lat, Lon: p.Lon, RadiusKm: p.RadiusKm, From: p.From, To: p.To})
 	case "light":
 		var p connector.LightParams
 		if err := strictDecode(args, &p); err != nil {
