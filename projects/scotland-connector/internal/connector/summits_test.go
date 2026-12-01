@@ -122,6 +122,9 @@ func TestUKVCheckAndDisabledCompatibility(t *testing.T) {
 			t.Fatal(e)
 		}
 		got := env.Data.(connector.CheckResult).Items[0]
+		if kind == "walk_start" && (got.Walk.UKV.Status != "sampled" || !strings.Contains(got.Walk.UKV.Note, "walk-start") || !strings.Contains(got.Walk.UKV.Note, "summit conditions unavailable")) {
+			t.Fatalf("missing walk-start limitation: %+v", got.Walk.UKV)
+		}
 		if got.Verdict != verdict.Go || got.Why != baseline.Data.(connector.CheckResult).Items[0].Why {
 			t.Fatalf("%s %+v", kind, got)
 		}
