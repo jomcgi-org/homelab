@@ -8,7 +8,7 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/roadworks"
 )
 
-// RoadworksJSON is produced by Python from the attributed 2026-11-13 SRWR
+// RoadworksJSON is the hikes-writer replay output for the attributed 2026-11-13 SRWR
 // sample. Producer tests compare JSON output before Go consumes this contract.
 //
 //go:embed testdata/roadworks.json

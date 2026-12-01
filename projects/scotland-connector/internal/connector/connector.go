@@ -127,14 +127,14 @@ type WalksSource interface {
 
 // Service answers queries.
 type Service struct {
-	Data         DatasetSource
-	Walks        WalksSource
-	AuroraData   interface{ Current() *aurora.Snapshot }
-	WarningsData interface{ Current() *warnings.Snapshot }
-	hillCache    hillJoinCache
-	Hills        interface{ Current() *walks.HillDataset }
-	UKVEnabled   bool
-	SummitData   interface{ Current() *summits.Snapshot }
+	Data          DatasetSource
+	Walks         WalksSource
+	AuroraData    interface{ Current() *aurora.Snapshot }
+	WarningsData  interface{ Current() *warnings.Snapshot }
+	hillCache     hillJoinCache
+	Hills         interface{ Current() *walks.HillDataset }
+	UKVEnabled    bool
+	SummitData    interface{ Current() *summits.Snapshot }
 	RoadworksData interface{ Current() *roadworks.Snapshot }
 	// MethodURL is published in every envelope.
 	MethodURL string

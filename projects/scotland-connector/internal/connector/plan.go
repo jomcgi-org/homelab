@@ -528,5 +528,5 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	if wk != nil && s.RoadworksData != nil {
 		parts = append(parts, roads.Validator(now))
 	}
-	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag(parts...), Results: results}, nil
+	return &Envelope{NoStore: screen != nil || (s.RoadworksData != nil && has(q.Activities, ActivityWalk)), Data: res, Meta: meta, ETag: etag(parts...), Results: results}, nil
 }
