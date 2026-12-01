@@ -149,16 +149,18 @@ agents:
     # after the RAM upgrade. A request only gates scheduling: a busy worker
     # still uses up to its 4 CPU limit, which does not change. Joe chose to
     # use the Codex quota after its 2026-12-02 reset (2026-12-01). The pool
-    # grows in two steps: first the 250m request at the same size, then a
-    # larger pool. One sync that does both can deadlock: Substrate rolls
+    # grew in two steps: first the 250m request at the same size, then 32
+    # workers. One sync that does both can deadlock: Substrate rolls
     # workers with maxSurge 0, and an HPA resize during the rollout puts
-    # replicas on the old 1 CPU ReplicaSet too (2026-11-20). With autoscaling
-    # on, concurrency only sets the pool's first replica count. The pool
-    # holds two more workers than connector.agents below allows runs: an idle
+    # replicas on the old 1 CPU ReplicaSet too (2026-11-20).
+    # autoscaling.maxReplicas sets the pool's size (the schema allows at
+    # most 32): with autoscaling on, concurrency only sets the pool's first
+    # replica count, and the schema allows at most 16. The pool holds two
+    # more workers than connector.agents below allows runs: an idle
     # session's actor keeps its worker after its turn, and a resume with no
     # free worker fails ("no worker has room"), which the connector records
     # as an ambiguous send (HOME-131, 2026-11-16).
-    concurrency: 12
+    concurrency: 16
     # The request covers what reclaim cannot take from a busy worker, not its
     # peak. Most of a worker's memory is file cache, which the kernel drops
     # under pressure: on 18 Nov, busy workers held 0.2-1.2Gi of anonymous and
@@ -171,7 +173,7 @@ agents:
         requests:
           cpu: 250m
           memory: 768Mi
-    # The pool follows demand between 0 and 12 workers instead of holding 12
+    # The pool follows demand between 0 and 32 workers instead of holding 32
     # (ARCHITECTURE.md, "Worker pool autoscaling"). At zero, the connector
     # holds a run's send until a worker is ready (`intervals.workerWait`,
     # below). The spare of 2 matches the two workers this pool keeps above
@@ -181,7 +183,7 @@ agents:
       enabled: true
       minReplicas: 0
       spare: 2
-      maxReplicas: 12
+      maxReplicas: 32
   # The scheduled planner (HOME-40) runs Codex through the broker's relay on
   # gpt-6.2-astra, which the fork's Codex 0.169.1 has in its catalogue (Joe,
   # 2026-12-01: use the Codex quota). With no planner.harnessImage it uses
@@ -201,8 +203,9 @@ agents:
   reviewer:
     model: gpt-6.2-sol
     # Two more workers than reviewer.concurrency: goal check sessions and
-    # idle review sessions hold workers too.
-    concurrency: 5
+    # idle review sessions hold workers too. Ten for the 32 coders
+    # (2026-12-01).
+    concurrency: 10
     # The review binding has no toolchain and runs no PR code, so its
     # workers stay small: 1.2Gi at most for one worker and 2.7Gi for all
     # three together (14-16 Nov), sized per worker like the coder pool
@@ -213,8 +216,8 @@ agents:
         requests:
           cpu: 250m
           memory: 640Mi
-    # The pool follows the reviews between 3 and 5 workers instead of holding
-    # 5 (ARCHITECTURE.md, "Worker pool autoscaling"). The reviewer sends to
+    # The pool follows the reviews between 8 and 10 workers instead of
+    # holding 10 (ARCHITECTURE.md, "Worker pool autoscaling"). The reviewer sends to
     # kagent itself, so no signal precedes a burst: minReplicas is
     # reviewer.concurrency, and the spare of 2 keeps the goal check sessions
     # that follow a review turn from finding no worker (2026-11-22). The reaper
@@ -222,9 +225,9 @@ agents:
     # /spec/replicas (application.yaml), because the HPA owns it.
     autoscaling:
       enabled: true
-      minReplicas: 3
+      minReplicas: 8
       spare: 2
-      maxReplicas: 5
+      maxReplicas: 10
 
 # jomcgi-org/homelab. Its namespace is also granted in Substrate's
 # credentialProvider.namespacePolicies
@@ -282,20 +285,21 @@ itsaplan:
 connector:
   traceEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
-  # task-agent claims up to 10 runs at once, two fewer than the coder pool's
+  # task-agent claims up to 30 runs at once, two fewer than the coder pool's
   # maximum (agents.codex.autoscaling.maxReplicas, see there). It is the
   # only delegate. homelab-codex is retired (HOME-898) and drains: it claims
   # nothing, but its key stays mounted so the runs it held can heartbeat,
   # report and close. Without the key those runs failed every poll.
   agents:
     - username: task-agent
-      concurrency: 10
+      concurrency: 30
     - username: homelab-codex
       drain: true
   # 120 s between polls of one open PR, up from 60 s. On 2026-11-22 about 45
   # open PRs at 60 s used about 5,400 GraphQL points an hour against the
   # installation's 5,000, so delivery stopped for part of every hour
-  # (HOME-751).
+  # (HOME-751). At 120 s that budget covers about 83 open PRs, enough for
+  # task-agent's 30 runs.
   # The daily triage digest also posts to the alert Discord webhook, as
   # Joe decided on 2026-11-30 (HOME-386, PR #8869).
   triageDigestWebhook:
@@ -476,8 +480,9 @@ reviewer:
   # same agent, and an idle session's actor keeps its worker after its turn,
   # so agents.reviewer.concurrency keeps two workers spare: with five reviews
   # on five workers, goal sends waited for a worker and timed out (23 of 70
-  # goal checks gave no answer in 2 h on 2026-11-22).
-  concurrency: 3
+  # goal checks gave no answer in 2 h on 2026-11-22). Eight reviews for the
+  # 32 coders (2026-12-01).
+  concurrency: 8
   # The coder gets the goal check's private reasons in its next revision
   # round, posted on the issue by the connector (HOME-251).
   goalReasons:

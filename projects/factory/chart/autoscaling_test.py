@@ -210,7 +210,13 @@ def test_the_reviewer_pool_autoscales_between_its_concurrency_and_its_workers():
 def test_only_the_reviewer_pool_is_unbound():
     # The connector publishes pending for the coder pool, and a second 0 from
     # the reaper would hide a failed connector read.
-    docs = _render(["agents.codex.autoscaling.enabled=true", *_REVIEWER_ON])
+    docs = _render(
+        [
+            "agents.codex.autoscaling.enabled=true",
+            "reviewer.concurrency=3",
+            *_REVIEWER_ON,
+        ]
+    )
     assert _reaper_pools(docs) == (
         f"{_CODER[0]}/{_CODER[1]}=2,{_REVIEW[0]}/{_REVIEW[1]}=2"
     )
@@ -350,8 +356,9 @@ def test_the_ignore_check_catches_a_pool_with_no_entry():
 
 
 def test_deploy_values_let_the_coder_pool_scale_to_zero_behind_a_send_wait():
-    # The coder pool follows demand between 0 and 12 workers (12 is the fixed
-    # pool's size). A pool at zero needs the connector's send wait, which holds
+    # The coder pool follows demand between 0 and 32 workers. Its concurrency
+    # (16, the schema's maximum) only sets the pool's first replica count. A
+    # pool at zero needs the connector's send wait, which holds
     # a send until a worker is ready: without it the send fails with "no worker
     # has room". The wait must cover a cold start: Prometheus scrape (30 s),
     # HPA sync (15 s), pod schedule and start, reaper row (15 s), and one slow
@@ -361,10 +368,8 @@ def test_deploy_values_let_the_coder_pool_scale_to_zero_behind_a_send_wait():
     assert set(hpas) == {_CODER[1], _REVIEW[1]}
     hpa = hpas[_CODER[1]]
     assert hpa["spec"]["minReplicas"] == 0
-    assert (
-        hpa["spec"]["maxReplicas"]
-        == _one(docs, "WorkerPool", *_CODER)["spec"]["replicas"]
-    )
+    assert hpa["spec"]["maxReplicas"] == 32
+    assert _one(docs, "WorkerPool", *_CODER)["spec"]["replicas"] == 16
     assert _reaper_pools(docs) == (
         f"{_CODER[0]}/{_CODER[1]}=2,{_REVIEW[0]}/{_REVIEW[1]}=2"
     )
@@ -377,15 +382,15 @@ def test_deploy_values_let_the_coder_pool_scale_to_zero_behind_a_send_wait():
 
 
 def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
-    # The reviewer pool holds its concurrency (3) at least and never more than
-    # the 5 workers it ran fixed. Only it is "unbound": the connector
+    # The reviewer pool holds its concurrency (8) at least and never more than
+    # its 10 workers. Only it is "unbound": the connector
     # publishes the coder pool's pending series, and a second 0 from the reaper
     # would hide a failed connector read.
     docs = _render(defaults=False)
     hpa = _one(docs, "HorizontalPodAutoscaler", *_REVIEW)["spec"]
     pool = _one(docs, "WorkerPool", *_REVIEW)
-    assert hpa["minReplicas"] == 3
-    assert hpa["maxReplicas"] == 5 == pool["spec"]["replicas"]
+    assert hpa["minReplicas"] == 8
+    assert hpa["maxReplicas"] == 10 == pool["spec"]["replicas"]
     assert _reaper_unbound(docs) == f"{_REVIEW[0]}/{_REVIEW[1]}"
     # The reaper may patch pods (the deletion cost) in the review namespace.
     assert _reaper_verbs(docs, _REVIEW[0]) == [

@@ -523,7 +523,7 @@ def test_itsaplan_keys_come_from_the_bootstrap_secrets() -> None:
         {
             "key": "task-agent",
             "apiKeyFile": "/var/run/secrets/factory-itsaplan/task-agent",
-            "concurrency": 10,
+            "concurrency": 30,
         },
         # Retired (HOME-898): claims nothing, keeps its key for held runs.
         {
