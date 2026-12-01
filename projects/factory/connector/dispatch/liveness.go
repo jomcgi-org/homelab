@@ -169,6 +169,42 @@ func (e *Engine) forceDelete(ctx context.Context, c *store.Cancellation, r *stor
 	return fmt.Errorf("force delete session %s: %w", a.ContextID, err)
 }
 
+// revertRefused sends RevertSession once for a continuation whose sends
+// kagent refused up to the budget, and reports whether the send may go
+// again. A crash while the runtime suspends after a turn leaves a session
+// that reads READY but refuses every send; kagent's recovery for it is
+// RevertSession, which returns a healthy session unchanged. The call is
+// recorded first, under the writer epoch, so a later pass does not send it
+// again: one more refusal budget then fails the attempt as before. A lost
+// session takes the lifecycle hold, as prepareSession does.
+func (e *Engine) revertRefused(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt) (bool, error) {
+	var recorded bool
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		recorded, err = e.st.MarkReverted(ctx, tx, a.ID, e.cfg.Now())
+		return err
+	}); err != nil || !recorded {
+		return false, err
+	}
+	a.Reverted = true
+	if err := e.guard(ctx); err != nil {
+		return false, err
+	}
+	e.m.SessionRecoveries.WithLabelValues("revert").Inc()
+	_, err := e.sessions.RevertSession(ctx, a.ContextID)
+	switch {
+	case sessionLost(err):
+		e.log.WarnContext(ctx, "kagent lost a session that refused every send", "run", r.ID, "attempt", a.Seq,
+			"context_id", a.ContextID, "error", err)
+		return false, e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
+	case err != nil:
+		return false, fmt.Errorf("revert refused session %s: %w", a.ContextID, err)
+	}
+	e.log.WarnContext(ctx, "reverted a session that refused every send; sending again", "run", r.ID,
+		"attempt", a.Seq, "context_id", a.ContextID, "issues", a.Issues)
+	return true, nil
+}
+
 // abandonTx closes a lease_expired turn whose cancellation kagent confirmed,
 // in confirmCancelTx's transaction. A turn that ended on its own meanwhile
 // keeps its attempt open, and progress reads its outcome, as

@@ -120,6 +120,12 @@ Resends reuse the recorded prompt. [Issue brief decision](https://factory-plan.j
 The connector journals each attempt and message ID before sending. Its 90-second deadline covers the router’s 60-second placement wait.
 Only the proposed gateway reason `KAGENT_WORKER_CAPACITY` discounts a refused send. The pinned gateway returns the bounded generic refusal.
 After settlement kagent suspends the actor to a volume snapshot for the next turn. [Session lifecycle](https://github.com/jomcgi-org/kagent/blob/e3d14ee3dd623471c1ea411f5427881fca134b32/go/core/internal/service/session/quiescence.go)
+A crash during that suspend leaves a READY session that refuses every send.
+When kagent refuses a continuation up to `MaxIssues` plus `FinalLookups`,
+the connector records `RevertSession` on the attempt, sends it once, and
+resends with `FinalLookups` more. A lost session takes the lifecycle hold.
+Another refusal budget fails the attempt as before (HOME-141). On 2026-12-01
+42 sessions were in this state and 11 PRs waited for hours.
 
 ## Task reconciliation
 

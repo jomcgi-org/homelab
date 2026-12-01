@@ -961,6 +961,9 @@ type Attempt struct {
 	// attempt sent before the quota_stall migration.
 	EventCount int
 	EventAt    time.Time
+	// Reverted reports that the connector sent RevertSession for the
+	// attempt's session after kagent refused every send (HOME-141).
+	Reverted bool
 }
 
 // Open reports whether the attempt has not reached a final state.
@@ -974,7 +977,8 @@ const attemptCols = `id, run_id, seq, run_attempt, work_item_epoch, decision_id,
 	coalesce(first_sent_at, 'epoch'::timestamptz), coalesce(sent_at, 'epoch'::timestamptz), coalesce(context, ''),
 	event_count, event_at, coalesce(rendered_prompt, ''),
 	coalesce(model, ''), coalesce(reasoning_effort, ''), coalesce(arm, ''),
-	coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), coalesce(analysis_main_sha, '')`
+	coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), coalesce(analysis_main_sha, ''),
+	reverted_at IS NOT NULL`
 
 func scanAttempt(row interface{ Scan(...any) error }) (*Attempt, error) {
 	a := &Attempt{}
@@ -984,7 +988,8 @@ func scanAttempt(row interface{ Scan(...any) error }) (*Attempt, error) {
 		&a.ErrorClass, &a.Error, &a.WriterEpoch, &a.Issues, &a.PlacementWaits, &a.FirstSentAt, &a.SentAt, &a.Context,
 		&a.EventCount, &eventAt, &a.RenderedPrompt,
 		&a.Provenance.Model, &a.Provenance.ReasoningEffort, &a.Provenance.Arm,
-		&a.Provenance.BaseSHA, &a.Provenance.PromptHash, &a.Provenance.TaskClass, &a.AnalysisMainSHA)
+		&a.Provenance.BaseSHA, &a.Provenance.PromptHash, &a.Provenance.TaskClass, &a.AnalysisMainSHA,
+		&a.Reverted)
 	a.EventAt = eventAt.Time
 	return a, err
 }
@@ -1275,6 +1280,21 @@ func (s *Store) MarkNotAccepted(ctx context.Context, a *Attempt) error {
 		a.State = AttemptSending
 	}
 	return err
+}
+
+// MarkReverted records a RevertSession call for a refused attempt's session
+// before it is sent, in q's transaction, which Writer.Tx fences on the
+// epoch. It reports false when the attempt already recorded one or has a
+// send in flight.
+func (s *Store) MarkReverted(ctx context.Context, q Querier, id int64, at time.Time) (bool, error) {
+	res, err := q.ExecContext(ctx, `
+		UPDATE delivery_attempt SET reverted_at = $2
+		WHERE id = $1 AND state = 'sending' AND reverted_at IS NULL`, id, at)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // MarkPlacementWait discounts a proven refusal while retaining the send for audit.

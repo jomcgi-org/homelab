@@ -130,7 +130,8 @@ type Config struct {
 	// and clock skew. Afterwards, unresolved ambiguity becomes an operator hold.
 	DispatchWindow time.Duration
 	// MaxIssues bounds retries of definitively unaccepted calls. FinalLookups
-	// more follow, one per DispatchWindow, before the attempt fails.
+	// more follow, one per DispatchWindow, before the attempt fails. A
+	// continuation first gets one RevertSession and FinalLookups more.
 	MaxIssues    int
 	FinalLookups int
 	// CancelInterval spaces CancelTask requests for one task.
@@ -1770,12 +1771,23 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	}
 	if a.Issues > 0 {
 		budgeted := a.Issues - a.PlacementWaits
+		limit := e.cfg.MaxIssues + e.cfg.FinalLookups
+		if a.Reverted {
+			limit += e.cfg.FinalLookups
+		}
 		if budgeted >= e.cfg.MaxIssues {
 			if now.Sub(a.SentAt) < e.cfg.DispatchWindow {
 				return nil
 			}
-			if budgeted >= e.cfg.MaxIssues+e.cfg.FinalLookups {
-				return e.engineeringFailure(ctx, r, wi, a, "kagent definitively refused every send")
+			if budgeted >= limit {
+				// A continuation gets one RevertSession and one more
+				// refusal budget before it fails (HOME-141).
+				if a.Reverted || a.Kind != "continuation" || a.ContextID == "" || e.sessions == nil {
+					return e.engineeringFailure(ctx, r, wi, a, "kagent definitively refused every send")
+				}
+				if sent, err := e.revertRefused(ctx, r, wi, a); err != nil || !sent {
+					return err
+				}
 			}
 		} else if now.Sub(a.SentAt) < e.cfg.ReissueInterval {
 			return nil
@@ -1838,6 +1850,8 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 		// Only ready attempts reach Send. Every previous call was also
 		// definitively unaccepted, so this refusal can safely permit retry.
 		e.m.Sends.WithLabelValues(a.Kind, "not_accepted").Inc()
+		e.log.WarnContext(ctx, "kagent did not accept the send", "run", r.ID, "attempt", a.Seq,
+			"context_id", sendContext, "issues", a.Issues, "error", err)
 		return e.st.MarkNotAccepted(ctx, a)
 	case errors.Is(err, kagent.ErrTaskNotFound) && a.Kind == "initial":
 		e.m.Sends.WithLabelValues(a.Kind, "not_found").Inc()

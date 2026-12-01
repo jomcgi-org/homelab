@@ -572,6 +572,9 @@ type fakeKagent struct {
 	sessionErr []error
 	sessions   map[string]*kagent.Session
 	reverts    int
+	// quiescing marks sessions whose suspend crashed holding the quiescence
+	// claim: they read READY and refuse every send until RevertSession.
+	quiescing map[string]bool
 	// revertErr fails the next RevertSession calls.
 	revertErr []error
 	nctx      int
@@ -749,6 +752,9 @@ func (k *fakeKagent) accept(agent kagent.AgentRef, msg kagent.Message) (*kagent.
 				return nil, fmt.Errorf("%w: session has a running task", kagent.ErrNotAccepted)
 			}
 		}
+		if k.quiescing[msg.ContextID] {
+			return nil, fmt.Errorf("%w: KAGENT_SEND_NOT_ACCEPTED", kagent.ErrNotAccepted)
+		}
 		ctxID = msg.ContextID
 	}
 	id := fmt.Sprintf("task-%d", len(k.order)+1)
@@ -909,6 +915,7 @@ func (k *fakeKagent) RevertSession(_ context.Context, id string) (*kagent.Sessio
 	if !ok {
 		return nil, kagent.ErrSessionNotFound
 	}
+	delete(k.quiescing, id)
 	if s.Crashed() {
 		// Reverting fails the interrupted turn instead of replaying it.
 		for _, t := range k.tasks {
