@@ -101,6 +101,11 @@ func (a *PlannerAdapter) Post(ctx context.Context, run string, items, questions 
 			return "", err
 		}
 	}
+	// A previous rename may have succeeded even if syncing its directory failed.
+	// Retry the sync before delivering to an existing binding as well.
+	if err := a.syncBindingDirectory(); err != nil {
+		return "", err
+	}
 	path := "/channels/" + thread.ID
 	if err := a.rest.do(ctx, "PUT", path+"/thread-members/"+a.operator, nil, nil); err != nil {
 		return "", err
@@ -116,6 +121,9 @@ func (a *PlannerAdapter) saveBindings() error {
 	}
 	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(a.threads)
+	if err == nil {
+		err = f.Sync()
+	}
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -124,6 +132,15 @@ func (a *PlannerAdapter) saveBindings() error {
 		return closeErr
 	}
 	return os.Rename(f.Name(), a.stateFile)
+}
+
+func (a *PlannerAdapter) syncBindingDirectory() error {
+	dir, err := os.Open(filepath.Dir(a.stateFile))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 type PlannerContinuation struct{ ID, Run, Text string }
