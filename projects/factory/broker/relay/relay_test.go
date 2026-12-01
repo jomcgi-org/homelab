@@ -1171,7 +1171,7 @@ func TestRelayTrace(t *testing.T) {
 		t.Fatal("expected one root span")
 	}
 	attrs := attribute.NewSet(spans[0].Attributes...)
-	for key, want := range map[string]string{"factory.session.id": "1", "grant.name": h.handler.Tokens.Grant(), "binding.namespace": "factory-homelab", "quota.state": "available", "http.response.status_code": "200", "gen_ai.request.model": "gpt-5", "gen_ai.usage.input_tokens": "13", "gen_ai.usage.cache_read.input_tokens": "7", "gen_ai.usage.output_tokens": "3"} {
+	for key, want := range map[string]string{"factory.session.id": "1", "grant.name": h.handler.Tokens.Grant(), "binding.namespace": "factory-homelab", "quota.state": "available", "http.response.status_code": "200", "gen_ai.request.model": "gpt-5", "gen_ai.usage.input_tokens": "13", "gen_ai.usage.cache_read.input_tokens": "7", "gen_ai.usage.output_tokens": "3", "codex.request.session_id_header": "true"} {
 		v, ok := attrs.Value(attribute.Key(key))
 		if !ok || v.Emit() != want {
 			t.Errorf("incorrect attribute %s", key)
@@ -1183,6 +1183,42 @@ func TestRelayTrace(t *testing.T) {
 				t.Fatal("credential or payload in span")
 			}
 		}
+	}
+}
+
+// Codex 0.140.0 and later send session-id and thread-id. The ChatGPT
+// backend keeps a thread on one prompt-cache shard by session-id, so the
+// relay forwards the headers the pinned Codex sends and drops the rest.
+func TestRelayForwardsCodexSessionHeaders(t *testing.T) {
+	h := newHarness(t, true)
+	forwarded := map[string]string{
+		"session-id": "019a0000-0000-7000-8000-000000000001", "thread-id": "019a0000-0000-7000-8000-000000000001",
+		"x-client-request-id": "019a0000-0000-7000-8000-000000000001", "x-codex-window-id": "019a0000-0000-7000-8000-000000000001:0",
+		"x-codex-parent-thread-id": "019a0000-0000-7000-8000-000000000002", "x-codex-turn-state": "state",
+		"x-codex-turn-metadata": `{"turn_id":"t"}`, "x-codex-beta-features": "f", "x-openai-subagent": "review", "originator": "codex_exec",
+		"session_id": "legacy", "conversation_id": "legacy",
+	}
+	req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"gpt-5"}`))
+	req.Header.Set("Authorization", "Bearer "+h.actorJWT())
+	for name, value := range forwarded {
+		req.Header.Set(name, value)
+	}
+	req.Header.Set("X-Unlisted", "dropped")
+	h.handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	h.backend.mu.Lock()
+	got := h.backend.lastReq
+	h.backend.mu.Unlock()
+	if got == nil {
+		t.Fatal("request did not reach the backend")
+	}
+	for name, want := range forwarded {
+		if v := got.Header.Get(name); v != want {
+			t.Errorf("upstream %s = %q, want %q", name, v, want)
+		}
+	}
+	if got.Header.Get("X-Unlisted") != "" {
+		t.Error("unlisted header reached the backend")
 	}
 }
 

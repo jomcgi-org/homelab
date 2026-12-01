@@ -174,12 +174,24 @@ func match(r *http.Request) (route, bool) {
 }
 
 // requestHeaders are the only headers forwarded to the backend: the request
-// shape and the Codex routing headers [I]. Everything else, including the
-// actor's Authorization and any cookies, is dropped.
+// shape and the Codex routing headers. Everything else, including the actor's
+// Authorization and any cookies, is dropped.
+//
+// The ChatGPT backend derives prompt-cache affinity from the session-id
+// header. Codex 0.140.0 and later send session-id and thread-id; earlier
+// releases sent session_id. Without session-id, calls of one thread land on
+// any cache shard and reuse only the shared instructions prefix. Source at
+// rust-v0.169.1: codex-rs/codex-api/src/requests/headers.rs (build_session_headers),
+// codex-rs/codex-api/src/endpoint/responses.rs (stream_request),
+// codex-rs/core/src/responses_metadata.rs (compatibility_headers) and
+// codex-rs/core/src/client.rs (responses_session_id).
 var requestHeaders = map[string]bool{
 	"Accept": true, "Content-Type": true, "Content-Encoding": true, "User-Agent": true,
-	"Openai-Beta": true, "Originator": true, "Session_id": true, "Conversation_id": true, "Version": true,
+	"Openai-Beta": true, "Originator": true, "Version": true,
+	"Session-Id": true, "Thread-Id": true, "X-Client-Request-Id": true,
+	"Session_id": true, "Conversation_id": true,
 	"X-Codex-Beta-Features": true, "X-Codex-Turn-State": true, "X-Codex-Turn-Metadata": true,
+	"X-Codex-Window-Id": true, "X-Codex-Parent-Thread-Id": true,
 	"X-Openai-Subagent": true,
 }
 
@@ -295,6 +307,9 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 		}
 	}
 	span := trace.SpanFromContext(r.Context())
+	// Presence only, never the value: shows whether the backend can keep
+	// this call on the thread's cache shard.
+	span.SetAttributes(attribute.Bool("codex.request.session_id_header", r.Header.Get("Session-Id") != "" || r.Header.Get("Session_id") != ""))
 	restrictModels := len(rl.AllowedModels) > 0
 	if rt.method == http.MethodPost && (restrictModels || span.IsRecording()) {
 		decoded, err := modelBody(body, strings.Join(r.Header.Values("Content-Encoding"), ","), rl.maxRequestBytes())
