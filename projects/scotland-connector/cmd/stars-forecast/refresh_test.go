@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,4 +127,38 @@ func TestRefreshInFlightCap(t *testing.T) {
 			t.Fatalf("peak of %d requests in flight, want %d", p.peak, providerLimit)
 		}
 	})
+}
+
+func TestOpenNamesMaterialization(t *testing.T) {
+	rows := []result{
+		{site: site{location: location{ID: "covered", Lat: 57, Lon: -4}}},
+		{site: site{location: location{ID: "outside", Lat: 58, Lon: -4}}},
+	}
+	meta := map[string]any{}
+	snapshot := func() []byte {
+		b, err := json.Marshal([]any{meta, rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	before := snapshot()
+	if err := enrichPlaces("", rows, meta); err != nil || !bytes.Equal(before, snapshot()) || bytes.Contains(before, []byte("nearby_place")) {
+		t.Fatal("disabled enrichment changed snapshot", err)
+	}
+	path := filepath.Join(t.TempDir(), "places.json")
+	if err := os.WriteFile(path, []byte(`[{"name":"Valley","lat":57.02,"lon":-4},{"name":"Hill","lat":57,"lon":-4.01}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := enrichPlaces(path, rows, meta); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].NearbyPlace != "Hill" || rows[1].NearbyPlace != "" || !strings.Contains(meta["nearby_place_source"].(string), "Open Government Licence") {
+		t.Fatal(rows, meta)
+	}
+	rows[0].NearbyPlace = ""
+	delete(meta, "nearby_place_source")
+	if !bytes.Equal(before, snapshot()) {
+		t.Fatal("join changed other snapshot fields")
+	}
 }
