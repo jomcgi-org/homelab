@@ -468,6 +468,9 @@ groups:
           severity: warning
         annotations:
           summary: "Factory has waited over 15 minutes to find a pull request after creation"
+          action: "Check the work item logs and search GitHub for open and closed PRs on the branch."
+          graph: 'time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0)'
+          threshold: "900"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
       - record: factory_connector:runnable_runs:max
         # An unavailable queue breaks the observed stall window.
