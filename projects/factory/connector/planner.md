@@ -77,9 +77,12 @@ SELECT reset_planner_breaker('delivery-health');
 Schedules default to the four-run stop. With per-schedule decay enabled,
 only admissions in the trailing 24 hours count toward the stop. The stored
 streak is retained, so disabling decay restores the original policy immediately.
-After policy approval, enable the two pilots in the connector database:
+Once Joe authorizes decay for all three pilots and approves the reviewed head,
+confirm all three schedules are present and enabled in the connector database.
+Run the update and verify it returns each pilot name with decay enabled.
 
 ```sql
 UPDATE planner_schedule SET decay_enabled = true
-WHERE name IN ('delivery-health', 'trust-drift');
+WHERE enabled AND name IN ('delivery-health', 'trust-drift', 'documentation-drift')
+RETURNING name, decay_enabled;
 ```
