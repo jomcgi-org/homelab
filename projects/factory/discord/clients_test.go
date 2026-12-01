@@ -280,7 +280,7 @@ type measuredAgent struct{}
 
 func (measuredAgent) Turn(ctx context.Context, _, _ string) (string, error) {
 	task := &kagent.Task{}
-	err := json.Unmarshal([]byte(`{"status":{"state":"TASK_STATE_COMPLETED"},"history":[{"metadata":{"kagent.dev/a2a/usage":{"model":"reported-model","inputTokens":7,"outputTokens":3,"extra":"private"}}}]}`), task)
+	err := json.Unmarshal([]byte(`{"status":{"state":"TASK_STATE_COMPLETED"},"history":[{"metadata":{"kagent.dev/a2a/usage":{"model":"reported-model","promptTokenCount":7,"candidatesTokenCount":3,"extra":"private"}}}]}`), task)
 	if err != nil {
 		return "", err
 	}
