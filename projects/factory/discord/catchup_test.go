@@ -187,3 +187,50 @@ func TestCatchUpFailsClosedWithoutTheEarlierPage(t *testing.T) {
 	cancel()
 	b.Wait()
 }
+
+type pagedCatchUpSource struct {
+	catchUpSource
+	pages map[string][]HistoryMessage
+}
+
+func (f *pagedCatchUpSource) MessagesAfter(_ context.Context, id, after string) ([]HistoryMessage, error) {
+	f.reads = append(f.reads, id)
+	page, ok := f.pages[after]
+	if !ok {
+		return nil, fmt.Errorf("unexpected cursor %s", after)
+	}
+	return page, nil
+}
+
+func TestCatchUpSkipsTagWithReplyOnFourthPage(t *testing.T) {
+	b, _, _ := newBridge(&fakeAgent{answer: "ok"})
+	b.Config.Operator.UserID = "u1"
+	now := b.now()
+	messages := make([]HistoryMessage, 301)
+	for i := range messages {
+		messages[i].ID = at(now.Add(-time.Minute), i)
+	}
+	tag := &messages[0]
+	tag.Author = User{ID: "u1"}
+	tag.Content = "<@" + bot + "> hi"
+	tag.Mentions = []User{{ID: bot}}
+	reply := &messages[300]
+	reply.Author = User{ID: bot, Bot: true}
+	reply.Reference = &Reference{MessageID: tag.ID}
+
+	src := &pagedCatchUpSource{
+		catchUpSource: catchUpSource{channels: []Channel{{ID: channel, LastMessageID: reply.ID}}},
+		pages: map[string][]HistoryMessage{
+			Snowflake(now.Add(-CatchUpWindow)): messages[:100],
+			messages[99].ID:                    messages[100:200],
+			messages[199].ID:                   messages[200:300],
+			messages[299].ID:                   messages[300:],
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if n := b.CatchUp(ctx, src, CatchUpWindow); n != 0 || len(src.reads) != 3 {
+		t.Errorf("queued %d turns in %d reads, want 0 turns in 3 reads", n, len(src.reads))
+	}
+	cancel()
+	b.Wait()
+}

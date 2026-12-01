@@ -95,7 +95,7 @@ func (b *Bridge) catchUpChannels(ctx context.Context, src CatchUpSource, gid str
 func (b *Bridge) catchUpChannel(ctx context.Context, src CatchUpSource, gid string, c Channel, cutoff time.Time, bot string) int {
 	var msgs []HistoryMessage
 	after := Snowflake(cutoff)
-	for range maxCatchUpPages {
+	for i := range maxCatchUpPages {
 		page, err := src.MessagesAfter(ctx, c.ID, after)
 		if err != nil {
 			b.Log.WarnContext(ctx, "catch-up: messages unavailable", "guild", gid, "channel", c.ID, "error", err)
@@ -109,6 +109,9 @@ func (b *Bridge) catchUpChannel(ctx context.Context, src CatchUpSource, gid stri
 		}
 		if len(page) < 100 {
 			break
+		}
+		if i == maxCatchUpPages-1 {
+			return 0 // A later page could contain Bosun's reply.
 		}
 	}
 	slices.SortFunc(msgs, func(a, c HistoryMessage) int { return cmp.Compare(snowflakeID(a.ID), snowflakeID(c.ID)) })
