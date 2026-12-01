@@ -1383,3 +1383,28 @@ def test_review_cap_deferral_reaches_both_services() -> None:
 def test_duplicate_broker_app_identity_is_rejected() -> None:
     with pytest.raises(RuntimeError, match="author and reviewer App IDs must differ"):
         _render(["broker.githubApp.appId=5758326"])
+
+
+def test_shared_audit_switch_moves_writer_and_retains_both_pruners() -> None:
+    docs = _render(["reviewer.sharedAudit=true"])
+    legacy = "factory-reviewer-goal-audit"
+    shared = legacy + "-shared"
+    volumes = _pod(docs, "factory-reviewer")["volumes"]
+    assert [
+        v["persistentVolumeClaim"]["claimName"]
+        for v in volumes
+        if "persistentVolumeClaim" in v
+    ] == [shared]
+    for claim in (legacy, shared):
+        job = _in(docs, "CronJob", "factory", claim)
+        template = job["spec"]["jobTemplate"]["spec"]["template"]
+        assert (
+            template["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"]
+            == claim
+        )
+        policy = _in(docs, "NetworkPolicy", "factory", claim)
+        assert (
+            policy["spec"]["podSelector"]["matchLabels"]
+            == template["metadata"]["labels"]
+        )
+        assert policy["spec"]["ingress"] == policy["spec"]["egress"] == []

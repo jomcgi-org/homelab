@@ -1647,6 +1647,8 @@ connector:
 # and Substrate credentialProvider.namespacePolicies. Deploy values follow the
 # chart publish; neither the connector's reviewerCheck nor a ruleset changes here.
 reviewer:
+  # Enable after preparing the private -goal-audit-shared PVC (ARCHITECTURE.md).
+  sharedAudit: false
   traceEndpoint: ""
   enabled: false
   # Overwritten at build time by helm_chart(images = ...).

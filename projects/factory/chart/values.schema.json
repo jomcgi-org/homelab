@@ -573,6 +573,7 @@
       "required": ["enabled"],
       "additionalProperties": false,
       "properties": {
+        "sharedAudit": { "type": "boolean" },
         "traceEndpoint": { "type": "string" },
         "enabled": {
           "type": "boolean"

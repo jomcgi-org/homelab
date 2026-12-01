@@ -1240,3 +1240,35 @@ Each step is its own PR with live evidence recorded on #7817.
 
 Everything except live Codex runs, agent pushes and required review can be
 built and trialled before these arrive.
+
+### Moving reviewer audit storage
+
+Before setting `reviewer.sharedAudit`, provision a dedicated private RWX PVC
+named `factory-reviewer-goal-audit-shared` in the broker namespace. Its
+filesystem must be reachable from every eligible node, permit UID/GID 65532
+to write and rename files, and restrict storage access to the audit workloads
+and migration operator. Fresh installations can start with an empty share.
+
+For an existing installation, pause reconciliation and stop the reviewer
+before copying. Suspend the legacy pruning job and wait for active jobs to
+finish. From an isolated pod on the original node mount the old claim
+read-only and the new claim writable. Copy the entire audit tree preserving numeric
+ownership, modes and modification times. Privately compare paths, contents
+and metadata on both claims. Before switching, verify as UID/GID 65532 that
+every retained file on the share is readable, including mode-0600 records.
+Confirm the shared PVC is Bound before cutover. Remove the copy pod, enable the switch in deploy values, update the render
+lock and resume reconciliation and both hourly pruning jobs. Exercise the
+same authorized goal-reason request on another eligible node for a retained
+head and a newly reviewed head, changing only the head. Verify both replies privately.
+
+To revert, pause reconciliation, stop the reviewer, suspend both pruning
+jobs and wait for active jobs to finish. Mount the share read-only and the
+legacy claim writable in the isolated copy pod. Mirror the shared audit
+tree onto the legacy audit tree, removing legacy-only paths and replacing
+files whose contents differ even when size and mtime match. Index updates
+preserve the original creation time as mtime. Preserve numeric ownership,
+modes and modification times. Verify identical paths, contents and metadata
+privately and check readability as UID/GID 65532 before removing the copy
+pod. Disable the switch, update the render lock and resume workloads. The external claim and its
+kept cleanup job and deny-all policy survive rollback. Retain their cleanup
+until 14 days after the last write and a successful subsequent prune.

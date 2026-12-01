@@ -1,18 +1,26 @@
 {{- if .Values.reviewer.enabled }}
 {{- $c := .Values.reviewer }}
-{{- $name := printf "%s-goal-audit" (include "factory.reviewerName" .) }}
+{{- $legacy := printf "%s-goal-audit" (include "factory.reviewerName" .) }}
+{{- $claims := list $legacy }}
+{{- if $c.sharedAudit }}
+{{- $claims = append $claims (printf "%s-shared" $legacy) }}
+{{- end }}
+{{- range $index, $name := $claims }}
+{{- if $index }}
+---
+{{- end }}
 # Keep retention running when a rollback removes audit support from the
 # reviewer Deployment. The packaged chart pins this image by digest.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: {{ $name }}
-  namespace: {{ .Values.broker.namespace }}
+  namespace: {{ $.Values.broker.namespace }}
   labels:
-    {{- include "factory.labels" . | nindent 4 }}
+    {{- include "factory.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "1"
-    {{- include "factory.keep" . | nindent 4 }}
+    {{- include "factory.keep" $ | nindent 4 }}
 spec:
   schedule: "17 * * * *"
   startingDeadlineSeconds: 3600
@@ -28,11 +36,11 @@ spec:
         metadata:
           labels:
             app.kubernetes.io/name: {{ $name }}
-            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/instance: {{ $.Release.Name }}
         spec:
           automountServiceAccountToken: false
           restartPolicy: OnFailure
-          {{- include "factory.imagePullSecrets" . | nindent 10 }}
+          {{- include "factory.imagePullSecrets" $ | nindent 10 }}
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -51,10 +59,10 @@ spec:
                     topologyKey: kubernetes.io/hostname
                     labelSelector:
                       matchLabels:
-                        {{- include "factory.reviewerSelector" . | nindent 24 }}
+                        {{- include "factory.reviewerSelector" $ | nindent 24 }}
           containers:
             - name: prune
-              image: {{ include "factory.reviewerImage" . | quote }}
+              image: {{ include "factory.reviewerImage" $ | quote }}
               imagePullPolicy: {{ $c.image.pullPolicy }}
               args: ["--prune-goal-audit"]
               resources:
@@ -81,18 +89,19 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ $name }}
-  namespace: {{ .Values.broker.namespace }}
+  namespace: {{ $.Values.broker.namespace }}
   labels:
-    {{- include "factory.labels" . | nindent 4 }}
+    {{- include "factory.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    {{- include "factory.keep" . | nindent 4 }}
+    {{- include "factory.keep" $ | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: {{ $name }}
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ $.Release.Name }}
   policyTypes: [Ingress, Egress]
   ingress: []
   egress: []
+{{- end }}
 {{- end }}

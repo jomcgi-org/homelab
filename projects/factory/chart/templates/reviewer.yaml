@@ -174,7 +174,7 @@ spec:
         {{- end }}
         - name: goal-audit
           persistentVolumeClaim:
-            claimName: {{ $name }}-goal-audit
+            claimName: {{ $name }}-goal-audit{{ if $c.sharedAudit }}-shared{{ end }}
         {{- if .Values.itsaplan.enabled }}
         - name: itsaplan-key
           secret:
