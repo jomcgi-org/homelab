@@ -373,3 +373,54 @@ func TestRecoveryRequiresIssueTextBeforeConsumingAttestation(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryReplacementInsertRollsBackRetry(t *testing.T) {
+	v := newEnv(t)
+	old := v.missingRecovery()
+	hold := v.attestRecovery("retry")
+	work := v.work(101)
+	sends := len(v.kg.Sends())
+
+	// Sequence advances survive rollback, so is_called proves the failed poll
+	// reached the insert and saw the retry debit inside its transaction.
+	_, err := v.st.DB.Exec(fmt.Sprintf(`
+		CREATE SEQUENCE replacement_insert_fault;
+		CREATE FUNCTION reject_replacement() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.run_id = %d AND EXISTS (
+				SELECT 1 FROM work_item WHERE id = %d AND engineering_retries = %d
+			) THEN
+				PERFORM nextval('replacement_insert_fault');
+				RAISE EXCEPTION 'injected replacement insert failure';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER reject_replacement BEFORE INSERT ON delivery_attempt
+			FOR EACH ROW EXECUTE FUNCTION reject_replacement()`, old.RunID, work.ID, work.EngineeringRetries+1))
+	v.requireReconciliationSetup(err)
+	v.tick(v.e)
+
+	var fired bool
+	v.requireReconciliationSetup(v.st.DB.QueryRow("SELECT is_called FROM replacement_insert_fault").Scan(&fired))
+	if !fired {
+		t.Fatal("replacement insert did not reach the fault after taking a retry")
+	}
+	if h := v.currentRecovery(); h.ID != hold.ID || h.State != "attested" {
+		t.Fatalf("hold after rollback = %+v", h)
+	}
+	if a := v.latest(1); a.ID != old.ID || !a.Open() {
+		t.Fatalf("attempt after rollback = %+v", a)
+	}
+	if retries := v.work(101).EngineeringRetries; retries != work.EngineeringRetries || len(v.kg.Sends()) != sends {
+		t.Fatalf("after rollback: retries=%d sends=%d", retries, len(v.kg.Sends()))
+	}
+
+	_, err = v.st.DB.Exec("DROP TRIGGER reject_replacement ON delivery_attempt")
+	v.requireReconciliationSetup(err)
+	v.e.Release()
+	v.e = v.engine("recovery-restart")
+	v.tickReconciliation(2, time.Minute)
+	if a := v.latest(1); a.ID == old.ID || a.State != store.AttemptAccepted || v.work(101).EngineeringRetries != work.EngineeringRetries+1 || len(v.kg.Sends()) != sends+1 {
+		t.Fatalf("after restart: attempt=%+v retries=%d sends=%d", a, v.work(101).EngineeringRetries, len(v.kg.Sends()))
+	}
+}
