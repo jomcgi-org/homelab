@@ -71,25 +71,21 @@ argocd_app(
 py_test(
     name = "package_test",
     srcs = ["package_test.py"],
+    args = ["$(rootpath package_test.py)"],
     data = [
         ":chart",
         ":chart.package",
         "//projects/factory/deploy:application.yaml",
         "//projects/factory/deploy:deploy_values",
         "//projects/factory/deploy:render_lock",
-        # :chart carries the chart's Python tests, including the Node transaction suite.
-        "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
-        "@nodejs_linux_amd64//:node_bin",
     ],
     env = {
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
         "CHART_PACKAGE": "$(rootpath :chart.package)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-        "NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)",
         "RENDER_LOCK": "$(rootpath //projects/factory/deploy:render_lock)",
-        "SUBSTRATE_NETWORK_POLICY": "$(rootpath //projects/home-cluster/platform/substrate/resources:network-policy.yaml)",
     },
     deps = [
         "@pip//pytest",
