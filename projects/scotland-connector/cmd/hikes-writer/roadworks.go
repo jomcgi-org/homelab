@@ -22,7 +22,7 @@ var (
 )
 
 func replayRoadworks(src io.Reader, modified, collected time.Time) ([]byte, error) {
-	if modified.After(collected) || collected.Sub(modified) >= 36*time.Hour {
+	if modified.IsZero() || modified.After(collected) || collected.Sub(modified) >= 36*time.Hour {
 		return nil, errors.New("invalid source clocks")
 	}
 	limited := &io.LimitedReader{R: src, N: (64 << 20) + 1}
@@ -82,11 +82,19 @@ func replayRoadworks(src io.Reader, modified, collected time.Time) ([]byte, erro
 		}
 		id := strings.Join([]string{ref, phase, usrn, strconv.FormatFloat(lat, 'f', -1, 64), strconv.FormatFloat(lon, 'f', -1, 64)}, ":")
 		activity := map[string]any{"id": id, "reference": ref, "phase": phase, "road": street, "control": control, "status": status, "lat": lat, "lon": lon, "timing": get("Description"), "location": get("Location")}
-		for field, column := range map[string]string{"start": "StartDateTimeUTC", "end": "EndDateTimeUTC", "updated_at": "LastUpdatedDateTimeUTC"} {
-			t, err := time.Parse(time.RFC3339Nano, get(column))
-			if err != nil {
-				return nil, invalidRow
-			}
+		start, startErr := time.Parse(time.RFC3339Nano, get("StartDateTimeUTC"))
+		end, endErr := time.Parse(time.RFC3339Nano, get("EndDateTimeUTC"))
+		updated, updateErr := time.Parse(time.RFC3339Nano, get("LastUpdatedDateTimeUTC"))
+		if startErr != nil || endErr != nil || updateErr != nil || start.IsZero() || end.IsZero() || updated.IsZero() || updated.After(collected) {
+			return nil, invalidRow
+		}
+		if end.Before(start) {
+			continue
+		}
+		if len(id) > 250 || len(ref) > 100 || len(phase) > 3 || len(street) > 2000 || len(get("Description")) > 16000 || len(get("Location")) > 2000 {
+			return nil, invalidRow
+		}
+		for field, t := range map[string]time.Time{"start": start, "end": end, "updated_at": updated} {
 			layout := time.RFC3339
 			if t.Nanosecond() != 0 {
 				layout = "2006-01-02T15:04:05.000000Z07:00"

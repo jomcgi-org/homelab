@@ -29,6 +29,13 @@ func TestRoadworksReplay(t *testing.T) {
 	if json.Unmarshal(actual, &got) != nil || json.Unmarshal(expected, &want) != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("snapshot differs from consumer fixture: %s", actual)
 	}
+	if bytes.Contains(actual, []byte("PK001-S24936")) {
+		t.Fatal("inverted interval included in snapshot")
+	}
+	future := strings.Replace(string(csv), "2026-10-07T15:19:40.668Z", "2026-11-13T03:00:01Z", 1)
+	if output, err := replayRoadworks(strings.NewReader(future), modified, collected); err == nil || output != nil {
+		t.Fatal("accepted activity updated after collection")
+	}
 	unsafe := strings.ReplaceAll(string(csv), "Pole Replacement", "https://example.invalid/download?"+"sig="+"test")
 	if output, err := replayRoadworks(strings.NewReader(unsafe), modified, collected); err == nil || output != nil || strings.Contains(err.Error(), "sig=") {
 		t.Fatal("unsafe source text escaped validation")
