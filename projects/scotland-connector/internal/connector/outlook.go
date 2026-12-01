@@ -71,8 +71,18 @@ func (s *Service) Outlook(p LightParams) (*Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
+	if from.Year() < 1 || from.Year() > 9999 {
+		return nil, &ParamError{"from", "expected a year from 0001 through 9999"}
+	}
+	if to.Year() < 1 || to.Year() > 9999 {
+		return nil, &ParamError{"to", "resolved end date must be within years 0001 through 9999"}
+	}
 	if to.Before(from) || !to.Before(limit) {
 		return nil, &ParamError{"to", "inclusive range must be within one year"}
+	}
+	daily := to.Before(from.AddDate(0, 0, 7))
+	if daily && (from.UTC().Year() < 1 || to.AddDate(0, 0, 1).UTC().Year() > 9999) {
+		return nil, &ParamError{"to", "daily window endpoints must be within UTC years 0001 through 9999"}
 	}
 	q := LightQuery{lat, lon, radius, from.Format(time.DateOnly), to.Format(time.DateOnly)}
 	res := outlookResult{Query: q, Weather: "unknown", Climatology: "unknown", Months: []outlookMonth{}, Rate: []int{}, Absolute: []int{}}
@@ -89,7 +99,7 @@ func (s *Service) Outlook(p LightParams) (*Envelope, error) {
 			}
 		}
 	}
-	if to.Before(from.AddDate(0, 0, 7)) {
+	if daily {
 		for start := from; !start.After(to); start = start.AddDate(0, 0, 1) {
 			end := start.AddDate(0, 0, 1)
 			sun := newLightCurve(start, end, func(t time.Time) float64 { return astro.SunElevation(t, lat, lon) })

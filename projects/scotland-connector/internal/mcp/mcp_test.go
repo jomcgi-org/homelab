@@ -584,6 +584,7 @@ func TestReferenceDiscovery(t *testing.T) {
 		})
 	}
 }
+
 func TestOutlookToolParity(t *testing.T) {
 	r := callTool(t, handler(), "outlook", fixture.LightArgs)
 	if r.Error != nil || r.Result["isError"] != false {

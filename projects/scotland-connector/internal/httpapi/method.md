@@ -283,6 +283,7 @@ Sources: [NOAA product and fallback description](https://www.spaceweather.gov/pr
 ## Met Office warnings (staged, disabled)
 
 When enabled, plan, check and light read warnings.json. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
+
 ## Stargazing outlook
 
 Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.
