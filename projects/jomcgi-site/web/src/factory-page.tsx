@@ -31,7 +31,11 @@ function fade(update: () => void, move?: Move) {
 let turns = 0;
 
 /** How the reader came to the address, which decides where the page rests. */
-type Place = { url: string; arrival: "load" | "link" | "history"; move?: Move | undefined };
+type Place = {
+  url: string;
+  arrival: "load" | "link" | "history";
+  move?: Move | undefined;
+};
 
 /** All deep links hydrate the same pre-rendered shell before reading the URL. */
 export function FactoryPage() {
@@ -71,6 +75,7 @@ export function FactoryPage() {
     if (!requestPath) return;
     const controller = new AbortController();
     let pending = false;
+    let uncommittedPoll = false;
     async function refresh(readManifest = false) {
       if (pending) return;
       pending = true;
@@ -83,6 +88,7 @@ export function FactoryPage() {
             requested.current.url.split("#")[0] !== requestPath
           )
             return;
+          if (readManifest) uncommittedPoll = false;
           latest.current = next;
           setSnapshot(next);
           setPlace(requested.current);
@@ -97,6 +103,7 @@ export function FactoryPage() {
         else commit();
       } catch {
         if (!controller.signal.aborted) {
+          if (readManifest) uncommittedPoll = false;
           setPlace(requested.current);
           setError(true);
         }
@@ -108,10 +115,12 @@ export function FactoryPage() {
     poll.current = () => {
       if (pending) return;
       pollDue.current = false;
+      uncommittedPoll = true;
       void refresh(true);
     };
     void refresh();
     return () => {
+      if (uncommittedPoll) pollDue.current = true;
       controller.abort();
       poll.current = () => {};
     };
@@ -206,7 +215,11 @@ export function FactoryPage() {
       "",
       url.pathname + url.search + url.hash,
     );
-    visit({ url: url.pathname + url.hash, arrival: "link", move: moveOf(anchor) });
+    visit({
+      url: url.pathname + url.hash,
+      arrival: "link",
+      move: moveOf(anchor),
+    });
   };
 
   return (
