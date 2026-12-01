@@ -1045,9 +1045,15 @@ export function IssuePage({
           </Heading>
           {!issue.timeline.length && <p>No events published yet.</p>}
           <ol className="timeline">
-            {timelineRows(issue.timeline).map((row, index) =>
+            {/* Rows keep their identity when a refresh adds an earlier
+             * event: a session row by its session and first turn, an event
+             * by its kind, time, PR and text. */}
+            {timelineRows(issue.timeline).map((row) =>
               row.kind === "event" ? (
-                <li key={index} data-kind={row.event.kind}>
+                <li
+                  key={`${row.event.kind}-${row.event.at}-${"prNumber" in row.event ? row.event.prNumber : ""}-${row.event.text}`}
+                  data-kind={row.event.kind}
+                >
                   <time dateTime={row.event.at}>
                     {formatInstant(row.event.at)}
                   </time>
@@ -1061,7 +1067,10 @@ export function IssuePage({
                   </div>
                 </li>
               ) : (
-                <li key={index} data-kind="session">
+                <li
+                  key={`session-${row.sessionId}-${row.events[0]!.turn}`}
+                  data-kind="session"
+                >
                   <time dateTime={row.events[0]!.at}>
                     {formatInstant(row.events[0]!.at)}
                   </time>

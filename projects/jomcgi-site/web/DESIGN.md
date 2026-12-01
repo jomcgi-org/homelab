@@ -97,6 +97,18 @@ State in the PR how the change meets each one that applies.
     nothing on the page jumps while data loads. A reader who asks for less
     motion gets each change at once.
 
+## Hand-built pieces
+
+Requirement 1 asks for a reason for each piece that is not an Astryx
+component. These stay, for these reasons (HOME-965):
+
+| Piece                                        | Reason                                                                                                                 |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Pull-request glyph in `LinkRow`              | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.   |
+| Issue history rail (`ol.timeline`)           | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`. |
+| Factory floor squares                        | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                      |
+| Site header menus (`details` in `Shell.tsx`) | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.             |
+
 ## Rules
 
 - Use the theme tokens for colour and spacing.
