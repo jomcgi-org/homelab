@@ -6,7 +6,7 @@
 sync this app: the hub it migrated from is retired. The data is kept: the
 `factory_trips` database (retain policy), its Garage buckets, and the hub's
 final backups in `gs://h0melab-cnpg-backups`. To deploy it again, add
-`../trips/deploy` back to `projects/home-cluster/platform/kustomization.yaml`.
+`../../trips/deploy` back to `projects/home-cluster/platform/kustomization.yaml`.
 
 Bazel builds both Go commands in `//projects/trips/image:image`. The published
 chart pins the image digest. Set `workloadsEnabled` to start the ingest service
