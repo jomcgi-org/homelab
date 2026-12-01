@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from brief import brief_text
 from connector_source import delivery, messages_view_ready, session_messages
 from delivery_stats import delivery_statistics
 from publisher import gitleaks, public_issue, public_texts, public_turns, publish
@@ -97,7 +98,7 @@ def documents(cursor, key, project, board, scan=gitleaks):
         [
             text
             for item, _, _ in eligible
-            for text in (item["title"], item.get("description") or "")
+            for text in (item["title"], brief_text(item.get("description") or ""))
         ],
         users,
         scan,
