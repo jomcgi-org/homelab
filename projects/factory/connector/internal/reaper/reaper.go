@@ -62,6 +62,21 @@ func suspendExpired(p placement, state uint64, updated, now time.Time) bool {
 	return p.allowed() && state == 3 && updated.Unix() > 0 && now.Sub(updated) > 5*time.Minute
 }
 
+// CurrentCrash checks the live actor before the connector acts on a recorded loss.
+func CurrentCrash(ctx context.Context, actors *sql.DB, space, session, uid string, version int64) (bool, error) {
+	var proto []byte
+	err := actors.QueryRowContext(ctx, `SELECT proto FROM public.scoped_reaper_actors() WHERE atespace=$1 AND name=$2`, space, "session-"+session).Scan(&proto)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	meta := bytesField(proto, 1)
+	_, state, _ := actorPlacement(proto)
+	return state == 5 && bytesField(bytesField(proto, 5), 2) == nil && string(bytesField(meta, 3)) == uid && int64(intField(meta, 4)) == version, nil
+}
+
 // Scan observes worker assignments and records pod disappearance for the connector.
 // Worker deletions go through lease, which checks the reaper's writer epoch
 // and journals each one under a stable operation ID.
@@ -112,7 +127,8 @@ func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, le
 				err := actors.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.scoped_reaper_actors() WHERE atespace=$1 AND name=$2 AND proto=$3)`, key.atespace, key.name, proto).Scan(&current)
 				if err == nil && current {
 					_, err = journal.ExecContext(ctx, `INSERT INTO unassigned_worker_loss
-						SELECT id,context_id,actor_uid,$5 FROM accepted_actor_call
+						(attempt_id,session_id,actor_uid,actor_version,crashed_at)
+						SELECT id,context_id,actor_uid,$5,$6 FROM accepted_actor_call
 						WHERE id=$1 AND kagent_namespace=$2 AND 'session-' || context_id=$3
 						AND actor_uid=$4 AND last_call < $6 ON CONFLICT DO NOTHING`,
 						currentAttempts[key][0], key.atespace, key.name, uid, version, updated)

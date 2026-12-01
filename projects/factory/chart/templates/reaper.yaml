@@ -38,6 +38,17 @@ roleRef:
   name: factory-reaper
 {{- end }}
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: factory-reaper
+  namespace: {{ .Values.broker.namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: factory-reaper
+  ports:
+    - {name: metrics, port: 9090, targetPort: metrics}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -142,6 +153,12 @@ spec:
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: factory-reaper
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            {{- include "factory.connectorSelector" . | nindent 12 }}
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
   egress:
     - toEntities: [kube-apiserver]
       toPorts:

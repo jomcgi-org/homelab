@@ -201,6 +201,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer st.DB.Close()
+	st.CurrentCrash = currentCrash
 	if err := migrations.Apply(ctx, st.DB); err != nil {
 		return err
 	}

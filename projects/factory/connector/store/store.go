@@ -32,7 +32,8 @@ const writerLockKey = 0x666163746f7279 // "factory"
 
 // Store wraps the connector database.
 type Store struct {
-	DB *sql.DB
+	DB           *sql.DB
+	CurrentCrash func(context.Context, string, string, string, int64) (bool, error)
 	// Now stamps the one column the dispatch loop compares with its own
 	// clock, an outbox item's first due time. Nil is time.Now. A database
 	// default would mix the database's clock with the engine's, so a test
@@ -1380,14 +1381,15 @@ const (
 
 // Cancellation is a requested kagent task cancellation.
 type Cancellation struct {
-	ID        int64
-	AttemptID int64
-	RunID     int64
-	Reason    string
-	State     string
-	Requests  int
-	LastAt    time.Time
-	Outcome   string
+	ID         int64
+	AttemptID  int64
+	RunID      int64
+	Reason     string
+	State      string
+	Requests   int
+	LastAt     time.Time
+	Outcome    string
+	WorkerLoss bool
 	// EventCount is the task size a quota_stall or lease_expired
 	// cancellation was decided on.
 	EventCount int
@@ -1413,12 +1415,33 @@ func (s *Store) WorkerGone(ctx context.Context, a *Attempt) (bool, error) {
 	var gone bool
 	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM scoped_worker_fence
 		WHERE attempt_id=$1 AND session_id=$2 AND gone_at IS NOT NULL
-		AND actor_uid <> '' AND actor_version > 0
-		UNION ALL SELECT 1 FROM unassigned_worker_loss
-		WHERE attempt_id=$1 AND session_id=$2)
+		AND actor_uid <> '' AND actor_version > 0)
 		AND NOT EXISTS (SELECT 1 FROM cancellation c WHERE c.delivery_attempt_id=$1
 			AND c.reason='lease_expired' AND c.state='confirmed')`, a.ID, a.ContextID).Scan(&gone)
-	return gone, err
+	if err != nil || gone || s.CurrentCrash == nil {
+		return gone, err
+	}
+	var uid string
+	var version int64
+	err = s.DB.QueryRowContext(ctx, `SELECT l.actor_uid,l.actor_version FROM unassigned_worker_loss l
+		JOIN accepted_actor_call c ON c.id=l.attempt_id AND c.actor_uid=l.actor_uid
+		WHERE l.attempt_id=$1 AND l.session_id=$2 AND c.last_call<l.crashed_at
+		AND NOT EXISTS (SELECT 1 FROM cancellation WHERE delivery_attempt_id=$1 AND reason='lease_expired' AND state='confirmed')`, a.ID, a.ContextID).Scan(&uid, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.CurrentCrash(ctx, a.KagentNamespace, a.ContextID, uid, version)
+}
+
+// RequestWorkerLossCancel marks cancellations that require a current worker fence.
+func (s *Store) RequestWorkerLossCancel(ctx context.Context, q Querier, a *Attempt) error {
+	_, err := q.ExecContext(ctx, `INSERT INTO cancellation(delivery_attempt_id,run_id,reason,state,event_count,requested_at,worker_loss)
+ VALUES ($1,$2,'lease_expired','pending',$3,$4,true)
+ ON CONFLICT (delivery_attempt_id) WHERE state='pending' DO NOTHING`, a.ID, a.RunID, a.EventCount, s.now())
+	return err
 }
 
 // RequestQuietCancel records a pending quota_stall or lease_expired
@@ -1475,7 +1498,7 @@ func (s *Store) CancelPending(ctx context.Context, attemptID int64) (bool, error
 func (s *Store) PendingCancellations(ctx context.Context) ([]*Cancellation, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, delivery_attempt_id, run_id, reason, state, requests,
-			coalesce(last_request_at, 'epoch'::timestamptz), coalesce(outcome, ''), coalesce(event_count, 0), requested_at
+			coalesce(last_request_at, 'epoch'::timestamptz), coalesce(outcome, ''), coalesce(event_count, 0), requested_at, worker_loss
 		FROM cancellation WHERE state = 'pending' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -1484,7 +1507,7 @@ func (s *Store) PendingCancellations(ctx context.Context) ([]*Cancellation, erro
 	var out []*Cancellation
 	for rows.Next() {
 		c := &Cancellation{}
-		if err := rows.Scan(&c.ID, &c.AttemptID, &c.RunID, &c.Reason, &c.State, &c.Requests, &c.LastAt, &c.Outcome, &c.EventCount, &c.RequestedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.AttemptID, &c.RunID, &c.Reason, &c.State, &c.Requests, &c.LastAt, &c.Outcome, &c.EventCount, &c.RequestedAt, &c.WorkerLoss); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
