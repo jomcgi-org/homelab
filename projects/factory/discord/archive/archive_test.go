@@ -515,7 +515,7 @@ func TestProposalConfirmation(t *testing.T) {
 	if err := s.RecordProposal(ctx, p); err != nil {
 		t.Fatal("repeat:", err)
 	}
-	now := time.Now()
+	now := time.Now().Truncate(time.Microsecond)
 	if ok, err := s.ConfirmProposal(ctx, id(10), random, joe, now); err != nil || ok {
 		t.Fatalf("other channel: %v %v", ok, err)
 	}
@@ -529,7 +529,7 @@ func TestProposalConfirmation(t *testing.T) {
 		t.Fatalf("repeat confirm: %v %v", ok, err)
 	}
 	got, err := ProposalFor(ctx, pgtest.AsRole(t, s.DB, joeRole), 42)
-	if err != nil || got.ConfirmedBy != joe || got.Text != text || got.SourceID != id(9) || got.MessageID != id(10) || got.ChannelID != general || !got.ConfirmedAt.Equal(now.Truncate(time.Microsecond)) {
+	if err != nil || got.ConfirmedBy != joe || got.Text != text || got.SourceID != id(9) || got.MessageID != id(10) || got.ChannelID != general || !got.ConfirmedAt.Equal(now) {
 		t.Fatalf("proposal = %+v %v", got, err)
 	}
 	if _, err := s.ProposalFor(ctx, 43); err != ErrNoProposal {

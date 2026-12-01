@@ -412,9 +412,9 @@ func TestCancelStopsHeldDelegationAfterStoppedOrDoneWork(t *testing.T) {
 		t.Run(prior, func(t *testing.T) {
 			v := newEnv(t)
 			v.its.add(1, "coder", 101, "HL-1", "Original work.")
-			v.tick(v.e)
+			v.tickUntil(time.Second, 10, func() bool { return v.kg.Executions() == 1 })
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Done.", nil)
-			v.tick(v.e)
+			v.tickUntil(time.Second, 10, func() bool { return len(v.its.Results(1)) == 1 })
 			if prior == store.WorkStopped {
 				if ok, err := v.st.StopIssue(v.ctx, "HL-1", "First stop", "joe"); err != nil || !ok.WorkItem {
 					t.Fatalf("first stop = %+v, %v", ok, err)
@@ -428,14 +428,13 @@ func TestCancelStopsHeldDelegationAfterStoppedOrDoneWork(t *testing.T) {
 			v.dependency(101, 102, "HL-2", 2)
 			v.its.add(2, "coder", 101, "HL-1", "Held delegation.")
 			v.tick(v.e)
+			v.tickUntil(time.Second, 10, func() bool { return strings.Contains(v.run(2).HoldReason, "HL-2") })
 			v.held(2)
 			if ok, err := v.st.StopIssue(v.ctx, "HL-1", "Cancel the held delegation", "joe"); err != nil || ok != (store.IssueStop{HeldRuns: 1}) {
 				t.Fatalf("cancel = %+v, %v; want the held run stopped", ok, err)
 			}
 			v.its.moveTo(102, 3, "")
-			for range 3 {
-				v.tick(v.e)
-			}
+			v.tickUntil(time.Second, 10, func() bool { return len(v.its.Results(2)) > 0 })
 			if a, err := v.st.LatestAttempt(v.ctx, 2); err != nil || a != nil || v.kg.Executions() != 1 {
 				t.Fatalf("canceled delegation started: %+v, %v", a, err)
 			}
