@@ -68,6 +68,26 @@
           "to": {
             "type": "string",
             "format": "date"
+          },
+          "kinds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "golden",
+                "blue",
+                "civil",
+                "nautical",
+                "astronomical",
+                "darkness",
+                "milky_way"
+              ]
+            }
+          },
+          "compact": {
+            "type": "boolean"
           }
         }
       },
@@ -154,8 +174,19 @@
             "type": "array",
             "description": "From-inclusive, until-exclusive intervals clipped to local midnight boundaries, sorted by from then kind. Absent windows are omitted, with an empty array when none exist. Sunrise/set and moonrise/set: centre -0.833 degrees. Twilight bands: civil -6 to -0.833, nautical -12 to -6, astronomical -18 to -12. Golden -4 to +6; blue -6 to -4. Milky Way: fixed core RA 17h45m, declination -29 degrees above 0, intersected with sun below -12. July twilight and moonlight can still limit visibility; no terrain/refraction model for core.",
             "items": {
-              "$ref": "#/$defs/LightWindow"
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LightWindow"
+                },
+                {
+                  "$ref": "#/$defs/CompactLightWindow"
+                }
+              ]
             }
+          },
+          "cloud_why": {
+            "type": "string",
+            "description": "Shared explanation for windows with unknown cloud support."
           }
         }
       },
@@ -276,7 +307,55 @@
             "minimum": 0
           },
           "why": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty for unknown windows. Read cloud_why on the enclosing day."
+          }
+        }
+      },
+      "CompactLightWindow": {
+        "type": "object",
+        "required": ["kind", "from_s", "until_s", "night", "coverage"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "civil_twilight",
+              "nautical_twilight",
+              "astronomical_twilight",
+              "golden",
+              "blue",
+              "astronomical_darkness",
+              "milky_way"
+            ]
+          },
+          "night": {
+            "type": "string",
+            "format": "date",
+            "description": "Existing NightDay label at the window midpoint, named for its evening."
+          },
+          "coverage": {
+            "type": "string",
+            "enum": ["full", "partial", "none"],
+            "description": "Full support means clear. Partial or absent support leaves cloud unknown. Omitted sample and second counts are zero."
+          },
+          "supported_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed seconds since the start of this Europe/London civil date."
+          },
+          "until_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed seconds since the start of this Europe/London civil date."
           }
         }
       },
@@ -377,6 +456,20 @@
             "type": "string"
           },
           "use": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact response field paths covered by this source's reuse terms."
+          },
+          "license_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "adaptation": {
             "type": "string"
           }
         }
@@ -594,6 +687,20 @@
             "type": "string"
           },
           "use": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact response field paths covered by this source's reuse terms."
+          },
+          "license_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "adaptation": {
             "type": "string"
           }
         }
@@ -855,6 +962,20 @@
             "type": "string"
           },
           "use": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact response field paths covered by this source's reuse terms."
+          },
+          "license_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "adaptation": {
             "type": "string"
           }
         }
@@ -1355,6 +1476,20 @@
           },
           "use": {
             "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact response field paths covered by this source's reuse terms."
+          },
+          "license_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "adaptation": {
+            "type": "string"
           }
         }
       }
@@ -1442,6 +1577,9 @@
               {
                 "type": "object",
                 "properties": {
+                  "ukv": {
+                    "$ref": "#/$defs/UKVSupport"
+                  },
                   "also_matched": {
                     "type": "array",
                     "items": {
@@ -1699,6 +1837,130 @@
           }
         }
       },
+      "UKVSupport": {
+        "type": "object",
+        "required": ["status", "note"],
+        "description": "Staged optional support on the checked walk's slot only, absent when disabled. Sampled does not mean safe. Unsupported elevation, stale or missing values cannot establish summit safety. Plan and alternatives retain existing forecasts.",
+        "properties": {
+          "status": {
+            "enum": ["sampled", "unavailable", "stale"]
+          },
+          "note": {
+            "type": "string"
+          },
+          "run_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "points": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/$defs/UKVPoint"
+            }
+          }
+        }
+      },
+      "UKVPoint": {
+        "type": "object",
+        "required": [
+          "id",
+          "walk_id",
+          "kind",
+          "lat",
+          "lon",
+          "sample_lat",
+          "sample_lon",
+          "sampling",
+          "elevation_m_asl",
+          "orography_m_asl",
+          "cloud_base_reference",
+          "hours"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "walk_id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": ["walk_start", "summit"],
+            "description": "Real samples remain walk_start until DoBIH coverage. Summit is exercised only by labelled synthetic fixtures in this staged delivery."
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "sample_lat": {
+            "type": "number"
+          },
+          "sample_lon": {
+            "type": "number"
+          },
+          "sampling": {
+            "const": "nearest_grid_point"
+          },
+          "elevation_m_asl": {
+            "type": ["number", "null"],
+            "description": "Explicit point elevation in metres above mean sea level. Never route ascent."
+          },
+          "orography_m_asl": {
+            "type": ["number", "null"],
+            "description": "Model grid surface height, required to convert above-ground cloud base before comparing with point elevation."
+          },
+          "cloud_base_reference": {
+            "enum": ["mean_sea_level", "above_ground", "unknown"]
+          },
+          "hours": {
+            "type": "array",
+            "maxItems": 121,
+            "items": {
+              "$ref": "#/$defs/UKVHour"
+            }
+          }
+        }
+      },
+      "UKVHour": {
+        "type": "object",
+        "required": [
+          "valid_at",
+          "wind_kmh",
+          "gust_kmh",
+          "cloud_base_m",
+          "freezing_level_m_asl"
+        ],
+        "properties": {
+          "valid_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Whole UTC valid hour from the model run, without interpolation."
+          },
+          "wind_kmh": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 500
+          },
+          "gust_kmh": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 500
+          },
+          "cloud_base_m": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 20000,
+            "description": "Metres in the point's cloud_base_reference, never implicitly a summit elevation."
+          },
+          "freezing_level_m_asl": {
+            "type": ["number", "null"],
+            "minimum": -1000,
+            "maximum": 20000
+          }
+        }
+      },
       "Site": {
         "type": "object",
         "description": "One road-accessible dark-sky site on one night.",
@@ -1876,6 +2138,20 @@
             "type": "string"
           },
           "use": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact response field paths covered by this source's reuse terms."
+          },
+          "license_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "adaptation": {
             "type": "string"
           }
         }
