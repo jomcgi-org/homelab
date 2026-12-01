@@ -73,3 +73,13 @@ schedule name. The function returns true when the schedule exists.
 ```sql
 SELECT reset_planner_breaker('delivery-health');
 ```
+
+Schedules default to the four-run stop. With per-schedule decay enabled,
+only admissions in the trailing 24 hours count toward the stop. The stored
+streak is retained, so disabling decay restores the original policy immediately.
+After policy approval, enable the two pilots in the connector database:
+
+```sql
+UPDATE planner_schedule SET decay_enabled = true
+WHERE name IN ('delivery-health', 'trust-drift');
+```
