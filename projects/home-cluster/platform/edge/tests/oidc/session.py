@@ -214,6 +214,38 @@ for name, path in {
     status, _, _ = anonymous(path)
     assert status == 403, (name, status)
     print("artifact.jomcgi.dev share", name, status)
+# The synthetic read-only key ID occurs in both valid and tampered queries.
+# Wait for buffered stdout and require both records before checking for leaks.
+deadline = time.monotonic() + 30
+while True:
+    logs = subprocess.check_output(
+        [
+            "kubectl",
+            "-n",
+            "edge",
+            "logs",
+            "-l",
+            "gateway.envoyproxy.io/owning-gateway-name=edge",
+            "-c",
+            "envoy",
+            "--tail=-1",
+        ],
+        text=True,
+    )
+    assert ro_id not in logs, "share credential marker in proxy logs"
+    statuses = set()
+    for line in logs.splitlines():
+        if line.startswith("{"):
+            record = json.loads(line)
+            if "artifact-share" in (record.get("route") or "") and record.get(
+                "request_id"
+            ) not in (None, "", "-"):
+                statuses.add(str(record["status"]))
+    if {"200", "403"} <= statuses:
+        break
+    assert time.monotonic() < deadline, "missing share access records"
+    time.sleep(1)
+
 # Garage v2.5.0 refuses an expired link while it parses the query, as a bad
 # request ("Date is too old"), before it checks the signature.
 status, _, body = anonymous(presign(report, ro_id, ro_secret, ttl=60, at=past))
