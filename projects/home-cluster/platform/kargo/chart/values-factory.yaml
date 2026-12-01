@@ -53,6 +53,6 @@ kargo:
         cpu: 10m
         memory: 32Mi
 
-# The hub's Scotland connector pipeline.
+# Keep factory promotion disabled until a pipeline is configured.
 promotion:
   enabled: false
