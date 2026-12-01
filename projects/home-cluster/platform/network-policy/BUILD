@@ -28,3 +28,8 @@ exports_files(
     ],
     visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
 )
+
+exports_files(
+    ["dns_preflight.py"],
+    visibility = ["//projects/shared/helm/factory-library:__pkg__"],
+)
