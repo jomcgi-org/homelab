@@ -1,8 +1,12 @@
 # CI triage
 
 CI is **BuildBuddy Workflows** (`buildbuddy.yaml`), not GitHub Actions, and every
-build runs remotely on RBE. One action, `pr-checks`, runs on each push, PR and
-merge-queue candidate, in stages:
+build runs remotely on RBE. The `pr-checks` action runs on pull request events
+targeting any branch and on pushes to `main` or `gh-readonly-queue/*` (merge-queue
+candidates). A push to a feature branch with no open PR therefore has no
+`pr-checks` invocation to look up.
+
+The action runs in stages:
 
 - **Format**: standalone formatters plus gazelle, auto-committing fixes to PR
   branches as `ci-format-bot`.
