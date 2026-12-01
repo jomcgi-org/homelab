@@ -123,7 +123,13 @@ func (e *Engine) escalating(ctx context.Context, c *store.Cancellation, a *store
 func (e *Engine) forceDelete(ctx context.Context, c *store.Cancellation, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
 	now := e.cfg.Now()
 	if c.Requests > 0 && now.Sub(c.LastAt) < e.cfg.CancelInterval {
-		return nil
+		if !c.RuntimeEnded {
+			return nil
+		}
+		// A recent CancelTask does not delay the first delete. Space subsequent deletes as usual.
+		if deleting, err := e.st.ForceDeleting(ctx, a.ContextID); err != nil || deleting {
+			return err
+		}
 	}
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		if err := e.st.RecordForceDelete(ctx, tx, a.ContextID, wi.ID, e.w.Epoch, wi.CallerIdentity); err != nil {

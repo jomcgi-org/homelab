@@ -543,6 +543,15 @@ func TestEndedRuntimeDuringToolCall(t *testing.T) {
 			v.clk.Advance(time.Minute)
 			v.tick(v.e)
 			s := v.kg.sessions[a.ContextID]
+			if tc.name == "dead" {
+				// A cancellation already attempted this instant must escalate on this poll.
+				_, err := v.st.DB.Exec(`INSERT INTO cancellation
+					(delivery_attempt_id, run_id, reason, state, requested_at, requests, last_request_at)
+					VALUES ($1,$2,'lease_expired','pending',$3,1,$3)`, a.ID, a.RunID, v.clk.Now().Add(time.Minute))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			s.State, s.FailureReason = tc.state, tc.reason
 			if tc.foreign {
 				s.ID = "another-session"

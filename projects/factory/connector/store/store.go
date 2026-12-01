@@ -1156,6 +1156,10 @@ func (s *Store) SupersededGrantFailure(ctx context.Context, tx *sql.Tx, r *Run, 
 // or operator-attested fencing; an uncertain cancellation keeps its send open.
 // Accepted tasks and open sends (including ambiguous ones) still fence it.
 func (s *Store) AttemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt, fn func(*sql.Tx) error) error {
+	return s.attemptTx(ctx, writer, r, wi, a, false, fn)
+}
+
+func (s *Store) attemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt, allowOwnCancel bool, fn func(*sql.Tx) error) error {
 	return writer.Tx(ctx, func(tx *sql.Tx) error {
 		if err := lockAttempt(ctx, tx, wi.ID, a.ID); err != nil {
 			return err
@@ -1181,9 +1185,10 @@ func (s *Store) AttemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkI
 							AND other.run_id <> a.run_id AND other.state IN ('failed', 'canceled')
 							AND coalesce(other.task_id, '') = ''))
 				AND NOT EXISTS (SELECT 1 FROM cancellation c JOIN run cr ON cr.id = c.run_id
-					WHERE cr.work_item_id = w.id AND c.state = 'pending'))`,
+					WHERE cr.work_item_id = w.id AND c.state = 'pending'
+                        AND NOT ($16 AND c.delivery_attempt_id = a.id)))`,
 			a.ID, r.ID, wi.ID, r.Attempt, r.State, wi.Epoch, wi.SessionGeneration, wi.SessionID,
-			wi.State, wi.ReviewRounds, wi.EngineeringRetries, wi.TurnAttemptID, a.State, a.TaskID, a.ContextID).Scan(&current)
+			wi.State, wi.ReviewRounds, wi.EngineeringRetries, wi.TurnAttemptID, a.State, a.TaskID, a.ContextID, allowOwnCancel).Scan(&current)
 		if err != nil {
 			return err
 		}
@@ -1466,11 +1471,15 @@ func (s *Store) RequestWorkerLossCancel(ctx context.Context, q Querier, a *Attem
 }
 
 // RequestRuntimeCancel records the observed runtime loss on the fenced attempt.
-func (s *Store) RequestRuntimeCancel(ctx context.Context, q Querier, a *Attempt) error {
-	_, err := q.ExecContext(ctx, `INSERT INTO cancellation
+func (s *Store) RequestRuntimeCancel(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt) error {
+	return s.attemptTx(ctx, writer, r, wi, a, true, func(q *sql.Tx) error {
+		_, err := q.ExecContext(ctx, `INSERT INTO cancellation
 		(delivery_attempt_id, run_id, reason, state, event_count, requested_at, runtime_ended)
-		VALUES ($1, $2, 'lease_expired', 'pending', $3, $4, true)`, a.ID, a.RunID, a.EventCount, s.now())
-	return err
+		VALUES ($1, $2, 'lease_expired', 'pending', $3, $4, true)
+        ON CONFLICT (delivery_attempt_id) WHERE state = 'pending'
+        DO UPDATE SET runtime_ended = true`, a.ID, a.RunID, a.EventCount, s.now())
+		return err
+	})
 }
 
 // RequestQuietCancel records a pending quota_stall or lease_expired
