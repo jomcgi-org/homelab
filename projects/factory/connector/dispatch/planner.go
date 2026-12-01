@@ -411,7 +411,7 @@ func (e *Engine) observePlannerRun(c plannerCounts) {
 // observePlannerBreakers reports each enabled schedule's breaker, and drops a
 // removed schedule's series.
 func (e *Engine) observePlannerBreakers(ctx context.Context) error {
-	rows, err := e.st.DB.QueryContext(ctx, `SELECT name, enabled, effective_planner_low_yield(s) >= 4 FROM planner_schedule s`)
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT name, enabled, low_yield >= 4 FROM planner_schedule`)
 	if err != nil {
 		return err
 	}

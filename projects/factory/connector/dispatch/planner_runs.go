@@ -160,7 +160,7 @@ func (e *Engine) handlePlannerClaim(ctx context.Context, run *itsaplan.Run) erro
 			return nil
 		}
 		var admitted bool
-		if err := tx.QueryRowContext(ctx, `SELECT admit_planner_run_v2($1, $2)`, name, runID).Scan(&admitted); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT admit_planner_run($1, $2)`, name, runID).Scan(&admitted); err != nil {
 			return err
 		}
 		if !admitted {

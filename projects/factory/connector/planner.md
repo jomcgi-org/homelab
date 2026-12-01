@@ -63,9 +63,8 @@ block. Copied text stays quoted evidence. The rule is [REVIEW.md](../REVIEW.md) 
 exception". A single planner slot keeps a runaway schedule from taking coding
 capacity.
 
-After four consecutive low-yield completions, a schedule can retry once
-when six hours have passed since admission. If that retry also yields
-nothing, the breaker stays open until a useful outcome or operator reset.
+After four consecutive low-yield completions, admission stops until a useful
+outcome clears the breaker or an operator resets it.
 When FactoryPlannerBreakerOpen fires, inspect the schedule's recent runs.
 To clear its score immediately, connect to the connector database as an
 operator with schedule write access and run the following with the affected
