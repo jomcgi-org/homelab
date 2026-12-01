@@ -84,7 +84,7 @@ func (s *Service) Outlook(p LightParams) (*Envelope, error) {
 	if daily && (from.UTC().Year() < 1 || to.AddDate(0, 0, 1).UTC().Year() > 9999) {
 		return nil, &ParamError{"to", "daily window endpoints must be within UTC years 0001 through 9999"}
 	}
-	q := LightQuery{lat, lon, radius, from.Format(time.DateOnly), to.Format(time.DateOnly)}
+	q := LightQuery{Lat: lat, Lon: lon, RadiusKm: radius, From: from.Format(time.DateOnly), To: to.Format(time.DateOnly)}
 	res := outlookResult{Query: q, Weather: "unknown", Climatology: "unknown", Months: []outlookMonth{}, Rate: []int{}, Absolute: []int{}}
 	var ds *stars.Dataset
 	if s.Data != nil {
