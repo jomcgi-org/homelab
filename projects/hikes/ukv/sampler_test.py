@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import sampler as ukv
+from projects.hikes.ukv import sampler as ukv
 
 FIXTURE = Path(__file__).parent / "testdata/summits.json"
 NOW = datetime(2026, 10, 20, 7, tzinfo=timezone.utc)

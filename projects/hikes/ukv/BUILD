@@ -1,0 +1,17 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
+py_library(
+    name = "ukv",
+    srcs = ["sampler.py"],
+)
+
+py_test(
+    name = "sampler_test",
+    srcs = ["sampler_test.py"],
+    data = ["testdata/summits.json"],
+    deps = [
+        ":ukv",
+        "@pip//pytest",
+    ],
+)
