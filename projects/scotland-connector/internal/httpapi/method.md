@@ -112,10 +112,10 @@ at most 30 km. The nearest site wins, with ID breaking exact distance ties.
 Astronomy stays at the requested point; the returned `site` identifies where
 the weather samples came from, with its fetch time, horizon and truncation.
 
-All event times are UTC RFC3339 seconds. Each date owns local midnight to
+Sun, moon and twilight crossing times are UTC RFC3339 seconds. Each date owns local midnight to
 the next midnight, so DST dates can have 23 or 25 hours. Null means the
 crossing does not occur on that date. Absent windows are omitted, with an
-empty array when none exist. Intervals include `from` and exclude `until`,
+empty array when none exist. Intervals include their start and exclude their end,
 are clipped at midnight and sorted by start then kind. The same night can
 appear as two civil-date pieces. Each window carries the existing
 noon-to-noon night label at its midpoint.
@@ -139,8 +139,13 @@ uses the existing truncated solar/lunar series and linear sidereal time,
 without terrain or core refraction. Numerical events resolve to about a
 second; the simplified astronomical model has lower physical accuracy.
 
-Every window has `cloud`, scoped to hourly sample support at the nearby
-site. The stars snapshot retains only already-clear (cloud below 10%)
+The optional `kinds` filter selects golden, blue, civil, nautical, astronomical,
+darkness or milky_way windows. Pass a comma-separated query value to REST or
+an array to MCP. Omission selects all windows. By default, windows retain RFC3339 `from` and `until` and a nested `cloud` verdict. Opt in with `compact=true` (MCP boolean `true`) for the following representation. Each window’s `from_s` and
+`until_s` are elapsed seconds from Europe/London midnight on the day’s date,
+including on clock-change days. Each window reports its own `coverage`.
+The day’s `cloud_why` explains unknown support once. Omitted sample counts
+and supported seconds are zero. The stars snapshot retains only already-clear (cloud below 10%)
 twilight-dark (sun below -10 degrees) samples. Their one-hour buckets are
 intersected with the window and requested-point sun below -10.
 `supported_seconds` measures the union of those intersections. `samples`

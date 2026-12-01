@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"encoding/json"
 	"math"
 	"sort"
 	"time"
@@ -11,22 +12,40 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 )
 
+type LightKinds []string
+
+func (k *LightKinds) UnmarshalJSON(raw []byte) error {
+	var kinds []string
+	if err := json.Unmarshal(raw, &kinds); err != nil {
+		return err
+	}
+	if kinds == nil {
+		return &ParamError{Param: "kinds", Message: "expected an array"}
+	}
+	*k = kinds
+	return nil
+}
+
 // LightParams uses plan's point, date and radius limits. The radius is a
 // search ceiling, further limited to check's existing 30 km site reach.
 type LightParams struct {
-	Lat      *float64 `json:"lat,omitempty"`
-	Lon      *float64 `json:"lon,omitempty"`
-	RadiusKm *float64 `json:"radius_km,omitempty"`
-	From     *string  `json:"from,omitempty"`
-	To       *string  `json:"to,omitempty"`
+	Compact  bool       `json:"compact,omitempty"`
+	Kinds    LightKinds `json:"kinds,omitempty"`
+	Lat      *float64   `json:"lat,omitempty"`
+	Lon      *float64   `json:"lon,omitempty"`
+	RadiusKm *float64   `json:"radius_km,omitempty"`
+	From     *string    `json:"from,omitempty"`
+	To       *string    `json:"to,omitempty"`
 }
 
 type LightQuery struct {
-	Lat      float64 `json:"lat"`
-	Lon      float64 `json:"lon"`
-	RadiusKm float64 `json:"radius_km"`
-	From     string  `json:"from"`
-	To       string  `json:"to"`
+	Compact  bool     `json:"compact,omitempty"`
+	Kinds    []string `json:"kinds,omitempty"`
+	Lat      float64  `json:"lat"`
+	Lon      float64  `json:"lon"`
+	RadiusKm float64  `json:"radius_km"`
+	From     string   `json:"from"`
+	To       string   `json:"to"`
 }
 
 type LightSite struct {
@@ -49,12 +68,36 @@ type LightCloud struct {
 	Why              string         `json:"why"`
 }
 
-type LightWindow struct {
+type legacyLightWindow struct {
 	Kind  string     `json:"kind"`
 	From  string     `json:"from"`
 	Until string     `json:"until"`
 	Night string     `json:"night"`
 	Cloud LightCloud `json:"cloud"`
+}
+
+type LightWindow struct {
+	Kind        string
+	From, Until int64
+	Night       string
+	LightCloud
+	dayStart time.Time
+	compact  bool
+}
+
+func (w LightWindow) MarshalJSON() ([]byte, error) {
+	if !w.compact {
+		return json.Marshal(legacyLightWindow{w.Kind, rfc3339(w.dayStart.Add(time.Duration(w.From) * time.Second)), rfc3339(w.dayStart.Add(time.Duration(w.Until) * time.Second)), w.Night, w.LightCloud})
+	}
+	return json.Marshal(struct {
+		Kind             string         `json:"kind"`
+		From             int64          `json:"from_s"`
+		Until            int64          `json:"until_s"`
+		Night            string         `json:"night"`
+		Coverage         stars.Coverage `json:"coverage"`
+		SupportedSeconds int64          `json:"supported_seconds,omitempty"`
+		Samples          int            `json:"samples,omitempty"`
+	}{w.Kind, w.From, w.Until, w.Night, w.Coverage, w.SupportedSeconds, w.Samples})
 }
 
 type LightTwilight struct {
@@ -79,6 +122,7 @@ type LightNight struct {
 }
 
 type LightDay struct {
+	CloudWhy     string        `json:"cloud_why,omitempty"`
 	Date         string        `json:"date"`
 	Sunrise      *string       `json:"sunrise"`
 	Sunset       *string       `json:"sunset"`
@@ -259,12 +303,14 @@ func lightCrossings(above []lightInterval, from, until time.Time) LightTwilight 
 	return out
 }
 
+const sampleSupportReason = "The snapshot contains only clear, twilight-dark hourly samples. Missing rows do not establish cloud."
+
 func lightCloud(x lightInterval, eligible []lightInterval, ds *stars.Dataset, site *stars.Site, now time.Time) LightCloud {
 	c := LightCloud{Verdict: "unknown", Coverage: stars.CoverageNone, Why: "No nearby snapshot site; astronomy is independent of weather."}
 	if site == nil {
 		return c
 	}
-	c.Why = "The snapshot contains only clear, twilight-dark hourly samples. Missing rows do not establish cloud."
+	c.Why = sampleSupportReason
 	until := site.Horizon(ds.HourlyUntil)
 	if site.ForecastFetchedAt.IsZero() || site.ForecastFetchedAt.After(now) || !until.After(now) {
 		c.Why = "Missing, future-dated or expired site forecast."
@@ -339,7 +385,29 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
-	query := LightQuery{q.Lat, q.Lon, q.RadiusKm, q.From, q.To}
+	supported := map[string]string{
+		"golden":       "golden",
+		"blue":         "blue",
+		"civil":        "civil_twilight",
+		"nautical":     "nautical_twilight",
+		"astronomical": "astronomical_twilight",
+		"darkness":     "astronomical_darkness",
+		"milky_way":    "milky_way",
+	}
+	selected := map[string]bool{}
+	if p.Kinds != nil && len(p.Kinds) == 0 {
+		return nil, &ParamError{Param: "kinds", Message: "expected at least one kind"}
+	}
+	for _, kind := range p.Kinds {
+		band, ok := supported[kind]
+		if !ok || selected[band] {
+			return nil, &ParamError{Param: "kinds", Message: "unknown or repeated kind"}
+		}
+		selected[band] = true
+	}
+	kinds := append([]string(nil), p.Kinds...)
+	sort.Strings(kinds)
+	query := LightQuery{p.Compact, kinds, q.Lat, q.Lon, q.RadiusKm, q.From, q.To}
 	res := LightResult{Query: query, Timezone: "Europe/London", Days: []LightDay{}, Nights: []LightNight{}}
 	var ds *stars.Dataset
 	if s.Data != nil {
@@ -399,7 +467,17 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 					n = beforeNoon
 				}
 				nights[n] = true
-				out.Windows = append(out.Windows, LightWindow{band.kind, rfc3339(x.from), rfc3339(x.until), stars.NightName(n), lightCloud(x, eligible, ds, site, now)})
+				if len(selected) > 0 && !selected[band.kind] {
+					continue
+				}
+				cloud := lightCloud(x, eligible, ds, site, now)
+				if p.Compact && cloud.Verdict == "unknown" {
+					out.CloudWhy = cloud.Why
+					if cloud.Why == sampleSupportReason {
+						out.CloudWhy = "Only clear twilight-dark hours are listed. Other hours are unknown."
+					}
+				}
+				out.Windows = append(out.Windows, LightWindow{band.kind, x.from.Unix() - start.Unix(), x.until.Unix() - start.Unix(), stars.NightName(n), cloud, start, p.Compact})
 			}
 		}
 		sort.Slice(out.Windows, func(i, j int) bool {
@@ -455,5 +533,5 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 	if site != nil && !site.ForecastFetchedAt.IsZero() && !site.ForecastFetchedAt.After(now) && site.Horizon(ds.HourlyUntil).After(now) {
 		freshness = "fresh"
 	}
-	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v2", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
+	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v4", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
 }

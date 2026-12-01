@@ -184,14 +184,32 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) skyQuery(name string, run func(connector.LightParams) (*connector.Envelope, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		q := r.URL.Query()
+
 		var p connector.LightParams
 		var err error
 		if len(r.URL.RawQuery) > 1024 {
-			err = &connector.ParamError{Param: "query", Message: "query too large"}
+			h.respond(w, r, name, start, nil, &connector.ParamError{Param: "query", Message: "query too large"})
+			return
+		}
+		q, parseErr := url.ParseQuery(r.URL.RawQuery)
+		if parseErr != nil {
+			h.respond(w, r, name, start, nil, &connector.ParamError{Param: "query", Message: "malformed query"})
+			return
+		}
+		if name == "light" && q.Has("compact") {
+			switch q.Get("compact") {
+			case "true":
+				p.Compact = true
+			case "false":
+			default:
+				err = &connector.ParamError{Param: "compact", Message: "expected true or false"}
+			}
+		}
+		if name == "light" && q.Has("kinds") {
+			p.Kinds = strings.Split(q.Get("kinds"), ",")
 		}
 		for k, v := range q {
-			if (k != "lat" && k != "lon" && k != "radius_km" && k != "from" && k != "to") || len(v) != 1 {
+			if (k != "lat" && k != "lon" && k != "radius_km" && k != "from" && k != "to" && (name != "light" || (k != "kinds" && k != "compact"))) || len(v) != 1 {
 				err = &connector.ParamError{Param: k, Message: "unknown or repeated parameter"}
 			}
 		}

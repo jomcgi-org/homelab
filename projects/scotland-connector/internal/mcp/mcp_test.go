@@ -312,6 +312,28 @@ func TestLightToolCall(t *testing.T) {
 	if string(wantJSON) != string(gotJSON) {
 		t.Fatal("MCP differs from shared service")
 	}
+	firstWindow := r.Result["structuredContent"].(map[string]any)["data"].(map[string]any)["days"].([]any)[0].(map[string]any)["windows"].([]any)[0].(map[string]any)
+	if firstWindow["from"] == nil || firstWindow["until"] == nil || firstWindow["cloud"].(map[string]any)["verdict"] == nil {
+		t.Fatal(firstWindow)
+	}
+	filtered := callTool(t, handler(), "light", `{"lat":57.3,"lon":-3.7,"compact":true,"kinds":["civil","blue"]}`)
+	days := filtered.Result["structuredContent"].(map[string]any)["data"].(map[string]any)["days"].([]any)
+	for _, day := range days {
+		windows := day.(map[string]any)["windows"].([]any)
+		if len(windows) != 4 {
+			t.Fatal(windows)
+		}
+		for _, raw := range windows {
+			window := raw.(map[string]any)
+			if window["from_s"] == nil || window["coverage"] == nil {
+				t.Fatal(window)
+			}
+			kind := window["kind"]
+			if kind != "civil_twilight" && kind != "blue" {
+				t.Fatal(kind)
+			}
+		}
+	}
 	var tool Tool
 	for _, candidate := range Tools {
 		if candidate.Name == "light" {
@@ -319,16 +341,19 @@ func TestLightToolCall(t *testing.T) {
 		}
 	}
 	var schema struct {
-		Properties map[string]struct{ Minimum, Maximum, Default float64 }
-		Required   []string
+		Properties map[string]struct {
+			Minimum, Maximum float64
+			Default          any
+		}
+		Required []string
 	}
 	if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(schema.Required, ",") != "lat,lon" || schema.Properties["radius_km"].Maximum != connector.MaxRadiusKm || schema.Properties["radius_km"].Default != connector.DefaultRadiusKm {
+	if strings.Join(schema.Required, ",") != "lat,lon" || schema.Properties["radius_km"].Maximum != connector.MaxRadiusKm || schema.Properties["radius_km"].Default != float64(connector.DefaultRadiusKm) {
 		t.Fatal(schema)
 	}
-	for _, args := range []string{`{}`, `{"lat":57.3}`, `{"lat":57.3,"lon":-3.7,"to":"2026-10-26"}`, `{"lat":57.3,"lon":-3.7,"extra":1}`} {
+	for _, args := range []string{`{}`, `{"lat":57.3}`, `{"lat":57.3,"lon":-3.7,"to":"2026-10-26"}`, `{"lat":57.3,"lon":-3.7,"kinds":["sunset"]}`, `{"lat":57.3,"lon":-3.7,"kinds":null}`, `{"lat":57.3,"lon":-3.7,"extra":1}`} {
 		r := callTool(t, handler(), "light", args)
 		if r.Result["isError"] != true {
 			t.Fatal(args, r)
