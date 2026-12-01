@@ -79,7 +79,7 @@ const (
 		"Use plan for open questions (where and when to walk or stargaze near a place over the next few days) " +
 		"and check for a specific plan (a named walk on a date, stargazing at a place on a night). "
 	instructionsAurora = "Use aurora for a snapshot-only, near-term aurora heuristic; unsupported times or missing inputs return unknown. "
-	instructionsLight  = "Use light for sun, moon, twilight, golden/blue light and Milky Way windows on Europe/London civil dates. " +
+	instructionsLight  = "Use outlook for monthly CERRA rankings and up to seven days of moonless dark windows. Weather remains unknown. Use light for sun, moon, twilight, golden/blue light and Milky Way windows on Europe/London civil dates. " +
 		"Light has no top-level verdict; present the requested events and windows with their coverage and why. " +
 		"Its per-window cloud is nearby-site hourly sample support; unsupported portions, including golden/blue light, stay unknown and missing rows never prove cloud. " +
 		"Its nights are separate night suitability assessments, never interval cloud forecasts. "

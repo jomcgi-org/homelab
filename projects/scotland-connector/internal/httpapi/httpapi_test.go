@@ -308,7 +308,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 		}
 	}
 	sort.Strings(ops)
-	if got := strings.Join(ops, ","); got != "GET /v1/aurora,GET /v1/light,GET /v1/method,GET /v1/openapi.json,GET /v1/plan,POST /v1/check" {
+	if got := strings.Join(ops, ","); got != "GET /v1/aurora,GET /v1/light,GET /v1/method,GET /v1/openapi.json,GET /v1/outlook,GET /v1/plan,POST /v1/check" {
 		t.Errorf("spec operations = %s", got)
 	}
 
@@ -611,5 +611,28 @@ func TestWarningsNoStoreAcrossTransitionsAndConditionalRequests(t *testing.T) {
 	rec, _ := get(t, h, "/v1/plan")
 	if rec.Code != 400 || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(rec.Code, rec.Header())
+	}
+}
+func TestOutlookHTTPParity(t *testing.T) {
+	h := handler(true)
+	url := "/v1/outlook?lat=57.3&lon=-3.7&from=2026-10-19&to=2026-10-21"
+	rec, body := get(t, h, url)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	checkMeta(t, "outlook", body)
+	env, err := fixture.Service(true).Outlook(fixture.LightParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(env)
+	got, _ := json.Marshal(body)
+	var wantBody map[string]any
+	if err := json.Unmarshal(want, &wantBody); err != nil {
+		t.Fatal(err)
+	}
+	want, _ = json.Marshal(wantBody)
+	if string(want) != string(got) {
+		t.Fatal("REST differs from shared service")
 	}
 }
