@@ -46,6 +46,7 @@ import { DashboardChart } from "../DashboardChart";
 import { BurnUp } from "./Charts";
 import { useExpanded } from "./memory";
 import { Prose, ProseLinksProvider } from "../components/Prose";
+import { LinkRow, LinkRows, PullRequestGlyph } from "../components/LinkRow";
 import { excerpt, factoryLinks, type IssueLink } from "./links";
 
 /* The installed HoverCard types mark its optional surface props as required
@@ -874,6 +875,36 @@ function SessionRow({
     </div>
   );
 }
+/** Each pull request the timeline names, in the order it first appears,
+ * with what happened to it. */
+function pullRequests(issue: Issue) {
+  const found = new Map<
+    number,
+    { merged?: string; rounds: number; last?: string }
+  >();
+  for (const event of [...issue.timeline].sort(
+    (a, b) => Date.parse(a.at) - Date.parse(b.at),
+  )) {
+    if (!("prNumber" in event)) continue;
+    const pr = found.get(event.prNumber) ?? { rounds: 0 };
+    if (event.kind === "merged") pr.merged = event.at;
+    if (event.kind === "review") {
+      pr.rounds = Math.max(pr.rounds, event.round);
+      pr.last = event.outcome;
+    }
+    found.set(event.prNumber, pr);
+  }
+  return [...found].map(([number, pr]) => {
+    const rounds =
+      pr.rounds === 1 ? "one review round" : `${pr.rounds} review rounds`;
+    const facts = pr.merged
+      ? `Merged ${formatDay(pr.merged)}${pr.rounds ? `, after ${rounds}` : ""}`
+      : pr.last
+        ? `Open: ${pr.last.toLowerCase()} in round ${pr.rounds}`
+        : "Open";
+    return { number, facts };
+  });
+}
 /** The facts a reader wants before the detail, as one sentence: when,
  * how long, how much work. */
 export function issueSentence(issue: Issue): string {
@@ -939,6 +970,7 @@ export function IssuePage({
   snapshot: Snapshot;
 }) {
   const sentence = issueSentence(issue);
+  const prs = pullRequests(issue);
   return (
     <>
       <Trail snapshot={snapshot} goalId={issue.goalId} current={issue.key} />
@@ -953,6 +985,21 @@ export function IssuePage({
             </>
           )}
         </p>
+        {/* The code that shipped lives on GitHub. Each pull request is one
+         * row that opens it. */}
+        {prs.length > 0 && (
+          <LinkRows label="Pull requests">
+            {prs.map(({ number, facts }) => (
+              <LinkRow
+                key={number}
+                href={paths.pr(number)}
+                icon={PullRequestGlyph}
+                label={`Pull request #${number}`}
+                description={facts}
+              />
+            ))}
+          </LinkRows>
+        )}
       </header>
       <div className="record-body">
         <section className="record-text" aria-labelledby="brief-heading">
