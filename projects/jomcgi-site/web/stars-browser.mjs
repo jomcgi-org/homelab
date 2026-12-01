@@ -306,6 +306,12 @@ try {
       await check("history card and month filter");
       await button("Close site card").press("Enter");
       await expect(button("Site 1")).toBeFocused();
+      await button("Site 1").press("Enter");
+      await button("Next sites").press("Enter");
+      await expect(button("Site 1")).toHaveCount(0);
+      await button("Close site card").press("Enter");
+      await expect(page.locator("#stars-sites-heading")).toBeFocused();
+      await button("Previous sites").press("Enter");
       await page.locator("canvas.maplibregl-canvas").waitFor();
       await check("map");
       assert.ok(
