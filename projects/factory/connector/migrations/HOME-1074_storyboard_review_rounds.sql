@@ -1,4 +1,4 @@
--- HOME-1039: the connector's review round of each reviewer verdict.
+-- HOME-1074: the connector's review round of each reviewer verdict.
 -- The public storyboard numbered rounds by counting recorded verdicts
 -- (HOME-1038). Rebase heads and human-gate holds then counted as rounds, and
 -- a PR in review before verdicts were recorded restarted at round 1.

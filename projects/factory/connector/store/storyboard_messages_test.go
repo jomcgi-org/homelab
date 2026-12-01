@@ -323,7 +323,7 @@ func TestStoryboardReviews(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The connector's rounds (HOME-1039). HOME-213: a review round on
+	// The connector's rounds (HOME-1074). HOME-213: a review round on
 	// head-213-0 at 13:10, then a rebase round at 14:30. HOME-214: a review
 	// round before verdicts were recorded, then a re-cut at 13:30. PRIV-300:
 	// a review round that its view rows never show.
