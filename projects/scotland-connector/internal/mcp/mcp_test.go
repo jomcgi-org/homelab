@@ -537,8 +537,12 @@ func TestReferenceDiscovery(t *testing.T) {
 					t.Fatalf("missing %s in %v", key, caps)
 				}
 			}
-			if tools := call("tools/list", "", "").Result["tools"].([]any); len(tools) != 3 {
-				t.Fatalf("tools %v", tools)
+			var toolNames []string
+			for _, entry := range call("tools/list", "", "").Result["tools"].([]any) {
+				toolNames = append(toolNames, entry.(map[string]any)["name"].(string))
+			}
+			if got := strings.Join(toolNames, ","); got != "outlook,light,plan,check" {
+				t.Fatalf("tools/list returned %s", got)
 			}
 			listed := call("prompts/list", "", "").Result["prompts"].([]any)
 			names := map[string]string{"plan-trip": "plan", "check-walk": "check", "photo-light": "light"}
