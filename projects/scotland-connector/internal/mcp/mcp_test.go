@@ -650,7 +650,7 @@ func TestOutlookToolParity(t *testing.T) {
 
 func TestLegacyOutputSchema(t *testing.T) {
 	for _, version := range LegacyVersions {
-		_, _, r := post(t, auroraHandler(), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, map[string]string{"MCP-Protocol-Version": version})
+		_, _, r := post(t, handler(), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, map[string]string{"MCP-Protocol-Version": version})
 		for _, raw := range r.Result["tools"].([]any) {
 			tool := raw.(map[string]any)
 			_, advertised := tool["outputSchema"]
