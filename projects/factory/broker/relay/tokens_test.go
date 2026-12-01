@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	measuredResponse = `{"id":"resp_1","usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":900},"output_tokens":80}}`
+	measuredResponse = `{"id":"resp_1","model":"fixture-model","service_tier":"priority","usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":900},"output_tokens":80}}`
 	measuredEvent    = "event: response.completed\r\ndata: {\"type\":\"response.completed\",\"response\":" + measuredResponse + "}\r\n\r\n"
 )
 
@@ -99,10 +99,10 @@ func TestRelayKeepsUsageWithCallingActor(t *testing.T) {
 		actor string
 		usage TokenUsage
 	}{
-		{"session-a", TokenUsage{"resp_a_json", 100, 50, 10}},
-		{"session-b", TokenUsage{"resp_b_sse", 200, 100, 10}},
-		{"session-a", TokenUsage{"resp_a_sse", 300, 150, 10}},
-		{"session-b", TokenUsage{"resp_b_untyped_sse", 400, 200, 10}},
+		{"session-a", TokenUsage{"resp_a_json", 100, 50, 10, "", ""}},
+		{"session-b", TokenUsage{"resp_b_sse", 200, 100, 10, "", ""}},
+		{"session-a", TokenUsage{"resp_a_sse", 300, 150, 10, "", ""}},
+		{"session-b", TokenUsage{"resp_b_untyped_sse", 400, 200, 10, "", ""}},
 	} {
 		actor := sink.actors[sink.calls[i]-1]
 		if actor.ActorName != want.actor || actor.Atespace != "factory-homelab" || sink.usage[i] != want.usage {
@@ -147,7 +147,7 @@ func TestTokenObserverChunkBoundaries(t *testing.T) {
 				if len(got) != tc.count {
 					t.Fatalf("chunk %d: %v", chunk, got)
 				}
-				if len(got) > 0 && got[0] != (TokenUsage{"resp_1", 1200, 900, 80}) {
+				if len(got) > 0 && got[0] != (TokenUsage{"resp_1", 1200, 900, 80, "fixture-model", "priority"}) {
 					t.Fatal(got)
 				}
 			}

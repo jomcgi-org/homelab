@@ -20,6 +20,7 @@ import (
 type TokenUsage struct {
 	ResponseID                 string
 	Input, CachedInput, Output int64
+	Model, ServiceTier         string
 }
 
 // TokenRecorder persists observations independently of dispatch's writer.
@@ -276,8 +277,10 @@ func (o *tokenObserver) parse(data []byte, sse bool) {
 		return
 	}
 	type response struct {
-		ID    string `json:"id"`
-		Usage *struct {
+		Model       string `json:"model"`
+		ServiceTier string `json:"service_tier"`
+		ID          string `json:"id"`
+		Usage       *struct {
 			Input   *int64 `json:"input_tokens"`
 			Output  *int64 `json:"output_tokens"`
 			Details struct {
@@ -318,7 +321,7 @@ func (o *tokenObserver) parse(data []byte, sse bool) {
 	if r.ID == "" || r.Usage == nil || r.Usage.Input == nil || r.Usage.Output == nil {
 		return
 	}
-	u := TokenUsage{r.ID, *r.Usage.Input, r.Usage.Details.Cached, *r.Usage.Output}
+	u := TokenUsage{r.ID, *r.Usage.Input, r.Usage.Details.Cached, *r.Usage.Output, r.Model, r.ServiceTier}
 	if u.Input < 0 || u.Output < 0 || u.CachedInput < 0 || u.CachedInput > u.Input {
 		return
 	}
