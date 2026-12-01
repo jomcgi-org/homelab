@@ -192,3 +192,27 @@ def test_roadworks_replay_is_opt_in():
         "readOnly": True,
     } in container["volumeMounts"]
     assert volumes["tmp"]["emptyDir"]["sizeLimit"] == "8Mi"
+
+
+def test_hill_input_is_opt_in_and_catalogue_only():
+    assert "HIKES_HILLS_ENABLED" not in render()[0]
+    _, documents = render("dobihClaim=hills-v18-6")
+    for doc in documents:
+        if doc["kind"] not in {"Job", "CronJob"}:
+            continue
+        pod = pod_of(doc)
+        container = pod["containers"][0]
+        env = {e["name"]: e.get("value") for e in container["env"]}
+        if doc["metadata"]["name"] != "hikes-catalogue":
+            assert "HIKES_HILLS_ENABLED" not in env
+            continue
+        assert env["HIKES_HILLS_ENABLED"] == "true"
+        assert env["HIKES_DOBIH_VERSION"] == "18.6"
+        mount = next(m for m in container["volumeMounts"] if m["name"] == "dobih")
+        assert mount["mountPath"] == env["HIKES_DOBIH_CSV_PATH"]
+        assert mount["readOnly"] and mount["subPath"] == "dobih.csv"
+        volume = next(v for v in pod["volumes"] if v["name"] == "dobih")
+        assert volume["persistentVolumeClaim"] == {
+            "claimName": "hills-v18-6",
+            "readOnly": True,
+        }
