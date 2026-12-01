@@ -2,7 +2,7 @@
   "schema_version": 1,
   "generated_at": "2026-10-20T07:00:00Z",
   "run_at": "2026-10-20T06:00:00Z",
-  "source": "s3://met-office-atmospheric-model-data/uk-deterministic-2km/",
+  "source": "https://met-office-atmospheric-model-data.s3.amazonaws.com/uk-deterministic-2km/",
   "license_uri": "https://creativecommons.org/licenses/by-sa/4.0/",
   "adaptation": "UKV hourly fields sampled at declared points; no elevation correction or summit inference.",
   "fixture": true,
