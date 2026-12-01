@@ -107,3 +107,14 @@ it("states days, clock times, elapsed time and the weeks after a series", () => 
   expect(weeksAfter([{ label: "PR 1", value: 1 }], 2)).toEqual([]);
   expect(weeksAfter([], 2)).toEqual([]);
 });
+
+it("states how much of the scope has merged, and since when", async () => {
+  const { scopeSentence } = await import("./Charts");
+  expect(scopeSentence([])).toBeUndefined();
+  expect(
+    scopeSentence([
+      { date: "2026-11-14", shipped: 5, total: 9 },
+      { date: "2026-11-30", shipped: 197, total: 285 },
+    ]),
+  ).toBe("197 of 285 issues have merged since 14 Nov 2026.");
+});

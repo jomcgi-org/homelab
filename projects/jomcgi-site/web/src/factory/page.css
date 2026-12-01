@@ -112,7 +112,6 @@
 /* Panels: a hairline and a soft corner. */
 .factory .chapters,
 .factory .measures,
-.factory .burn-up,
 .factory .timeline,
 .factory #transcript {
   border: 1px solid var(--color-border);
@@ -280,9 +279,13 @@
 }
 
 /* The floor: a square for each issue, marked as the states are above. */
+/* Columns fill top to bottom (Pages.tsx sets the row count), so the newest
+ * squares are on the right. */
 .factory .floor-grid {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--floor-rows, 8), 22px);
+  grid-auto-columns: 22px;
   gap: 3px;
 }
 .factory .floor-grid a[data-key] {
@@ -480,7 +483,8 @@
 .factory .measures .chart > * {
   grid-column: 1;
 }
-.factory .measures .dashboard-chart-plot {
+.factory .measures .dashboard-chart-plot,
+.factory .measures .burn-up-plot {
   grid-column: 2;
   grid-row: 1 / span 3;
 }
@@ -505,10 +509,6 @@
   margin: 0;
 }
 /* Burn-up: a quiet grid, a name at the end of each line. */
-.factory .burn-up {
-  padding: 1.1rem 1.25rem 0.25rem;
-  margin-bottom: 1rem;
-}
 /* The plot keeps its height while it loads, so the page does not jump. */
 .factory .burn-up-plot {
   min-block-size: 300px;
@@ -957,6 +957,8 @@
 @media (max-width: 40rem) {
   /* Smaller squares keep the floor to about a third of a phone screen. */
   .factory .floor-grid {
+    grid-template-rows: repeat(var(--floor-rows, 8), 14px);
+    grid-auto-columns: 14px;
     gap: 2px;
   }
   .factory .floor-grid a[data-key] {
@@ -988,7 +990,8 @@
   .factory .measures .chart > * {
     grid-row: auto;
   }
-  .factory .measures .dashboard-chart-plot {
+  .factory .measures .dashboard-chart-plot,
+  .factory .measures .burn-up-plot {
     grid-column: 1;
     grid-row: auto;
     margin-top: 1rem;

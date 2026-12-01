@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
@@ -37,6 +37,7 @@ import {
   weekSentence,
   weeksAfter,
   paths,
+  projectName,
   sessionLabel,
   tallyCounts,
   tallyHours,
@@ -139,7 +140,10 @@ function Trail({
         </BreadcrumbItem>
         {goalId && (
           <BreadcrumbItem href={paths.goal(goalId)} isCurrent={false}>
-            {(snapshot && lookup(snapshot.goals, goalId)?.title) ?? goalId}
+            {projectName(
+              goalId,
+              snapshot && lookup(snapshot.goals, goalId)?.title,
+            )}
           </BreadcrumbItem>
         )}
         {issueKey && (
@@ -206,7 +210,7 @@ function IssueRows({
             )}
             {showGoal && (
               <a className="record-parent" href={paths.goal(issue.goalId)}>
-                Goal:{" "}
+                Project:{" "}
                 {(snapshot && lookup(snapshot.goals, issue.goalId)?.title) ??
                   issue.goalId}
               </a>
@@ -290,6 +294,35 @@ export const activeFirst = (issues: IssueSummary[]): IssueSummary[] =>
 const natural = new Intl.Collator("en", { numeric: true });
 const stateId = (state: State) =>
   `state-${state.toLowerCase().replaceAll(" ", "-")}`;
+/** The floor fills top to bottom, then left to right, as a calendar does,
+ * so time runs the way a reader reads and the newest work is on the right.
+ * The row count is the fewest rows that keep every column on screen. */
+function useColumnRows(count: number) {
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = grid.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      const square = element.querySelector<HTMLElement>("a[data-key]");
+      if (!square?.offsetWidth) return;
+      const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
+      const columns = Math.max(
+        1,
+        Math.floor((element.clientWidth + gap) / (square.offsetWidth + gap)),
+      );
+      // A custom property, set through the CSSOM: the site policy allows it.
+      element.style.setProperty(
+        "--floor-rows",
+        String(Math.max(1, Math.ceil(count / columns))),
+      );
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [count]);
+  return grid;
+}
 /** The floor: one square for each issue, in key order, marked by state.
  * The squares are a pointer shortcut, outside the tab order. A line under
  * the grid names the square under the pointer. Each count in the key is a
@@ -305,6 +338,7 @@ function Floor({
     () => [...issues].sort(([a], [b]) => natural.compare(a, b)),
     [issues],
   );
+  const grid = useColumnRows(sorted.length);
   if (!sorted.length) return null;
   const counts = states
     .map((state) => ({
@@ -314,7 +348,7 @@ function Floor({
     .filter(({ count }) => count > 0);
   return (
     <div className="floor">
-      <div className="floor-grid" aria-hidden="true">
+      <div className="floor-grid" aria-hidden="true" ref={grid}>
         {sorted.map(([key, issue]) => (
           // A card beside the square names its issue under a pointer. A
           // press on a touch screen opens the issue, as the square is a link.
@@ -344,7 +378,9 @@ function Floor({
           </HoverCard>
         ))}
       </div>
-      <p className="floor-readout">One square for each issue, oldest first.</p>
+      <p className="floor-readout">
+        One square for each issue, oldest first, newest on the right.
+      </p>
       <ul className="floor-key">
         {counts.map(({ state, count }) => (
           <li key={state} data-state={state}>
@@ -457,7 +493,7 @@ export function StoryPage({
       <section aria-labelledby="goals-heading">
         <SectionHead
           id="goals-heading"
-          title={manyGoals ? "The goals" : "The goal"}
+          title={manyGoals ? "Projects" : "The project"}
           count={manyGoals ? story.goals.length : undefined}
         />
         {!story.goals.length && <p>No goals published yet.</p>}
@@ -466,7 +502,9 @@ export function StoryPage({
             <article className="chapter" key={goal.goalId}>
               <div className="section-band">
                 <h3>
-                  <a href={paths.goal(goal.goalId)}>{goal.title}</a>
+                  <a href={paths.goal(goal.goalId)}>
+                    {projectName(goal.goalId, goal.title)}
+                  </a>
                 </h3>
                 <Status state={goal.state} />
               </div>
@@ -486,6 +524,13 @@ export function StoryPage({
       <section aria-labelledby="numbers-heading">
         <SectionHead id="numbers-heading" title="The numbers" />
         <div className="measures">
+          {/* Where scope and delivery stand: the one project's line over
+           * time, above the weekly measures. */}
+          {onlyGoal && (
+            <BurnUp
+              points={lookup(snapshot.goals, onlyGoal.goalId)?.burnUp ?? []}
+            />
+          )}
           <DashboardChart
             formatValue={formatShort}
             formatLabel={axisLabel}
@@ -623,9 +668,9 @@ export function GoalPage({
   );
   return (
     <>
-      <Trail current={goal.title} />
+      <Trail current={projectName(goal.id, goal.title)} />
       <header className="lead">
-        <Heading level={1}>{goal.title}</Heading>
+        <Heading level={1}>{projectName(goal.id, goal.title)}</Heading>
         <p className="facts">
           <Status state={goal.state} />
         </p>
@@ -644,7 +689,9 @@ export function GoalPage({
         />
         {!snapshot.story && <NotAvailable label="Story statistics" />}
       </header>
-      <BurnUp points={goal.burnUp} />
+      <div className="measures">
+        <BurnUp points={goal.burnUp} />
+      </div>
       <section aria-labelledby="issues-heading">
         <SectionHead
           id="issues-heading"
@@ -874,7 +921,7 @@ function Neighbours({ issue, snapshot }: { issue: Issue; snapshot: Snapshot }) {
     );
   };
   return (
-    <nav className="pager" aria-label="Issues in this goal">
+    <nav className="pager" aria-label="Issues in this project">
       {link(keys[at - 1], "prev")}
       {link(keys[at + 1], "next")}
     </nav>
@@ -1134,17 +1181,17 @@ function Page({
         <NotAvailable label="Story" />
         <section aria-labelledby="goals-heading">
           <Heading level={2} id="goals-heading">
-            The goals
+            Projects
           </Heading>
           {Object.entries(snapshot.goals).map(([id, goal]) => (
             <article className="chapter" key={id}>
               <h3>
-                <a href={paths.goal(id)}>{goal?.title ?? id}</a>
+                <a href={paths.goal(id)}>{projectName(id, goal?.title)}</a>
               </h3>
               {goal ? (
                 <Narrative paragraphs={goal.chapter} stats={{}} />
               ) : (
-                <NotAvailable label={`Goal ${id}`} />
+                <NotAvailable label={`Project ${id}`} />
               )}
             </article>
           ))}

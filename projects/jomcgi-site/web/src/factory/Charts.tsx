@@ -1,31 +1,58 @@
 import { lazy, Suspense, useId } from "react";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import type { BurnPoint } from "../../../../factory-storyboard/schema/types";
+import { formatDay } from "./data";
 
 const BurnUpPlot = lazy(() => import("./BurnUpPlot"));
 
-export function BurnUp({ points }: { points: BurnPoint[] }) {
-  const id = useId();
+/** One sentence for the scope chart: how much of the scope has merged,
+ * and since when. Stopped issues stay in scope, so the gap is not all work
+ * still to do; the sentence does not claim it is. */
+export function scopeSentence(
+  points: readonly BurnPoint[],
+): string | undefined {
+  const first = points[0];
   const last = points.at(-1);
+  if (!first || !last) return undefined;
+  return `${last.shipped} of ${last.total} issues have merged since ${formatDay(first.date)}.`;
+}
+
+/** Scope and delivery over time, read the same way as the other measures:
+ * the sentence beside the plot, the values in a table for assistive
+ * technology. */
+export function BurnUp({
+  points,
+  title = "Scope and delivery",
+}: {
+  points: BurnPoint[];
+  title?: string;
+}) {
+  const id = useId();
+  const headline = scopeSentence(points);
   return (
     <figure className="chart burn-up" aria-labelledby={id}>
-      <figcaption id={id}>Goal burn-up</figcaption>
-      {!last ? (
-        <p>No measurements yet.</p>
+      <figcaption id={id}>
+        <VisuallyHidden>{title}</VisuallyHidden>
+      </figcaption>
+      {headline ? (
+        <p className="chart-headline">{headline}</p>
       ) : (
+        <p>No measurements yet.</p>
+      )}
+      {points.length > 0 && (
         <>
           <div
             className="burn-up-plot"
             role="img"
-            aria-label="Merged issues and total scope over time. Values are in the table below."
+            aria-label={`${title}. Values are in the table that follows.`}
           >
             <Suspense>
               <BurnUpPlot points={points} />
             </Suspense>
           </div>
-          <details>
-            <summary>View burn-up values</summary>
+          <div className="chart-values">
             <table>
-              <caption>Goal burn-up, issues</caption>
+              <caption>{title}, issues</caption>
               <thead>
                 <tr>
                   <th scope="col">Date</th>
@@ -43,7 +70,7 @@ export function BurnUp({ points }: { points: BurnPoint[] }) {
                 ))}
               </tbody>
             </table>
-          </details>
+          </div>
         </>
       )}
     </figure>
