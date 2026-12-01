@@ -57,8 +57,21 @@ for chart in sorted(Path("projects").glob("*/chart/Chart.yaml")):
 sys.exit(int(failed))
 ```
 
-Before changing the baseline, confirm the deployed policies select the running
-pods. Exercise the DNS names the applications actually use, including short
+### Cluster-wide cutover
+
+The baseline selects every Cilium endpoint. After Argo CD syncs the workload
+policy revisions, inventory pods and policy selectors across all namespaces,
+including workloads installed outside the factory-library charts:
+
+```bash
+kubectl get pods --all-namespaces --show-labels
+kubectl get ciliumnetworkpolicies --all-namespaces -o yaml
+kubectl get ciliumclusterwidenetworkpolicies -o yaml
+```
+
+Include scaled-down deployments and scheduled jobs when identifying workload
+selectors. For each workload, match the pod template labels and namespace to
+the deployed rules. Exercise the DNS names the applications actually use, including short
 service names expanded by their resolver search paths. A successful lookup
 with the wildcard active also needs a matching workload policy rule. After
 syncing the narrowed baseline, repeat those lookups and check a resolvable,
