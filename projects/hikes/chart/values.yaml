@@ -29,3 +29,7 @@ jobs:
   # hours).
   refresh: "40 1-23/2 * * *"
   prune: "10 * * * *"
+# Offline replay only. Input and export clocks must be supplied before use.
+roadworks:
+  enabled: false
+  schedule: "15 3 * * *"
