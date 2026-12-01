@@ -74,7 +74,7 @@ go_library(
         "20261130160000_joe_decision.sql",
         "20261201000795_home795_outbox_kinds.sql",
         "HOME-1038_storyboard_reviews.sql",
-        "HOME-1039_storyboard_review_rounds.sql",
+        "HOME-1074_storyboard_review_rounds.sql",
         "HOME-965_issue_tags.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
