@@ -278,7 +278,9 @@ SUMMARY = (
 )
 
 
-def review_store(monkeypatch, summary=SUMMARY, pr_title="Guard the list"):
+def review_store(
+    monkeypatch, summary=SUMMARY, pr_title="Guard the list", rounds=(1, 2)
+):
     return Store(
         monkeypatch,
         [(4, "s", "code", FINISHED, "Coded it")],
@@ -294,16 +296,18 @@ def review_store(monkeypatch, summary=SUMMARY, pr_title="Guard the list"):
                     title=title,
                     summary=text,
                     completed_at=at,
+                    review_round=round,
                 ),
             )
-            for head, conclusion, title, text, at in [
-                ("a", "failure", "1 blocking finding", summary, FINISHED),
+            for head, conclusion, title, text, at, round in [
+                ("a", "failure", "1 blocking finding", summary, FINISHED, rounds[0]),
                 (
                     "b",
                     "success",
                     "No blocking findings",
                     "Clean.",
                     datetime(2026, 11, 2, 15, tzinfo=timezone.utc),
+                    rounds[1],
                 ),
             ]
         ],
@@ -330,6 +334,19 @@ def test_pull_request_and_review_rounds_join_the_timeline(monkeypatch):
     assert "pullRequests" not in issue
     assert not any("findings" in e for e in issue["timeline"])
     assert "Guard" not in json.dumps(docs)
+    validate(docs)
+
+
+def test_review_rounds_come_from_the_connector(monkeypatch):
+    # The PR was in review before verdicts were recorded, and its second
+    # verdict is on a rebase head: the connector keeps round 3 for both.
+    review_store(monkeypatch, rounds=(3, 3))
+    docs = runtime.documents(None, "HOME", PROJECT, board((4, 1, [])), no_secrets)
+    reviews = [e for e in docs[2]["HOME-4"]["timeline"] if e["kind"] == "review"]
+    assert [(e["round"], e["outcome"]) for e in reviews] == [
+        (3, "Changes requested"),
+        (3, "Approved"),
+    ]
     validate(docs)
 
 

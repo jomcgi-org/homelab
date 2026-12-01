@@ -51,10 +51,13 @@ def brief_text(description: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
 
 
-# The reviewer check's provenance footer, and any enqueue history after it.
+# The reviewer check's provenance footer: one line. A finding can follow it,
+# for example on a check that ended without a report.
 _REVIEW_FOOTER = re.compile(
-    r"^Reviewed [0-9a-f]{7,40} by the kagent agent .*\Z", re.MULTILINE | re.DOTALL
+    r"^Reviewed [0-9a-f]{7,40} by the kagent agent [^\n]*$", re.MULTILINE
 )
+# The reviewer's merge queue history: its marker and the rest of that line.
+_ENQUEUED = re.compile(r"<!-- factory-review:enqueued -->[^\n]*")
 # Help text for the coder: what each kind of blocking finding asks for.
 _KIND_HELP = re.compile(r"^What each kind asks for:\n\n(?:- .*\n?)*", re.MULTILINE)
 # The footer line of the reviewer's PR comment.
@@ -65,10 +68,11 @@ def review_findings(title: str, summary: str) -> str:
     """A reviewer verdict as a reader sees it: the check title and the findings.
 
     The check summary carries hidden state markers, a footer that names the
-    agent and its task, and help text for the coder. None of them is a
-    finding.
+    agent and its task, merge queue history and help text for the coder.
+    None of them is a finding.
     """
-    text = _COMMENT.sub("", summary.replace("\r\n", "\n"))
+    text = _ENQUEUED.sub("", summary.replace("\r\n", "\n"))
+    text = _COMMENT.sub("", text)
     text = _REVIEW_FOOTER.sub("", text)
     text = _KIND_HELP.sub("", text)
     text = _SUB_LINE.sub("", text)
