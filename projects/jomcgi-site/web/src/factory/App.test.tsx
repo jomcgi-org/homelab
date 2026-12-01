@@ -483,7 +483,7 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
   );
   // The pull request is one row under the title, which opens it on GitHub.
   const prs = screen.getByRole("list", { name: "Pull requests" });
-  expect(prs.textContent).toContain("Pull request #900004");
+  expect(prs.textContent).toContain("#900004 Open a saved list");
   expect(prs.textContent).toContain("Merged 2 May 2030");
   expect(within(prs).getByRole("link").getAttribute("href")).toBe(
     "https://github.com/jomcgi-org/homelab/pull/900004",
@@ -588,4 +588,31 @@ it("splits a session around a review and states only recorded PR facts", async (
   expect(opened).toHaveLength(1);
   expect(opened[0]!.querySelectorAll(".turn")).toHaveLength(1);
   expect(opened[0]!.textContent).toContain(`Turn ${second!.number}`);
+});
+
+it("lists a PR from the snapshot before it has events, with its title as text", async () => {
+  const snapshot = await fixtureSnapshot();
+  const issue = snapshot.issues["DEMO-104"]!;
+  render(
+    <Pages
+      snapshot={{
+        ...snapshot,
+        issues: {
+          ...snapshot.issues,
+          "DEMO-104": {
+            ...issue,
+            timeline: [],
+            pullRequests: [{ number: 12, title: "Fix <b>it</b>" }],
+          },
+        },
+      }}
+      path="/factory/issues/DEMO-104"
+    />,
+  );
+  const prs = screen.getByRole("list", { name: "Pull requests" });
+  expect(prs.textContent).toContain("#12 Fix <b>it</b>");
+  expect(prs.querySelector("b")).toBeNull();
+  expect(within(prs).getByRole("link").getAttribute("href")).toBe(
+    "https://github.com/jomcgi-org/homelab/pull/12",
+  );
 });

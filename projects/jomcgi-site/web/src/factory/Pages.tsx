@@ -897,6 +897,13 @@ function pullRequests(issue: Issue) {
     number,
     { opened?: string; merged?: string; rounds: number; last?: string }
   >();
+  // The snapshot's own list names a PR before it has any event, such as a
+  // replacement after a recut, and gives its title.
+  const titles = new Map<number, string>();
+  for (const { number, title } of issue.pullRequests ?? []) {
+    titles.set(number, title);
+    found.set(number, { rounds: 0 });
+  }
   for (const event of [...issue.timeline].sort(
     (a, b) => Date.parse(a.at) - Date.parse(b.at),
   )) {
@@ -923,7 +930,7 @@ function pullRequests(issue: Issue) {
         : pr.opened
           ? `Opened ${formatDay(pr.opened)}`
           : undefined;
-    return { number, facts };
+    return { number, title: titles.get(number), facts };
   });
 }
 /** The facts a reader wants before the detail, as one sentence: when,
@@ -1010,12 +1017,15 @@ export function IssuePage({
          * row that opens it. */}
         {prs.length > 0 && (
           <LinkRows label="Pull requests">
-            {prs.map(({ number, facts }) => (
+            {prs.map(({ number, title, facts }) => (
               <LinkRow
                 key={number}
                 href={paths.pr(number)}
                 icon={PullRequestGlyph}
-                label={`Pull request #${number}`}
+                // The title is agent-written text: React sets it as text.
+                label={
+                  title ? `#${number} ${title}` : `Pull request #${number}`
+                }
                 description={facts}
               />
             ))}
