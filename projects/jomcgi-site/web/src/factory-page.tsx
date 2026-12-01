@@ -55,6 +55,15 @@ export function FactoryPage() {
   const saving = useRef(0);
   const factory = useRef<HTMLDivElement>(null);
   useMoves(factory);
+  const poll = useRef<() => void>(() => {});
+  const pollDue = useRef(false);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      pollDue.current = true;
+      poll.current();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   /** The path of the page on screen. */
   const shown = useRef("");
   shown.current = path;
@@ -62,10 +71,10 @@ export function FactoryPage() {
     if (!requestPath) return;
     const controller = new AbortController();
     let pending = false;
-    async function refresh(poll = false) {
+    async function refresh(readManifest = false) {
       if (pending) return;
       pending = true;
-      const previous = poll ? null : latest.current;
+      const previous = readManifest ? null : latest.current;
       try {
         const next = await load(controller.signal, requestPath, previous);
         const commit = () => {
@@ -93,13 +102,18 @@ export function FactoryPage() {
         }
       } finally {
         pending = false;
+        if (!controller.signal.aborted && pollDue.current) poll.current();
       }
     }
+    poll.current = () => {
+      if (pending) return;
+      pollDue.current = false;
+      void refresh(true);
+    };
     void refresh();
-    const timer = window.setInterval(() => void refresh(true), 60_000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      poll.current = () => {};
     };
   }, [load, requestPath]);
   useEffect(() => {
@@ -115,10 +129,11 @@ export function FactoryPage() {
     window.history.scrollRestoration = "manual";
     const scrolled = () => {
       window.clearTimeout(saving.current);
-      saving.current = window.setTimeout(
-        () => remember({ y: Math.round(window.scrollY) }),
-        150,
-      );
+      if (window.location.pathname !== shown.current) return;
+      saving.current = window.setTimeout(() => {
+        if (window.location.pathname === shown.current)
+          remember({ y: Math.round(window.scrollY) });
+      }, 150);
     };
     window.addEventListener("popstate", moved);
     window.addEventListener("hashchange", moved);
@@ -182,7 +197,8 @@ export function FactoryPage() {
       return;
     event.preventDefault();
     window.clearTimeout(saving.current);
-    remember({ y: Math.round(window.scrollY) });
+    if (window.location.pathname === shown.current)
+      remember({ y: Math.round(window.scrollY) });
     // A jump within the page keeps its open lists in the new entry.
     const within = url.pathname === window.location.pathname;
     window.history.pushState(
