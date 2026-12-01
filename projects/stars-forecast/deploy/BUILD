@@ -19,3 +19,8 @@ argocd_app(
         "//projects/stars-forecast/chart:image_values",
     ],  # keep
 )
+
+exports_files(
+    ["application.yaml"],
+    visibility = ["//projects/home-cluster/platform/network-policy:__pkg__"],
+)

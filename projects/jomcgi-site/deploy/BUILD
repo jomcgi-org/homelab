@@ -44,3 +44,11 @@ argocd_app(
         ":prod_values",
     ],
 )
+
+exports_files(
+    [
+        "application-prod.yaml",
+        "application.yaml",
+    ],
+    visibility = ["//projects/home-cluster/platform/network-policy:__pkg__"],
+)
