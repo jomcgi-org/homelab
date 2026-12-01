@@ -322,7 +322,7 @@ func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time,
 
 // siteNight assesses one site on one night, with its distance from a point.
 func siteNight(ds *stars.Dataset, site *stars.Site, lat, lon float64, night int32, now time.Time, screens ...*warningScreen) (NightOption, bool) {
-	ws := ds.Windows(stars.WindowsQuery{Lat: site.Lat, Lon: site.Lon, RadiusKm: 0.01, Nights: 1, Night: night, Limit: 1, Now: now})
+	ws := ds.Windows(stars.WindowsQuery{SiteID: site.ID, Lat: site.Lat, Lon: site.Lon, RadiusKm: 0.01, Nights: 1, Night: night, Limit: 1, Now: now})
 	if len(ws) == 0 || ws[0].Site != site {
 		return NightOption{}, false
 	}
