@@ -8,7 +8,10 @@ def test_drops_the_commit_trailer_instruction():
         "Put `Refs HOME-9` in the commit message (this issue's key).",
         "Put `Refs HOME-9` (this issue's key) in the commit message.",
     ]:
-        assert brief_text(f"{line}\n\n**Problem.** It breaks.") == "**Problem.** It breaks."
+        assert (
+            brief_text(f"{line}\n\n**Problem.** It breaks.")
+            == "**Problem.** It breaks."
+        )
 
 
 def test_keeps_where_the_issue_came_from():
