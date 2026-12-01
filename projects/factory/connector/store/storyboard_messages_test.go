@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 // storyboardJournal encodes a journal as the connector stores it.
@@ -244,5 +245,135 @@ func TestStoryboardMessagesSurviveSessionRelease(t *testing.T) {
 	}
 	if got := storyboardMessages(t, reader); fmt.Sprint(got) != want {
 		t.Fatalf("messages after release = %v, want %v", got, want)
+	}
+}
+
+// TestStoryboardReviews checks what the publisher login reads of PR titles
+// and reviewer verdicts (HOME-965): HOME rows only, through the views.
+func TestStoryboardReviews(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	if _, err := st.DB.Exec(`
+		INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project,
+			kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
+		VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
+			('private', 'org', 'private', 'main', 'PRIV', 'factory-r-homelab', 'homelab-codex', 'factory/', 2);
+		INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key,
+			kagent_namespace, kagent_agent, recuts)
+		VALUES ('homelab', 213, 'HOME-213', 'factory/HOME-213', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 0),
+			('homelab', 214, 'HOME-214', 'factory/HOME-214', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 1),
+			('private', 300, 'PRIV-300', 'factory/PRIV-300', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 0);
+		INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, created_at)
+		SELECT id, issue_id + 8000, 'node-' || issue_id, 'head-' || issue_id, 'open', '2026-11-02T12:00:00Z'
+		FROM work_item`); err != nil {
+		t.Fatal(err)
+	}
+	prs := map[int64]int64{}
+	rows, err := st.DB.Query(`SELECT item.issue_id, pr.id FROM pull_request AS pr
+		JOIN work_item AS item ON item.id = pr.work_item_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var issue, id int64
+		if err := rows.Scan(&issue, &id); err != nil {
+			t.Fatal(err)
+		}
+		prs[issue] = id
+	}
+	rows.Close()
+	at := time.Date(2026, 11, 2, 13, 0, 0, 0, time.UTC)
+	for issue, id := range prs {
+		head := fmt.Sprintf("head-%d", issue)
+		if err := st.SetPolled(ctx, id, head, "open", "", "", fmt.Sprintf("Title %d", issue), false, at); err != nil {
+			t.Fatal(err)
+		}
+		// A poll without a title keeps the recorded one.
+		if err := st.SetPolled(ctx, id, head, "open", "", "", "", false, at); err != nil {
+			t.Fatal(err)
+		}
+		for i, conclusion := range []string{"failure", "success"} {
+			if err := st.RecordVerdict(ctx, store.ReviewVerdict{
+				PullRequestID: id, HeadSHA: fmt.Sprintf("%s-%d", head, i), Number: int(issue) + 8000,
+				Conclusion: conclusion, Title: "Verdict " + conclusion, Summary: fmt.Sprintf("Findings of %d", issue),
+				CompletedAt: at.Add(time.Duration(i) * time.Hour),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A later run on the same head replaces its verdict.
+	if err := st.RecordVerdict(ctx, store.ReviewVerdict{
+		PullRequestID: prs[213], HeadSHA: "head-213-0", Number: 8213, Conclusion: "success",
+		Title: "Rerun", Summary: "Fixed", CompletedAt: at.Add(30 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
+	var got []string
+	rows, err = reader.Query(`SELECT itsaplan_project, issue_id, pr_number, coalesce(title, ''), opened_at
+		FROM public.storyboard_pull_requests ORDER BY issue_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var project, title string
+		var issue, number int64
+		var opened sql.NullTime
+		if err := rows.Scan(&project, &issue, &number, &title, &opened); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %d %d %s %v", project, issue, number, title, opened.Valid))
+	}
+	rows.Close()
+	// A re-cut work item's row has no opening time.
+	want := []string{"HOME 213 8213 Title 213 true", "HOME 214 8214 Title 214 false"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("pull requests = %v, want %v", got, want)
+	}
+	got = nil
+	rows, err = reader.Query(`SELECT itsaplan_project, issue_id, pr_number, head_sha, conclusion, title,
+			summary, completed_at
+		FROM public.storyboard_reviews ORDER BY issue_id, completed_at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var project, head, conclusion, title, summary string
+		var issue, number int64
+		var completed time.Time
+		if err := rows.Scan(&project, &issue, &number, &head, &conclusion, &title, &summary, &completed); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %d %d %s %s %q %q %s", project, issue, number, head, conclusion,
+			title, summary, completed.UTC().Format(time.RFC3339)))
+	}
+	rows.Close()
+	want = []string{
+		`HOME 213 8213 head-213-0 success "Rerun" "Fixed" 2026-11-02T13:30:00Z`,
+		`HOME 213 8213 head-213-1 success "Verdict success" "Findings of 213" 2026-11-02T14:00:00Z`,
+		`HOME 214 8214 head-214-0 failure "Verdict failure" "Findings of 214" 2026-11-02T13:00:00Z`,
+		`HOME 214 8214 head-214-1 success "Verdict success" "Findings of 214" 2026-11-02T14:00:00Z`,
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("reviews =\n%s\nwant\n%s", got, want)
+	}
+	// The publisher login reads no table behind the views, and another
+	// login cannot read the views.
+	var refusal interface{ SQLState() string }
+	for _, query := range []string{
+		"SELECT summary FROM public.review_verdict",
+		"SELECT title FROM public.pull_request",
+	} {
+		if _, err := reader.Exec(query); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
+			t.Errorf("%s: got %v, want insufficient_privilege (42501)", query, err)
+		}
+	}
+	unrelated := pgtest.AsRole(t, st.DB, "factory_reaper")
+	for _, view := range []string{"storyboard_pull_requests", "storyboard_reviews"} {
+		if _, err := unrelated.Exec("SELECT * FROM public." + view); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
+			t.Errorf("unrelated role read of %s: %v", view, err)
+		}
 	}
 }

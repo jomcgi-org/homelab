@@ -939,7 +939,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Merged {
 		state = "merged"
 	}
-	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
+	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
 		return err
 	}
 	pr.HeadSHA, pr.State, pr.MergeQueueState = d.HeadSHA, state, d.MergeQueueState
@@ -1006,6 +1006,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	checks, err := e.gh.CheckRuns(ctx, repo, d.HeadSHA)
 	if err == nil {
+		e.recordVerdict(ctx, b, pr, d.HeadSHA, checks)
 		var acted bool
 		if acted, err = e.capOutcome(ctx, wi, b, pr, d, checks); err != nil || acted {
 			if errors.Is(err, store.ErrNotReview) {
@@ -1856,6 +1857,29 @@ func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.Pul
 		}
 	}
 	return p.ReviewerCheck != nil || approved
+}
+
+// recordVerdict keeps the trusted reviewer check's completed verdict on the
+// head for the public storyboard (HOME-965). Delivery does not read it, so a
+// failed write is logged and the poll continues.
+func (e *Engine) recordVerdict(ctx context.Context, b *Binding, pr *store.PullRequest, head string, checks []github.CheckRun) {
+	want := b.Review.ReviewerCheck
+	if want == nil || want.AppID == 0 {
+		return
+	}
+	for _, c := range checks {
+		if c.Name != want.Name || c.AppID != want.AppID || c.HeadSHA != head || c.Status != "completed" ||
+			(c.Conclusion != "success" && c.Conclusion != "failure") || c.CompletedAt.IsZero() {
+			continue
+		}
+		if err := e.st.RecordVerdict(ctx, store.ReviewVerdict{
+			PullRequestID: pr.ID, HeadSHA: head, Number: pr.Number, Conclusion: c.Conclusion,
+			Title: c.Title, Summary: c.Summary, CompletedAt: c.CompletedAt,
+		}); err != nil {
+			e.log.WarnContext(ctx, "could not record the review verdict", "pr", pr.Number, "error", err)
+		}
+		return
+	}
 }
 
 func succeeded(c Check, head string, checks []github.CheckRun, statuses []github.Status) bool {

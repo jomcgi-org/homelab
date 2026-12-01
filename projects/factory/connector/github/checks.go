@@ -27,8 +27,10 @@ type restCheckRun struct {
 	HeadSHA    string     `json:"head_sha"`
 	ExternalID string     `json:"external_id"`
 	StartedAt  *time.Time `json:"started_at"`
-	HTMLURL    string     `json:"html_url"`
-	App        struct {
+	// CompletedAt is null until the run completes.
+	CompletedAt *time.Time `json:"completed_at"`
+	HTMLURL     string     `json:"html_url"`
+	App         struct {
 		ID int64 `json:"id"`
 	} `json:"app"`
 	Output struct {
@@ -46,6 +48,9 @@ func (r restCheckRun) run() CheckRun {
 	}
 	if r.StartedAt != nil {
 		c.StartedAt = *r.StartedAt
+	}
+	if r.CompletedAt != nil {
+		c.CompletedAt = *r.CompletedAt
 	}
 	return c
 }

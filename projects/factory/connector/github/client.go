@@ -166,10 +166,12 @@ type CheckRun struct {
 	AppID      int64
 	ExternalID string
 	StartedAt  time.Time
-	URL        string
-	Title      string
-	Summary    string
-	Text       string
+	// CompletedAt is zero until the run completes.
+	CompletedAt time.Time
+	URL         string
+	Title       string
+	Summary     string
+	Text        string
 }
 
 // ReviewStatePrefix and ReviewStateSuffix frame the reviewer's persisted state.
