@@ -593,9 +593,14 @@ func newDeliveryEnv(t *testing.T) *env {
 // so the PR is open, and returns its session.
 func (v *env) delivered() string {
 	v.t.Helper()
+	return v.deliverSubject("fix(test): stop the flake")
+}
+
+func (v *env) deliverSubject(subject string) string {
+	v.t.Helper()
 	v.its.add(1, "coder", 101, "HL-7", "Fix the flaky test.")
 	v.tick(v.e)
-	v.gh.push("factory/HL-7", "sha-1", "fix(test): stop the flake")
+	v.gh.push("factory/HL-7", "sha-1", subject)
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
@@ -647,6 +652,21 @@ func (v *env) rounds() []*store.Run {
 		out = append(out, v.run(id))
 	}
 	return out
+}
+
+func TestPrivateSubjectUsesFallbackPRTitle(t *testing.T) {
+	for name, subject := range map[string]string{
+		"secret":         "fix(auth): rotate ghp_" + strings.Repeat("a", 36),
+		"private marker": "fix(network): route to backend.svc." + "cluster.local",
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.deliverSubject(subject)
+			if got := v.gh.PRs()[0].pr.Title; got != "HL-7: factory delivery" {
+				t.Fatal("GitHub received an unexpected title")
+			}
+		})
+	}
 }
 
 func TestFinishedTurnOpensOnePullRequestLinkingIssueRunSessionAttempt(t *testing.T) {
