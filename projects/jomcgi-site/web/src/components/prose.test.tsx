@@ -118,3 +118,21 @@ it("reads long runs of brackets and table bars in linear time", () => {
   render(<Prose text={`| a |\n${" ".repeat(100_000)}x\n| b |`} />);
   expect(performance.now() - started).toBeLessThan(2_000);
 });
+
+it("shows the words of an image and loads nothing", () => {
+  const { container } = render(
+    <ProseLinksProvider value={links}>
+      <Prose
+        text={`![tracker](https://other.test/t.png) [![inner](${site}i.png)](${site}a)\n\n![block](/x.png)`}
+      />
+    </ProseLinksProvider>,
+  );
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.textContent).toContain("tracker");
+  expect(container.textContent).toContain("block");
+});
+
+it("keeps a record line inside a tilde fence as written", () => {
+  const { container } = render(<Prose text={'~~~\n{"a":1}\n~~~'} />);
+  expect(container.querySelector("pre code")?.textContent).toBe('{"a":1}');
+});
