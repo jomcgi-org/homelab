@@ -175,6 +175,9 @@
   margin: 0;
   color: var(--color-text-secondary);
 }
+.factory .lead .link-rows {
+  margin-top: 1rem;
+}
 .factory .facts .state {
   margin-right: 0.5rem;
   font-size: 1rem;
