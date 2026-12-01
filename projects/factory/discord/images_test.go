@@ -188,3 +188,25 @@ func TestKagentOperatorSendsImagesAsRawParts(t *testing.T) {
 		t.Errorf("wire part = %s, want the A2A raw shape", data)
 	}
 }
+
+func TestDirectReplyAfterRestartDropsRefusedAttachmentAndQuote(t *testing.T) {
+	b, _, _ := ingestBridge(&fakeAgent{})
+	mem := &fakeMemory{}
+	b.Memory = mem
+	server := &fakeSessionAgent{}
+	b.Servers = map[string]SessionAgent{guild: server}
+	cdn := &discordCDN{}
+	b.Images = &ImageFetcher{HTTP: cdn.client(t)}
+	refusal := bosunSaid("3", 3)
+	refusal.Components = []Component{{Type: componentText, Content: ReplyBlocked}}
+	refusal.Reference = &Reference{MessageID: "2"}
+	b.History = &channelHistory{msgs: []HistoryMessage{bosunSaid("4", 4), refusal}}
+	m := tagged("5", "?")
+	m.Type = 19
+	m.Referenced = &Referenced{ID: "2", Content: "refused quote", Attachments: []Attachment{photo("private.jpg", 10, 10)}}
+	b.Turn(context.Background(), m)
+	if len(cdn.seen) != 0 || strings.Contains(strings.Join(mem.queries, " "), "refused quote") ||
+		strings.Contains(server.prompts[0], "refused quote") || strings.Contains(server.prompts[0], "private.jpg") {
+		t.Fatal("refused reference reached a normal turn")
+	}
+}

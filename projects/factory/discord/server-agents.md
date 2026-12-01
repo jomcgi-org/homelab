@@ -768,11 +768,9 @@ flowchart LR
     O -- no --> T[Normal turn]
     O -- yes --> P{"remember X" /<br/>"remember that X"}
     P -- no --> T
-    P -- yes --> R[RetainFact: own document,<br/>tags channel + kind:remembered]
-    R -- stored --> N1[Trusted note: saved]
-    R -- failed --> N2[Trusted note: not saved]
-    N1 --> T
-    N2 --> T
+    P -- yes --> A[Run normal turn]
+    A -- success --> R[RetainFact]
+    R --> B[Reply with storage outcome]
 ```
 
 - `RememberFact` (`remember.go`) reads the text after the bot mention:
@@ -782,9 +780,7 @@ flowchart LR
   (channel <id>, <time>): <fact>`. It is its own document, keyed by the
   tagging message, so a server with `ingest` keeps both the message and
   the fact.
-- The bridge puts a trusted note before the prompt, outside the Discord
-  JSON, and the model confirms briefly. A failed store is logged, the
-  note says the fact was not saved, and the turn still answers.
+- After a successful turn, the bridge replies with the storage outcome.
 - The exchange retain does not change.
 
 ### Notes vault (HOME-918)
@@ -1531,12 +1527,10 @@ stateDiagram-v2
   cleared, so it never reaches Hindsight, the archive or a later prompt. A
   🥊 or 🔄 whose replay finds no queue place keeps its offer or notice, and
   each no-credits notice lives 24 h from its own post (HOME-945).
-- **Refusal edge cases.** The live path above keeps a refused message out
-  of normal memory. Three rarer paths move to HOME-949 by Joe's
-  [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-945#comment-13329):
-  a direct reply to a refused message after a bridge restart, a refused
-  remember request, and a refusal whose live archive delete was dropped.
-  The worst case there is a later turn that trips the filter again.
+- On restart the window ends silently. History markers in the page read for
+  a normal turn suppress the referenced text and attachments even when the
+  marker precedes the latest channel context. Backfill reconciles skipped
+  messages as absent, clearing their content after a dropped live delete.
 - **Out of credits.** abliteration.ai answers 402 for an empty balance;
   the kagent fork reports it as `insufficient_credits`. A gloves-off turn
   that fails so gets a marked notice with the top-up link and Bosun's 🔄.

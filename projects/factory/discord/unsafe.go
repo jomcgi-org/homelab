@@ -434,7 +434,7 @@ func UnsafeRequestID(key string, generation int) string {
 
 // unsafeKey is a gloves-off window's session key in a channel.
 func unsafeKey(channelID string, w unsafeWindow) string {
-	return channelID + "-" + strconv.FormatInt(w.start.Unix(), 10)
+	return channelID + "-" + strconv.FormatInt(w.start.UnixNano(), 10)
 }
 
 // withFooter ends text with the gloves-off footer of a window that ends at

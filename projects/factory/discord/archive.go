@@ -333,10 +333,10 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 	var rows []archive.Row
 	present := make([]string, 0, len(page))
 	for _, m := range page {
-		present = append(present, m.ID)
 		if a.skipUnsafe(m, false) {
 			continue
 		}
+		present = append(present, m.ID)
 		if r, ok := a.row(guildID, c, m); ok {
 			rows = append(rows, r)
 		}

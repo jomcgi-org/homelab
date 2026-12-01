@@ -161,7 +161,7 @@ func TestUnsafeModeTurnsStayInTheirOwnSilo(t *testing.T) {
 	unsafe.mu.Lock()
 	key, prompt := unsafe.keys[0], unsafe.prompts[0]
 	unsafe.mu.Unlock()
-	start := time.Date(2026, 11, 17, 12, 5, 0, 0, time.UTC).Unix()
+	start := time.Date(2026, 11, 17, 12, 5, 0, 0, time.UTC).UnixNano()
 	if key != channel+"-"+strconv.FormatInt(start, 10) || !strings.Contains(prompt, "the spicy joke") ||
 		!strings.Contains(prompt, `"memories"`) || !strings.Contains(prompt, "channel_messages_since_your_last_turn") {
 		t.Errorf("unsafe turn key %q prompt %q", key, prompt)
