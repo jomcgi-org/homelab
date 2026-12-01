@@ -51,6 +51,21 @@ data:
         start_at: beginning
         storage: file_storage/logs
       {{- end }}
+      {{- if .Values.logs.discordTurns }}
+      file_log/discord-turns:
+        include: [/var/log/pods/factory-discord_discord-bridge-*_*/bridge/*.log]
+        start_at: end
+        storage: file_storage/logs
+        include_file_path: true
+        operators:
+          - type: container
+          - type: json_parser
+            parse_to: body
+            on_error: drop
+          - type: filter
+            expr: 'body.level != "INFO" or body.msg != "discord turn"'
+            on_error: drop
+      {{- end }}
       file_log:
         # /var/log/pods/<namespace>_<pod>_<uid>/<container>/<restart>.log. The
         # underscore after the namespace glob is what stops "embervm" from also
@@ -303,6 +318,18 @@ data:
           - attributes.timestamp
       {{- end }}
 
+      {{- if .Values.logs.discordTurns }}
+      transform/discord-turns:
+        log_statements:
+          - context: log
+            statements:
+              - keep_keys(log.body, ["guild", "channel", "outcome", "recall_ms", "agent_ms", "retain_ms", "reply_ms", "model", "input_tokens", "output_tokens"])
+              - merge_maps(log.attributes, log.body, "upsert")
+              - set(log.body, "discord turn")
+              - set(log.severity_text, "INFO")
+              - set(log.severity_number, SEVERITY_NUMBER_INFO)
+      {{- end }}
+
       # Keep warning and above. Everything the parser could not classify has
       # severity 0 (unspecified) and is dropped here too.
       filter/severity:
@@ -455,6 +482,12 @@ data:
         logs/audit:
           receivers: [file_log/audit]
           processors: [memory_limiter, transform/audit, resource/environment, resource/cluster, batch]
+          exporters: [{{ $hcExporter }}]
+        {{- end }}
+        {{- if .Values.logs.discordTurns }}
+        logs/discord-turns:
+          receivers: [file_log/discord-turns]
+          processors: [memory_limiter, transform/discord-turns, k8s_attributes, transform/service{{ if .Values.environment }}, resource/environment{{ end }}{{ if .Values.clusterName }}, resource/cluster{{ end }}, batch]
           exporters: [{{ $hcExporter }}]
         {{- end }}
         logs:
