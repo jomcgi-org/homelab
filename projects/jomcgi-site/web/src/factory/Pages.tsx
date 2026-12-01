@@ -836,9 +836,16 @@ function SessionFold({
   snapshot: Snapshot;
 }) {
   const session = lookup(snapshot.sessions, sessionId);
-  const [open, setOpen] = useExpanded(`session-${sessionId}`);
+  // A review can fall between turns of one session, which splits it into
+  // two rows. Each row holds only its own turns and opens on its own.
+  const numbers = new Set(events.map(({ turn }) => turn));
+  const [open, setOpen] = useExpanded(
+    `session-${sessionId}-${events[0]?.turn ?? 0}`,
+  );
   const name = `Session ${sessionLabel(sessionId)}`;
-  const turns = session?.turns ?? [];
+  const turns = (session?.turns ?? []).filter(({ number }) =>
+    numbers.has(number),
+  );
   // How the session starts, from its first turn that has plain words.
   const preview = turns
     .filter((turn) => !turn.withheld)
@@ -888,13 +895,14 @@ function SessionFold({
 function pullRequests(issue: Issue) {
   const found = new Map<
     number,
-    { merged?: string; rounds: number; last?: string }
+    { opened?: string; merged?: string; rounds: number; last?: string }
   >();
   for (const event of [...issue.timeline].sort(
     (a, b) => Date.parse(a.at) - Date.parse(b.at),
   )) {
     if (!("prNumber" in event)) continue;
     const pr = found.get(event.prNumber) ?? { rounds: 0 };
+    if (event.kind === "pullRequest") pr.opened ??= event.at;
     if (event.kind === "merged") pr.merged = event.at;
     if (event.kind === "review") {
       pr.rounds = Math.max(pr.rounds, event.round);
@@ -905,15 +913,16 @@ function pullRequests(issue: Issue) {
   return [...found].map(([number, pr]) => {
     const rounds =
       pr.rounds === 1 ? "one review round" : `${pr.rounds} review rounds`;
-    // A pull request that did not merge on an issue that is over was
-    // replaced or stopped; the timeline has no event for its closing.
-    const over = issue.state === "Shipped" || issue.state === "Stopped";
-    const status = over ? "Not merged" : "Open";
+    // The snapshot records events, not a pull request's current state, so
+    // the row says only what happened: the merge, the last review, or when
+    // it opened. It never claims the PR is open or closed.
     const facts = pr.merged
       ? `Merged ${formatDay(pr.merged)}${pr.rounds ? `, after ${rounds}` : ""}`
       : pr.last
-        ? `${status}: ${pr.last.toLowerCase()} in round ${pr.rounds}`
-        : status;
+        ? `Round ${pr.rounds}: ${pr.last.toLowerCase()}`
+        : pr.opened
+          ? `Opened ${formatDay(pr.opened)}`
+          : undefined;
     return { number, facts };
   });
 }

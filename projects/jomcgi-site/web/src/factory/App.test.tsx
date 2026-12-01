@@ -524,3 +524,68 @@ it("lists the pages above in the breadcrumb, then this page as current", async (
     ),
   ).toEqual(["Session demo-build"]);
 });
+
+it("splits a session around a review and states only recorded PR facts", async () => {
+  const snapshot = await fixtureSnapshot();
+  const issue = snapshot.issues["DEMO-104"]!;
+  const session = snapshot.sessions["demo-build"]!;
+  const [first, second] = session.turns.filter((entry) => !entry.withheld);
+  const at = (hour: number) => `2030-05-01T0${hour}:00:00Z`;
+  render(
+    <Pages
+      snapshot={{
+        ...snapshot,
+        sessions: {
+          ...snapshot.sessions,
+          "demo-build": { ...session, turns: [first!, second!] },
+        },
+        issues: {
+          ...snapshot.issues,
+          "DEMO-104": {
+            ...issue,
+            state: "Working",
+            timeline: [
+              { kind: "opened", at: at(0), text: "Issue opened" },
+              { kind: "pullRequest", at: at(1), text: "PR", prNumber: 7 },
+              {
+                kind: "session",
+                at: at(2),
+                text: "Session turn",
+                sessionId: "demo-build",
+                turn: first!.number,
+              },
+              {
+                kind: "review",
+                at: at(3),
+                text: "Review",
+                prNumber: 7,
+                round: 2,
+                outcome: "Changes requested",
+              },
+              {
+                kind: "session",
+                at: at(4),
+                text: "Session turn",
+                sessionId: "demo-build",
+                turn: second!.number,
+              },
+            ],
+          },
+        },
+      }}
+      path="/factory/issues/DEMO-104"
+    />,
+  );
+  // The PR has no merge and no recorded state: the row says what happened.
+  expect(
+    screen.getByRole("list", { name: "Pull requests" }).textContent,
+  ).toContain("Round 2: changes requested");
+  // Two rows for one session, each with only its own turn when opened.
+  const folds = screen.getAllByRole("button", { name: /Session demo-build/ });
+  expect(folds).toHaveLength(2);
+  fireEvent.click(folds[1]!);
+  const opened = document.querySelectorAll(".fold-body");
+  expect(opened).toHaveLength(1);
+  expect(opened[0]!.querySelectorAll(".turn")).toHaveLength(1);
+  expect(opened[0]!.textContent).toContain(`Turn ${second!.number}`);
+});
