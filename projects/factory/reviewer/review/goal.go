@@ -876,7 +876,10 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		var ownership, inheritedEvidence string
 		if valid {
 			a.verifyOwnership(in.issues)
-			g = &GoalCheck{SourceDigest: itsaplan.CriterionSourceDigest(in.issues.Issue.Description), Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
+			g = &GoalCheck{Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
+			if goalKey(in.issues) != "" {
+				g.SourceDigest = itsaplan.CriterionSourceDigest(in.issues.Issue.Description)
+			}
 			evidenceReply := reply
 			if initial != nil {
 				// Only initial not_met verdicts are replaced by confirmation.

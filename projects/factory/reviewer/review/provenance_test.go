@@ -668,8 +668,12 @@ func TestRefusedGoalUsesFreshSessionOnNextPoll(t *testing.T) {
 			if poll() != nil || len(h.k.sends) != 1 || h.k.sends[0].ContextID == "" {
 				t.Fatal("expected one refused send to a prepared session")
 			}
-			if poll() == nil || len(h.k.sends) != 2 || h.k.sends[1].ContextID == h.k.sends[0].ContextID || len(h.k.created) != 2 {
+			goal := poll()
+			if goal == nil || len(h.k.sends) != 2 || h.k.sends[1].ContextID == h.k.sends[0].ContextID || len(h.k.created) != 2 {
 				t.Fatal("next poll did not execute in a fresh session")
+			}
+			if goal.SourceDigest != "" {
+				t.Fatal("goal without source issue recorded a source digest")
 			}
 		})
 	}
