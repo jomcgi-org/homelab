@@ -886,11 +886,23 @@ func TestUnchangedPollsAreAnswered304(t *testing.T) {
 	if h.gh.countCalls("GET /repos/"+testRepo+"/pulls") != pulls+1 || h.gh.notModified < before+3 {
 		t.Fatalf("304s %d -> %d; want the PR list, the review check and the statuses unchanged", before, h.gh.notModified)
 	}
+	h.gh.withLock(func() {
+		h.gh.queue = []github.MergeQueueEntry{{Number: 7, PRHeadSHA: shaA, HeadCommit: "external-group"}}
+	})
+	e.Tick(ctx)
+	if group := h.gh.check("external-group"); group == nil || group.Conclusion != ConclusionSuccess {
+		t.Fatal("external enqueue missed on next poll")
+	}
+	queueReads = h.gh.graphqlCalls("merge_queue")
+	e.Tick(ctx)
+	if h.gh.graphqlCalls("merge_queue") != queueReads {
+		t.Fatal("unchanged occupied queue triggered GraphQL")
+	}
 	now := e.cfg.Now()
 	e.cfg.Now = func() time.Time { return now.Add(5 * time.Minute) }
 	e.Tick(ctx)
 	if h.gh.graphqlCalls("merge_queue") != queueReads+1 {
-		t.Fatal("empty queue did not refresh after five minutes")
+		t.Fatal("occupied queue did not refresh after five minutes")
 	}
 }
 

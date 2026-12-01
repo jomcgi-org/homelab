@@ -568,6 +568,25 @@ const mergeQueueQuery = `query MergeQueue($owner: String!, $name: String!, $bran
   }
 }`
 
+// MergeGroupHeads observes GitHub's temporary merge-group branches. The
+// authenticated GET shares the client's ETag cache with PR listings.
+func (c *Client) MergeGroupHeads(ctx context.Context, repo, branch string) (map[string]bool, error) {
+	var refs []struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	path := repoPath(repo) + "/git/matching-refs/heads/gh-readonly-queue/" + url.PathEscape(branch) + "/"
+	if err := c.do(ctx, repo, http.MethodGet, path, nil, &refs); err != nil {
+		return nil, err
+	}
+	heads := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		heads[ref.Object.SHA] = true
+	}
+	return heads, nil
+}
+
 // MergeQueueEntries lists the first 100 entries of branch's merge queue; a
 // branch without a queue has none.
 func (c *Client) MergeQueueEntries(ctx context.Context, repo, branch string) ([]MergeQueueEntry, error) {

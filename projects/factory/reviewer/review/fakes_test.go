@@ -386,6 +386,14 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/git/matching-refs/heads/gh-readonly-queue/"):
+		refs := []map[string]any{}
+		for _, en := range f.queue {
+			if en.HeadCommit != "" {
+				refs = append(refs, map[string]any{"object": map[string]string{"sha": en.HeadCommit}})
+			}
+		}
+		f.get(w, r, refs)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		f.graphql(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/pulls/") && pullNumberErr == nil:
