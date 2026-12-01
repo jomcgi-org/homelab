@@ -309,6 +309,37 @@ func TestStoryboardReviews(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// A new text of the same run replaces the recorded one (HOME-1038).
+	if err := st.RecordVerdict(ctx, store.ReviewVerdict{
+		PullRequestID: prs[213], HeadSHA: "head-213-1", Number: 8213, Conclusion: "success",
+		Title: "Verdict success", Summary: "Findings of 213, edited", CompletedAt: at.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A head after a rebase round, with no review round since.
+	if err := st.RecordVerdict(ctx, store.ReviewVerdict{
+		PullRequestID: prs[213], HeadSHA: "head-213-2", Number: 8213, Conclusion: "success",
+		Title: "Verdict success", Summary: "Rebased", CompletedAt: at.Add(2 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The connector's rounds (HOME-1039). HOME-213: a review round on
+	// head-213-0 at 13:10, then a rebase round at 14:30. HOME-214: a review
+	// round before verdicts were recorded, then a re-cut at 13:30. PRIV-300:
+	// a review round that its view rows never show.
+	if _, err := st.DB.Exec(`
+		INSERT INTO run (id, origin, work_item_id, agent_key, trigger, prompt, system_prompt, attempt, state,
+			round_head_sha, created_at)
+		SELECT 9000 + row_number() OVER (), 'connector', item.id, 'homelab-codex', r.trigger, '', '', 1, 'closed',
+			r.head, r.at::timestamptz
+		FROM (VALUES (213, 'review', 'head-213-0', '2026-11-02T13:10:00Z'),
+				(213, 'rebase', 'head-213-1', '2026-11-02T14:30:00Z'),
+				(214, 'review', 'head-214-old', '2026-11-02T12:00:00Z'),
+				(214, 'recut', 'head-214-0', '2026-11-02T13:30:00Z'),
+				(300, 'review', 'head-300-0', '2026-11-02T13:10:00Z')) AS r (issue, trigger, head, at)
+		JOIN work_item AS item ON item.issue_id = r.issue`); err != nil {
+		t.Fatal(err)
+	}
 
 	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
 	var got []string
@@ -334,27 +365,31 @@ func TestStoryboardReviews(t *testing.T) {
 	}
 	got = nil
 	rows, err = reader.Query(`SELECT itsaplan_project, issue_id, pr_number, head_sha, conclusion, title,
-			summary, completed_at
+			summary, completed_at, review_round
 		FROM public.storyboard_reviews ORDER BY issue_id, completed_at`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
 		var project, head, conclusion, title, summary string
-		var issue, number int64
+		var issue, number, round int64
 		var completed time.Time
-		if err := rows.Scan(&project, &issue, &number, &head, &conclusion, &title, &summary, &completed); err != nil {
+		if err := rows.Scan(&project, &issue, &number, &head, &conclusion, &title, &summary, &completed, &round); err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, fmt.Sprintf("%s %d %d %s %s %q %q %s", project, issue, number, head, conclusion,
-			title, summary, completed.UTC().Format(time.RFC3339)))
+		got = append(got, fmt.Sprintf("%s %d %d %s %s %q %q %s round %d", project, issue, number, head, conclusion,
+			title, summary, completed.UTC().Format(time.RFC3339), round))
 	}
 	rows.Close()
+	// A re-run on head-213-0 after its round started keeps round 1, and the
+	// rebase head keeps the round of the head before it. HOME-214 counts the
+	// round before recording began, and the re-cut starts again at round 1.
 	want = []string{
-		`HOME 213 8213 head-213-0 success "Rerun" "Fixed" 2026-11-02T13:30:00Z`,
-		`HOME 213 8213 head-213-1 success "Verdict success" "Findings of 213" 2026-11-02T14:00:00Z`,
-		`HOME 214 8214 head-214-0 failure "Verdict failure" "Findings of 214" 2026-11-02T13:00:00Z`,
-		`HOME 214 8214 head-214-1 success "Verdict success" "Findings of 214" 2026-11-02T14:00:00Z`,
+		`HOME 213 8213 head-213-0 success "Rerun" "Fixed" 2026-11-02T13:30:00Z round 1`,
+		`HOME 213 8213 head-213-1 success "Verdict success" "Findings of 213, edited" 2026-11-02T14:00:00Z round 2`,
+		`HOME 213 8213 head-213-2 success "Verdict success" "Rebased" 2026-11-02T15:00:00Z round 2`,
+		`HOME 214 8214 head-214-0 failure "Verdict failure" "Findings of 214" 2026-11-02T13:00:00Z round 2`,
+		`HOME 214 8214 head-214-1 success "Verdict success" "Findings of 214" 2026-11-02T14:00:00Z round 1`,
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("reviews =\n%s\nwant\n%s", got, want)
@@ -365,6 +400,7 @@ func TestStoryboardReviews(t *testing.T) {
 	for _, query := range []string{
 		"SELECT summary FROM public.review_verdict",
 		"SELECT title FROM public.pull_request",
+		"SELECT trigger FROM public.run",
 	} {
 		if _, err := reader.Exec(query); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
 			t.Errorf("%s: got %v, want insufficient_privilege (42501)", query, err)

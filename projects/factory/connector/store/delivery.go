@@ -330,7 +330,8 @@ type ReviewVerdict struct {
 }
 
 // RecordVerdict records the reviewer's verdict on a head. A later run on the
-// same head replaces it; an unchanged verdict writes nothing.
+// same head replaces it, and so does a new text of the same run; an unchanged
+// verdict writes nothing.
 func (s *Store) RecordVerdict(ctx context.Context, v ReviewVerdict) error {
 	_, err := s.DB.ExecContext(ctx, `
 		INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
@@ -339,7 +340,10 @@ func (s *Store) RecordVerdict(ctx context.Context, v ReviewVerdict) error {
 			conclusion = excluded.conclusion, title = excluded.title, summary = excluded.summary,
 			completed_at = excluded.completed_at
 		WHERE review_verdict.completed_at <> excluded.completed_at
-			OR review_verdict.conclusion <> excluded.conclusion`,
+			OR review_verdict.conclusion <> excluded.conclusion
+			OR review_verdict.title <> excluded.title
+			OR review_verdict.summary <> excluded.summary
+			OR review_verdict.number <> excluded.number`,
 		v.PullRequestID, v.HeadSHA, v.Number, v.Conclusion, v.Title, v.Summary, v.CompletedAt)
 	return err
 }
