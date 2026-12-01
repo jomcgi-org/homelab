@@ -18,6 +18,15 @@ export interface Snapshot {
   issues: Record<string, Issue | null>;
   sessions: Record<string, Session | null>;
 }
+/** A project's name for readers. The tracker's board keys are short codes;
+ * the page names the work they hold (Joe, 2026-12-01, HOME-965). */
+const projectNames: Record<string, string> = {
+  home: "Homelab",
+  intsec: "Security",
+};
+export const projectName = (id: string, title?: string) =>
+  projectNames[id.toLowerCase()] ?? title ?? id;
+
 export const paths = {
   goal: (id: string) => `/factory/goals/${encodeURIComponent(id)}`,
   issue: (key: string) => `/factory/issues/${encodeURIComponent(key)}`,

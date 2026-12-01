@@ -100,7 +100,9 @@ it("shows a goal's issues by state and an empty goal without a misleading chart"
     "Stopped",
   ])
     expect(screen.getByRole("heading", { name: state })).toBeDefined();
-  expect(screen.getByText("Goal burn-up")).toBeDefined();
+  expect(
+    screen.getByRole("figure", { name: "Scope and delivery" }),
+  ).toBeDefined();
   rerender(<Pages snapshot={snapshot} path="/factory/goals/quiet-shelf" />);
   expect(screen.getByText("No issues yet.")).toBeDefined();
   expect(screen.getByText("No measurements yet.")).toBeDefined();
@@ -304,7 +306,7 @@ it("names a square in a card beside it and links each state count", async () => 
     <Pages snapshot={snapshot} path="/factory/goals/reading-list" />,
   );
   expect(container.querySelector(".floor-readout")?.textContent).toBe(
-    "One square for each issue, oldest first.",
+    "One square for each issue, oldest first, newest on the right.",
   );
   // No card is in the page until the pointer is on a square.
   expect(container.querySelector(".floor-card")).toBeNull();
@@ -480,7 +482,7 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
     ),
   ).toEqual(["/factory/issues/DEMO-101"]);
   expect(
-    screen.getByRole("navigation", { name: "Issues in this goal" }),
+    screen.getByRole("navigation", { name: "Issues in this project" }),
   ).toBeDefined();
 });
 

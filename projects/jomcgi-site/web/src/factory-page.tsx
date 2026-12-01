@@ -160,11 +160,13 @@ export function FactoryPage() {
             <>
               <header className="lead">
                 <Heading level={1}>Factory story</Heading>
-                <p>Follow the work from a goal to the change that shipped.</p>
+                <p>
+                  Follow the work from a project to the change that shipped.
+                </p>
               </header>
               {[
                 "Story",
-                "Goals",
+                "Projects",
                 "Statistics",
                 "Work in progress",
                 "Recently merged",
