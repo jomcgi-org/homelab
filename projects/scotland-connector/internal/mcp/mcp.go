@@ -72,8 +72,7 @@ type Handler struct {
 	origins   map[string]bool
 }
 
-// Instructions are returned by server/discover and initialize when the
-// aurora tool is served; InstructionsWithoutAurora when it is not.
+// Instructions are returned by server/discover and initialize.
 const (
 	instructionsHead = "Read-only answers to Scottish outdoor trip questions from forecast and climatology data and local astronomy. " +
 		"Use plan for open questions (where and when to walk or stargaze near a place over the next few days) " +
@@ -87,37 +86,20 @@ const (
 		"If check returns optional walk.ukv, quote its status, point kind and limitations. Walk-start model samples are not measured summit forecasts. " +
 		"Missing or stale UKV support never establishes safe summit conditions. UKV field-specific CC BY-SA terms do not change other sources' reuse terms."
 
-	Instructions              = instructionsHead + instructionsAurora + instructionsLight + "For plan, check and aurora, lead with the verdict and why. " + instructionsSources
-	InstructionsWithoutAurora = instructionsHead + instructionsLight + "For plan and check, lead with the verdict and why. " + instructionsSources
+	Instructions = instructionsHead + instructionsAurora + instructionsLight + "For plan, check and aurora, lead with the verdict and why. " + instructionsSources
 )
 
-// aurora reports whether this deployment serves the aurora tool: only when
-// its snapshot store is enabled. A disabled store would answer every call
-// unknown, so listing it would only spend assistants' calls.
-func (h *Handler) aurora() bool { return h.svc.AuroraData != nil }
-
-// tools is the tool list this deployment serves. tools/call still answers a
-// client holding an older list that names aurora.
-func (h *Handler) tools(version string) []Tool {
-	auroraEnabled := h.aurora()
+// toolsForVersion adds output schemas for protocol versions that support them.
+func toolsForVersion(version string) []Tool {
+	if version == "2025-03-26" {
+		return Tools
+	}
 	out := make([]Tool, 0, len(Tools))
 	for _, t := range Tools {
-		if t.Name == "aurora" && !auroraEnabled {
-			continue
-		}
-		if version != "2025-03-26" {
-			t.OutputSchema = outputSchemas[t.Name]
-		}
+		t.OutputSchema = outputSchemas[t.Name]
 		out = append(out, t)
 	}
 	return out
-}
-
-func (h *Handler) instructions() string {
-	if h.aurora() {
-		return Instructions
-	}
-	return InstructionsWithoutAurora
 }
 
 // New builds the handler. allowedOrigins lists the browser origins accepted;
@@ -395,7 +377,7 @@ func (h *Handler) dispatch(r *http.Request, e era, req request) (any, int, *rpcE
 			"protocolVersion": e.version,
 			"capabilities":    capabilities,
 			"serverInfo":      h.info,
-			"instructions":    h.instructions(),
+			"instructions":    Instructions,
 		}, 0, nil
 	case "ping":
 		return h.result(e, map[string]any{}), 0, nil
@@ -406,7 +388,7 @@ func (h *Handler) dispatch(r *http.Request, e era, req request) (any, int, *rpcE
 		return h.result(e, map[string]any{
 			"supportedVersions": []string{ModernVersion},
 			"capabilities":      capabilities,
-			"instructions":      h.instructions(),
+			"instructions":      Instructions,
 			"ttlMs":             3600000,
 			"cacheScope":        "public",
 		}), 0, nil
@@ -438,7 +420,7 @@ func (h *Handler) dispatch(r *http.Request, e era, req request) (any, int, *rpcE
 		}
 		return nil, notFound, &rpcError{Code: -32002, Message: "Unknown resource"}
 	case "tools/list":
-		out := map[string]any{"tools": h.tools(e.version)}
+		out := map[string]any{"tools": toolsForVersion(e.version)}
 		if e.modern {
 			out["ttlMs"] = 3600000
 			out["cacheScope"] = "public"

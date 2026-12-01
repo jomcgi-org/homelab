@@ -82,18 +82,15 @@ def test_ukv_consumer_defaults_off(deployed):
     assert env["UKV_CONSUMER_ENABLED"] == "true"
 
 
-def test_aurora_is_enabled_in_deploy_and_has_explicit_enabled_wiring() -> None:
-    for overrides, expected in (
-        ([], "true"),
-        (["config.auroraEnabled=false"], "false"),
-    ):
-        docs = _render(overrides)
-        deployment = _one(docs, "Deployment")
-        container = deployment["spec"]["template"]["spec"]["containers"][0]
-        env = {item["name"]: item.get("value") for item in container["env"]}
-        assert env["AURORA_ENABLED"] == expected
-        assert env["STARS_AURORA_KEY"] == "aurora.json"
-        assert env["STARS_BUCKET"] == "stars"
+def test_aurora_source_and_older_chart_compatibility() -> None:
+    assert yaml.safe_load(_DEPLOY_VALUES.read_text())["config"]["auroraEnabled"] is True
+    docs = _render([])
+    deployment = _one(docs, "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert "AURORA_ENABLED" not in env
+    assert env["STARS_AURORA_KEY"] == "aurora.json"
+    assert env["STARS_BUCKET"] == "stars"
 
 
 def _template(
