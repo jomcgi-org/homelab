@@ -420,6 +420,35 @@ func TestPassEnqueuesOnlyWhenRequiredChecksGreenAndHeadCurrent(t *testing.T) {
 	}
 }
 
+func TestRestartRecoversUnrecordedEnqueue(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	e, ctx, stop := startPassedReview(t, h)
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	update := fmt.Sprintf("PATCH /repos/%s/check-runs/%d", testRepo, h.gh.check(shaA).ID)
+	h.gh.failWith(update, 502)
+	e.Tick(ctx)
+	if q := h.gh.enqueues(); len(q) != 1 || q[0] != "PR_7@"+shaA {
+		t.Fatalf("accepted enqueues = %v, want PR 7 at its reviewed head", q)
+	}
+	if got := testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "update_check")); got != 1 {
+		t.Fatalf("check update errors = %v, want one failed marker write", got)
+	}
+	failIf(t, strings.Contains(h.gh.check(shaA).Summary, enqueuedMarker), "failed update persisted the marker")
+
+	stop()
+	h.gh.failWith(update, 0)
+	h.startupRecovery = true
+	e, ctx, _ = h.start()
+	e.Tick(ctx)
+	failIf(t, !strings.Contains(h.gh.check(shaA).Summary, enqueuedMarker), "restart did not restore the queued head's marker")
+	failIf(t, h.gh.graphqlCalls("enqueue") != 1, "restart submitted another enqueue mutation")
+
+	h.gh.withLock(func() { delete(h.gh.queued, 7) })
+	e.Tick(ctx)
+	failIf(t, h.gh.graphqlCalls("enqueue") != 1 || h.gh.queued[7] != "", "returned head was enqueued again")
+}
+
 func TestBlockingFindingsFailWithAnnotationsAndNoEnqueue(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)
