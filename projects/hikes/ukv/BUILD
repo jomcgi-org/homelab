@@ -1,6 +1,8 @@
 load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+# gazelle:resolve py sampler //projects/hikes/ukv:ukv
+
 py_library(
     name = "ukv",
     srcs = ["sampler.py"],
