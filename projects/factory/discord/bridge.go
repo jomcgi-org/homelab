@@ -550,10 +550,12 @@ type turnRecord struct {
 type turnRecordKey struct{}
 
 func (r *turnRecord) log(ctx context.Context, b *Bridge, m Message) {
-	fields := []slog.Attr{slog.String("guild", m.GuildID), slog.String("channel", m.ChannelID),
+	fields := []slog.Attr{
+		slog.String("guild", m.GuildID), slog.String("channel", m.ChannelID),
 		slog.String("outcome", r.outcome), slog.Int64("recall_ms", r.recall.Milliseconds()),
 		slog.Int64("agent_ms", r.agent.Milliseconds()), slog.Int64("retain_ms", r.retain.Milliseconds()),
-		slog.Int64("reply_ms", r.reply.Milliseconds()), slog.String("model", r.model)}
+		slog.Int64("reply_ms", r.reply.Milliseconds()), slog.String("model", r.model),
+	}
 	b.Log.LogAttrs(ctx, slog.LevelInfo, "discord turn", append(fields, r.tokens...)...)
 }
 
