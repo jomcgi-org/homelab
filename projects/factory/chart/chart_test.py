@@ -3757,6 +3757,7 @@ def test_github_receiver_projects_only_signing_fields():
     docs = _render(
         [
             "githubReceiver.enabled=true",
+            "githubReceiver.reviewSigningItemPath=example",
             "string:githubReceiver.repositoryIds[0]=123",
             f"githubReceiver.image.digest={digest}",
         ]

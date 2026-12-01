@@ -9,7 +9,7 @@ metadata:
   name: factory-review-webhook
   namespace: factory
 spec:
-  itemPath: {{ $cfg.reviewSigningItemPath | quote }}
+  itemPath: {{ required "configure a signing-only review App item" $cfg.reviewSigningItemPath | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
