@@ -26,10 +26,9 @@ def output_schema(operation, components):
         return result
 
     response = operation["responses"]["200"]["content"]["application/json"]["schema"]
-    if set(response) != {"$ref"}:
-        raise ValueError("Expected a component reference for the success response")
-    ref = response["$ref"]
-    root = localize(components[component_name(ref)])
+    if set(response) == {"$ref"}:
+        response = components[component_name(response["$ref"])]
+    root = localize(response)
     return {**root, "$defs": definitions}
 
 
@@ -43,7 +42,7 @@ def component_name(ref):
 def generate():
     spec = json.loads(SPEC.read_text())
     schemas = {}
-    for name in ("light", "aurora", "plan", "check"):
+    for name in ("light", "outlook", "aurora", "plan", "check"):
         path = spec["paths"][f"/v1/{name}"]
         operation = path["post" if name == "check" else "get"]
         schemas[name] = output_schema(operation, spec["components"]["schemas"])
