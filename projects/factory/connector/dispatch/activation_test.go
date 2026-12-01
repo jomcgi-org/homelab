@@ -1214,7 +1214,7 @@ func TestRolloutCriteriaBlockSourceThroughRetry(t *testing.T) {
 	v.poll()
 	v.e.Release()
 	v.e = v.engine("restart")
-	v.poll()
+	v.tickUntil(time.Minute, 5, func() bool { return len(v.its.activationDelegations) > 0 })
 	if len(v.its.activationDelegations) != 1 || v.its.activationCreates != 1 || v.its.issues[101].ColumnID != 2 {
 		t.Fatal("expected one blocking verification ticket")
 	}
@@ -1222,9 +1222,10 @@ func TestRolloutCriteriaBlockSourceThroughRetry(t *testing.T) {
 	if !strings.Contains(child.Description, "Criterion 2 of HL-7: private live check") || strings.Contains(child.Description, "private first check") || len(child.Links) != 1 || child.Links[0].Issue.ID != 101 {
 		t.Fatal(child)
 	}
-	v.finishActivation(1001, 2, "none")
-	if v.its.issues[101].ColumnID != 3 {
-		t.Fatal("source still open after completion")
+	v.its.moveTo(1001, 3, "")
+	v.tickUntil(time.Minute, 5, func() bool { return v.its.issues[101].ColumnID == 3 })
+	if len(v.gh.PRs()) != 1 {
+		t.Fatal("tracker completion required another PR")
 	}
 }
 
@@ -1248,7 +1249,10 @@ func TestIncompleteRolloutBriefStaysUndelegated(t *testing.T) {
 				}
 			}
 			v.gh.merge(1, "merged-sha")
-			v.poll()
+			v.tickUntil(time.Minute, 5, func() bool {
+				child := v.its.issues[1001]
+				return child != nil && len(child.Links) > 0
+			})
 			child := v.its.issues[1001]
 			if child == nil || len(child.Links) != 1 || len(v.its.activationDelegations) != 0 || v.its.issues[101].ColumnID != 2 {
 				t.Fatal("incomplete brief must remain linked and undelegated")
