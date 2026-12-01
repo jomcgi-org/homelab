@@ -1,11 +1,26 @@
-import type { ComponentType, ReactNode, SVGProps } from "react";
+import type {
+  AnchorHTMLAttributes,
+  ComponentType,
+  ReactNode,
+  Ref,
+  SVGProps,
+} from "react";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Item } from "@astryxdesign/core/Item";
 import "./link-row.css";
 
+/** Item's root as a plain anchor, so the whole row, its mark and its arrow
+ * included, is one link. */
+function Anchor({
+  ref,
+  ...props
+}: AnchorHTMLAttributes<HTMLAnchorElement> & { ref?: Ref<HTMLAnchorElement> }) {
+  return <a ref={ref} {...props} />;
+}
+
 /* A record somewhere else, such as a pull request, as one quiet row: a mark,
  * a name, a line of facts, and an arrow that says the link leaves the site.
- * The whole row is the link. */
+ * The whole row is the link, and its name ends with "opens in a new tab". */
 export function LinkRow({
   href,
   icon,
@@ -19,26 +34,27 @@ export function LinkRow({
   description?: ReactNode;
 }) {
   return (
-    <Item
-      as="li"
-      className="link-row"
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      density="compact"
-      align="first-line"
-      startContent={<Icon icon={icon} size="sm" color="secondary" />}
-      label={label}
-      description={description}
-      endContent={
-        <Icon
-          icon="externalLink"
-          size="sm"
-          color="secondary"
-          label="Opens in a new tab"
-        />
-      }
-    />
+    <li className="link-row">
+      <Item
+        as={Anchor}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        density="compact"
+        align="first-line"
+        startContent={<Icon icon={icon} size="sm" color="secondary" />}
+        label={label}
+        description={description}
+        endContent={
+          <Icon
+            icon="externalLink"
+            size="sm"
+            color="secondary"
+            label="Opens in a new tab"
+          />
+        }
+      />
+    </li>
   );
 }
 

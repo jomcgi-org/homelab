@@ -846,11 +846,15 @@ function pullRequests(issue: Issue) {
   return [...found].map(([number, pr]) => {
     const rounds =
       pr.rounds === 1 ? "one review round" : `${pr.rounds} review rounds`;
+    // A pull request that did not merge on an issue that is over was
+    // replaced or stopped; the timeline has no event for its closing.
+    const over = issue.state === "Shipped" || issue.state === "Stopped";
+    const status = over ? "Not merged" : "Open";
     const facts = pr.merged
       ? `Merged ${formatDay(pr.merged)}${pr.rounds ? `, after ${rounds}` : ""}`
       : pr.last
-        ? `Open: ${pr.last.toLowerCase()} in round ${pr.rounds}`
-        : "Open";
+        ? `${status}: ${pr.last.toLowerCase()} in round ${pr.rounds}`
+        : status;
     return { number, facts };
   });
 }
