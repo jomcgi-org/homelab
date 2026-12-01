@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1823,5 +1824,18 @@ func TestStatusFromSkipsNewerForeignCreator(t *testing.T) {
 	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", func(page int) error { calls++; return nil })
 	if err != nil || got != "success" || calls != 1 {
 		t.Fatalf("state %s calls %d err %v", got, calls, err)
+	}
+}
+
+func TestReviewedBlocking(t *testing.T) {
+	encode := func(state string) string {
+		return ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(state)) + ReviewStateSuffix
+	}
+	critical, gate, others, incomplete, ok := ReviewedBlocking(encode(`{"blocking":[{"id":"human-gate","severity":"high"},{"id":"a","severity":"critical"},{"id":"b","severity":"medium"}],"incomplete":true}`))
+	if !ok || !critical || !gate || others != 2 || !incomplete {
+		t.Fatalf("got critical=%v gate=%v others=%d incomplete=%v ok=%v", critical, gate, others, incomplete, ok)
+	}
+	if _, _, _, _, ok := ReviewedBlocking("no state"); ok {
+		t.Fatal("text without a state passed")
 	}
 }

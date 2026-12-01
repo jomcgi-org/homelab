@@ -153,10 +153,12 @@ func nullable(s string) any {
 
 // recordTriageActions audits a run's accepted actions in the caller's
 // transaction. index and rank write the index at once; set_priority waits as
-// pending for applyTriage; every other op stays observed (HOME-564). It
+// pending for applyTriage, grant_round and recut for applyTriageDelivery;
+// every other op stays observed (HOME-564, HOME-566). It
 // returns the actions it dropped.
 func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
 	dropped, ordered, ranked := 0, 0, false
+	delivery := map[string]int{}
 	// Joe's latest decision per issue and field, as the model saw it.
 	joe := map[string]joeDecisionRow{}
 	for _, d := range data.JoeDecisions {
@@ -233,6 +235,18 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 			result = "refused"
 			if n, _ := res.RowsAffected(); n == 1 {
 				result = "done"
+			}
+		case a.Op == "grant_round" || a.Op == "recut":
+			// Joe chose to apply both (2026-12-01, HOME-386 comment 17328).
+			// applyTriageDelivery checks each precondition live first.
+			limit := triageGrantLimit
+			if a.Op == "recut" {
+				limit = triageRecutLimit
+			}
+			delivery[a.Op]++
+			result = "pending"
+			if delivery[a.Op] > limit {
+				result = "refused"
 			}
 		case a.Op == "set_priority" || a.Op == "move":
 			ordered++

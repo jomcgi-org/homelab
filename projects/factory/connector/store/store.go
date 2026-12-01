@@ -526,6 +526,9 @@ type WorkItem struct {
 	RecutPR            int
 	RecutHead          string
 	RecutClosed        bool
+	// GrantedRounds is the one extra review round a triage grant_round
+	// gave this work item (HOME-566).
+	GrantedRounds int
 	ID                 int64
 	BindingName        string
 	IssueID            int64
@@ -558,7 +561,7 @@ const workCols = `id, binding_name, issue_id, issue_key, branch, agent_key, kage
 	coalesce(session_id, ''), session_generation, epoch, engineering_retries, state,
 	coalesce(blocked_class, ''), coalesce(blocked_reason, ''), review_rounds, rebase_rounds, split_rounds,
 	coalesce(turn_attempt_id, 0), coalesce(synced_attempt_id, 0), coalesce(stopped_reason, ''),
-	coalesce(caller_identity, ''), first_arm, escalated, recuts, recut_pr, recut_head, recut_closed`
+	coalesce(caller_identity, ''), first_arm, escalated, recuts, recut_pr, recut_head, recut_closed, granted_rounds`
 
 func scanWork(row interface{ Scan(...any) error }) (*WorkItem, error) {
 	w := &WorkItem{}
@@ -566,7 +569,7 @@ func scanWork(row interface{ Scan(...any) error }) (*WorkItem, error) {
 		&w.KagentNamespace, &w.KagentAgent, &w.SessionID, &w.SessionGeneration, &w.Epoch,
 		&w.EngineeringRetries, &w.State, &w.BlockedClass, &w.BlockedReason, &w.ReviewRounds, &w.RebaseRounds, &w.SplitRounds,
 		&w.TurnAttemptID, &w.SyncedAttemptID, &w.StoppedReason, &w.CallerIdentity, &w.FirstArm, &w.Escalated,
-		&w.Recuts, &w.RecutPR, &w.RecutHead, &w.RecutClosed)
+		&w.Recuts, &w.RecutPR, &w.RecutHead, &w.RecutClosed, &w.GrantedRounds)
 	return w, err
 }
 
@@ -619,6 +622,16 @@ func (s *Store) GetWorkItem(ctx context.Context, id int64) (*WorkItem, error) {
 }
 
 // WorkItemByIssue reads the work item of an issue.
+// WorkItemByKey returns the binding's work item for an issue key, or nil.
+func (s *Store) WorkItemByKey(ctx context.Context, binding, key string) (*WorkItem, error) {
+	w, err := scanWork(s.DB.QueryRowContext(ctx, `SELECT `+workCols+` FROM work_item WHERE binding_name = $1 AND issue_key = $2
+		ORDER BY id DESC LIMIT 1`, binding, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return w, err
+}
+
 func (s *Store) WorkItemByIssue(ctx context.Context, issueID int64) (*WorkItem, error) {
 	return scanWork(s.DB.QueryRowContext(ctx, `SELECT `+workCols+` FROM work_item WHERE issue_id = $1`, issueID))
 }

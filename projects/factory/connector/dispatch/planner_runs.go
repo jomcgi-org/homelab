@@ -72,7 +72,7 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("planner run %s: %w", runs[i].ID, err))
 		}
 	}
-	for _, step := range []func(context.Context) error{e.applyTriage, e.digestTriage} {
+	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.digestTriage} {
 		if err := step(ctx); err != nil {
 			if fatal(err) {
 				return err
@@ -651,7 +651,13 @@ type triageSnapshot struct {
 	OpenIssues   int
 	State        json.RawMessage
 	PRs          []triagePR
+	// Delivery lists the work items at the review-round or rebase bound;
+	// State and PRs cover them too (HOME-566).
+	Delivery []string
 }
+
+// triageDeliveryRows bounds the capped work items one snapshot adds.
+const triageDeliveryRows = 20
 
 // triageDescriptionBytes bounds one issue description in a triage snapshot.
 const triageDescriptionBytes = 2 << 10
@@ -787,7 +793,30 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		}
 		s.Board[i.Identifier] = raw
 	}
-	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,review_rounds,rebase_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab' AND issue_key = ANY($1::text[])),
+	// Work items at the review-round or rebase bound, whatever the batch, so
+	// the model can choose grant_round or recut for them (HOME-566).
+	drows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key FROM work_item WHERE binding_name='homelab' AND state='review'
+ AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2) ORDER BY updated_at LIMIT $3`,
+		b.Review.MaxReviewRounds, b.Review.MaxRebaseRounds, triageDeliveryRows)
+	if err != nil {
+		return s, err
+	}
+	for drows.Next() {
+		var key string
+		if err := drows.Scan(&key); err != nil {
+			drows.Close()
+			return s, err
+		}
+		s.Delivery = append(s.Delivery, key)
+		if s.Board[key] == nil {
+			keys = append(keys, key)
+		}
+	}
+	drows.Close()
+	if err := drows.Err(); err != nil {
+		return s, err
+	}
+	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,review_rounds,rebase_rounds,ci_fix_rounds,recuts,granted_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab' AND issue_key = ANY($1::text[])),
  runs AS (SELECT r.id,r.work_item_id,r.state,r.origin,r.attempt,r.stopped_reason FROM run r JOIN work w ON w.id=r.work_item_id),
  attempts AS (SELECT a.id,a.run_id,a.seq,a.state FROM delivery_attempt a JOIN runs r ON r.id=a.run_id),
  holds AS (SELECT h.id,h.work_item_id,h.state,h.reason FROM recovery_hold h JOIN work w ON w.id=h.work_item_id)

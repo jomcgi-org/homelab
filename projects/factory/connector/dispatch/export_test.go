@@ -48,3 +48,6 @@ func (e *Engine) ConsumePlannerResultOffline(ctx context.Context) error {
 }
 
 const OutboxMaxTries = outboxMaxTries
+
+// ApplyTriageDelivery runs pending grant_round and recut actions (HOME-566).
+func (e *Engine) ApplyTriageDelivery(ctx context.Context) error { return e.applyTriageDelivery(ctx) }
