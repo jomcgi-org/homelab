@@ -328,16 +328,20 @@ On a PR, `human` means a person owns it and `needs-human` asks for a decision.
 Both hold the PR at the connector and the reviewer, and agents must not add or
 remove them without an explicit handoff instruction.
 
-A PR that hit its round bound (`maxReviewRounds` or `maxRebaseRounds`, 6
-each) waits for a person. The connector records the refused event as
-`round_limit` and never reads it again, so raising the bound restarts nothing
-by itself until HOME-109 lands.
+When the connector records an event as `round_limit`, check which budget it
+needs. A `conflicting` event needs `rebase_rounds < maxRebaseRounds`. Other
+events, including changes-requested reviews, need `review_rounds < maxReviewRounds`.
+If a reviewed values change raises the matching bound above the rounds used,
+the connector can reconsider the existing event on its next poll without a new
+review, provided the event still matches the current PR head. Events on older
+heads remain stale. The connector still checks for duplicates by event ID and
+by event kind and source already acted on for that head.
 
 A `jomcgi` changes-requested review restarts a PR only when two things hold:
 its work item has review rounds left (`review_rounds < maxReviewRounds`, for
 example after the bound was raised), and no earlier `jomcgi` changes-requested
 review acted on the same head. A second one on that head counts as a
-duplicate. In that case:
+duplicate. When a fresh review is needed:
 
 1. Check that its head is unchanged and no run is open (the query above).
 2. Post the review on that exact head. Give it the reviewer's blocking
