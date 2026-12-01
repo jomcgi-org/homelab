@@ -164,7 +164,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 
 	ws := store.NewWalks(env("HIKES_BUCKET", cfg.bucket), cfg.walksKey, cfg.refreshInterval, client, log)
 	if cfg.hikesManifest != "" {
-		ws = store.NewWalksManifest(cfg.hikesBucket, cfg.hikesManifest, cfg.refreshInterval, client, log)
+		ws = store.NewWalksManifest(cfg.hikesBucket, cfg.hikesManifest, cfg.hillsEnabled, cfg.refreshInterval, client, log)
 	}
 	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "scotland_connector_walks_forecast_age_seconds",

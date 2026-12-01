@@ -27,12 +27,13 @@ type WalkStore struct {
 	bucket, key string
 	// manifest makes key a manifest that names one content-addressed
 	// snapshot beside it.
-	manifest bool
-	interval time.Duration
-	get      Getter
-	log      *slog.Logger
-	cur      atomic.Pointer[walks.Dataset]
-	tag      string
+	manifest     bool
+	includeHills bool
+	interval     time.Duration
+	get          Getter
+	log          *slog.Logger
+	cur          atomic.Pointer[walks.Dataset]
+	tag          string
 }
 
 // NewWalks builds an empty walk store that reads the snapshot at key.
@@ -42,8 +43,8 @@ func NewWalks(bucket, key string, interval time.Duration, get Getter, log *slog.
 
 // NewWalksManifest builds an empty walk store that reads the manifest at
 // manifestKey and resolves the snapshot it names under the manifest prefix.
-func NewWalksManifest(bucket, manifestKey string, interval time.Duration, get Getter, log *slog.Logger) *WalkStore {
-	return &WalkStore{bucket: bucket, key: manifestKey, manifest: true, interval: interval, get: get, log: log}
+func NewWalksManifest(bucket, manifestKey string, includeHills bool, interval time.Duration, get Getter, log *slog.Logger) *WalkStore {
+	return &WalkStore{bucket: bucket, key: manifestKey, manifest: true, includeHills: includeHills, interval: interval, get: get, log: log}
 }
 
 // Current returns the live walk dataset, or nil before the first load.
@@ -69,7 +70,9 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 		if err := json.Unmarshal(obj.Body, &manifest); err != nil {
 			return fmt.Errorf("parse walk manifest: %w", err)
 		}
-		hillKey = manifest.Hills
+		if s.includeHills {
+			hillKey = manifest.Hills
+		}
 		if hillKey != "" && !hillPayloadKey.MatchString(hillKey) {
 			return fmt.Errorf("invalid hill manifest key")
 		}

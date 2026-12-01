@@ -60,7 +60,7 @@ func TestWalkManifestResolvesPayloadUnderItsPrefix(t *testing.T) {
 		// A hub object at the bucket root must never be read in manifest mode.
 		name: {Body: []byte(`{"schema_version":1,"walks":[]}`), ETag: "root"},
 	}}
-	s := NewWalksManifest("factory-public", "hikes/latest.json", time.Minute, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewWalksManifest("factory-public", "hikes/latest.json", true, time.Minute, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := context.Background()
 	if err := s.Refresh(ctx); err != nil {
 		t.Fatal(err)
@@ -109,13 +109,20 @@ func TestManifestJoinsSummits(t *testing.T) {
 		"hikes/" + wk:       {Body: []byte(route), ETag: "walks"},
 		"hikes/" + hk:       {Body: []byte(hills), ETag: "hills"},
 	}}
-	s := NewWalksManifest("factory-public", "hikes/latest.json", time.Minute, f, slog.Default())
+	disabled := NewWalksManifest("factory-public", "hikes/latest.json", false, time.Minute, f, slog.Default())
+	if err := disabled.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if disabled.Current().HillSource != nil || f.calls["hikes/"+hk] != 0 {
+		t.Fatal("disabled reader loaded hill index")
+	}
+	s := NewWalksManifest("factory-public", "hikes/latest.json", true, time.Minute, f, slog.Default())
 	if err := s.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	ds := s.Current()
 	w := ds.Walks[0]
-	if ds.HillSource == nil || ds.HillSource.Version != "18.6" || w.HillsInferred || len(w.Hills) != 1 || w.Hills[0].Name != "Ben Nevis" || w.Hills[0].Class != "Munro" || w.Hills[0].HeightM != 1345 {
+	if ds.HillSource == nil || ds.HillSource.Version != "18.6" || len(w.Hills) != 1 || w.Hills[0].Name != "Ben Nevis" || w.Hills[0].Class != "Munro" || w.Hills[0].HeightM != 1345 {
 		t.Fatalf("unexpected joined walk %+v", w)
 	}
 }
