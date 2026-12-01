@@ -708,6 +708,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		remaining time.Duration
 	}
 	reads := make(chan readDeadline, 16)
+	heartbeatDone := make(chan struct{})
 	v.its.waitIssueRead = func(ctx context.Context, id int64) error {
 		if id == 101 {
 			return nil
@@ -718,6 +719,13 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		// in aggregate. The later requests must get their own full deadlines.
 		timer := time.NewTimer(800 * time.Millisecond)
 		defer timer.Stop()
+		if id == 102 {
+			select {
+			case <-heartbeatDone:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		select {
 		case <-timer.C:
 			return nil
@@ -726,7 +734,6 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		}
 	}
 	v.tick(v.e)
-	v.held(1)
 	select {
 	case first := <-reads:
 		if first.id != 102 || first.remaining <= time.Second || first.remaining > v.cfg.AdmissionReadTimeout {
@@ -735,6 +742,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("dependency read did not start")
 	}
+	v.held(1)
 	v.clk.Advance(61 * time.Second)
 	if err := v.e.Heartbeats(v.ctx); err != nil {
 		t.Fatal(err)
@@ -742,22 +750,23 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	if v.its.Run(1).beats == 0 {
 		t.Fatal("a dependency read prevented the held run's lease renewal")
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for v.kg.Executions() == 0 && time.Now().Before(deadline) {
-		v.tick(v.e)
-	}
-	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
-		t.Fatal("a successful traversal exceeding the request timeout never dispatched")
-	}
+	close(heartbeatDone)
 	for _, id := range []int64{103, 104} {
 		select {
 		case read := <-reads:
 			if read.id != id || read.remaining <= time.Second || read.remaining > v.cfg.AdmissionReadTimeout {
 				t.Fatalf("read = %+v, want %d with a fresh deadline", read, id)
 			}
-		default:
+		case <-time.After(5 * time.Second):
 			t.Fatalf("missing read of %d", id)
 		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for v.kg.Executions() == 0 && time.Now().Before(deadline) {
+		v.tick(v.e)
+	}
+	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
+		t.Fatal("a successful traversal exceeding the request timeout never dispatched")
 	}
 	if len(reads) != 0 {
 		t.Fatal("the long graph restarted an already successful read")

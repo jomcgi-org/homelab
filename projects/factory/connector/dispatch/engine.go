@@ -2044,7 +2044,7 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 	// A stale waiting run resumes as dispatched on transport redelivery.
 	// Its finished grant failure still requires waiting admission, including
 	// the reassignment fence for attempts that need no cancellation.
-	if waitingFailure(a) {
+	if waitingFailure(a) && a.ErrorClass != ClassAbandoned {
 		if err := e.setRunState(ctx, r.ID, store.RunWaiting, ""); err != nil {
 			return err
 		}
@@ -2065,6 +2065,9 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 				return e.st.RequestWorkerLossCancel(ctx, tx, a)
 			})
 		}
+	}
+	if a.State == store.AttemptFailed && a.ErrorClass == ClassAbandoned {
+		return e.engineeringFailure(ctx, r, wi, a, a.Error)
 	}
 	switch a.State {
 	case store.AttemptSending, store.AttemptAmbiguous:
@@ -2691,7 +2694,7 @@ func (e *Engine) confirmCancelTx(ctx context.Context, tx *sql.Tx, c *store.Cance
 		return e.confirmQuotaStall(ctx, tx, r, a, outcome)
 	}
 	if c.Reason == store.CancelLeaseExpired && r.State == store.RunDispatched {
-		return e.abandonTx(ctx, tx, r, a, outcome)
+		return e.abandonTx(ctx, tx, r, a, outcome, c.RuntimeEnded)
 	}
 	if a.Open() {
 		if err := e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptCanceled, ClassCanceled, c.Reason+": "+outcome); err != nil {

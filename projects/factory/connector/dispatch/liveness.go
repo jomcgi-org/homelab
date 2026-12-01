@@ -220,7 +220,7 @@ func (e *Engine) revertRefused(ctx context.Context, r *store.Run, wi *store.Work
 // engineering retry (engineeringFailure). A send kagent never admitted
 // leaves the session it named, so the retry opens a fresh one; a force
 // delete already cleared it.
-func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *store.Attempt, outcome string) error {
+func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *store.Attempt, outcome string, runtimeEnded bool) error {
 	switch {
 	case !a.Open():
 		return nil
@@ -261,7 +261,10 @@ func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *sto
 	if err := e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptFailed, ClassAbandoned, msg); err != nil {
 		return err
 	}
-	return e.st.SetRunState(ctx, tx, r.ID, store.RunWaiting, "")
+	if runtimeEnded {
+		return e.st.SetRunState(ctx, tx, r.ID, store.RunWaiting, "")
+	}
+	return nil
 }
 
 // leaseYields withdraws a lease_expired cancellation that has sent no
