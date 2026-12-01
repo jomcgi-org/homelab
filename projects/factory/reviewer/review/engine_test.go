@@ -4657,6 +4657,25 @@ func TestReplacementPRInheritsSharedCommitReviewsFailClosed(t *testing.T) {
 	}
 }
 
+func TestReplacementPRKeepsCriticalBlockerBesideCappedMedium(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	const id = "a.go:retry"
+	medium := finding(id, SeverityMedium)
+	blocking := State{Blocking: []Finding{finding(id, SeverityCritical)}}
+	seedCheck(h, shaA, ConclusionFailure, encodeState(blocking)).ExternalID = MessageID(testRepo, 9, shaA)
+	shaB := sha40('b')
+	h.gh.push(7, shaB)
+	capped := State{Blocking: []Finding{}, Capped: []Finding{medium}}
+	seedCheck(h, shaB, ConclusionSuccess, encodeState(capped)).ExternalID = MessageID(testRepo, 8, shaB)
+	got := reviewRound(t, h, sha40('c'), Report{
+		Summary: "Retry is intentional", Findings: []Finding{medium},
+		Previous: []Previous{{ID: id, Status: StatusJustified, Note: "Intentional: the retry is idempotent."}},
+	})
+	st, ok := LoadState(got.Text)
+	failIf(t, !ok || got.Conclusion != ConclusionFailure || !hasID(st.Blocking, id), "capped medium hid critical blocker: %s %+v", got.Conclusion, st)
+}
+
 // TestInheritanceKeepsReadableFindingsBesideAnUnreadableSource: one source
 // PR's review of a shared commit has no readable state. In either order, the
 // readable source's blocker is kept and the inherited state is incomplete.
