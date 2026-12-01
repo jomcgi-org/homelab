@@ -71,7 +71,7 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines
 	msgs, err := b.History.MessagesBefore(ctx, m.ChannelID, m.ID)
 	if err != nil {
 		b.Log.WarnContext(ctx, "channel history unavailable", "channel", m.ChannelID, "error", err)
-		return nil, false, false
+		return nil, false, m.Referenced != nil
 	}
 	b.mu.Lock()
 	bot := b.botID
@@ -126,6 +126,18 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines
 	case !found:
 		limit = maxFirstLines
 	}
+	// Resolve older quotes before exposing their text or attachments. Only
+	// the first page supplies prompt lines; older pages supply markers.
+	refs := map[string]bool{}
+	if m.Referenced != nil {
+		refs[m.Referenced.ID] = true
+	}
+	for _, h := range keep {
+		if h.Referenced != nil {
+			refs[h.Referenced.ID] = true
+		}
+	}
+	b.resolveOlderQuotes(ctx, m.ChannelID, bot, msgs, refs, unsafe)
 	chars, complete := 0, true
 	for _, h := range keep {
 		if len(lines) == limit {
@@ -164,6 +176,40 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines
 		lines[n].ID = "m" + strconv.Itoa(n+1)
 	}
 	return lines, true, m.Referenced != nil && unsafe[m.Referenced.ID]
+}
+
+// resolveOlderQuotes walks backwards until every reference is covered.
+func (b *Bridge) resolveOlderQuotes(ctx context.Context, channel, bot string, page []HistoryMessage, refs, refused map[string]bool) {
+	for len(page) == 100 {
+		cursor := page[len(page)-1].ID
+		for id := range refs {
+			if refused[id] || snowflakeID(id) >= snowflakeID(cursor) {
+				delete(refs, id)
+			}
+		}
+		if len(refs) == 0 {
+			return
+		}
+		older, err := b.History.MessagesBefore(ctx, channel, cursor)
+		if err != nil || (len(older) > 0 && snowflakeID(older[len(older)-1].ID) >= snowflakeID(cursor)) {
+			for id := range refs {
+				refused[id] = true
+			}
+			return
+		}
+		for _, h := range older {
+			if h.ChannelID != "" && h.ChannelID != channel {
+				continue
+			}
+			if id := blockedReplyRef(h, bot); refs[id] {
+				refused[id] = true
+			}
+			if id, marked := unsafeReplyRef(h, bot); marked && refs[id] {
+				refused[id] = true
+			}
+		}
+		page = older
+	}
 }
 
 // turnTargets labels the messages of a turn's context that an action can
