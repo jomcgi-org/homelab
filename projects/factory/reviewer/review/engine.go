@@ -285,14 +285,15 @@ type Engine struct {
 	rules map[string]bool
 	epoch string
 
-	mu           sync.Mutex
-	inflight     map[headKey]*running
-	parked       map[headKey]*parkedRoot // under mu
-	pendingHolds map[headKey]*github.CheckRun
-	contexts     map[string]*heldContext
-	rootScans    map[prKey]rootScan
-	recoveries   map[prKey]recovery
-	wg           sync.WaitGroup
+	mu             sync.Mutex
+	inflight       map[headKey]*running
+	parked         map[headKey]*parkedRoot // under mu
+	pendingHolds   map[headKey]*github.CheckRun
+	contexts       map[string]*heldContext
+	rootScans      map[prKey]rootScan
+	recoveries     map[prKey]recovery
+	historyRetries map[historyKey]historyRetry
+	wg             sync.WaitGroup
 
 	// heads (under mu) is each listed PR's head. commentMu serializes
 	// comment writes and guards comments, the reviewer's comment on each PR
@@ -1963,9 +1964,9 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 						// A complete replay restores the state; otherwise
 						// it stays incomplete and keeps the check blocked.
 						var replayResult replay
-						st, replayResult = e.recoverState(ctx, b, pr, run, st)
+						st, replayResult = e.retrySameHeadHistory(ctx, b, pr, run, st)
 						if replayResult == replayUnread {
-							return // Keep the check intact and retry on the next poll.
+							return // Keep the check intact until history can be read.
 						}
 					}
 					if st.Incomplete || st.Blocking != nil || (st.Gate != nil && len(st.Gate.Findings) > 0) {
@@ -2011,7 +2012,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				in.gate, _ = e.recoveryGate(b, pr, in.gate)
 				in.gate, _ = e.retainGate(b, pr, in.gate, false)
 			case errors.Is(err, errPriorStateUnread):
-				return // Retry next poll without spending a review attempt.
+				return // Leave the retry pending without spending a review attempt.
 			case rec.ID == "" && e.waitForQuota(ctx, b, run, rec, l):
 				// Unreadable PR data must not hold a worker or spend an
 				// attempt while the grant is also blocked.
@@ -2423,6 +2424,42 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 // maxPreviousLookups bounds the earlier heads whose review check is read.
 const maxPreviousLookups = 20
 
+type historyKey struct {
+	prKey
+	head     string
+	sameHead bool // Same-head replay and prior-state lookup can fail independently.
+}
+
+type historyRetry struct {
+	delay time.Duration
+	after time.Time
+}
+
+func (e *Engine) historyDeferred(key historyKey) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cfg.Now().Before(e.historyRetries[key].after)
+}
+
+func (e *Engine) recordHistoryRead(key historyKey, failed bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !failed {
+		delete(e.historyRetries, key)
+		return
+	}
+	if e.historyRetries == nil {
+		e.historyRetries = make(map[historyKey]historyRetry)
+	}
+	retry, repeated := e.historyRetries[key]
+	// Preserve the next-poll retry for an isolated failure.
+	if repeated {
+		retry.delay = min(max(time.Minute, 2*retry.delay), 8*time.Minute)
+		retry.after = e.cfg.Now().Add(retry.delay)
+	}
+	e.historyRetries[key] = retry
+}
+
 // previousState reads the State kept by the review of the newest earlier
 // head of the PR that has one, and that head. One GraphQL read lists the
 // heads that carry a completed review check, or may carry one past what it
@@ -2431,6 +2468,12 @@ const maxPreviousLookups = 20
 // stops at a bound (an older timeline than was read, or more reviewed heads
 // than maxPreviousLookups), unknown says so instead of starting fresh.
 func (e *Engine) previousState(ctx context.Context, b *Binding, pr github.PullRequest) (st State, head, unknown string, err error) {
+	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, false}
+	if e.historyDeferred(key) {
+		return State{}, "", "", errPriorStateUnread
+	}
+	defer func() { e.recordHistoryRead(key, err != nil) }()
+
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
 	if err != nil {
 		e.ghError(ctx, e.prLog(b, pr), b, "pull_request_heads", err)
@@ -2835,6 +2878,16 @@ const (
 	replayGap
 	replayDone
 )
+
+func (e *Engine) retrySameHeadHistory(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun, saved State) (State, replay) {
+	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, true}
+	if e.historyDeferred(key) {
+		return saved, replayUnread
+	}
+	st, result := e.recoverState(ctx, b, pr, run, saved)
+	e.recordHistoryRead(key, result == replayUnread)
+	return st, result
+}
 
 // recoverState replays original reports back to a complete v2 checkpoint or
 // the beginning of a complete PR timeline. It never infers resolution from a
@@ -3750,7 +3803,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	if st.Incomplete {
 		before := st
 		var rec replay
-		st, rec = e.recoverState(ctx, b, pr, run, st)
+		st, rec = e.retrySameHeadHistory(ctx, b, pr, run, st)
 		if rec == replayUnread {
 			return run, true
 		}

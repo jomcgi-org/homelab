@@ -652,6 +652,11 @@ func (e *Engine) noteHeads(b *Binding, prs []github.PullRequest, complete bool) 
 			}
 		}
 	}
+	for key := range e.historyRetries {
+		if key.binding == b.Name && key.head != e.heads[key.prKey] {
+			delete(e.historyRetries, key)
+		}
+	}
 }
 
 func (e *Engine) listedHead(k prKey) string {
