@@ -1,5 +1,7 @@
 # On since HOME-478. False removes the refresh CronJob and the inputs hook.
 refreshEnabled: true
+# Set to a provisioned ConfigMap containing the licensed extract under places.json.
+openNamesConfigMap: ""
 image:
   repository: ghcr.io/jomcgi/homelab/projects/stars-forecast
   digest: ''

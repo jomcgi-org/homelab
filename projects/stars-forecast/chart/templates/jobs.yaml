@@ -7,6 +7,13 @@
 {{- if and $resource.kind (eq $resource.kind "CronJob") (eq $resource.metadata.name "refresh") }}
 {{- /* The inputs hook and its network policy sync in wave 0. Refresh
 waits for them, so its first run finds grid and climatology in Garage. */}}
+{{- with $.Values.openNamesConfigMap }}
+{{- $pod := $resource.spec.jobTemplate.spec.template.spec }}
+{{- $writer := first $pod.containers }}
+{{- $_ := set $pod "volumes" (append ($pod.volumes | default list) (dict "name" "open-names" "configMap" (dict "name" . "items" (list (dict "key" "places.json" "path" "places.json"))))) }}
+{{- $_ := set $writer "volumeMounts" (append ($writer.volumeMounts | default list) (dict "name" "open-names" "mountPath" "/etc/open-names" "readOnly" true)) }}
+{{- $_ := set $writer "env" (append $writer.env (dict "name" "OS_OPEN_NAMES_FILE" "value" "/etc/open-names/places.json")) }}
+{{- end }}
 {{- $annotations := $resource.metadata.annotations | default dict }}
 {{- $_ := set $annotations "argocd.argoproj.io/sync-wave" "1" }}
 {{- $_ := set $resource.metadata "annotations" $annotations }}
