@@ -8,5 +8,4 @@
 }
 .link-rows > .link-row {
   max-width: none;
-  border-radius: var(--radius-element);
 }
