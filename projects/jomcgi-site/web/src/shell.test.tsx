@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { Shell } from "./Shell";
 
@@ -9,7 +9,9 @@ it("folds the long group into a menu that holds every link", () => {
   expect(menu().querySelector("summary")?.textContent).toBe("Apps");
   expect(menu().querySelectorAll("a").length).toBeGreaterThanOrEqual(3);
   // The other groups stay as plain links in the row.
-  expect(screen.getByRole("link", { name: "Blog" })).toBeTruthy();
+  expect(
+    [...document.querySelectorAll(".site-wide > a")].map((a) => a.textContent),
+  ).toContain("Blog");
 });
 
 it("closes the open menu on Escape and on a press outside it", () => {
@@ -28,7 +30,8 @@ it("closes the open menu on Escape and on a press outside it", () => {
 it("marks the link of the page you are on", () => {
   render(<Shell current="/cv">page</Shell>);
   const marked = document.querySelectorAll('[aria-current="page"]');
-  expect([...marked].map((link) => link.textContent)).toEqual(["CV"]);
+  // Once in the wide row and once in the phone's Menu.
+  expect([...marked].map((link) => link.textContent)).toEqual(["CV", "CV"]);
   // No menu is marked when the page is not inside one.
   expect(menu().querySelector("summary")?.hasAttribute("data-current")).toBe(
     false,
@@ -42,5 +45,18 @@ it("marks the menu that holds the current page", () => {
   );
   expect(menu().querySelector('[aria-current="page"]')?.textContent).toBe(
     "Hikes",
+  );
+});
+
+it("gives a phone one Menu that holds every link", () => {
+  render(<Shell current="/hikes">page</Shell>);
+  const all = document.querySelector(".site-menu-all")!;
+  expect(all.querySelector("summary")?.textContent).toBe("Menu");
+  expect(all.querySelector("summary")?.hasAttribute("data-current")).toBe(true);
+  const wide = [...document.querySelectorAll(".site-wide a")].map(
+    (a) => a.textContent,
+  );
+  expect([...all.querySelectorAll("a")].map((a) => a.textContent)).toEqual(
+    wide,
   );
 });

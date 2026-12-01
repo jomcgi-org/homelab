@@ -224,7 +224,9 @@ it("navigates across pages, focuses the new content, and handles browser history
   expect(document.activeElement?.id).toBe("turn-7");
   // The turn the address names keeps its mark for pointer and keyboard.
   expect(
-    [...document.querySelectorAll("[data-current]")].map(({ id }) => id),
+    [...document.querySelectorAll("#transcript [data-current]")].map(
+      ({ id }) => id,
+    ),
   ).toEqual(["turn-7"]);
   fireEvent.click(screen.getByRole("link", { name: "Back to DEMO-104" }));
   expect(document.activeElement?.id).toBe("factory-content");

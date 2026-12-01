@@ -212,9 +212,32 @@
   gap: var(--spacing-4);
 }
 
+/* A wide screen shows each link; a phone shows one Menu (Shell.tsx). */
+.site-nav > .site-narrow {
+  display: none;
+}
+
 @media (max-width: 40rem) {
   .site {
     padding: 1rem;
+  }
+
+  .site-header {
+    flex-wrap: nowrap;
+  }
+
+  .site-nav > .site-wide {
+    display: none;
+  }
+
+  .site-nav > .site-narrow {
+    display: list-item;
+  }
+
+  /* The one Menu opens from the right edge, under itself. */
+  .site-menu.site-menu-all ul {
+    right: 0;
+    left: auto;
   }
 
   /* On a phone the menu opens from its left edge, inside the gutter. */
