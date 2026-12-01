@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import {
@@ -822,9 +823,10 @@ function EventDetail({
       return <strong>Stopped</strong>;
   }
 }
-/** A session in the timeline: its name, then a line for each turn. A long
- * session shows the turn numbers alone. */
-function SessionRow({
+/** A session in the issue's history, folded to one line: its name, how many
+ * turns, and how it starts. Open, it holds every turn, so the reader follows
+ * the whole issue in one column. The fold stays open on Back and Forward. */
+function SessionFold({
   sessionId,
   events,
   snapshot,
@@ -834,44 +836,44 @@ function SessionRow({
   snapshot: Snapshot;
 }) {
   const session = lookup(snapshot.sessions, sessionId);
+  const [open, setOpen] = useExpanded(`session-${sessionId}`);
   const name = `Session ${sessionLabel(sessionId)}`;
-  const preview = (event: SessionEvent) => {
-    const turn = session?.turns.find(({ number }) => number === event.turn);
-    if (turn?.withheld) return "Withheld by the secret scan";
-    return (
-      (turn && excerpt(turn.text)) ||
-      (defaultTexts.has(event.text) ? "" : event.text)
-    );
-  };
-  const lines = events.length <= excerptLimit;
+  const turns = session?.turns ?? [];
+  const first = turns.find((turn) => !turn.withheld);
+  const count = events.length;
   return (
-    <div className="event">
-      <div className="event-heading">
-        <a href={paths.session(sessionId)}>{name}</a>
-        <span>
-          {events.length} {events.length === 1 ? "turn" : "turns"}
-        </span>
-      </div>
-      <ol className={lines ? "turn-lines" : "turns"}>
-        {events.map((event) => {
-          const text = lines ? preview(event) : "";
-          return (
-            <li key={event.turn}>
-              <a
-                href={`${paths.session(sessionId)}#turn-${event.turn}`}
-                title={lines ? undefined : preview(event) || undefined}
-              >
-                <span className="turn-number">
-                  <VisuallyHidden>{name}, turn </VisuallyHidden>
-                  {event.turn}
-                </span>
-                {text && <span className="turn-excerpt">{text}</span>}
-              </a>
-            </li>
-          );
-        })}
-      </ol>
-      {!session && <NotAvailable label={`Session ${sessionId}`} />}
+    <div className="event session-fold">
+      <Collapsible
+        isOpen={open}
+        onOpenChange={setOpen}
+        chevronPosition="start"
+        trigger={
+          <span className="fold-title">
+            <strong>{name}</strong>
+            <span className="fold-count">
+              {count === 1 ? "one turn" : `${count} turns`}
+            </span>
+          </span>
+        }
+      >
+        <div className="fold-body">
+          {turns.map((turn, index) => (
+            <TranscriptTurn
+              key={turn.number}
+              turn={turn}
+              level={3}
+              anchored={false}
+              showTime={turn.at !== turns[index - 1]?.at}
+            />
+          ))}
+          {!session && <NotAvailable label={name} />}
+          <p className="fold-link">
+            <a href={paths.session(sessionId)}>Open {name} on its own page</a>
+          </p>
+        </div>
+      </Collapsible>
+      {/* Folded, the session says how it starts, under its name. */}
+      {first && !open && <p className="fold-excerpt">{excerpt(first.text)}</p>}
     </div>
   );
 }
@@ -1005,7 +1007,7 @@ export function IssuePage({
           </LinkRows>
         )}
       </header>
-      <div className="record-body">
+      <div className="record-body record-flow">
         <section className="record-text" aria-labelledby="brief-heading">
           <Heading level={2} id="brief-heading">
             Brief
@@ -1014,7 +1016,7 @@ export function IssuePage({
         </section>
         <section className="record-side" aria-labelledby="timeline-heading">
           <Heading level={2} id="timeline-heading">
-            Timeline
+            History
           </Heading>
           {!issue.timeline.length && <p>No events published yet.</p>}
           <ol className="timeline">
@@ -1038,7 +1040,7 @@ export function IssuePage({
                   <time dateTime={row.events[0]!.at}>
                     {formatInstant(row.events[0]!.at)}
                   </time>
-                  <SessionRow
+                  <SessionFold
                     sessionId={row.sessionId}
                     events={row.events}
                     snapshot={snapshot}
@@ -1058,25 +1060,32 @@ export function TranscriptTurn({
   turn,
   showTime = true,
   current = false,
+  level = 2,
+  anchored = true,
 }: {
   turn: Turn;
   /** False when the turn has the same time as the turn before it. */
   showTime?: boolean;
   /** The turn the address names. */
   current?: boolean;
+  /** The heading level of the turn: 2 on its own page, deeper in a history. */
+  level?: 2 | 3 | 4;
+  /** False where several sessions share a page: turn numbers repeat. */
+  anchored?: boolean;
 }) {
+  const Title = `h${level}` as const;
   return (
     <article
       className="turn"
-      id={`turn-${turn.number}`}
-      tabIndex={-1}
+      id={anchored ? `turn-${turn.number}` : undefined}
+      tabIndex={anchored ? -1 : undefined}
       data-role={turn.role}
       data-current={current || undefined}
     >
       <div className="turn-head">
-        <h2>
+        <Title>
           Turn {turn.number} <span>{turn.role}</span>
-        </h2>
+        </Title>
         {showTime && <time dateTime={turn.at}>{formatClock(turn.at)}</time>}
       </div>
       <div className="turn-body">
