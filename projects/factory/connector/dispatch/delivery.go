@@ -1157,7 +1157,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 	}
 	var cands []candidate
 	conflicting := d.Mergeable == "CONFLICTING"
-	activation, activationOK := github.ActivationTrailer(d.HeadMessage)
+	activation, activationOK := d.Activation()
 	if !activationOK {
 		cands = append(cands, candidate{
 			ev: store.ReviewEvent{
@@ -1816,7 +1816,7 @@ func writeThreads(s *strings.Builder, threads []github.ReviewThread, p *ReviewPo
 // trusted sources, no trusted reviewer's latest decision requests changes,
 // and the queue has not already sent this head back.
 func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) bool {
-	if activation, ok := github.ActivationTrailer(d.HeadMessage); !ok || (activation != "none" && reviewedActivation(p, d, checks) == "") {
+	if activation, ok := d.Activation(); !ok || (activation != "none" && reviewedActivation(p, d, checks) == "") {
 		return false
 	}
 	if d.Mergeable == "CONFLICTING" || d.Mergeable == "UNKNOWN" {
@@ -2268,7 +2268,7 @@ type issueDonePayload struct {
 func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) (result error) {
 	ctx, span, finish := e.startQueueAction(ctx, wi, pr, d, "merge")
 	defer func() { finish(result) }()
-	activation, valid := github.ActivationTrailer(d.HeadMessage)
+	activation, valid := d.Activation()
 	step := ""
 	var checks []github.CheckRun
 	if b.Review.ReviewerCheck != nil && b.Review.ReviewerCheck.AppID != 0 {

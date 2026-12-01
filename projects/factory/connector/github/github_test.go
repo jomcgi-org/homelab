@@ -466,6 +466,29 @@ func TestStatusesKeepTheLatestPerContextWithItsCreator(t *testing.T) {
 	}
 }
 
+func TestPullRequestDetailInheritsNewestActivation(t *testing.T) {
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Variables map[string]any }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		page := `{"pageInfo":{"hasPreviousPage":true,"startCursor":"head"},"nodes":[{"commit":{"oid":"head","message":"renumber"}}]}`
+		if req.Variables["before"] == "head" {
+			page = `{"nodes":[{"commit":{"message":"first\n\nActivation: stale"}},{"commit":{"message":"second\n\nActivation: none"}}]}`
+		}
+		fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"number":5,"headRefOid":"head","commits":%s}}}}`, page)
+	}))
+	defer gh.Close()
+	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
+	d, err := c.PullRequestDetail(context.Background(), "example-org/homelab", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := d.Activation(); !ok || value != "none" || d.HeadMessage != "renumber" {
+		t.Fatalf("detail=%+v", d)
+	}
+}
+
 func TestPullRequestDetailQueueEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
