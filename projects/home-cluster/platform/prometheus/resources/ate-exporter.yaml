@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: ate-exporter
-  namespace: prometheus
+  namespace: ate-system
 spec:
   selector:
     matchLabels:
