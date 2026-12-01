@@ -240,6 +240,23 @@ def test_upstream_factory_contracts(tmp_path):
                         ]
                     )
                 migration_args.extend(["-f", migration])
+            fixtures = Path(__file__).parent
+            first = fixtures / "HOME-801_fixture.sql"
+            second = fixtures / "HOME-802_fixture.sql"
+            for order in ((first, second), (second, first)):
+                migration_args.extend(["-c", "SAVEPOINT before_kinds"])
+                for fixture in order:
+                    migration_args.extend(["-f", fixture])
+                migration_args.extend(
+                    [
+                        "-c",
+                        "INSERT INTO outbox (kind, dedupe_key, payload) VALUES "
+                        "('fixture_801', 'fixture_801', '{}'), "
+                        "('fixture_802', 'fixture_802', '{}')",
+                        "-c",
+                        "ROLLBACK TO SAVEPOINT before_kinds",
+                    ]
+                )
             run(
                 migration_args,
                 env=env,

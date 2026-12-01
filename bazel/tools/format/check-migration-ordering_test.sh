@@ -11,7 +11,7 @@ _case() { # name expected_rc base_versions files...
 	local name="$1" want="$2" bases="$3"
 	shift 3
 	local dir
-	dir="$(mktemp -d)/migrations"
+	dir="$(mktemp -d)/${FIXTURE_DIR:-migrations}"
 	mkdir -p "$dir"
 	for f in "$@"; do : >"$dir/$f"; done
 	MIGRATION_BASE_VERSIONS="$bases" bash "$SCRIPT" "$dir/x.sql" >/dev/null 2>&1
@@ -47,6 +47,11 @@ _case "no-base-unique-ok" 0 "" \
 	20260703120000_a.sql 20260703130000_b.sql
 _case "no-base-duplicate-fails" 1 "" \
 	20260703120000_a.sql 20260703120000_b.sql
+
+FIXTURE_DIR=projects/factory/connector/migrations
+_case malformed-issue 1 "" HOME-0801_a.sql
+_case distinct-issues 0 "" HOME-801_a.sql HOME-802_b.sql
+_case duplicate-issue 1 "" HOME-801_a.sql HOME-801_b.sql
 
 if [ "$fail" -eq 0 ]; then
 	echo "ALL PASS"

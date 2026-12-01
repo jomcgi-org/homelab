@@ -8,6 +8,8 @@ py_test(
     size = "large",
     srcs = ["integration_test.py"],
     data = [
+        "HOME-801_fixture.sql",
+        "HOME-802_fixture.sql",
         "deferred.test.ts",
         "delivery-outcome-assertions.sql",
         "delivery-outcome-backfill.sql",
