@@ -73,6 +73,7 @@ go_library(
         "20261130140000_triage_observe.sql",
         "20261130160000_joe_decision.sql",
         "20261201000795_home795_outbox_kinds.sql",
+        "HOME-1038_storyboard_reviews.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
     visibility = ["//visibility:public"],
