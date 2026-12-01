@@ -357,13 +357,7 @@ The issue follows the PR during coding turns and after delivery stops:
 an unready head moves it to Backlog, a ready head to Todo, a merge to Done,
 and a close to Canceled. Canceled issues keep polling so reopening a PR
 restores Backlog or Todo without resuming stopped coding work.
-A merge that moves the issue to Done also queues a separate `issue_tags`
-outbox item. It sets the `Factory page` url field to
-`https://jomcgi.dev/factory/issues/<KEY>`, and adds one `Area` label when
-the issue has none: the area with the most changed lines in the PR
-(`itsaplan/areas.go`). A project without the field or the group is
-skipped. A failure retries or is abandoned with a log line; it never holds
-the Done move ([HOME-965](https://factory-plan.jomcgi.dev/factory/issue/HOME-965)).
+A merge to Done also queues `issue_tags`: Factory page field, Area label (`itsaplan/areas.go`).
 `human_gate_issue` has one row per repository and PR. Every write first
 records a `human_gate_attempt` with its message ID, payload and writer epoch.
 Absolute state updates retry with the same message ID and payload for that
