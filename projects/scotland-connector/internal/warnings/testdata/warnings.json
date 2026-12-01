@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "created_at": "2026-11-13T12:00:07Z",
+  "regions": [
+    {
+      "code": "os",
+      "checked_at": "2026-11-13T12:00:01Z",
+      "complete": true,
+      "items": []
+    },
+    {
+      "code": "he",
+      "checked_at": "2026-11-13T12:00:02Z",
+      "complete": true,
+      "items": []
+    },
+    {
+      "code": "gr",
+      "checked_at": "2026-11-13T12:00:03Z",
+      "complete": true,
+      "items": [
+        {
+          "title": "Yellow warning of wind affecting Grampian",
+          "description": "Yellow warning of wind affecting Grampian: Moray valid from 1200 Fri 13 Nov to 1900 Fri 13 Nov",
+          "link": "https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings#?date=2026-11-13\u0026id=synthetic\u0026referrer=rss"
+        }
+      ]
+    },
+    {
+      "code": "st",
+      "checked_at": "2026-11-13T12:00:04Z",
+      "complete": true,
+      "items": []
+    },
+    {
+      "code": "ta",
+      "checked_at": "2026-11-13T12:00:05Z",
+      "complete": true,
+      "items": []
+    },
+    {
+      "code": "dg",
+      "checked_at": "2026-11-13T12:00:06Z",
+      "complete": true,
+      "items": []
+    }
+  ]
+}

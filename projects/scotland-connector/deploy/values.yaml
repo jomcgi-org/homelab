@@ -38,3 +38,6 @@ route:
   enabled: false
   hostname: jomcgi.dev
   pathPrefix: /scotland
+
+warningsProducer:
+  enabled: false

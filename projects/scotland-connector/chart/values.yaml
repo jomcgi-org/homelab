@@ -204,3 +204,7 @@ route:
     pattern: '^(?:160\.79\.10[45]\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|(?i:2607:6bc0:(?:0{1,4})?:[0-9a-f:]*))$'
     requests: 12000
     unit: Minute
+
+warningsProducer:
+  enabled: false
+  schedule: "*/2 * * * *"

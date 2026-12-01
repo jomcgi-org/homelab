@@ -19,3 +19,6 @@ networkPolicy:
     podLabels:
       gateway.envoyproxy.io/owning-gateway-name: edge
       gateway.envoyproxy.io/owning-gateway-namespace: edge
+
+warningsProducer:
+  enabled: false
