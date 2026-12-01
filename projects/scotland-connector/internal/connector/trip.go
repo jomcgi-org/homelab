@@ -29,7 +29,7 @@ func (s *Service) walks() *walks.Dataset {
 		return nil
 	}
 	ds := s.Walks.Current()
-	if ds != nil && s.Hills != nil {
+	if ds != nil && ds.HillSource == nil && s.Hills != nil {
 		if hills := s.Hills.Current(); hills != nil {
 			return s.hillCache.join(ds, hills)
 		}
