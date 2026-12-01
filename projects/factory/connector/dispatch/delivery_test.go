@@ -428,7 +428,7 @@ func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comp
 	if b == nil {
 		return nil, github.ErrNotFound
 	}
-	return &github.Comparison{AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
+	return &github.Comparison{AheadBy: b.ahead, HeadSHA: b.head, HeadMessage: b.message, HeadSubject: b.subject}, nil
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
@@ -665,8 +665,11 @@ func TestPrivateSubjectUsesFallbackPRTitle(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.deliverSubject(subject)
-			if got := v.gh.PRs()[0].pr.Title; got != "HL-7: factory delivery" {
+			if got := v.gh.PRs()[0].pr.Title; got != "Factory delivery (HL-7)" {
 				t.Fatal("GitHub received an unexpected title")
+			}
+			if strings.Contains(v.gh.PRs()[0].body, subject) {
+				t.Fatal("PR body disclosed the filtered subject")
 			}
 		})
 	}
@@ -4760,11 +4763,26 @@ func TestCompletedTurnStoresOnlyPublicDescription(t *testing.T) {
 	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
 	v.tick(v.e)
 	v.gh.push("factory/HL-7", "sha-1", "fix: one")
+	v.gh.branches["factory/HL-7"].message = "fix: one\n\n<!-- pr-description -->\nPublic change.\n<!-- /pr-description -->\n\nActivation: none"
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "private evidence\n<!-- pr-description -->\nPublic change.\n<!-- /pr-description -->", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
 	body := v.gh.PRs()[0].body
 	if v.work(101).PRDescription != "Public change." || strings.Contains(body, "private evidence") || !strings.HasPrefix(body, "<!-- pr-description -->\nPublic change.") || !strings.Contains(body, "<details>") {
+		t.Fatal(body)
+	}
+}
+
+func TestUnpublishedReplyFallsBackToCommitSubject(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-1", "fix: use public subject")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "<!-- pr-description -->\nconfidential fixture\n<!-- /pr-description -->", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	body := v.gh.PRs()[0].body
+	if strings.Contains(body, "confidential fixture") || v.work(101).PRDescription != "" || !strings.Contains(body, "fix: use public subject") || !strings.Contains(body, "<details>") {
 		t.Fatal(body)
 	}
 }

@@ -2297,10 +2297,12 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				}
 				// The turn finished; delivery opens or updates the PR from the
 				// pushed branch. The issue is Done only once the merge is seen.
+				digest := ""
 				if description, complete := publicDescription(answer); complete {
-					if _, err := tx.ExecContext(ctx, `UPDATE work_item SET pr_description=$2 WHERE id=$1`, wi.ID, description); err != nil {
-						return err
-					}
+					digest = descriptionDigest(description)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE work_item SET pr_description_digest=$2 WHERE id=$1`, wi.ID, digest); err != nil {
+					return err
 				}
 				if err := e.st.FinishTurn(ctx, tx, wi.ID, a.ID); err != nil {
 					return err

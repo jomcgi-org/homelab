@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -236,7 +237,6 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return nil, e.stopWork(ctx, wi, reason)
 	}
 	repo := b.repo()
-	body := e.prBody(ctx, wi, a, r)
 	if pr != nil && pr.State == "merged" {
 		return pr, e.st.MarkSynced(ctx, e.st.DB, wi.ID, a.ID)
 	}
@@ -260,8 +260,15 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
-		body, err = mergePublicBody(detail.Body, body)
+		body, err := e.prBody(ctx, wi, a, r, detail.HeadMessage)
 		if err != nil {
+			return nil, err
+		}
+		body, err = mergePublicBody(detail.Body, body, b.Review.atCap(wi))
+		if err != nil {
+			return nil, err
+		}
+		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
 		got, err := e.gh.UpdatePullRequest(ctx, repo, pr.Number, github.PullRequestUpdate{Body: &body})
@@ -312,6 +319,10 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			"its re-cut finished without a new commit on %s: the tip is still %s, the head the "+
 				"capped review of PR #%d rejected, so no new pull request opened",
 			wi.Branch, short(wi.RecutHead), wi.RecutPR))
+	}
+	body, err := e.prBody(ctx, wi, a, r, cmp.HeadMessage)
+	if err != nil {
+		return nil, err
 	}
 	got, err := e.findOrOpenPR(ctx, repo, wi, b, cmp, body)
 	if err != nil || got == nil {
@@ -594,6 +605,14 @@ var privateSubject = regexp.MustCompile(strings.Join([]string{
 	`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY)[ \t]*[=:][ \t]*\S`,
 }, "|"))
 
+func publicSubject(subject string) string {
+	subject = strings.TrimSpace(subject)
+	if subject == "" || privateSubject.MatchString(subject) {
+		return "Factory delivery"
+	}
+	return subject
+}
+
 // findOrOpenPR returns the branch's PR, opening it when GitHub has none. A
 // failed open looks again: the PR may exist although its response was lost.
 func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkItem, b *Binding, cmp *github.Comparison, body string) (*github.PullRequest, error) {
@@ -605,16 +624,13 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 		return nil, err
 	}
 	if found != nil && !replaced(wi, found) {
-		return e.adoptPR(ctx, repo, b, found, body)
+		return e.adoptPR(ctx, repo, b, found, body, b.Review.atCap(wi))
 	}
-	title := strings.TrimSpace(cmp.HeadSubject)
-	if title == "" || privateSubject.MatchString(title) {
-		title = "Factory delivery"
-	}
+	title := publicSubject(cmp.HeadSubject)
 	if err := e.guard(ctx); err != nil {
 		return nil, err
 	}
-	body, err = mergePublicBody("", body)
+	body, err = mergePublicBody("", body, b.Review.atCap(wi))
 	if err != nil {
 		return nil, err
 	}
@@ -656,7 +672,7 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 	if ferr != nil || found == nil || replaced(wi, found) {
 		return nil, err
 	}
-	return e.adoptPR(ctx, repo, b, found, body)
+	return e.adoptPR(ctx, repo, b, found, body, b.Review.atCap(wi))
 }
 
 var errDeliverySource = errors.New("refused PR delivery source")
@@ -807,7 +823,7 @@ func replaced(wi *store.WorkItem, pr *github.PullRequest) bool {
 // adoptPR takes a PR the connector did not just open: an open one against
 // the binding's base gets the current body. A merged, closed or foreign one
 // is returned as found, for settlePR to judge.
-func (e *Engine) adoptPR(ctx context.Context, repo string, b *Binding, pr *github.PullRequest, body string) (*github.PullRequest, error) {
+func (e *Engine) adoptPR(ctx context.Context, repo string, b *Binding, pr *github.PullRequest, body string, atCap bool) (*github.PullRequest, error) {
 	if err := e.checkDeliverySource(ctx, repo, pr); err != nil {
 		return nil, err
 	}
@@ -818,7 +834,7 @@ func (e *Engine) adoptPR(ctx context.Context, repo string, b *Binding, pr *githu
 	if err := e.guard(ctx); err != nil {
 		return nil, err
 	}
-	body, err := mergePublicBody(pr.Body, body)
+	body, err := mergePublicBody(pr.Body, body, atCap)
 	if err != nil {
 		return nil, err
 	}
@@ -871,7 +887,24 @@ func mdLink(text, url string) string {
 
 // prBody links the PR to the issue, the run, the session and the delivery
 // attempt of the latest finished turn.
-func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attempt, r *store.Run) string {
+func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attempt, r *store.Run, commitMessage string) (string, error) {
+	description := wi.PRDescription
+	if published, complete := publicDescription(commitMessage); complete && descriptionDigest(published) == wi.PRDescriptionDigest && published != description {
+		res, err := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_description=$2 WHERE id=$1 AND turn_attempt_id=$3 AND pr_description_digest=$4`, wi.ID, published, a.ID, wi.PRDescriptionDigest)
+		if err != nil {
+			return "", err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return "", err
+		} else if n != 1 {
+			return "", errors.New("description belongs to a superseded turn")
+		}
+		description = published
+	}
+	if description == "" {
+		subject, _, _ := strings.Cut(commitMessage, "\n")
+		description = publicSubject(cleanDescription(subject))
+	}
 	var s strings.Builder
 	fmt.Fprintf(&s, "Factory delivery for %s.\n\n", wi.IssueKey)
 	fmt.Fprintf(&s, "- Issue: %s\n", mdLink(wi.IssueKey, e.expand(e.cfg.Links.Issue, wi, 0, "")))
@@ -904,15 +937,8 @@ func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attemp
 	if b := e.binding(wi.BindingName); b != nil && b.Review.atCap(wi) {
 		s.WriteString(capNote + github.ReviewCapMarker + "\n")
 	}
-	provenance := s.String()
-	if wi.PRDescription != "" {
-		provenance = "<details><summary>Factory provenance</summary>\n\n" + provenance + "\n</details>"
-	}
-	body := ownedStart + "\n" + provenance + "\n" + ownedEnd
-	if wi.PRDescription != "" {
-		body = descStart + "\n" + wi.PRDescription + "\n" + descEnd + "\n\n" + body
-	}
-	return body
+	provenance := "<details><summary>Factory provenance</summary>\n\n" + s.String() + "\n</details>"
+	return descStart + "\n" + description + "\n" + descEnd + "\n\n" + ownedStart + "\n" + provenance + "\n" + ownedEnd, nil
 }
 
 // capNote explains the review-cap marker in the PR body.
@@ -931,7 +957,7 @@ func (e *Engine) markReviewCap(ctx context.Context, wi *store.WorkItem, b *Bindi
 	body := strings.ReplaceAll(d.Body, github.ReviewCapMarker, "")
 	body = strings.TrimRight(body, "\n") + "\n" + capNote + github.ReviewCapMarker + "\n"
 	before, description, after := splitSection(body, descStart, descEnd)
-	body, err := fitPublicBody(before, description, after)
+	body, err := fitPublicBody(before, description, after, true)
 	if err != nil {
 		return err
 	}
@@ -3089,7 +3115,7 @@ const (
 	descEnd     = "<!-- /pr-description -->"
 	ownedStart  = "<!-- factory-provenance -->"
 	ownedEnd    = "<!-- /factory-provenance -->"
-	publicBrief = "In your final message put the public change description between " + descStart + " and " + descEnd + " on separate lines. Follow docs/agents/pull-requests.md. Keep issue text and private evidence outside this block."
+	publicBrief = "Mark the public diff summary with " + descStart + " and " + descEnd + " on separate lines in the head commit before trailers and in your reply. Follow docs/agents/pull-requests.md. Omit issue text and private evidence."
 )
 
 func openingTitle(title, key string) string {
@@ -3119,6 +3145,12 @@ func publicDescription(answer string) (string, bool) {
 		}
 		offset += len(line)
 	}
+	return cleanDescription(last), complete
+}
+
+func descriptionDigest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+
+func cleanDescription(last string) string {
 	last = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(unicode.Variation_Selector, r) || (unicode.IsControl(r) && r != '\n' && r != '\t') {
 			return -1
@@ -3136,7 +3168,7 @@ func publicDescription(answer string) (string, bool) {
 		}
 		last = last[:i] + rest
 	}
-	return strings.TrimSpace(last), complete
+	return strings.TrimSpace(last)
 }
 
 func splitSection(body, start, end string) (before, section, after string) {
@@ -3157,7 +3189,7 @@ var (
 	workMarker       = regexp.MustCompile(`<!-- factory-connector work-item=[0-9]+ -->`)
 )
 
-func mergePublicBody(existing, generated string) (string, error) {
+func mergePublicBody(existing, generated string, atCap bool) (string, error) {
 	// A factory write must never attest a human-supplied review-cap marker.
 	existing = strings.ReplaceAll(existing, capNote+github.ReviewCapMarker, "")
 	existing = strings.ReplaceAll(existing, github.ReviewCapMarker, "")
@@ -3180,10 +3212,10 @@ func mergePublicBody(existing, generated string) (string, error) {
 			after = "\n\n" + after
 		}
 	}
-	return fitPublicBody(before, description, after)
+	return fitPublicBody(before, description, after, atCap)
 }
 
-func fitPublicBody(before, description, after string) (string, error) {
+func fitPublicBody(before, description, after string, atCap bool) (string, error) {
 	const limit = 65536
 	if len(before)+len(description)+len(after) > limit {
 		const notice = "\n\n[Public description clipped.]\n"
@@ -3194,5 +3226,9 @@ func fitPublicBody(before, description, after string) (string, error) {
 		content := strings.TrimSuffix(strings.TrimPrefix(description, descStart), descEnd)
 		description = descStart + clip(content, budget) + notice + descEnd
 	}
-	return before + description + after, nil
+	body := before + description + after
+	if (atCap && !github.HasReviewCapMarker(body)) || (!atCap && strings.Contains(body, github.ReviewCapMarker)) {
+		return "", errors.New("final PR body conflicts with trusted review-cap state")
+	}
+	return body, nil
 }

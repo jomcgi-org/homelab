@@ -172,8 +172,9 @@ English".
 
 ## Factory PRs
 
-In the final message of an initial or revision turn, put the complete public
-PR description between these markers, each on its own line.
+Write the description from the public diff and checks. Put the block in the
+head commit message before its trailers. Repeat it in the final reply on
+initial and revision turns. Put each marker on its own line.
 
 ```markdown
 <!-- pr-description -->
@@ -183,8 +184,9 @@ Describe the change and include public verification evidence.
 <!-- /pr-description -->
 ```
 
-The connector saves the last complete description and places it above
-collapsed delivery provenance. A turn without a complete block keeps the
-previous description. Keep private issue text and evidence outside the
+The connector saves the description from GitHub when it matches the complete
+block in the reply after sanitization. A missing or mismatched block keeps
+the previously published description. On the first turn the public commit
+subject supplies the fallback above collapsed provenance. Keep private issue text and evidence outside the
 block. Put human additions outside the marked sections so they survive
 updates. New PR titles end with the issue key in parentheses.
