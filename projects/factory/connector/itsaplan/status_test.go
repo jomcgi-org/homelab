@@ -210,6 +210,8 @@ func TestChoicesKeepFormattedLabelsInOrder(t *testing.T) {
 
 func TestChoicesRequireVisibleLabels(t *testing.T) {
 	for _, items := range []string{
+		"1. (**Recommended**) (Recommended)\n2. Hold",
+		"1. Ship (Recommended)\n2. Hold (**Recommended**)",
 		"1. &#32; (Recommended)\n2. Hold",
 		"1. Ship (Recommended)\n2. **&#32;**",
 		"1. Ship (Recommended)\n2. **<span>Hold</span>**",
