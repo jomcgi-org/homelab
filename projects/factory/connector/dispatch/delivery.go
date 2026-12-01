@@ -94,7 +94,13 @@ type ReviewPolicy struct {
 // atCap reports a work item whose PR the reviewer reviews at the review
 // cap: it spent its review rounds on a binding that defers at the cap.
 func (p *ReviewPolicy) atCap(wi *store.WorkItem) bool {
-	return p.DeferAtReviewCap && wi.ReviewRounds >= p.MaxReviewRounds
+	return p.DeferAtReviewCap && wi.ReviewRounds >= p.roundCap(wi)
+}
+
+// roundCap is the work item's review-round bound: the binding's bound plus
+// the one round a triage grant_round may add (HOME-566).
+func (p *ReviewPolicy) roundCap(wi *store.WorkItem) int {
+	return p.MaxReviewRounds + wi.GrantedRounds
 }
 
 // Links are URL templates for the PR body and the Done comment. {issue},
@@ -922,7 +928,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		}
 	}
 	var limited []string
-	if wi.State == store.WorkReview && wi.ReviewRounds < b.Review.MaxReviewRounds {
+	if wi.State == store.WorkReview && wi.ReviewRounds < b.Review.roundCap(wi) {
 		var err error
 		limited, err = e.st.LimitedReviews(ctx, pr.ID, pr.HeadSHA)
 		if err != nil {
@@ -1265,7 +1271,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 		ids = append(ids, c.ev.NodeID)
 	}
 	// invariant: HOME-109-1
-	seen, err := e.st.SeenEvents(ctx, ids, d.HeadSHA, wi.ReviewRounds < p.MaxReviewRounds, wi.RebaseRounds < p.MaxRebaseRounds)
+	seen, err := e.st.SeenEvents(ctx, ids, d.HeadSHA, wi.ReviewRounds < p.roundCap(wi), wi.RebaseRounds < p.MaxRebaseRounds)
 	if err != nil {
 		return false, err
 	}
@@ -1308,7 +1314,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 		return false, nil
 	}
 	split := !rebase && len(acting) == 1 && acting[0].split
-	limited := len(acting) > 0 && wi.ReviewRounds >= p.MaxReviewRounds
+	limited := len(acting) > 0 && wi.ReviewRounds >= p.roundCap(wi)
 	switch {
 	case rebase:
 		limited = wi.RebaseRounds >= p.MaxRebaseRounds
@@ -1531,7 +1537,8 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 		}
 		return true, e.closeCapped(ctx, wi, b)
 	}
-	prompt := recutPrompt(p, wi, b, pr, d, latest)
+	why := fmt.Sprintf("used all %d review rounds, and its review still fails on a critical or high finding", p.roundCap(wi))
+	prompt := recutPrompt(wi, b, pr, d, latest, why, "")
 	var round *store.Run
 	err := e.st.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -1553,19 +1560,25 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 // recutPrompt asks a fresh session to deliver the issue again as one change
 // from the base, with the capped review's findings. The session has the
 // issue brief but none of the earlier turns.
-func recutPrompt(p *ReviewPolicy, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, review *github.CheckRun) string {
+// why completes "Pull request #N (url) ..."; ci, when set, is the failing
+// CI evidence for the head. A triage re-cut (HOME-566) supplies its own why.
+func recutPrompt(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, review *github.CheckRun, why, ci string) string {
 	var s strings.Builder
-	fmt.Fprintf(&s, "Re-cut %d for %s. Pull request #%d (%s) used all %d review rounds, and its review still fails on a "+
-		"critical or high finding, so the factory closes it. Its last head %s stays on %s.\n\n"+
+	fmt.Fprintf(&s, "Re-cut %d for %s. Pull request #%d (%s) %s, so the factory closes it. Its last head %s stays on %s.\n\n"+
 		"Deliver the issue again as one new change: start from origin/%s, reuse what is correct in the closed PR's "+
 		"diff (git diff origin/%s...%s), fix every finding below, commit, and force-push the result to %s. "+
 		"The factory opens a new PR only for a new tip.\n",
-		wi.Recuts+1, wi.IssueKey, pr.Number, pr.URL, p.MaxReviewRounds, d.HeadSHA, wi.Branch,
+		wi.Recuts+1, wi.IssueKey, pr.Number, pr.URL, why, d.HeadSHA, wi.Branch,
 		b.BaseBranch, b.BaseBranch, d.HeadSHA, wi.Branch)
 	s.WriteString("\n" + reviewResponse)
-	fmt.Fprintf(&s, "\n### Feedback on the closed PR\n\nCheck %q concluded %s (%s): %s\n\n%s\n",
-		review.Name, review.Conclusion, review.URL, review.Title, clip(review.Summary, maxCheckFeedback))
-	writeThreads(&s, d.Threads, p)
+	if review != nil {
+		fmt.Fprintf(&s, "\n### Feedback on the closed PR\n\nCheck %q concluded %s (%s): %s\n\n%s\n",
+			review.Name, review.Conclusion, review.URL, review.Title, clip(review.Summary, maxCheckFeedback))
+	}
+	if ci != "" {
+		s.WriteString("\n### Failing CI on the closed PR\n\n" + ci + "\n")
+	}
+	writeThreads(&s, d.Threads, &b.Review)
 	return s.String()
 }
 
@@ -1624,7 +1637,7 @@ func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round/%d/%d", wi.ID, wi.ReviewRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"The factory started review round %d of %d for %s on PR #%d (%s) at %s.",
-			wi.ReviewRounds+1, b.Review.MaxReviewRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA))})
+			wi.ReviewRounds+1, b.Review.roundCap(wi), wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA))})
 	return round, err
 }
 
@@ -1643,7 +1656,7 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	if err != nil || last == nil || last.State != store.RunClosed || last.HeadSHA == "" || last.HeadSHA != d.HeadSHA {
 		return err
 	}
-	kind, count, bound := "Review", wi.ReviewRounds, b.Review.MaxReviewRounds
+	kind, count, bound := "Review", wi.ReviewRounds, b.Review.roundCap(wi)
 	switch last.Trigger {
 	case "rebase":
 		kind, count, bound = "Rebase", wi.RebaseRounds, b.Review.MaxRebaseRounds
@@ -1666,7 +1679,7 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		blocked = "it still conflicts with " + b.BaseBranch
 	}
 	wait := "It waits for a person: "
-	if wi.ReviewRounds < b.Review.MaxReviewRounds {
+	if wi.ReviewRounds < b.Review.roundCap(wi) {
 		wait = "It waits for new independent review feedback or a person: "
 	}
 	posted, err := e.st.EnqueueOnce(ctx, e.st.DB, store.OutboxComment, fmt.Sprintf("comment/round-idle/%d", last.RunID), 0, "",
@@ -1927,7 +1940,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	if d.HeadSHA != pr.EnqueuedHeadSHA {
 		return e.queueHeadChanged(ctx, pr)
 	}
-	limited := wi.ReviewRounds >= b.Review.MaxReviewRounds
+	limited := wi.ReviewRounds >= b.Review.roundCap(wi)
 	held := b.Review.held(d.Labels) != ""
 	var feedback string
 	var ciFailure bool
@@ -2025,7 +2038,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 				}
 			}
 			outcome = fmt.Sprintf("Review round %d of %d will address the ejection in the mapped session.",
-				wi.ReviewRounds+1, b.Review.MaxReviewRounds)
+				wi.ReviewRounds+1, b.Review.roundCap(wi))
 		}
 		if latest.Mergeable == "CONFLICTING" && round != nil {
 			ev := conflictEvent(pr, latest)

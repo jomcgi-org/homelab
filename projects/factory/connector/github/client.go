@@ -289,6 +289,37 @@ func ReviewedCap(text string) (applied bool, blocking int, incomplete, ok bool) 
 	return state.ReviewCap == "applied", len(state.Blocking), state.Incomplete, true
 }
 
+// HumanGateID is the reviewer's finding ID for the human gate
+// (reviewer/review/gate.go).
+const HumanGateID = "human-gate"
+
+// ReviewedBlocking reads a reviewer check's blocking findings: whether one
+// is critical, whether the human gate is among them, how many others block,
+// and the incomplete flag. ok is false without one unambiguous state. It
+// does not establish trust in the check that carried it (HOME-566).
+func ReviewedBlocking(text string) (critical, gate bool, others int, incomplete, ok bool) {
+	var state struct {
+		Blocking []struct {
+			ID       string `json:"id"`
+			Severity string `json:"severity"`
+		} `json:"blocking"`
+		Incomplete bool `json:"incomplete"`
+	}
+	if !decodeReviewState(text, &state) {
+		return false, false, 0, false, false
+	}
+	for _, f := range state.Blocking {
+		switch {
+		case f.ID == HumanGateID:
+			gate = true
+		default:
+			others++
+			critical = critical || strings.EqualFold(f.Severity, "critical")
+		}
+	}
+	return critical, gate, others, state.Incomplete, true
+}
+
 // Status is a commit status, the latest per context.
 type Status struct {
 	NodeID      string

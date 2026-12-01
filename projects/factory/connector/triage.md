@@ -28,7 +28,9 @@ column, priority, position, assignee, delegate, labels, links, title, a
 description cut to 2 KiB and `needsSummary`. For the batch only, the snapshot adds the
 connector's work items, runs, attempts, rounds, stops and holds, and the
 newest `factory review` and `pr-checks` conclusion on each owned PR.
-`OpenIssues` gives the open board size.
+`OpenIssues` gives the open board size. `Delivery` lists up to 20 work items
+at the review-round or rebase bound, whatever the batch; the work items, runs,
+attempts and PR checks cover them too.
 
 **Index.** `Index` lists every open HOME issue in short form, so a run can
 weigh the whole board (about 15k tokens for 350 issues). Each row is
@@ -119,10 +121,10 @@ returned actions without `reason`, and the connector dropped all of them.
 | `move` | Order in HOME | Open; not human-owned; same column | Change the position | 10, shared with `set_priority` |
 | `cancel` | Close obsolete work | Open; not human-owned; no active work; a `duplicates` link that a trusted writer added | Move to Canceled | 3 |
 | `split` | Split work | Backlog or Todo; no delegate; not human-owned; no active work; title and description each last written by a trusted writer; two or more `Done when` items; a partition that uses each item once | Create sub-tasks that copy the parent's description with their own items, titled "\<parent title\> (part i of n)"; record each child's title and description hashes; block the parent on them | 2 |
-| `grant_round` | Raise the round cap by one round | Work item at `round_limit`; no recorded stop; no critical finding and no human-gate marker on the head's review check; no earlier grant on this work item | Allow one more review round on this work item | 3 |
+| `grant_round` | Raise the round cap by one round | Work item in review at its round cap; no recorded stop; no hold label; no critical finding and no human-gate marker on the head's review check; no earlier grant on this work item | Allow one more review round on this work item (`granted_rounds`); the review poll then starts it | 3 |
 | `index` | Compact index | A batch issue whose summary is missing or was written for another description; summary of 320 bytes or fewer on one line; size `S`, `M` or `L` | Write the summary, size and description hash to `triage_index` | Batch |
 | `rank` | Rank the whole board | Target `HOME`; unique issue keys | Store each listed issue's position as its rank; clear the others | 1 |
-| `recut` | Re-cut a PR that lost review history or has a merge conflict | Factory-authored PR; no human hold; no recorded stop; no re-cut of this issue in 7 days; and either the reviewer's incomplete-state notice on the head check, or a conflict past the rebase cap while the head's review check has no blocking finding | Close the PR with a link; a fixed-text round squashes the work onto `origin/main` on a new branch; the connector opens a new PR that links the old one | 2 |
+| `recut` | Re-cut a PR that lost review history, has a merge conflict or fails CI at the cap | Factory-authored PR; no human hold; no recorded stop; no re-cut of this issue in 7 days; and one of: the reviewer's incomplete-state notice on the head check; a conflict past the rebase cap; or `pr-checks` failing on the head at the round cap. The last two need a head review check with no blocking finding outside the human gate | Close the PR with a link; a fixed-text round in a fresh session delivers the work again from `origin/main`, with the CI failure when there is one; the connector opens a new PR that links the old one | 2 |
 
 `delegate`, `grant_round` and `recut` can start or resume work. Each one reads
 the connector's stop state under the writer epoch immediately before its
@@ -176,7 +178,10 @@ records each action it would run as `observed` and runs none. `index` and
 `rank` write only factory-db, at once. `set_priority` applies: the connector
 records it as `pending`, then reads the issue again, checks the table's
 preconditions and writes the priority. A person's priority edit since the
-snapshot makes it `stale`; a value equal to the snapshot's is refused.
+snapshot makes it `stale`; a value equal to the snapshot's is refused. `grant_round` and `recut` apply in the
+same way: the connector reads the work item, the PR, its head review check
+and `pr-checks` again, and acts only when the table's preconditions hold
+([Joe, 2026-12-01](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328)).
 Removing `set_priority` from the schedule's `actions` stops new changes;
 pending ones finish on the next tick. Every other op stays observed; reviewed values turn on
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
@@ -212,3 +217,4 @@ The rule is [REVIEW.md](../REVIEW.md) "Planner exception".
 | A compact index in factory-db that each run reads whole; priority changes apply with a reason and a daily digest; other ops stay observed; dispatch considers only the top ranked ready issues (follow-up) | 2026-11-30 | Joe, in a session on his account; not yet recorded on HOME-386 |
 | Joe's write tools (priority, pin, defer, cancel, note) on issues not In Progress, each with a rationale, written as joesessions; no lock, triage overrides only with an answer, flagged and scored; dispatch takes the top 15 ranked ready runs | 2026-11-30 | [HOME-963](https://factory-plan.jomcgi.dev/factory/issue/HOME-963#comment-13862) |
 | A decision applies as joesessions only when the connector checks that Joe wrote the Discord message it came from and Joe confirmed the bot's exact proposal with a one-tap ✅ (24 h expiry); itsaplan records only Joe's own words and the fixed decision line, never model text | 2026-11-30 | [HOME-963](https://factory-plan.jomcgi.dev/factory/issue/HOME-963#comment-13862) |
+| `grant_round` and `recut` apply; `recut` also covers `pr-checks` failing at the round cap | 2026-12-01 | [HOME-386](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328) |

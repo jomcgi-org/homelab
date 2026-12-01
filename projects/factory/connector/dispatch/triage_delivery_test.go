@@ -1,0 +1,190 @@
+package dispatch_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
+)
+
+// reviewerFindings sets the reviewer check's blocking findings on a commit
+// as "id:severity" pairs.
+func (g *fakeGitHub) reviewerFindings(sha string, findings ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	blocking := []map[string]string{}
+	for _, f := range findings {
+		id, severity, _ := strings.Cut(f, ":")
+		blocking = append(blocking, map[string]string{"id": id, "severity": severity})
+	}
+	raw, _ := json.Marshal(map[string]any{"blocking": blocking})
+	for i := range g.checks[sha] {
+		if g.checks[sha][i].Name == "semgrep-review" {
+			g.checks[sha][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(raw) + github.ReviewStateSuffix
+		}
+	}
+}
+
+// triageDeliveryAction queues one pending triage action, as recordTriageActions
+// does for an allowed grant_round or recut.
+func (v *env) triageDeliveryAction(op string) int64 {
+	v.t.Helper()
+	if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run)
+ VALUES ('triage','homelab:factory','backlog','1h','1h',1) ON CONFLICT DO NOTHING`); err != nil {
+		v.t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,finished_at) VALUES ('triage-test','triage',now()) ON CONFLICT DO NOTHING`); err != nil {
+		v.t.Fatal(err)
+	}
+	var id int64
+	if err := v.st.DB.QueryRow(`INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result)
+ VALUES ('triage-test',$1,'HL-7','{}','r','{}','pending') RETURNING id`, op).Scan(&id); err != nil {
+		v.t.Fatal(err)
+	}
+	return id
+}
+
+func (v *env) triageResult(id int64) string {
+	v.t.Helper()
+	var result string
+	if err := v.st.DB.QueryRow(`SELECT result FROM triage_action WHERE id=$1`, id).Scan(&result); err != nil {
+		v.t.Fatal(err)
+	}
+	return result
+}
+
+// TestTriageGrantRoundAddsOneRound covers HOME-566: a grant at the cap on a
+// head with only a high finding adds one round, the poll then starts that
+// round, and a second grant on the work item is refused.
+func TestTriageGrantRoundAddsOneRound(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	head := capRounds(v, 1)
+	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "high")
+	v.poll()
+	if w := v.work(101); w.ReviewRounds != 2 || w.State != store.WorkReview {
+		t.Fatalf("work item at the cap = %+v", w)
+	}
+	id := v.triageDeliveryAction("grant_round")
+	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.triageResult(id); got != "done" {
+		t.Fatalf("grant result = %s", got)
+	}
+	v.poll()
+	if w := v.work(101); w.GrantedRounds != 1 || w.ReviewRounds != 3 {
+		t.Fatalf("work item after the grant = %+v", w)
+	}
+	again := v.triageDeliveryAction("grant_round")
+	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.triageResult(again); got != "refused" {
+		t.Fatalf("second grant result = %s", got)
+	}
+}
+
+// TestTriageGrantRoundRefusesCriticalOrGate covers HOME-566: a critical
+// finding or the human gate on the head refuses the grant.
+func TestTriageGrantRoundRefusesCriticalOrGate(t *testing.T) {
+	for _, finding := range []string{"critical", "gate"} {
+		t.Run(finding, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			head := capRounds(v, 1)
+			v.gh.check(head, "semgrep-review", 200, "failure")
+			if finding == "gate" {
+				v.gh.reviewerFindings(head, "human-gate:high")
+			} else {
+				v.gh.reviewerState(head, false, "critical")
+			}
+			v.poll()
+			id := v.triageDeliveryAction("grant_round")
+			if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := v.triageResult(id); got != "refused" {
+				t.Fatalf("grant result = %s", got)
+			}
+			if w := v.work(101); w.GrantedRounds != 0 {
+				t.Fatalf("work item = %+v", w)
+			}
+		})
+	}
+}
+
+// TestTriageRecutOnCIAtCap covers Joe's 2026-12-01 decision: at the cap,
+// pr-checks failing on the head with no blocking review finding re-cuts the
+// PR in a fresh session, and a second re-cut within 7 days is refused.
+func TestTriageRecutOnCIAtCap(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks,
+		dispatch.Check{Name: "pr-checks", StatusCreator: "buildbuddy"})
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	head := capRounds(v, 1)
+	v.gh.check(head, "semgrep-review", 200, "success")
+	v.gh.reviewerState(head, false)
+	v.gh.status(head, "pr-checks", "buildbuddy", "failure")
+	v.poll()
+	if w := v.work(101); w.ReviewRounds < 2 {
+		t.Fatalf("work item before the re-cut = %+v", w)
+	}
+	id := v.triageDeliveryAction("recut")
+	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.triageResult(id); got != "done" {
+		t.Fatalf("re-cut result = %s", got)
+	}
+	w := v.work(101)
+	if w.Recuts != 1 || w.RecutPR != 1 || w.ReviewRounds != 0 {
+		t.Fatalf("work item after the re-cut = %+v", w)
+	}
+	if prs := v.gh.PRs(); prs[0].pr.State != "closed" {
+		t.Fatalf("re-cut PR = %s", prs[0].pr.State)
+	}
+	sends := v.kg.Sends()
+	last := sends[len(sends)-1].msg
+	if last.ContextID != "" || !strings.Contains(last.Parts[0].Text, "pr-checks still fails on its head") {
+		t.Fatalf("re-cut send = %+v", last)
+	}
+	if got := v.triageResult(v.triageDeliveryAction("recut")); got != "pending" {
+		t.Fatalf("new action = %s", got)
+	}
+	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var refused int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM triage_action WHERE op='recut' AND result='refused'`).Scan(&refused); err != nil || refused != 1 {
+		t.Fatalf("second re-cut refused = %d: %v", refused, err)
+	}
+}
+
+// TestTriageRecutNeedsACause covers HOME-566: a PR at the cap with green CI
+// and no conflict or lost history is not re-cut.
+func TestTriageRecutNeedsACause(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	head := capRounds(v, 1)
+	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "medium")
+	v.poll()
+	id := v.triageDeliveryAction("recut")
+	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.triageResult(id); got != "refused" {
+		t.Fatalf("re-cut result = %s", got)
+	}
+	if w := v.work(101); w.Recuts != 0 || w.State != store.WorkReview {
+		t.Fatalf("work item = %+v", w)
+	}
+}

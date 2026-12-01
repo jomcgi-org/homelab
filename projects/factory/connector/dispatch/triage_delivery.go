@@ -1,0 +1,282 @@
+package dispatch
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
+)
+
+// Per-run bounds and the re-cut window for the triage delivery ops
+// (HOME-566, triage.md "Allowlist").
+const (
+	triageGrantLimit  = 3
+	triageRecutLimit  = 2
+	triageRecutWindow = 7 * 24 * time.Hour
+)
+
+type pendingDelivery struct {
+	ID         int64
+	Op, Target string
+}
+
+// applyTriageDelivery runs pending grant_round and recut actions. Each one
+// reads the work item, the PR and its head checks again and applies only
+// when the triage.md preconditions hold now. The model chose only the op and
+// the issue key; every condition is the connector's own reading.
+func (e *Engine) applyTriageDelivery(ctx context.Context) error {
+	var pending []pendingDelivery
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		pending = nil
+		if _, err := tx.ExecContext(ctx, `UPDATE triage_action SET result='refused'
+ WHERE result='pending' AND op IN ('grant_round','recut') AND attempts>=$1`, triageApplyTries); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action
+ WHERE result='pending' AND op IN ('grant_round','recut') ORDER BY id LIMIT $1)
+ UPDATE triage_action a SET attempts=a.attempts+1 FROM due WHERE a.id=due.id RETURNING a.id,a.op,a.target`,
+			triageGrantLimit+triageRecutLimit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p pendingDelivery
+			if err := rows.Scan(&p.ID, &p.Op, &p.Target); err != nil {
+				return err
+			}
+			pending = append(pending, p)
+		}
+		return rows.Err()
+	})
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	var errs []error
+	for _, p := range pending {
+		result, why, err := e.applyDelivery(ctx, p)
+		if err != nil {
+			if fatal(err) {
+				return err
+			}
+			e.countRefusal(roleCoordinator, "triage_apply", err)
+			errs = append(errs, fmt.Errorf("triage action %d: %w", p.ID, err))
+			continue
+		}
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE triage_action SET result=$2,applied_at=CASE WHEN $2='done' THEN $3::timestamptz END
+ WHERE id=$1 AND result='pending'`, p.ID, result, e.cfg.Now())
+			return err
+		}); err != nil {
+			return err
+		}
+		// why is one of the fixed precondition names below, never model text.
+		e.log.InfoContext(ctx, "triage delivery action", "id", p.ID, "op", p.Op, "target", p.Target, "result", result, "why", why)
+	}
+	return errors.Join(errs...)
+}
+
+// applyDelivery returns the action's result and a fixed precondition name.
+func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, string, error) {
+	b := e.binding("homelab")
+	if b == nil || e.gh == nil || b.Review.ReviewerCheck == nil || b.Review.ReviewerCheck.AppID == 0 {
+		return "refused", "no_delivery", nil
+	}
+	wi, err := e.st.WorkItemByKey(ctx, b.Name, p.Target)
+	if err != nil {
+		return "", "", err
+	}
+	// A recorded stop leaves the work item stopped until a person admits it
+	// again; only a work item in review can take a round or a re-cut.
+	if wi == nil || wi.State != store.WorkReview {
+		return "refused", "not_in_review", nil
+	}
+	pr, err := e.st.PullRequestFor(ctx, wi.ID)
+	if err != nil || pr == nil {
+		return "refused", "no_pr", err
+	}
+	if err := e.guard(ctx); err != nil {
+		return "", "", err
+	}
+	repo := b.repo()
+	d, err := e.gh.PullRequestDetail(ctx, repo, pr.Number)
+	if err != nil {
+		return "", "", err
+	}
+	if d.State != "open" || d.Merged || d.MergeQueueState != "" {
+		return "refused", "pr_not_open", nil
+	}
+	if e.checkDeliverySource(ctx, repo, &d.PullRequest) != nil {
+		return "refused", "not_factory_pr", nil
+	}
+	if b.Review.held(d.Labels) != "" {
+		return "refused", "held", nil
+	}
+	if err := e.guard(ctx); err != nil {
+		return "", "", err
+	}
+	checks, err := e.gh.CheckRuns(ctx, repo, d.HeadSHA)
+	if err != nil {
+		return "", "", err
+	}
+	review := newestReview(&b.Review, d.HeadSHA, checks)
+	critical, gate, others, incomplete, ok := false, false, 0, false, false
+	if review != nil && review.Status == "completed" {
+		critical, gate, others, incomplete, ok = github.ReviewedBlocking(review.Text)
+	}
+	switch p.Op {
+	case "grant_round":
+		switch {
+		case wi.ReviewRounds < b.Review.roundCap(wi):
+			return "refused", "not_at_cap", nil
+		case wi.GrantedRounds > 0:
+			return "refused", "granted_before", nil
+		case !ok:
+			return "refused", "no_review", nil
+		case critical || gate:
+			return "refused", "critical_or_gate", nil
+		}
+		return e.grantRound(ctx, wi, b, pr)
+	case "recut":
+		return e.triageRecut(ctx, wi, b, pr, d, review, ok, others, incomplete)
+	}
+	return "refused", "unknown_op", nil
+}
+
+// grantRound raises the work item's cap by one round. The review poll then
+// retries the head's round-limited events and starts the round itself.
+func (e *Engine) grantRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest) (string, string, error) {
+	var granted bool
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		// The state is read again under the writer epoch: a stop moves the
+		// work item out of review ("Stops stand").
+		res, err := tx.ExecContext(ctx, `UPDATE work_item SET granted_rounds=1, updated_at=now()
+ WHERE id=$1 AND state='review' AND granted_rounds=0`, wi.ID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		granted = true
+		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/triage-grant/%d", wi.ID), 0, "",
+			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
+				"Factory triage granted %s one more review round on PR #%d (%s): its bound is now %d rounds. "+
+					"The head's review has no critical finding and no human gate (HOME-566).",
+				wi.IssueKey, pr.Number, pr.URL, b.Review.MaxReviewRounds+1)})
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if !granted {
+		return "stale", "work_item_changed", nil
+	}
+	return "done", "granted", nil
+}
+
+// triageRecut closes the PR and starts the work again from the base in a
+// fresh session, as capOutcome does, for one of three causes: the
+// reviewer's incomplete-state notice on the head, a conflict past the rebase
+// bound, or pr-checks failing on the head after every review round is spent
+// (Joe, 2026-12-01, HOME-386 comment 17328). The last two need a head
+// review with no blocking finding outside the human gate.
+func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail,
+	review *github.CheckRun, ok bool, others int, incomplete bool,
+) (string, string, error) {
+	var recent bool
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM run WHERE issue_key=$1 AND trigger='recut' AND created_at > $2)`,
+		wi.IssueKey, e.cfg.Now().Add(-triageRecutWindow)).Scan(&recent); err != nil {
+		return "", "", err
+	}
+	if recent {
+		return "refused", "recut_within_7d", nil
+	}
+	p := &b.Review
+	var why, cause, ci string
+	switch {
+	case ok && incomplete:
+		cause = "lost_history"
+		why = "lost its review history (the reviewer's incomplete-state notice is on its head)"
+	case ok && others == 0 && d.Mergeable == "CONFLICTING" && wi.RebaseRounds >= p.MaxRebaseRounds:
+		cause = "conflict"
+		why = fmt.Sprintf("still conflicts with %s after %d rebase rounds", b.BaseBranch, wi.RebaseRounds)
+	case ok && others == 0 && wi.ReviewRounds >= p.roundCap(wi):
+		if err := e.guard(ctx); err != nil {
+			return "", "", err
+		}
+		statuses, err := e.gh.Statuses(ctx, b.repo(), d.HeadSHA)
+		if err != nil {
+			return "", "", err
+		}
+		failed := prChecksFailure(p, d.HeadSHA, statuses)
+		if failed == nil {
+			return "refused", "no_cause", nil
+		}
+		cause = "ci_at_cap"
+		why = fmt.Sprintf("used all %d review rounds, and %s still fails on its head", p.roundCap(wi), failed.Context)
+		if ci, err = e.ciFailures(ctx, b, pr, d, d.HeadSHA, failed.URL); err != nil {
+			if fatal(err) {
+				return "", "", err
+			}
+			ci = "" // The re-cut goes ahead without the log.
+		}
+	default:
+		return "refused", "no_cause", nil
+	}
+	prompt := recutPrompt(wi, b, pr, d, review, why, ci)
+	var round *store.Run
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA); err != nil {
+			return err
+		}
+		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recut/%d/%d", wi.ID, wi.Recuts+1), round.ID, "",
+			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
+				"Factory triage re-cuts %s: PR #%d (%s) %s. The factory closes that PR and starts the work again "+
+					"from %s in a fresh kagent session; a new PR follows (HOME-566).",
+				wi.IssueKey, pr.Number, pr.URL, why, b.BaseBranch)})
+	})
+	if errors.Is(err, store.ErrNotReview) {
+		return "stale", "work_item_changed", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return "done", cause, e.dispatchReviewRound(ctx, wi, round)
+}
+
+// newestReview is the trusted reviewer check with the highest ID on head.
+func newestReview(p *ReviewPolicy, head string, checks []github.CheckRun) *github.CheckRun {
+	var latest *github.CheckRun
+	for i := range checks {
+		c := &checks[i]
+		if c.Name == p.ReviewerCheck.Name && c.AppID == p.ReviewerCheck.AppID && c.HeadSHA == head &&
+			(latest == nil || c.ID > latest.ID) {
+			latest = c
+		}
+	}
+	return latest
+}
+
+// prChecksFailure returns the failed pr-checks status on head from its
+// trusted creator, or nil.
+func prChecksFailure(p *ReviewPolicy, head string, statuses []github.Status) *github.Status {
+	for _, want := range p.RequiredChecks {
+		if want.Name != "pr-checks" || want.StatusCreator == "" {
+			continue
+		}
+		for i := range statuses {
+			s := &statuses[i]
+			if s.Context == want.Name && s.Creator == want.StatusCreator && (s.SHA == "" || s.SHA == head) &&
+				(s.State == "failure" || s.State == "error") {
+				return s
+			}
+		}
+	}
+	return nil
+}

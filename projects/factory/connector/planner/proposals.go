@@ -44,7 +44,7 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 	`index {"summary":"<one line, at most 320 bytes>","size":"S|M|L"}; rank {"order":["HOME-1","HOME-2"]}; every other op {}. ` +
 	`A set_priority against Joe's latest decision adds "overrides":<decision id> and its reason answers his rationale; ` +
 	`a rank that moves a pin adds "overrides":[{"decision":<decision id>,"answer":"<answer to his rationale>"}]. ` +
-	`At most 10 set_priority and move actions in total. ` +
+	`At most 10 set_priority and move actions in total. grant_round and recut target an issue key from Delivery. ` +
 	`Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
 	`Each proposal is exactly {"title":"","body":"","fingerprint":"<namespace>:<a>:<b>","fix":"agent|human","priority":"low|medium|high","evidence":["https://..."]}. ` +
 	`Keep the whole message under 60 KiB.`
