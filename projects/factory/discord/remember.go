@@ -14,13 +14,10 @@ import (
 // the operator (Joe's decision,
 // https://factory-plan.jomcgi.dev/factory/issue/HOME-919#comment-12933).
 
-// RememberedNote and NotRememberedNote are the trusted lines put before the
-// prompt of a remember turn. Neither carries Discord text.
+// Remember replies report the outcome of the post-turn write.
 const (
-	RememberedNote = "The bridge saved the fact in Joe's message below to this server's " +
-		"memory, because Joe asked you to remember it. Confirm briefly that you will remember it."
-	NotRememberedNote = "Joe asked you to remember the fact in his message below, but the " +
-		"bridge could not save it to this server's memory. Tell him briefly that it was not saved."
+	RememberedNote    = "Saved to this server's memory."
+	NotRememberedNote = "I couldn't save that to this server's memory."
 )
 
 // RememberFact returns the fact of a request to remember, with the bot
@@ -69,7 +66,7 @@ func RememberedContent(channelID string, at time.Time, fact string) string {
 }
 
 // remember stores the fact of an operator's request to remember and returns
-// the trusted note for the turn's prompt, or "" when m is not one. Only
+// the storage outcome for the reply, or "" when m is not one. Only
 // fromOperator triggers it, whatever Config.OperatorOnly says. A failed
 // store is logged; the turn goes on.
 func (b *Bridge) remember(ctx context.Context, l *slog.Logger, m Message, text string) string {

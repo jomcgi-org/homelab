@@ -146,6 +146,23 @@ func TestArchiverForgetClearsARowForGood(t *testing.T) {
 	}
 }
 
+func TestBackfillRepairsDroppedForget(t *testing.T) {
+	store := &fakeArchive{}
+	a := newTestArchiver(store)
+	a.Queue = 1
+	m := HistoryMessage{Message: Message{ID: "21", GuildID: arcGuild, ChannelID: arcChannel, Author: User{ID: "ann"}, Content: "private"}}
+	a.Event("MESSAGE_CREATE", archiveEvent(t, m))
+	a.Forget(arcGuild, arcChannel, m.ID)
+	drain(a)
+	if len(store.rows) != 1 || len(store.deletes) != 0 {
+		t.Fatal("expected stored create and dropped delete")
+	}
+	a.Page(context.Background(), arcGuild, Channel{ID: arcChannel}, "", []HistoryMessage{m})
+	if len(store.reconciles) != 1 || len(store.present) != 0 {
+		t.Fatal("backfill retained the refused row in its reconciled range")
+	}
+}
+
 // A 🥊 whose replay finds no place (the global limit) keeps the offer: no
 // window opens, Joe hears why, and a later 🥊 works.
 func TestAGlovesReactionWithNoPlaceKeepsTheOffer(t *testing.T) {

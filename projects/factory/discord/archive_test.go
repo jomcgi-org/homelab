@@ -18,6 +18,7 @@ type fakeArchive struct {
 	rows       []archive.Row
 	edits      []archive.Edit
 	deletes    [][]string
+	present    []string
 	reconciles [][2]string
 	fail       int
 }
@@ -47,9 +48,10 @@ func (f *fakeArchive) Delete(_ context.Context, _, _ string, ids []string) error
 	return nil
 }
 
-func (f *fakeArchive) Reconcile(_ context.Context, _, _, oldest, newest string, _ []string) (int64, error) {
+func (f *fakeArchive) Reconcile(_ context.Context, _, _, oldest, newest string, present []string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.present = present
 	f.reconciles = append(f.reconciles, [2]string{oldest, newest})
 	return 1, nil
 }

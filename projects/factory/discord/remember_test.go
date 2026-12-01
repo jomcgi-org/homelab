@@ -79,9 +79,6 @@ func TestJoesRememberIsRetainedAsAFactAndAnswered(t *testing.T) {
 		t.Errorf("the exchange retain changed: %v", mem.retained)
 	}
 	prompt := agent.prompts[0]
-	if !strings.HasPrefix(prompt, RememberedNote+"\n\nA Discord user tagged you.") {
-		t.Errorf("prompt does not start with the trusted note: %q", prompt)
-	}
 	var data map[string]any
 	if err := json.Unmarshal([]byte(prompt[strings.Index(prompt, "{"):]), &data); err != nil || data["message"] != "remember that the code word is heron" {
 		t.Errorf("prompt data = %v (%v)", data, err)
@@ -125,7 +122,7 @@ func TestAFailedRememberStillAnswers(t *testing.T) {
 	b, mem, rep := rememberBridge(agent)
 	mem.err = errors.New("hindsight down")
 	b.Turn(context.Background(), fromJoe("7", "remember the code word is heron"))
-	if len(agent.prompts) != 1 || !strings.HasPrefix(agent.prompts[0], NotRememberedNote+"\n\n") {
+	if len(agent.prompts) != 1 || len(rep.sent) != 1 || rep.sent[0].Components[0].Content != NotRememberedNote {
 		t.Fatalf("prompts = %q", agent.prompts)
 	}
 	if len(rep.sent) != 1 || len(mem.retained) != 1 {
@@ -140,5 +137,13 @@ func TestRememberFallsBackToRetain(t *testing.T) {
 	b.Turn(context.Background(), fromJoe("7", "remember the code word is heron"))
 	if len(mem.retained) != 2 || !strings.HasPrefix(mem.retained[0], guild+"/"+channel+": [kind=remembered] ") {
 		t.Errorf("retained = %q", mem.retained)
+	}
+}
+
+func TestBlockedRememberWritesNoFact(t *testing.T) {
+	b, mem, _ := rememberBridge(&fakeAgent{err: blockedErr})
+	b.Turn(context.Background(), fromJoe("7", "remember this fact"))
+	if len(mem.facts) != 0 {
+		t.Fatalf("blocked facts = %q", mem.facts)
 	}
 }

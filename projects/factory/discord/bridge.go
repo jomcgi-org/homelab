@@ -623,7 +623,11 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	if ingesting {
 		ok := false
 		if b.History != nil {
-			since, ok = b.sinceLastTurn(ctx, m, fresh)
+			var hideReference bool
+			since, ok, hideReference = b.sinceLastTurn(ctx, m, fresh)
+			if hideReference && !gloves {
+				m.Referenced = nil
+			}
 		}
 		if !ok {
 			// The lines the ingestor still holds are better than none.
@@ -683,24 +687,18 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	} else {
 		l.InfoContext(ctx, "recall skipped: no words to search")
 	}
-	note := ""
 	var research []ExploreResult
 	if gloves {
 		// Remember retains to Hindsight, so it is off with gloves off. The
 		// research results stay for the channel's next normal turn.
 		research = b.peekResults(m.ChannelID)
 	} else {
-		note = b.remember(ctx, l, m, text)
 		research = b.takeResults(m.ChannelID)
 	}
 	prompt := Prompt(m, b.Places.Lookup(m.GuildID, m.ChannelID), text, memories, since, b.bot(), research...)
 	prompt = withImages(prompt, images, missed)
-	if note != "" {
-		// Trusted: the bridge wrote it, so it stays outside the JSON.
-		prompt = note + "\n\n" + prompt
-	}
 	if fresh && len(since) > 0 {
-		prompt = SeedNote + "\n\n" + prompt // Trusted, as note is.
+		prompt = SeedNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
 	var answer string
 	agentCtx := context.WithValue(ctx, turnRecordKey{}, &record)
@@ -778,6 +776,11 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	var acts Actions
 	if actor != nil {
 		answer, acts = TakeActions(answer)
+	}
+	if !gloves {
+		if status := b.remember(ctx, l, m, text); status != "" {
+			answer = status
+		}
 	}
 	var footer time.Time
 	if gloves {

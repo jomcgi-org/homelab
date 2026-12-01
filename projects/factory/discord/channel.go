@@ -67,11 +67,11 @@ type HistorySticker struct {
 // do not end the lines: it keeps the newest maxSeedLines, Bosun's own as
 // "Bosun (you)" lines, so the session gets the channel's recent thread. It
 // stops at Bosun's newest ReplyBlocked message or gloves-off offer.
-func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines []ChannelLine, ok bool) {
+func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines []ChannelLine, ok bool, hideReference bool) {
 	msgs, err := b.History.MessagesBefore(ctx, m.ChannelID, m.ID)
 	if err != nil {
 		b.Log.WarnContext(ctx, "channel history unavailable", "channel", m.ChannelID, "error", err)
-		return nil, false
+		return nil, false, false
 	}
 	b.mu.Lock()
 	bot := b.botID
@@ -82,21 +82,28 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines
 	// Unsafe mode turns (HOME-938) are not this agent's: drop each unsafe
 	// reply and the message it answers. A reply is newer than its message.
 	unsafe := map[string]bool{}
+	for _, h := range msgs {
+		if h.ChannelID != "" && h.ChannelID != m.ChannelID {
+			continue
+		}
+		if ref, marked := unsafeReplyRef(h, bot); marked && ref != "" {
+			unsafe[ref] = true
+		}
+		if ref := blockedReplyRef(h, bot); ref != "" {
+			unsafe[ref] = true
+		}
+	}
 	for _, h := range msgs { // Newest first.
 		if h.ChannelID != "" && h.ChannelID != m.ChannelID {
 			continue
 		}
-		if ref, ok := unsafeReplyRef(h, bot); ok {
-			unsafe[ref] = true // Its message is never a line or a quote.
+		if _, ok := unsafeReplyRef(h, bot); ok {
 			if seed && isOffer(h.Text()) {
 				// A gloves-off offer answers a refused message (offer.go):
 				// a seed stops there, as at ReplyBlocked.
 				break
 			}
 			continue
-		}
-		if ref := blockedReplyRef(h, bot); ref != "" {
-			unsafe[ref] = true // Refused: a later reply may not quote it.
 		}
 		if unsafe[h.ID] || b.UnsafeMessage(h.ID) {
 			continue
@@ -156,7 +163,7 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines
 	for n := range lines {
 		lines[n].ID = "m" + strconv.Itoa(n+1)
 	}
-	return lines, true
+	return lines, true, m.Referenced != nil && unsafe[m.Referenced.ID]
 }
 
 // turnTargets labels the messages of a turn's context that an action can
