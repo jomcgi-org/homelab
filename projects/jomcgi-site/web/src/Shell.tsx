@@ -12,10 +12,12 @@ function Menu({
   label,
   current,
   children,
+  className = "",
 }: {
   label: string;
   current: boolean;
   children: ReactNode;
+  className?: string;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -36,7 +38,7 @@ function Menu({
     };
   }, []);
   return (
-    <details className="site-menu" ref={menu}>
+    <details className={`site-menu ${className}`.trim()} ref={menu}>
       <summary data-current={current || undefined}>{label}</summary>
       <ul>{children}</ul>
     </details>
@@ -52,6 +54,17 @@ export function Shell({
   children: ReactNode;
   current?: string;
 }) {
+  const link = (section: ReturnType<typeof sectionsIn>[number]) => (
+    <li key={section.path}>
+      <a
+        href={hrefFor(section)}
+        aria-current={section.path === current ? "page" : undefined}
+      >
+        {section.name}
+      </a>
+    </li>
+  );
+  const all = GROUPS.flatMap((group) => sectionsIn(group));
   return (
     <div className="site">
       {/* Astryx adds its layer and code colour rules in style elements,
@@ -67,18 +80,9 @@ export function Shell({
           <ul className="site-nav">
             {GROUPS.map((group) => {
               const sections = sectionsIn(group);
-              const links = sections.map((section) => (
-                <li key={section.path}>
-                  <a
-                    href={hrefFor(section)}
-                    aria-current={section.path === current ? "page" : undefined}
-                  >
-                    {section.name}
-                  </a>
-                </li>
-              ));
+              const links = sections.map(link);
               return links.length >= MENU_FROM ? (
-                <li key={group}>
+                <li key={group} className="site-wide">
                   <Menu
                     label={group}
                     current={sections.some(({ path }) => path === current)}
@@ -87,9 +91,24 @@ export function Shell({
                   </Menu>
                 </li>
               ) : (
-                links
+                links.map((item) => (
+                  <li key={item.key} className="site-wide">
+                    {item.props.children}
+                  </li>
+                ))
               );
             })}
+            {/* A phone shows one Menu that holds every link, so the header
+             * stays one row. A wide screen shows the links themselves. */}
+            <li className="site-narrow">
+              <Menu
+                label="Menu"
+                current={all.some(({ path }) => path === current)}
+                className="site-menu-all"
+              >
+                {all.map(link)}
+              </Menu>
+            </li>
           </ul>
         </nav>
       </header>
