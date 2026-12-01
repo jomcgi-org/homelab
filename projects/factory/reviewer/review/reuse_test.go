@@ -2,6 +2,7 @@ package review
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -355,6 +356,14 @@ func TestReuseNeedsTheSettingAndARecordedBasis(t *testing.T) {
 // Joe's approval belongs to the head he approved. A reused head of a gated PR
 // is held again until its own approval, though no review task ran for it.
 func TestReusedHeadStillNeedsItsOwnApproval(t *testing.T) {
+	for i := range 300 {
+		if !t.Run(strconv.Itoa(i+1), reusedHeadStillNeedsItsOwnApproval) {
+			break
+		}
+	}
+}
+
+func reusedHeadStillNeedsItsOwnApproval(t *testing.T) {
 	h := newHarness(t)
 	h.gh.addPR(&fakePR{Number: 7, Author: "jomcgi-factory[bot]", Title: "fix(reviewer): x", Head: shaA, Files: []github.PullRequestFile{
 		{Path: "projects/factory/reviewer/review/engine.go", Status: "modified", Additions: 2},
