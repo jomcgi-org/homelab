@@ -368,11 +368,6 @@
         "docker.io/cloudflare/cloudflared"
       ],
       "groupName": "cloudflared"
-    },
-    {
-      "description": "Preserve the pytest-asyncio major bound from pyproject.toml.",
-      "matchPackageNames": ["pytest-asyncio"],
-      "allowedVersions": "<2"
     }
   ],
   "automergeType": "pr",

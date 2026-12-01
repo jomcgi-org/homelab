@@ -47,7 +47,7 @@ They stay separate and carry `major-upgrade`.
   runtime/base-signature migration documented beside the pins.
 - The pinned Loom fixture and Kubernetes schema archives require coordinated
   fixture changes and do not auto-merge.
-- `pytest-asyncio <2`, pnpm `<11` and npm override ranges
+- pnpm `<11` and npm override ranges
   preserve explicit API or lock-format constraints. Removing a compatibility
   bound is separate work.
 - First-party chart identities, the repository's
