@@ -186,3 +186,17 @@ func TestChoicesItemIndentation(t *testing.T) {
 		}
 	}
 }
+
+func TestChoicesRejectComplexItems(t *testing.T) {
+	for _, items := range []string{
+		"1. Ship (Recommended)\n   - Nested\n2. Hold",
+		"1. Ship (Recommended)\n   > Quoted\n2. Hold",
+		"1. Ship (Recommended)\nlazy continuation\n2. Hold",
+		"1. Ship (Recommended)\n   <div>example</div>\n2. Hold",
+		"1. Ship (Recommended)\n2. <span>Hold</span>",
+	} {
+		if got := parseChoices("## Choices\n" + items); got != nil {
+			t.Errorf("%q yielded %q", items, got)
+		}
+	}
+}
