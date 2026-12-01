@@ -25,7 +25,7 @@ func LightParams() connector.LightParams {
 const Sites = `{
  "count": 4, "total_sites": 4, "darkness": "astronomical", "fetched_at": "2026-10-19T14:05:00+00:00",
  "sites": [
-  {"forecast_fetched_at":"2026-10-19T14:05:00Z","id":"scotland-0001","name":null,"warning_region":"gr","lat":57.30,"lon":-3.70,"altitude_m":420,"lp_zone":"pristine",
+  {"forecast_fetched_at":"2026-10-19T14:05:00Z","id":"scotland-0001","nearby_place":"Aviemore","name":null,"warning_region":"gr","lat":57.30,"lon":-3.70,"altitude_m":420,"lp_zone":"pristine",
    "clear_dark_hours":3,"clear_twilight_hours":4,
    "best_hours":[
      {"time":"2026-10-19T20:00:00+00:00","cloud_area_fraction":2.5,"dark":true},

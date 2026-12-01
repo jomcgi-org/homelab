@@ -183,6 +183,13 @@ var (
 		URL:         "https://cds.climate.copernicus.eu/",
 		Use:         "monthly clear-sky climatology",
 	}
+	sourceOpenNames = Source{
+		Name:        "OS Open Names",
+		Attribution: "Contains OS data © Crown copyright and database right 2026",
+		License:     "Open Government Licence v3.0",
+		URL:         "https://osdatahub.os.uk/downloads/open/OpenNames",
+		Use:         "nearby place names",
+	}
 	sourceOSM = Source{
 		Name:        "OpenStreetMap",
 		Attribution: "© OpenStreetMap contributors",

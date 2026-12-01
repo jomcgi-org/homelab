@@ -160,6 +160,9 @@ func TestPlanVerdicts(t *testing.T) {
 		t.Errorf("tonight = %+v", today.Stargazing)
 	}
 	for _, o := range today.Stargazing {
+		if o.NearbyPlace != "Aviemore" || o.Lat != 57.30 || o.Lon != -3.70 || !strings.Contains(sourceNames(env.Meta), "OS Open Names") {
+			t.Fatalf("nearby place: %+v, sources: %+v", o, env.Meta.Sources)
+		}
 		if o.Verdict != verdict.Go && o.Verdict != verdict.Marginal {
 			t.Errorf("tonight %s verdict %s", o.SiteID, o.Verdict)
 		}
@@ -386,7 +389,7 @@ func TestTonightAfterMidnight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if it := env.Data.(connector.CheckResult).Items[0]; it.Error != "" || it.Night == nil || it.Night.SiteID != "scotland-0002" {
+	if it := env.Data.(connector.CheckResult).Items[0]; it.Error != "" || it.Night == nil || it.Night.SiteID != "scotland-0002" || it.Night.NearbyPlace != "" {
 		t.Fatalf("tonight = %+v", it)
 	}
 	// A walk on that date is over.
@@ -688,13 +691,16 @@ func TestCheckItemErrors(t *testing.T) {
 }
 
 func TestCheckNight(t *testing.T) {
-	_, items := check(t,
+	env, items := check(t,
 		connector.CheckItem{Activity: "stargaze", Date: "2026-10-19", Lat: f(57.3), Lon: f(-3.7)},
 		connector.CheckItem{Activity: "stargaze", Date: "2026-10-19", Lat: f(57.45), Lon: f(-3.7)},
 	)
 	at, far := items[0], items[1]
 	if at.Verdict != verdict.Marginal || at.Night == nil || at.Night.SiteID != "scotland-0001" || at.Night.FromPointKm != 0 || at.Night.SiteNote != "" {
 		t.Fatalf("at site = %+v", at)
+	}
+	if at.Night.NearbyPlace != "Aviemore" || !strings.Contains(sourceNames(env.Meta), "OS Open Names") {
+		t.Fatalf("nearby place: %+v, sources: %+v", at.Night, env.Meta.Sources)
 	}
 	if at.Night.ClearFrom == nil || *at.Night.ClearFrom != "2026-10-19T20:00:00Z" || at.Night.ClearSkyOdds == nil || *at.Night.ClearSkyOdds != 0.25 {
 		t.Fatalf("at site night = %+v", at.Night)

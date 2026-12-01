@@ -489,6 +489,12 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		}
 		res.Days = append(res.Days, pd)
 	}
+	for _, day := range res.Days {
+		if hasNearbyPlace(day.Stargazing) {
+			sources = append(sources, sourceOpenNames)
+			break
+		}
+	}
 	meta := s.meta(sky, wk, now, sources)
 	screen.annotate(&meta)
 	meta.Notes = []string{"Verdicts are go, marginal, no or unknown. Reasons use UK local time. Hourly weather is unknown beyond hourly_until. Individual walks and sites can lose coverage earlier."}

@@ -870,6 +870,10 @@
           "site_id": { "type": "string" },
           "lat": { "type": "number" },
           "lon": { "type": "number" },
+          "nearby_place": {
+            "type": "string",
+            "description": "Nearby place from OS Open Names."
+          },
           "light_pollution_zone": {
             "type": "string",
             "description": "pristine, excellent or rural."

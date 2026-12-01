@@ -399,6 +399,12 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 			results++
 		}
 	}
+	for _, item := range res.Items {
+		if (item.Night != nil && item.Night.NearbyPlace != "") || hasNearbyPlace(item.NearbyNights) {
+			sources = append(sources, sourceOpenNames)
+			break
+		}
+	}
 	meta := s.meta(sky, wk, now, sources)
 	screen.annotate(&meta)
 	meta.Notes = []string{noteVerdicts}
