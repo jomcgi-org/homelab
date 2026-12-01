@@ -53,7 +53,9 @@ trusted-proxy listener accepts unverified bearer tokens.
 Two more HOME views give each PR's title and opening time and the trusted
 reviewer check's verdict on each head (HOME-965). The connector records them
 from its PR polls, so the publisher needs no GitHub access. Each verdict is a
-`review` event. With `PUBLISH_REVIEW_DETAIL=true`, PR titles and review
+`review` event. Its round is the view's `review_round`: the connector's
+review rounds before the verdict, plus 1 (HOME-1039). A rebase head or a
+human-gate hold keeps the round before it, as `review_rounds` does. With `PUBLISH_REVIEW_DETAIL=true`, PR titles and review
 findings also publish, after the same redaction and secret scan as issue
 text; a matched text keeps only the event header. The site rejects unknown
 fields, so the flag waits until the site's prod build has this schema.

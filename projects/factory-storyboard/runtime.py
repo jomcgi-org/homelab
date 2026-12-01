@@ -88,7 +88,8 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
     if not review_ready:
         LOG.warning(
             "connector views storyboard_pull_requests and storyboard_reviews are "
-            "absent: this cycle publishes no pull request or review events"
+            "absent or lack review_round: this cycle publishes no pull request or "
+            "review events"
         )
     labels = {entry["id"]: entry["name"] for entry in project["labels"]}
     users = [entry["userId"] for entry in project["assignees"]]
@@ -195,16 +196,15 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
                         text="Pull request opened",
                     )
                 )
-        # Each reviewer verdict is one round of its PR, in completion order.
-        rounds = Counter()
+        # The connector numbers the rounds, as it counts review_rounds: a
+        # rebase head or a human-gate hold keeps the round of the head before.
         for verdict, text in zip(verdicts, findings):
-            rounds[verdict["pr_number"]] += 1
             approved = verdict["conclusion"] == "success"
             event = dict(
                 kind="review",
                 at=timestamp(verdict["completed_at"]),
                 prNumber=verdict["pr_number"],
-                round=rounds[verdict["pr_number"]],
+                round=verdict["review_round"],
                 outcome="Approved" if approved else "Changes requested",
                 text="Review approved" if approved else "Changes requested",
             )

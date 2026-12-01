@@ -73,7 +73,7 @@ Reviewed 942a5759c007 by the kagent agent `factory-r-homelab-review/homelab-revi
 as task `01a222b7-4e6a-72da-b662-eb47760e8e71`. The reviewer service decides the \
 conclusion from the findings' severities.
 
-Enqueued at 2026-11-28T15:00:00Z."""
+<!-- factory-review:enqueued -->Enqueued at 2026-11-28T15:00:00Z."""
 
 
 def test_review_findings_keep_only_the_findings():
@@ -87,6 +87,23 @@ def test_review_findings_keep_only_the_findings():
         "### Optional\n\n"
         "- **low** HOME-924 criterion 2: to check after rollout "
         "(`HOME-924:goal:criterion-2`)."
+    )
+
+
+def test_review_findings_keep_a_finding_after_the_footer():
+    # A check that ended without a report appends a finding after the footer.
+    summary = (
+        "Attempt 3 of 3 ended without a report: timeout\n\n"
+        "The reviewer gave up after 3 attempts; push a new commit to review again.\n\n"
+        "Reviewed 942a5759c007 by the kagent agent `ns/reviewer` as task `t`. "
+        "The reviewer service decides the conclusion from the findings' severities.\n\n"
+        "**medium** `semgrep:unverified`: Semgrep was unavailable."
+    )
+    assert review_findings("No review report", summary) == (
+        "No review report\n\n"
+        "Attempt 3 of 3 ended without a report: timeout\n\n"
+        "The reviewer gave up after 3 attempts; push a new commit to review again.\n\n"
+        "**medium** `semgrep:unverified`: Semgrep was unavailable."
     )
 
 
