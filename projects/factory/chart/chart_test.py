@@ -3348,6 +3348,31 @@ _UNSAFE_TOOLS = _UNSAFE[:-1] + [
 ]
 
 
+_TWO_SERVER_AGENTS = _UNSAFE_TOOLS + [
+    f"kagent.rbac.namespaces={{kagent,factory-r-homelab,factory-discord-agent,{_HOMELAB_NS},discord-unsafe,factory-discord}}",
+]
+
+
+@pytest.mark.parametrize(
+    "namespace", [_HOMELAB_NS, "factory-r-homelab", "factory-discord"]
+)
+def test_discord_server_agent_rejects_occupied_namespace(namespace: str) -> None:
+    with pytest.raises(RuntimeError) as error:
+        _render(
+            _TWO_SERVER_AGENTS + [f"discord.serverAgents.unsafe.namespace={namespace}"]
+        )
+    assert (
+        f"discord.serverAgents.unsafe: namespace {namespace} must be the server Agent's alone"
+        in str(error.value)
+    )
+
+
+def test_discord_server_agents_render_in_distinct_namespaces() -> None:
+    docs = _render(_TWO_SERVER_AGENTS)
+    assert _in(docs, "Agent", _HOMELAB_NS, "homelab")
+    assert _in(docs, "Agent", "discord-unsafe", "unsafe")
+
+
 def test_discord_unsafe_mode_ships_off_in_the_chart_and_on_in_deploy() -> None:
     # HOME-938: the chart default is off (the bridge answers that gloves off
     # is not set up); the deploy values turn it on with Joe's item.
