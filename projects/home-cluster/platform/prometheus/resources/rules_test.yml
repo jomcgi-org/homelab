@@ -1831,3 +1831,35 @@ tests:
               threshold: "0"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
               summary: "Runnable factory runs have waited 30 minutes without a successful send."
+
+  # Both pods stay healthy. One refusal at minute 1 ages out, then
+  # refusals recur at minutes 11–18 before the counter levels off.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="egress-scan",instance="a"}'
+        values: "1x25"
+      - series: 'up{job="egress-scan",instance="b"}'
+        values: "1x25"
+      - series: 'factory_egress_scan_checks_total{job="egress-scan",instance="a",outcome="capacity_limited"}'
+        values: "0 1x9 2+1x7 9x7"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: EgressScanCapacityLimited
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: EgressScanCapacityLimited
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: EgressScanCapacityLimited
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Check the capacity_limited series in Checks without a verdict, then compare request volume and handler latency."
+              graph: 'sum(increase(factory_egress_scan_checks_total{job="egress-scan",outcome="capacity_limited"}[5m]))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
+              summary: "The egress scanner repeatedly refused requests at capacity."
+      - eval_time: 24m
+        alertname: EgressScanCapacityLimited
+        exp_alerts: []

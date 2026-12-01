@@ -499,7 +499,7 @@ groups:
 
   # The egress scanner (substrate/egress-scan README, "Alerts"). The failure
   # counter starts when the first failure happens, so the first failure of a
-  # series is not seen by increase(); the next one is. Both rules use short
+  # series is not seen by increase(); the next one is. These rules use short
   # windows, so they clear within 5 min of the last event.
   - name: egress-scan
     rules:
@@ -524,6 +524,18 @@ groups:
           threshold: "5"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
           summary: "The egress scanner found {{ $value | humanize }} credential block finding(s) for route {{ $labels.route }} in the last 5 min (threshold 5)"
+
+      - alert: EgressScanCapacityLimited
+        expr: sum(increase(factory_egress_scan_checks_total{job="egress-scan",outcome="capacity_limited"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          action: "Check the capacity_limited series in Checks without a verdict, then compare request volume and handler latency."
+          graph: 'sum(increase(factory_egress_scan_checks_total{job="egress-scan",outcome="capacity_limited"}[5m]))'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
+          summary: "The egress scanner repeatedly refused requests at capacity."
 
       - alert: EgressScanScrapeDown
         expr: (count(up{job="egress-scan"} == 1) or vector(0)) < 2
