@@ -2438,7 +2438,7 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	var verification string
 	if check := deferredCheck(b, d.PullRequest, checks); check != nil && check.Conclusion == "success" {
-		ids := github.RolloutCriteria(check.Text, d.HeadSHA, wi.IssueKey)
+		ids, digest := github.RolloutCriteria(check.Text, d.HeadSHA, wi.IssueKey)
 		if len(ids) > 0 {
 			if err := e.beginEjectionRead(ctx, pr, "verification-criteria", d.HeadSHA); err != nil {
 				return err
@@ -2447,13 +2447,17 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			if err != nil {
 				return err
 			}
-			verification = verificationChecklist(wi.IssueKey, source.Description, ids)
+			var ready bool
+			verification, ready = verificationChecklist(wi.IssueKey, source.Description, digest, ids)
 			if activation == "none" {
 				step = "Verify the listed goals after the delivered head rolls out."
 				activation = step
 			}
 			activation += "\n\n" + verification
-			if step != "" {
+			if !ready {
+				verification = activation
+				step = ""
+			} else if step != "" {
 				step = activation
 				verification = "" // Older workers also need the complete delegated step.
 			}

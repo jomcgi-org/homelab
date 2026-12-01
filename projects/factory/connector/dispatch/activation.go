@@ -70,21 +70,29 @@ type activationPayload struct {
 	Complete     *issueDonePayload `json:"complete,omitempty"`
 }
 
-func verificationChecklist(key, description string, ids []int) string {
-	criteria := itsaplan.ParseCriterionList(description, false)
+func verificationChecklist(key, description, digest string, ids []int) (string, bool) {
+	var criteria []string
+	if digest == itsaplan.CriterionSourceDigest(description) {
+		criteria = itsaplan.ParseCriterionList(description, false)
+	}
+	ready := true
 	lines := []string{"Record live evidence for each check:"}
 	for _, id := range ids {
 		if id == 0 {
-			lines = append(lines, "- Stated goal of "+key)
+			ready = false
+			lines = append(lines, "- Supply a self-contained live check for the reviewed goal of "+key)
 			continue
 		}
 		line := fmt.Sprintf("- Criterion %d of %s", id, key)
 		if id <= len(criteria) {
 			line += ": " + criteria[id-1]
+		} else {
+			ready = false
+			line += ": supply the reviewed verification target before delegation"
 		}
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), ready
 }
 
 func (p activationPayload) marker() string {

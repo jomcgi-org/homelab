@@ -1204,7 +1204,7 @@ func TestRolloutCriteriaBlockSourceThroughRetry(t *testing.T) {
 	v.gh.green("sha-1")
 	for i, c := range v.gh.checks["sha-1"] {
 		if c.Name == "semgrep-review" {
-			data := []byte(`{"goalKey":"HL-7","goal":{"head":"sha-1","criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"after_rollout"}]}}`)
+			data := []byte(`{"goalKey":"HL-7","goal":{"head":"sha-1","sourceDigest":"` + itsaplan.CriterionSourceDigest(v.its.issues[101].Description) + `","criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"after_rollout"}]}}`)
 			v.gh.checks["sha-1"][i].ExternalID = "factory-review/jomcgi-org/homelab/1/sha-1"
 			v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(data) + github.ReviewStateSuffix
 		}
@@ -1225,6 +1225,35 @@ func TestRolloutCriteriaBlockSourceThroughRetry(t *testing.T) {
 	v.finishActivation(1001, 2, "none")
 	if v.its.issues[101].ColumnID != 3 {
 		t.Fatal("source still open after completion")
+	}
+}
+
+func TestIncompleteRolloutBriefStaysUndelegated(t *testing.T) {
+	const reviewed = "## Done when\n- first\n- second"
+	for _, tc := range []struct{ name, source, verdict string }{
+		{"reordered", "## Done when\n- second\n- first", `"criteria":[{"criterion":2,"verdict":"after_rollout"}]`},
+		{"unresolved", reviewed, `"criteria":[{"criterion":3,"verdict":"after_rollout"}]`},
+		{"overall", reviewed, `"overall":"after_rollout"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			v.its.issues[101].Description = tc.source
+			v.gh.green("sha-1")
+			for i, c := range v.gh.checks["sha-1"] {
+				if c.Name == "semgrep-review" {
+					data := []byte(fmt.Sprintf(`{"goalKey":"HL-7","goal":{"head":"sha-1","sourceDigest":"%s",%s}}`, itsaplan.CriterionSourceDigest(reviewed), tc.verdict))
+					v.gh.checks["sha-1"][i].ExternalID = "factory-review/jomcgi-org/homelab/1/sha-1"
+					v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(data) + github.ReviewStateSuffix
+				}
+			}
+			v.gh.merge(1, "merged-sha")
+			v.poll()
+			child := v.its.issues[1001]
+			if child == nil || len(child.Links) != 1 || len(v.its.activationDelegations) != 0 || v.its.issues[101].ColumnID != 2 {
+				t.Fatal("incomplete brief must remain linked and undelegated")
+			}
+		})
 	}
 }
 

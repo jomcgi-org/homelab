@@ -64,6 +64,7 @@ type goalAnswer struct {
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
 type GoalCheck struct {
+	SourceDigest string            `json:"sourceDigest,omitempty"`
 	Acknowledged map[string]string `json:"acknowledged,omitempty"`
 	// AuditID names the private reply this check used (auditID). It is a
 	// hash, so the public State can keep it.
@@ -875,7 +876,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		var ownership, inheritedEvidence string
 		if valid {
 			a.verifyOwnership(in.issues)
-			g = &GoalCheck{Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
+			g = &GoalCheck{SourceDigest: itsaplan.CriterionSourceDigest(in.issues.Issue.Description), Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
 			evidenceReply := reply
 			if initial != nil {
 				// Only initial not_met verdicts are replaced by confirmation.

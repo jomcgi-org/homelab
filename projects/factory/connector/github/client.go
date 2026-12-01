@@ -237,19 +237,19 @@ func ReviewedActivation(text, head string) *ActivationAssessment {
 
 // RolloutCriteria returns criterion numbers from the source issue's merged-head
 // goal check. Zero denotes the stated goal as a whole.
-func RolloutCriteria(text, head, key string) []int {
+func RolloutCriteria(text, head, key string) ([]int, string) {
 	var state struct {
 		GoalKey string
 		Goal    struct {
-			Head, Overall string
-			Criteria      []struct {
+			Head, Overall, SourceDigest string
+			Criteria                    []struct {
 				Criterion int
 				Verdict   string
 			}
 		}
 	}
 	if !decodeReviewState(text, &state) || state.GoalKey != key || state.Goal.Head != head {
-		return nil
+		return nil, ""
 	}
 	var ids []int
 	if state.Goal.Overall == "after_rollout" {
@@ -260,7 +260,7 @@ func RolloutCriteria(text, head, key string) []int {
 			ids = append(ids, c.Criterion)
 		}
 	}
-	return ids
+	return ids, state.Goal.SourceDigest
 }
 
 type DeferredFinding struct {
