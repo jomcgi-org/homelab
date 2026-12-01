@@ -37,6 +37,7 @@ type Site struct {
 	ForecastFetchedAt time.Time
 	ID                string
 	WarningRegion     string
+	NearbyPlace       string
 	Lat, Lon          float64
 	AltitudeM         int
 	LPZone            string
@@ -88,6 +89,7 @@ type sitesDoc struct {
 		ForecastFetchedAt *string `json:"forecast_fetched_at"`
 		ID                string  `json:"id"`
 		WarningRegion     string  `json:"warning_region"`
+		NearbyPlace       string  `json:"nearby_place"`
 		Lat               float64 `json:"lat"`
 		Lon               float64 `json:"lon"`
 		AltitudeM         float64 `json:"altitude_m"`
@@ -151,7 +153,9 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 			return nil, fmt.Errorf("stars: site %q has invalid coordinates", raw.ID)
 		}
 		site := Site{
-			WarningRegion: raw.WarningRegion, ID: raw.ID,
+			WarningRegion: raw.WarningRegion,
+			ID:            raw.ID,
+			NearbyPlace:   raw.NearbyPlace,
 			Lat:           raw.Lat,
 			Lon:           raw.Lon,
 			AltitudeM:     int(math.Round(raw.AltitudeM)),
