@@ -791,6 +791,21 @@
   margin: 0.5rem 0 0;
   font-size: 0.875rem;
 }
+.factory .fold-link a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+/* A review's findings: agent-written plain text at reading size. Line
+ * breaks inside a paragraph stay, and a long path wraps. */
+.factory .findings > p:not(.fold-link) {
+  margin: 0.5rem 0 0;
+  max-width: 68ch;
+  font-size: 1rem;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 /* A session page's turn index: one chip for each turn. */
 .factory .turns {

@@ -753,6 +753,7 @@ export function GoalPage({
 }
 
 type SessionEvent = Extract<TimelineEvent, { kind: "session" }>;
+type ReviewEvent = Extract<TimelineEvent, { kind: "review" }>;
 type TimelineRow =
   | { kind: "event"; event: Exclude<TimelineEvent, SessionEvent> }
   | { kind: "session"; sessionId: string; events: SessionEvent[] };
@@ -780,6 +781,8 @@ const defaultTexts = new Set([
   "Issue opened",
   "Pull request merged",
   "Session turn",
+  "Changes requested",
+  "Review approved",
 ]);
 
 function PullRequest({ number, label }: { number: number; label: string }) {
@@ -912,6 +915,57 @@ function SessionFold({
         )}
       </Collapsible>
       {/* Folded, the session says how it starts, under its name. */}
+      {!open && preview && <p className="fold-excerpt">{preview}</p>}
+    </div>
+  );
+}
+/** A review round with the reviewer's findings, folded to its outcome and
+ * how the findings start. The findings are agent-written text: they render
+ * as plain text, one paragraph for each block between blank lines, and
+ * never as Markdown or HTML. The fold stays open on Back and Forward. */
+function ReviewFold({
+  event,
+  findings,
+}: {
+  event: ReviewEvent;
+  findings: string;
+}) {
+  const [open, setOpen] = useExpanded(`review-${event.prNumber}-${event.at}`);
+  const paragraphs = findings
+    .split(/\n[ \t]*\n/)
+    .map((part) => part.replace(/^\n+|\s+$/g, ""))
+    .filter(Boolean);
+  const preview = excerpt(findings);
+  return (
+    <div className="event review-fold">
+      <Collapsible
+        isOpen={open}
+        onOpenChange={setOpen}
+        chevronPosition="start"
+        trigger={
+          <span className="fold-title">
+            <strong>
+              Review round {event.round}: {event.outcome}
+            </strong>
+            <span className="fold-count">PR #{event.prNumber}</span>
+          </span>
+        }
+      >
+        {open && (
+          <div className="fold-body findings">
+            {paragraphs.map((text, index) => (
+              <p key={index}>{text}</p>
+            ))}
+            <p className="fold-link">
+              <PullRequest
+                number={event.prNumber}
+                label={`Open PR #${event.prNumber} on GitHub`}
+              />
+            </p>
+          </div>
+        )}
+      </Collapsible>
+      {/* Folded, the review says how its findings start. */}
       {!open && preview && <p className="fold-excerpt">{preview}</p>}
     </div>
   );
@@ -1096,14 +1150,21 @@ export function IssuePage({
                   <time dateTime={row.event.at}>
                     {formatInstant(row.event.at)}
                   </time>
-                  <div className="event">
-                    <div className="event-heading">
-                      <EventDetail event={row.event} />
+                  {row.event.kind === "review" && row.event.findings ? (
+                    <ReviewFold
+                      event={row.event}
+                      findings={row.event.findings}
+                    />
+                  ) : (
+                    <div className="event">
+                      <div className="event-heading">
+                        <EventDetail event={row.event} />
+                      </div>
+                      {!defaultTexts.has(row.event.text) && (
+                        <p>{row.event.text}</p>
+                      )}
                     </div>
-                    {!defaultTexts.has(row.event.text) && (
-                      <p>{row.event.text}</p>
-                    )}
-                  </div>
+                  )}
                 </li>
               ) : (
                 <li

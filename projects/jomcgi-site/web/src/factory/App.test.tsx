@@ -590,6 +590,74 @@ it("splits a session around a review and states only recorded PR facts", async (
   expect(opened[0]!.textContent).toContain(`Turn ${second!.number}`);
 });
 
+it("folds a review's findings and shows them as plain text", async () => {
+  const snapshot = await fixtureSnapshot();
+  const issue = snapshot.issues["DEMO-104"]!;
+  const at = "2030-05-01T03:00:00Z";
+  render(
+    <Pages
+      snapshot={{
+        ...snapshot,
+        issues: {
+          ...snapshot.issues,
+          "DEMO-104": {
+            ...issue,
+            timeline: [
+              {
+                kind: "review",
+                at,
+                text: "Changes requested",
+                prNumber: 7,
+                round: 3,
+                outcome: "Changes requested",
+                findings:
+                  "1 blocking finding\n\n### Blocking\n\n- **medium** Guard <b>it</b>.\n  Raised before.",
+              },
+              {
+                kind: "review",
+                at: "2030-05-01T04:00:00Z",
+                text: "Review approved",
+                prNumber: 7,
+                round: 3,
+                outcome: "Approved",
+              },
+            ],
+          },
+        },
+      }}
+      path="/factory/issues/DEMO-104"
+    />,
+  );
+  const timeline = document.querySelector<HTMLElement>(".timeline")!;
+  // Folded, the row names the round and says how the findings start. The
+  // publisher's event text repeats the outcome, so it does not show.
+  const fold = within(timeline).getByRole("button", {
+    name: /Review round 3: Changes requested/,
+  });
+  expect(timeline.querySelector(".fold-excerpt")!.textContent).toBe(
+    "1 blocking finding",
+  );
+  expect(within(timeline).queryByText("Review approved")).toBeNull();
+  expect(within(timeline).getByText("Review round 3: Approved")).toBeDefined();
+  fireEvent.click(fold);
+  const body = timeline.querySelector<HTMLElement>(".findings")!;
+  // One paragraph for each block between blank lines; nothing parses as
+  // Markdown or HTML.
+  expect(
+    [...body.querySelectorAll("p:not(.fold-link)")].map((p) => p.textContent),
+  ).toEqual([
+    "1 blocking finding",
+    "### Blocking",
+    "- **medium** Guard <b>it</b>.\n  Raised before.",
+  ]);
+  expect(body.querySelector("b, strong, h3, h4, ul, li")).toBeNull();
+  expect(
+    within(body)
+      .getByRole("link", { name: /Open PR #7 on GitHub/ })
+      .getAttribute("href"),
+  ).toBe("https://github.com/jomcgi-org/homelab/pull/7");
+});
+
 it("lists a PR from the snapshot before it has events, with its title as text", async () => {
   const snapshot = await fixtureSnapshot();
   const issue = snapshot.issues["DEMO-104"]!;
