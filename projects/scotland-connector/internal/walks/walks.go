@@ -93,6 +93,7 @@ type Walk struct {
 	ID                string
 	Name              string
 	URL               string
+	WarningRegion     string
 	Lat, Lon          float64
 	LengthKm          float64
 	AscentM           int
@@ -137,6 +138,7 @@ type doc struct {
 		ID                string       `json:"id"`
 		Name              string       `json:"name"`
 		URL               string       `json:"url"`
+		WarningRegion     string       `json:"warning_region"`
 		Lat               float64      `json:"lat"`
 		Lon               float64      `json:"lon"`
 		DistanceKm        float64      `json:"distance_km"`
@@ -180,7 +182,7 @@ func Parse(body []byte, version string) (*Dataset, error) {
 			continue
 		}
 		out := Walk{
-			ID: w.ID, Name: w.Name, URL: w.URL, Lat: w.Lat, Lon: w.Lon,
+			WarningRegion: w.WarningRegion, ID: w.ID, Name: w.Name, URL: w.URL, Lat: w.Lat, Lon: w.Lon,
 			LengthKm: w.DistanceKm, AscentM: w.AscentM, DurationH: w.DurationH,
 			Hours:    make([]Hour, len(w.Hours)),
 			cosLat:   math.Cos(w.Lat * math.Pi / 180),

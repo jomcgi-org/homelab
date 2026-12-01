@@ -279,3 +279,7 @@ absent terrain remain unknown. Synthetic test terrain proves computation only.
 Sources: [NOAA product and fallback description](https://www.spaceweather.gov/products/aurora-30-minute-forecast),
 [MET instant-variable contract](https://api.met.no/doc/locationforecast/datamodel),
 [GMTED2010 metadata and terms](https://topotools.cr.usgs.gov/gmted_viewer/gmted2010_fgdc_metadata.html).
+
+## Met Office warnings (staged, disabled)
+
+When enabled, plan, check and light read warnings.json. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
