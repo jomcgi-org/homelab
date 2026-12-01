@@ -281,3 +281,24 @@ time until the connector observes the feedback. PRs with only an approval,
 a prepared review task, or no actionable review have no sample. Rework rounds
 use the work item's recorded review-round counter as of query time. Missing
 endpoints and negative intervals reduce coverage.
+
+## Local T3 Codex export
+
+Run `python3 projects/factory/t3_usage/reader.py < local-export.jsonl` with
+Python 3.9 or newer. Supply one normalized JSON object per completed turn,
+with token deltas for that turn. Use one provider allowance and window
+duration per export. Set `reset_at` to the provider window's exclusive end
+(Unix seconds) at the time of usage, including the new end after a reset.
+
+```json
+{"reset_at":1800000000,"session_kind":"goal","model":"gpt-6.2-sol","speed":"fast","input_tokens":10,"cached_input_tokens":7,"output_tokens":3}
+```
+
+Use `goal` or `ordinary` for session kind and `standard` or `fast` for speed.
+Supported models are listed in `t3_usage/reader.py`. Unrecognized labels
+aggregate under `unknown`, and missing or invalid resets under null.
+Input includes cached tokens. All three counts must be nonnegative signed
+64-bit integers and cached input must fit within input. Incomplete or
+invalid usage contributes only to record and unknown-usage counts.
+Each malformed line counts once in coverage. The reader writes its report
+to stdout and reads only stdin.
