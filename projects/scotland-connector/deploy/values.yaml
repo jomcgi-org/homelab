@@ -8,6 +8,7 @@ autoscaling:
   enabled: false
 
 config:
+  warningsEnabled: false
   # Cloudflare R2 account endpoint of the buckets the connector reads.
   r2Endpoint: https://7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com
   # Where the route below serves the API; method_url and the OpenAPI servers

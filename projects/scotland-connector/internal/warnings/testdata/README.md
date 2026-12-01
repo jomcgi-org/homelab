@@ -1,0 +1,1 @@
+These saved RSS fixtures and their provenance come from [PR #7778](https://github.com/jomcgi-org/homelab/pull/7778). The six Scottish channels exercise successful empty observations. The historical South East feed exercises parsing of an item with its original title, description and link.

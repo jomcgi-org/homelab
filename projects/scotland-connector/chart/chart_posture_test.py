@@ -38,6 +38,21 @@ _CLIENT_IP_PATTERN = (
 _ROUTE_ON = ["route.enabled=true", "route.hostname=connector.example.test"]
 
 
+def test_warnings_reader_starts_disabled() -> None:
+    for values in (
+        [_CHART_DIR / "values.yaml"],
+        [_DEPLOY_VALUES],
+        [_DEPLOY_VALUES, _FACTORY_VALUES],
+    ):
+        deployment = _one(
+            _render(["config.r2Endpoint=https://r2.example.test"], values), "Deployment"
+        )
+        container = deployment["spec"]["template"]["spec"]["containers"][0]
+        env = {item["name"]: item.get("value") for item in container["env"]}
+        assert env["WARNINGS_ENABLED"] == "false"
+        assert env["STARS_WARNINGS_KEY"] == "warnings.json"
+
+
 def test_aurora_is_enabled_in_deploy_and_has_explicit_enabled_wiring() -> None:
     for overrides, expected in (
         ([], "true"),

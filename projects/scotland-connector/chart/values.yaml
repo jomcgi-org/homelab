@@ -87,6 +87,8 @@ podSecurity: restricted
 createNamespace: true
 
 config:
+  warningsEnabled: false
+  warningsKey: warnings.json
   # Repository-only delivery, pending #7256 operational acceptance.
   auroraEnabled: false
   auroraKey: aurora.json
