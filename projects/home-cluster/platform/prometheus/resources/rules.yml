@@ -4,6 +4,22 @@
 groups:
   - name: nodes
     rules:
+      - record: node:ate_filesystem_usage:ratio
+        expr: |
+          max by (node, mount) (
+            ate_filesystem_used_bytes{job="ate-filesystem"}
+            / (ate_filesystem_used_bytes{job="ate-filesystem"} + ate_filesystem_available_bytes{job="ate-filesystem"})
+          )
+      - alert: AteFilesystemFilling
+        expr: node:ate_filesystem_usage:ratio > 0.85
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.node }} {{ $labels.mount }} is {{ $value | humanizePercentage }} full'
+          action: "Inspect ATE disk usage on the affected node."
+          graph: 'node:ate_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
+          threshold: "0.85"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/nodes/cap-ate.sh"
       # cAdvisor reports each container's writable layer (device overlay_*)
       # with the usage of the filesystem under it: the one that holds
       # containerd's images and layers. k3s keeps containerd, the kubelet
