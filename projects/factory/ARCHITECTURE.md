@@ -1114,8 +1114,8 @@ To turn it on: add the namespace to `kagent.rbac.namespaces` and to Substrate's
 job a `cron` and `prompt`. A Claude planner also needs its model in the
 broker's `claude.modelAllowlist`. Each run starts a fresh session, so the entry
 is the wildcard `actor/<planner atespace>/session-*` (#8690). The deploy values
-list `claude-opus-5-5` and `claude-fable-5-2` for the planner atespace, and
-run a `smoke` job that fires once (cron `0 14 26 11 *`) with ceiling backlog.
+run a Codex planner on `gpt-6.2-astra` (2026-12-01), so they list no planner
+entry, and run a `smoke` job that fires once (cron `0 14 26 11 *`) with ceiling backlog.
 HOME-40 closes when that run passes; the smoke entry is then removed.
 
 ### Factory front page
