@@ -12,6 +12,7 @@ import (
 
 // channelHistory returns a fixed page of a channel's messages, newest first.
 type channelHistory struct {
+	older  map[string][]HistoryMessage
 	msgs   []HistoryMessage
 	err    error
 	before []string
@@ -19,6 +20,9 @@ type channelHistory struct {
 
 func (f *channelHistory) MessagesBefore(_ context.Context, _, before string) ([]HistoryMessage, error) {
 	f.before = append(f.before, before)
+	if page, ok := f.older[before]; ok {
+		return page, f.err
+	}
 	return f.msgs, f.err
 }
 

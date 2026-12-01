@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -200,11 +201,19 @@ func TestDirectReplyAfterRestartDropsRefusedAttachmentAndQuote(t *testing.T) {
 	refusal := bosunSaid("3", 3)
 	refusal.Components = []Component{{Type: componentText, Content: ReplyBlocked}}
 	refusal.Reference = &Reference{MessageID: "2"}
-	b.History = &channelHistory{msgs: []HistoryMessage{bosunSaid("4", 4), refusal}}
-	m := tagged("5", "?")
+	first := make([]HistoryMessage, 100)
+	for i := range first {
+		first[i] = bosunSaid(strconv.Itoa(103-i), 4)
+	}
+	history := &channelHistory{msgs: first, older: map[string][]HistoryMessage{"4": {refusal}}}
+	b.History = history
+	m := tagged("104", "?")
 	m.Type = 19
 	m.Referenced = &Referenced{ID: "2", Content: "refused quote", Attachments: []Attachment{photo("private.jpg", 10, 10)}}
 	b.Turn(context.Background(), m)
+	if strings.Join(history.before, ",") != "104,4" {
+		t.Fatalf("history cursors = %v", history.before)
+	}
 	if len(cdn.seen) != 0 || strings.Contains(strings.Join(mem.queries, " "), "refused quote") ||
 		strings.Contains(server.prompts[0], "refused quote") || strings.Contains(server.prompts[0], "private.jpg") {
 		t.Fatal("refused reference reached a normal turn")
