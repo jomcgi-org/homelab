@@ -33,3 +33,8 @@ jobs:
 roadworks:
   enabled: false
   schedule: "15 3 * * *"
+  # Supply these together for each verified export. The claim must keep that
+  # export's CurrentActivities.csv at its root for the lifetime of the job.
+  exportClaim: ""
+  sourceModifiedAt: ""
+  collectedAt: ""
