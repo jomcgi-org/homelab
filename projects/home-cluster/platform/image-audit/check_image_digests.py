@@ -23,6 +23,8 @@ def images(node):
             } and isinstance(value, list):
                 for container in value:
                     yield container.get("image", "")
+            elif key == "image" and isinstance(value, dict) and "reference" in value:
+                yield value["reference"]
             elif key in {"imageName", "workerImage"} and isinstance(value, str):
                 yield value
             else:

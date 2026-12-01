@@ -38,7 +38,7 @@ spec:
     extensions:
       - name: vector
         image:
-          reference: ghcr.io/cloudnative-pg/pgvector:0.8.2-202604021427-18-trixie
+          reference: ghcr.io/cloudnative-pg/pgvector:0.8.2-202604021427-18-trixie@sha256:d9399ded5a46293ba24a7ddf1e2f630d6e486dd41d3099d731c5715341a97aa1
   bootstrap:
     initdb:
       database: grimoire
