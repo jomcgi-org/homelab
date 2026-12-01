@@ -74,8 +74,9 @@ Public apps at [jomcgi.dev/app](https://jomcgi.dev/app):
 
 ## Infrastructure patterns
 
-See [docs/security.md](docs/security.md) for the security model and
-[docs/observability.md](docs/observability.md) for instrumentation.
+See [docs/security.md](docs/security.md) for the security model,
+[docs/observability.md](docs/observability.md) for instrumentation, and
+[docs/forks.md](docs/forks.md) for temporary upstream forks and exit criteria.
 
 | Area | Factory home cluster |
 | --- | --- |
