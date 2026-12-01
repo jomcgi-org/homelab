@@ -5356,3 +5356,50 @@ func TestPriorStateReplayRetriesRateLimit(t *testing.T) {
 		t.Fatalf("retry head=%s unknown=%q err=%v state=%+v", retryHead, unknown, err, got)
 	}
 }
+
+type historyProbe struct {
+	GitHub
+	calls  int
+	failed bool
+}
+
+func (p *historyProbe) PullRequestHeads(context.Context, string, int, github.CheckRunFilter) (*github.HeadHistory, error) {
+	p.calls++
+	if p.failed {
+		return nil, errors.New("history unavailable")
+	}
+	return &github.HeadHistory{}, nil
+}
+
+func TestPriorHistoryRetryDelayAndReset(t *testing.T) {
+	h := newHarness(t)
+	now := time.Unix(100, 0)
+	h.cfg.Now = func() time.Time { return now }
+	e := h.engine()
+	reader := &historyProbe{GitHub: e.gh, failed: true}
+	e.gh = reader
+	read := func(wantCall bool) {
+		t.Helper()
+		before := reader.calls
+		_, _, _, err := e.previousState(context.Background(), &e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: shaA})
+		if (reader.calls > before) != wantCall || (err != nil) != reader.failed {
+			t.Fatalf("time %v: calls %d -> %d, err %v", now, before, reader.calls, err)
+		}
+	}
+	read(true)
+	read(true)
+	for _, delay := range []time.Duration{1, 2, 4, 8, 8} {
+		now = now.Add(delay*time.Minute - time.Second)
+		read(false)
+		now = now.Add(time.Second)
+		read(true)
+	}
+	now = now.Add(8 * time.Minute)
+	reader.failed = false
+	read(true)
+	reader.failed = true
+	read(true)
+	read(true)
+	now = now.Add(time.Minute)
+	read(true)
+}
