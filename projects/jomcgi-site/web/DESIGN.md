@@ -102,12 +102,13 @@ State in the PR how the change meets each one that applies.
 Requirement 1 asks for a reason for each piece that is not an Astryx
 component. These stay, for these reasons (HOME-965):
 
-| Piece                                        | Reason                                                                                                                 |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Pull-request glyph in `LinkRow`              | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.   |
-| Issue history rail (`ol.timeline`)           | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`. |
-| Factory floor squares                        | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                      |
-| Site header menus (`details` in `Shell.tsx`) | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.             |
+| Piece                                        | Reason                                                                                                                                    |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Pull-request glyph in `LinkRow`              | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.                      |
+| Issue history rail (`ol.timeline`)           | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`.                    |
+| Factory floor squares                        | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                                         |
+| Tool-call folds in a turn (`details.tool`)   | Each fold holds raw tool input and output as preformatted text; a native `details` keeps it out of the page until opened, with no script. |
+| Site header menus (`details` in `Shell.tsx`) | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                |
 
 ## Rules
 

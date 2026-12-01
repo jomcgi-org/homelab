@@ -890,8 +890,8 @@ function SessionFold({
     </div>
   );
 }
-/** Each pull request the timeline names, in the order it first appears,
- * with what happened to it. */
+/** Each pull request the snapshot or the timeline names, in the order of
+ * its first event, with what happened to it. */
 function pullRequests(issue: Issue) {
   const found = new Map<
     number,
@@ -917,7 +917,20 @@ function pullRequests(issue: Issue) {
     }
     found.set(event.prNumber, pr);
   }
-  return [...found].map(([number, pr]) => {
+  // Order by each PR's first event; a PR with none keeps the list's order
+  // after them.
+  const first = new Map<number, number>();
+  for (const event of issue.timeline)
+    if ("prNumber" in event && !first.has(event.prNumber))
+      first.set(event.prNumber, Date.parse(event.at));
+  const ordered = [...found].sort(([a], [b]) => {
+    const x = first.get(a);
+    const y = first.get(b);
+    if (x === undefined || y === undefined)
+      return x === y ? 0 : x === undefined ? 1 : -1;
+    return x - y;
+  });
+  return ordered.map(([number, pr]) => {
     const rounds =
       pr.rounds === 1 ? "one review round" : `${pr.rounds} review rounds`;
     // The snapshot records events, not a pull request's current state, so
@@ -1051,7 +1064,7 @@ export function IssuePage({
             {timelineRows(issue.timeline).map((row) =>
               row.kind === "event" ? (
                 <li
-                  key={`${row.event.kind}-${row.event.at}-${"prNumber" in row.event ? row.event.prNumber : ""}-${row.event.text}`}
+                  key={`${row.event.kind}-${row.event.at}-${"prNumber" in row.event ? row.event.prNumber : ""}-${"round" in row.event ? row.event.round : ""}-${row.event.text}`}
                   data-kind={row.event.kind}
                 >
                   <time dateTime={row.event.at}>
