@@ -25,6 +25,7 @@ Chart.yaml, which holds in the repo and in the runfiles tree alike.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -598,6 +599,47 @@ def test_factory_renders_gateway():
     assert ("Deployment", CLUSTER) in kinds
 
 
+def test_factory_worker_log_boundary():
+    factory = _chart_dir().parents[3] / "factory"
+    manifests = subprocess.check_output(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            os.environ.get("FACTORY_CHART", str(factory / "chart")),
+            "--namespace",
+            "kagent",
+            "--values",
+            os.environ.get("DEPLOY_VALUES", str(factory / "deploy/values.yaml")),
+        ],
+        text=True,
+        timeout=120,
+    )
+    namespaces = {
+        doc["metadata"]["namespace"]
+        for doc in yaml.safe_load_all(manifests)
+        if doc and doc["kind"] == "WorkerPool"
+    }
+    assert namespaces
+    config = _named_collector_config(_render_overlay("values-factory"), LOGS)
+    receiver = config["receivers"]["file_log"]
+
+    def collects(namespace):
+        path = f"/var/log/pods/{namespace}_example_uid/app/0.log"
+        return any(
+            fnmatch.fnmatchcase(path, g) for g in receiver["include"]
+        ) and not any(fnmatch.fnmatchcase(path, g) for g in receiver["exclude"])
+
+    assert not {ns for ns in namespaces if collects(ns)}
+    assert collects("ordinary-app")
+    pipeline = config["service"]["pipelines"]["logs"]
+    assert pipeline["receivers"] == ["file_log"]
+    assert "filter/severity" in pipeline["processors"]
+    assert config["processors"]["filter/severity"]["logs"]["log_record"] == [
+        "log.severity_number < 13"
+    ]
+
+
 def test_factory_node_agent_pipelines():
     docs = _render_overlay("values-factory")
     config = _named_collector_config(docs, LOGS)
@@ -654,6 +696,10 @@ def test_factory_node_agent_pipelines():
             "hindsight-discord",
             "factory-r-homelab",
             "factory-r-homelab-review",
+            "factory-r-homelab-planner",
+            "factory-discord-operator",
+            "discord-explorer",
+            "discord-unsafe",
             "factory-discord-agent",
             "factory-discord",
             "discord-1501965852042330302",

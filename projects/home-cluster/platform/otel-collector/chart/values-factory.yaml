@@ -98,6 +98,10 @@ logs:
     - hindsight-discord
     - factory-r-homelab
     - factory-r-homelab-review
+    - factory-r-homelab-planner
+    - factory-discord-operator
+    - discord-explorer
+    - discord-unsafe
     - factory-discord-agent
     - factory-discord
     - discord-1501965852042330302
