@@ -98,9 +98,9 @@ the original `/var/lib/ate` tree must leave more than 10% of nodefs free.
 The tree must fit in the formatted image in both bytes and inodes. The
 bootstrap checks capacity before stopping k3s. A smaller existing image
 grows online to 32 GiB (`fallocate`, `losetup -c`, `resize2fs`) after the
-same host check. Run step 2 from node-1,
-check that each server rejoins healthy before continuing, then verify audit
-events from each server in Honeycomb.
+same host check. Run step 2 from the first node, check that each server
+rejoins healthy before continuing, then verify audit events from each
+server in Honeycomb.
 
 To upgrade k3s or gVisor, change the pins in `nodes/install-node.sh` and rerun
 step 2. It restarts one node at a time.
