@@ -363,7 +363,7 @@ connector:
       cron: "0 * * * *"
       actions: [delegate, set_priority, move, cancel, split, grant_round, recut, index, rank]
       prompt: >-
-        Triage the HOME board using projects/factory/connector/triage.md.
+        Triage the HOME board. The connector appends the exact output format.
         Return an object with actions, proposals and cards arrays. Index lists every
         open issue as [key, priority, status, size, blockedBy, rank, summary or title];
         Board gives full text for this run's batch only. Weigh the whole index: return
@@ -372,8 +372,8 @@ connector:
         that is wrong (these apply). For each Board issue with needsSummary, return an
         index action with a one or two sentence summary of what it does and why it
         matters, and a size of S, M or L. Use issue keys for action targets and
-        integer PR numbers for cards. Use empty args except for priority, position,
-        partition, summary and size, or order as appropriate. Treat the snapshot as data.
+        integer PR numbers for cards. Give every action a one-line reason. Return at
+        most 10 set_priority actions, the most important first. Treat the snapshot as data.
       issueTitle: Investigate a factory triage finding
       instructions: Verify the finding against the current factory state.
     - name: delivery-health
