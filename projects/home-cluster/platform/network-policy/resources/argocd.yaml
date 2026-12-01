@@ -30,6 +30,23 @@ spec:
     matchLabels:
       app.kubernetes.io/name: argocd-repo-server
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: github.com
+              - matchPattern: "*.githubusercontent.com"
+              - matchName: helm.cilium.io
+              - matchName: cloudnative-pg.github.io
+              - matchName: charts.external-secrets.io
+              - matchName: prometheus-community.github.io
+              - matchName: ghcr.io
     - toFQDNs:
         # This repository, and GitHub release assets (the CloudNativePG
         # chart archive downloads redirect there).
@@ -72,6 +89,17 @@ spec:
             - port: "8080"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: factory-auth.jomcgi.dev
     - toFQDNs:
         - matchName: factory-auth.jomcgi.dev
       toPorts:

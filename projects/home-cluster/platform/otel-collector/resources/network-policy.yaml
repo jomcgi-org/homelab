@@ -11,6 +11,17 @@ spec:
       app.kubernetes.io/instance: otel-collector
       app.kubernetes.io/component: logs
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.honeycomb.io
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:
@@ -49,6 +60,17 @@ spec:
       app.kubernetes.io/instance: otel-collector
       app.kubernetes.io/component: cluster
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.honeycomb.io
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:
@@ -90,6 +112,17 @@ spec:
             - port: "4317"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.honeycomb.io
     - toFQDNs:
         - matchName: api.honeycomb.io
       toPorts:

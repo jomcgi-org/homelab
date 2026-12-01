@@ -25,6 +25,21 @@ spec:
             - port: "9000"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: github.com
+              - matchName: api.github.com
+              - matchName: oauth2.googleapis.com
+              - matchName: www.googleapis.com
+              - matchName: discord.com
     - toFQDNs:
         - matchName: github.com
       toPorts:
@@ -82,6 +97,19 @@ spec:
       app.kubernetes.io/name: authentik
       app.kubernetes.io/component: worker
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: accounts.google.com
+              - matchName: www.googleapis.com
+              - matchName: token.actions.githubusercontent.com
     # OAuthSourceSerializer validates discovery documents and fetches JWKS.
     - toFQDNs:
         - matchName: accounts.google.com

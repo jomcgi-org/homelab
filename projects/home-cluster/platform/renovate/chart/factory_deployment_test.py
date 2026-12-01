@@ -290,7 +290,26 @@ def test_factory_egress_matches_the_job_and_keeps_other_traffic_denied():
     assert not spec.get("ingress")
     names = set()
     patterns = set()
-    for rule in spec["egress"]:
+    dns, *external = spec["egress"]
+    assert dns == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "kube-system",
+                    "k8s:k8s-app": "kube-dns",
+                }
+            }
+        ],
+        "toPorts": [
+            {
+                "ports": [{"port": "53", "protocol": "ANY"}],
+                "rules": {
+                    "dns": [peer for rule in external for peer in rule["toFQDNs"]]
+                },
+            }
+        ],
+    }
+    for rule in external:
         assert set(rule) == {"toFQDNs", "toPorts"}
         assert rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
         for fqdn in rule["toFQDNs"]:

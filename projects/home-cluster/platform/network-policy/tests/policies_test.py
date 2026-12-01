@@ -1,6 +1,7 @@
 # invariant: PLAT-16
 """API server egress in the factory platform manifests and Helm releases."""
 
+import fnmatch
 import os
 from pathlib import Path
 import subprocess
@@ -77,3 +78,21 @@ def test_rendered_api_ports(release, chart):
         text=True,
     )
     assert assert_api_ports(rendered)
+
+
+def test_argocd_dns_matches_only_declared_destinations():
+    policies = PLATFORM / "network-policy/resources/argocd.yaml"
+    for policy in yaml.safe_load_all(policies.read_text()):
+        egress = policy["spec"]["egress"]
+        declared = [fqdn for rule in egress for fqdn in rule.get("toFQDNs", [])]
+        if declared:
+            entries = [
+                entry
+                for rule in egress
+                for port in rule.get("toPorts", [])
+                for entry in port.get("rules", {}).get("dns", [])
+            ]
+            assert entries == declared
+            for entry in entries:
+                pattern = next(iter(entry.values()))
+                assert not fnmatch.fnmatchcase("unrelated.example.org", pattern)
