@@ -213,5 +213,5 @@ func hasChoiceText(block ast.Node, source []byte, recommended bool) bool {
 	if recommended {
 		label = strings.TrimSpace(strings.TrimSuffix(label, "(Recommended)"))
 	}
-	return label != ""
+	return label != "" && !strings.Contains(label, "(Recommended)")
 }
