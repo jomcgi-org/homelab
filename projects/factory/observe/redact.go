@@ -14,11 +14,12 @@ type secretPattern struct {
 	repl string
 }
 
+// privateKeyBlock also matches an unterminated PEM block through the end of the text.
+var privateKeyBlock = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+
 // secretPatterns match secret-shaped text. A replacement keeps only the
 // text that names the secret, never its value.
 var secretPatterns = []secretPattern{
-	// PEM private key blocks, and an unterminated one to the end of the text.
-	{regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`), Redacted},
 	// JWTs (header.payload.signature, base64url).
 	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}`), Redacted},
 	// Authorization schemes.
@@ -60,6 +61,10 @@ var tokenRun = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
 // high-entropy tokens. Hex strings (digests, commit SHAs, trace IDs) and
 // UUIDs stay: they are not secrets and a rollout answer needs them.
 func Redact(s string) string {
+	return redactCredentials(privateKeyBlock.ReplaceAllString(s, Redacted))
+}
+
+func redactCredentials(s string) string {
 	for _, p := range secretPatterns {
 		s = p.re.ReplaceAllString(s, p.repl)
 	}

@@ -250,6 +250,7 @@ func TestLogsRedactBeforeSelection(t *testing.T) {
 		name, raw, grep string
 		want            []string
 	}{
+		{"empty field", "2026-12-01T12:00:00Z password=\n2026-12-01T12:00:01Z ready", "ready", []string{"2026-12-01T12:00:01Z ready"}},
 		{"hidden marker", "retry password=synthetic-marker", "marker", nil},
 		{"adjacent word", "retry password=synthetic-marker", "RETRY", []string{"retry password=" + Redacted}},
 		{"multiline key", "before\n-----BEGIN " + "PRIVATE KEY-----\nsynthetic-body\n-----END " + "PRIVATE KEY-----\nafter", "", []string{"before", Redacted, "after"}},
