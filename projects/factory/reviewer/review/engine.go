@@ -75,6 +75,7 @@ type GitHub interface {
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
 	PullRequestQueue(ctx context.Context, repo string, number int) (*github.PullRequestQueue, error)
 	EnqueuePullRequest(ctx context.Context, repo, nodeID, headSHA string) (string, error)
+	MergeGroupHeads(ctx context.Context, repo, branch string) (map[string]bool, error)
 	MergeQueueEntries(ctx context.Context, repo, branch string) ([]github.MergeQueueEntry, error)
 	CitedPullRequest(ctx context.Context, repo string, number int) (*github.CitedPullRequest, error)
 	RulesReader
@@ -112,8 +113,10 @@ type Binding struct {
 	closedScanDone         bool
 	closedScanSince        time.Time
 	closedScanAfter        time.Time
-	emptyQueueUntil        time.Time
-	emptyQueuePRs          map[int]queuePollPR
+	queueRefreshAt         time.Time
+	queuePRs               map[int]queuePollPR
+	queueHeads             map[string]bool
+	queueEntries           []github.MergeQueueEntry
 	closedPages            map[int]string
 	closedFinished         map[int]bool
 	Name                   string
@@ -4387,8 +4390,6 @@ type queuePollPR struct {
 // the earlier pass. The group's other PRs are ahead of it in the queue and
 // carry their own groups.
 func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun) {
-	// Only an empty queue can wait for discovery. A known group must always
-	// have its approval revalidated, including when the PR listing failed.
 	stamp := make(map[int]queuePollPR, len(prs))
 	for _, pr := range prs {
 		run := reviews[pr.Number]
@@ -4399,19 +4400,29 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 		}
 	}
 	now := e.cfg.Now()
-	if reviews != nil && now.Before(b.emptyQueueUntil) && maps.Equal(stamp, b.emptyQueuePRs) {
-		return
-	}
-	b.emptyQueueUntil = time.Time{}
 	repo := b.repo()
-	entries, err := e.gh.MergeQueueEntries(ctx, repo, b.BaseBranch)
-	if err != nil {
-		e.ghError(ctx, e.log.With("binding", b.Name, "repo", repo), b, "merge_queue", err)
-		return
-	}
-	if len(entries) == 0 && reviews != nil {
-		b.emptyQueueUntil = now.Add(5 * time.Minute)
-		b.emptyQueuePRs = stamp
+	heads, refErr := e.gh.MergeGroupHeads(ctx, repo, b.BaseBranch)
+	entries := b.queueEntries
+	if refErr != nil || reviews == nil || !now.Before(b.queueRefreshAt) || !maps.Equal(stamp, b.queuePRs) || !maps.Equal(heads, b.queueHeads) {
+		var err error
+		entries, err = e.gh.MergeQueueEntries(ctx, repo, b.BaseBranch)
+		b.queueRefreshAt = time.Time{}
+		if err != nil {
+			e.ghError(ctx, e.log.With("binding", b.Name, "repo", repo), b, "merge_queue", err)
+			return
+		}
+		confirmed := map[string]bool{}
+		for _, entry := range entries {
+			if entry.HeadCommit != "" {
+				confirmed[entry.HeadCommit] = true
+			}
+		}
+		// A ref change can race the GraphQL read. Retry discovery next poll
+		// unless both snapshots agree on the group commits.
+		if refErr == nil && maps.Equal(confirmed, heads) {
+			b.queueRefreshAt = now.Add(5 * time.Minute)
+			b.queuePRs, b.queueHeads, b.queueEntries = stamp, heads, entries
+		}
 	}
 	if len(e.groups) > maxGroups {
 		clear(e.groups)
