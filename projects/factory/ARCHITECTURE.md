@@ -844,6 +844,47 @@ with a two-second timeout.
 factory chart owns the connector Service and its ingress policy. The edge's
 sign-in and route stay unchanged.
 
+#### Control centre design
+
+Factory-landing opens to Needs you on mobile. Four labelled links switch pages.
+Cards stack in one column and open full-width detail. Wider screens can show
+the list beside the selected item. [Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-956#comment-13667)
+
+| Page | Data and interaction |
+| --- | --- |
+| Needs you | HOME assignments and ordered choices from the connector status snapshot. Open the issue or pick a choice from its displayed revision. |
+| Now | Active connector work items, PR checks and current sessions. Open private transcript detail for a single coder or reviewer session. |
+| Queue | Pending HOME delegations, connector admission state and GitHub merge queue state. Show what each item is waiting for. |
+| Health | Connector snapshot age, writer availability and factory service health from monitoring. Show the last successful refresh when a source is unavailable. |
+
+For Now, the proposed connector feed reads redacted kagent session events.
+Landing streams them in sequence to the authenticated detail view, resumes
+after the last displayed event on reconnect and closes on session completion.
+Keep transcript content out of the shared status snapshot.
+
+For every action below, landing must match the edge-authenticated subject to
+Joe's configured Authentik subject and check the origin. The connector must
+verify the projected token's audience and exact landing subject
+`system:serviceaccount:factory-landing:factory-landing`. Tokens stay on the
+server. Send the revision Joe saw in a quoted `If-Match`. On conflict, refresh
+and require a new selection. The [pick proxy](../factory-landing/server.mjs)
+exists today. The two session routes and their audiences are proposed.
+
+| Action | Connector endpoint | Token audience | Revision and effect |
+| --- | --- | --- | --- |
+| Pick | `POST /decide` | `factory-decide` | Compare the shown choiceRevision with the current choice list before recording the pick. |
+| Steer | `POST /steer` | `factory-steer` | Match the shown work-item revision and active coder session ID. Record the direction on HOME before delivering text only to that coder. |
+| Stop | `POST /stop` | `factory-stop` | Match the shown revision and active session ID before recording the request on HOME and stopping that session. A replacement session requires a fresh request. |
+
+Each step fits one PR:
+
+1. Build the four read-only pages against the status snapshot, marking unavailable fields.
+2. Supply queue and health detail in the connector read model.
+3. Add authenticated live transcript detail with cursor recovery.
+4. Connect the revision-bound pick flow to Needs you.
+5. Add queued steering using the [session-control spike](connector/session-control.md). A busy coder refuses a second send. Show the direction as queued, bind it to the HOME issue and coder attempt, and deliver it at the next turn boundary with a stable message ID. Expire it on handoff and keep the text out of the review prompt.
+6. Add revision-bound stop. Persist stop intent before cancelling the bound task, poll until terminal, then delete the owned session. Keep showing stopping during reconciliation and verify worker capacity after cleanup before claiming the worker is free.
+
 ### Authentication
 
 The factory edge checks operator membership on every protected browser request.
@@ -1148,6 +1189,7 @@ state remain in factory-db for inspection.
 
 | Direction | Tracks | State |
 | --- | --- | --- |
+| Build the factory-landing control centre in single-PR steps. | [HOME-957](https://factory-plan.jomcgi.dev/factory/issue/HOME-957) | designed |
 | Let Joe triage from Discord or start urgent work on reserved capacity. | [HOME-314](https://factory-plan.jomcgi.dev/factory/issue/HOME-314) | step 1 enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L479-L480) (`discord.operator.enabled: true`) |
 | Deliver private goal-assessment reasons to the delivery owner. | [HOME-251](https://factory-plan.jomcgi.dev/factory/issue/HOME-251) | private reasons enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L403-L404) (`reviewer.goalReasons.enabled: true`) |
 | Verify the factory App author when adopting a PR. | [#7920](https://github.com/jomcgi-org/homelab/issues/7920) | live |
