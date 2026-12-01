@@ -105,20 +105,8 @@ func runReaper(log *slog.Logger) error {
 			if err != nil {
 				log.Error("worker reaper scan", "error", err)
 			}
-			// The connector holds a send until its pool has a free worker. It
-			// reads this row, so a stale or failed census writes none and the
-			// row ages out to "unknown".
-			if census, fresh := demand.Latest(); lease != nil && fresh {
-				if err := reaper.RecordCapacity(pass, lease, client, poolList, census.Busy); errors.Is(err, reaper.ErrNotLeader) {
-					lease.Close()
-					lease = nil
-				} else if err != nil {
-					log.Error("worker pool capacity", "error", err)
-				}
-				// Idle workers go first when the autoscaler lowers replicas.
-				if err := reaper.ProtectBusyWorkers(pass, client, poolList, census.Pods); err != nil {
-					log.Error("worker deletion cost", "error", err)
-				}
+			if lease != nil {
+				lease = lease.ApplyCensus(pass, log, client, poolList, demand)
 			}
 		}
 		cancel()
