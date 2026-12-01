@@ -31,7 +31,22 @@ RUNTIME_VALUE = re.compile(
 )
 
 
-def matches(label, pattern, content):
+# The UKV wire contract identifies an anonymous Met Office public dataset.
+# https://github.com/jomcgi-org/homelab/pull/7570
+UKV_SOURCE = "s3" + "://met-office-atmospheric-model-data/uk-deterministic-2km/"
+PUBLIC_UKV_LINES = {
+    "projects/hikes/ukv/sampler.py": f'SOURCE = "{UKV_SOURCE}"',
+    "projects/hikes/ukv/testdata/summits.json": f'  "source": "{UKV_SOURCE}",',
+}
+
+
+def matches(label, pattern, content, path):
+    if label == "S3 bucket URI" and path in PUBLIC_UKV_LINES:
+        return any(
+            pattern.search(line)
+            for line in content.splitlines()
+            if line != PUBLIC_UKV_LINES[path]
+        )
     if label != "secret env var assignment":
         return pattern.search(content)
     # The shared assignment regex consumes the first character of the value.
@@ -49,7 +64,9 @@ def git(*args):
 
 
 def report(path, content):
-    labels = [label for label, pattern in RULES if matches(label, pattern, content)]
+    labels = [
+        label for label, pattern in RULES if matches(label, pattern, content, path)
+    ]
     if labels:
         if any(pattern.search(path) for _, pattern in RULES):
             path = "[redacted path]"

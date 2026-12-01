@@ -187,3 +187,28 @@ def test_only_listed_vendored_renders_skip_the_scan(tmp_path, monkeypatch):
     assert output.returncode == 1, text
     assert "operator.yaml': S3 bucket URI" in text
     assert "crds.yaml" not in text
+
+
+def test_ukv_exception_requires_exact_file_and_line(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "test@example.org")
+    git("commit", "--allow-empty", "-m", "base")
+    sampler = tmp_path / "projects/hikes/ukv/sampler.py"
+    sampler.parent.mkdir(parents=True)
+    source = "s3" + "://met-office-atmospheric-model-data/uk-deterministic-2km/"
+    line = f'SOURCE = "{source}"'
+    for path, value, expected in (
+        (sampler, line, 0),
+        (sampler, line.replace("2km/", "2km/private/"), 1),
+        (tmp_path / "other.py", line, 1),
+    ):
+        path.write_text(value + "\n")
+        git("add", ".")
+        git("commit", "-m", "fixture")
+        assert run_scan().returncode == expected
