@@ -236,7 +236,7 @@ func TestUnrepliedAndMarkReplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Pending: not listed, and cannot be marked.
-	if list, err := store.Unreplied(ctx, []string{guild}); err != nil || len(list) != 0 {
+	if list, err := store.Unreplied(ctx, []string{guild}, 0); err != nil || len(list) != 0 {
 		t.Fatalf("pending listed: %v %v", list, err)
 	}
 	if err := store.MarkReplied(ctx, st.ID); err == nil {
@@ -248,17 +248,20 @@ func TestUnrepliedAndMarkReplied(t *testing.T) {
 	if _, err := admin.Exec(`UPDATE bosun_request SET state = 'done' WHERE id = $1`, st.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list, err := store.Unreplied(ctx, []string{"999"}); err != nil || len(list) != 0 {
+	if list, err := store.Unreplied(ctx, []string{"999"}, 0); err != nil || len(list) != 0 {
 		t.Fatalf("other server listed: %v %v", list, err)
 	}
-	list, err := store.Unreplied(ctx, []string{guild})
+	if list, err := store.Unreplied(ctx, []string{guild}, st.ID); err != nil || len(list) != 0 {
+		t.Fatalf("listed at cursor: %v %v", list, err)
+	}
+	list, err := store.Unreplied(ctx, []string{guild}, 0)
 	if err != nil || len(list) != 1 || list[0].TicketURL != "https://factory-plan.jomcgi.dev/factory/issue/HOME-951" || list[0].Message != "9" {
 		t.Fatalf("unreplied = %+v %v", list, err)
 	}
 	if err := store.MarkReplied(ctx, st.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := store.Unreplied(ctx, []string{guild}); len(list) != 0 {
+	if list, _ := store.Unreplied(ctx, []string{guild}, 0); len(list) != 0 {
 		t.Fatal("still listed after reply")
 	}
 }

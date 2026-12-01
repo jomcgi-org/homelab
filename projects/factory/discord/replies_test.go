@@ -3,10 +3,12 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -99,5 +101,77 @@ func TestRequestRepliesAnswerOnceInAllowedServers(t *testing.T) {
 	// deleted channel does not hold the later replies.
 	if strings.Join(sent, " ") != "/replies/1/sent /replies/2/sent /replies/3/sent /replies/4/sent" {
 		t.Fatalf("sent = %v", sent)
+	}
+}
+
+func TestRequestRepliesRetryBlockedWindow(t *testing.T) {
+	for _, blocked := range []int{1, 20} {
+		t.Run(strconv.Itoa(blocked), func(t *testing.T) {
+			sent := map[int]bool{}
+			posts := map[string]int{}
+			recovered := false
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/replies":
+					after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+					var rows []RequestReply
+					next := 0
+					for id := after + 1; id <= blocked+1; id++ {
+						if sent[id] {
+							continue
+						}
+						channel := strconv.Itoa(id)
+						rows = append(rows, RequestReply{ID: int64(id), Guild: "100", Channel: channel, Message: channel})
+						if len(rows) == 20 {
+							next = id
+							break
+						}
+					}
+					json.NewEncoder(w).Encode(map[string]any{"replies": rows, "next": next})
+				case strings.HasPrefix(r.URL.Path, "/replies/"):
+					var id int
+					fmt.Sscanf(r.URL.Path, "/replies/%d/sent", &id)
+					sent[id] = true
+				case r.URL.Path == "/users/@me":
+					io.WriteString(w, `{"id":"9"}`)
+				default:
+					parts := strings.Split(r.URL.Path, "/")
+					channel := parts[2]
+					id, _ := strconv.Atoi(channel)
+					if !recovered && id <= blocked && (id%2 == 1 && len(parts) == 3 || id%2 == 0 && r.Method == "POST") {
+						w.WriteHeader(403)
+					} else if len(parts) == 3 {
+						io.WriteString(w, `{"guild_id":"100"}`)
+					} else if r.Method == "GET" {
+						io.WriteString(w, "[]")
+					} else {
+						posts[channel]++
+					}
+				}
+			}))
+			defer api.Close()
+			q := RequestReplies{URL: api.URL, REST: &REST{Base: api.URL, Token: func() (string, error) { return "test", nil }}, Allowed: func(g string) bool { return g == "100" }, Log: slog.Default()}
+			poll := func() {
+				t.Helper()
+				if err := q.Poll(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			poll()
+			if blocked == 20 {
+				poll()
+			}
+			if len(sent) != 1 || !sent[blocked+1] || posts[strconv.Itoa(blocked+1)] != 1 {
+				t.Fatalf("before recovery: sent=%v posts=%v", sent, posts)
+			}
+			recovered = true
+			poll()
+			poll()
+			for id := 1; id <= blocked+1; id++ {
+				if !sent[id] || posts[strconv.Itoa(id)] != 1 {
+					t.Fatalf("after recovery: sent=%v posts=%v", sent, posts)
+				}
+			}
+		})
 	}
 }

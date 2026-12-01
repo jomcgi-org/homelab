@@ -14,7 +14,7 @@ import (
 // MCP path is the egress gateway's.
 type Replies struct {
 	Store interface {
-		Unreplied(ctx context.Context, servers []string) ([]Reply, error)
+		Unreplied(ctx context.Context, servers []string, after int64) ([]Reply, error)
 		MarkReplied(ctx context.Context, id int64) error
 	}
 	Servers []string
@@ -29,7 +29,16 @@ func (h *Replies) Register(mux *http.ServeMux) {
 
 func (h *Replies) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	out, err := h.Store.Unreplied(r.Context(), h.Servers)
+	var after int64
+	if raw := r.URL.Query().Get("after"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		after = id
+	}
+	out, err := h.Store.Unreplied(r.Context(), h.Servers, after)
 	if err != nil {
 		h.Log.Error("replies failed", "err", err)
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -39,7 +48,11 @@ func (h *Replies) list(w http.ResponseWriter, r *http.Request) {
 		out = []Reply{}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"replies": out})
+	var next int64
+	if len(out) == maxReplies {
+		next = out[len(out)-1].ID
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"replies": out, "next": next})
 }
 
 func (h *Replies) sent(w http.ResponseWriter, r *http.Request) {
