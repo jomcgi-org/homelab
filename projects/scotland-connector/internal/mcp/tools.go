@@ -33,6 +33,12 @@ func readOnly(title string) Annotations {
 // Tools is the fixed tool list, in a deterministic order.
 var Tools = []Tool{
 	{
+		Name: "outlook", Title: "Compare Scottish stargazing months",
+		Description: "Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"lat":{"type":"number","minimum":54.5,"maximum":61},"lon":{"type":"number","minimum":-9,"maximum":-0.5},"radius_km":{"type":"number","minimum":1,"maximum":100,"default":30},"from":{"type":"string","format":"date"},"to":{"type":"string","format":"date"}},"required":["lat","lon"],"additionalProperties":false}`),
+		Annotations: readOnly("Compare Scottish stargazing months"),
+	},
+	{
 		Name: "light", Title: "Find Scottish light and night-sky windows",
 		Description: "Sunrise, sunset, twilight, golden and blue light, moon rise/set and phase, and Milky Way core above the horizon in nautical darkness at a Scottish point. Local civil dates, up to seven days, at most 13 days ahead. Cloud describes only supporting clear twilight-dark hourly samples at the nearest snapshot site within min(radius_km,30) km. Unsupported portions, including daylight, remain unknown; night suitability is separate.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"lat":{"type":"number","minimum":54.5,"maximum":61},"lon":{"type":"number","minimum":-9,"maximum":-0.5},"radius_km":{"type":"number","minimum":1,"maximum":100,"default":30},"from":{"type":"string","format":"date","description":"First Europe/London civil date, today by default, at most 13 days ahead."},"to":{"type":"string","format":"date","description":"Inclusive last civil date, three-day default and seven-day maximum; no later than 13 days ahead."}},"required":["lat","lon"],"additionalProperties":false}`),
@@ -128,6 +134,12 @@ func call(svc *connector.Service, name string, args json.RawMessage) (*connector
 		args = json.RawMessage(`{}`)
 	}
 	switch name {
+	case "outlook":
+		var p connector.LightParams
+		if err := strictDecode(args, &p); err != nil {
+			return nil, err
+		}
+		return svc.Outlook(p)
 	case "light":
 		var p connector.LightParams
 		if err := strictDecode(args, &p); err != nil {

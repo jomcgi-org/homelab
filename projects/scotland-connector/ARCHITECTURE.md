@@ -865,3 +865,7 @@ this table when the work ships or the issue closes without it.
 | Directory listings                                | #7688  | staged, publisher authorization and live acceptance pending |
 | Near-term aurora, independent snapshot and terrain preprocessing | #7256 | staged off, live acceptance pending |
 | Light windows and scoped cloud sample support | #7367 | deployed, live acceptance pending |
+
+## Stargazing outlook
+
+Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.

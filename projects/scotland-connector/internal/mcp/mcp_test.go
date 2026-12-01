@@ -49,11 +49,11 @@ func TestAuroraListedOnlyWhenEnabled(t *testing.T) {
 		return out, r.Result["instructions"].(string)
 	}
 	off, offText := names(handler())
-	if strings.Join(off, ",") != "light,plan,check" || strings.Contains(offText, "aurora") {
+	if strings.Join(off, ",") != "outlook,light,plan,check" || strings.Contains(offText, "aurora") {
 		t.Errorf("disabled: tools %v, instructions %q", off, offText)
 	}
 	on, onText := names(auroraHandler())
-	if strings.Join(on, ",") != "light,aurora,plan,check" || onText != Instructions {
+	if strings.Join(on, ",") != "outlook,light,aurora,plan,check" || onText != Instructions {
 		t.Errorf("enabled: tools %v, instructions %q", on, onText)
 	}
 	code, _, r := post(t, handler(), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aurora","arguments":{"lat":58.44,"lon":-3.09,"at":"2026-06-15T22:00:00Z"}}}`, map[string]string{"MCP-Protocol-Version": "2025-06-18"})
@@ -125,7 +125,7 @@ func TestToolListAndAnnotations(t *testing.T) {
 			t.Errorf("%s: inputSchema %v", tool["name"], schema)
 		}
 	}
-	if strings.Join(names, ",") != "light,aurora,plan,check" {
+	if strings.Join(names, ",") != "outlook,light,aurora,plan,check" {
 		t.Fatalf("tools = %v", names)
 	}
 }
@@ -582,5 +582,25 @@ func TestReferenceDiscovery(t *testing.T) {
 				t.Fatal(r)
 			}
 		})
+	}
+}
+func TestOutlookToolParity(t *testing.T) {
+	r := callTool(t, handler(), "outlook", fixture.LightArgs)
+	if r.Error != nil || r.Result["isError"] != false {
+		t.Fatal(r)
+	}
+	env, err := fixture.Service(true).Outlook(fixture.LightParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(env)
+	var want map[string]any
+	if err := json.Unmarshal(b, &want); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, _ := json.Marshal(want)
+	gotJSON, _ := json.Marshal(r.Result["structuredContent"])
+	if string(wantJSON) != string(gotJSON) {
+		t.Fatal("MCP differs from shared service")
 	}
 }

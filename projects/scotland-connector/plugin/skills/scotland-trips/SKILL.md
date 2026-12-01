@@ -65,3 +65,7 @@ Size and effort go on `plan` as `max_duration_h`, `min_duration_h`,
 - Link each walk's `url` for the route; the connector does not carry route
   descriptions.
 - Credit the sources listed in the answer's `meta` when you summarise it.
+
+## Stargazing outlook
+
+Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.
