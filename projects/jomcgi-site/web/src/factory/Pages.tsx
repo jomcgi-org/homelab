@@ -839,7 +839,11 @@ function SessionFold({
   const [open, setOpen] = useExpanded(`session-${sessionId}`);
   const name = `Session ${sessionLabel(sessionId)}`;
   const turns = session?.turns ?? [];
-  const first = turns.find((turn) => !turn.withheld);
+  // How the session starts, from its first turn that has plain words.
+  const preview = turns
+    .filter((turn) => !turn.withheld)
+    .map((turn) => excerpt(turn.text))
+    .find(Boolean);
   const count = events.length;
   return (
     <div className="event session-fold">
@@ -856,24 +860,26 @@ function SessionFold({
           </span>
         }
       >
-        <div className="fold-body">
-          {turns.map((turn, index) => (
-            <TranscriptTurn
-              key={turn.number}
-              turn={turn}
-              level={3}
-              anchored={false}
-              showTime={turn.at !== turns[index - 1]?.at}
-            />
-          ))}
-          {!session && <NotAvailable label={name} />}
-          <p className="fold-link">
-            <a href={paths.session(sessionId)}>Open {name} on its own page</a>
-          </p>
-        </div>
+        {open && (
+          <div className="fold-body">
+            {turns.map((turn, index) => (
+              <TranscriptTurn
+                key={turn.number}
+                turn={turn}
+                level={3}
+                anchored={false}
+                showTime={turn.at !== turns[index - 1]?.at}
+              />
+            ))}
+            {!session && <NotAvailable label={name} />}
+            <p className="fold-link">
+              <a href={paths.session(sessionId)}>Open {name} on its own page</a>
+            </p>
+          </div>
+        )}
       </Collapsible>
       {/* Folded, the session says how it starts, under its name. */}
-      {first && !open && <p className="fold-excerpt">{excerpt(first.text)}</p>}
+      {!open && preview && <p className="fold-excerpt">{preview}</p>}
     </div>
   );
 }
@@ -1007,14 +1013,14 @@ export function IssuePage({
           </LinkRows>
         )}
       </header>
-      <div className="record-body record-flow">
+      <div className="record-body">
         <section className="record-text" aria-labelledby="brief-heading">
           <Heading level={2} id="brief-heading">
             Brief
           </Heading>
           <Prose text={issue.description} />
         </section>
-        <section className="record-side" aria-labelledby="timeline-heading">
+        <section aria-labelledby="timeline-heading">
           <Heading level={2} id="timeline-heading">
             History
           </Heading>
@@ -1074,6 +1080,8 @@ export function TranscriptTurn({
   anchored?: boolean;
 }) {
   const Title = `h${level}` as const;
+  // Headings inside a turn sit one level below the turn's own.
+  const Sub = `h${level + 1}` as "h3" | "h4" | "h5";
   return (
     <article
       className="turn"
@@ -1093,13 +1101,13 @@ export function TranscriptTurn({
           <p className="withheld">{withheldMessage}</p>
         ) : (
           <>
-            <Prose text={turn.text} />
+            <Prose text={turn.text} headingLevel={(level + 1) as 3 | 4 | 5} />
             {turn.toolCalls.map((tool, index) => (
               <details className="tool" key={index}>
                 <summary>Tool call: {tool.name}</summary>
-                <h3>Input</h3>
+                <Sub>Input</Sub>
                 <pre>{tool.input}</pre>
-                <h3>Output</h3>
+                <Sub>Output</Sub>
                 <pre>{tool.output}</pre>
               </details>
             ))}
@@ -1108,7 +1116,7 @@ export function TranscriptTurn({
                 className="diff"
                 aria-label={`Diff for turn ${turn.number}`}
               >
-                <h3>Diff</h3>
+                <Sub>Diff</Sub>
                 <pre>
                   {turn.diff.split("\n").map((line, index) => (
                     <span
