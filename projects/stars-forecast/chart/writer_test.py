@@ -75,3 +75,39 @@ def test_writer_without_mirror():
         rendered = yaml.safe_dump_all(docs)
         assert "R2_BUCKET" not in rendered
         assert "factory-r2-public-mirror" not in rendered
+
+
+def test_refresh_mounts_provisioned_extract():
+    rendered = subprocess.check_output(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            "stars-forecast",
+            str(Path(__file__).parent),
+            "--set",
+            "image.digest=sha256:" + "a" * 64,
+            "--set",
+            "openNamesConfigMap=scottish-settlements",
+        ]
+    )
+    refresh = next(
+        doc
+        for doc in yaml.safe_load_all(rendered)
+        if doc and doc["kind"] == "CronJob" and doc["metadata"]["name"] == "refresh"
+    )
+    pod = refresh["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    volume = next(v for v in pod["volumes"] if v["name"] == "open-names")
+    assert volume["configMap"] == {
+        "name": "scottish-settlements",
+        "items": [{"key": "places.json", "path": "places.json"}],
+    }
+    writer = pod["containers"][0]
+    assert {
+        "name": "open-names",
+        "mountPath": "/etc/open-names",
+        "readOnly": True,
+    } in writer["volumeMounts"]
+    assert {
+        "name": "OS_OPEN_NAMES_FILE",
+        "value": "/etc/open-names/places.json",
+    } in writer["env"]
