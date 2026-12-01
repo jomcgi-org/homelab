@@ -33,7 +33,7 @@ export const ProseLinksProvider = Links.Provider;
 
 /** One line that holds a JSON object: a record an agent wrote for a tool. */
 const recordPattern = /^\s*\{".*\}\s*$/;
-const fencePattern = /^\s*```/;
+const fencePattern = /^\s*(?:```|~~~)/;
 
 /** A record line reads as code, not as a paragraph of punctuation. */
 function fenceRecords(text: string): string {
@@ -98,6 +98,8 @@ export function Prose({
           </Link>
         );
       },
+      // An image would load from an address the text chose: its words stay.
+      image: ({ alt }: { alt: string }) => <>{alt}</>,
     }),
     [links],
   );
