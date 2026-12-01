@@ -327,6 +327,14 @@ connector:
     # 2026-11-20, so the bound covers a slow schedule too. A held send is not
     # issued, so no lease runs on it.
     workerWait: 5m
+    # A coder's gVisor sandbox can die during a tool call. kagent leaves the
+    # call open, so the slot is free only when toolLease ends: on 2026-12-01
+    # about 16 dead sessions held a coder slot for an hour each (HOME-141).
+    # 35 min still covers a 30 min `ci` run. forceDelete gives kagent 3 min,
+    # not 10, to confirm the cancellation. The real fix is to detect a
+    # crashed runtime.
+    toolLease: 35m
+    forceDelete: 3m
   # PR bodies link the itsaplan run page. The page stays behind Authentik;
   # only the URL is public (HOME-119).
   links:
