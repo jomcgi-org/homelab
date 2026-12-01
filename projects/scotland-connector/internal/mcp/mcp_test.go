@@ -251,6 +251,9 @@ func TestPlanToolCall(t *testing.T) {
 		t.Fatalf("result %v", r.Result)
 	}
 	sc := r.Result["structuredContent"].(map[string]any)
+	if cutoff := sc["data"].(map[string]any)["hourly_until"]; cutoff != "2026-10-21T14:20:00Z" {
+		t.Fatalf("hourly_until = %v", cutoff)
+	}
 	days := sc["data"].(map[string]any)["days"].([]any)
 	if len(days) != 1 || sc["meta"].(map[string]any)["api_version"] != "v1" {
 		t.Fatalf("structuredContent %v", sc)

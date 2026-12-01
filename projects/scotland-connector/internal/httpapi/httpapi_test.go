@@ -111,6 +111,9 @@ func TestEnvelopeContract(t *testing.T) {
 		if edge := rec.Header().Get("Cloudflare-CDN-Cache-Control"); edge != CacheControl.edge || strings.Contains(edge, "s-maxage") {
 			t.Fatalf("%s: cache headers %v", url, rec.Header())
 		}
+		if cutoff := body["data"].(map[string]any)["hourly_until"]; cutoff != "2026-10-21T14:20:00Z" {
+			t.Fatalf("hourly_until = %v", cutoff)
+		}
 		checkMeta(t, url, body)
 	}
 	rec, body := postCheck(t, h, checkBody)
