@@ -81,6 +81,7 @@ go_library(
         "HOME-141_refused_send_revert.sql",
         "HOME-965_issue_tags.sql",
         "HOME-993_planner_decay.sql",
+        "HOME-566_triage_delivery.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
     visibility = ["//visibility:public"],
