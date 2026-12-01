@@ -310,7 +310,7 @@ func ReviewedBlocking(text string) (critical, gate bool, others int, incomplete,
 	}
 	for _, f := range state.Blocking {
 		switch {
-		case f.ID == HumanGateID:
+		case isHumanGate(f.ID):
 			gate = true
 		default:
 			others++
@@ -318,6 +318,21 @@ func ReviewedBlocking(text string) (critical, gate bool, others int, incomplete,
 		}
 	}
 	return critical, gate, others, state.Incomplete, true
+}
+
+// isHumanGate matches the reviewer's isGate: a rule segment of the ID,
+// after an optional "path:" prefix, starts with the human-gate ID.
+func isHumanGate(id string) bool {
+	parts := strings.Split(strings.ToLower(id), ":")
+	if len(parts) > 1 {
+		parts = parts[1:]
+	}
+	for _, p := range parts {
+		if strings.HasPrefix(strings.TrimSpace(p), HumanGateID) {
+			return true
+		}
+	}
+	return false
 }
 
 // Status is a commit status, the latest per context.

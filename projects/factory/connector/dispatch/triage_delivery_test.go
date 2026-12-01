@@ -120,51 +120,71 @@ func TestTriageGrantRoundRefusesCriticalOrGate(t *testing.T) {
 }
 
 // TestTriageRecutOnCIAtCap covers Joe's 2026-12-01 decision: at the cap,
-// pr-checks failing on the head with no blocking review finding re-cuts the
-// PR in a fresh session, and a second re-cut within 7 days is refused.
+// pr-checks failing on the head re-cuts the PR in a fresh session. The
+// reviewer does not review a head with failing checks (reviewAfterChecks),
+// so the newest earlier review decides: no blocking finding re-cuts, a high
+// finding refuses. A work item out of review is refused afterwards.
 func TestTriageRecutOnCIAtCap(t *testing.T) {
-	v := newDeliveryEnv(t)
-	v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks,
-		dispatch.Check{Name: "pr-checks", StatusCreator: "buildbuddy"})
-	v.e.Release()
-	v.e = v.engine("connector-a")
-	v.delivered()
-	head := capRounds(v, 1)
-	v.gh.check(head, "semgrep-review", 200, "success")
-	v.gh.reviewerState(head, false)
-	v.gh.status(head, "pr-checks", "buildbuddy", "failure")
-	v.poll()
-	if w := v.work(101); w.ReviewRounds < 2 {
-		t.Fatalf("work item before the re-cut = %+v", w)
-	}
-	id := v.triageDeliveryAction("recut")
-	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := v.triageResult(id); got != "done" {
-		t.Fatalf("re-cut result = %s", got)
-	}
-	w := v.work(101)
-	if w.Recuts != 1 || w.RecutPR != 1 || w.ReviewRounds != 0 {
-		t.Fatalf("work item after the re-cut = %+v", w)
-	}
-	if prs := v.gh.PRs(); prs[0].pr.State != "closed" {
-		t.Fatalf("re-cut PR = %s", prs[0].pr.State)
-	}
-	sends := v.kg.Sends()
-	last := sends[len(sends)-1].msg
-	if last.ContextID != "" || !strings.Contains(last.Parts[0].Text, "pr-checks still fails on its head") {
-		t.Fatalf("re-cut send = %+v", last)
-	}
-	if got := v.triageResult(v.triageDeliveryAction("recut")); got != "pending" {
-		t.Fatalf("new action = %s", got)
-	}
-	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
-		t.Fatal(err)
-	}
-	var refused int
-	if err := v.st.DB.QueryRow(`SELECT count(*) FROM triage_action WHERE op='recut' AND result='refused'`).Scan(&refused); err != nil || refused != 1 {
-		t.Fatalf("second re-cut refused = %d: %v", refused, err)
+	for _, earlier := range []string{"clean", "high"} {
+		t.Run(earlier, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].Review.MaxRecuts = 2
+			v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks,
+				dispatch.Check{Name: "pr-checks", StatusCreator: "buildbuddy"})
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			head := capRounds(v, 1)
+			for _, sha := range []string{"sha-1", "sha-2"} {
+				if earlier == "clean" {
+					v.gh.reviewerState(sha, false)
+				} else {
+					v.gh.reviewerState(sha, false, "high")
+				}
+			}
+			// The connector records a verdict when it polls a reviewed head.
+			for i, sha := range []string{"sha-1", "sha-2"} {
+				if _, err := v.st.DB.Exec(`INSERT INTO review_verdict(pull_request_id,head_sha,number,conclusion,title,summary,completed_at)
+ SELECT id,$1,number,'failure','t','s',now()+make_interval(secs=>$2) FROM pull_request WHERE number=1
+ ON CONFLICT (pull_request_id,head_sha) DO UPDATE SET completed_at=excluded.completed_at`, sha, i); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.gh.status(head, "pr-checks", "buildbuddy", "failure")
+			v.poll()
+			id := v.triageDeliveryAction("recut")
+			if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if earlier == "high" {
+				if got := v.triageResult(id); got != "refused" {
+					t.Fatalf("re-cut over a high finding = %s", got)
+				}
+				return
+			}
+			if got := v.triageResult(id); got != "done" {
+				t.Fatalf("re-cut result = %s", got)
+			}
+			w := v.work(101)
+			if w.Recuts != 1 || w.RecutPR != 1 || w.ReviewRounds != 0 {
+				t.Fatalf("work item after the re-cut = %+v", w)
+			}
+			if prs := v.gh.PRs(); prs[0].pr.State != "closed" {
+				t.Fatalf("re-cut PR = %s", prs[0].pr.State)
+			}
+			sends := v.kg.Sends()
+			last := sends[len(sends)-1].msg
+			if last.ContextID != "" || !strings.Contains(last.Parts[0].Text, "pr-checks still fails on its head") {
+				t.Fatalf("re-cut send = %+v", last)
+			}
+			again := v.triageDeliveryAction("recut")
+			if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := v.triageResult(again); got != "refused" {
+				t.Fatalf("second re-cut result = %s", got)
+			}
+		})
 	}
 }
 
