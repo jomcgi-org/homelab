@@ -358,6 +358,12 @@
         "type": "object",
         "required": ["name", "attribution", "license", "url", "use"],
         "properties": {
+          "version": {
+            "type": "string"
+          },
+          "modifications": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -569,6 +575,12 @@
         "type": "object",
         "required": ["name", "attribution", "license", "url", "use"],
         "properties": {
+          "version": {
+            "type": "string"
+          },
+          "modifications": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -824,6 +836,12 @@
         "type": "object",
         "required": ["name", "attribution", "license", "url", "use"],
         "properties": {
+          "version": {
+            "type": "string"
+          },
+          "modifications": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -877,6 +895,17 @@
               "limit"
             ],
             "properties": {
+              "hill_class": {
+                "type": "string",
+                "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+                "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+              },
+              "hill_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+              },
               "lat": {
                 "type": "number"
               },
@@ -1004,6 +1033,28 @@
           "slot"
         ],
         "properties": {
+          "hills": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Matched summits, one entry per supported class. Omitted when unmatched. Inferences are qualified in meta.notes.",
+            "items": {
+              "type": "object",
+              "required": ["name", "class", "height_m"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "class": {
+                  "type": "string",
+                  "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+                  "description": "This summit's DoBIH classification. A summit in multiple supported classes has one entry per class."
+                },
+                "height_m": {
+                  "type": "number"
+                }
+              }
+            }
+          },
           "walk_id": {
             "type": "string",
             "description": "Pass to check as walk_id."
@@ -1284,6 +1335,12 @@
         "type": "object",
         "required": ["name", "attribution", "license", "url", "use"],
         "properties": {
+          "version": {
+            "type": "string"
+          },
+          "modifications": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -1319,6 +1376,17 @@
         "type": "object",
         "required": ["items"],
         "properties": {
+          "hill_class": {
+            "type": "string",
+            "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+            "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+          },
+          "hill_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+          },
           "limits": {
             "type": "object",
             "description": "The weather limits used, when any were given.",
@@ -1455,6 +1523,28 @@
           "slot"
         ],
         "properties": {
+          "hills": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Matched summits, one entry per supported class. Omitted when unmatched. Inferences are qualified in meta.notes.",
+            "items": {
+              "type": "object",
+              "required": ["name", "class", "height_m"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "class": {
+                  "type": "string",
+                  "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+                  "description": "This summit's DoBIH classification. A summit in multiple supported classes has one entry per class."
+                },
+                "height_m": {
+                  "type": "number"
+                }
+              }
+            }
+          },
           "walk_id": {
             "type": "string",
             "description": "Pass to check as walk_id."
@@ -1767,6 +1857,12 @@
         "type": "object",
         "required": ["name", "attribution", "license", "url", "use"],
         "properties": {
+          "version": {
+            "type": "string"
+          },
+          "modifications": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
