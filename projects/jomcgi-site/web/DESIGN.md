@@ -9,14 +9,14 @@ values; this file states the rules.
 
 Inter is the one family. Size and tight tracking carry the hierarchy.
 
-| Role | Size | Weight |
-| --- | --- | --- |
-| Title (h1) | 2rem to 3.25rem | 600, tight |
-| Section (h2) | 1.25rem | 600 |
-| Post section (blog prose h2) | 1.5rem, more space above than below | 600 |
-| Heading (h3, h4) | 1rem | 600 |
-| Body | 1rem, line height 1.6, measure 68ch | 400 |
-| Small | 0.875rem, for supporting text | 400 |
+| Role                         | Size                                | Weight     |
+| ---------------------------- | ----------------------------------- | ---------- |
+| Title (h1)                   | 2rem to 3.25rem                     | 600, tight |
+| Section (h2)                 | 1.25rem                             | 600        |
+| Post section (blog prose h2) | 1.5rem, more space above than below | 600        |
+| Heading (h3, h4)             | 1rem                                | 600        |
+| Body                         | 1rem, line height 1.6, measure 68ch | 400        |
+| Small                        | 0.875rem, for supporting text       | 400        |
 
 No text is smaller than 12px, including chart labels and home key legends.
 
@@ -65,8 +65,8 @@ State in the PR how the change meets each one that applies.
    a default string from the data, such as a headline that repeats the
    section name or an event text that repeats its own heading.
 3. **No dead space.** A plot, a card and a column fill their box at 390 px
-   and at 1360 px. A chart's scale follows its data, and a series keeps at
-   most one empty slot. A blank area taller than a quarter of a phone screen
+   and at 1360 px. A chart's scale follows its data. A weekly chart keeps one
+   empty slot for the week to come, and at least four columns. A blank area taller than a quarter of a phone screen
    is a defect.
 4. **Look at the page before you ship it.** Render each changed page with
    real data, at phone and desktop width, in the light and the dark scheme,

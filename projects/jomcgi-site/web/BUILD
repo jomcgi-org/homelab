@@ -153,7 +153,7 @@ build_test(
     targets = [":build"],
 )
 
-# Requires the Factory entry and caps each page's initial JS at 150 KiB gzipped.
+# Requires the Factory entry and caps each page's initial JS at 500 KiB gzipped.
 js_test(
     name = "budget_test",
     args = [

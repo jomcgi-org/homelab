@@ -19,17 +19,17 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
 
 ## Layout
 
-| Path | What |
-| --- | --- |
-| `web/` | The Astryx app: one HTML entry per page, the nav and section list in `src/sections.ts`, hosting headers in `public/_headers`. |
-| `wrangler.jsonc` | The Worker, its assets and the dev host. Prod lists no routes. |
-| `data/` | The data snapshot: `sources.json` and the tool that copies them into the site before each deploy (HOME-209). |
-| `edge/` | The prod Worker's routes and the zone's cache rules, and `apply`, which makes Cloudflare match them (HOME-192). |
-| `wrangler/` | The pinned `wrangler` CLI, packaged as image layers by rules_js. |
-| `check/` | The two verification tiers, bundled browser and regression tests (HOME-181). |
-| `apko.yaml` | The deploy image: bash and busybox for the rules_js launcher, CA roots, and Node's C++ runtime. |
-| `chart/` | The Sync deploy Job and PostSync verification Job, with separate network policies and credentials. |
-| `deploy/` | The stages' Argo CD Applications: `application.yaml` (dev) and `application-prod.yaml` (prod). |
+| Path             | What                                                                                                                          |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `web/`           | The Astryx app: one HTML entry per page, the nav and section list in `src/sections.ts`, hosting headers in `public/_headers`. |
+| `wrangler.jsonc` | The Worker, its assets and the dev host. Prod lists no routes.                                                                |
+| `data/`          | The data snapshot: `sources.json` and the tool that copies them into the site before each deploy (HOME-209).                  |
+| `edge/`          | The prod Worker's routes and the zone's cache rules, and `apply`, which makes Cloudflare match them (HOME-192).               |
+| `wrangler/`      | The pinned `wrangler` CLI, packaged as image layers by rules_js.                                                              |
+| `check/`         | The two verification tiers, bundled browser and regression tests (HOME-181).                                                  |
+| `apko.yaml`      | The deploy image: bash and busybox for the rules_js launcher, CA roots, and Node's C++ runtime.                               |
+| `chart/`         | The Sync deploy Job and PostSync verification Job, with separate network policies and credentials.                            |
+| `deploy/`        | The stages' Argo CD Applications: `application.yaml` (dev) and `application-prod.yaml` (prod).                                |
 
 ## Contracts
 
@@ -136,11 +136,11 @@ inline dimensions into CSS. [vite.config.ts](web/vite.config.ts) takes an
 HTML input for every manifest slug; [build.mjs](web/build.mjs) fills each
 entry from [pages.tsx](web/src/pages.tsx) before it is shipped.
 
-| URL | HTML entry | Page module |
-| --- | --- | --- |
-| `/blog` | [blog.html](web/blog.html) | [blog-page.tsx](web/src/blog-page.tsx) |
+| URL                       | HTML entry                                                | Page module                                                                |
+| ------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `/blog`                   | [blog.html](web/blog.html)                                | [blog-page.tsx](web/src/blog-page.tsx)                                     |
 | `/blog/ember-conformance` | [ember-conformance.html](web/blog/ember-conformance.html) | [blog-ember-conformance-page.tsx](web/src/blog-ember-conformance-page.tsx) |
-| `/blog/125b-on-a-4090` | [125b-on-a-4090.html](web/blog/125b-on-a-4090.html) | [blog-125b-on-a-4090-page.tsx](web/src/blog-125b-on-a-4090-page.tsx) |
+| `/blog/125b-on-a-4090`    | [125b-on-a-4090.html](web/blog/125b-on-a-4090.html)       | [blog-125b-on-a-4090-page.tsx](web/src/blog-125b-on-a-4090-page.tsx)       |
 
 Each entry script imports its own page. The browser hydrates the rendered
 HTML; the index applies `?tag=` and follows browser history. Add an HTML
@@ -157,14 +157,14 @@ graph interaction and the coding trace run locally after loading.
 The automated checks below are wired in [web/BUILD](web/BUILD); target names
 are relative to `//projects/jomcgi-site/web`.
 
-| Contract | Evidence in the checkout | Bazel target |
-| --- | --- | --- |
-| Every manifest post has an emitted page, title, sections and index link | [prerendered.mjs](web/prerendered.mjs) opens the built HTML and compares it with the manifest | `:prerendered_test` |
-| Original content, figures, tags and preview metadata; tag history navigation | [blog.test.tsx](web/src/blog.test.tsx), including all nine figures and the original title, description, canonical, Open Graph and Twitter values | `:test` |
-| Intent loading, retries, disposal, play, scrub and graph interaction | The replay tests in [blog.test.tsx](web/src/blog.test.tsx) mount the shared components and run axe on the loaded embeds | `:test` |
-| Every route has its own entry and passes structural axe checks | [a11y.test.tsx](web/src/a11y.test.tsx) enumerates all HTML entries and registered pages | `:test` |
-| Light/dark contrast, distinct replay keys, no inline styles or colour literals outside the palette | [contrast.test.tsx](web/src/contrast.test.tsx) checks the site, shared replay styles and generated figure CSS | `:test` |
-| Every route stays under 500 KiB initial gzipped JavaScript | [budget.mjs](web/budget.mjs) follows each built entry's initial imports, excluding deferred imports | `:budget_test` |
+| Contract                                                                                           | Evidence in the checkout                                                                                                                         | Bazel target        |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| Every manifest post has an emitted page, title, sections and index link                            | [prerendered.mjs](web/prerendered.mjs) opens the built HTML and compares it with the manifest                                                    | `:prerendered_test` |
+| Original content, figures, tags and preview metadata; tag history navigation                       | [blog.test.tsx](web/src/blog.test.tsx), including all nine figures and the original title, description, canonical, Open Graph and Twitter values | `:test`             |
+| Intent loading, retries, disposal, play, scrub and graph interaction                               | The replay tests in [blog.test.tsx](web/src/blog.test.tsx) mount the shared components and run axe on the loaded embeds                          | `:test`             |
+| Every route has its own entry and passes structural axe checks                                     | [a11y.test.tsx](web/src/a11y.test.tsx) enumerates all HTML entries and registered pages                                                          | `:test`             |
+| Light/dark contrast, distinct replay keys, no inline styles or colour literals outside the palette | [contrast.test.tsx](web/src/contrast.test.tsx) checks the site, shared replay styles and generated figure CSS                                    | `:test`             |
+| Every route stays under 500 KiB initial gzipped JavaScript                                         | [budget.mjs](web/budget.mjs) follows each built entry's initial imports, excluding deferred imports                                              | `:budget_test`      |
 
 `edge/routes.json` includes the blog and shared asset patterns. The prod
 edge apply job owns these routes; `wrangler.jsonc` lists no prod routes.
@@ -184,11 +184,11 @@ The deploy image serves `web:build` through an assets-only Worker.
 `web/hub/src/lib/public/llm-leaderboard/leaderboard.json`.
 The site imports it and the hub model through `web:hub_site_inputs`.
 
-| Contract | Checks in `web/` |
-| --- | --- |
-| Static HTML, redirects, deferred snapshot and 500 KiB JS budget | `:leaderboard_built_test` reads emitted files; `:budget_test` measures every route. |
-| Content, metadata, hydration and input replay | `leaderboard.test.tsx` and `leaderboard-intent.test.tsx`. |
-| Palette-only paint and accessibility | `contrast.test.tsx`, component axe tests and emitted-HTML axe. `leaderboard-browser.mjs` adds full browser axe, including contrast, after selection and axis changes. |
+| Contract                                                        | Checks in `web/`                                                                                                                                                      |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Static HTML, redirects, deferred snapshot and 500 KiB JS budget | `:leaderboard_built_test` reads emitted files; `:budget_test` measures every route.                                                                                   |
+| Content, metadata, hydration and input replay                   | `leaderboard.test.tsx` and `leaderboard-intent.test.tsx`.                                                                                                             |
+| Palette-only paint and accessibility                            | `contrast.test.tsx`, component axe tests and emitted-HTML axe. `leaderboard-browser.mjs` adds full browser axe, including contrast, after selection and axis changes. |
 
 `:leaderboard_browser_test` runs in PR CI against `:build`. The lockfile pins
 Playwright and `@sparticuz/chromium`, including its browser, libraries and fonts.
@@ -275,12 +275,12 @@ the compiled page in Chromium under the `/stars` policy, with full axe.
 through [home-built.mjs](web/home-built.mjs). Seven exact edge routes serve
 them after promotion.
 
-| Criterion | Requirement | Evidence |
-| --- | --- | --- |
-| 1 | Same home text, layout, portrait, keypad and clock; keypad links use `hrefFor`, and only a live section has a key (HOME-261). | [home-built.mjs](web/home-built.mjs) compares emitted text and keypad order to the hub source, without the retired sections' keys, checks the page structure, clock placeholder and original portrait bytes. [home.test.tsx](web/src/home.test.tsx) checks link migration and the clock across daylight saving. |
-| 7 | Copy the content, title, description, canonical URL, Open Graph and Twitter tags. | [home-built.mjs](web/home-built.mjs) compares the emitted HTML with the original hub page and shared public origin. The latest post titles, dates and URLs must match the manifest. |
-| 8 | Interactive parts hydrate. Large data or heavy code loads on intent through a dynamic import. Each route stays under the 150 KiB JavaScript budget. | [home-browser.mjs](web/home-browser.mjs) holds the built entry while checking static content, then proves hydration retains the original DOM. It checks the clock, focus readouts, saved scheme, actual portrait network requests and canvas startup on keyboard/pointer intent, plus reduced motion. [budget.mjs](web/budget.mjs) measures every built entry for `:budget_test`. |
-| 9 | No inline styles, colour literals or named colours outside `palette.css`. No axe violations. | [contrast.test.tsx](web/src/contrast.test.tsx) checks source colours and tokens. [home-browser.mjs](web/home-browser.mjs) runs full axe, including colour contrast and visible labels, against the built CSS in both schemes, at desktop and portrait/landscape phone sizes. It rejects inline/injected styles after interaction. |
+| Criterion | Requirement                                                                                                                                         | Evidence                                                                                                                                                                                                                                                                                                                                                                          |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1         | Same home text, layout, portrait, keypad and clock; keypad links use `hrefFor`, and only a live section has a key (HOME-261).                       | [home-built.mjs](web/home-built.mjs) compares emitted text and keypad order to the hub source, without the retired sections' keys, checks the page structure, clock placeholder and original portrait bytes. [home.test.tsx](web/src/home.test.tsx) checks link migration and the clock across daylight saving.                                                                   |
+| 7         | Copy the content, title, description, canonical URL, Open Graph and Twitter tags.                                                                   | [home-built.mjs](web/home-built.mjs) compares the emitted HTML with the original hub page and shared public origin. The latest post titles, dates and URLs must match the manifest.                                                                                                                                                                                               |
+| 8         | Interactive parts hydrate. Large data or heavy code loads on intent through a dynamic import. Each route stays under the 500 KiB JavaScript budget. | [home-browser.mjs](web/home-browser.mjs) holds the built entry while checking static content, then proves hydration retains the original DOM. It checks the clock, focus readouts, saved scheme, actual portrait network requests and canvas startup on keyboard/pointer intent, plus reduced motion. [budget.mjs](web/budget.mjs) measures every built entry for `:budget_test`. |
+| 9         | No inline styles, colour literals or named colours outside `palette.css`. No axe violations.                                                        | [contrast.test.tsx](web/src/contrast.test.tsx) checks source colours and tokens. [home-browser.mjs](web/home-browser.mjs) runs full axe, including colour contrast and visible labels, against the built CSS in both schemes, at desktop and portrait/landscape phone sizes. It rejects inline/injected styles after interaction.                                                 |
 
 CI runs `home-browser.mjs` as `:home_browser_test`: Chromium from
 `@sparticuz/chromium` loads the `:build` output with the production CSP.
@@ -377,29 +377,29 @@ the complete `web:build` output at the assets directory in `wrangler.jsonc`.
 The Worker has no request handler; its HTML handling serves the files at the
 existing extensionless URLs.
 
-| URL | File under `web/dist/` | Page module or data under `web/src/` |
-| --- | --- | --- |
-| `/scotland` | `scotland.html` | `scotland-page.tsx` |
-| `/scotland/privacy` | `scotland/privacy.html` | `scotland-privacy-page.tsx` |
-| `/scotland/terms` | `scotland/terms.html` | `scotland-terms-page.tsx` |
-| `/scotland/support` | `scotland/support.html` | `scotland-support-page.tsx` |
-| `/scotland/marketplace.json` | `scotland/marketplace.json` | `scotland-data.ts` |
-| `/slop` | `slop.html` | `slop-page.tsx` |
+| URL                          | File under `web/dist/`      | Page module or data under `web/src/` |
+| ---------------------------- | --------------------------- | ------------------------------------ |
+| `/scotland`                  | `scotland.html`             | `scotland-page.tsx`                  |
+| `/scotland/privacy`          | `scotland/privacy.html`     | `scotland-privacy-page.tsx`          |
+| `/scotland/terms`            | `scotland/terms.html`       | `scotland-terms-page.tsx`            |
+| `/scotland/support`          | `scotland/support.html`     | `scotland-support-page.tsx`          |
+| `/scotland/marketplace.json` | `scotland/marketplace.json` | `scotland-data.ts`                   |
+| `/slop`                      | `slop.html`                 | `slop-page.tsx`                      |
 
 `web/build.mjs` renders each HTML entry registered in `web/src/pages.tsx` and
 serializes the catalog from the same data that the landing page uses. The
 pages contain text, links and code samples, with no large dataset or widget
 to load on intent. Each entry hydrates only its own page through `mount.tsx`.
 
-| Contract | Evidence and CI target |
-| --- | --- |
-| Final build output at every migrated URL | `web/scotland-built.test.mjs` reads all five emitted HTML files with scripts disabled, checks their hub copy and metadata, absence of inline styles, structural axe results, linked assets, headers and JS budgets, and maps all six exact routes to built files (`web:scotland_built_test`). |
-| Filled HTML and one page per entry | `web/prerendered.mjs` (`web:prerendered_test`); `web/src/a11y.test.tsx` checks the entry/module mapping (`web:test`). |
-| Unchanged copy, commands, policy dates and SEO tags | `web/src/scotland.test.tsx` compares the copied data and rendered prose with the hub sources, and checks every entry's title, description, canonical, Open Graph and Twitter tags (`web:test`). |
-| Scotland marketplace | `web/marketplace.test.mjs` checks the built catalog’s plugin source and factory MCP endpoint (`web:marketplace_test`). |
-| Hydration and the 150 KiB JS limit | `web/src/prerender.test.tsx` hydrates every page without recoverable errors (`web:test`); `web/budget.mjs` measures initial JS from built entries (`web:budget_test`). |
-| Palette, inline styles and accessibility | `web/src/contrast.test.tsx` scans TypeScript and CSS and checks both palette modes; `web/src/a11y.test.tsx` runs axe on every registered page (`web:test`). |
-| Exact routes and unlisted drafts | `edge/apply.test.mjs` checks the six exact patterns and the legacy connector patterns (`edge:apply_test`), and `check/tier1.test.mjs` that the connector paths answer 308 (`check:tier1_test`); `web/src/scotland.test.tsx` checks `live`, the drafts index exclusion, and noindex metadata and headers (`web:test`). |
+| Contract                                            | Evidence and CI target                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Final build output at every migrated URL            | `web/scotland-built.test.mjs` reads all five emitted HTML files with scripts disabled, checks their hub copy and metadata, absence of inline styles, structural axe results, linked assets, headers and JS budgets, and maps all six exact routes to built files (`web:scotland_built_test`).                         |
+| Filled HTML and one page per entry                  | `web/prerendered.mjs` (`web:prerendered_test`); `web/src/a11y.test.tsx` checks the entry/module mapping (`web:test`).                                                                                                                                                                                                 |
+| Unchanged copy, commands, policy dates and SEO tags | `web/src/scotland.test.tsx` compares the copied data and rendered prose with the hub sources, and checks every entry's title, description, canonical, Open Graph and Twitter tags (`web:test`).                                                                                                                       |
+| Scotland marketplace                                | `web/marketplace.test.mjs` checks the built catalog’s plugin source and factory MCP endpoint (`web:marketplace_test`).                                                                                                                                                                                                |
+| Hydration and the 500 KiB JS limit                  | `web/src/prerender.test.tsx` hydrates every page without recoverable errors (`web:test`); `web/budget.mjs` measures initial JS from built entries (`web:budget_test`).                                                                                                                                                |
+| Palette, inline styles and accessibility            | `web/src/contrast.test.tsx` scans TypeScript and CSS and checks both palette modes; `web/src/a11y.test.tsx` runs axe on every registered page (`web:test`).                                                                                                                                                           |
+| Exact routes and unlisted drafts                    | `edge/apply.test.mjs` checks the six exact patterns and the legacy connector patterns (`edge:apply_test`), and `check/tier1.test.mjs` that the connector paths answer 308 (`check:tier1_test`); `web/src/scotland.test.tsx` checks `live`, the drafts index exclusion, and noindex metadata and headers (`web:test`). |
 
 The [local browser verification](validation/scotland-browser.md) records
 hydration with the compiled scripts and full axe results for these five pages.
@@ -514,17 +514,17 @@ preview does not verify a deployment: after merge, the dev stage
 `web/src/palette.css` and `web/src/site.css` set one look for every page,
 the same on a phone and a desktop:
 
-| Part | Rule |
-| --- | --- |
-| Ground | A near-white page (`--color-background-body`). A surface is white. |
-| Lines | Hairlines (`--color-border`) separate rows and outline a panel. Nothing is boxed in ink. Corners are soft (`--radius-*`). |
-| Type | Inter, self-hosted (`web/src/assets/fonts`, SIL OFL 1.1). Size and tight tracking carry the hierarchy: title (`h1`, 2rem to 3.25rem, semibold), section (`h2`, 1.25rem), heading (`h3`, 1rem), body (1rem / 1.6), small (0.875rem). A page sets no heading size of its own. |
-| Colour | Ink for text, links and selected controls. Blue is the one accent: the focus ring, and on Factory the mark for work in review and work in progress. |
-| Space | The page gutter is 1rem on a phone and 1.5rem above it. The title is the first thing under the nav. On a phone, secondary navigation becomes one row so it does not push the title down. |
-| Nav | One row of quiet links. A group with more than three links folds into one menu. |
-| Loading | A page shows its value on arrival. Maps, the hike planner and the full star forecast load without a click. A map holds its space while it loads. On Hikes the published walks fold away when the planner arrives. A button shows only to retry a failure. Star history waits for the Historical view. A blog recording loads as it nears the screen. |
-| Order | The thing the reader came for is first under the title. Controls come after what they control. |
-| Diagrams | Keep `--font-family-diagram`, the stack their layouts are measured with. |
+| Part     | Rule                                                                                                                                                                                                                                                                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ground   | A near-white page (`--color-background-body`). A surface is white.                                                                                                                                                                                                                                                                                   |
+| Lines    | Hairlines (`--color-border`) separate rows and outline a panel. Nothing is boxed in ink. Corners are soft (`--radius-*`).                                                                                                                                                                                                                            |
+| Type     | Inter, self-hosted (`web/src/assets/fonts`, SIL OFL 1.1). Size and tight tracking carry the hierarchy: title (`h1`, 2rem to 3.25rem, semibold), section (`h2`, 1.25rem), heading (`h3`, 1rem), body (1rem / 1.6), small (0.875rem). A page sets no heading size of its own.                                                                          |
+| Colour   | Ink for text, links and selected controls. Blue is the one accent: the focus ring, and on Factory the mark for work in review and work in progress.                                                                                                                                                                                                  |
+| Space    | The page gutter is 1rem on a phone and 1.5rem above it. The title is the first thing under the nav. On a phone, secondary navigation becomes one row so it does not push the title down.                                                                                                                                                             |
+| Nav      | One row of quiet links. A group with more than three links folds into one menu.                                                                                                                                                                                                                                                                      |
+| Loading  | A page shows its value on arrival. Maps, the hike planner and the full star forecast load without a click. A map holds its space while it loads. On Hikes the published walks fold away when the planner arrives. A button shows only to retry a failure. Star history waits for the Historical view. A blog recording loads as it nears the screen. |
+| Order    | The thing the reader came for is first under the title. Controls come after what they control.                                                                                                                                                                                                                                                       |
+| Diagrams | Keep `--font-family-diagram`, the stack their layouts are measured with.                                                                                                                                                                                                                                                                             |
 
 ## Factory preview (HOME-224)
 
@@ -570,7 +570,7 @@ The [Factory acceptance evidence](validation/factory.md) maps each required
 case to its test and records the local commands and results.
 `web:test` covers fixtures, failures, navigation, text rendering, axe, CSP and
 palette rules. `web:factory_built_test` checks the emitted shell and publication
-boundary. `web:budget_test` measures the Factory entry against 150 KiB.
+boundary. `web:budget_test` measures the Factory entry against 500 KiB.
 
 **Why.** HOME-178's "One site" decision places the storyboard in this site.
 HOME-224 kept `sections.ts` at `live: false`, with no changes to production
@@ -621,14 +621,14 @@ Its data and Svelte files are inputs only to the parity test, through
 `web:hub_migration_sources`; the production
 entry imports the React page and its copied data and diagrams.
 
-| HOME-197 requirement | Implementation and executable evidence |
-| --- | --- |
-| Every content record and all 11 diagrams survive the move | `web/src/engineering-parity.test.tsx` compares all hub data exports and each diagram's box, group and arrow labels. `engineering.test.tsx` checks every rendered record, fact, snippet, link and diagram. |
-| Keep `/engineering`, its own HTML entry and page module, and build-time rendering | `web/engineering.html` loads only `src/engineering.tsx`; `src/pages.tsx` registers it for `build.mjs`. `a11y.test.tsx` checks the page registry and import boundaries; `:prerendered_test` checks built HTML. |
-| Copy the metadata | `engineering.test.tsx` checks the title, description, canonical, Open Graph and Twitter tags. The parity test compares title and description with the hub's `<Seo>`. |
-| Hydrate interaction and stay within 150 KiB JS | `engineering.test.tsx` exercises the systems index observer and cleanup; `prerender.test.tsx` checks hydration without a mismatch. `:budget_test` measures the built entry and its imported JS. There is no large data request or heavy optional interaction to load on intent. |
-| No inline styles, colour literals outside the palette, axe violations or low-contrast token pairs | `engineering.test.tsx` checks the rendered page for inline styles, `contrast.test.tsx` scans all styles and both palettes, and `a11y.test.tsx` runs axe on the registered engineering page. |
-| Mark the section live and route it through the prod Worker | `src/sections.ts` marks engineering live; `edge/routes.json` uses `jomcgi.dev/engineering*` for `/engineering` and its descendants, including query strings. `edge/apply.test.mjs` tests URL coverage, applying the route and removing it for rollback. The prod chart checks cover the deploy and route reconciliation Jobs. |
+| HOME-197 requirement                                                                              | Implementation and executable evidence                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every content record and all 11 diagrams survive the move                                         | `web/src/engineering-parity.test.tsx` compares all hub data exports and each diagram's box, group and arrow labels. `engineering.test.tsx` checks every rendered record, fact, snippet, link and diagram.                                                                                                                     |
+| Keep `/engineering`, its own HTML entry and page module, and build-time rendering                 | `web/engineering.html` loads only `src/engineering.tsx`; `src/pages.tsx` registers it for `build.mjs`. `a11y.test.tsx` checks the page registry and import boundaries; `:prerendered_test` checks built HTML.                                                                                                                 |
+| Copy the metadata                                                                                 | `engineering.test.tsx` checks the title, description, canonical, Open Graph and Twitter tags. The parity test compares title and description with the hub's `<Seo>`.                                                                                                                                                          |
+| Hydrate interaction and stay within 500 KiB JS                                                    | `engineering.test.tsx` exercises the systems index observer and cleanup; `prerender.test.tsx` checks hydration without a mismatch. `:budget_test` measures the built entry and its imported JS. There is no large data request or heavy optional interaction to load on intent.                                               |
+| No inline styles, colour literals outside the palette, axe violations or low-contrast token pairs | `engineering.test.tsx` checks the rendered page for inline styles, `contrast.test.tsx` scans all styles and both palettes, and `a11y.test.tsx` runs axe on the registered engineering page.                                                                                                                                   |
+| Mark the section live and route it through the prod Worker                                        | `src/sections.ts` marks engineering live; `edge/routes.json` uses `jomcgi.dev/engineering*` for `/engineering` and its descendants, including query strings. `edge/apply.test.mjs` tests URL coverage, applying the route and removing it for rollback. The prod chart checks cover the deploy and route reconciliation Jobs. |
 
 The frontend tests run in `//projects/jomcgi-site/web:test`; the edge tests
 run in `//projects/jomcgi-site/edge:apply_test`.
