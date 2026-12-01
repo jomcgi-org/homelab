@@ -33,8 +33,12 @@ func NewPlannerAdapter(rest *REST, parent, operator, stateDir string) (*PlannerA
 		return nil, errors.New("invalid planner configuration")
 	}
 	// One bridge writer owns this directory on persistent storage.
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	info, err := os.Stat(stateDir)
+	if err != nil {
 		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("planner state path must be a directory")
 	}
 	a := &PlannerAdapter{rest: rest, parent: parent, operator: operator, stateFile: filepath.Join(stateDir, parent+"-"+operator+".json"), threads: make(map[string]string)}
 	data, err := os.ReadFile(a.stateFile)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 )
 
@@ -45,6 +46,9 @@ func TestPrivatePlannerRoute(t *testing.T) {
 	defer srv.Close()
 	rest := &REST{Base: srv.URL, Token: key}
 	dir := t.TempDir()
+	if _, err := NewPlannerAdapter(rest, "10", "20", filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("accepted missing state directory")
+	}
 	if _, err := NewPlannerAdapter(rest, "", "20", dir); err == nil {
 		t.Fatal("accepted empty destination")
 	}
