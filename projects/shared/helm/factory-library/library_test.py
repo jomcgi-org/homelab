@@ -423,6 +423,11 @@ def test_public_bucket_defaults(chart):
     container = mirror_container(docs)
     # The executable shell is exercised below; the golden pins the resources.
     container["command"][2] = "<mirror-script>"
+    policy = docs["CiliumNetworkPolicy/consumer-factory-public-mirror"]["spec"]
+    dns = policy["egress"][-1]["toPorts"][0]["rules"]["dns"]
+    garage = ".".join(("garage", "garage", "svc", "cluster.local"))
+    assert dns[1] == {"matchName": garage}
+    dns[1]["matchName"] = "<garage-service-fqdn>"
     golden("buckets", docs)
 
 
