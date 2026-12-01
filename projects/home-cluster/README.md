@@ -1954,12 +1954,20 @@ On a PR's current head, open Checks and select `factory review` from the
 reviewer App. It starts in progress and completes with findings or success;
 a human gate waits for Joe's approval on that head. The reviewer's comment
 on the PR's conversation shows the same verdict and findings, updated in
-place. Read service logs and
-metrics with:
+place. On node-1, read the reviewer logs with the sessions kubeconfig:
 
 ```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory port-forward deploy/factory-reviewer 9090:9090
+KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
+```
+
+The [sessions role](platform/kube-access/resources/sessions.yaml) permits
+port-forwarding only to the tracker relay. To read reviewer metrics, use an
+operator context that can read the deployment, list its pods, and get or
+create `pods/portforward` on the selected reviewer pod in `factory`.
+With that context selected, run:
+
+```bash
+kubectl -n factory port-forward deploy/factory-reviewer 9090:9090
 # In another terminal:
 curl -fsS localhost:9090/metrics
 ```
