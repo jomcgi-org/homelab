@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import type {
   Documents,
   Goal,
@@ -106,7 +105,7 @@ export function createLoader() {
       ),
     );
   }
-  return async (signal: AbortSignal, route?: string): Promise<Snapshot> => {
+  async function readShared(signal: AbortSignal) {
     const manifest: unknown = await (
       await read("/data/factory/manifest.json", signal)
     ).json();
@@ -124,6 +123,15 @@ export function createLoader() {
       collection("goal", manifest.goals, signal),
       collection("issue", manifest.issues, signal),
     ]);
+    return { manifest, story, goals, issues };
+  }
+  return async (
+    signal: AbortSignal,
+    route?: string,
+    previous?: Snapshot | null,
+  ): Promise<Snapshot> => {
+    const { manifest, story, goals, issues } =
+      previous ?? (await readShared(signal));
     let entries = manifest.sessions;
     if (route !== undefined) {
       const { kind, id } = factoryRoute(route);
@@ -154,42 +162,6 @@ export function factoryRoute(path: string) {
     /* Invalid routes show the same unavailable state. */
   }
   return { kind: match?.[1], id };
-}
-
-export function useSnapshot(path: string) {
-  const [load] = useState(createLoader);
-  const [loadedPath, setLoadedPath] = useState("");
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (!path) return;
-    const controller = new AbortController();
-
-    let pending = false;
-    const refresh = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const next = await load(controller.signal, path);
-        if (!controller.signal.aborted) {
-          setLoadedPath(path);
-          setSnapshot(next);
-          setError(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) setError(true);
-      } finally {
-        pending = false;
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 60_000);
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
-  }, [load, path]);
-  return { snapshot: loadedPath === path ? snapshot : null, error };
 }
 
 const short = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
