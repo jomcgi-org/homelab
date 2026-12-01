@@ -1,3 +1,9 @@
+# The Go package already owns the mcp target. Declare the Python generator
+# separately so the contract test can import it by its standalone module name.
+# gazelle:exclude generate_schemas.py
+# gazelle:exclude output_schemas_test.py
+
+load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
@@ -30,17 +36,21 @@ go_test(
     ],
 )
 
+py_library(
+    name = "schema_generator",
+    srcs = ["generate_schemas.py"],
+    imports = ["."],
+)
+
 py_test(
     name = "output_schemas_test",
-    srcs = [
-        "generate_schemas.py",
-        "output_schemas_test.py",
-    ],
+    srcs = ["output_schemas_test.py"],
     data = [
         "output_schemas.json",
         "//projects/scotland-connector/internal/httpapi:openapi.json",
     ],
     deps = [
+        ":schema_generator",
         "@pip//jsonschema",
         "@pip//pytest",
     ],
