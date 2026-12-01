@@ -21,7 +21,7 @@ apko_image(
     # amd64 only: see the `arm64` arg in apko_image.bzl.
     arm64 = False,
     config = "apko.yaml",
-    contents = "@factory_alert_relay_lock//:contents",
+    contents = "@factory_github_receiver_lock//:contents",
     repository = "ghcr.io/jomcgi/homelab/projects/factory/github-receiver",
     tars = [
         ":github_receiver_tar_amd64",
