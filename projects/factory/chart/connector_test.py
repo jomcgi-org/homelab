@@ -185,7 +185,7 @@ def test_triage_queue_reaches_the_connector() -> None:
 def test_joe_decisions_check_the_archive() -> None:
     # HOME-386: with Joe's decision tools on, the connector mounts the archive
     # login that reads only Joe's messages, and the bridge grants it his rows.
-    off = _render()
+    off = _render(["discord.requests.decisions=false"])
     assert "FACTORY_CONNECTOR_JOE_ARCHIVE_URL_FILE" not in _env(off)
     assert "ARCHIVE_JOE_ROLE" not in str(off)
     on = _render(["discord.requests.decisions=true"])

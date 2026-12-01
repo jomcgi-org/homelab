@@ -3068,7 +3068,12 @@ def test_bosun_requests_is_private_and_files_through_the_connector() -> None:
     assert "bosunRequests" not in str(off)
 
     docs = _render(
-        base + ["discord.requests.enabled=true", "discord.requests.assignee="]
+        base
+        + [
+            "discord.requests.enabled=true",
+            "discord.requests.assignee=",
+            "discord.requests.decisions=false",
+        ]
     )
     deployment = _in(docs, "Deployment", "factory-discord", "bosun-requests")
     pod = deployment["spec"]["template"]["spec"]
