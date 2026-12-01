@@ -211,8 +211,10 @@ function IssueRows({
             {showGoal && (
               <a className="record-parent" href={paths.goal(issue.goalId)}>
                 Project:{" "}
-                {(snapshot && lookup(snapshot.goals, issue.goalId)?.title) ??
-                  issue.goalId}
+                {projectName(
+                  issue.goalId,
+                  snapshot && lookup(snapshot.goals, issue.goalId)?.title,
+                )}
               </a>
             )}
             {snapshot && !lookup(snapshot.issues, issue.issueKey) && (
@@ -317,8 +319,10 @@ function useColumnRows(count: number) {
       );
     };
     fit();
+    // Watch the width the grid gets, not the grid: setting rows changes the
+    // grid's height, which would otherwise call this again.
     const observer = new ResizeObserver(fit);
-    observer.observe(element);
+    observer.observe(element.parentElement ?? element);
     return () => observer.disconnect();
   }, [count]);
   return grid;
@@ -496,7 +500,7 @@ export function StoryPage({
           title={manyGoals ? "Projects" : "The project"}
           count={manyGoals ? story.goals.length : undefined}
         />
-        {!story.goals.length && <p>No goals published yet.</p>}
+        {!story.goals.length && <p>No projects published yet.</p>}
         <div className="chapters">
           {story.goals.map((goal) => (
             <article className="chapter" key={goal.goalId}>
@@ -510,12 +514,12 @@ export function StoryPage({
               </div>
               <Narrative paragraphs={goal.chapter} stats={story.stats} />
               <Progress
-                title={goal.title}
+                title={projectName(goal.goalId, goal.title)}
                 {...progressOf(snapshot, goal.goalId, goal)}
               />
               <Arrow to="right" />
               {!lookup(snapshot.goals, goal.goalId) && (
-                <NotAvailable label={`Goal ${goal.goalId}`} />
+                <NotAvailable label={`Project ${goal.goalId}`} />
               )}
             </article>
           ))}
@@ -676,7 +680,7 @@ export function GoalPage({
         </p>
         {issues.length > 0 && (
           <Progress
-            title={goal.title}
+            title={projectName(goal.id, goal.title)}
             shipped={
               issues.filter(({ issue }) => issue?.state === "Shipped").length
             }
