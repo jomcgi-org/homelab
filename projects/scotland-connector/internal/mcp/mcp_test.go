@@ -129,6 +129,9 @@ func TestToolListAndAnnotations(t *testing.T) {
 		if tool["title"] == "" || tool["description"] == "" {
 			t.Errorf("%s: missing title or description", tool["name"])
 		}
+		if output, ok := tool["outputSchema"].(map[string]any); !ok || output["type"] != "object" {
+			t.Fatalf("%s: missing envelope schema", tool["name"])
+		}
 		ann := tool["annotations"].(map[string]any)
 		if ann["readOnlyHint"] != true || ann["destructiveHint"] != false || ann["title"] == "" {
 			t.Errorf("%s: annotations %v", tool["name"], ann)
@@ -457,7 +460,7 @@ func TestLegacyClient(t *testing.T) {
 		t.Fatalf("notification status %d", code)
 	}
 	code, _, r = post(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, map[string]string{"MCP-Protocol-Version": "2025-06-18"})
-	if code != http.StatusOK || len(r.Result["tools"].([]any)) != len(h.tools()) || r.Result["resultType"] != nil {
+	if code != http.StatusOK || len(r.Result["tools"].([]any)) != len(h.tools("2025-06-18")) || r.Result["resultType"] != nil {
 		t.Fatalf("legacy tools/list: status %d result %v", code, r.Result)
 	}
 	code, _, r = post(t, h, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"plan","arguments":{"lat":56.41,"lon":-5.47}}}`, map[string]string{"MCP-Protocol-Version": "2025-11-25"})
@@ -662,5 +665,18 @@ func TestOutlookToolParity(t *testing.T) {
 	gotJSON, _ := json.Marshal(r.Result["structuredContent"])
 	if string(wantJSON) != string(gotJSON) {
 		t.Fatal("MCP differs from shared service")
+	}
+}
+
+func TestLegacyOutputSchema(t *testing.T) {
+	for _, version := range LegacyVersions {
+		_, _, r := post(t, auroraHandler(), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, map[string]string{"MCP-Protocol-Version": version})
+		for _, raw := range r.Result["tools"].([]any) {
+			tool := raw.(map[string]any)
+			_, advertised := tool["outputSchema"]
+			if advertised != (version != "2025-03-26") {
+				t.Errorf("%s %s outputSchema present = %t", version, tool["name"], advertised)
+			}
+		}
 	}
 }

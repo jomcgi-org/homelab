@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 go_library(
     name = "mcp",
@@ -6,6 +7,7 @@ go_library(
         "mcp.go",
         "tools.go",
     ],
+    embedsrcs = ["output_schemas.json"],
     importpath = "github.com/jomcgi/homelab/projects/scotland-connector/internal/mcp",
     visibility = ["//projects/scotland-connector:__subpackages__"],
     deps = [
@@ -25,5 +27,21 @@ go_test(
         "//projects/scotland-connector/internal/httpapi",
         "//projects/scotland-connector/internal/meter",
         "@com_github_prometheus_client_golang//prometheus",
+    ],
+)
+
+py_test(
+    name = "output_schemas_test",
+    srcs = [
+        "generate_schemas.py",
+        "output_schemas_test.py",
+    ],
+    data = [
+        "output_schemas.json",
+        "//projects/scotland-connector/internal/httpapi:openapi.json",
+    ],
+    deps = [
+        "@pip//jsonschema",
+        "@pip//pytest",
     ],
 )

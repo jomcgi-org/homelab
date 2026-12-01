@@ -31,3 +31,8 @@ go_test(
         "@com_github_prometheus_client_golang//prometheus",
     ],
 )
+
+exports_files(
+    ["openapi.json"],
+    visibility = ["//projects/scotland-connector/internal/mcp:__pkg__"],
+)
