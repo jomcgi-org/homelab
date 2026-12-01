@@ -367,6 +367,8 @@ func TestReusedHeadStillNeedsItsOwnApproval(t *testing.T) {
 	clean := map[string]any{"summary": "s", "findings": []any{}}
 	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, clean))
 	eventually(t, "the held check", func() bool { return h.gh.check(shaA).Status == "completed" })
+	// The check is visible before the worker releases the PR for the next tick.
+	e.wg.Wait()
 	if c := h.gh.check(shaA); c.Conclusion != ConclusionFailure {
 		t.Fatalf("the gated head passed unapproved: %s %s", c.Conclusion, c.Title)
 	}
