@@ -746,6 +746,7 @@ def test_factory_node_agent_pipelines():
     }
     turns = pipelines["logs/discord-turns"]
     assert turns["exporters"] == pipelines["logs"]["exporters"]
+    assert turns["processors"][1:3] == ["transform/discord-turns", "transform/redact"]
     assert turns["receivers"] == ["file_log/discord-turns"]
     receiver = config["receivers"]["file_log/discord-turns"]
     assert receiver["include"] == [

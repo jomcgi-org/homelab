@@ -135,11 +135,11 @@ func (r *turnRecord) readTask(task *kagent.Task) {
 		if model, ok := usage["model"].(string); ok {
 			r.model = model
 		}
-		if n, ok := usage["inputTokens"].(float64); ok {
+		if n, ok := usage["promptTokenCount"].(float64); ok {
 			input += n
 			hasInput = true
 		}
-		if n, ok := usage["outputTokens"].(float64); ok {
+		if n, ok := usage["candidatesTokenCount"].(float64); ok {
 			output += n
 			hasOutput = true
 		}
