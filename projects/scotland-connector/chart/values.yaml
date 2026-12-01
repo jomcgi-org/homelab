@@ -89,6 +89,8 @@ createNamespace: true
 config:
   warningsEnabled: false
   warningsKey: warnings.json
+  ukvEnabled: false
+  summitsKey: summits.json
   # Repository-only delivery, pending #7256 operational acceptance.
   auroraEnabled: false
   hillsEnabled: false

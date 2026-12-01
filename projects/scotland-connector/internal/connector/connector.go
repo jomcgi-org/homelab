@@ -16,6 +16,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/aurora"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/summits"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnings"
 )
@@ -131,6 +132,8 @@ type Service struct {
 	WarningsData interface{ Current() *warnings.Snapshot }
 	hillCache    hillJoinCache
 	Hills        interface{ Current() *walks.HillDataset }
+	UKVEnabled   bool
+	SummitData   interface{ Current() *summits.Snapshot }
 	// MethodURL is published in every envelope.
 	MethodURL string
 	Now       func() time.Time
@@ -138,13 +141,16 @@ type Service struct {
 
 // Source is one attribution in the envelope.
 type Source struct {
-	Version       string `json:"version,omitempty"`
-	Modifications string `json:"modifications,omitempty"`
-	Name          string `json:"name"`
-	Attribution   string `json:"attribution"`
-	License       string `json:"license"`
-	URL           string `json:"url"`
-	Use           string `json:"use"`
+	Version       string   `json:"version,omitempty"`
+	Modifications string   `json:"modifications,omitempty"`
+	Name          string   `json:"name"`
+	Attribution   string   `json:"attribution"`
+	License       string   `json:"license"`
+	URL           string   `json:"url"`
+	Use           string   `json:"use"`
+	Fields        []string `json:"fields,omitempty"`
+	LicenseURI    string   `json:"license_uri,omitempty"`
+	Adaptation    string   `json:"adaptation,omitempty"`
 }
 
 // Meta is the provenance block on every response.
