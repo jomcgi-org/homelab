@@ -18,6 +18,8 @@ import (
 
 var walkPayloadKey = regexp.MustCompile(`^walks-[0-9a-f]{64}\.json$`)
 
+var hillPayloadKey = regexp.MustCompile(`^hills-[0-9a-f]{64}\.json$`)
+
 // WalkStore keeps the walk snapshot in memory. It is optional: readiness
 // depends only on the stars Store, so a missing or broken walks.json takes
 // out walk answers alone, and the last good copy keeps serving.
@@ -61,10 +63,15 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 		return nil
 	}
 	tag := obj.ETag
+	var hillKey string
 	if s.manifest {
-		var manifest struct{ Walks string }
+		var manifest struct{ Walks, Hills string }
 		if err := json.Unmarshal(obj.Body, &manifest); err != nil {
 			return fmt.Errorf("parse walk manifest: %w", err)
+		}
+		hillKey = manifest.Hills
+		if hillKey != "" && !hillPayloadKey.MatchString(hillKey) {
+			return fmt.Errorf("invalid hill manifest key")
 		}
 		if !walkPayloadKey.MatchString(manifest.Walks) {
 			return fmt.Errorf("invalid walk manifest key")
@@ -80,6 +87,20 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 	ds, err := walks.Parse(obj.Body, obj.ETag)
 	if err != nil {
 		return err
+	}
+	if hillKey != "" {
+		index, err := s.get.Get(ctx, s.bucket, path.Join(path.Dir(s.key), hillKey), "", maxSnapshotBytes)
+		if err != nil {
+			return err
+		}
+		if fmt.Sprintf("hills-%x.json", sha256.Sum256(index.Body)) != hillKey {
+			return fmt.Errorf("hill snapshot digest mismatch")
+		}
+		hills, err := walks.ParseHills(index.Body, hillKey)
+		if err != nil {
+			return err
+		}
+		ds = ds.WithHills(hills)
 	}
 	s.tag = tag
 	s.cur.Store(ds)
