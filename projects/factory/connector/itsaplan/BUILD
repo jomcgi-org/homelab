@@ -16,6 +16,7 @@ filegroup(
 go_library(
     name = "itsaplan",
     srcs = [
+        "areas.go",
         "client.go",
         "decision.go",
         "deferred.go",
@@ -32,6 +33,7 @@ go_library(
 go_test(
     name = "itsaplan_test",
     srcs = [
+        "areas_test.go",
         "client_test.go",
         "decision_test.go",
         "deferred_test.go",

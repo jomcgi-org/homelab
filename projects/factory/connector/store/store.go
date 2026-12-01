@@ -1524,6 +1524,7 @@ const (
 	OutboxDeferredStart  = "deferred_start"
 	OutboxReviewFollowup = "review_followup"
 	OutboxActivation     = "activation"
+	OutboxIssueTags      = "issue_tags"
 )
 
 // OutboxItem is a side effect waiting for delivery.

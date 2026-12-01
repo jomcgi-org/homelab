@@ -858,6 +858,31 @@ def test_bootstrap_defers_work_in_each_bound_project():
     assert config["deferredProjects"] == ["HOME"]
 
 
+def test_bootstrap_declares_home_areas_and_factory_page():
+    config = json.loads(
+        _one(_render(), "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    assert config["areaLabels"] == {
+        "group": "Area",
+        "labels": [
+            "Factory",
+            "Sandboxes",
+            "Cluster",
+            "Site",
+            "Build",
+            "Docs",
+            "Hindsight",
+            "Home Assistant",
+            "Grimoire",
+            "Scotland",
+            "Forecasts",
+            "Trips",
+            "Retired",
+        ],
+    }
+    assert config["factoryPageField"] == "Factory page"
+
+
 def test_session_forward_has_one_fixed_upstream():
     docs = _render()
     name = "factory-itsaplan-session-forward"

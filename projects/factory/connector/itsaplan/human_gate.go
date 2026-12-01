@@ -26,12 +26,11 @@ type Project struct {
 			Read bool `json:"read"`
 		} `json:"ai_agents"`
 	} `json:"permissions"`
-	Labels []struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-	} `json:"labels"`
-	Columns   []Column   `json:"columns"`
-	Assignees []Assignee `json:"assignees"`
+	Labels       []ProjectLabel `json:"labels"`
+	LabelGroups  []LabelGroup   `json:"labelGroups"`
+	CustomFields []CustomField  `json:"customFields"`
+	Columns      []Column       `json:"columns"`
+	Assignees    []Assignee     `json:"assignees"`
 }
 
 // CanActivate verifies the bootstrap grant is effective for this coordinator

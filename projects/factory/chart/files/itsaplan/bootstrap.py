@@ -9,6 +9,8 @@ Idempotent; every step reads before it writes:
    written when it differs from what STATE_SECRET records, or on the first
    sync more than a day after the last write.
 3. The team and project from CONFIG, and the deferred label in bound projects.
+   In that project, the area label group and its labels (CONFIG areaLabels)
+   and the url field CONFIG factoryPageField, each created only when missing.
 4. Each external agent from CONFIG, working in that project. The api returns
    an agent's API key once, at creation or rotation, and this writes it to
    Secret AGENT_SECRET_PREFIX<username>. An agent whose Secret holds no
@@ -437,6 +439,53 @@ def ensure_sessions(admin, team_id):
             session.call("POST", "/api/auth/sign-out", {})
 
 
+def ensure_area_labels(session, team_id):
+    """Create the area group and its missing labels; never rename or delete.
+
+    Label names are unique in a project, so a label that exists under any
+    group, or under none, stays where a person put it.
+    """
+    want = CONFIG.get("areaLabels") or {}
+    if not want.get("group"):
+        return
+    key = CONFIG["project"]["key"]
+    path = f"/projects/{team_id}.{key}"
+    project = session.call("GET", path)
+    group = next(
+        (g for g in project.get("labelGroups", []) if g["name"] == want["group"]),
+        None,
+    )
+    if group is None:
+        group = session.call("POST", path + "/label-groups", {"name": want["group"]})
+        print(f"created label group {want['group']} in {key}")
+    names = {label["name"]: label for label in project["labels"]}
+    for name in want.get("labels", []):
+        current = names.get(name)
+        if current is None:
+            session.call(
+                "POST", path + "/labels", {"name": name, "groupId": group["id"]}
+            )
+            print(f"created {want['group']} label {name} in {key}")
+        elif current.get("groupId") != group["id"]:
+            print(f"label {name} in {key} is outside {want['group']}; left as is")
+
+
+def ensure_factory_page_field(session, team_id):
+    """Create the project's url field when no field has its name."""
+    name = CONFIG.get("factoryPageField")
+    if not name:
+        return
+    key = CONFIG["project"]["key"]
+    path = f"/projects/{team_id}.{key}/custom-fields"
+    fields = session.call("GET", path)
+    current = next((f for f in fields if f["name"] == name), None)
+    if current is None:
+        session.call("POST", path, {"name": name, "fieldType": "url"})
+        print(f"created url field {name} in {key}")
+    elif current["fieldType"] != "url":
+        print(f"field {name} in {key} is {current['fieldType']}, not url; left as is")
+
+
 def key_works(key, user_id=None):
     """True when the api resolves the key to an account (/me answers 200 either
     way, with authenticated false for a key it refuses)."""
@@ -812,6 +861,8 @@ def main():
         project_id = ensure_project(session, team_id)
         ensure_reviewing_column(session, team_id)
         ensure_deferred_labels(session, team_id)
+        ensure_area_labels(session, team_id)
+        ensure_factory_page_field(session, team_id)
         agents = ensure_agents(session, team_id, project_id)
         ensure_sessions(session, team_id)
         if PLANNER_AGENT in agents:

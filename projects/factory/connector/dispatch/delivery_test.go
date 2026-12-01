@@ -74,6 +74,10 @@ type fakeGitHub struct {
 	onEnqueue func()
 	onChecks  func()
 	onRead    func(operation, resource string)
+	// files are each PR's changed files; filesErr fails every listing.
+	files     map[int][]github.PullRequestFile
+	filesErr  error
+	fileReads int
 }
 
 // close closes a PR, as a person does.

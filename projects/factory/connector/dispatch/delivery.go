@@ -41,6 +41,7 @@ type GitHub interface {
 	UpdatePullRequest(ctx context.Context, repo string, number int, u github.PullRequestUpdate) (*github.PullRequest, error)
 	Compare(ctx context.Context, repo, base, head string) (*github.Comparison, error)
 	PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error)
+	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
 	PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, before func() error) (*github.PullRequestDetail, error)
 	CheckRuns(ctx context.Context, repo, sha string) ([]github.CheckRun, error)
 	StatusFrom(context.Context, string, string, string, string, func(int) error) (string, error)
@@ -2407,6 +2408,11 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 					IssueURL: e.expand(e.cfg.Links.Issue, wi, 0, ""), PRURL: pr.URL, CommentKey: commentKey,
 					Step: step, HeadURL: headURL,
 				})
+		}
+		// Best effort and separate from the Done move (HOME-965).
+		if err := e.st.Enqueue(ctx, tx, store.OutboxIssueTags, fmt.Sprintf("issue-tags/%d", wi.ID), 0, "",
+			issueTagsPayload{IssueID: wi.IssueID, IssueKey: wi.IssueKey, Project: b.ItsaplanProject, Repo: b.repo(), PR: pr.Number}); err != nil {
+			return err
 		}
 		return e.st.Enqueue(ctx, tx, store.OutboxIssueDone, fmt.Sprintf("issue-done/%d", wi.ID), 0, "",
 			issueDonePayload{WorkID: wi.ID, IssueID: wi.IssueID, Project: b.ItsaplanProject, Column: b.Review.DoneColumn, CommentKey: commentKey})

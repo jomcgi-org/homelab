@@ -145,6 +145,11 @@ type fakeItsaplan struct {
 	activationRunErr             error
 	activationRunPages           map[int64]*itsaplan.IssueRunPage
 	onActivationLink             func()
+
+	// fieldWrites and labelAdds record issue tag writes; tagErr fails them.
+	fieldWrites []fakeFieldWrite
+	labelAdds   []fakeLabelAdd
+	tagErr      error
 }
 
 // authorize checks the key the connector would send for agent. The caller

@@ -48,6 +48,8 @@ type Itsaplan interface {
 	GetAttachments(ctx context.Context, issueID int64) ([]itsaplan.Attachment, error)
 	ProjectColumns(ctx context.Context, projectKey string) ([]itsaplan.Column, error)
 	MoveIssue(ctx context.Context, issueID, columnID int64) error
+	SetIssueField(ctx context.Context, issueID, fieldID int64, value string) error
+	AddIssueLabels(ctx context.Context, project string, issueID int64, labelIDs ...int64) error
 	GetProject(ctx context.Context, key string) (*itsaplan.Project, error)
 	SearchIssues(ctx context.Context, project, query string) ([]itsaplan.Issue, error)
 	CreateReviewFollowup(context.Context, string, string, itsaplan.NewIssue) error
@@ -3160,6 +3162,9 @@ func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {
 	}
 	if it.Kind == store.OutboxIssueDone {
 		return e.deliverIssueDone(ctx, it)
+	}
+	if it.Kind == store.OutboxIssueTags {
+		return e.deliverIssueTags(ctx, it)
 	}
 	if it.Kind == store.OutboxReviewFollowup {
 		return e.deliverReviewFollowup(ctx, it)
