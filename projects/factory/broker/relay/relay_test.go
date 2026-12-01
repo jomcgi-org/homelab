@@ -1455,3 +1455,82 @@ func TestTracedFailuresStayOffLogs(t *testing.T) {
 		}
 	}
 }
+
+type blockingQuotaPersistence struct {
+	flakyPersistence
+	writes  int
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *blockingQuotaPersistence) CompareAndSwap(rev string, data []byte) (string, error) {
+	p.writes++
+	if p.writes == 2 { // The first write commits the initial rejection.
+		close(p.started)
+		<-p.release
+		return "", errors.New("injected quota write failure")
+	}
+	return p.flakyPersistence.CompareAndSwap(rev, data)
+}
+
+func TestQuotaRecorderRecoversLatestPendingReading(t *testing.T) {
+	p := &blockingQuotaPersistence{started: make(chan struct{}), release: make(chan struct{})}
+	store, err := quota.NewPersistentStore(p, quota.KeepCommittedOnWriteFailure())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const grant = "codex-primary"
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	final := start.Add(3 * time.Second)
+	reset := start.Add(time.Hour).Format(time.RFC3339)
+	rejected := quota.Observation{ObservedAt: start.Format(time.RFC3339), Status: "rejected", ReachedType: "primary", Windows: []quota.Window{{Name: "primary", UsedPercent: 100, ResetsAt: reset}}}
+	if err := store.PutGrant(grant, QuotaProvider, rejected, start); err != nil {
+		t.Fatal(err)
+	}
+	rl := &Relay{Quota: store, Tokens: &grantOnly{grant}, Now: func() time.Time { return final }}
+	checkStatus := func(want QuotaStatus) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		rl.QuotaHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/codex/quota", nil))
+		var got QuotaStatus
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got != want {
+			t.Fatalf("quota response = %d %s, want %+v", rec.Code, rec.Body, want)
+		}
+	}
+	checkStatus(QuotaStatus{Exhausted: true, ReceivedAt: start.Format(time.RFC3339Nano), ResetsAt: reset})
+
+	q := newQuotaRecorder(store, grant, slog.Default())
+	defer close(q.wake)
+	release := sync.OnceFunc(func() { close(p.release) })
+	defer release()
+	record := func(at time.Time, status string) {
+		q.record(quota.Observation{ObservedAt: at.Add(-time.Millisecond).Format(time.RFC3339Nano), Status: status}, at)
+	}
+	record(start.Add(time.Second), "warning")
+	select {
+	case <-p.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("recorder never started the blocked write")
+	}
+	record(start.Add(2*time.Second), "warning")
+	record(final, "allowed")
+	release()
+	deadline := time.Now().Add(5 * time.Second)
+	for !store.GetGrantAt(grant, final).ReceivedAt.Equal(final) {
+		if time.Now().After(deadline) {
+			t.Fatal("recorder never published the latest reading")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	checkStatus(QuotaStatus{ReceivedAt: final.Format(time.RFC3339Nano)})
+	if p.writes != 3 {
+		t.Fatalf("persistence attempts = %d, want seed, failure and latest only", p.writes)
+	}
+	reloaded, err := quota.NewPersistentStore(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.GetGrantAt(grant, final); got.Status != "allowed" || !got.ReceivedAt.Equal(final) {
+		t.Fatalf("persisted reading = %+v", got)
+	}
+}
