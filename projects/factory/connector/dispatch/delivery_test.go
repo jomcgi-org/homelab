@@ -4763,7 +4763,7 @@ func TestCompletedTurnStoresOnlyPublicDescription(t *testing.T) {
 	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
 	v.tick(v.e)
 	v.gh.push("factory/HL-7", "sha-1", "fix: one")
-	v.gh.branches["factory/HL-7"].message = "fix: one\n\n<!-- pr-description -->\nPublic change.\n<!-- /pr-description -->\n\nActivation: none"
+	v.gh.branches["factory/HL-7"].message = "fix: one\n\nPublic change.\n\nActivation: none"
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "private evidence\n<!-- pr-description -->\nPublic change.\n<!-- /pr-description -->", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
@@ -4782,7 +4782,7 @@ func TestUnpublishedReplyFallsBackToCommitSubject(t *testing.T) {
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
 	body := v.gh.PRs()[0].body
-	if strings.Contains(body, "confidential fixture") || v.work(101).PRDescription != "fix: use public subject" || !strings.Contains(body, "fix: use public subject") || !strings.Contains(body, "<details>") {
+	if strings.Contains(body, "confidential fixture") || v.work(101).PRDescriptionCandidate != "confidential fixture" || v.work(101).PRDescription != "fix: use public subject" || !strings.Contains(body, "fix: use public subject") || !strings.Contains(body, "<details>") {
 		t.Fatal(body)
 	}
 	v.its.add(2, "coder", 101, "HL-7", "Revise the change.")

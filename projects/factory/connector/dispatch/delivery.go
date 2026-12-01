@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -889,15 +888,20 @@ func mdLink(text, url string) string {
 // attempt of the latest finished turn.
 func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attempt, r *store.Run, commitMessage string) (string, error) {
 	description := wi.PRDescription
-	if published, complete := publicDescription(commitMessage); complete && descriptionDigest(published) == wi.PRDescriptionDigest && published != "" {
-		description = published
+	// The private reply selects text. Copy the bytes from the public source.
+	if candidate := wi.PRDescriptionCandidate; candidate != "" && !privateSubject.MatchString(candidate) {
+		publicText := cleanDescription(commitMessage)
+		if start := strings.Index(publicText, candidate); start >= 0 {
+			description = publicText[start : start+len(candidate)]
+		}
+
 	}
 	if description == "" {
 		subject, _, _ := strings.Cut(commitMessage, "\n")
 		description = publicSubject(cleanDescription(subject))
 	}
 	if description != wi.PRDescription {
-		res, err := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_description=$2 WHERE id=$1 AND turn_attempt_id=$3 AND pr_description_digest=$4`, wi.ID, description, a.ID, wi.PRDescriptionDigest)
+		res, err := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_description=$2 WHERE id=$1 AND turn_attempt_id=$3 AND pr_description_candidate=$4`, wi.ID, description, a.ID, wi.PRDescriptionCandidate)
 		if err != nil {
 			return "", err
 		}
@@ -3117,7 +3121,7 @@ const (
 	descEnd     = "<!-- /pr-description -->"
 	ownedStart  = "<!-- factory-provenance -->"
 	ownedEnd    = "<!-- /factory-provenance -->"
-	publicBrief = "Mark the public diff summary with " + descStart + " and " + descEnd + " on separate lines in the head commit before trailers and in your reply. Follow docs/agents/pull-requests.md. Omit issue text and private evidence."
+	publicBrief = "Mark the public diff summary with " + descStart + " and " + descEnd + " on separate lines in your final reply. Select public text from the commit message. Follow docs/agents/pull-requests.md. Omit issue text and private evidence."
 )
 
 func openingTitle(title, key string) string {
@@ -3149,8 +3153,6 @@ func publicDescription(answer string) (string, bool) {
 	}
 	return cleanDescription(last), complete
 }
-
-func descriptionDigest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
 func cleanDescription(last string) string {
 	last = strings.Map(func(r rune) rune {
