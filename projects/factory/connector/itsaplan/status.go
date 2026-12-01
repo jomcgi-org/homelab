@@ -1,6 +1,7 @@
 package itsaplan
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -8,9 +9,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // IssueSummary deliberately cannot hold an issue body or its activity.
@@ -131,182 +135,54 @@ func choiceRevision(choices []string) string {
 
 // invariant: HOME-644-1
 func parseChoices(description string) []string {
-	var choices []string
+	source := []byte(description)
+	doc := goldmark.DefaultParser().Parse(text.NewReader(source))
+	var list *ast.List
 	found, active := false, false
-	fence := ""
-	// html is set inside a raw HTML block: its closing marker, or "" for a
-	// block that a blank line ends. Markdown inside it is not rendered.
-	html, inHTML := "", false
-	// para is set while a paragraph is open. A paragraph continues across
-	// an indented line and an HTML block of type 7 cannot interrupt it.
-	para := false
-	setextEligible := false
-	for _, raw := range strings.Split(description, "\n") {
-		line := strings.TrimSpace(raw)
-		if inHTML {
-			inHTML = html == "" && line != "" || html != "" && !strings.Contains(strings.ToLower(line), html)
-			continue
-		}
-		if fence == "" && indentWidth(raw) < 4 {
-			if end, ok := htmlBlockEnd(line, para); ok {
-				if active {
-					return nil
-				}
-				inHTML = end == "" || !strings.Contains(strings.ToLower(line)[1:], end)
-				html, para = end, false
-				continue
-			}
-		}
-		// Four columns of indentation start an indented code block, which
-		// holds no heading or list item. Skip it outside a fenced block too.
-		if fence == "" && line != "" && indentWidth(raw) >= 4 {
-			if active {
+	for block := doc.FirstChild(); block != nil; block = block.NextSibling() {
+		if heading, ok := block.(*ast.Heading); ok {
+			active = heading.Level == 2 && heading.Lines().Len() == 1 && string(bytes.TrimSpace(heading.Text(source))) == "Choices"
+			if active && found {
 				return nil
 			}
+			found = found || active
 			continue
 		}
-		if fence != "" {
-			// A closing fence has at most three columns of indentation.
-			if indentWidth(raw) < 4 && strings.HasPrefix(line, fence) && strings.Trim(line, fence[:1]) == "" {
-				fence = ""
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-			if active {
+		if active {
+			if list != nil {
 				return nil
 			}
-			fence, para = line[:len(line)-len(strings.TrimLeft(line, line[:1]))], false
-			continue
-		}
-		marker := strings.TrimRight(strings.TrimLeft(raw, " "), " \t\r")
-		// A setext underline completes the preceding top-level paragraph.
-		// A thematic break also closes the paragraph, including after a list.
-		container := containerStart
-		if para && setextEligible {
-			// Only a nonempty list item can interrupt a paragraph. An
-			// ordered item must also start at one.
-			container = interruptingContainer
-		}
-		heading := atxHeading.MatchString(marker)
-		setext := para && setextEligible && setextUnderline.MatchString(marker)
-		para = line != "" && !heading && !setext && !thematicBreak.MatchString(marker)
-		setextEligible = para && !container.MatchString(marker)
-		if heading && line == "## Choices" {
-			if found {
+			list, _ = block.(*ast.List)
+			if list == nil || !list.IsOrdered() {
 				return nil
 			}
-			found, active = true, true
-			continue
 		}
-		if heading {
-			active = false
-		}
-		if !active || line == "" {
-			continue
-		}
-		// A choice starts at column 0. An indented item can nest under the
-		// previous one, so the section is not a flat list.
-		if indentWidth(raw) > 0 {
+	}
+	if list == nil || list.ChildCount() < 2 || list.ChildCount() > 4 {
+		return nil
+	}
+	var choices []string
+	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
+		block := item.FirstChild()
+		if item.ChildCount() != 1 || (block.Kind() != ast.KindTextBlock && block.Kind() != ast.KindParagraph) || block.Lines().Len() != 1 {
 			return nil
 		}
-		label, ok := strings.CutPrefix(line, strconv.Itoa(len(choices)+1)+". ")
-		if !ok || len(choices) == 4 {
+		for inline := block.FirstChild(); inline != nil; inline = inline.NextSibling() {
+			if inline.Kind() != ast.KindText {
+				return nil
+			}
+		}
+		line := block.Lines().At(0)
+		start := bytes.LastIndexByte(source[:line.Start], '\n') + 1
+		if !bytes.HasPrefix(source[start:line.Start], []byte(strconv.Itoa(len(choices)+1)+". ")) {
 			return nil
 		}
-		label, recommended := strings.CutSuffix(label, "(Recommended)")
+		label, recommended := strings.CutSuffix(strings.TrimSpace(string(line.Value(source))), "(Recommended)")
 		label = strings.TrimSpace(label)
 		if recommended != (len(choices) == 0) || label == "" || strings.Contains(label, "(Recommended)") {
 			return nil
 		}
 		choices = append(choices, label)
 	}
-	if len(choices) < 2 {
-		return nil
-	}
 	return choices
-}
-
-var (
-	atxHeading            = regexp.MustCompile(`^#{1,6}(?:[ \t]|$)`)
-	containerStart        = regexp.MustCompile(`^(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$))`)
-	interruptingContainer = regexp.MustCompile(`^(?:>|(?:[-+*]|0{0,8}1[.)])[ \t]+[^ \t])`)
-	setextUnderline       = regexp.MustCompile(`^(?:-+|=+)$`)
-	thematicBreak         = regexp.MustCompile(`^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$`)
-)
-
-// indentWidth counts leading columns, with a tab advancing to the next
-// multiple of four as in CommonMark.
-func indentWidth(line string) int {
-	width := 0
-	for _, r := range line {
-		switch r {
-		case ' ':
-			width++
-		case '\t':
-			width += 4 - width%4
-		default:
-			return width
-		}
-	}
-	return width
-}
-
-// htmlBlockTags are the tag names that start a CommonMark HTML block of
-// type 6.
-var htmlBlockTags = map[string]bool{}
-
-func init() {
-	for _, tag := range strings.Fields(`address article aside base basefont
-		blockquote body caption center col colgroup dd details dialog dir div
-		dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3
-		h4 h5 h6 head header hr html iframe legend li link main menu menuitem
-		nav noframes ol optgroup option p param search section summary table
-		tbody td tfoot th thead title tr track ul`) {
-		htmlBlockTags[tag] = true
-	}
-}
-
-// htmlTagLine matches a line that holds only one complete open or closing
-// tag: the start of a CommonMark HTML block of type 7. An autolink such as
-// <https://example.com> does not match, because ":" cannot follow a tag
-// name.
-var htmlTagLine = regexp.MustCompile(`^(?:<[A-Za-z][A-Za-z0-9-]*` +
-	`(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>` + "`" + `]+|'[^']*'|"[^"]*"))?)*` +
-	`[ \t]*/?>|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)$`)
-
-// htmlBlockEnd reports whether a line starts a CommonMark HTML block and
-// returns its closing marker; "" means a blank line ends the block. para
-// tells whether a paragraph is open, which a type 7 block cannot interrupt.
-func htmlBlockEnd(line string, para bool) (string, bool) {
-	lower := strings.ToLower(line)
-	if !strings.HasPrefix(lower, "<") {
-		return "", false
-	}
-	for _, tag := range []string{"pre", "script", "style", "textarea"} {
-		if rest, ok := strings.CutPrefix(lower, "<"+tag); ok && (rest == "" || strings.ContainsAny(rest[:1], " \t>")) {
-			return "</" + tag + ">", true
-		}
-	}
-	switch {
-	case strings.HasPrefix(lower, "<!--"):
-		return "-->", true
-	case strings.HasPrefix(lower, "<?"):
-		return "?>", true
-	case strings.HasPrefix(lower, "<![cdata["):
-		return "]]>", true
-	case strings.HasPrefix(lower, "<!") && len(lower) > 2 && lower[2] >= 'a' && lower[2] <= 'z':
-		return ">", true
-	}
-	rest := strings.TrimPrefix(lower[1:], "/")
-	name := strings.TrimLeft(rest, "abcdefghijklmnopqrstuvwxyz0123456789")
-	name = rest[:len(rest)-len(name)]
-	after := rest[len(name):]
-	if htmlBlockTags[name] && (after == "" || after[0] == ' ' || after[0] == '\t' || after[0] == '>' || strings.HasPrefix(after, "/>")) {
-		return "", true
-	}
-	if !para && htmlTagLine.MatchString(line) {
-		return "", true
-	}
-	return "", false
 }

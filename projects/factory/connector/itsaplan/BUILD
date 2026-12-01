@@ -28,6 +28,11 @@ go_library(
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/itsaplan",
     visibility = ["//visibility:public"],
+    deps = [
+        "@com_github_yuin_goldmark//:goldmark",
+        "@com_github_yuin_goldmark//ast",
+        "@com_github_yuin_goldmark//text",
+    ],
 )
 
 go_test(
