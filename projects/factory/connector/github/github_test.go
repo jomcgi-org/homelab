@@ -781,6 +781,33 @@ func TestAllCheckRunsRejectsTruncatedHistory(t *testing.T) {
 	}
 }
 
+// TestCheckRunsCompletedAt checks that a completed run carries its
+// completion time and a run in progress, with a null completed_at, has none
+// (HOME-1038).
+func TestCheckRunsCompletedAt(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"total_count": 2, "check_runs": [
+			{"id": 1, "name": "factory review", "status": "completed", "conclusion": "failure", "head_sha": "sha-1",
+				"completed_at": "2026-11-14T12:30:05Z", "app": {"id": 5758326},
+				"output": {"title": "Changes requested", "summary": "findings"}},
+			{"id": 2, "name": "factory review", "status": "in_progress", "head_sha": "sha-1",
+				"completed_at": null, "app": {"id": 5758326}}]}`))
+	}))
+	defer server.Close()
+	c := &Client{BaseURL: server.URL, Tokens: fixedTokens{}}
+	runs, err := c.CheckRuns(context.Background(), "example-org/homelab", "sha-1")
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("runs = %+v, %v", runs, err)
+	}
+	want := time.Date(2026, 11, 14, 12, 30, 5, 0, time.UTC)
+	if !runs[0].CompletedAt.Equal(want) || runs[0].Title != "Changes requested" || runs[0].Summary != "findings" {
+		t.Fatalf("completed run = %+v, want completed at %s", runs[0], want)
+	}
+	if !runs[1].CompletedAt.IsZero() {
+		t.Fatalf("run in progress completed at %s, want zero", runs[1].CompletedAt)
+	}
+}
+
 func TestCheckRunsFilterCreateAndUpdate(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string

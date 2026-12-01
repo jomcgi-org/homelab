@@ -909,6 +909,76 @@ func TestDuplicateEventsActOnce(t *testing.T) {
 	}
 }
 
+// verdicts reads the recorded reviewer verdicts (HOME-965).
+func (v *env) verdicts() []string {
+	v.t.Helper()
+	rows, err := v.st.DB.Query(`SELECT head_sha, conclusion, title, summary, completed_at FROM review_verdict ORDER BY head_sha`)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var head, conclusion, title, summary string
+		var completed time.Time
+		if err := rows.Scan(&head, &conclusion, &title, &summary, &completed); err != nil {
+			v.t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("%s %s %q %q %s", head, conclusion, title, summary, completed.UTC().Format(time.RFC3339)))
+	}
+	if err := rows.Err(); err != nil {
+		v.t.Fatal(err)
+	}
+	return out
+}
+
+// TestRecordVerdictTrustsOnlyTheReviewerCheck checks the filter in front of
+// the public storyboard's verdicts (HOME-1038): only the binding's reviewer
+// check from its App, on the polled head, completed with success or failure
+// at a known time, is recorded.
+func TestRecordVerdictTrustsOnlyTheReviewerCheck(t *testing.T) {
+	done := time.Date(2026, 11, 14, 12, 30, 0, 0, time.UTC)
+	trusted := github.CheckRun{
+		Name: "semgrep-review", AppID: 200, HeadSHA: "sha-1", Status: "completed", Conclusion: "failure",
+		Title: "Changes requested", Summary: "Close the file.", CompletedAt: done,
+	}
+	for _, tc := range []struct {
+		name  string
+		edit  func(*github.CheckRun)
+		wants bool
+	}{
+		{"trusted", func(*github.CheckRun) {}, true},
+		{"wrong App ID", func(c *github.CheckRun) { c.AppID = 999 }, false},
+		{"other check name", func(c *github.CheckRun) { c.Name = "test" }, false},
+		{"stale head", func(c *github.CheckRun) { c.HeadSHA = "sha-0" }, false},
+		{"in progress", func(c *github.CheckRun) { c.Status, c.Conclusion, c.CompletedAt = "in_progress", "", time.Time{} }, false},
+		{"neutral", func(c *github.CheckRun) { c.Conclusion = "neutral" }, false},
+		{"no completion time", func(c *github.CheckRun) { c.CompletedAt = time.Time{} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			run := trusted
+			tc.edit(&run)
+			v.gh.mu.Lock()
+			v.gh.checks["sha-1"] = append(v.gh.checks["sha-1"], run)
+			v.gh.mu.Unlock()
+			v.poll()
+			got := v.verdicts()
+			if !tc.wants {
+				if len(got) != 0 {
+					t.Fatalf("verdicts = %v, want none", got)
+				}
+				return
+			}
+			want := []string{`sha-1 failure "Changes requested" "Close the file." 2026-11-14T12:30:00Z`}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Fatalf("verdicts = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestReviewerHumanHoldStartsNoRound(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
