@@ -32,6 +32,7 @@ go_library(
         "@com_github_yuin_goldmark//:goldmark",
         "@com_github_yuin_goldmark//ast",
         "@com_github_yuin_goldmark//text",
+        "@org_golang_x_net//html",
     ],
 )
 
