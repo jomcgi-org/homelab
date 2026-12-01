@@ -128,16 +128,26 @@ func runReaper(log *slog.Logger) error {
 	go runCensus(ctx, log, actors, demand)
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	var schemaReady bool
 	var lease *reaper.Lease
 	defer func() { lease.Close() }()
 	for {
 		pass, cancel := context.WithTimeout(ctx, 45*time.Second)
-		if lease == nil {
+		if !schemaReady {
+			var installed bool
+			err = st.DB.QueryRowContext(pass, `SELECT to_regclass('public.worker_loss_scan_ready') IS NOT NULL`).Scan(&installed)
+			if err == nil && installed {
+				err = st.DB.QueryRowContext(pass, `SELECT ready FROM public.worker_loss_scan_ready`).Scan(&schemaReady)
+			}
+		}
+		if err == nil && schemaReady && lease == nil {
 			lease, err = reaper.TryLease(pass, st.DB)
 		}
 		switch {
 		case err != nil:
 			log.Error("worker reaper lease", "error", err)
+		case !schemaReady:
+			log.Info("worker reaper waiting for connector migration")
 		case lease == nil:
 			log.Info("worker reaper lease held elsewhere")
 		default:

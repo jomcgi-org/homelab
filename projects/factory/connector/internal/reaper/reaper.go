@@ -130,7 +130,12 @@ func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, le
 						(attempt_id,session_id,actor_uid,actor_version,crashed_at)
 						SELECT id,context_id,actor_uid,$5,$6 FROM accepted_actor_call
 						WHERE id=$1 AND kagent_namespace=$2 AND 'session-' || context_id=$3
-						AND actor_uid=$4 AND last_call < $6 ON CONFLICT DO NOTHING`,
+						AND actor_uid=$4 AND last_call < $6
+						ON CONFLICT (attempt_id) DO UPDATE
+						SET actor_version=excluded.actor_version, crashed_at=excluded.crashed_at
+						WHERE unassigned_worker_loss.actor_uid=excluded.actor_uid
+						  AND unassigned_worker_loss.session_id=excluded.session_id
+						  AND unassigned_worker_loss.actor_version < excluded.actor_version`,
 						currentAttempts[key][0], key.atespace, key.name, uid, version, updated)
 				}
 				if err != nil {
