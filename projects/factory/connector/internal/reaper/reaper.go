@@ -102,6 +102,26 @@ func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, le
 			return err
 		}
 		p, state, updated := actorPlacement(proto)
+		// A broker-authenticated call can identify the worker incarnation
+		// even if the first scan sees only its later crashed revision.
+		if state == 5 && bytesField(bytesField(proto, 5), 2) == nil && len(currentAttempts[key]) == 1 {
+			metadata := bytesField(proto, 1)
+			uid, version := string(bytesField(metadata, 3)), int64(intField(metadata, 4))
+			if uid != "" && version > 0 && updated.Unix() > 0 {
+				var current bool
+				err := actors.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.scoped_reaper_actors() WHERE atespace=$1 AND name=$2 AND proto=$3)`, key.atespace, key.name, proto).Scan(&current)
+				if err == nil && current {
+					_, err = journal.ExecContext(ctx, `INSERT INTO unassigned_worker_loss
+						SELECT id,context_id,actor_uid,$5 FROM accepted_actor_call
+						WHERE id=$1 AND kagent_namespace=$2 AND 'session-' || context_id=$3
+						AND actor_uid=$4 AND last_call < $6 ON CONFLICT DO NOTHING`,
+						currentAttempts[key][0], key.atespace, key.name, uid, version, updated)
+				}
+				if err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
 		if !p.allowed() {
 			continue
 		}

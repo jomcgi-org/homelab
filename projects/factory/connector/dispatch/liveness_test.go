@@ -358,6 +358,12 @@ func TestHungKagentFreesEverySlotWithinTheBound(t *testing.T) {
 }
 
 func TestGoneWorkerRetriesBusyTurnWithinFiveMinutes(t *testing.T) {
+	for _, firstScan := range []string{"before crash", "after crash"} {
+		t.Run(firstScan, func(t *testing.T) { checkGoneWorkerRetry(t, firstScan == "before crash") })
+	}
+}
+
+func checkGoneWorkerRetry(t *testing.T, observedPlacement bool) {
 	v := newEnv(t)
 	v.its.add(1, "coder", 101, "HL-1", "Do it.")
 	v.tick(v.e)
@@ -392,16 +398,37 @@ func TestGoneWorkerRetriesBusyTurnWithinFiveMinutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	scan()
+	if observedPlacement {
+		scan()
+	}
 	if err := pods.Pods(pod.Namespace).Delete(v.ctx, pod.Name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	start := v.clk.Now()
-	if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode($1,'hex')`, "0a151a116163746f722d696e6361726e6174696f6e20132a020805"); err != nil {
+	if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode($1,'hex')`, "0a191a116163746f722d696e6361726e6174696f6e2013320208642a020805"); err != nil {
 		t.Fatal(err)
 	}
 	v.clk.Advance(15 * time.Second)
 	scan()
+	if !observedPlacement {
+		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
+			t.Fatalf("without dispatch evidence: gone=%v err=%v", gone, err)
+		}
+		if _, err := v.st.DB.Exec(`INSERT INTO codex_call(atespace,session_id,actor_uid,delivery_attempt_id,started_at)
+		VALUES ('factory-homelab',lower($1),'other-incarnation',$2,to_timestamp(50)),
+            ('factory-homelab',lower($1),'actor-incarnation',$2,to_timestamp(50))`, a.ContextID, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		scan()
+		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
+			t.Fatalf("with conflicting incarnations: gone=%v err=%v", gone, err)
+		}
+		if _, err := v.st.DB.Exec(`DELETE FROM codex_call WHERE actor_uid='other-incarnation'`); err != nil {
+			t.Fatal(err)
+		}
+		scan()
+		scan()
+	}
 	// A replacement is still running after the observed revision. Evidence
 	// alone cannot authorize a second send while its session refuses deletion.
 	v.kg.forceErr = errors.New("session still running")
