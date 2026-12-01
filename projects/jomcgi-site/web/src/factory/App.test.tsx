@@ -130,11 +130,14 @@ it("keeps issue history in one timeline, with typed PR and session links", async
       .getByRole("link", { name: "PR #900004 merged" })
       .getAttribute("href"),
   ).toBe("https://github.com/jomcgi-org/homelab/pull/900004");
+  // A session is folded in the history. Opened, it shows its turns and a
+  // link to its own page.
+  fireEvent.click(screen.getByRole("button", { name: /Session demo-build/ }));
   expect(
     screen
-      .getByRole("link", { name: /^Session demo-build, turn 7/ })
+      .getByRole("link", { name: "Open Session demo-build on its own page" })
       .getAttribute("href"),
-  ).toBe("/factory/sessions/demo-build#turn-7");
+  ).toBe("/factory/sessions/demo-build");
 });
 
 it("renders withheld turns, folded tool calls and inline diffs as text", async () => {
@@ -217,9 +220,13 @@ it("navigates across pages, focuses the new content, and handles browser history
   fireEvent.click(
     screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
   );
+  fireEvent.click(screen.getByRole("button", { name: /Session demo-build/ }));
   fireEvent.click(
-    screen.getByRole("link", { name: /^Session demo-build, turn 7/ }),
+    screen.getByRole("link", {
+      name: "Open Session demo-build on its own page",
+    }),
   );
+  fireEvent.click(screen.getByRole("link", { name: "Turn 7" }));
   expect(window.location.pathname + window.location.hash).toBe(
     "/factory/sessions/demo-build#turn-7",
   );
@@ -481,7 +488,8 @@ it("shows a turn's first line in the timeline and the facts of an issue", async 
   expect(within(prs).getByRole("link").getAttribute("href")).toBe(
     "https://github.com/jomcgi-org/homelab/pull/900004",
   );
-  expect(document.querySelector(".turn-excerpt")?.textContent).toBeTruthy();
+  // A session is one folded line: its name, its turns and how it starts.
+  expect(document.querySelector(".fold-excerpt")?.textContent).toBeTruthy();
   // The exporter's default text does not repeat under its own heading.
   expect(screen.queryByText("Pull request merged")).toBeNull();
   // Another issue's key is a link. The page's own key is not.

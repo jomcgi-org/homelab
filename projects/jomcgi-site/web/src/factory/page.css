@@ -676,19 +676,15 @@
   text-underline-offset: 0.35em;
 }
 
-/* An issue: the brief beside its timeline on a wide screen. */
+/* An issue: the brief, then its whole history, in one column a reader
+ * scrolls through. */
 .factory .record-body {
   display: grid;
   gap: 3rem;
+  max-width: 46rem;
 }
 .factory .record-body h2 {
   margin-bottom: 0.75rem;
-}
-@media (min-width: 64rem) {
-  .factory .record-body {
-    grid-template-columns: minmax(0, 44rem) minmax(18rem, 1fr);
-    align-items: start;
-  }
 }
 
 /* Timeline: the time above each event, on one rail. */
@@ -747,41 +743,63 @@
 .factory .event .unavailable {
   margin-top: 0.5rem;
 }
-/* A session's turns: one line each, the number and how the turn starts. */
-.factory .turn-lines,
-.factory .turns {
-  list-style: none;
-  margin: 0.25rem 0 0;
-  padding: 0;
-}
-.factory .turn-lines li {
-  max-width: none;
-  margin-inline: -0.5rem;
-}
-.factory .turn-lines a {
-  transition: background-color 120ms ease-out;
-  display: grid;
-  grid-template-columns: 1.5rem minmax(0, 1fr);
+/* A session in the history: one line until the reader opens it. */
+.factory .fold-title {
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  padding: 0.4rem 0.5rem;
-  border-radius: var(--radius-element);
+  gap: 0 0.6rem;
+}
+.factory .fold-count {
   font-size: 0.875rem;
-  line-height: 1.45;
-  text-decoration: none;
-}
-.factory .turn-lines a:hover {
-  background: var(--color-background-muted);
-}
-.factory .turn-number {
-  font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
 }
-.factory .turn-excerpt {
+.factory .fold-excerpt {
+  margin: 0.15rem 0 0 1.75rem;
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+  color: var(--color-text-secondary);
+}
+.factory .fold-body .turn {
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 0;
+}
+.factory .fold-body .turn + .turn {
+  border-top: 1px solid var(--color-border);
+}
+.factory .fold-body .turn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.factory .fold-body .turn-head :is(h3, h4) {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.factory .fold-body .turn-head :is(h3, h4) span {
+  margin-left: 0.35rem;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+  text-transform: capitalize;
+}
+.factory .fold-link {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+}
+
+.factory .turns {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+}
+.factory .turn-number {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
 }
 /* A long session: one chip for each turn. */
 .factory .turns {
@@ -950,7 +968,6 @@
   .factory .floor-grid a[data-key],
   .factory .records li::before,
   .factory .chapter,
-  .factory .turn-lines a,
   .factory .pager a {
     transition: none;
   }
