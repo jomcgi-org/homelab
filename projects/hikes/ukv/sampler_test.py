@@ -1,14 +1,22 @@
 """Shared producer/Go consumer fixture, without network or real storage."""
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from projects.hikes.ukv import sampler as ukv
+import sampler as ukv
 
-FIXTURE = Path(__file__).parent / "testdata/summits.json"
+PACKAGE = (
+    Path(os.environ["TEST_SRCDIR"])
+    / os.environ["TEST_WORKSPACE"]
+    / "projects/hikes/ukv"
+    if "TEST_SRCDIR" in os.environ
+    else Path(__file__).parent
+)
+FIXTURE = PACKAGE / "testdata/summits.json"
 NOW = datetime(2026, 10, 20, 7, tzinfo=timezone.utc)
 
 

@@ -4,6 +4,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 py_library(
     name = "ukv",
     srcs = ["sampler.py"],
+    imports = ["."],
 )
 
 py_test(
