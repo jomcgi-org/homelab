@@ -37,6 +37,16 @@ broker:
   config:
     codex:
       reasoningEffort: xhigh
+  # Above the chart's 64Mi request and 256Mi limit. The relay holds each
+  # request body (up to 32 MiB, sometimes decoded twice) for the whole
+  # stream, and 30 coders and 8 reviews keep about 45 streams in flight. One
+  # OOM kill fails every run in flight.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
   # Claude Code relay (HOME-232) for Bosun's research explorer only
   # (discord.explorer, HOME-909). Each explorer run is a fresh session, so the
   # allowlist names its session actors by wildcard (#8690). The planner moved
@@ -298,8 +308,12 @@ connector:
   # 120 s between polls of one open PR, up from 60 s. On 2026-11-22 about 45
   # open PRs at 60 s used about 5,400 GraphQL points an hour against the
   # installation's 5,000, so delivery stopped for part of every hour
-  # (HOME-751). At 120 s that budget covers about 83 open PRs, enough for
-  # task-agent's 30 runs.
+  # (HOME-751). At 120 s that budget covers about 83 open PRs. The
+  # connector polls every owned PR still in delivery, including PRs that
+  # wait on the gate or the merge queue after their run ends, so the run
+  # count does not bound that number: on 2026-11-22 it reached 89. Coders
+  # draw from the same installation budget. The connector backs off on
+  # RateLimit (HOME-751).
   # The daily triage digest also posts to the alert Discord webhook, as
   # Joe decided on 2026-11-30 (HOME-386, PR #8869).
   triageDigestWebhook:
