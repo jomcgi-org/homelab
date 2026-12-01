@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -159,6 +160,23 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 			label := strings.ToLower(content(n))
 			if n.Data == "h2" && !inside(n.Parent, "class", label) {
 				continue
+			}
+			if n.Data == "dt" && os.Getenv("HIKES_HILLS_ENABLED") == "true" {
+				switch strings.TrimSuffix(strings.TrimSuffix(label, ":"), "s") {
+				case "munro", "munro top", "corbett", "graham", "donald", "summit":
+					names := []string{}
+					for a := range value.Descendants() {
+						if a.Type == html.ElementNode && a.Data == "a" && content(a) != "" {
+							names = append(names, content(a))
+						}
+					}
+					if len(names) > 0 || strings.EqualFold(content(value), "none") {
+						if w.SummitNames != nil {
+							names = append(*w.SummitNames, names...)
+						}
+						w.SummitNames = &names
+					}
+				}
 			}
 			v := strings.ToLower(content(value))
 			switch {

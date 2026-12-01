@@ -226,6 +226,20 @@ func run(mode string) error {
 	switch mode {
 	case "catalogue", "bootstrap":
 		merge(&data, updates)
+		if os.Getenv("HIKES_HILLS_ENABLED") == "true" {
+			file, err := os.Open(os.Getenv("HIKES_DOBIH_CSV_PATH"))
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			body, err := hillIndex(file, os.Getenv("HIKES_DOBIH_VERSION"))
+			if err != nil {
+				return err
+			}
+			if err := c.Put(ctx, bucket, "hills.json", body, "public, max-age=60"); err != nil {
+				return err
+			}
+		}
 	case "refresh":
 		var successes atomic.Int64
 		jobs := make(chan *walk)
