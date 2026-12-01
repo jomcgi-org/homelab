@@ -43,6 +43,28 @@ fi
 
 rc=0
 while IFS= read -r dir; do
+	if [[ "$dir" == *projects/factory/connector/migrations ]]; then
+		# The connector records each filename independently. HOME versions
+		# therefore need uniqueness, but have no base maximum.
+		issue_versions=()
+		for path in "$dir"/*.sql; do
+			[ -f "$path" ] || continue
+			name="${path##*/}"
+			if [[ "$name" =~ ^HOME-([1-9][0-9]*)_.+\.sql$ ]]; then
+				issue_versions+=("HOME-${BASH_REMATCH[1]}")
+			elif [[ "$name" =~ ^[0-9]{14}_.+\.sql$ && ! "$name" > "20261201000795_home795_outbox_kinds.sql" ]]; then
+				continue # timestamp history through the registry migration
+			else
+				echo "ERROR [$dir]: expected HOME-<issue>_<name>.sql: $name" >&2
+				rc=1
+			fi
+		done
+		issues="$(printf '%s\n' "${issue_versions[@]+"${issue_versions[@]}"}" | sort | uniq -d)"
+		if [ -n "$issues" ]; then
+			echo "ERROR [$dir]: duplicate migration prefix: $issues" >&2
+			rc=1
+		fi
+	fi
 	wt="$(find "$dir" -maxdepth 1 -name '*.sql' | _versions | sort || true)"
 	[ -z "$wt" ] && continue
 

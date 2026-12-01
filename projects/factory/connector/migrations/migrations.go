@@ -1,6 +1,6 @@
 // Package migrations holds the connector's Postgres schema as ordered SQL
-// files, named <UTC timestamp>_<name>.sql like the retired monolith's Atlas
-// migrations, and applies the ones a database has not seen.
+// files. After the historical timestamps, name files HOME-<issue>_<name>.sql.
+// Independent issues may arrive in either order: Apply records full filenames.
 package migrations
 
 import (
