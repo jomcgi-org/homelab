@@ -96,6 +96,10 @@ spec:
               value: {{ .Values.config.hikesManifestBucket | quote }}
             - name: HIKES_MANIFEST_KEY
               value: {{ .Values.config.hikesManifestKey | quote }}
+            - name: ROADWORKS_ENABLED
+              value: {{ .Values.config.roadworksEnabled | quote }}
+            - name: ROADWORKS_KEY
+              value: {{ .Values.config.roadworksKey | quote }}
             - name: HILLS_ENABLED
               value: {{ .Values.config.hillsEnabled | quote }}
             - name: STARS_HILLS_KEY

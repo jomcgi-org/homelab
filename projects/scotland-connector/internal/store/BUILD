@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "aurora.go",
         "hills.go",
+        "roadworks.go",
         "store.go",
         "summits.go",
         "walks.go",
@@ -15,6 +16,7 @@ go_library(
     deps = [
         "//projects/scotland-connector/internal/aurora",
         "//projects/scotland-connector/internal/r2",
+        "//projects/scotland-connector/internal/roadworks",
         "//projects/scotland-connector/internal/stars",
         "//projects/scotland-connector/internal/summits",
         "//projects/scotland-connector/internal/walks",
@@ -27,6 +29,7 @@ go_test(
     srcs = [
         "hills_test.go",
         "refresh_bench_test.go",
+        "roadworks_test.go",
         "store_test.go",
         "summits_test.go",
         "walks_test.go",
@@ -37,7 +40,9 @@ go_test(
     embedsrcs = ["testdata/connector-sites.json"],
     deps = [
         "//projects/scotland-connector/internal/connector",
+        "//projects/scotland-connector/internal/fixture",
         "//projects/scotland-connector/internal/r2",
+        "//projects/scotland-connector/internal/roadworks",
         "//projects/scotland-connector/internal/summits",
         "//projects/scotland-connector/internal/verdict",
         "//projects/scotland-connector/internal/warnings",

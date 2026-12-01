@@ -472,6 +472,10 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	if wk != nil {
 		inRange = walksInRange(wk, q)
 	}
+	roads := s.roadworks()
+	if s.RoadworksData != nil && wk != nil {
+		sources = append(sources, sourceRoadworks)
+	}
 	var until time.Time
 	if sky != nil {
 		until = sky.HourlyUntil
@@ -487,6 +491,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 			pd.WalkNote = "This day is over; its night is still under way."
 		} else if wk != nil {
 			pd.Walks, pd.WalkNote = planWalks(wk, q, inRange, day, now, screen)
+			attachRoadworks(roads, pd.Walks, pd.Date, now)
 			results += len(pd.Walks)
 		} else if walksMissing {
 			pd.WalkNote = noteWalksLoading
@@ -507,6 +512,11 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	screen.annotate(&meta)
 	meta.Notes = []string{"Verdicts are go, marginal, no or unknown. Reasons use UK local time. Hourly weather is unknown beyond hourly_until. Individual walks and sites can lose coverage earlier."}
 	if wk != nil {
+		if note := roadworksNote(s.RoadworksData != nil, roads, now); note != "" {
+			meta.Notes = append(meta.Notes, note)
+		}
+	}
+	if wk != nil {
 		meta.Notes = append(meta.Notes, noteWalkStart)
 	}
 	var options []WalkOption
@@ -514,5 +524,9 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		options = append(options, day.Walks...)
 	}
 	hillMeta(&meta, wk, options)
-	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("plan-v3", meta.DataVersion, meta.AsOf, canonical(q)), Results: results}, nil
+	parts := []string{"plan-v3", meta.DataVersion, meta.AsOf, canonical(q)}
+	if wk != nil && s.RoadworksData != nil {
+		parts = append(parts, roads.Validator(now))
+	}
+	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag(parts...), Results: results}, nil
 }

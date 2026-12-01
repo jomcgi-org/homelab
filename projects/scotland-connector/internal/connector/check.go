@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/roadworks"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/summits"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
@@ -35,9 +36,10 @@ type CheckParams struct {
 
 // OtherDay is the same walk or place on another forecast day.
 type OtherDay struct {
-	Date    string          `json:"date"`
-	Verdict verdict.Verdict `json:"verdict"`
-	Why     string          `json:"why"`
+	RoadNote *roadworks.Note `json:"road_note,omitempty"`
+	Date     string          `json:"date"`
+	Verdict  verdict.Verdict `json:"verdict"`
+	Why      string          `json:"why"`
 }
 
 // CheckWalk is a checked walk.
@@ -412,6 +414,10 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 	}
 	unfiltered := wk
 	wk = hills.filter(wk)
+	roads := s.roadworks()
+	if s.RoadworksData != nil && wk != nil {
+		sources = append(sources, sourceRoadworks)
+	}
 	res := CheckResult{Items: make([]CheckResultItem, len(plans)), HillFilter: hills}
 	if walk && limits.walks().Active() {
 		res.Limits = &limits
@@ -433,6 +439,16 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 				}
 			}
 		}
+		item := &res.Items[i]
+		if item.Walk != nil {
+			o := &item.Walk.WalkOption
+			o.RoadNote = roads.Match(o.StartLat, o.StartLon, item.Date, now)
+			for j := range item.OtherDays {
+				od := &item.OtherDays[j]
+				od.RoadNote = roads.Match(o.StartLat, o.StartLon, od.Date, now)
+			}
+		}
+		attachRoadworks(roads, item.NearbyWalks, item.Date, now)
 		if res.Items[i].Error == "" {
 			results++
 		}
@@ -446,6 +462,11 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 	meta := s.meta(sky, wk, now, sources)
 	screen.annotate(&meta)
 	meta.Notes = []string{noteVerdicts}
+	if wk != nil {
+		if note := roadworksNote(s.RoadworksData != nil, roads, now); note != "" {
+			meta.Notes = append(meta.Notes, note)
+		}
+	}
 	if wk != nil {
 		meta.Notes = append(meta.Notes, noteWalkStart)
 	}

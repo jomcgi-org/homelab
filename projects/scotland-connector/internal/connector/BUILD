@@ -10,6 +10,7 @@ go_library(
         "light.go",
         "outlook.go",
         "plan.go",
+        "roadworks.go",
         "summits.go",
         "trip.go",
         "warnings.go",
@@ -19,6 +20,7 @@ go_library(
     deps = [
         "//projects/scotland-connector/internal/astro",
         "//projects/scotland-connector/internal/aurora",
+        "//projects/scotland-connector/internal/roadworks",
         "//projects/scotland-connector/internal/stars",
         "//projects/scotland-connector/internal/summits",
         "//projects/scotland-connector/internal/verdict",
@@ -38,6 +40,7 @@ go_test(
         "light_solver_test.go",
         "light_test.go",
         "outlook_test.go",
+        "roadworks_test.go",
         "summits_test.go",
         "warnings_interval_test.go",
         "warnings_test.go",
@@ -47,6 +50,7 @@ go_test(
     deps = [
         "//projects/scotland-connector/internal/astro",
         "//projects/scotland-connector/internal/fixture",
+        "//projects/scotland-connector/internal/roadworks",
         "//projects/scotland-connector/internal/stars",
         "//projects/scotland-connector/internal/summits",
         "//projects/scotland-connector/internal/verdict",

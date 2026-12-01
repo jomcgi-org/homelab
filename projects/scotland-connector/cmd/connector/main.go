@@ -47,6 +47,8 @@ type config struct {
 	allowedOrigins                   []string
 	hillsEnabled                     bool
 	hillsKey                         string
+	roadworksEnabled                 bool
+	roadworksKey                     string
 }
 
 func env(key, def string) string {
@@ -78,6 +80,14 @@ func loadConfig() (config, error) {
 		version:          env("SERVICE_VERSION", "dev"),
 		allowedOrigins:   strings.Split(env("MCP_ALLOWED_ORIGINS", "https://claude.ai,https://claude.com,https://chatgpt.com"), ","),
 		hillsKey:         env("STARS_HILLS_KEY", "hills.json"),
+		roadworksKey:     env("ROADWORKS_KEY", "roadworks.json"),
+	}
+	switch env("ROADWORKS_ENABLED", "false") {
+	case "false":
+	case "true":
+		c.roadworksEnabled = true
+	default:
+		return c, errors.New("ROADWORKS_ENABLED must be true or false")
 	}
 	var err error
 	switch env("WARNINGS_ENABLED", "false") {
@@ -137,6 +147,7 @@ type app struct {
 	warnings      *store.WarningsStore
 	hills         *store.HillStore
 	summits       *store.SummitStore
+	roadworks     *store.RoadworksStore
 	draining      *atomic.Bool
 }
 
@@ -196,6 +207,11 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		warningsStore = store.NewWarnings(cfg.bucket, cfg.warningsKey, 60*time.Second, client, log)
 		svc.WarningsData = warningsStore
 	}
+	var rs *store.RoadworksStore
+	if cfg.roadworksEnabled {
+		rs = store.NewRoadworks(cfg.bucket, cfg.roadworksKey, cfg.refreshInterval, client, log)
+		svc.RoadworksData = rs
+	}
 	info := mcp.ServerInfo{Name: "scotland-connector", Title: "Scotland outdoors", Version: cfg.version}
 
 	api, err := httpapi.New(svc, m, log, cfg.publicBaseURL)
@@ -240,7 +256,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		_ = json.NewEncoder(w).Encode(body)
 	})
 	admin.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, hills: hs, summits: ss, draining: draining}, nil
+	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, hills: hs, roadworks: rs, summits: ss, draining: draining}, nil
 }
 
 // loadUntilReady retries the first load with backoff, then polls forever.
@@ -304,6 +320,9 @@ func run(log *slog.Logger) error {
 	}
 	if a.summits != nil {
 		go a.summits.Run(ctx)
+	}
+	if a.roadworks != nil {
+		go a.roadworks.Run(ctx)
 	}
 	go a.aurora.Run(ctx)
 	log.Info("connector listening", "public", cfg.listenAddr, "admin", cfg.adminAddr, "version", cfg.version)
