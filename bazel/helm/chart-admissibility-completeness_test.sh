@@ -80,10 +80,10 @@ expect_status "directory skip passes" 0 "$status"
 
 # The real library layout must honor its directory skip key.
 repo=$(new_repo library-skips)
-add_chart "$repo" projects/shared/helm/homelab-library/chart
+add_chart "$repo" projects/shared/helm/factory-library/chart
 printf '%s\n' \
 	'SKIPPED_MANIFEST_SETS = {' \
-	'    "projects/shared/helm/homelab-library": "Library chart.",' \
+	'    "projects/shared/helm/factory-library": "Library chart.",' \
 	'}' >"$repo/bazel/helm/BUILD"
 status=$(run_check "$repo" "$repo/output")
 expect_status "library skip passes" 0 "$status"

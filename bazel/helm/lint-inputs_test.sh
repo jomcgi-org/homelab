@@ -255,7 +255,7 @@ expect_absent "library inputs omit values.yaml" "values.yaml" "$CALLS/lib.inputs
 expect_contains "library inputs keep Chart.yaml" "Chart.yaml" "$CALLS/lib.inputs"
 expect_contains "library inputs keep templates" "templates/_helper.tpl" "$CALLS/lib.inputs"
 
-# 7. Both restored library lint targets stay enabled via the macro default.
+# 7. The library lint target stays enabled via the macro default.
 # Resolve each BUILD via Bazel runfiles first, then the source tree. A missing
 # or unreadable BUILD fails closed: grep's nonzero-no-match exit must never
 # mask a read error as a pass.
@@ -278,7 +278,7 @@ resolve_build() {
 	fi
 	return 1
 }
-for build in "projects/shared/helm/homelab-library/chart/BUILD"; do
+for build in "projects/shared/helm/factory-library/chart/BUILD"; do
 	build_path="$(resolve_build "$build")" || {
 		echo "FAIL: $build is not readable via runfiles or source tree" >&2
 		failures=$((failures + 1))
@@ -305,7 +305,7 @@ done
 # nonzero test cannot provide: it proves helm itself rejects bad input.
 for runfiles_rel in \
 	"bazel/helm/test.bzl" \
-	"projects/shared/helm/homelab-library/chart/Chart.yaml"; do
+	"projects/shared/helm/factory-library/chart/Chart.yaml"; do
 	found=""
 	for candidate in \
 		"${RUNFILES_DIR:-}/_main/$runfiles_rel" \
@@ -354,10 +354,10 @@ if HELM_REAL="$(locate_helm)"; then
 	# The real library chart still passes under the real helm.
 	set +e
 	ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-	"$HELM_REAL" lint --strict "$ROOT/projects/shared/helm/homelab-library/chart" >"$CALLS/real-helm-lib-b.out" 2>&1
+	"$HELM_REAL" lint --strict "$ROOT/projects/shared/helm/factory-library/chart" >"$CALLS/real-helm-lib-b.out" 2>&1
 	real_lib_b_rc=$?
 	set -e
-	expect_status "real helm lint --strict accepts homelab-library" 0 "$real_lib_b_rc"
+	expect_status "real helm lint --strict accepts factory-library" 0 "$real_lib_b_rc"
 else
 	echo "FAIL: repository helm tool not found (arg, runfiles, or PATH)" >&2
 	failures=$((failures + 1))
