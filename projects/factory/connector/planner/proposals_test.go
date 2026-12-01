@@ -199,3 +199,36 @@ func TestObserveIndexAndRankArgs(t *testing.T) {
 		}
 	}
 }
+
+// TestActionFormatMatchesObserve keeps the prompt's format and the parser in
+// step. The first four triage runs sent actions without reason, and every
+// one was dropped (HOME-386, 2026-12-01).
+func TestActionFormatMatchesObserve(t *testing.T) {
+	for _, field := range []string{`"op":"<allowed operation>"`, `"target":`, `"args":{}`, `"reason":`, `"pr":<PR number`, `"findings":`, `"recommendation":`, `"evidence":`} {
+		if !strings.Contains(ActionFormat, field) {
+			t.Fatalf("ActionFormat does not name %s", field)
+		}
+	}
+	targets := map[string]json.RawMessage{"HOME": []byte("{}"), "HOME-1": []byte("{}")}
+	allow := []string{"delegate", "set_priority", "move", "split", "index", "rank"}
+	for action, want := range map[string]bool{
+		`{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"r"}`:                                  true,
+		`{"op":"set_priority","target":"HOME-1","args":{"priority":"high","overrides":4},"reason":"r"}`:                    true,
+		`{"op":"move","target":"HOME-1","args":{"position":2.5},"reason":"r"}`:                                             true,
+		`{"op":"split","target":"HOME-1","args":{"partition":[[1,2],[3]]},"reason":"r"}`:                                   true,
+		`{"op":"index","target":"HOME-1","args":{"summary":"Adds X.","size":"S"},"reason":"r"}`:                            true,
+		`{"op":"rank","target":"HOME","args":{"order":["HOME-1"],"overrides":[{"decision":3,"answer":"a"}]},"reason":"r"}`: true,
+		`{"op":"delegate","target":"HOME-1","args":{},"reason":"r"}`:                                                       true,
+		`{"op":"index","target":"HOME-1","args":{"summary":"Adds X.","size":"S"}}`:                                         false,
+		`{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":""}`:                                   false,
+	} {
+		raw := []byte(`{"actions":[` + action + `],"proposals":[],"cards":[]}`)
+		got, dropped := Observe(raw, "homelab:factory", allow, targets, nil)
+		if (len(got) == 1) != want || (dropped == 0) != want {
+			t.Fatalf("%s: accepted %d, dropped %d, want accepted %v", action, len(got), dropped, want)
+		}
+	}
+	if _, dropped := Observe([]byte(`{"actions":[],"proposals":[],"cards":[]}`+strings.Repeat(" ", MaxMessageBytes)), "homelab:factory", allow, targets, nil); dropped != 1 {
+		t.Fatal("message over MaxMessageBytes passed")
+	}
+}

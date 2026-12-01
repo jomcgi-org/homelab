@@ -27,10 +27,32 @@ var (
 	invalid     = errors.New("invalid planner output")
 )
 
+// MaxMessageBytes bounds one planner final message. The connector keeps
+// up to this many bytes of the session's answer, so a longer answer fails
+// the envelope check as a whole.
+const MaxMessageBytes = 64 << 10
+
+// ActionFormat is the fixed output contract the connector sends to a
+// schedule with actions. The planner session has no repository checkout, so
+// the reviewed schedule prompt cannot point it at triage.md. Without this
+// text the model omitted the reason field, and the connector dropped every
+// action of the first four triage runs (HOME-386).
+const ActionFormat = `Return only one JSON object, with no prose and no code fence: {"actions":[],"proposals":[],"cards":[]}. ` +
+	`Each action has exactly four fields: {"op":"<allowed operation>","target":"<issue key, or HOME for rank>","args":{},"reason":"<one line of evidence>"}. ` +
+	`The connector drops an action with a missing, extra or empty field. Args by op: ` +
+	`set_priority {"priority":"low|medium|high"}; move {"position":<number>}; split {"partition":[[1,2],[3]]} (Done when item numbers); ` +
+	`index {"summary":"<one line, at most 320 bytes>","size":"S|M|L"}; rank {"order":["HOME-1","HOME-2"]}; every other op {}. ` +
+	`A set_priority against Joe's latest decision adds "overrides":<decision id> and its reason answers his rationale; ` +
+	`a rank that moves a pin adds "overrides":[{"decision":<decision id>,"answer":"<answer to his rationale>"}]. ` +
+	`At most 10 set_priority and move actions in total. ` +
+	`Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
+	`Each proposal is exactly {"title":"","body":"","fingerprint":"<namespace>:<a>:<b>","fix":"agent|human","priority":"low|medium|high","evidence":["https://..."]}. ` +
+	`Keep the whole message under 60 KiB.`
+
 // Parse rejects malformed envelopes and counts invalid individual proposals.
 func Parse(message []byte, namespace string) ([]Proposal, int, error) {
 	var items []json.RawMessage
-	if len(message) > 65536 || !utf8.Valid(message) || json.Unmarshal(message, &items) != nil || items == nil {
+	if len(message) > MaxMessageBytes || !utf8.Valid(message) || json.Unmarshal(message, &items) != nil || items == nil {
 		return nil, 0, invalid
 	}
 	var accepted []Proposal
@@ -285,7 +307,7 @@ func validOverrides(op string, raw json.RawMessage) bool {
 // Observe validates all three lists but only returns audit candidates.
 func Observe(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) ([]Action, int) {
 	var actions, proposals, cards []json.RawMessage
-	if len(raw) > 65536 || !utf8.Valid(raw) || !json.Valid(raw) || !exactObject(raw, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
+	if len(raw) > MaxMessageBytes || !utf8.Valid(raw) || !json.Valid(raw) || !exactObject(raw, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
 		return nil, 1
 	}
 	var accepted []Action

@@ -338,7 +338,7 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 		if err != nil {
 			return err
 		}
-		prompt = r.Prompt + "\n\nAllowed operations: " + strings.Join(ops, ", ") + "\n" + planner.EvidenceOpen + "\n> " + string(quoted) + "\n" + planner.EvidenceClose
+		prompt = r.Prompt + "\n\nAllowed operations: " + strings.Join(ops, ", ") + "\n" + planner.ActionFormat + "\n" + planner.EvidenceOpen + "\n> " + string(quoted) + "\n" + planner.EvidenceClose
 	}
 	if r.ContextID == "" {
 		if err := e.guard(ctx); err != nil {
@@ -454,7 +454,9 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 	state := t.Status.State
 	switch {
 	case state == kagent.StateCompleted || state == kagent.StateInputRequired:
-		out := strings.TrimSpace(Output(t))
+		// Not Output: its 10,000-byte clip cut a valid triage answer of
+		// 10,128 bytes on 2026-12-01, so the whole run was dropped.
+		out := strings.TrimSpace(clip(itsaplanText(taskAnswer(t)), planner.MaxMessageBytes))
 		if out == "" {
 			return e.failPlannerRun(ctx, r, "planner returned no final message")
 		}

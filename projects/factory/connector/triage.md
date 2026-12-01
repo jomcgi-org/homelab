@@ -93,7 +93,10 @@ confirmed plus standing; each overridden decision counts once.
 (`{op, target, args, reason}`), `proposals` (the planner shape) and `cards`
 (`{pr, findings, recommendation}`). The connector parses them strictly, as
 for planner proposals. It drops an unknown op, field or target and counts the
-drop.
+drop. The session has no repository checkout, so the connector appends the
+fixed format (`planner.ActionFormat`) to the reviewed prompt. It keeps up to
+64 KiB of the answer. Without the format, the first four runs (2026-11-30)
+returned actions without `reason`, and the connector dropped all of them.
 
 **Allowlist.** Each row is an item of Joe's HOME-386 decision. Terms:
 

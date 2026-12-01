@@ -611,6 +611,32 @@ func TestTriageObservesWithoutActing(t *testing.T) {
 	// This fixture has no GitHub client. Any GitHub write would panic.
 }
 
+// TestTriageAnswerKeepsItsFormatAndLength: the session has no checkout, so
+// the send carries the action format, and an answer longer than the
+// 10,000-byte itsaplan output clip still parses (HOME-386, 2026-12-01).
+func TestTriageAnswerKeepsItsFormatAndLength(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"delegate"}
+	v.e = v.engine("format")
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1"}
+	v.cron(900, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	if len(sends) != 1 || !strings.Contains(sends[0].msg.Parts[0].Text, planner.ActionFormat) {
+		t.Fatal("triage send has no action format")
+	}
+	reason := strings.Repeat("r", 12_000)
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"delegate","target":"HOME-1","args":{},"reason":"`+reason+`"}],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	var dropped, observed int
+	if err := v.st.DB.QueryRow(`SELECT dropped,(SELECT count(*) FROM triage_action WHERE length(reason)=12000) FROM planner_run WHERE itsaplan_run_id=900`).Scan(&dropped, &observed); err != nil || dropped != 0 || observed != 1 {
+		t.Fatalf("dropped %d, observed %d: %v", dropped, observed, err)
+	}
+}
+
 func TestPlannerWithoutActionsDropsTriageOutput(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.cron(900, planner.RunPromptPrefix+"smoke")
