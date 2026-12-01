@@ -792,17 +792,11 @@
   font-size: 0.875rem;
 }
 
+/* A session page's turn index: one chip for each turn. */
 .factory .turns {
   list-style: none;
   margin: 0.25rem 0 0;
   padding: 0;
-}
-.factory .turn-number {
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-}
-/* A long session: one chip for each turn. */
-.factory .turns {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
@@ -826,9 +820,6 @@
 .factory .turns a:hover {
   background: var(--color-text-primary);
   color: var(--color-background-body);
-}
-.factory .turns .turn-number {
-  color: inherit;
 }
 .factory .turn-index {
   margin-bottom: 1rem;
