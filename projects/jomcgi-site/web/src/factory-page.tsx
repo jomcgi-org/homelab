@@ -5,16 +5,23 @@ import { Shell } from "./Shell";
 import { Pages, NotAvailable } from "./factory/Pages";
 import { formatInstant, useSnapshot } from "./factory/data";
 import { recall, remember } from "./factory/memory";
+import { moveOf, useMoves, type Move } from "./factory/moves";
 import "./factory/page.css";
 
 /** A change of page cross-fades, so the eye keeps its place. The new page,
- * with its scroll position, is drawn before the fade starts. A reader who
- * asks for less motion gets the change at once. */
-function fade(update: () => void) {
+ * with its scroll position, is drawn before the fade starts. A move to the
+ * previous or next issue also slides that way (page.css). A reader who asks
+ * for less motion gets the change at once. */
+function fade(update: () => void, move?: Move) {
   const start = document.startViewTransition?.bind(document);
   if (!start || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
     return update();
-  start(() => flushSync(update));
+  const root = document.documentElement;
+  if (move) root.dataset.factoryMove = move;
+  else delete root.dataset.factoryMove;
+  start(() => flushSync(update)).finished.finally(() => {
+    delete root.dataset.factoryMove;
+  });
 }
 
 /** How the reader came to the address, which decides where the page rests. */
@@ -29,6 +36,8 @@ export function FactoryPage() {
   });
   const [path, hash] = place.url.split("#") as [string, string | undefined];
   const saving = useRef(0);
+  const factory = useRef<HTMLDivElement>(null);
+  useMoves(factory);
   /** The path of the page on screen. */
   const shown = useRef("");
   shown.current = path;
@@ -127,12 +136,12 @@ export function FactoryPage() {
       setPlace({ url: url.pathname + url.hash, arrival: "link" });
     // A jump within the page scrolls; only a new page fades.
     if (within) go();
-    else fade(go);
+    else fade(go, moveOf(anchor));
   };
 
   return (
     <Shell current="/factory">
-      <div className="factory" onClick={navigate}>
+      <div className="factory" onClick={navigate} ref={factory}>
         <a className="skip-link" href="#factory-content">
           Skip to factory content
         </a>

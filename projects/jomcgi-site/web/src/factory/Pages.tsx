@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
+import { Kbd } from "@astryxdesign/core/Kbd";
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
@@ -1064,10 +1065,20 @@ function Neighbours({ issue, snapshot }: { issue: Issue; snapshot: Snapshot }) {
         href={paths.issue(other.key)}
         rel={rel}
         aria-label={`${rel === "prev" ? "Previous" : "Next"} issue, ${other.key}: ${other.title}`}
+        // moves.ts: the arrow keys and a sideways swipe follow these links.
+        aria-keyshortcuts={rel === "prev" ? "ArrowLeft" : "ArrowRight"}
       >
         <span className="pager-label">
+          {/* Where there is a keyboard, its key stands in for the arrow
+           * (page.css). */}
           {rel === "prev" && <Arrow to="left" />}
+          {rel === "prev" && (
+            <Kbd className="pager-key" keys="left" aria-hidden="true" />
+          )}
           {rel === "prev" ? "Previous issue" : "Next issue"}
+          {rel === "next" && (
+            <Kbd className="pager-key" keys="right" aria-hidden="true" />
+          )}
           {rel === "next" && <Arrow to="right" />}
         </span>
         <span className="pager-title">
