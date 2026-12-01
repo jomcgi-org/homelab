@@ -255,6 +255,7 @@ export function StarsPage() {
     ],
   );
   const selected = rows.find((site) => site.id === selectedId);
+  const listHeading = useRef<HTMLHeadingElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
@@ -466,13 +467,16 @@ export function StarsPage() {
           headingRef={heading}
           onClose={() => {
             setSelectedId(null);
-            origin.current?.focus();
+            const target = origin.current?.isConnected
+              ? origin.current
+              : listHeading.current;
+            target?.focus();
           }}
         />
       )}
       {(view.mode === "live" ? snapshot : history) && (
         <section aria-labelledby="stars-sites-heading">
-          <h2 id="stars-sites-heading">
+          <h2 id="stars-sites-heading" ref={listHeading} tabIndex={-1}>
             {view.mode === "historical"
               ? `Sites with history ${view.selectedMonth ? `in ${MONTHS[view.selectedMonth - 1]}` : "across the year"}`
               : "Sites with upcoming viewing windows"}
