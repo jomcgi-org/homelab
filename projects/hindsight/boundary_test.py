@@ -286,7 +286,7 @@ def test_each_fact_consolidates_in_its_one_projects_scope():
     scopes = template["bank"]["default_observation_scopes"]
     cases = [
         ["app:factory", "kind:lesson"],
-        ["app:platform-factory/hindsight", "kind:incident", "source:pr-8148"],
+        ["app:hindsight", "kind:incident", "source:pr-8148"],
         ["kind:decision"],
     ]
     code = (
@@ -313,7 +313,7 @@ def test_each_fact_consolidates_in_its_one_projects_scope():
     assert done.returncode == 0, done.stderr[-3000:]
     assert json.loads(done.stdout.strip().splitlines()[-1]) == [
         [["app:factory"]],
-        [["app:platform-factory/hindsight"]],
+        [["app:hindsight"]],
         [],
     ]
 

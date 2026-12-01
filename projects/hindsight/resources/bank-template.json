@@ -5,262 +5,148 @@
     "entity_labels": [
       {
         "key": "app",
-        "description": "The one homelab project the fact is mainly about: its directory under projects/, or a platform group's own root (platform, platform-gke, platform-factory). Leave it out when the fact is about the repository as a whole.",
+        "description": "The one project or home-cluster platform component the fact is mainly about, using its path relative to projects/. Leave it out when the fact is about the repository as a whole.",
         "type": "value",
         "optional": true,
         "tag": true,
         "values": [
           {
-            "value": "design-system"
+            "value": "capacity-forecast"
           },
           {
-            "value": "embervm"
+            "value": "design-system"
           },
           {
             "value": "factory"
           },
           {
-            "value": "factory-cluster"
+            "value": "factory-landing"
           },
           {
-            "value": "factory-landing"
+            "value": "factory-public"
           },
           {
             "value": "factory-storyboard"
           },
           {
-            "value": "firecracker"
+            "value": "grimoire"
           },
           {
-            "value": "gke-apps"
+            "value": "hikes"
           },
           {
-            "value": "gke-cluster"
+            "value": "hindsight"
           },
           {
-            "value": "inference"
+            "value": "hindsight-discord"
+          },
+          {
+            "value": "home-assistant"
+          },
+          {
+            "value": "home-cluster"
+          },
+          {
+            "value": "home-cluster/platform"
+          },
+          {
+            "value": "home-cluster/platform/argocd"
+          },
+          {
+            "value": "home-cluster/platform/authentik"
+          },
+          {
+            "value": "home-cluster/platform/cert-manager"
+          },
+          {
+            "value": "home-cluster/platform/cfgate"
+          },
+          {
+            "value": "home-cluster/platform/cilium"
+          },
+          {
+            "value": "home-cluster/platform/cloudnative-pg"
+          },
+          {
+            "value": "home-cluster/platform/edge"
+          },
+          {
+            "value": "home-cluster/platform/edge-admission"
+          },
+          {
+            "value": "home-cluster/platform/edge-tunnel"
+          },
+          {
+            "value": "home-cluster/platform/external-secrets"
+          },
+          {
+            "value": "home-cluster/platform/factory-edge"
+          },
+          {
+            "value": "home-cluster/platform/garage"
+          },
+          {
+            "value": "home-cluster/platform/grafana"
+          },
+          {
+            "value": "home-cluster/platform/image-audit"
+          },
+          {
+            "value": "home-cluster/platform/kargo"
+          },
+          {
+            "value": "home-cluster/platform/kube-access"
+          },
+          {
+            "value": "home-cluster/platform/kube-system-defaults"
+          },
+          {
+            "value": "home-cluster/platform/network-policy"
+          },
+          {
+            "value": "home-cluster/platform/onepassword"
+          },
+          {
+            "value": "home-cluster/platform/otel-collector"
+          },
+          {
+            "value": "home-cluster/platform/pod-host-access"
+          },
+          {
+            "value": "home-cluster/platform/priority"
+          },
+          {
+            "value": "home-cluster/platform/prometheus"
+          },
+          {
+            "value": "home-cluster/platform/prometheus-adapter"
+          },
+          {
+            "value": "home-cluster/platform/renovate"
+          },
+          {
+            "value": "home-cluster/platform/runtimeclasses"
+          },
+          {
+            "value": "home-cluster/platform/substrate"
+          },
+          {
+            "value": "home-cluster/platform/t3"
           },
           {
             "value": "jomcgi-site"
           },
           {
-            "value": "loom"
-          },
-          {
-            "value": "mcp"
-          },
-          {
-            "value": "model-bench"
-          },
-          {
-            "value": "monolith"
-          },
-          {
-            "value": "monolith-agents"
-          },
-          {
-            "value": "monolith-public"
-          },
-          {
-            "value": "oom-inference"
-          },
-          {
-            "value": "operators"
-          },
-          {
-            "value": "platform"
-          },
-          {
-            "value": "platform-factory"
-          },
-          {
-            "value": "platform-factory/argocd"
-          },
-          {
-            "value": "platform-factory/authentik"
-          },
-          {
-            "value": "platform-factory/cert-manager"
-          },
-          {
-            "value": "platform-factory/cfgate"
-          },
-          {
-            "value": "platform-factory/cilium"
-          },
-          {
-            "value": "platform-factory/cloudnative-pg"
-          },
-          {
-            "value": "platform-factory/edge"
-          },
-          {
-            "value": "platform-factory/edge-admission"
-          },
-          {
-            "value": "platform-factory/edge-tunnel"
-          },
-          {
-            "value": "platform-factory/external-secrets"
-          },
-          {
-            "value": "platform-factory/factory-buckets"
-          },
-          {
-            "value": "platform-factory/factory-db"
-          },
-          {
-            "value": "platform-factory/factory-edge"
-          },
-          {
-            "value": "platform-factory/garage"
-          },
-          {
-            "value": "platform-factory/grafana"
-          },
-          {
-            "value": "platform-factory/hindsight"
-          },
-          {
-            "value": "platform-factory/kagent-postgres"
-          },
-          {
-            "value": "platform-factory/kargo"
-          },
-          {
-            "value": "platform-factory/kube-system-defaults"
-          },
-          {
-            "value": "platform-factory/network-policy"
-          },
-          {
-            "value": "platform-factory/onepassword"
-          },
-          {
-            "value": "platform-factory/otel-collector"
-          },
-          {
-            "value": "platform-factory/prometheus"
-          },
-          {
-            "value": "platform-factory/renovate"
-          },
-          {
-            "value": "platform-factory/runtimeclasses"
-          },
-          {
-            "value": "platform-factory/substrate"
-          },
-          {
-            "value": "platform-gke"
-          },
-          {
-            "value": "platform-gke/argo-workflows"
-          },
-          {
-            "value": "platform-gke/argocd"
-          },
-          {
-            "value": "platform-gke/atlas-operator"
-          },
-          {
-            "value": "platform-gke/authentik"
-          },
-          {
-            "value": "platform-gke/cert-manager"
-          },
-          {
-            "value": "platform-gke/cloudflare-gateway"
-          },
-          {
-            "value": "platform-gke/cloudnative-pg"
-          },
-          {
-            "value": "platform-gke/kargo"
-          },
-          {
-            "value": "platform-gke/kyverno"
-          },
-          {
-            "value": "platform-gke/onepassword"
-          },
-          {
-            "value": "platform-gke/otel-collector"
-          },
-          {
-            "value": "platform-gke/polylane"
-          },
-          {
-            "value": "platform-gke/priority-classes"
-          },
-          {
-            "value": "platform-gke/renovate"
-          },
-          {
-            "value": "platform-gke/spire"
-          },
-          {
-            "value": "platform-gke/tailscale"
-          },
-          {
-            "value": "platform/argo-workflows"
-          },
-          {
-            "value": "platform/argocd"
-          },
-          {
-            "value": "platform/atlas-operator"
-          },
-          {
-            "value": "platform/authentik"
-          },
-          {
-            "value": "platform/cert-manager"
-          },
-          {
-            "value": "platform/cf-ingress-library"
-          },
-          {
-            "value": "platform/cloudflare-gateway"
-          },
-          {
-            "value": "platform/cloudnative-pg"
-          },
-          {
-            "value": "platform/honeycomb"
-          },
-          {
-            "value": "platform/kargo"
-          },
-          {
-            "value": "platform/kyverno"
-          },
-          {
-            "value": "platform/onepassword"
-          },
-          {
-            "value": "platform/otel-collector"
-          },
-          {
-            "value": "platform/polylane"
-          },
-          {
-            "value": "platform/priority-classes"
-          },
-          {
-            "value": "platform/renovate"
-          },
-          {
-            "value": "platform/spire"
-          },
-          {
             "value": "scotland-connector"
           },
           {
-            "value": "sextant"
+            "value": "shared"
           },
           {
-            "value": "shared"
+            "value": "stars-forecast"
+          },
+          {
+            "value": "trips"
           }
         ]
       },
