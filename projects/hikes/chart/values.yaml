@@ -38,3 +38,6 @@ roadworks:
   exportClaim: ""
   sourceModifiedAt: ""
   collectedAt: ""
+# Set to a pre-provisioned claim containing the verified, redistribution-cleared
+# DoBIH v18.6 file at dobih.csv to enable hill publication.
+dobihClaim: ""

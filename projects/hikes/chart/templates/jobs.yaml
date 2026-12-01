@@ -49,6 +49,14 @@ succeeds. */}}
 {{- else }}
 {{- $pod = $resource.spec.template.spec }}
 {{- end }}
+{{- if and (eq $name "hikes-catalogue") $.Values.dobihClaim }}
+{{- $container := first $pod.containers }}
+{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "dobih" "persistentVolumeClaim" (dict "claimName" $.Values.dobihClaim "readOnly" true))) }}
+{{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "dobih" "mountPath" "/input/dobih.csv" "subPath" "dobih.csv" "readOnly" true)) }}
+{{- range $key, $value := dict "HIKES_DOBIH_CSV_PATH" "/input/dobih.csv" "HIKES_DOBIH_VERSION" "18.6" "HIKES_HILLS_ENABLED" "true" }}
+{{- $_ := set $container "env" (append $container.env (dict "name" $key "value" $value)) }}
+{{- end }}
+{{- end }}
 {{- if eq $name "hikes-roadworks" }}
 {{- $claim := required "hikes: roadworks.exportClaim is required" $.Values.roadworks.exportClaim }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "export" "persistentVolumeClaim" (dict "claimName" $claim "readOnly" true))) }}
