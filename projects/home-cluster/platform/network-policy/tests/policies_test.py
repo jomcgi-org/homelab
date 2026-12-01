@@ -96,3 +96,24 @@ def test_argocd_dns_matches_only_declared_destinations():
             for entry in entries:
                 pattern = next(iter(entry.values()))
                 assert not fnmatch.fnmatchcase("unrelated.example.org", pattern)
+
+
+def test_cloudflared_dns_covers_only_api_and_tunnel_discovery():
+    policies = PLATFORM / "cfgate/resources/network-policy.yaml"
+    cloudflared = next(
+        doc
+        for doc in yaml.safe_load_all(policies.read_text())
+        if doc["metadata"]["name"] == "cloudflared"
+    )
+    names = {
+        entry["matchName"]
+        for rule in cloudflared["spec"]["egress"]
+        for port in rule.get("toPorts", [])
+        for entry in port.get("rules", {}).get("dns", [])
+    }
+    assert names == {
+        "api.cloudflare.com",
+        "_v2-origintunneld._tcp.argotunnel.com",
+        "region1.v2.argotunnel.com",
+        "region2.v2.argotunnel.com",
+    }
