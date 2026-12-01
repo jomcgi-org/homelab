@@ -427,7 +427,10 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 				}
 				return state
 			}
-			if g := run(original); g.Goal.Overall != goalNotMet || len(g.Blocking) != 4 {
+			// The original head changes only a Python test. Its three criterion
+			// findings advise, while the overall not_met verdict still blocks.
+			if g := run(original); !g.Goal.AdvisoryCriteria || len(g.Goal.Criteria) != 3 || g.Goal.Overall != goalNotMet ||
+				len(g.Blocking) != 1 || g.Blocking[0].ID != "HOME-351:goal" || g.Blocking[0].Severity != SeverityHigh {
 				t.Fatalf("initial verdict = %+v", g)
 			}
 			h.gh.push(7, tc.revision)
