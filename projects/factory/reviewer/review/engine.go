@@ -4474,7 +4474,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 			continue // posted and still passing
 		}
 		now := e.cfg.Now().UTC()
-		_, err = e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
+		_, err := e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
 			Name: e.cfg.CheckName, HeadSHA: en.HeadCommit, Status: "completed", Conclusion: conclusion,
 			StartedAt: &now, CompletedAt: &now, Output: &o,
 		})
