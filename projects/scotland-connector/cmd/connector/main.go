@@ -41,6 +41,8 @@ type config struct {
 	warningsKey                      string
 	auroraEnabled                    bool
 	auroraKey                        string
+	ukvEnabled                       bool
+	summitsKey                       string
 	refreshInterval, shutdownGrace   time.Duration
 	publicBaseURL, version           string
 	allowedOrigins                   []string
@@ -72,6 +74,7 @@ func loadConfig() (config, error) {
 		hikesManifest:    env("HIKES_MANIFEST_KEY", ""),
 		warningsKey:      env("STARS_WARNINGS_KEY", "warnings.json"),
 		auroraKey:        env("STARS_AURORA_KEY", "aurora.json"),
+		summitsKey:       env("UKV_SUMMITS_KEY", "summits.json"),
 		publicBaseURL:    strings.TrimRight(env("PUBLIC_BASE_URL", ""), "/"),
 		version:          env("SERVICE_VERSION", "dev"),
 		allowedOrigins:   strings.Split(env("MCP_ALLOWED_ORIGINS", "https://claude.ai,https://claude.com,https://chatgpt.com"), ","),
@@ -91,6 +94,13 @@ func loadConfig() (config, error) {
 		c.hillsEnabled = true
 	default:
 		return c, errors.New("HILLS_ENABLED must be true or false")
+	}
+	switch env("UKV_CONSUMER_ENABLED", "false") {
+	case "false":
+	case "true":
+		c.ukvEnabled = true
+	default:
+		return c, errors.New("UKV_CONSUMER_ENABLED must be true or false")
 	}
 	switch env("AURORA_ENABLED", "false") {
 	case "false":
@@ -134,6 +144,7 @@ type app struct {
 	aurora        *store.AuroraStore
 	warnings      *store.WarningsStore
 	hills         *store.HillStore
+	summits       *store.SummitStore
 	draining      *atomic.Bool
 }
 
@@ -180,6 +191,12 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	if cfg.hillsEnabled {
 		hs = store.NewHills(cfg.bucket, cfg.hillsKey, cfg.refreshInterval, client, log)
 		svc.Hills = hs
+	}
+	var ss *store.SummitStore
+	if cfg.ukvEnabled {
+		ss = store.NewSummits(true, cfg.bucket, cfg.summitsKey, cfg.refreshInterval, client, log)
+		svc.UKVEnabled = true
+		svc.SummitData = ss
 	}
 	var as *store.AuroraStore
 	if cfg.auroraEnabled {
@@ -235,7 +252,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		_ = json.NewEncoder(w).Encode(body)
 	})
 	admin.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, hills: hs, draining: draining}, nil
+	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, hills: hs, summits: ss, draining: draining}, nil
 }
 
 // loadUntilReady retries the first load with backoff, then polls forever.
@@ -296,6 +313,9 @@ func run(log *slog.Logger) error {
 	}
 	if a.hills != nil {
 		go a.hills.Run(ctx)
+	}
+	if a.summits != nil {
+		go a.summits.Run(ctx)
 	}
 	if a.aurora != nil {
 		go a.aurora.Run(ctx)

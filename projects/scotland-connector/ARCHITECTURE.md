@@ -850,6 +850,47 @@ representative terrain and nodata coverage; separately authorized producer and
 existing-storage publication with refresh/replacement/expiry checks; separately
 authorized rollout and public MCP/REST smoke tests, plan/check and accounting.
 
+## UKV support is staged off (#7525)
+
+`config.ukvEnabled=false` in chart defaults and deployment values renders
+`UKV_CONSUMER_ENABLED=false` on Deployment `scotland-connector`. The independent
+`SummitStore` fetches `UKV_SUMMITS_KEY=summits.json` from `STARS_BUCKET` only
+when explicitly enabled. Direct refresh and current-data calls also check
+enablement. UKV never gates readiness or fetches a provider during a request.
+The existing stars/walk objects and their reuse metadata are unchanged.
+
+The reader accepts the version-1 UKV snapshot contract.
+Snapshots are at most 16 MiB, 8,192 points, eight points per walk and 121
+whole UTC hourly rows per point, within run time through T+120. There is no
+interpolation across three-hour provider steps. Point identity includes a
+stable sample ID, walk ID, `kind`, requested and sampled WGS84 coordinates,
+`nearest_grid_point` sampling, nullable point elevation and separate model
+orography. Coordinates must lie within 54 to 61 N and -9 to 0 E; sample
+offset is at most 0.05 degrees per axis. This is a bounded sampling tolerance,
+not a calibrated measure of mountain forecast accuracy.
+
+Wind/gust use km/h (0 to 500); cloud base uses metres (0 to 20,000) and an
+explicit `mean_sea_level`, `above_ground` or `unknown` reference. Freezing
+level uses metres above mean sea level (-1,000 to 20,000). Point/model surface
+elevations are -500 to 2,000 metres above mean sea level. Invalid values reject
+the replacement; missing values remain null. Above-ground cloud requires
+model orography for comparison. Route ascent never supplies elevation. Valid
+provenance records the UKV source prefix, CC BY-SA URI and adaptation text.
+Each returned weather field has its own `meta.sources` entry; paid access
+cannot restrict reuse of those fields. Other providers retain their terms.
+
+Model run and materialization clocks are independent. Future or over-12-hour
+support is stale for a check, even after an R2 304. Regressive replacements
+are refused, and bad/missing objects retain the previous clocks. The optional
+`walk.ukv` output states unavailable/stale support. Only hours inside the
+checked slot are shown. Supported explicit summit cloud/freezing evidence can
+downgrade `go` to `marginal`; no other verdict or reason is upgraded. Other
+days, nearby alternatives and `plan` retain their existing weather policy.
+
+Real inputs remain walk starts. Summit-kind inputs require an explicit
+synthetic fixture flag, with visible fixture limitations in output. No actual
+summit coverage is claimed. Rollback disables the reader and leaves the snapshot object in storage.
+
 ## Direction
 
 Decided and not yet built, each with the issue that tracks it. A row leaves
