@@ -2436,6 +2436,29 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			activation = step
 		}
 	}
+	var verification string
+	if check := deferredCheck(b, d.PullRequest, checks); check != nil && check.Conclusion == "success" {
+		ids := github.RolloutCriteria(check.Text, d.HeadSHA, wi.IssueKey)
+		if len(ids) > 0 {
+			if err := e.beginEjectionRead(ctx, pr, "verification-criteria", d.HeadSHA); err != nil {
+				return err
+			}
+			source, err := e.its.GetIssue(ctx, wi.IssueID)
+			if err != nil {
+				return err
+			}
+			verification = verificationChecklist(wi.IssueKey, source.Description, ids)
+			if activation == "none" {
+				step = "Verify the listed goals after the delivered head rolls out."
+				activation = step
+			}
+			activation += "\n\n" + verification
+			if step != "" {
+				step = activation
+				verification = "" // Older workers also need the complete delegated step.
+			}
+		}
+	}
 	at := d.MergedAt
 	if at.IsZero() {
 		at = e.cfg.Now()
@@ -2529,7 +2552,7 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 					WorkID: wi.ID, IssueID: wi.IssueID, IssueKey: wi.IssueKey,
 					Project: b.ItsaplanProject, Column: b.Review.DoneColumn, Agent: wi.AgentKey,
 					IssueURL: e.expand(e.cfg.Links.Issue, wi, 0, ""), PRURL: pr.URL, CommentKey: commentKey,
-					Step: step, HeadURL: headURL,
+					Step: step, Verification: verification, HeadURL: headURL,
 				})
 		}
 		// Best effort and separate from the Done move (HOME-965).

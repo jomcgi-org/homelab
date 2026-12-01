@@ -18,6 +18,7 @@ go_library(
     srcs = [
         "areas.go",
         "client.go",
+        "criteria.go",
         "decision.go",
         "deferred.go",
         "human_gate.go",

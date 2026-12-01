@@ -1335,3 +1335,12 @@ Each step is its own PR with live evidence recorded on #7817.
 
 Everything except live Codex runs, agent pushes and required review can be
 built and trialled before these arrive.
+
+On merge, the connector reads the independent reviewer's goal verdicts for the
+delivered PR, head and source issue. It resolves rollout-only criterion numbers
+against the private source checklist and includes them in one blocking activation
+ticket alongside any reviewed activation step. A verdict on the whole goal
+references the source issue. The delivery owner records live evidence after
+rollout and completes the ticket. Activation recovery reuses the recorded child
+on retry and observes its completion before closing the still-started source.
+The reviewer publishes only criterion numbers and verdicts for this handoff.

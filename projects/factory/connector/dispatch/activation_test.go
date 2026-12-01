@@ -1197,6 +1197,37 @@ func TestActivationRunConfirmationPaginatesAndRetriesCredentialErrors(t *testing
 	}
 }
 
+func TestRolloutCriteriaBlockSourceThroughRetry(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.its.issues[101].Description = "## Done when\n- private first check\n- private live check"
+	v.gh.green("sha-1")
+	for i, c := range v.gh.checks["sha-1"] {
+		if c.Name == "semgrep-review" {
+			data := []byte(`{"goalKey":"HL-7","goal":{"head":"sha-1","criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"after_rollout"}]}}`)
+			v.gh.checks["sha-1"][i].ExternalID = "factory-review/jomcgi-org/homelab/1/sha-1"
+			v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(data) + github.ReviewStateSuffix
+		}
+	}
+	v.its.loseActivationCreate = true
+	v.gh.merge(1, "merged-sha")
+	v.poll()
+	v.e.Release()
+	v.e = v.engine("restart")
+	v.poll()
+	if len(v.its.activationDelegations) != 1 || v.its.activationCreates != 1 || v.its.issues[101].ColumnID != 2 {
+		t.Fatal("expected one blocking verification ticket")
+	}
+	child := v.its.activationDelegations[0]
+	if !strings.Contains(child.Description, "Criterion 2 of HL-7: private live check") || strings.Contains(child.Description, "private first check") || len(child.Links) != 1 || child.Links[0].Issue.ID != 101 {
+		t.Fatal(child)
+	}
+	v.finishActivation(1001, 2, "none")
+	if v.its.issues[101].ColumnID != 3 {
+		t.Fatal("source still open after completion")
+	}
+}
+
 func TestDeferredMergeFollowups(t *testing.T) {
 	for _, count := range []int{0, 2} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {

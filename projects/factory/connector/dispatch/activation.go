@@ -54,19 +54,37 @@ func mergedReviewerCheck(p *ReviewPolicy, d *github.PullRequestDetail, checks []
 }
 
 type activationPayload struct {
-	WorkID     int64             `json:"workId"`
-	IssueID    int64             `json:"issueId"`
-	IssueKey   string            `json:"issueKey"`
-	Project    string            `json:"project"`
-	Column     string            `json:"doneColumn,omitempty"`
-	Agent      string            `json:"agent"`
-	IssueURL   string            `json:"issueUrl"`
-	PRURL      string            `json:"prUrl"`
-	CommentKey string            `json:"commentKey"`
-	Step       string            `json:"reviewedStep,omitempty"` // only authenticated reviewer text
-	HeadURL    string            `json:"headUrl,omitempty"`
-	FollowupID int64             `json:"followupId,omitempty"` // observe completion, without requiring another PR
-	Complete   *issueDonePayload `json:"complete,omitempty"`
+	WorkID       int64             `json:"workId"`
+	IssueID      int64             `json:"issueId"`
+	IssueKey     string            `json:"issueKey"`
+	Project      string            `json:"project"`
+	Column       string            `json:"doneColumn,omitempty"`
+	Agent        string            `json:"agent"`
+	IssueURL     string            `json:"issueUrl"`
+	PRURL        string            `json:"prUrl"`
+	CommentKey   string            `json:"commentKey"`
+	Step         string            `json:"reviewedStep,omitempty"` // only authenticated reviewer text
+	Verification string            `json:"verification,omitempty"`
+	HeadURL      string            `json:"headUrl,omitempty"`
+	FollowupID   int64             `json:"followupId,omitempty"` // observe completion, without requiring another PR
+	Complete     *issueDonePayload `json:"complete,omitempty"`
+}
+
+func verificationChecklist(key, description string, ids []int) string {
+	criteria := itsaplan.ParseCriterionList(description, false)
+	lines := []string{"Record live evidence for each check:"}
+	for _, id := range ids {
+		if id == 0 {
+			lines = append(lines, "- Stated goal of "+key)
+			continue
+		}
+		line := fmt.Sprintf("- Criterion %d of %s", id, key)
+		if id <= len(criteria) {
+			line += ": " + criteria[id-1]
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (p activationPayload) marker() string {
@@ -79,10 +97,14 @@ func (p activationPayload) description(key string) string {
 }
 
 func (p activationPayload) step() string {
-	if p.Step != "" {
-		return p.Step
+	step := p.Step
+	if step == "" {
+		step = activationPending
 	}
-	return activationPending
+	if p.Verification != "" {
+		step += "\n\n" + p.Verification
+	}
+	return step
 }
 
 const (
