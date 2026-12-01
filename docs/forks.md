@@ -21,7 +21,7 @@ flowchart LR
     Pool["WorkerPool<br/>seed reconciler + fork scheduling"]
     GW["Egress gateway<br/>policy + credential injection"]
   end
-  subgraph GV["gVisor fork (forkd)"]
+  subgraph GV["gVisor fork (forkd, KVM)"]
     Seed["1 initialized seed<br/>1-2s init/parse paid once"] -->|"~25ms CoW fork"| C1["Offline FaaS child<br/>FORK_EGRESS_NONE"]
     Seed -->|"~25ms CoW fork"| C2["Tool-call child<br/>FORK_EGRESS_GATEWAY"]
   end
@@ -34,7 +34,7 @@ flowchart LR
 
 | Fork | Live pin | Pin file | What changed | Exit criterion |
 | --- | --- | --- | --- | --- |
-| [jomcgi-org/gvisor](https://github.com/jomcgi-org/gvisor/tree/fork/seed-slice1) | `fork/seed-slice1` (`0250f9acf`) | `projects/home-cluster/platform/substrate/gvisor-fork/sandboxconfig-gvisor-fork.yaml` | Added `forkd` supervisor daemon, delegated cgroup limits (`memory.max`, `pids.max`, `cpu.max`), per-child IPC/mount/net/PID/UTS namespaces, per-child `boot_id` and scratch FDs, `AF_UNIX`-only sockets before checkpoint, `StartForked`-only control socket before seccomp, and capability/FD drops. | Upstream [gvisor/gvisor#17850](https://github.com/gvisor/gvisor/issues/17850) lands with **Systrap** support and child isolation parity. |
+| [jomcgi-org/gvisor](https://github.com/jomcgi-org/gvisor/tree/fork/seed-slice1) | `fork/seed-slice1` (`0250f9acf`) | `projects/home-cluster/platform/substrate/gvisor-fork/sandboxconfig-gvisor-fork.yaml` | Carries the 8 commits of [gvisor/gvisor#17869](https://github.com/gvisor/gvisor/pull/17869) by Tianyu Zhou (template fork on KVM and SlimVM, Go runtime patch, clock and random-state reseed). Added `forkd` supervisor daemon, delegated cgroup limits (`memory.max`, `pids.max`, `cpu.max`), per-child IPC/mount/net/PID/UTS namespaces, per-child `boot_id` and scratch FDs, `AF_UNIX`-only sockets before checkpoint, `StartForked`-only control socket before seccomp, and capability/FD drops. | Upstream [gvisor/gvisor#17850](https://github.com/gvisor/gvisor/issues/17850) lands with **Systrap** support, copy-on-write child memory and child isolation parity. |
 | [jomcgi-org/substrate](https://github.com/jomcgi-org/substrate/tree/fork/seed-slice1) | `fork/seed-slice1` (`c7f37a993862`) | `projects/home-cluster/platform/substrate/render-upstream.sh` | Added `FORK_MODE_SEED_AND_FORK` templates behind `ForkSeed`, seed reconciler and seed-aware scheduling, exit reaping, `FORK_EGRESS_NONE` and `FORK_EGRESS_GATEWAY` (per-child `EgressPolicy` via the egress gateway), goferless EROFS builds without inline data, and `platform: kvm` WorkerPools. | Upstream fork support lands in Agent Substrate on top of upstream gVisor Systrap fork, removing the KVM-only pool requirement. |
 | [jomcgi-org/kagent](https://github.com/jomcgi-org/kagent/tree/jomcgi/codex-6.2) | `jomcgi/codex-6.2` (`ce4e068bc4a0`) | `projects/factory/deploy/values.yaml` | Bumped Codex to `0.169.1`, carried `kagent-dev/kagent#3653` (2 min `SuspendActor` timeout), added `Harness.spec.idleSuspendDelay` (`#3`), and added the Hermes runner with narrow MCP tools, Anthropic server tools, and MCP memory sync (`#1`, `#2`, `#4` to `#6`, `#8`). | Upstream releases include the Codex bump, `#3653`, `idleSuspendDelay`, and pluggable harness or tool configuration. |
 
@@ -51,6 +51,7 @@ flowchart LR
 Known gaps tracked so these forks stay temporary:
 
 - **KVM requirement:** The gVisor fork still runs on KVM (`kvm-pool.yaml`, `CAP_SYS_ADMIN`). Upstream Systrap support in [gvisor/gvisor#17850](https://github.com/gvisor/gvisor/issues/17850) removes nested virtualization and dedicated KVM pools.
+- **Child memory on Systrap:** An active child's 30 to 37 MB is 8 to 10% of the 358 MB seed. A Systrap prototype in the upstream thread copies the seed memfd at about 0.25 ms per MiB ([comment](https://github.com/gvisor/gvisor/issues/17850#issuecomment-7310306440)). At that rate, each child of this seed costs about 90 ms and 358 MB. The measured density needs copy-on-write child memory on Systrap.
 - **Shared seed state:** Siblings share the seed's ASLR layout, stack canaries, `AT_RANDOM`, and user and cgroup namespaces. Shared seed pages charge to the seed cgroup while child `memory.max` covers private pages only.
 - **Substrate tenancy limits:** A worker pins one atespace per process, and router ingress checks SPIFFE IDs cluster-wide rather than per atespace. Cilium also requires `socketLB.hostNamespaceOnly: true`.
 
