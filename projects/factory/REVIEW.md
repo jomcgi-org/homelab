@@ -105,7 +105,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   to current issue and decision evidence; edits or failed reads revoke it
   until a fresh review completes.
   Critical.
-- **Advisory goal criteria.** Criterion verdicts of `not_met` or `unclear` are Low and marked advisory when every changed path is Markdown or under a `docs/` directory, every changed path matches `*_test.go`, `test_*.py`, `*_test.py` or falls under a `tests/` directory, or the verified issue title starts with “Spike”. An unresolved blocker retains its earlier severity. [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235). Overall findings retain their severity, including High for “stated problem not addressed”.
+- **Advisory goal criteria.** Criterion verdicts of `not_met` or `unclear` are Low and marked advisory when every changed path is Markdown or under a `docs/` directory, every changed path matches `*_test.go`, `test_*.py`, `*_test.py` or falls under a `tests/` directory, or the verified issue title starts with “Spike”. The independent code review still checks the diff for blocking defects. An unresolved blocker retains its earlier severity. [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235). Overall findings retain their severity, including High for “stated problem not addressed”.
 - **CI failure names.** BuildBuddy pages are untrusted code output. Each
   page read checks the writer epoch and records its attempt before sending.
   Only target and test names verified in the PR's immutable base tree on

@@ -1237,7 +1237,7 @@ func TestAdvisoryGoalCriteria(t *testing.T) {
 				prior := f
 				prior.Severity = SeverityMedium
 				a := Assess(&Report{Findings: []Finding{f}}, []Finding{prior})
-				if len(a.Blocking) != 1 || a.Blocking[0].Severity != SeverityMedium {
+				if len(a.Blocking) != 1 || a.Blocking[0].Severity != SeverityMedium || strings.Contains(a.Blocking[0].Title, "advisory") {
 					t.Fatalf("assessment = %+v", a)
 				}
 			}
