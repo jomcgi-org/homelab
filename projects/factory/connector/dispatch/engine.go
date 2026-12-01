@@ -1976,6 +1976,14 @@ func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkI
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
 	case err != nil:
 		return err
+	case s == nil || s.ID != a.ContextID || s.ContextID != a.ContextID ||
+		s.AgentNamespace != a.KagentNamespace || s.AgentName != a.KagentAgent:
+		return errors.New("session liveness: invalid session identity")
+	case wi.SessionID == a.ContextID && (s.State == kagent.RuntimeDeleted ||
+		(s.State == kagent.RuntimeFailed && (s.Crashed() || s.FailureReason == "RuntimeDead"))):
+		return e.st.AttemptTx(ctx, e.w, r, wi, a, func(tx *sql.Tx) error {
+			return e.st.RequestRuntimeCancel(ctx, tx, a)
+		})
 	case s.State == kagent.RuntimeDeleting:
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
 	case s.Gone():

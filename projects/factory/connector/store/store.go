@@ -1415,7 +1415,8 @@ type Cancellation struct {
 	EventCount int
 	// RequestedAt is when the cancellation was recorded, on the engine's
 	// clock (Store.Now).
-	RequestedAt time.Time
+	RequestedAt  time.Time
+	RuntimeEnded bool
 }
 
 // RequestCancellation records a pending cancellation for an attempt; a
@@ -1461,6 +1462,14 @@ func (s *Store) RequestWorkerLossCancel(ctx context.Context, q Querier, a *Attem
 	_, err := q.ExecContext(ctx, `INSERT INTO cancellation(delivery_attempt_id,run_id,reason,state,event_count,requested_at,worker_loss)
  VALUES ($1,$2,'lease_expired','pending',$3,$4,true)
  ON CONFLICT (delivery_attempt_id) WHERE state='pending' DO NOTHING`, a.ID, a.RunID, a.EventCount, s.now())
+	return err
+}
+
+// RequestRuntimeCancel records the observed runtime loss on the fenced attempt.
+func (s *Store) RequestRuntimeCancel(ctx context.Context, q Querier, a *Attempt) error {
+	_, err := q.ExecContext(ctx, `INSERT INTO cancellation
+		(delivery_attempt_id, run_id, reason, state, event_count, requested_at, runtime_ended)
+		VALUES ($1, $2, 'lease_expired', 'pending', $3, $4, true)`, a.ID, a.RunID, a.EventCount, s.now())
 	return err
 }
 
@@ -1518,7 +1527,7 @@ func (s *Store) CancelPending(ctx context.Context, attemptID int64) (bool, error
 func (s *Store) PendingCancellations(ctx context.Context) ([]*Cancellation, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, delivery_attempt_id, run_id, reason, state, requests,
-			coalesce(last_request_at, 'epoch'::timestamptz), coalesce(outcome, ''), coalesce(event_count, 0), requested_at, worker_loss
+			coalesce(last_request_at, 'epoch'::timestamptz), coalesce(outcome, ''), coalesce(event_count, 0), requested_at, worker_loss, runtime_ended
 		FROM cancellation WHERE state = 'pending' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -1527,7 +1536,7 @@ func (s *Store) PendingCancellations(ctx context.Context) ([]*Cancellation, erro
 	var out []*Cancellation
 	for rows.Next() {
 		c := &Cancellation{}
-		if err := rows.Scan(&c.ID, &c.AttemptID, &c.RunID, &c.Reason, &c.State, &c.Requests, &c.LastAt, &c.Outcome, &c.EventCount, &c.RequestedAt, &c.WorkerLoss); err != nil {
+		if err := rows.Scan(&c.ID, &c.AttemptID, &c.RunID, &c.Reason, &c.State, &c.Requests, &c.LastAt, &c.Outcome, &c.EventCount, &c.RequestedAt, &c.WorkerLoss, &c.RuntimeEnded); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

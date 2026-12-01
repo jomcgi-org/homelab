@@ -95,7 +95,7 @@ func (e *Engine) escalating(ctx context.Context, c *store.Cancellation, a *store
 	if e.sessions == nil || a.ContextID == "" {
 		return false, nil
 	}
-	if e.cfg.Now().Sub(c.RequestedAt) >= e.cfg.ForceDelete {
+	if c.RuntimeEnded || e.cfg.Now().Sub(c.RequestedAt) >= e.cfg.ForceDelete {
 		return true, nil
 	}
 	// Worker loss shortens the deadline. stepCancellation still reconciles

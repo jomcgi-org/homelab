@@ -1317,13 +1317,13 @@ func TestUnrecoverableSessionRequiresFencing(t *testing.T) {
 	}
 }
 
-func TestCrashDuringRoundRequiresFencingAndBoundedRetry(t *testing.T) {
+func TestDeletingSessionDuringRoundRequiresFencingAndBoundedRetry(t *testing.T) {
 	v := newDeliveryEnv(t)
 	session := v.delivered()
 	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Add a test.")
 	v.poll()
 	interrupted := v.kg.lastTask()
-	v.kg.crash(session)
+	v.kg.sessions[session].State = kagent.RuntimeDeleting
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e) // first look at the running turn
 	v.clk.Advance(61 * time.Second)

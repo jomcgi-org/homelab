@@ -517,3 +517,62 @@ func TestCompletedTurnSurvivesWorkerLoss(t *testing.T) {
 		t.Fatalf("worker loss discarded the completed turn: results=%+v forced=%v", got, v.kg.Forced())
 	}
 }
+
+func TestEndedRuntimeDuringToolCall(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		state   int
+		reason  string
+		foreign bool
+		delete  bool
+	}{
+		{"crashed", kagent.RuntimeFailed, kagent.ReasonRuntimeCrashed, false, true},
+		{"dead", kagent.RuntimeFailed, "RuntimeDead", false, true},
+		{"deleted", kagent.RuntimeDeleted, "", false, true},
+		{"wrong session", kagent.RuntimeFailed, kagent.ReasonRuntimeCrashed, true, false},
+		{"unexplained failure", kagent.RuntimeFailed, "", false, false},
+		{"stale crash reason", kagent.RuntimeReady, kagent.ReasonRuntimeCrashed, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newEnv(t)
+			v.cfg.Bindings[0].MaxEngineeringRetries = 0
+			v.its.add(1, "coder", 101, "HL-1", "Do it.")
+			v.tick(v.e)
+			a := v.latest(1)
+			v.kg.tool(a.TaskID, "ci-1", kagent.PartToolCall)
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			s := v.kg.sessions[a.ContextID]
+			s.State, s.FailureReason = tc.state, tc.reason
+			if tc.foreign {
+				s.ID = "another-session"
+			}
+			v.kg.forceErr = errors.New("cleanup pending")
+			v.kg.revertErr = []error{errors.New("revert refused")}
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			n, _, _, confirmed, attempted := v.forced(a.ContextID)
+			if attempted != tc.delete || confirmed || v.kg.tasks[a.TaskID].cancelRequested {
+				t.Fatalf("delete attempted=%t confirmed=%t task=%+v", attempted, confirmed, v.kg.tasks[a.TaskID])
+			}
+			active, err := v.st.CountActiveRuns(v.ctx, "coder")
+			if err != nil || active != 1 || !v.latest(1).Open() {
+				t.Fatalf("active=%d attempt=%+v err=%v", active, v.latest(1), err)
+			}
+			if !tc.delete {
+				return
+			}
+			if n != 1 {
+				t.Fatalf("first pass sent %d deletes", n)
+			}
+			v.kg.forceErr = nil
+			v.tickUntil(30*time.Second, 8, func() bool {
+				active, err := v.st.CountActiveRuns(v.ctx, "coder")
+				return err == nil && active == 0
+			})
+			if _, _, _, confirmed, _ := v.forced(a.ContextID); !confirmed {
+				t.Fatal("slot released before deletion was confirmed")
+			}
+		})
+	}
+}
