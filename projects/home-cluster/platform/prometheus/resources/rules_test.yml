@@ -1914,3 +1914,24 @@ tests:
       - eval_time: 2m
         alertname: AteFilesystemFilling
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_planner_breaker_open{job="factory-connector",schedule="daily"}'
+        values: "1 0"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts:
+          - exp_labels:
+              schedule: daily
+              severity: warning
+            exp_annotations:
+              summary: "Planner breaker open for daily"
+              action: "Inspect recent planner runs and reset the schedule if appropriate."
+              threshold: "1"
+              graph: 'max(factory_connector_planner_breaker_open{schedule="daily"})'
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/connector/planner.md"
+      - eval_time: 1m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: []

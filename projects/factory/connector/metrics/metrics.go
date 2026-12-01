@@ -211,7 +211,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		}, []string{"schedule", "direction"}),
 		PlannerBreakerOpen: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "factory_connector_planner_breaker_open",
-			Help: "1 while an enabled planner schedule's breaker is tripped (four consecutive low-yield runs), else 0.",
+			Help: "1 while an enabled planner schedule's breaker is tripped (low-yield score of four), else 0.",
 		}, []string{"schedule"}),
 		PlannerSessionError: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_planner_step_errors_total",

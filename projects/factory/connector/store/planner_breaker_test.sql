@@ -6,8 +6,9 @@ BEGIN
     INSERT INTO planner_schedule(name, namespace, ceiling, min_interval, cooldown, per_run, low_yield, enabled)
         VALUES ('smoke', 'homelab:docs', 'backlog', interval '1 hour', interval '1 day', 1, 0, true);
     FOR i IN 1..4 LOOP
+        UPDATE planner_schedule SET yield_checked_at = now() - interval '6 hours' WHERE name = 'smoke';
         run := 'smoke-' || i;
-        IF NOT admit_planner_run('smoke', run) THEN
+        IF NOT admit_planner_run_v2('smoke', run) THEN
             RAISE EXCEPTION 'expected to admit %', run;
         END IF;
         IF reserve_planner_proposal(run, 'homelab:docs:obj' || i || ':missing', 'agent') IS DISTINCT FROM 'backlog' THEN
@@ -24,9 +25,9 @@ BEGIN
         IF streak <> i THEN
             RAISE EXCEPTION 'expected streak %, got %', i, streak;
         END IF;
-        UPDATE planner_run SET started_at = now() - interval '2 hours' WHERE run_id = run;
+        UPDATE planner_run SET started_at = now() - interval '6 hours' WHERE run_id = run;
     END LOOP;
-    IF admit_planner_run('smoke', 'blocked') OR finish_planner_run('smoke-4') THEN
+    IF admit_planner_run_v2('smoke', 'blocked') OR finish_planner_run('smoke-4') THEN
         RAISE EXCEPTION 'breaker or completion replay failed';
     END IF;
 END;
@@ -155,5 +156,27 @@ BEGIN
     UPDATE planner_proposal SET closed_at = now() - interval '8 days' WHERE fingerprint = 'homelab:code:a:x';
     PERFORM pg_temp.expect(reserve_planner_proposal('l5', 'homelab:code:a:x', 'agent'), 'delegate', 'after the cooldown');
     PERFORM pg_temp.expect((SELECT dropped || '/' || deduplicated FROM planner_run WHERE run_id = 'l5'), '1/2', 'l5 counts');
+END;
+$$;
+
+DO $$
+BEGIN
+    UPDATE planner_schedule SET yield_checked_at = now() - interval '6 hours' WHERE name = 'smoke';
+    IF admit_planner_run('smoke', 'legacy') OR NOT admit_planner_run_v2('smoke', 'retry') THEN
+        RAISE EXCEPTION 'only the versioned admission should allow recovery';
+    END IF;
+    PERFORM finish_planner_run('retry');
+    UPDATE planner_schedule SET yield_checked_at = now() - interval '6 hours' WHERE name = 'smoke';
+    UPDATE planner_run SET started_at = now() - interval '6 hours' WHERE run_id = 'retry';
+    IF admit_planner_run_v2('smoke', 'second-retry') OR admit_planner_run('smoke', 'legacy-retry') THEN
+        RAISE EXCEPTION 'sustained low yield must stop both connector versions';
+    END IF;
+    IF NOT reset_planner_breaker('smoke') OR reset_planner_breaker('unknown') THEN
+        RAISE EXCEPTION 'unexpected reset result';
+    END IF;
+    IF (SELECT low_yield FROM planner_schedule WHERE name = 'smoke') <> 0 OR
+       (SELECT low_yield FROM planner_schedule WHERE name = 'replay') <> 4 THEN
+        RAISE EXCEPTION 'reset failed to isolate the requested schedule';
+    END IF;
 END;
 $$;
