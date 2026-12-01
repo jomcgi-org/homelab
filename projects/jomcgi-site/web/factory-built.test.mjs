@@ -25,7 +25,7 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
     assert.equal(doc.querySelector("h1")?.textContent, "Factory story");
     for (const label of [
       "Story",
-      "Goals",
+      "Projects",
       "Statistics",
       "Work in progress",
       "Recently merged",
