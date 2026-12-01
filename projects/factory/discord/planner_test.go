@@ -44,10 +44,11 @@ func TestPrivatePlannerRoute(t *testing.T) {
 	}))
 	defer srv.Close()
 	rest := &REST{Base: srv.URL, Token: key}
-	if _, err := NewPlannerAdapter(rest, "", "20"); err == nil {
+	dir := t.TempDir()
+	if _, err := NewPlannerAdapter(rest, "", "20", dir); err == nil {
 		t.Fatal("accepted empty destination")
 	}
-	a, err := NewPlannerAdapter(rest, "10", "20")
+	a, err := NewPlannerAdapter(rest, "10", "20", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +56,10 @@ func TestPrivatePlannerRoute(t *testing.T) {
 		return a.Post(context.Background(), "run", []string{"item"}, []string{"question?"})
 	}
 	for range 2 {
+		a, err = NewPlannerAdapter(rest, "10", "20", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if id, err := post(); id != "42" || err != nil {
 			t.Fatalf("post = %q, %v", id, err)
 		}
