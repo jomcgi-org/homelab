@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Shell } from "./Shell";
 import { Pages, NotAvailable } from "./factory/Pages";
-import { useSnapshot } from "./factory/data";
+import { formatInstant, useSnapshot } from "./factory/data";
 import { recall, remember } from "./factory/memory";
 import "./factory/page.css";
 
@@ -29,12 +29,18 @@ export function FactoryPage() {
   });
   const [path, hash] = place.url.split("#") as [string, string | undefined];
   const saving = useRef(0);
+  /** The path of the page on screen. */
+  const shown = useRef("");
+  shown.current = path;
   useEffect(() => {
     const here = () => window.location.pathname + window.location.hash;
     setPlace({ url: here(), arrival: "load" });
     const moved = () => {
       window.clearTimeout(saving.current);
-      fade(() => setPlace({ url: here(), arrival: "history" }));
+      const go = () => setPlace({ url: here(), arrival: "history" });
+      // Back and Forward within one page scroll; only a new page fades.
+      if (window.location.pathname === shown.current) go();
+      else fade(go);
     };
     // The page restores its own scroll position: the browser would do it
     // before the page for that address is drawn.
@@ -138,7 +144,7 @@ export function FactoryPage() {
             <p role="status" className="unavailable">
               Latest snapshot not available.
               {snapshot
-                ? " Showing the last available snapshot."
+                ? ` Showing the snapshot from ${formatInstant(snapshot.manifest.generatedAt)}.`
                 : " Trying again every minute."}
               {!snapshot && !/^\/factory\/?$/.test(path) && (
                 <>

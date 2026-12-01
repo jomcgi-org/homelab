@@ -436,7 +436,7 @@ export function StoryPage({
           {story.narrative.map((text, index) => (
             <p key={index}>{fillStats(text, story.stats)}</p>
           ))}
-          {/* The time of the data ends the opening paragraph, once. */}
+          {/* The time of the data ends the opening text, once. */}
           <p>
             {!story.narrative.length && `${standfirst} `}
             Updated{" "}
@@ -623,7 +623,7 @@ export function GoalPage({
   );
   return (
     <>
-      <Trail />
+      <Trail current={goal.title} />
       <header className="lead">
         <Heading level={1}>{goal.title}</Heading>
         <p className="facts">
@@ -895,7 +895,12 @@ export function IssuePage({
         <Heading level={1}>{issue.title}</Heading>
         <p className="facts">
           <Status state={issue.state} />
-          {sentence && <span>{sentence}</span>}
+          {sentence && (
+            <>
+              {" "}
+              <span>{sentence}</span>
+            </>
+          )}
         </p>
       </header>
       <div className="record-body">
@@ -1043,7 +1048,7 @@ export function SessionPage({
       >
         <Heading level={1}>{session.title}</Heading>
         <p className="facts">
-          <Status state={session.state} />
+          <Status state={session.state} />{" "}
           <span>
             {turns.length === 1 ? "One turn" : `${turns.length} turns`}
             {turns[0] && ` on ${formatDay(turns[0].at)}`}.
