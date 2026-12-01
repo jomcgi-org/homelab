@@ -10,7 +10,7 @@ The [architecture](ARCHITECTURE.md) describes the inputs, forecast state and pub
 | `grid` | `0 */6 * * *` | Imports `grid.json` between syncs. |
 | `refresh` | `50 */3 * * *`, wave 1 | Fetches met.no, prunes elapsed hours in each shard and publishes a generation. |
 
-The refresh schedule follows the [met.no budget](../../docs/static-page-writers.md#metno-budget): it starts 50 minutes after the hub's `stars-refresh`, so the two do not overlap at expected run times. A CERRA climatology backfill reaches Garage at the next sync of the Application.
+The [factory refresh](chart/values.yaml) runs every three hours at minute 50. During the migration, this offset kept its met.no requests separate from the hub’s minute-0 refresh. [Hub retirement record](https://factory-plan.jomcgi.dev/factory/issue/HOME-522) A CERRA climatology backfill reaches Garage at the next sync of the Application.
 
 ## Activation (HOME-478)
 
@@ -35,25 +35,20 @@ After the first refresh:
    ```
 
    Only the factory writer writes Garage `stars-forecast`, and the hub writes no `stars/sites-<sha256>.json` key. A key under `stars-forecast/` is thus a factory generation. The sites dataset has a `fetched_at` later than the rollout.
-3. Compare scores, history and timestamps with a hub generation from the same inputs.
 
-## Reader switch and hub retirement
+## Site readers
 
-[HOME-739](https://factory-plan.jomcgi.dev/factory/issue/HOME-739) switches the
-site snapshot to `factory-public/stars-forecast/latest.json`. The site resolves
-each manifest key under `stars-forecast/` and checks its SHA-256. The site R2
-credential needs read access to both `factory-public` and the legacy `stars`
-bucket while Hikes still uses the latter.
+The site snapshot reads Stars from `factory-public/stars-forecast/latest.json`
+and Hikes from `factory-public/hikes/latest.json`. For Stars, it resolves each
+manifest key under `stars-forecast/` and checks its SHA-256. [Site sources](../jomcgi-site/data/sources.json)
+
+## Historical hub comparison
 
 On 2026-11-21, the hub and factory published sites, map and history datasets
 with 14,234 sites each. All three factory payloads matched the SHA-256 in
 their object keys. The forecast samples used different fetch times
 (15:05 UTC on the hub, 16:06 UTC on the factory). The replay below compares the
 same inputs.
-
-Keep the hub jobs until the Scotland connector, legacy public endpoints and
-aurora grid have replacement sources. [HOME-522](https://factory-plan.jomcgi.dev/factory/issue/HOME-522)
-tracks the live same-input comparison and hub job retirement. Hikes uses a separate writer and [HOME-521](https://factory-plan.jomcgi.dev/factory/issue/HOME-521).
 
 ## Rollback
 
