@@ -1,6 +1,5 @@
 # See https://pnpm.io/pnpm-workspace_yaml
 packages:
-  - projects/design-system
   - projects/factory-landing/web
   - projects/jomcgi-site/check
   - projects/jomcgi-site/web
