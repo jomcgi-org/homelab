@@ -1,0 +1,46 @@
+diff --git a/dist/CodeBlock/highlightStyles.js b/dist/CodeBlock/highlightStyles.js
+index 31bf240a404c9769be16f594183a76c457e88ac4..a33c0c70fbe27b42e76678aef1ad27dc72d35067 100644
+--- a/dist/CodeBlock/highlightStyles.js
++++ b/dist/CodeBlock/highlightStyles.js
+@@ -75,6 +75,11 @@ ${FALLBACK_TOKENS}
+ `;
+ let inserted = false;
+ 
++/** The text of the style element, for a page that links it as a file. */
++export function highlightStylesCss() {
++  return `@layer reset, astryx-base, astryx-theme;\n@layer astryx-base {\n${HIGHLIGHT_STYLES}\n}`;
++}
++
+ /**
+  * Injects the ::highlight() CSS rules into the document <head>.
+  * Safe to call multiple times — only injects once.
+@@ -86,13 +91,19 @@ export function ensureHighlightStyles() {
+   if (typeof document === 'undefined') {
+     return;
+   }
++  // jomcgi.dev: a page whose policy blocks style elements links
++  // highlightStylesCss() as a file and marks that with this attribute.
++  if (document.querySelector('[data-astryx-highlight-styles]')) {
++    inserted = true;
++    return;
++  }
+   const style = document.createElement('style');
+   style.setAttribute('data-astryx-highlight-styles', '');
+   // An unlayered rule beats every layered rule, so the injected rules go in
+   // the astryx-base layer like the rest of Core's CSS. The order statement
+   // comes first, so this sheet cannot declare astryx-base before reset when
+   // it loads before Core's stylesheet.
+-  style.textContent = `@layer reset, astryx-base, astryx-theme;\n@layer astryx-base {\n${HIGHLIGHT_STYLES}\n}`;
++  style.textContent = highlightStylesCss();
+   document.head.appendChild(style);
+   inserted = true;
+ }
+diff --git a/dist/CodeBlock/highlightStyles.d.ts b/dist/CodeBlock/highlightStyles.d.ts
+--- a/dist/CodeBlock/highlightStyles.d.ts
++++ b/dist/CodeBlock/highlightStyles.d.ts
+@@ -1,3 +1,5 @@
++/** The text of the style element, for a page that links it as a file. */
++export declare function highlightStylesCss(): string;
+ /**
+  * Injects the ::highlight() CSS rules into the document <head>.
+  * Safe to call multiple times — only injects once.

@@ -59,14 +59,14 @@
 }
 
 /* Type */
-.factory p {
+.factory p:not(:where([class*="astryx-"] *)) {
   margin-block: 0.75rem;
 }
 .factory h2,
 .factory h3 {
   margin: 0;
 }
-.factory strong {
+.factory strong:not(:where([class*="astryx-"] *)) {
   font-weight: 600;
 }
 /* Supporting text: small and quiet. */
@@ -83,7 +83,7 @@
 .factory .floor-readout,
 .factory .pager-label,
 .factory caption,
-.factory thead th,
+.factory thead th:not(:where([class*="astryx-"] *)),
 .factory-footer,
 .factory .factory-footer p {
   font-size: 0.875rem;
@@ -215,77 +215,11 @@
   margin-bottom: 2.5rem;
 }
 
-/* Markdown text: issue descriptions and transcript turns */
-.factory .text {
-  max-width: 44rem;
-}
-.factory .text p {
-  white-space: pre-wrap;
-}
-.factory .text .text-heading {
-  font-weight: 600;
-  margin-top: 1.25rem;
-}
-.factory .text :is(ul, ol) {
-  margin-block: 0.5rem;
-  padding-left: 1.5rem;
-}
-.factory .text li {
-  margin-block: 0.35rem;
-  white-space: pre-wrap;
-}
-.factory .text ul {
-  list-style: disc;
-}
-.factory .text ol {
-  list-style: decimal;
-}
-/* A task: an open box, or a solid one when it is done. */
-.factory .text li.task {
-  position: relative;
-  list-style: none;
-}
-.factory .task-box {
-  position: absolute;
-  top: 0.45em;
-  left: -1.4rem;
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: var(--radius-inner);
-  box-shadow: inset 0 0 0 1.5px var(--color-border-emphasized);
-}
-.factory .task[data-done="true"] > .task-box {
-  background: var(--color-text-primary);
-  box-shadow: none;
-}
-.factory .text code,
 .factory .lead code {
   font: 0.875em var(--font-family-code);
   background: var(--color-background-muted);
   padding: 0.1em 0.35em;
   border-radius: var(--radius-inner);
-}
-.factory .text hr {
-  height: 1px;
-  margin-block: 1.5rem;
-  border: 0;
-  background: var(--color-border);
-}
-.factory .text table {
-  max-width: none;
-  table-layout: auto;
-  margin-block: 1rem;
-}
-.factory .text :is(th, td) {
-  padding: 0.5rem 1rem 0.5rem 0;
-  vertical-align: top;
-}
-.factory .text :is(th, td):last-child {
-  padding-right: 0;
-}
-.factory .text thead th {
-  font-weight: 600;
-  color: var(--color-text-primary);
 }
 
 /* Sections */
@@ -622,7 +556,7 @@
 .factory summary:hover {
   color: var(--color-text-primary);
 }
-.factory table {
+.factory table:not(:where([class*="astryx-"] *)) {
   width: 100%;
   max-width: 34rem;
   table-layout: fixed;
@@ -633,15 +567,15 @@
   text-align: left;
   padding-block: 0.5rem;
 }
-.factory th,
-.factory td {
+.factory th:not(:where([class*="astryx-"] *)),
+.factory td:not(:where([class*="astryx-"] *)) {
   padding: 0.5rem 0.25rem;
   border-bottom: 1px solid var(--color-border);
   text-align: left;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.factory thead th {
+.factory thead th:not(:where([class*="astryx-"] *)) {
   font-weight: 500;
   color: var(--color-text-secondary);
 }
@@ -749,9 +683,6 @@
 }
 .factory .record-body h2 {
   margin-bottom: 0.75rem;
-}
-.factory .record-text .text > :first-child {
-  margin-top: 0;
 }
 @media (min-width: 64rem) {
   .factory .record-body {
@@ -954,12 +885,8 @@
 .factory .turn-body {
   max-width: 44rem;
 }
-.factory .turn-body > :first-child,
-.factory .turn-body > .text > :first-child {
+.factory .turn-body > :first-child {
   margin-top: 0;
-}
-.factory .turn-body > .text > :last-child {
-  margin-bottom: 0;
 }
 .factory #transcript-end {
   margin-top: 1.25rem;
@@ -989,7 +916,7 @@
 .factory .diff {
   margin-top: 1rem;
 }
-.factory pre {
+.factory pre:not(:where([class*="astryx-"] *)) {
   font: 0.8125rem/1.65 var(--font-family-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

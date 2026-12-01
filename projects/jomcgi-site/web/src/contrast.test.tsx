@@ -447,8 +447,12 @@ describe("token contrast", () => {
       "overline",
       "line-through",
     ]);
+    // astryx-highlight-styles.css is Astryx's own text, colours from its
+    // theme; astryx-layer.test.tsx keeps it equal to the installed version.
     const sheets = stylesheets("src").filter(
-      (path) => path !== join("src", "palette.css"),
+      (path) =>
+        path !== join("src", "palette.css") &&
+        path !== join("src", "astryx-highlight-styles.css"),
     );
     expect(sheets).toContain(join("src", "site.css"));
     for (const sheet of [...sheets, ...replays, "build-time figures"]) {

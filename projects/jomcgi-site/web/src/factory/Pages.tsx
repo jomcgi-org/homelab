@@ -44,7 +44,8 @@ import {
 import { DashboardChart } from "../DashboardChart";
 import { BurnUp } from "./Charts";
 import { useExpanded } from "./memory";
-import { excerpt, IssueLinksProvider, Text, type IssueLink } from "./Text";
+import { Prose, ProseLinksProvider } from "../components/Prose";
+import { excerpt, factoryLinks, type IssueLink } from "./links";
 
 /* The installed HoverCard types mark its optional surface props as required
  * (a gap in Astryx 0.7.17). This is the component with the documented props. */
@@ -894,7 +895,7 @@ export function IssuePage({
           <Heading level={2} id="brief-heading">
             Brief
           </Heading>
-          <Text text={issue.description} />
+          <Prose text={issue.description} />
         </section>
         <section className="record-side" aria-labelledby="timeline-heading">
           <Heading level={2} id="timeline-heading">
@@ -968,7 +969,7 @@ export function TranscriptTurn({
           <p className="withheld">{withheldMessage}</p>
         ) : (
           <>
-            <Text text={turn.text} />
+            <Prose text={turn.text} />
             {turn.toolCalls.map((tool, index) => (
               <details className="tool" key={index}>
                 <summary>Tool call: {tool.name}</summary>
@@ -1092,17 +1093,17 @@ export function Pages({
 }) {
   // An issue key in running text opens that issue when the snapshot has it.
   // The page's own key stays text.
-  const issueLink = useMemo<IssueLink>(
-    () => (key) =>
+  const links = useMemo(() => {
+    const issueLink: IssueLink = (key) =>
       lookup(snapshot.issues, key) && paths.issue(key) !== path
         ? paths.issue(key)
-        : undefined,
-    [snapshot, path],
-  );
+        : undefined;
+    return factoryLinks(issueLink);
+  }, [snapshot, path]);
   return (
-    <IssueLinksProvider value={issueLink}>
+    <ProseLinksProvider value={links}>
       <Page snapshot={snapshot} path={path} hash={hash} />
-    </IssueLinksProvider>
+    </ProseLinksProvider>
   );
 }
 function Page({
