@@ -6,9 +6,8 @@ BEGIN
     INSERT INTO planner_schedule(name, namespace, ceiling, min_interval, cooldown, per_run, low_yield, enabled)
         VALUES ('smoke', 'homelab:docs', 'backlog', interval '1 hour', interval '1 day', 1, 0, true);
     FOR i IN 1..4 LOOP
-        UPDATE planner_schedule SET yield_checked_at = now() - interval '6 hours' WHERE name = 'smoke';
         run := 'smoke-' || i;
-        IF NOT admit_planner_run_v2('smoke', run) THEN
+        IF NOT admit_planner_run('smoke', run) THEN
             RAISE EXCEPTION 'expected to admit %', run;
         END IF;
         IF reserve_planner_proposal(run, 'homelab:docs:obj' || i || ':missing', 'agent') IS DISTINCT FROM 'backlog' THEN
@@ -27,7 +26,7 @@ BEGIN
         END IF;
         UPDATE planner_run SET started_at = now() - interval '6 hours' WHERE run_id = run;
     END LOOP;
-    IF admit_planner_run_v2('smoke', 'blocked') OR finish_planner_run('smoke-4') THEN
+    IF admit_planner_run('smoke', 'blocked') OR finish_planner_run('smoke-4') THEN
         RAISE EXCEPTION 'breaker or completion replay failed';
     END IF;
 END;
@@ -161,16 +160,6 @@ $$;
 
 DO $$
 BEGIN
-    UPDATE planner_schedule SET yield_checked_at = now() - interval '6 hours' WHERE name = 'smoke';
-    IF admit_planner_run('smoke', 'legacy') OR NOT admit_planner_run_v2('smoke', 'retry') THEN
-        RAISE EXCEPTION 'only the versioned admission should allow recovery';
-    END IF;
-    PERFORM finish_planner_run('retry');
-    UPDATE planner_schedule SET yield_checked_at = now() - interval '6 hours' WHERE name = 'smoke';
-    UPDATE planner_run SET started_at = now() - interval '6 hours' WHERE run_id = 'retry';
-    IF admit_planner_run_v2('smoke', 'second-retry') OR admit_planner_run('smoke', 'legacy-retry') THEN
-        RAISE EXCEPTION 'sustained low yield must stop both connector versions';
-    END IF;
     IF NOT reset_planner_breaker('smoke') OR reset_planner_breaker('unknown') THEN
         RAISE EXCEPTION 'unexpected reset result';
     END IF;
@@ -178,5 +167,32 @@ BEGIN
        (SELECT low_yield FROM planner_schedule WHERE name = 'replay') <> 4 THEN
         RAISE EXCEPTION 'reset failed to isolate the requested schedule';
     END IF;
+END;
+$$;
+
+-- Both pilot cadences must honor the same stop after four empty sessions.
+DO $$
+DECLARE
+    pilot record;
+    run text;
+BEGIN
+    FOR pilot IN SELECT * FROM (VALUES
+        ('empty-delivery', interval '5 hours 30 minutes', interval '6 hours'),
+        ('empty-trust', interval '23 hours', interval '24 hours')
+    ) AS pilots(job, minimum, cadence) LOOP
+        INSERT INTO planner_schedule(name, namespace, ceiling, min_interval, cooldown, per_run, enabled)
+            VALUES (pilot.job, 'homelab:docs', 'backlog', pilot.minimum, interval '7 days', 1, true);
+        FOR i IN 1..4 LOOP
+            run := pilot.job || '-' || i;
+            IF NOT admit_planner_run(pilot.job, run) THEN
+                RAISE EXCEPTION 'expected admission for %', run;
+            END IF;
+            PERFORM finish_planner_run(run);
+            UPDATE planner_run SET started_at = started_at - pilot.cadence WHERE schedule = pilot.job;
+        END LOOP;
+        IF admit_planner_run(pilot.job, pilot.job || '-5') THEN
+            RAISE EXCEPTION 'unexpected fifth admission for %', pilot.job;
+        END IF;
+    END LOOP;
 END;
 $$;
