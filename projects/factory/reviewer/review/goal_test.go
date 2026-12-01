@@ -1221,7 +1221,7 @@ func TestAdvisoryGoalCriteria(t *testing.T) {
 			for _, p := range tc.paths {
 				files = append(files, github.PullRequestFile{Path: p})
 			}
-			g := &GoalCheck{AdvisoryCriteria: advisoryGoalCriteria(tc.title, files), Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalUnclear}}}
+			g := &GoalCheck{AdvisoryCriteria: advisoryGoalCriteria(&IssueEvidence{Title: tc.title, Trusted: true}, files), Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalUnclear}}}
 			findings := goalFindings("HOME-1", g)
 			if len(findings) != 3 || findings[0].Severity != SeverityHigh {
 				t.Fatalf("findings = %+v", findings)
@@ -1237,10 +1237,26 @@ func TestAdvisoryGoalCriteria(t *testing.T) {
 				prior := f
 				prior.Severity = SeverityMedium
 				a := Assess(&Report{Findings: []Finding{f}}, []Finding{prior})
-				if (len(a.Optional) == 1) != tc.advisory {
+				if len(a.Blocking) != 1 || a.Blocking[0].Severity != SeverityMedium {
 					t.Fatalf("assessment = %+v", a)
 				}
 			}
 		})
+	}
+}
+
+func TestSpikeTitleEditRequiresTrustedProvenance(t *testing.T) {
+	files := []github.PullRequestFile{{Path: "main.go"}}
+	issue := &IssueEvidence{Title: "Implement change", Trusted: true}
+	if advisoryGoalCriteria(issue, files) {
+		t.Fatal("ordinary code head was advisory")
+	}
+	issue.Title, issue.Trusted = "Spike prototype", false
+	if advisoryGoalCriteria(issue, files) {
+		t.Fatal("untrusted edit made code head advisory")
+	}
+	issue.Trusted = true
+	if !advisoryGoalCriteria(issue, files) {
+		t.Fatal("verified Spike title was ignored")
 	}
 }

@@ -244,8 +244,8 @@ func (g *GoalCheck) explainsUnclear(reply string) bool {
 	return true
 }
 
-func advisoryGoalCriteria(title string, files []github.PullRequestFile) bool {
-	if strings.HasPrefix(title, "Spike") {
+func advisoryGoalCriteria(issue *IssueEvidence, files []github.PullRequestFile) bool {
+	if issue != nil && issue.Trusted && strings.HasPrefix(issue.Title, "Spike") {
 		return true
 	}
 	docs, tests := len(files) > 0, len(files) > 0
@@ -302,7 +302,6 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		if advisory && (verdict == goalNotMet || verdict == goalUnclear) {
 			f.Severity = SeverityLow
 			f.Title += " (advisory)"
-			f.advisory = true
 		}
 		out = append(out, f)
 	}
@@ -568,7 +567,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 	ctx = withUsage(ctx, span)
 	defer func() {
 		if answer != nil && in.issues != nil && in.issues.Issue != nil {
-			answer.AdvisoryCriteria = advisoryGoalCriteria(in.issues.Issue.Title, in.files)
+			answer.AdvisoryCriteria = advisoryGoalCriteria(in.issues.Issue, in.files)
 		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {
