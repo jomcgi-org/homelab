@@ -275,7 +275,16 @@ multiarch_http_file(
     extract_path = "prometheus-3.15.1.linux-amd64/promtool",
 )
 
-# Pin the CloudNativePG Cluster CRD for offline chart validation.
+# Atlas and CloudNativePG do not ship their CRDs in the local wrapper
+# chart renders. Pin the exact operator-version CRDs as inputs, then convert
+# them to the same offline kubeconform schema layout inside the test.
+http_file(
+    name = "atlasmigration_crd_0_7_28",
+    downloaded_file_path = "atlasmigration.yaml",
+    sha256 = "c8cc6727acbabe224073d9d4b8b2e4f4d9c9cb67bae069d3b9122b7184e61b92",
+    urls = ["https://raw.githubusercontent.com/ariga/atlas-operator/v0.7.28/config/crd/bases/db.atlasgo.io_atlasmigrations.yaml"],
+)
+
 http_file(
     name = "cloudnative_pg_cluster_crd_1_30_0",
     downloaded_file_path = "cluster.yaml",
