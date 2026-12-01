@@ -4,7 +4,6 @@ import { Shell } from "./Shell";
 import { Pages, NotAvailable } from "./factory/Pages";
 import { formatInstant, useSnapshot } from "./factory/data";
 import { recall, remember } from "./factory/memory";
-import "./astryx-layer-rules.css";
 import "./factory/page.css";
 
 /** How the reader came to the address, which decides where the page rests. */
@@ -114,10 +113,6 @@ export function FactoryPage() {
   return (
     <Shell current="/factory">
       <div className="factory" onClick={navigate}>
-        {/* Astryx adds its layer position rules in a style element unless an
-         * element has this id. The site policy blocks that element, and
-         * astryx-layer-rules.css holds the same rules. */}
-        <span id="astryx-layer-slide-rules" hidden />
         <a className="skip-link" href="#factory-content">
           Skip to factory content
         </a>

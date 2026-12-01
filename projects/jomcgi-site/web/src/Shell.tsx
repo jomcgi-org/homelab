@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { GROUPS, hrefFor, sectionsIn } from "./sections";
+import "./astryx-layer-rules.css";
+import "./astryx-highlight-styles.css";
 
 /** A group with this many links or more folds into one menu. */
 const MENU_FROM = 3;
@@ -52,6 +54,11 @@ export function Shell({
 }) {
   return (
     <div className="site">
+      {/* Astryx adds its layer and code colour rules in style elements,
+       * which the site policy style-src 'self' blocks. The two files above
+       * hold the same rules, and these marks tell Astryx not to add them. */}
+      <span id="astryx-layer-slide-rules" hidden />
+      <span data-astryx-highlight-styles="" hidden />
       <header className="site-header">
         <a className="site-brand" href="/">
           jomcgi.dev
