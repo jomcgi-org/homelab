@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Shell } from "./Shell";
 import { Pages, NotAvailable } from "./factory/Pages";
-import { formatInstant, useSnapshot } from "./factory/data";
+import { formatInstant, createLoader, type Snapshot } from "./factory/data";
 import { recall, remember } from "./factory/memory";
 import { moveOf, useMoves, type Move } from "./factory/moves";
 import "./factory/page.css";
@@ -31,7 +31,7 @@ function fade(update: () => void, move?: Move) {
 let turns = 0;
 
 /** How the reader came to the address, which decides where the page rests. */
-type Place = { url: string; arrival: "load" | "link" | "history" };
+type Place = { url: string; arrival: "load" | "link" | "history"; move?: Move | undefined };
 
 /** All deep links hydrate the same pre-rendered shell before reading the URL. */
 export function FactoryPage() {
@@ -40,7 +40,18 @@ export function FactoryPage() {
     arrival: "load",
   });
   const [path, hash] = place.url.split("#") as [string, string | undefined];
-  const { snapshot, error } = useSnapshot(path);
+  const [load] = useState(createLoader);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const latest = useRef<Snapshot | null>(null);
+  const [error, setError] = useState(false);
+  const requested = useRef(place);
+  const [request, setRequest] = useState(place);
+  const requestPath = request.url.split("#")[0]!;
+  function visit(next: Place) {
+    requested.current = next;
+    setRequest(next);
+    if (next.url.split("#")[0] === shown.current) setPlace(next);
+  }
   const saving = useRef(0);
   const factory = useRef<HTMLDivElement>(null);
   useMoves(factory);
@@ -48,14 +59,55 @@ export function FactoryPage() {
   const shown = useRef("");
   shown.current = path;
   useEffect(() => {
+    if (!requestPath) return;
+    const controller = new AbortController();
+    let pending = false;
+    async function refresh(poll = false) {
+      if (pending) return;
+      pending = true;
+      const previous = poll ? null : latest.current;
+      try {
+        const next = await load(controller.signal, requestPath, previous);
+        const commit = () => {
+          if (
+            controller.signal.aborted ||
+            requested.current.url.split("#")[0] !== requestPath
+          )
+            return;
+          latest.current = next;
+          setSnapshot(next);
+          setPlace(requested.current);
+          if (!previous) setError(false);
+        };
+        if (
+          !controller.signal.aborted &&
+          shown.current &&
+          shown.current !== requestPath
+        )
+          fade(commit, requested.current.move);
+        else commit();
+      } catch {
+        if (!controller.signal.aborted) {
+          setPlace(requested.current);
+          setError(true);
+        }
+      } finally {
+        pending = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(true), 60_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [load, requestPath]);
+  useEffect(() => {
     const here = () => window.location.pathname + window.location.hash;
-    setPlace({ url: here(), arrival: "load" });
+    visit({ url: here(), arrival: "load" });
     const moved = () => {
       window.clearTimeout(saving.current);
-      const go = () => setPlace({ url: here(), arrival: "history" });
-      // Back and Forward within one page scroll; only a new page fades.
-      if (window.location.pathname === shown.current) go();
-      else fade(go);
+      visit({ url: here(), arrival: "history" });
     };
     // The page restores its own scroll position: the browser would do it
     // before the page for that address is drawn.
@@ -138,11 +190,7 @@ export function FactoryPage() {
       "",
       url.pathname + url.search + url.hash,
     );
-    const go = () =>
-      setPlace({ url: url.pathname + url.hash, arrival: "link" });
-    // A jump within the page scrolls; only a new page fades.
-    if (within) go();
-    else fade(go, moveOf(anchor));
+    visit({ url: url.pathname + url.hash, arrival: "link", move: moveOf(anchor) });
   };
 
   return (

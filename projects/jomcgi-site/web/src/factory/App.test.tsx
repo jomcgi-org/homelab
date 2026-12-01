@@ -250,6 +250,34 @@ it("renders a deep link without reading unrelated transcripts and reuses it on B
   expect(reads(pendingPath)).toBe(0);
 });
 
+it("captures the destination goal with the last validated manifest", async () => {
+  const files = fixtureFiles();
+  const fetch = mockFiles(files);
+  render(<App />);
+  const goal = await screen.findByRole("link", {
+    name: "Return to the reading list",
+  });
+  files.delete("/data/factory/manifest.json");
+  let captured: string | undefined;
+  const transition = vi.fn((update: () => void) => {
+    update();
+    captured = document.querySelector("h1")?.textContent ?? undefined;
+  });
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: transition,
+  });
+  try {
+    fireEvent.click(goal);
+    await waitFor(() => expect(captured).toBe("Return to the reading list"));
+    expect(
+      fetch.mock.calls.filter(([url]) => url.endsWith("/manifest.json")),
+    ).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(document, "startViewTransition");
+  }
+});
+
 it("navigates across pages, focuses the new content, and handles browser history", async () => {
   mockFiles();
   render(<App />);
@@ -257,6 +285,10 @@ it("navigates across pages, focuses the new content, and handles browser history
     await screen.findByRole("link", { name: "Return to the reading list" }),
   );
   expect(window.location.pathname).toBe("/factory/goals/reading-list");
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Return to the reading list",
+  });
   fireEvent.click(
     await screen.findByRole("link", {
       name: "DEMO-104: Open a saved reading list",
