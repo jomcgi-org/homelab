@@ -35,8 +35,8 @@ an observed usage record. Check these counters before comparing cohorts.
 
 The actor JWT supplies the atespace, actor name and UID. kagent v1.0.1's
 [`substrate.ActorName`](https://github.com/kagent-dev/kagent/blob/558e3d761d8ed2b0d23bfef1867a9d1915210121/go/core/internal/substrate/client.go#L283)
-is `session-` plus the lowercase session ID. Caller-provided `Session_id`
-and `Conversation_id` headers do not determine attribution.
+is `session-` plus the lowercase session ID. Caller-provided `session-id`,
+`thread-id` and `Session_id` headers do not determine attribution.
 
 The broker records the call before the upstream request and pins it to the
 latest sent delivery attempt for that namespace and session. The connector records
