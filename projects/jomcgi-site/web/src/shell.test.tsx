@@ -52,7 +52,12 @@ it("gives a phone one Menu that holds every link", () => {
   render(<Shell current="/hikes">page</Shell>);
   const all = document.querySelector(".site-menu-all")!;
   expect(all.querySelector("summary")?.textContent).toBe("Menu");
-  expect(all.querySelector("summary")?.hasAttribute("data-current")).toBe(true);
+  // The Menu holds every page, so it carries no mark of its own; the
+  // current link inside it does.
+  expect(all.querySelector("summary")?.hasAttribute("data-current")).toBe(
+    false,
+  );
+  expect(all.querySelector('[aria-current="page"]')?.textContent).toBe("Hikes");
   const wide = [...document.querySelectorAll(".site-wide a")].map(
     (a) => a.textContent,
   );
