@@ -878,8 +878,15 @@ func TestMergedActivationFollowupCanStopPendingParentCompletion(t *testing.T) {
 			v.pendingActivation()
 			v.poll()
 			v.mergeActivation(1001, 2, "none")
+			// Keep the selected transition pending across every retry until the stop.
+			blockedIssue := int64(101)
 			if phase == "observation" {
-				v.its.moveErr = []error{errors.New("tracker offline")}
+				blockedIssue = 1001
+			}
+			v.its.beforeMove = func(id int64) {
+				if id == blockedIssue {
+					v.its.moveErr = []error{errors.New("tracker offline")}
+				}
 			}
 			v.poll() // child work is done; propagation is still pending
 			if w := v.work(1001); w.State != store.WorkDone {
@@ -890,7 +897,6 @@ func TestMergedActivationFollowupCanStopPendingParentCompletion(t *testing.T) {
 				t.Fatal("parent already moved before stop")
 			}
 			if phase != "observation" {
-				v.its.moveErr = []error{errors.New("parent move offline")}
 				v.poll() // observation settles, leaving only the parent move pending
 			}
 			if phase == "downgraded parent move" {
@@ -899,6 +905,7 @@ func TestMergedActivationFollowupCanStopPendingParentCompletion(t *testing.T) {
 			if ok, err := v.st.StopIssue(v.ctx, "HL-1001", "stop parent propagation", "operator"); err != nil || !ok.Any() {
 				t.Fatalf("cancel merged follow-up: %v %v", ok, err)
 			}
+			v.its.beforeMove = nil
 			v.its.moveTo(1001, 3, "") // even later completion cannot undo the stop
 			v.e.Release()
 			v.e = v.engine("restart-after-child-stop")

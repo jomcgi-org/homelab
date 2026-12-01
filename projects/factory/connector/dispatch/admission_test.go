@@ -726,7 +726,6 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		}
 	}
 	v.tick(v.e)
-	v.held(1)
 	select {
 	case first := <-reads:
 		if first.id != 102 || first.remaining <= time.Second || first.remaining > v.cfg.AdmissionReadTimeout {
@@ -735,6 +734,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("dependency read did not start")
 	}
+	v.held(1)
 	v.clk.Advance(61 * time.Second)
 	if err := v.e.Heartbeats(v.ctx); err != nil {
 		t.Fatal(err)
@@ -743,7 +743,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		t.Fatal("a dependency read prevented the held run's lease renewal")
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for v.kg.Executions() == 0 && time.Now().Before(deadline) {
+	for (v.kg.Executions() == 0 || v.run(1).State != store.RunDispatched) && time.Now().Before(deadline) {
 		v.tick(v.e)
 	}
 	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
