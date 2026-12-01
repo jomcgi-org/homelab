@@ -161,15 +161,15 @@ type Reply struct {
 const maxReplies = 20
 
 // Unreplied lists finished requests of the servers whose reply is not sent.
-func (s *Store) Unreplied(ctx context.Context, servers []string) ([]Reply, error) {
+func (s *Store) Unreplied(ctx context.Context, servers []string, after int64) ([]Reply, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, guild_id, channel_id, message_id, title, state, coalesce(issue_key, ''),
 			coalesce(pr_number, 0), coalesce(pr_state, ''), merged_at IS NOT NULL
 		FROM bosun_request_status
 		WHERE state IN ('done', 'canceled') AND replied_at IS NULL AND guild_id = ANY($1) AND id IN (
 			SELECT DISTINCT id FROM bosun_request_status
 			WHERE state IN ('done', 'canceled') AND replied_at IS NULL AND guild_id = ANY($1)
-			ORDER BY id LIMIT `+strconv.Itoa(maxReplies)+`)
-		ORDER BY id, pr_number`, pq.Array(servers))
+			AND id > $2 ORDER BY id LIMIT `+strconv.Itoa(maxReplies)+`)
+		ORDER BY id, pr_number`, pq.Array(servers), after)
 	if err != nil {
 		return nil, err
 	}

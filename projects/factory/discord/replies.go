@@ -28,6 +28,7 @@ type RequestReplies struct {
 	Allowed func(guild string) bool
 	Every   time.Duration
 	Log     *slog.Logger
+	after   int64 // Last full page successfully processed by Run.
 }
 
 // RequestReply is one finished request, as bosun-requests lists it.
@@ -68,9 +69,14 @@ func (q *RequestReplies) Run(ctx context.Context) {
 // Poll answers each listed request once.
 func (q *RequestReplies) Poll(ctx context.Context) error {
 	var list struct {
+		Next    int64          `json:"next"`
 		Replies []RequestReply `json:"replies"`
 	}
-	if err := q.do(ctx, http.MethodGet, "/replies", &list); err != nil {
+	path := "/replies"
+	if q.after > 0 {
+		path += "?after=" + strconv.FormatInt(q.after, 10)
+	}
+	if err := q.do(ctx, http.MethodGet, path, &list); err != nil {
 		return err
 	}
 	bot := ""
@@ -81,6 +87,9 @@ func (q *RequestReplies) Poll(ctx context.Context) error {
 			skip = "server not allowlisted"
 		} else if guild, err := q.REST.ChannelGuild(ctx, r.Channel); permanent(err) {
 			skip = "channel unreadable: " + err.Error()
+		} else if forbidden(err) {
+			l.WarnContext(ctx, "request reply awaiting permission", "error", err)
+			continue
 		} else if err != nil {
 			return err
 		} else if guild != r.Guild {
@@ -106,8 +115,7 @@ func (q *RequestReplies) Poll(ctx context.Context) error {
 		// A reply sent before a lost acknowledgement is not sent again.
 		posted, err := postedToday(ctx, q.REST, r.Channel, bot, ref, time.Now().UTC().Add(-48*time.Hour))
 		if err != nil {
-			var he *HTTPError
-			if !errors.As(err, &he) || he.Status != 403 {
+			if !forbidden(err) {
 				return err
 			}
 			// No Read Message History: the nonce is the only dedupe.
@@ -125,6 +133,9 @@ func (q *RequestReplies) Poll(ctx context.Context) error {
 					return err
 				}
 				continue
+			} else if forbidden(err) {
+				l.WarnContext(ctx, "request reply awaiting permission", "error", err)
+				continue
 			} else if err != nil {
 				return err
 			}
@@ -134,6 +145,7 @@ func (q *RequestReplies) Poll(ctx context.Context) error {
 		}
 		l.InfoContext(ctx, "request answered", "state", r.State, "already_posted", posted)
 	}
+	q.after = list.Next
 	return nil
 }
 
@@ -157,6 +169,11 @@ func RequestReplyText(r RequestReply) string {
 		b.WriteString("\nPR (" + state + "): " + pr.URL)
 	}
 	return b.String()
+}
+
+func forbidden(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusForbidden
 }
 
 // permanent reports a refusal for this request that a retry does not
