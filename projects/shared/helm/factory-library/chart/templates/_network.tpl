@@ -84,10 +84,17 @@ spec:
   {{- range $direction := list "ingress" "egress" }}
   {{- with index $network $direction }}
   {{ $direction }}:
+    {{- $dns := list }}
     {{- range . }}
     - {{ include "factory-library.networkRule" (dict "root" $.root "name" $.name "workload" $.workload "direction" $direction "rule" .) | trim | nindent 6 | trim }}
+    {{- if .fqdn }}
+    {{- $dns = append $dns .fqdn }}
+    {{- end }}
     {{- end }}
     {{- if and $.mirror (eq $direction "egress") }}
+    {{- $dns = append $dns "garage.garage.svc.cluster.local" }}
+    {{- end }}
+    {{- if $dns }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: kube-system
@@ -98,7 +105,9 @@ spec:
               protocol: ANY
           rules:
             dns:
-              - matchPattern: "*"
+              {{- range uniq $dns }}
+              - {{ ternary "matchPattern" "matchName" (contains "*" .) }}: {{ . | quote }}
+              {{- end }}
     {{- end }}
   {{- end }}
   {{- end }}

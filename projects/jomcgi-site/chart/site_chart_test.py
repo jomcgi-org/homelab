@@ -11,6 +11,33 @@ DIGEST = "sha256:" + "0" * 64
 CHART = Path(__file__).resolve().parent
 
 
+def assert_declared_dns(egress):
+    destinations, dns = egress[:-1], egress[-1]
+    assert dns == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "kube-system",
+                    "k8s:k8s-app": "kube-dns",
+                }
+            }
+        ],
+        "toPorts": [
+            {
+                "ports": [{"port": "53", "protocol": "ANY"}],
+                "rules": {
+                    "dns": [
+                        entry
+                        for rule in destinations
+                        for entry in rule.get("toFQDNs", [])
+                    ]
+                },
+            }
+        ],
+    }
+    return destinations
+
+
 def render(*extra):
     return subprocess.run(
         [
@@ -159,7 +186,7 @@ def test_deploy_egress(workload):
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert policy.get("ingress", []) == []
     https = {"toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}]}
-    assert policy["egress"] == [
+    assert assert_declared_dns(policy["egress"]) == [
         {"toFQDNs": [{"matchName": "api.cloudflare.com"}], **https},
         {
             "toFQDNs": [
@@ -194,7 +221,7 @@ def test_prod_deploys_the_prod_worker_and_applies_the_edge_config():
     # Routes stay off until the prod Application turns them on.
     assert container["env"][1]["value"] == "false"
     policy = rendered["CiliumNetworkPolicy/jomcgi-site-edge"]["spec"]
-    assert policy["egress"] == [
+    assert assert_declared_dns(policy["egress"]) == [
         {
             "toFQDNs": [{"matchName": "api.cloudflare.com"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
@@ -259,7 +286,7 @@ def test_site_check_is_a_restricted_postsync_hook_with_no_deploy_credentials():
     }
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert policy.get("ingress", []) == []
-    assert policy["egress"] == [
+    assert assert_declared_dns(policy["egress"]) == [
         {
             "toFQDNs": [{"matchName": host}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
