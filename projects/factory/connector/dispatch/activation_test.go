@@ -615,7 +615,7 @@ func TestActivationCommitInstructionsNeverReachCommentsOrDelegation(t *testing.T
 func (v *env) downgradeActivation() {
 	v.t.Helper()
 	v.e.Release()
-	items, err := v.st.PendingOutbox(v.ctx, v.clk.Now().Add(time.Hour), 100)
+	items, err := v.st.PendingOutbox(v.ctx, v.clk.Now().Add(time.Hour), 100, true)
 	if err != nil {
 		v.t.Fatal(err)
 	}

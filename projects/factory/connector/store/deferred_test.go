@@ -59,7 +59,7 @@ func TestEnqueueDeferredOnlyRecoversRollbackAbandonment(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			pending, err := st.PendingOutbox(ctx, now, 10)
+			pending, err := st.PendingOutbox(ctx, now, 10, true)
 			if err != nil || (len(pending) == 1) != tc.recover {
 				t.Fatalf("pending = %v, err = %v", pending, err)
 			}

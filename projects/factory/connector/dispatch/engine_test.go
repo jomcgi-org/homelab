@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -39,6 +40,7 @@ type env struct {
 	m        *metrics.Metrics
 	e        *dispatch.Engine
 
+	log  *slog.Logger
 	plan dispatch.Itsaplan // Optional client override, retained across writer restarts.
 
 	accounting *sql.DB
@@ -94,7 +96,7 @@ func (v *env) engineWithTasks(holder string, tasks dispatch.Tasks) *dispatch.Eng
 	if plan == nil {
 		plan = v.its
 	}
-	e := dispatch.New(cfg, v.st, plan, tasks, v.kg, gh, v.m, nil)
+	e := dispatch.New(cfg, v.st, plan, tasks, v.kg, gh, v.m, v.log)
 	// Postgres releases a closed session's advisory lock asynchronously.
 	deadline := time.Now().Add(5 * time.Second)
 	for {

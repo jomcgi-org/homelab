@@ -2970,11 +2970,15 @@ func saveLesson(ctx context.Context, tx *sql.Tx, workID int64, field answerLesso
 }
 
 func (e *Engine) retainLesson(ctx context.Context, it *store.OutboxItem) error {
+	key := os.Getenv("FACTORY_MEMORY_KEY")
+	if key == "" {
+		return errors.New("memory retain is off: FACTORY_MEMORY_KEY is empty")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, os.Getenv("FACTORY_MEMORY_URL"), bytes.NewReader(it.Payload))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+os.Getenv("FACTORY_MEMORY_KEY"))
+	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	if err := e.st.OutboxSendStarted(ctx, it.ID); err != nil {
 		return err

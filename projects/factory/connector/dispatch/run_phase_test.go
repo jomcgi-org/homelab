@@ -173,7 +173,7 @@ func TestFormerWriterCannotAbandonFinishingResult(t *testing.T) {
 	if err != nil || len(phases) != 1 || phases[0].Phase != store.RunFinishing {
 		t.Fatalf("phases after late failure = %+v, %v", phases, err)
 	}
-	queued, err := st.PendingOutbox(ctx, time.Now(), 1)
+	queued, err := st.PendingOutbox(ctx, time.Now(), 1, true)
 	if err != nil || len(queued) != 1 || queued[0].Tries != outboxMaxTries-1 {
 		t.Fatalf("successor result queue = %+v, %v", queued, err)
 	}

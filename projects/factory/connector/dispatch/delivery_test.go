@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -4723,14 +4724,31 @@ func TestCapOutcomeActsOnARecordedRoundLimit(t *testing.T) {
 	}
 }
 
+func TestConnectorStartsWithMemoryRetainOff(t *testing.T) {
+	t.Setenv("FACTORY_MEMORY_KEY", "")
+	v := newEnv(t)
+	v.e.Release()
+	var logs strings.Builder
+	v.log = slog.New(slog.NewTextHandler(&logs, nil))
+	v.e = v.engine("connector-b")
+	v.tick(v.e)
+	if !strings.Contains(logs.String(), "memory retain is off") {
+		t.Fatalf("startup logs: %s", logs.String())
+	}
+}
+
 // invariant: FACT-21
 func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
+	t.Setenv("FACTORY_MEMORY_KEY", "")
 	v := newDeliveryEnv(t)
 	requests := make(chan string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Error(err)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("missing retain authorization")
 		}
 		requests <- string(data)
 	}))
@@ -4751,6 +4769,14 @@ func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
 	}
 	v.gh.merge(1, "merge-sha")
 	v.poll()
+	v.poll()
+	var tries int
+	if err := v.st.DB.QueryRowContext(v.ctx, "SELECT tries FROM outbox WHERE kind = 'retain' AND delivered_at IS NULL AND abandoned_at IS NULL").Scan(&tries); err != nil || tries != 0 || len(requests) != 0 {
+		t.Fatalf("pending retain: tries=%d requests=%d err=%v", tries, len(requests), err)
+	}
+	t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+	v.e.Release()
+	v.e = v.engine("connector-b")
 	v.poll()
 	if len(requests) != 1 {
 		t.Fatalf("got %d retains", len(requests))
