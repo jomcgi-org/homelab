@@ -416,3 +416,19 @@ func TestAccountingLoginCannotChangeDispatchState(t *testing.T) {
 		t.Fatalf("restricted login totals = %+v", results)
 	}
 }
+
+func TestRelayUsageBeforeModelTierMigration(t *testing.T) {
+	v := newEnv(t)
+	if _, err := v.st.DB.Exec(`DROP FUNCTION public.record_codex_usage(bigint,text,bigint,bigint,bigint,text,text)`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		relayUsage(t, v, "factory-homelab", "session", "resp_legacy", true, 100)
+	}
+	var count, input, cached, output int
+	err := v.st.DB.QueryRow(`SELECT count(*), sum(input_tokens), sum(cached_input_tokens), sum(output_tokens)
+		FROM codex_usage WHERE response_id = 'resp_legacy' AND model IS NULL AND service_tier IS NULL`).Scan(&count, &input, &cached, &output)
+	if err != nil || count != 1 || input != 100 || cached != 50 || output != 10 {
+		t.Fatalf("legacy rows=%d input=%d cached=%d output=%d err=%v", count, input, cached, output, err)
+	}
+}

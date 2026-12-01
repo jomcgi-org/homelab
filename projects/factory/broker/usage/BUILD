@@ -13,5 +13,6 @@ go_library(
         "//projects/factory/broker/config",
         "//projects/factory/broker/relay",
         "//projects/factory/connector/provenance",
+        "@com_github_lib_pq//:pq",
     ],
 )
