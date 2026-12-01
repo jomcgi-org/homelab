@@ -18,3 +18,10 @@ GRANT SELECT ON accepted_actor_call TO factory_reaper;
 GRANT INSERT ON unassigned_worker_loss TO factory_reaper;
 
 ALTER TABLE cancellation ADD COLUMN worker_loss boolean NOT NULL DEFAULT false;
+GRANT SELECT (attempt_id, session_id, actor_uid, actor_version, crashed_at),
+      UPDATE (actor_version, crashed_at) ON unassigned_worker_loss TO factory_reaper;
+
+CREATE VIEW worker_loss_scan_ready AS
+SELECT EXISTS (SELECT 1 FROM schema_migrations
+               WHERE version = 'HOME-403_unassigned_worker') AS ready;
+GRANT SELECT ON worker_loss_scan_ready TO factory_reaper;

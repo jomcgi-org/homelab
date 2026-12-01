@@ -359,12 +359,12 @@ func TestHungKagentFreesEverySlotWithinTheBound(t *testing.T) {
 }
 
 func TestGoneWorkerRetriesBusyTurnWithinFiveMinutes(t *testing.T) {
-	for _, firstScan := range []string{"before crash", "after crash"} {
-		t.Run(firstScan, func(t *testing.T) { checkGoneWorkerRetry(t, firstScan == "before crash") })
+	for _, firstScan := range []string{"before crash", "after crash", "second crash"} {
+		t.Run(firstScan, func(t *testing.T) { checkGoneWorkerRetry(t, firstScan == "before crash", firstScan == "second crash") })
 	}
 }
 
-func checkGoneWorkerRetry(t *testing.T, observedPlacement bool) {
+func checkGoneWorkerRetry(t *testing.T, observedPlacement, secondCrash bool) {
 	v := newEnv(t)
 	v.its.add(1, "coder", 101, "HL-1", "Do it.")
 	v.tick(v.e)
@@ -418,9 +418,11 @@ func checkGoneWorkerRetry(t *testing.T, observedPlacement bool) {
 		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
 			t.Fatalf("without dispatch evidence: gone=%v err=%v", gone, err)
 		}
-		if _, err := v.st.DB.Exec(`INSERT INTO codex_call(atespace,session_id,actor_uid,delivery_attempt_id,started_at)
-		VALUES ('factory-homelab',lower($1),'other-incarnation',$2,to_timestamp(50)),
-            ('factory-homelab',lower($1),'actor-incarnation',$2,to_timestamp(50))`, a.ContextID, a.ID); err != nil {
+		if _, err := v.st.DB.Exec(`SELECT public.record_codex_call('factory-homelab',lower($1),uid)
+            FROM (VALUES ('other-incarnation'),('actor-incarnation')) calls(uid)`, a.ContextID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.st.DB.Exec(`UPDATE codex_call SET started_at=to_timestamp(50) WHERE delivery_attempt_id=$1`, a.ID); err != nil {
 			t.Fatal(err)
 		}
 		scan()
@@ -431,7 +433,18 @@ func checkGoneWorkerRetry(t *testing.T, observedPlacement bool) {
 			t.Fatal(err)
 		}
 		scan()
-		if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode('0a151a116163746f722d696e6361726e6174696f6e20142a020802','hex')`); err != nil {
+	}
+	if secondCrash {
+		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || !gone {
+			t.Fatalf("first crash: gone=%v err=%v", gone, err)
+		}
+		if _, err := v.st.DB.Exec(`UPDATE codex_call SET started_at=to_timestamp(101) WHERE delivery_attempt_id=$1`, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
+			t.Fatalf("after later call: gone=%v err=%v", gone, err)
+		}
+		if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode('0a151a116163746f722d696e6361726e6174696f6e20142a37080212330a11666163746f72792d722d686f6d656c61621a14686f6d656c61622d636f6465782d776f726b657222087265706c61636564','hex')`); err != nil {
 			t.Fatal(err)
 		}
 		if err := v.st.RequestWorkerLossCancel(v.ctx, v.st.DB, a); err != nil {
@@ -444,20 +457,15 @@ func checkGoneWorkerRetry(t *testing.T, observedPlacement bool) {
 		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
 			t.Fatalf("after actor recovered: gone=%v err=%v", gone, err)
 		}
-		if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode('0a191a116163746f722d696e6361726e6174696f6e2013320208642a020805','hex')`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := v.st.DB.Exec(`UPDATE codex_call SET started_at=to_timestamp(101) WHERE delivery_attempt_id=$1`, a.ID); err != nil {
-			t.Fatal(err)
-		}
-		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || gone {
-			t.Fatalf("after later call: gone=%v err=%v", gone, err)
-		}
-		if _, err := v.st.DB.Exec(`UPDATE codex_call SET started_at=to_timestamp(50) WHERE delivery_attempt_id=$1`, a.ID); err != nil {
+		if _, err := v.st.DB.Exec(`UPDATE actor_fixture SET proto=decode('0a191a116163746f722d696e6361726e6174696f6e2015320208662a020805','hex')`); err != nil {
 			t.Fatal(err)
 		}
 		scan()
+		if gone, err := v.st.WorkerGone(v.ctx, a); err != nil || !gone {
+			t.Fatalf("second crash: gone=%v err=%v", gone, err)
+		}
 	}
+	scan()
 	// A replacement is still running after the observed revision. Evidence
 	// alone cannot authorize a second send while its session refuses deletion.
 	v.kg.forceErr = errors.New("session still running")
