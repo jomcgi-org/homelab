@@ -223,7 +223,7 @@ func Assess(s *Snapshot, lat, lon float64, at, now time.Time) Assessment {
 		a.Evidence[k] = InputEvidence{"unknown", "not available"}
 	}
 	if s == nil {
-		a.Why = "aurora is disabled or its snapshot is not loaded"
+		a.Why = "aurora snapshot is not loaded"
 		return a
 	}
 	n := s.NOAA

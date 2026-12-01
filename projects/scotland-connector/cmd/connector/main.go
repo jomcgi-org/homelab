@@ -39,7 +39,6 @@ type config struct {
 	hikesBucket, hikesManifest       string
 	warningsEnabled                  bool
 	warningsKey                      string
-	auroraEnabled                    bool
 	auroraKey                        string
 	ukvEnabled                       bool
 	summitsKey                       string
@@ -101,13 +100,6 @@ func loadConfig() (config, error) {
 		c.ukvEnabled = true
 	default:
 		return c, errors.New("UKV_CONSUMER_ENABLED must be true or false")
-	}
-	switch env("AURORA_ENABLED", "false") {
-	case "false":
-	case "true":
-		c.auroraEnabled = true
-	default:
-		return c, errors.New("AURORA_ENABLED must be true or false")
 	}
 	if c.refreshInterval, err = time.ParseDuration(env("REFRESH_INTERVAL", "60s")); err != nil || c.refreshInterval < 5*time.Second {
 		return c, fmt.Errorf("REFRESH_INTERVAL must be a duration of at least 5s")
@@ -186,7 +178,8 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		}
 		return -1
 	}))
-	svc := &connector.Service{Data: st, Walks: ws, MethodURL: cfg.publicBaseURL + "/v1/method", Now: time.Now}
+	as := store.NewAurora(cfg.bucket, cfg.auroraKey, cfg.refreshInterval, client, log)
+	svc := &connector.Service{AuroraData: as, Data: st, Walks: ws, MethodURL: cfg.publicBaseURL + "/v1/method", Now: time.Now}
 	var hs *store.HillStore
 	if cfg.hillsEnabled {
 		hs = store.NewHills(cfg.bucket, cfg.hillsKey, cfg.refreshInterval, client, log)
@@ -197,11 +190,6 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		ss = store.NewSummits(true, cfg.bucket, cfg.summitsKey, cfg.refreshInterval, client, log)
 		svc.UKVEnabled = true
 		svc.SummitData = ss
-	}
-	var as *store.AuroraStore
-	if cfg.auroraEnabled {
-		as = store.NewAurora(cfg.bucket, cfg.auroraKey, cfg.refreshInterval, client, log)
-		svc.AuroraData = as
 	}
 	var warningsStore *store.WarningsStore
 	if cfg.warningsEnabled {
@@ -317,9 +305,7 @@ func run(log *slog.Logger) error {
 	if a.summits != nil {
 		go a.summits.Run(ctx)
 	}
-	if a.aurora != nil {
-		go a.aurora.Run(ctx)
-	}
+	go a.aurora.Run(ctx)
 	log.Info("connector listening", "public", cfg.listenAddr, "admin", cfg.adminAddr, "version", cfg.version)
 
 	select {

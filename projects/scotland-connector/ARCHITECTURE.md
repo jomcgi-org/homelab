@@ -78,8 +78,7 @@ It serves two surfaces on port 8080 and nothing else:
 
 - `GET /v1/plan`, `POST /v1/check`, `GET /v1/light`, `GET /v1/aurora`,
   `/v1/openapi.json` (the published contract) and `/v1/method`.
-- `POST /mcp`: tools `plan`, `check` and `light`, and `aurora` when its
-  snapshot store is enabled.
+- `POST /mcp`: tools `plan`, `check`, `light` and `aurora`.
 
 Health (`/healthz`), readiness (`/readyz`) and Prometheus metrics
 (`/metrics`) are on an admin listener, port 9090, that no Service or route
@@ -624,14 +623,8 @@ single JSON object:
 
 Tool argument errors come back as `isError` results so the model can
 correct itself; unknown argument names are rejected rather than ignored.
-Every tool has a title and `readOnlyHint: true`. `tools/list` and the
-instructions leave `aurora` out while its store is disabled
-(`AURORA_ENABLED`); a call naming it still answers, for clients holding an
-older list.
-
-**Why.** A disabled aurora store answers every call `unknown`. Listing it
-spent assistants' calls on the most-asked winter question and invited them
-to relay `unknown` as if it were evidence.
+Every tool has a title and `readOnlyHint: true`. Both protocol eras advertise
+`aurora` even when its snapshot is missing or stale.
 
 **Why.** The tool surface is a few read-only functions. An SDK would add a
 dependency, version churn and session machinery to a server whose whole
@@ -738,8 +731,7 @@ file keeps it in the monorepo without users cloning the monorepo to add it.
 
 `internal/aurora` is a bounded near-term heuristic shared by MCP `aurora`
 and REST `GET /v1/aurora`. The independent `AuroraStore` reads the existing
-stars bucket's `aurora.json` only when `config.auroraEnabled` is true. The
-default is false. Failed parsing or replacement retains the last good object
+stars bucket's `aurora.json`. Failed parsing or replacement retains the last good object
 without changing its source clocks. Aurora never gates readiness or reads
 upstream providers during a caller request. No new destination or account is
 introduced. Collection, publication and activation remain staged.
@@ -904,7 +896,7 @@ this table when the work ships or the issue closes without it.
 | Per-walk and per-site forecast fetch times        | #7274  | staged, live acceptance pending |
 | Slot rule slides past a second gap                | #7275  | not started |
 | Directory listings                                | #7688  | staged, publisher authorization and live acceptance pending |
-| Near-term aurora, independent snapshot and terrain preprocessing | #7256 | staged off, live acceptance pending |
+| Near-term aurora, independent snapshot and terrain preprocessing | #7256 | consumer always on, live acceptance pending |
 | Light windows and scoped cloud sample support | #7367 | deployed, live acceptance pending |
 
 ## Stargazing outlook

@@ -128,39 +128,38 @@ func TestAuroraActivationIsIndependentOfReadiness(t *testing.T) {
 	t.Setenv("S3_ACCESS_KEY_ID", "fixture-key")
 	t.Setenv("S3_SECRET_ACCESS_KEY", "fixture-secret")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	for _, enabled := range []string{"false", "true"} {
-		t.Setenv("AURORA_ENABLED", enabled)
-		cfg, err := loadConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		a, err := newApp(cfg, log, r2srv.Client())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if (a.aurora != nil) != (enabled == "true") {
-			t.Fatal("activation flag")
-		}
-		if err = a.store.Refresh(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		if a.aurora != nil && a.aurora.Refresh(context.Background()) == nil {
-			t.Fatal("missing aurora snapshot accepted")
-		}
-		r := httptest.NewRecorder()
-		a.admin.ServeHTTP(r, httptest.NewRequest("GET", "/readyz", nil))
-		if r.Code != 200 {
-			t.Fatal("aurora broke readiness", r.Body)
-		}
-		r = httptest.NewRecorder()
-		a.public.ServeHTTP(r, httptest.NewRequest("GET", "/v1/aurora?lat=58&lon=-4&at=2026-12-01T23:00:00Z", nil))
-		if r.Code != 200 || !strings.Contains(r.Body.String(), `"verdict":"unknown"`) {
-			t.Fatal(r.Code, r.Body)
-		}
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("AURORA_ENABLED", "maybe")
-	if _, err := loadConfig(); err == nil {
-		t.Fatal("invalid activation value")
+	a, err := newApp(cfg, log, r2srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.aurora == nil {
+		t.Fatal("missing aurora store")
+	}
+	if err = a.store.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if a.aurora.Refresh(context.Background()) == nil {
+		t.Fatal("missing aurora snapshot accepted")
+	}
+	r := httptest.NewRecorder()
+	a.admin.ServeHTTP(r, httptest.NewRequest("GET", "/readyz", nil))
+	if r.Code != 200 {
+		t.Fatal("aurora broke readiness", r.Body)
+	}
+	a.draining.Store(true)
+	r = httptest.NewRecorder()
+	a.admin.ServeHTTP(r, httptest.NewRequest("GET", "/readyz", nil))
+	if r.Code != http.StatusServiceUnavailable {
+		t.Fatal("draining connector remained ready", r.Body)
+	}
+	r = httptest.NewRecorder()
+	a.public.ServeHTTP(r, httptest.NewRequest("GET", "/v1/aurora?lat=58&lon=-4&at=2026-12-01T23:00:00Z", nil))
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"verdict":"unknown"`) {
+		t.Fatal(r.Code, r.Body)
 	}
 }
 

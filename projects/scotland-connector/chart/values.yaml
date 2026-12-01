@@ -91,8 +91,6 @@ config:
   warningsKey: warnings.json
   ukvEnabled: false
   summitsKey: summits.json
-  # Repository-only delivery, pending #7256 operational acceptance.
-  auroraEnabled: false
   hillsEnabled: false
   hillsKey: hills.json
   auroraKey: aurora.json
