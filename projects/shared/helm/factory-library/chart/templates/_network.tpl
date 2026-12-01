@@ -92,7 +92,9 @@ spec:
     {{- end }}
     {{- end }}
     {{- if and $.mirror (eq $direction "egress") }}
-    {{- $dns = append $dns "garage.garage.svc.cluster.local" }}
+    {{- $garage := (include "factory-library.peers" $ | fromYaml).garage }}
+    {{- $namespace := index $garage "k8s:io.kubernetes.pod.namespace" }}
+    {{- $dns = append $dns (join "." (list "garage" $namespace "svc" "cluster.local")) }}
     {{- end }}
     {{- if $dns }}
     - toEndpoints:
