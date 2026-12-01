@@ -417,7 +417,7 @@ def test_cloudflare_exporter_checks_the_health_token_only():
     policy = docs["CiliumNetworkPolicy", "cloudflare-exporter"]["spec"]
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert "ingress" not in policy
-    assert policy["egress"] == [
+    assert assert_declared_dns(policy["egress"]) == [
         {
             "toFQDNs": [{"matchName": "api.cloudflare.com"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
