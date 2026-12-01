@@ -177,8 +177,9 @@ DECLARE
     run text;
 BEGIN
     FOR pilot IN SELECT * FROM (VALUES
-        ('empty-delivery', interval '5 hours 30 minutes', interval '6 hours'),
-        ('empty-trust', interval '23 hours', interval '24 hours')
+        ('delivery-health', interval '5 hours 30 minutes', interval '6 hours'),
+        ('trust-drift', interval '23 hours', interval '24 hours'),
+        ('documentation-drift', interval '23 hours', interval '24 hours')
     ) AS pilots(job, minimum, cadence) LOOP
         INSERT INTO planner_schedule(name, namespace, ceiling, min_interval, cooldown, per_run, enabled)
             VALUES (pilot.job, 'homelab:docs', 'backlog', pilot.minimum, interval '7 days', 1, true);
