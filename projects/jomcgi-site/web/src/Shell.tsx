@@ -103,7 +103,9 @@ export function Shell({
             <li className="site-narrow">
               <Menu
                 label="Menu"
-                current={all.some(({ path }) => path === current)}
+                // It holds every page, so a mark on it would say nothing.
+                // The current link inside it is marked.
+                current={false}
                 className="site-menu-all"
               >
                 {all.map(link)}
