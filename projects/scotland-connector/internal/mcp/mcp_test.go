@@ -13,13 +13,14 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/aurora"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/httpapi"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/meter"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 func handler() *Handler {
 	return New(fixture.Service(true), meter.New(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"})
+		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"}, "method text", "OpenAPI text")
 }
 
 // auroraStore is an enabled aurora store whose snapshot has not loaded.
@@ -31,7 +32,7 @@ func auroraHandler() *Handler {
 	svc := fixture.Service(true)
 	svc.AuroraData = auroraStore{}
 	return New(svc, meter.New(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"})
+		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"}, "method text", "OpenAPI text")
 }
 
 // aurora is listed, and named in the instructions, only when its store is
@@ -384,7 +385,7 @@ func TestUnsupportedVersionAndDiscover(t *testing.T) {
 		t.Fatalf("discover: status %d result %v", code, r.Result)
 	}
 
-	code, _, r = post(t, h, `{"jsonrpc":"2.0","id":7,"method":"resources/list","params":{`+modernMeta+`}}`, modern("resources/list", ""))
+	code, _, r = post(t, h, `{"jsonrpc":"2.0","id":7,"method":"unknown/method","params":{`+modernMeta+`}}`, modern("unknown/method", ""))
 	if code != http.StatusNotFound || r.Error == nil || r.Error.Code != codeMethodNotFound {
 		t.Fatalf("unknown method: status %d error %+v", code, r.Error)
 	}
@@ -486,5 +487,100 @@ func TestTransportGuards(t *testing.T) {
 	}
 	if code, _, _ := post(t, h, `{"jsonrpc":"2.0","id":1,"method":"x","params":{"pad":"`+strings.Repeat("a", maxBody)+`"}}`, nil); code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized: status %d", code)
+	}
+}
+
+func TestReferenceDiscovery(t *testing.T) {
+	svc := fixture.Service(true)
+	metrics := meter.New(prometheus.NewRegistry())
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	api, err := httpapi.New(svc, metrics, log, "https://example.org/scotland")
+	if err != nil {
+		t.Fatal(err)
+	}
+	methodText, spec := api.Documents()
+	h := New(svc, metrics, log, ServerInfo{Name: "test"}, nil, methodText, spec)
+	for _, version := range append([]string{ModernVersion}, LegacyVersions...) {
+		t.Run(version, func(t *testing.T) {
+			call := func(method, key, value string) reply {
+				t.Helper()
+				params := map[string]any{}
+				headers := map[string]string{"MCP-Protocol-Version": version}
+				if version == ModernVersion {
+					headers = modern(method, value)
+					params["_meta"] = map[string]any{metaPrefix + "protocolVersion": version, metaPrefix + "clientCapabilities": map[string]any{}}
+				}
+				if method == "initialize" {
+					params["protocolVersion"] = version
+					params["capabilities"] = map[string]any{}
+				}
+				if key != "" {
+					params[key] = value
+				}
+				body, err := json.Marshal(map[string]any{"id": 1, "jsonrpc": "2.0", "method": method, "params": params})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, r := post(t, h, string(body), headers)
+				return r
+			}
+			discovery := "initialize"
+			if version == ModernVersion {
+				discovery = "server/discover"
+			}
+			caps := call(discovery, "", "").Result["capabilities"].(map[string]any)
+			for _, key := range []string{"tools", "prompts", "resources"} {
+				if caps[key] == nil {
+					t.Fatalf("missing %s in %v", key, caps)
+				}
+			}
+			if tools := call("tools/list", "", "").Result["tools"].([]any); len(tools) != 3 {
+				t.Fatalf("tools %v", tools)
+			}
+			listed := call("prompts/list", "", "").Result["prompts"].([]any)
+			names := map[string]string{"plan-trip": "plan", "check-walk": "check", "photo-light": "light"}
+			for _, entry := range listed {
+				name := entry.(map[string]any)["name"].(string)
+				tool, ok := names[name]
+				if !ok {
+					t.Fatalf("unexpected prompt %s", name)
+				}
+				delete(names, name)
+				msg := call("prompts/get", "name", name).Result["messages"].([]any)[0].(map[string]any)
+				content := msg["content"].(map[string]any)
+				if msg["role"] != "user" || content["type"] != "text" || !strings.Contains(content["text"].(string), tool) {
+					t.Fatal(msg)
+				}
+			}
+			if len(names) != 0 {
+				t.Fatalf("missing prompts %v", names)
+			}
+			paths := map[string]string{"method": "/v1/method", "openapi": "/v1/openapi.json"}
+			for _, entry := range call("resources/list", "", "").Result["resources"].([]any) {
+				doc := entry.(map[string]any)
+				name := doc["name"].(string)
+				uri := doc["uri"].(string)
+				path, ok := paths[name]
+				if !ok {
+					t.Fatalf("unexpected resource %s", name)
+				}
+				delete(paths, name)
+				rec := httptest.NewRecorder()
+				api.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+				read := call("resources/read", "uri", uri).Result["contents"].([]any)[0].(map[string]any)
+				if rec.Code != 200 || read["text"] != rec.Body.String() || read["uri"] != uri || read["mimeType"] != doc["mimeType"] {
+					t.Fatalf("resource mismatch for %s", uri)
+				}
+			}
+			if len(paths) != 0 {
+				t.Fatalf("missing resources %v", paths)
+			}
+			if r := call("resources/read", "uri", "scotland://missing"); r.Error == nil || r.Error.Code != -32002 {
+				t.Fatal(r)
+			}
+			if r := call("prompts/get", "name", "missing"); r.Error == nil || r.Error.Code != codeInvalidParams {
+				t.Fatal(r)
+			}
+		})
 	}
 }

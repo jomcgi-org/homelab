@@ -27,6 +27,11 @@ var openAPI []byte
 //go:embed method.md
 var method []byte
 
+// Documents returns the same embedded documents served by the REST routes.
+func (h *Handler) Documents() (methodText, openAPIText string) {
+	return string(method), string(h.spec)
+}
+
 // Cache policies, each a pair: Cache-Control for browsers and other shared
 // caches, and Cloudflare-CDN-Cache-Control for the edge. Cloudflare treats
 // s-maxage as proxy-revalidate, which disables the stale directives, so the
@@ -73,6 +78,7 @@ type Handler struct {
 	log   *slog.Logger
 	mux   *http.ServeMux
 	// specURL is where the published OpenAPI document lives, for 404 hints.
+	spec    []byte
 	specURL string
 }
 
@@ -85,7 +91,7 @@ func New(svc *connector.Service, m *meter.Meter, log *slog.Logger, publicBaseURL
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{svc: svc, meter: m, log: log, mux: http.NewServeMux(), specURL: publicBaseURL + "/v1/openapi.json"}
+	h := &Handler{svc: svc, meter: m, log: log, mux: http.NewServeMux(), spec: spec, specURL: publicBaseURL + "/v1/openapi.json"}
 	h.mux.HandleFunc("GET /v1/plan", h.plan)
 	h.mux.HandleFunc("GET /v1/light", h.light)
 	h.mux.HandleFunc("/v1/light", h.methodNotAllowed("GET"))
