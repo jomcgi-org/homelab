@@ -1,4 +1,5 @@
 import { lazy, Suspense, useId } from "react";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import "./dashboard-chart.css";
 
 export type ChartPoint = { label: string; value: number };
@@ -42,7 +43,11 @@ export function DashboardChart({
 
   return (
     <figure className="chart" aria-labelledby={id}>
-      <figcaption id={id}>{title}</figcaption>
+      {/* The sentence names what the chart measures. The title stays as
+       * the figure's name for assistive technology. */}
+      <figcaption id={id}>
+        {headline ? <VisuallyHidden>{title}</VisuallyHidden> : title}
+      </figcaption>
       {headline && <p className="chart-headline">{headline}</p>}
       {note && <p className="chart-note">{note}</p>}
       {points.length === 0 ? (

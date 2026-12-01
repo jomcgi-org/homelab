@@ -58,21 +58,24 @@
   stroke-linejoin: round;
 }
 
-/* Type */
+/* Type: three sizes. The title, 1rem for reading, and 0.875rem for the
+ * facts beside a row. Nothing is smaller. A heading wraps into even lines,
+ * and a paragraph keeps more than one word on its last line. */
 .factory p:not(:where([class*="astryx-"] *)) {
   margin-block: 0.75rem;
+  text-wrap: pretty;
 }
+.factory h1,
 .factory h2,
 .factory h3 {
   margin: 0;
+  text-wrap: balance;
 }
 .factory strong:not(:where([class*="astryx-"] *)) {
   font-weight: 600;
 }
 /* Supporting text: small and quiet. */
-.factory .eyebrow,
 .factory .state,
-.factory .facts,
 .factory time,
 .factory summary,
 .factory .chart-note,
@@ -83,14 +86,10 @@
 .factory .floor-readout,
 .factory .pager-label,
 .factory caption,
-.factory thead th:not(:where([class*="astryx-"] *)),
-.factory-footer,
-.factory .factory-footer p {
+.factory thead th:not(:where([class*="astryx-"] *)) {
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
-.factory .eyebrow,
-.factory .facts,
 .factory time,
 .factory .chart-note,
 .factory .progress-label,
@@ -99,12 +98,13 @@
 .factory .event-heading > span,
 .factory .floor-readout,
 .factory .pager-label,
-.factory caption,
-.factory-footer {
+.factory caption {
   color: var(--color-text-secondary);
 }
+/* An issue key reads as a word in the text beside it, not as code. */
 .factory .key {
-  font: 500 0.8125rem/1.6 var(--font-family-code);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
   white-space: nowrap;
 }
@@ -112,7 +112,6 @@
 /* Panels: a hairline and a soft corner. */
 .factory .chapters,
 .factory .measures,
-.factory .records,
 .factory .burn-up,
 .factory .timeline,
 .factory #transcript {
@@ -139,11 +138,6 @@
  * of its supporting variant. */
 .factory .trail li {
   font-size: 0.875rem;
-}
-.factory-footer > a {
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
 }
 
 /* Page lead */
@@ -175,28 +169,16 @@
   letter-spacing: -0.05em;
   text-wrap: balance;
 }
-.factory .lead .eyebrow {
-  margin: 0;
-}
-.factory .eyebrow .key {
-  margin-left: 0.35rem;
-}
-/* The facts under a title: the state, then when and how much. */
+/* The facts under a title: the state, then one sentence, at reading
+ * size on one line with the state. */
 .factory .facts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.6rem;
   margin: 0;
+  color: var(--color-text-secondary);
 }
-/* The mark follows an item, so a wrapped line never starts with one. */
-.factory .facts > :not(:last-child)::after {
-  content: "·";
-  margin-left: 0.6rem;
-  color: var(--color-border-emphasized);
-}
-.factory .facts > .state:not(:last-child)::after {
-  margin-left: 0.1rem;
+.factory .facts .state {
+  margin-right: 0.75rem;
+  font-size: 1rem;
+  color: var(--color-text-primary);
 }
 .factory .lead .progress {
   max-width: 32rem;
@@ -205,6 +187,11 @@
 .factory .narrative {
   max-width: 42rem;
   white-space: pre-wrap;
+}
+/* A time inside a sentence takes the sentence's size. */
+.factory .narrative time {
+  font-size: inherit;
+  color: inherit;
 }
 .factory .lead .narrative p:first-child {
   font-size: 1.125rem;
@@ -351,6 +338,7 @@
 }
 .factory .floor-readout {
   margin: 0.75rem 0 0;
+  font-size: 0.875rem;
 }
 /* The card beside a square: the key, the title, the state. */
 .floor-card {
@@ -366,7 +354,8 @@
   font-weight: 500;
 }
 .floor-card .key {
-  font: 500 0.8125rem/1.6 var(--font-family-code);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
 }
 .floor-card .state {
@@ -388,13 +377,10 @@
   align-items: center;
   gap: 0.5rem;
   min-height: 44px;
-  font-size: 0.875rem;
   color: var(--color-text-secondary);
 }
 .factory .floor-key strong {
-  font-size: 1.25rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -430,6 +416,9 @@
 }
 .factory .chapter + .chapter {
   border-top: 1px solid var(--color-border);
+}
+.factory .chapter {
+  transition: background-color 120ms ease-out;
 }
 .factory .chapter:hover {
   background: var(--color-background-muted);
@@ -525,7 +514,7 @@
   min-block-size: 300px;
 }
 .factory .burn-up-plot svg text {
-  font: 0.8125rem var(--font-family-body);
+  font: 0.875rem var(--font-family-body);
   fill: var(--color-text-secondary);
 }
 .factory .burn-up-plot svg line {
@@ -582,26 +571,34 @@
 
 /* Record lists: key, title, then the state or the date. The whole row
  * opens the issue. */
+/* Rows start on the heading's edge. The pointer's band reaches a little
+ * past it on each side, so the text does not move. */
 .factory .records {
   list-style: none;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  border-top: 1px solid var(--color-border);
 }
 .factory .records li {
-  /* Rows fill their card; the 68ch running-text measure is for prose. */
+  /* Rows fill the column; the 68ch running-text measure is for prose. */
   max-width: none;
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 1.5rem;
-  padding-inline: 1rem;
+  border-bottom: 1px solid var(--color-border);
 }
-.factory .records li + li {
-  border-top: 1px solid var(--color-border);
+.factory .records li::before {
+  content: "";
+  position: absolute;
+  inset: 0 -0.75rem;
+  z-index: -1;
+  border-radius: var(--radius-element);
+  transition: background-color 120ms ease-out;
 }
-.factory .records li:hover {
+.factory .records li:hover::before {
   background: var(--color-background-muted);
 }
 .factory .record {
@@ -759,6 +756,7 @@
   margin-inline: -0.5rem;
 }
 .factory .turn-lines a {
+  transition: background-color 120ms ease-out;
   display: grid;
   grid-template-columns: 1.5rem minmax(0, 1fr);
   align-items: baseline;
@@ -800,7 +798,7 @@
   padding-inline: 0.25rem;
   border-radius: var(--radius-element);
   background: var(--color-background-muted);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
   text-decoration: none;
 }
@@ -828,6 +826,9 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
   text-decoration: none;
+}
+.factory .pager a {
+  transition: border-color 120ms ease-out;
 }
 .factory .pager a:hover {
   border-color: var(--color-border-emphasized);
@@ -905,11 +906,11 @@
 }
 .factory .tool summary {
   font-family: var(--font-family-code);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
 }
 .factory .tool h3,
 .factory .diff h3 {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--color-text-secondary);
 }
@@ -917,7 +918,7 @@
   margin-top: 1rem;
 }
 .factory pre:not(:where([class*="astryx-"] *)) {
-  font: 0.8125rem/1.65 var(--font-family-code);
+  font: 0.875rem/1.6 var(--font-family-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -935,22 +936,19 @@
   color: var(--color-blog-warning);
 }
 
-.factory-footer {
-  border-top: 1px solid var(--color-border);
-  padding-block: 0.5rem;
-  margin-top: 4rem;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0 1rem;
-}
-.factory-footer p {
-  margin-left: auto;
+/* A change of page cross-fades (factory-page.tsx). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .factory .floor-grid a[data-key] {
+  .factory .floor-grid a[data-key],
+  .factory .records li::before,
+  .factory .chapter,
+  .factory .turn-lines a,
+  .factory .pager a {
     transition: none;
   }
 }
@@ -1020,7 +1018,7 @@
   .factory .record-meta {
     position: absolute;
     top: 0.6rem;
-    right: 1rem;
+    right: 0;
   }
   .factory .record-meta .state {
     min-width: 0;

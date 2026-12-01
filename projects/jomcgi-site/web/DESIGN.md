@@ -45,7 +45,8 @@ No text is smaller than 12px, including chart labels and home key legends.
 
 ## Requirements for visual work
 
-Each requirement comes from Joe's review of the Factory pages on 2026-11-30
+Each requirement comes from Joe's reviews of the Factory pages on 2026-11-30
+and 2026-12-01
 ([decisions](https://factory-plan.jomcgi.dev/factory/issue/HOME-965#comment-13870)).
 State in the PR how the change meets each one that applies.
 
@@ -81,6 +82,20 @@ State in the PR how the change meets each one that applies.
 7. **Say what would please a reader.** Correct is the floor. In the PR, name
    the interaction or the visual that a reader would enjoy, and name the
    weakest part of the page.
+8. **Three type sizes, none under 14 px.** A page uses its title size,
+   16 px for reading and 14 px for the facts beside a row. A fact that a
+   reader came for, such as an issue's state and dates, is set at reading
+   size in one sentence, not as a row of small labels.
+9. **No label that repeats the page.** Do not put a line above a title that
+   the breadcrumb already names, a caption above a sentence that already
+   names its measure, or a footer that repeats the breadcrumb. The page's
+   own name is the last breadcrumb item.
+10. **One left edge.** Headings, rows, sentences and cards start on the same
+    edge. A row's hover band reaches past the edge; the text does not move.
+11. **Smooth on every change.** A change of page cross-fades in under
+    200 ms and lands at its scroll position; hover marks fade in 120 ms;
+    nothing on the page jumps while data loads. A reader who asks for less
+    motion gets each change at once.
 
 ## Rules
 
