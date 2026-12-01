@@ -139,6 +139,9 @@ func merge(data *snapshot, updates []walk) {
 	added := 0
 	for _, w := range updates {
 		if i, ok := index[w.ID]; ok {
+			if w.SummitNames == nil {
+				w.SummitNames = data.Walks[i].SummitNames
+			}
 			w.Fetched = data.Walks[i].Fetched
 			w.Hours = data.Walks[i].Hours
 			data.Walks[i] = w

@@ -151,3 +151,18 @@ func TestWalkHighlandsRouteLayouts(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogueMergeSummitNames(t *testing.T) {
+	names := []string{"Ben Nevis"}
+	data := snapshot{Walks: []walk{{ID: "route", SummitNames: &names}}}
+	merge(&data, []walk{{ID: "route"}})
+	if got := data.Walks[0].SummitNames; got == nil || len(*got) != 1 || (*got)[0] != "Ben Nevis" {
+		t.Fatal("catalogue update lost existing summit coverage")
+	}
+
+	empty := []string{}
+	merge(&data, []walk{{ID: "route", SummitNames: &empty}})
+	if got := data.Walks[0].SummitNames; got == nil || len(*got) != 0 {
+		t.Fatal("catalogue update did not retain explicit empty coverage")
+	}
+}
