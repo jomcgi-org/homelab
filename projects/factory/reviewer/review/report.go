@@ -91,6 +91,7 @@ func (q *Suggestion) UnmarshalJSON(data []byte) error {
 // Finding is one review finding with an ID that stays stable across
 // rounds: `<path>:<rule>` (REVIEW.md "Report").
 type Finding struct {
+	advisory   bool        // Set only by the service for advisory goal criteria.
 	StartLine  int         `json:"start_line,omitempty"`
 	Suggestion *Suggestion `json:"suggestion,omitempty"`
 	threadID   int64
@@ -717,7 +718,7 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 	current := map[string]bool{}
 	low := 0
 	for _, f := range r.Findings {
-		if p, was := priorByID[f.ID]; was && f.Verdict != goalLive && f.Verdict != goalOwned && !cleared(f.ID) && rank(p.Severity) < rank(f.Severity) {
+		if p, was := priorByID[f.ID]; was && !f.advisory && f.Verdict != goalLive && f.Verdict != goalOwned && !cleared(f.ID) && rank(p.Severity) < rank(f.Severity) {
 			reason[f.ID] = fmt.Sprintf("reported again as %s; it keeps its earlier severity", f.Severity)
 			f.Severity = p.Severity
 		}
@@ -727,7 +728,7 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 			continue
 		}
 		current[f.ID] = true
-		if sev, ok := revoked[f.ID]; ok && rank(f.Severity) > rank(sev) {
+		if sev, ok := revoked[f.ID]; ok && !f.advisory && rank(f.Severity) > rank(sev) {
 			reason[f.ID] = fmt.Sprintf("reported again as %s after %s; it stays %s", f.Severity, blockDecisionChanged, sev)
 			f.Severity, f.Lowered = sev, ""
 		}

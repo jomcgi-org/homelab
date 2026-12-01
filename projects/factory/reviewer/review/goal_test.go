@@ -1199,3 +1199,45 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 		t.Fatal("lost the explanation for a root-level extensionless file")
 	}
 }
+
+func TestAdvisoryGoalCriteria(t *testing.T) {
+	for _, tc := range []struct {
+		name, title string
+		paths       []string
+		advisory    bool
+	}{
+		{"docs", "", []string{"README.md", "pkg/docs/example.go"}, true},
+		{"tests", "", []string{"pkg/a_test.go", "pkg/test_a.py", "a_test.py", "pkg/tests/fixture.json"}, true},
+		{"spike", "Spike prototype", []string{"main.go"}, true},
+		{"mixed", "", []string{"README.md", "main.go"}, false},
+		{"docs and tests", "", []string{"README.md", "a_test.go"}, false},
+		{"empty", "", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var files []github.PullRequestFile
+			for _, p := range tc.paths {
+				files = append(files, github.PullRequestFile{Path: p})
+			}
+			g := &GoalCheck{AdvisoryCriteria: advisoryGoalCriteria(tc.title, files), Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalUnclear}}}
+			findings := goalFindings("HOME-1", g)
+			if len(findings) != 3 || findings[0].Severity != SeverityHigh {
+				t.Fatalf("findings = %+v", findings)
+			}
+			for _, f := range findings[1:] {
+				want := SeverityMedium
+				if tc.advisory {
+					want = SeverityLow
+				}
+				if f.Severity != want || strings.Contains(f.Title, "advisory") != tc.advisory {
+					t.Fatalf("finding = %+v", f)
+				}
+				prior := f
+				prior.Severity = SeverityMedium
+				a := Assess(&Report{Findings: []Finding{f}}, []Finding{prior})
+				if (len(a.Optional) == 1) != tc.advisory {
+					t.Fatalf("assessment = %+v", a)
+				}
+			}
+		})
+	}
+}
