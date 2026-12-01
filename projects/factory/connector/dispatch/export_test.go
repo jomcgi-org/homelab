@@ -46,3 +46,5 @@ func (e *Engine) ConsumePlannerResultOffline(ctx context.Context) error {
 	defer func() { e.its, e.gh = its, gh }()
 	return e.preparePlannerResult(ctx)
 }
+
+const OutboxMaxTries = outboxMaxTries
