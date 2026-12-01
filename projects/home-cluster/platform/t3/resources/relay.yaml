@@ -20,8 +20,17 @@ spec:
     spec:
       serviceAccountName: t3-relay
       automountServiceAccountToken: false
+      # Rank above agent work for kubelet eviction and preemption. The
+      # kubelet evicted the relay at 2026-12-01 19:05Z disk pressure (HOME-141).
+      priorityClassName: factory-platform
       nodeSelector:
         kubernetes.io/hostname: node-1
+      # The relay is pinned to one node. Let it schedule back while that node
+      # keeps its disk-pressure taint.
+      tolerations:
+        - key: node.kubernetes.io/disk-pressure
+          operator: Exists
+          effect: NoSchedule
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -44,11 +53,15 @@ spec:
             exec:
               command: [test, -S, /run/t3-cluster/t3.sock]
           resources:
+            # Live use is about 64 KiB. The limit covers the 128Mi /tmp
+            # emptyDir plus logs.
             requests:
               cpu: 10m
               memory: 16Mi
+              ephemeral-storage: 64Mi
             limits:
               memory: 64Mi
+              ephemeral-storage: 256Mi
           volumeMounts:
             - name: config
               mountPath: /etc/nginx/nginx.conf
