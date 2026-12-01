@@ -267,7 +267,9 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 			continue
 		}
 		var lines []string
-		for _, line := range strings.Split(strings.TrimRight(Redact(string(raw)), "\n"), "\n") {
+		withoutKeys := privateKeyBlock.ReplaceAllString(string(raw), Redacted)
+		for _, line := range strings.Split(strings.TrimRight(withoutKeys, "\n"), "\n") {
+			line = redactCredentials(line)
 			if line == "" || (grep != "" && !strings.Contains(strings.ToLower(line), grep)) {
 				continue
 			}
