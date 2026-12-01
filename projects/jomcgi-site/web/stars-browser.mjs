@@ -1,5 +1,7 @@
 // Compiled-page acceptance: pnpm build && pnpm test:browser.
 import assert from "node:assert/strict";
+import { BUDGET_BYTES } from "./budget.mjs";
+import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -139,7 +141,7 @@ try {
       await page.clock.install({ time: now });
       const requests = [],
         errors = [];
-      page.on("request", (r) => requests.push(r.url()));
+      context.on("request", (r) => requests.push(r.url()));
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => {
         if (m.type() === "error") errors.push(m.text());
@@ -235,6 +237,32 @@ try {
         // Historical view.
         !requests.some((url) => /\/historyMap-/.test(url)),
         "history loaded before the Historical view",
+      );
+      await page.locator("canvas.maplibregl-canvas").waitFor();
+      await expect.poll(() => servedTiles).toBeGreaterThan(0);
+      await expect
+        .poll(() =>
+          requests.some((url) =>
+            /\/assets\/maplibre-gl-worker-csp2-[\w-]+\.js$/.test(url),
+          ),
+        )
+        .toBe(true);
+      await page.waitForLoadState("networkidle");
+      const scriptsLoaded = new Set(
+        requests
+          .map((url) => new URL(url))
+          .filter(
+            (url) => url.origin === origin && url.pathname.endsWith(".js"),
+          )
+          .map((url) => url.pathname),
+      );
+      let bytes = 0;
+      for (const path of scriptsLoaded)
+        bytes += gzipSync(await readFile(join(root, path))).length;
+      console.log(`Stars cold visit: ${bytes} gzipped bytes`);
+      assert.ok(
+        bytes <= BUDGET_BYTES,
+        `Stars loaded ${bytes} bytes before input`,
       );
       await page.addScriptTag({ url: `${origin}/axe.js` });
       const check = async (state) => {

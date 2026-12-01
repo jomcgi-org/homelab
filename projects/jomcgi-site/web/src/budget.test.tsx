@@ -84,6 +84,28 @@ describe("JS budget check", () => {
     });
   });
 
+  it("charges the automatic Stars map and worker to the visit", () => {
+    const dist = site({
+      "stars.html": '<script src="/assets/small.js"></script>',
+    });
+    mkdirSync(join(dist, ".vite"));
+    for (const large of ["map", "worker"]) {
+      writeFileSync(
+        join(dist, ".vite/manifest.json"),
+        JSON.stringify({
+          "src/stars-map.tsx": {
+            file: large === "map" ? "assets/big.js" : "assets/small.js",
+          },
+          worker: {
+            name: "maplibre-gl-worker-csp2",
+            file: large === "worker" ? "assets/big.js" : "assets/small.js",
+          },
+        }),
+      );
+      expect(over(dist)).toEqual(["stars.html"]);
+    }
+  });
+
   it("is 500 KiB gzipped per page", () => {
     expect(BUDGET_BYTES).toBe(500 * 1024);
   });

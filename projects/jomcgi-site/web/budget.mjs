@@ -1,6 +1,6 @@
 // Fails when a page's initial JavaScript is over budget (HOME-174 performance
 // contract). Initial JS is the page's module entry plus every chunk it
-// preloads; dynamic imports load on intent and are not counted.
+// preloads, plus the map and module worker Stars starts on arrival.
 // Usage: node budget.mjs <dist directory> [required page ...]
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -74,7 +74,25 @@ export function measure(dist) {
     const { files, inline } = initialScripts(
       readFileSync(join(dist, page), "utf8"),
     );
-    const fileBytes = files.map((src) => {
+    if (page === "stars.html") {
+      const manifest = JSON.parse(
+        readFileSync(join(dist, ".vite/manifest.json"), "utf8"),
+      );
+      const worker = Object.values(manifest).find(
+        (chunk) => chunk.name === "maplibre-gl-worker-csp2",
+      );
+      if (!worker) throw new Error("Missing Stars module worker");
+      const visited = new Set();
+      function include(chunk) {
+        if (visited.has(chunk.file)) return;
+        visited.add(chunk.file);
+        files.push("/" + chunk.file);
+        for (const key of chunk.imports ?? []) include(manifest[key]);
+      }
+      include(manifest["src/stars-map.tsx"]);
+      include(worker);
+    }
+    const fileBytes = [...new Set(files)].map((src) => {
       // The CSP allows scripts from this origin only, so the budget does too.
       if (/^(?:[a-z]+:)?\/\//i.test(src)) {
         throw new Error(`${page}: external script ${src} is not allowed`);
