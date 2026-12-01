@@ -316,6 +316,11 @@ func TestLightToolCall(t *testing.T) {
 	if firstWindow["from"] == nil || firstWindow["until"] == nil || firstWindow["cloud"].(map[string]any)["verdict"] == nil {
 		t.Fatal(firstWindow)
 	}
+	explicitDefault := callTool(t, handler(), "light", strings.TrimSuffix(fixture.LightArgs, "}")+`,"compact":false}`)
+	explicitJSON, err := json.Marshal(explicitDefault.Result["structuredContent"])
+	if err != nil || string(explicitJSON) != string(gotJSON) {
+		t.Fatal("compact=false must match omission", err)
+	}
 	filtered := callTool(t, handler(), "light", `{"lat":57.3,"lon":-3.7,"compact":true,"kinds":["civil","blue"]}`)
 	days := filtered.Result["structuredContent"].(map[string]any)["data"].(map[string]any)["days"].([]any)
 	for _, day := range days {
@@ -353,7 +358,7 @@ func TestLightToolCall(t *testing.T) {
 	if strings.Join(schema.Required, ",") != "lat,lon" || schema.Properties["radius_km"].Maximum != connector.MaxRadiusKm || schema.Properties["radius_km"].Default != float64(connector.DefaultRadiusKm) {
 		t.Fatal(schema)
 	}
-	for _, args := range []string{`{}`, `{"lat":57.3}`, `{"lat":57.3,"lon":-3.7,"to":"2026-10-26"}`, `{"lat":57.3,"lon":-3.7,"kinds":["sunset"]}`, `{"lat":57.3,"lon":-3.7,"kinds":null}`, `{"lat":57.3,"lon":-3.7,"extra":1}`} {
+	for _, args := range []string{`{}`, `{"lat":57.3}`, `{"lat":57.3,"lon":-3.7,"to":"2026-10-26"}`, `{"lat":57.3,"lon":-3.7,"kinds":["sunset"]}`, `{"lat":57.3,"lon":-3.7,"kinds":null}`, `{"lat":57.3,"lon":-3.7,"compact":null}`, `{"lat":57.3,"lon":-3.7,"extra":1}`} {
 		r := callTool(t, handler(), "light", args)
 		if r.Result["isError"] != true {
 			t.Fatal(args, r)

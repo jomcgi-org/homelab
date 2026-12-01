@@ -26,16 +26,31 @@ func (k *LightKinds) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// LightCompact accepts only JSON booleans. An omitted field keeps its zero value.
+type LightCompact bool
+
+func (c *LightCompact) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case "true":
+		*c = true
+	case "false":
+		*c = false
+	default:
+		return &ParamError{Param: "compact", Message: "expected a boolean"}
+	}
+	return nil
+}
+
 // LightParams uses plan's point, date and radius limits. The radius is a
 // search ceiling, further limited to check's existing 30 km site reach.
 type LightParams struct {
-	Compact  bool       `json:"compact,omitempty"`
-	Kinds    LightKinds `json:"kinds,omitempty"`
-	Lat      *float64   `json:"lat,omitempty"`
-	Lon      *float64   `json:"lon,omitempty"`
-	RadiusKm *float64   `json:"radius_km,omitempty"`
-	From     *string    `json:"from,omitempty"`
-	To       *string    `json:"to,omitempty"`
+	Compact  LightCompact `json:"compact,omitempty"`
+	Kinds    LightKinds   `json:"kinds,omitempty"`
+	Lat      *float64     `json:"lat,omitempty"`
+	Lon      *float64     `json:"lon,omitempty"`
+	RadiusKm *float64     `json:"radius_km,omitempty"`
+	From     *string      `json:"from,omitempty"`
+	To       *string      `json:"to,omitempty"`
 }
 
 type LightQuery struct {
@@ -407,7 +422,7 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 	}
 	kinds := append([]string(nil), p.Kinds...)
 	sort.Strings(kinds)
-	query := LightQuery{p.Compact, kinds, q.Lat, q.Lon, q.RadiusKm, q.From, q.To}
+	query := LightQuery{bool(p.Compact), kinds, q.Lat, q.Lon, q.RadiusKm, q.From, q.To}
 	res := LightResult{Query: query, Timezone: "Europe/London", Days: []LightDay{}, Nights: []LightNight{}}
 	var ds *stars.Dataset
 	if s.Data != nil {
@@ -471,13 +486,14 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 					continue
 				}
 				cloud := lightCloud(x, eligible, ds, site, now)
-				if p.Compact && cloud.Verdict == "unknown" {
+				if cloud.Verdict == "unknown" {
 					out.CloudWhy = cloud.Why
 					if cloud.Why == sampleSupportReason {
 						out.CloudWhy = "Only clear twilight-dark hours are listed. Other hours are unknown."
 					}
+					cloud.Why = ""
 				}
-				out.Windows = append(out.Windows, LightWindow{band.kind, x.from.Unix() - start.Unix(), x.until.Unix() - start.Unix(), stars.NightName(n), cloud, start, p.Compact})
+				out.Windows = append(out.Windows, LightWindow{band.kind, x.from.Unix() - start.Unix(), x.until.Unix() - start.Unix(), stars.NightName(n), cloud, start, bool(p.Compact)})
 			}
 		}
 		sort.Slice(out.Windows, func(i, j int) bool {
@@ -533,5 +549,5 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 	if site != nil && !site.ForecastFetchedAt.IsZero() && !site.ForecastFetchedAt.After(now) && site.Horizon(ds.HourlyUntil).After(now) {
 		freshness = "fresh"
 	}
-	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v4", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
+	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v5", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
 }

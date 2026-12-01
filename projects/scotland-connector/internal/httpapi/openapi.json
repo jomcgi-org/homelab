@@ -1533,7 +1533,10 @@
             "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
           },
           "samples": { "type": "integer", "minimum": 0 },
-          "why": { "type": "string" }
+          "why": {
+            "type": "string",
+            "description": "Empty for unknown windows. Read cloud_why on the enclosing day."
+          }
         }
       }
     }
