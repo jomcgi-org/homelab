@@ -81,6 +81,8 @@ export type TimelineEvent = EventBase &
         prNumber: number;
         round: number;
         outcome: "Changes requested" | "Approved";
+        // The reviewer's findings for the round. Absent when withheld.
+        findings?: string;
       }
     | { kind: "check"; name: string; result: "Passed" | "Failed" }
     | { kind: "mergeQueue"; state: "Entered" | "Left" }
@@ -94,6 +96,12 @@ export interface Issue {
   state: State;
   description: string;
   timeline: TimelineEvent[];
+  // The title of each PR the timeline names, when it is public.
+  pullRequests?: PullRequestSummary[];
+}
+export interface PullRequestSummary {
+  number: number;
+  title: string;
 }
 export interface ToolCall {
   name: string;

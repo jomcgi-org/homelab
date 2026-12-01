@@ -227,7 +227,8 @@
       "text": "Handle an empty list before opening its first item.",
       "prNumber": 900004,
       "round": 1,
-      "outcome": "Changes requested"
+      "outcome": "Changes requested",
+      "findings": "1 blocking finding (1 medium)\n\n### Blocking\n\n- **medium** An empty list opens no item (`reader.ts:12`): guard the first item."
     },
     {
       "kind": "session",
@@ -269,6 +270,12 @@
       "at": "2030-05-20T14:30:00Z",
       "text": "The change shipped.",
       "prNumber": 900004
+    }
+  ],
+  "pullRequests": [
+    {
+      "number": 900004,
+      "title": "Open a saved list, <b>even an empty one</b>"
     }
   ]
 }

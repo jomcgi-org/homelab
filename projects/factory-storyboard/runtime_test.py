@@ -49,13 +49,28 @@ class Store:
     tasks that the binding's own agent ran, never the security agent's.
     """
 
-    def __init__(self, monkeypatch, messages, merged_at=None):
+    def __init__(self, monkeypatch, messages, merged_at=None, prs=(), verdicts=()):
         self.queried = []
         self.messages = messages
         self.merged_at = merged_at
+        self.prs = prs
+        self.verdicts = verdicts
         monkeypatch.setattr(runtime, "delivery", self.delivery)
         monkeypatch.setattr(runtime, "session_messages", self.session_messages)
+        monkeypatch.setattr(runtime, "pull_requests", self.pull_requests)
+        monkeypatch.setattr(runtime, "reviews", self.reviews)
         monkeypatch.setattr(runtime, "messages_view_ready", lambda cursor: True)
+        monkeypatch.setattr(runtime, "reviews_view_ready", lambda cursor: True)
+
+    def pull_requests(self, cursor, project, issue_id):
+        assert project == "HOME"
+        self.queried.append(("pull_requests", issue_id))
+        return [dict(pr) for issue, pr in self.prs if issue == issue_id]
+
+    def reviews(self, cursor, project, issue_id):
+        assert project == "HOME"
+        self.queried.append(("reviews", issue_id))
+        return [dict(v) for issue, v in self.verdicts if issue == issue_id]
 
     def delivery(self, cursor, project, issue_id):
         self.queried.append(("delivery", issue_id))
@@ -109,7 +124,12 @@ def test_private_and_security_issues_never_reach_the_connector(monkeypatch):
         (6, 1, [10, 9]),  # INTSEC
     )
     _, _, issues, sessions = runtime.documents(None, "HOME", PROJECT, items, no_secrets)
-    assert store.queried == [("delivery", 4), ("messages", 4)]
+    assert store.queried == [
+        ("delivery", 4),
+        ("pull_requests", 4),
+        ("reviews", 4),
+        ("messages", 4),
+    ]
     assert list(issues) == ["HOME-4"]
     assert [s["issueKey"] for s in sessions.values()] == ["HOME-4"]
 
@@ -247,6 +267,141 @@ def test_session_linked_to_two_issues_stops_the_cycle(monkeypatch):
         runtime.documents(
             None, "HOME", PROJECT, board((4, 1, []), (5, 1, [])), no_secrets
         )
+
+
+OPENED = datetime(2026, 11, 2, 11, tzinfo=timezone.utc)
+SUMMARY = (
+    "Reviewed the change for private-user.\n\n### Blocking\n\n- **medium** Guard it.\n\n"
+    "What each kind asks for:\n\n- **Defect**: change the code.\n\n"
+    "<!-- factory-review:ticket-reply-reviewed 1 -->\n\n"
+    "Reviewed 942a5759c007 by the kagent agent `ns/reviewer` as task `t`. Footer."
+)
+
+
+def review_store(monkeypatch, summary=SUMMARY, pr_title="Guard the list"):
+    return Store(
+        monkeypatch,
+        [(4, "s", "code", FINISHED, "Coded it")],
+        merged_at=datetime(2026, 11, 3, tzinfo=timezone.utc),
+        prs=[(4, dict(pr_number=10, title=pr_title, opened_at=OPENED))],
+        verdicts=[
+            (
+                4,
+                dict(
+                    pr_number=10,
+                    head_sha=head,
+                    conclusion=conclusion,
+                    title=title,
+                    summary=text,
+                    completed_at=at,
+                ),
+            )
+            for head, conclusion, title, text, at in [
+                ("a", "failure", "1 blocking finding", summary, FINISHED),
+                (
+                    "b",
+                    "success",
+                    "No blocking findings",
+                    "Clean.",
+                    datetime(2026, 11, 2, 15, tzinfo=timezone.utc),
+                ),
+            ]
+        ],
+    )
+
+
+def test_pull_request_and_review_rounds_join_the_timeline(monkeypatch):
+    review_store(monkeypatch)
+    docs = runtime.documents(None, "HOME", PROJECT, board((4, 1, [])), no_secrets)
+    issue = docs[2]["HOME-4"]
+    assert [
+        (e["kind"], e["at"], e.get("round"), e.get("outcome"))
+        for e in issue["timeline"]
+    ] == [
+        ("opened", "2026-11-02T00:00:00.000Z", None, None),
+        ("pullRequest", "2026-11-02T11:00:00.000Z", None, None),
+        ("session", "2026-11-02T12:00:00.000Z", None, None),
+        ("review", "2026-11-02T12:00:00.000Z", 1, "Changes requested"),
+        ("review", "2026-11-02T15:00:00.000Z", 2, "Approved"),
+        ("merged", "2026-11-03T00:00:00.000Z", None, None),
+    ]
+    # Without review_detail, nothing outside the deployed site's schema
+    # publishes: no PR titles and no findings.
+    assert "pullRequests" not in issue
+    assert not any("findings" in e for e in issue["timeline"])
+    assert "Guard" not in json.dumps(docs)
+    validate(docs)
+
+
+def test_review_detail_publishes_cleaned_redacted_findings(monkeypatch):
+    review_store(monkeypatch)
+    docs = runtime.documents(
+        None, "HOME", PROJECT, board((4, 1, [])), no_secrets, review_detail=True
+    )
+    issue = docs[2]["HOME-4"]
+    assert issue["pullRequests"] == [dict(number=10, title="Guard the list")]
+    first, second = [e for e in issue["timeline"] if e["kind"] == "review"]
+    assert first["findings"] == (
+        "1 blocking finding\n\nReviewed the change for [redacted].\n\n"
+        "### Blocking\n\n- **medium** Guard it."
+    )
+    assert second["findings"] == "No blocking findings\n\nClean."
+    assert "private-user" not in json.dumps(docs)
+    validate(docs)
+
+
+def test_secret_scan_withholds_review_findings_and_pr_titles(monkeypatch, caplog):
+    review_store(monkeypatch, summary="Key is SECRET", pr_title="Rotate SECRET")
+    with caplog.at_level(logging.WARNING, logger=runtime.__name__):
+        docs = runtime.documents(
+            None, "HOME", PROJECT, board((4, 1, [])), secret_scan, review_detail=True
+        )
+    assert "SECRET" not in json.dumps(docs)
+    issue = docs[2]["HOME-4"]
+    assert issue["pullRequests"] == []
+    first, second = [e for e in issue["timeline"] if e["kind"] == "review"]
+    # A withheld round keeps only its header.
+    assert first == dict(
+        kind="review",
+        at="2026-11-02T12:00:00.000Z",
+        prNumber=10,
+        round=1,
+        outcome="Changes requested",
+        text="Changes requested",
+    )
+    assert second["findings"] == "No blocking findings\n\nClean."
+    assert caplog.messages == [
+        "withheld review 1 of PR 10 in HOME-4: secret scan",
+        "withheld title of PR 10 in HOME-4: secret scan",
+    ]
+    assert "SECRET" not in caplog.text
+    validate(docs)
+
+
+@pytest.mark.parametrize("label", [7, 8, 9])
+def test_private_issue_reviews_are_never_read(monkeypatch, label):
+    store = review_store(monkeypatch)
+    items = board((4, 1, [label]))
+    _, _, issues, _ = runtime.documents(
+        None, "HOME", PROJECT, items, no_secrets, review_detail=True
+    )
+    assert issues == {} and store.queried == []
+
+
+def test_absent_review_views_publish_without_review_events(monkeypatch, caplog):
+    # The storyboard chart can roll out before the connector migration.
+    store = review_store(monkeypatch)
+    monkeypatch.setattr(runtime, "reviews_view_ready", lambda cursor: False)
+    with caplog.at_level(logging.WARNING, logger=runtime.__name__):
+        docs = runtime.documents(
+            None, "HOME", PROJECT, board((4, 1, [])), no_secrets, review_detail=True
+        )
+    issue = docs[2]["HOME-4"]
+    assert [e["kind"] for e in issue["timeline"]] == ["opened", "session", "merged"]
+    assert issue["pullRequests"] == []
+    assert ("reviews", 4) not in store.queried
+    assert "storyboard_reviews are absent" in caplog.text
+    validate(docs)
 
 
 def test_absent_connector_view_publishes_nothing(monkeypatch, caplog):

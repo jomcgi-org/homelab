@@ -24,6 +24,39 @@ def session_messages(cursor, project, issue_id):
     return cursor.fetchall()
 
 
+def pull_requests(cursor, project, issue_id):
+    # HOME only. opened_at is NULL after a re-cut (HOME-756).
+    cursor.execute(
+        """SELECT pr_number, title, opened_at
+           FROM public.storyboard_pull_requests
+           WHERE itsaplan_project = %s AND issue_id = %s""",
+        (project, issue_id),
+    )
+    return cursor.fetchall()
+
+
+def reviews(cursor, project, issue_id):
+    # HOME only: the trusted reviewer check's verdict on each PR head.
+    cursor.execute(
+        """SELECT pr_number, head_sha, conclusion, title, summary, completed_at
+           FROM public.storyboard_reviews
+           WHERE itsaplan_project = %s AND issue_id = %s
+           ORDER BY completed_at, head_sha""",
+        (project, issue_id),
+    )
+    return cursor.fetchall()
+
+
+def reviews_view_ready(cursor):
+    # The views arrive with a later connector migration (HOME-965). Until
+    # then the timeline has no PR or review events.
+    cursor.execute(
+        """SELECT to_regclass('public.storyboard_pull_requests') IS NOT NULL
+                  AND to_regclass('public.storyboard_reviews') IS NOT NULL AS ready"""
+    )
+    return cursor.fetchone()["ready"]
+
+
 def messages_view_ready(cursor):
     # The view is absent until the connector applies its migration. The
     # factory and storyboard charts roll out independently.

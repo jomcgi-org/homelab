@@ -161,4 +161,41 @@ describe("schema boundaries", () => {
     ).toBe(false);
     expect(validate("goal", null)).toBe(false);
   });
+  it("accepts optional PR titles and review findings, and only typed ones", () => {
+    const issues = Object.values(manifest.issues).map(
+      (path) => read(path) as Issue,
+    );
+    const shipped = issues.find((issue) => issue.pullRequests?.length)!;
+    const review = shipped.timeline.find(
+      (event) => event.kind === "review" && event.findings,
+    )!;
+    expect(validate("issue", shipped)).toBe(true);
+    expect(
+      issues.some(
+        (issue) =>
+          !issue.pullRequests &&
+          issue.timeline.some(
+            (event) => event.kind === "review" && !event.findings,
+          ),
+      ),
+    ).toBe(true);
+    for (const pullRequests of [
+      [{ number: 0, title: "Zero" }],
+      [{ number: 900004 }],
+      [{ number: 900004, title: "T", url: "https://example.invalid" }],
+    ])
+      expect(validate("issue", { ...shipped, pullRequests })).toBe(false);
+    expect(
+      validate("issue", {
+        ...shipped,
+        timeline: [{ ...review, findings: 42 }],
+      }),
+    ).toBe(false);
+    expect(
+      validate("issue", {
+        ...shipped,
+        timeline: [{ kind: "opened", at: review.at, text: "", findings: "x" }],
+      }),
+    ).toBe(false);
+  });
 });

@@ -92,6 +92,31 @@ def test_fixtures_cover_required_cases():
     assert any(len(turn.get("toolCalls", [])) > 1 for turn in turns)
     assert any(turn.get("diff") for turn in turns)
     assert any("<script>" in turn.get("text", "") for turn in turns)
+    events = [event for issue in issues for event in issue["timeline"]]
+    assert any(e["kind"] == "review" and e.get("findings") for e in events)
+    assert any(e["kind"] == "review" and "findings" not in e for e in events)
+    assert any(issue.get("pullRequests") for issue in issues)
+    assert any("pullRequests" not in issue for issue in issues)
+
+
+def test_pull_request_titles_and_review_findings_are_optional_and_typed():
+    issue = read(MANIFEST["issues"]["DEMO-104"])
+    assert validator("issue").is_valid({**issue, "pullRequests": []})
+    for entries in (
+        [{"number": 0, "title": "Zero"}],
+        [{"number": 900004}],
+        [{"number": 900004, "title": "T", "url": "https://example.invalid"}],
+    ):
+        assert not validator("issue").is_valid({**issue, "pullRequests": entries})
+    review = next(e for e in issue["timeline"] if e.get("findings"))
+    for findings in (None, 42):
+        issue["timeline"] = [{**review, "findings": findings}]
+        assert not validator("issue").is_valid(issue)
+    # Findings belong to review rounds only.
+    issue["timeline"] = [
+        {"kind": "opened", "at": review["at"], "text": "", "findings": "x"}
+    ]
+    assert not validator("issue").is_valid(issue)
 
 
 @pytest.mark.parametrize(
