@@ -50,6 +50,13 @@ func (s *SummitStore) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if d.Fixture {
+		return fmt.Errorf("summits: synthetic fixture cannot supply live conditions")
+	}
+	now := time.Now()
+	if d.RunAt.After(now) || d.GeneratedAt.After(now) {
+		return fmt.Errorf("summits: future-dated replacement")
+	}
 	if old := s.Current(); old != nil && (d.RunAt.Before(old.RunAt) || d.GeneratedAt.Before(old.GeneratedAt)) {
 		return fmt.Errorf("summits: regressive replacement")
 	}

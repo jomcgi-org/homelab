@@ -14,6 +14,7 @@ import (
 )
 
 type summitGetter struct {
+	etag      string
 	calls     int
 	body      []byte
 	fail      bool
@@ -28,7 +29,7 @@ func (g *summitGetter) Get(_ context.Context, bucket, key, tag string, max int64
 	if g.fail {
 		return r2.Object{}, r2.ErrNotFound
 	}
-	return r2.Object{Body: g.body, ETag: "test-tag", NotModified: g.unchanged}, nil
+	return r2.Object{Body: g.body, ETag: g.etag, NotModified: g.unchanged}, nil
 }
 
 func TestSummitStoreDisabledAndLastGood(t *testing.T) {
@@ -36,7 +37,9 @@ func TestSummitStoreDisabledAndLastGood(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	get := &summitGetter{body: body}
+	fixture := string(body)
+	live := strings.NewReplacer(`"fixture": true`, `"fixture": false`, `"kind": "summit"`, `"kind": "walk_start"`, "2026-10-20", "2020-10-20").Replace(fixture)
+	get := &summitGetter{body: []byte(live), etag: "first"}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	off := NewSummits(false, "stars", "summits.json", time.Minute, get, log)
 	if e = off.Refresh(context.Background()); e != nil {
@@ -56,9 +59,16 @@ func TestSummitStoreDisabledAndLastGood(t *testing.T) {
 		t.Fatal(e)
 	}
 	first := on.Current()
-	for _, bad := range []string{`{`, strings.Replace(string(body), "2026-10-20T07:00:00Z", "2026-10-20T06:00:00Z", 1), strings.Replace(string(body), "2026-10-20T06:00:00Z", "2026-10-20T05:00:00Z", 1)} {
+	get.etag = "replacement"
+	for _, bad := range []string{
+		strings.ReplaceAll(fixture, "2026-10-20", "2020-10-20"),
+		strings.ReplaceAll(live, "2020-10-20", "2999-10-20"),
+		"{",
+		strings.Replace(live, "07:00:00Z", "06:00:00Z", 1),
+		strings.Replace(live, "06:00:00Z", "05:00:00Z", 1),
+	} {
 		get.body = []byte(bad)
-		if e = on.Refresh(context.Background()); e == nil || on.Current() != first {
+		if e = on.Refresh(context.Background()); e == nil || on.Current() != first || on.tag != "first" {
 			t.Fatal("bad replacement accepted", e)
 		}
 	}
