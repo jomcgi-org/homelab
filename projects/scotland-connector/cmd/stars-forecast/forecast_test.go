@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,7 @@ func TestRefreshGeneration(t *testing.T) {
 	j := sha256.Sum256([]byte("b"))[0] % shards
 	objects["/state/"+shardKey(int(j))], _ = json.Marshal(map[string]forecast{"b": {oldTime, []hour{{at, 2, -20}}}})
 	var writes []string
+	var failPrefix string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.URL.Path
 		if r.Method == "PUT" {
@@ -74,8 +76,12 @@ func TestRefreshGeneration(t *testing.T) {
 			if fmt.Sprintf("%x", sha256.Sum256(body)) != r.Header.Get("X-Amz-Content-Sha256") {
 				t.Error("wrong upload digest")
 			}
-			objects[key] = body
 			writes = append(writes, key)
+			if failPrefix != "" && strings.HasPrefix(key, failPrefix) {
+				http.Error(w, "fixture upload failure", http.StatusInternalServerError)
+				return
+			}
+			objects[key] = body
 			return
 		}
 		data, ok := objects[key]
@@ -168,6 +174,43 @@ func TestRefreshGeneration(t *testing.T) {
 	read("historyMap", &history)
 	if len(history.Sites) != 1 || history.Sites[0].Dark[1] != 7 || history.Sites[0].Clear[1] != 3 {
 		t.Fatal(history)
+	}
+	const latest = "/public/latest.json"
+	seed := string(objects[latest])
+	// Change the provider's response so a successful retry publishes a new generation.
+	at = at.Add(time.Hour)
+	for _, dataset := range []string{"map", "history-map"} {
+		failPrefix = "/public/stars/" + dataset + "-"
+		writes = nil
+		if err := run(ctx, "refresh"); err == nil {
+			t.Fatalf("refresh succeeded despite failed %s upload", dataset)
+		}
+		if !slices.ContainsFunc(writes, func(key string) bool { return strings.HasPrefix(key, failPrefix) }) {
+			t.Fatalf("missing %s upload attempt in %v", dataset, writes)
+		}
+		if slices.Contains(writes, latest) || string(objects[latest]) != seed {
+			t.Fatalf("refresh published after failed %s upload: %v", dataset, writes)
+		}
+		for _, key := range []string{"sites", "map", "historyMap"} {
+			read(key, new(json.RawMessage))
+		}
+	}
+	failPrefix = ""
+	if err := run(ctx, "refresh"); err != nil {
+		t.Fatal(err)
+	}
+	if string(objects[latest]) == seed {
+		t.Fatal("retry did not publish a new generation")
+	}
+	manifest.Files = nil
+	if err := json.Unmarshal(objects[latest], &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Files) != 3 {
+		t.Fatalf("retry published unexpected files: %v", manifest.Files)
+	}
+	for _, key := range []string{"sites", "map", "historyMap"} {
+		read(key, new(json.RawMessage))
 	}
 	// A total provider outage must keep the last published generation.
 	allFailed = true
