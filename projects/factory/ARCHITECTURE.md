@@ -861,13 +861,26 @@ verify the projected token's audience and exact landing subject
 `system:serviceaccount:factory-landing:factory-landing`. Tokens stay on the
 server. Send the revision Joe saw in a quoted `If-Match`. On conflict, refresh
 and require a new selection. The [pick proxy](../factory-landing/server.mjs)
-exists today. The two session routes and their audiences are proposed.
+exists today. All other write routes and their audiences below are proposed.
 
 | Action | Connector endpoint | Token audience | Revision and effect |
 | --- | --- | --- | --- |
 | Pick | `POST /decide` | `factory-decide` | Compare the shown choiceRevision with the current choice list before recording the pick. |
 | Steer | `POST /steer` | `factory-steer` | Match the shown work-item revision and active coder session ID. Record the direction on HOME before delivering text only to that coder. |
 | Stop | `POST /stop` | `factory-stop` | Match the shown revision and active session ID before recording the request on HOME and stopping that session. A replacement session requires a fresh request. |
+| Delegate | `POST /queue/delegate` | `factory-queue` | Match the HOME issue revision and confirm it is eligible and unclaimed before recording the delegation. |
+| Change priority | `POST /queue/priority` | `factory-queue` | Match the pending item's revision before setting its HOME priority. |
+| Defer | `POST /queue/defer` | `factory-queue` | Match the pending revision and record the selected earliest admission time. |
+| Cancel | `POST /queue/cancel` | `factory-queue` | Withdraw the displayed pending delegation. Reject if a worker has since claimed it. |
+| Retry failed work | `POST /health/retry` | `factory-health` | Match the failed attempt ID and revision, then enqueue one retry. Replaying the request returns the recorded result. |
+| Pause or resume admission | `POST /health/admission` | `factory-health` | Compare the admission-state revision before setting the requested state. Display the resulting state and let running work finish. |
+
+On Queue, show the available actions on each pending item. On Health, link a
+failed attempt to its diagnostics and present Retry only when the connector
+reports it as retryable. Show the admission control beside its current state.
+Confirm cancellation and admission changes with the affected scope visible.
+The connector must enforce eligibility at write time and audit the operator,
+target, revision and result for every accepted mutation.
 
 Each step fits one PR:
 
@@ -875,8 +888,12 @@ Each step fits one PR:
 2. Supply queue and health detail in the connector read model.
 3. Add authenticated live transcript detail with cursor recovery.
 4. Connect the revision-bound pick flow to Needs you.
-5. Add queued steering using the [session-control spike](connector/session-control.md). A busy coder refuses a second send. Show the direction as queued, bind it to the HOME issue and coder attempt, and deliver it at the next turn boundary with a stable message ID. Expire it on handoff and keep the text out of the review prompt.
+5. Add queued steering using the [pinned session-control spike and admission test](https://github.com/jomcgi-org/homelab/blob/9e031385175b4e5b38cf3913f0876a8cf31273a6/projects/factory/connector/session-control.md). A busy coder refuses a second send. Show the direction as queued, bind it to the HOME issue and coder attempt, and deliver it at the next turn boundary with a stable message ID. Expire it on handoff and keep the text out of the review prompt.
 6. Add revision-bound stop. Persist stop intent before cancelling the bound task, poll until terminal, then delete the owned session. Keep showing stopping during reconciliation and verify worker capacity after cleanup before claiming the worker is free.
+7. Implement Delegate and Change priority end to end. Test the queue audience, landing subject and a concurrent claim before enabling both controls.
+8. Add Defer and Cancel to pending items. Race each against admission and verify that a stale request leaves the worker alone.
+9. Add Retry to Health and verify that duplicate clicks create one retry. Reject a queue token on the health route.
+10. Add Pause and Resume with a revision check. Verify that stale tabs cannot reverse a newer decision and that resuming admits eligible work.
 
 ### Authentication
 
