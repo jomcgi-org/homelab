@@ -1886,3 +1886,31 @@ tests:
       - eval_time: 18m
         alertname: FactoryUnresolvedPRCreate
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="node-1",mount="/var/lib/ate"}'
+        values: "85 86 80"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="node-1",mount="/var/lib/ate"}'
+        values: "15 14 20"
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="node-2",mount="/var/lib/ate"}'
+        values: "85 85 85"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="node-2",mount="/var/lib/ate"}'
+        values: "15 15 15"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: AteFilesystemFilling
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: AteFilesystemFilling
+        exp_alerts:
+          - exp_labels: {node: node-1, mount: /var/lib/ate, severity: warning}
+            exp_annotations:
+              summary: "node-1 /var/lib/ate is 86% full"
+              action: "Inspect ATE disk usage on the affected node."
+              graph: 'node:ate_filesystem_usage:ratio{node="node-1"}'
+              threshold: "0.85"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/nodes/cap-ate.sh"
+      - eval_time: 2m
+        alertname: AteFilesystemFilling
+        exp_alerts: []

@@ -5,6 +5,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # Bazel binaries. The factory-public chart test checks its copy of
 # cloudflare_exporter.py against this one.
 # gazelle:exclude health_exporter.py
+# gazelle:exclude ate_exporter.py
 # gazelle:exclude cloudflare_exporter.py
 
 exports_files(["cloudflare_exporter.py"])
@@ -71,6 +72,7 @@ filegroup(
             "rules_test.yml",
         ],
     ) + [
+        "ate_exporter.py",
         "cloudflare_exporter.py",
         "health_exporter.py",
     ],
