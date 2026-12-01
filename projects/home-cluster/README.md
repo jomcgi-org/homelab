@@ -1954,7 +1954,7 @@ On a PR's current head, open Checks and select `factory review` from the
 reviewer App. It starts in progress and completes with findings or success;
 a human gate waits for Joe's approval on that head. The reviewer's comment
 on the PR's conversation shows the same verdict and findings, updated in
-place. On node-1, read the reviewer logs with the sessions kubeconfig:
+place. On the session host, read the reviewer logs with the sessions kubeconfig:
 
 ```bash
 KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
