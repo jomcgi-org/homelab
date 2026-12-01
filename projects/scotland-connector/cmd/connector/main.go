@@ -44,6 +44,8 @@ type config struct {
 	refreshInterval, shutdownGrace   time.Duration
 	publicBaseURL, version           string
 	allowedOrigins                   []string
+	hillsEnabled                     bool
+	hillsKey                         string
 }
 
 func env(key, def string) string {
@@ -73,6 +75,7 @@ func loadConfig() (config, error) {
 		publicBaseURL:    strings.TrimRight(env("PUBLIC_BASE_URL", ""), "/"),
 		version:          env("SERVICE_VERSION", "dev"),
 		allowedOrigins:   strings.Split(env("MCP_ALLOWED_ORIGINS", "https://claude.ai,https://claude.com,https://chatgpt.com"), ","),
+		hillsKey:         env("STARS_HILLS_KEY", "hills.json"),
 	}
 	var err error
 	switch env("WARNINGS_ENABLED", "false") {
@@ -81,6 +84,13 @@ func loadConfig() (config, error) {
 		c.warningsEnabled = true
 	default:
 		return c, errors.New("WARNINGS_ENABLED must be true or false")
+	}
+	switch env("HILLS_ENABLED", "false") {
+	case "false":
+	case "true":
+		c.hillsEnabled = true
+	default:
+		return c, errors.New("HILLS_ENABLED must be true or false")
 	}
 	switch env("AURORA_ENABLED", "false") {
 	case "false":
@@ -123,6 +133,7 @@ type app struct {
 	walks         *store.WalkStore
 	aurora        *store.AuroraStore
 	warnings      *store.WarningsStore
+	hills         *store.HillStore
 	draining      *atomic.Bool
 }
 
@@ -165,6 +176,11 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		return -1
 	}))
 	svc := &connector.Service{Data: st, Walks: ws, MethodURL: cfg.publicBaseURL + "/v1/method", Now: time.Now}
+	var hs *store.HillStore
+	if cfg.hillsEnabled {
+		hs = store.NewHills(cfg.bucket, cfg.hillsKey, cfg.refreshInterval, client, log)
+		svc.Hills = hs
+	}
 	var as *store.AuroraStore
 	if cfg.auroraEnabled {
 		as = store.NewAurora(cfg.bucket, cfg.auroraKey, cfg.refreshInterval, client, log)
@@ -219,7 +235,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		_ = json.NewEncoder(w).Encode(body)
 	})
 	admin.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, draining: draining}, nil
+	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, hills: hs, draining: draining}, nil
 }
 
 // loadUntilReady retries the first load with backoff, then polls forever.
@@ -277,6 +293,9 @@ func run(log *slog.Logger) error {
 	go a.walks.Run(ctx)
 	if a.warnings != nil {
 		go a.warnings.Run(ctx)
+	}
+	if a.hills != nil {
+		go a.hills.Run(ctx)
 	}
 	if a.aurora != nil {
 		go a.aurora.Run(ctx)

@@ -11,16 +11,17 @@ import (
 )
 
 type walk struct {
-	ID       string        `json:"id"`
-	Name     string        `json:"name"`
-	URL      string        `json:"url"`
-	Lat      float64       `json:"lat"`
-	Lon      float64       `json:"lon"`
-	Distance float64       `json:"distance_km"`
-	Ascent   int           `json:"ascent_m"`
-	Duration float64       `json:"duration_h"`
-	Fetched  *time.Time    `json:"forecast_fetched_at"`
-	Hours    [][7]*float64 `json:"hours"`
+	SummitNames *[]string     `json:"summit_names,omitempty"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	URL         string        `json:"url"`
+	Lat         float64       `json:"lat"`
+	Lon         float64       `json:"lon"`
+	Distance    float64       `json:"distance_km"`
+	Ascent      int           `json:"ascent_m"`
+	Duration    float64       `json:"duration_h"`
+	Fetched     *time.Time    `json:"forecast_fetched_at"`
+	Hours       [][7]*float64 `json:"hours"`
 }
 
 type step struct {
