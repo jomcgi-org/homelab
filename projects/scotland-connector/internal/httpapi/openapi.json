@@ -640,7 +640,7 @@
               "issued_at": { "type": "string", "format": "date-time" },
               "collected_at": { "type": "string", "format": "date-time" },
               "hours": {
-                "type": "array",
+                "type": ["array", "null"],
                 "maxItems": 96,
                 "items": {
                   "type": "object",
