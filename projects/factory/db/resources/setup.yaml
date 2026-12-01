@@ -131,6 +131,18 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
+  name: factory-db-webhook-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_webhook
+---
+apiVersion: v1
+kind: Secret
+metadata:
   name: factory-db-discord-archive-login
   namespace: factory-db
   annotations:
@@ -308,6 +320,7 @@ rules:
       - factory-db-reaper-login
       - factory-db-trips-login
       - factory-db-leaderboard-login
+      - factory-db-webhook-login
       - factory-db-discord-archive-login
       - factory-db-discord-archive-reader-login
       - factory-db-bosun-requests-login

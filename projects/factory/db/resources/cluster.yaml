@@ -155,6 +155,18 @@ spec:
         connectionLimit: 4
         passwordSecret:
           name: factory-db-leaderboard-login
+      - name: factory_webhook
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 4
+        passwordSecret:
+          name: factory-db-webhook-login
       # Bosun's message archive (HOME-909): the Discord bridge owns and
       # writes it; bosun-history reads it with the SELECT-only login.
       - name: factory_discord_archive

@@ -47,6 +47,12 @@ LOGINS = [
         "factory",
         "factory-leaderboard-db",
     ),
+    (
+        "factory-db-webhook-login",
+        "factory_webhook",
+        "factory",
+        "factory-webhook-db",
+    ),
     # Bosun's message archive (HOME-909): the bridge's login and
     # bosun-history's SELECT-only login.
     (
@@ -114,6 +120,7 @@ DATABASES = {
     "factory_storyboard": "factory_connector",
     "factory_reaper": "factory_connector",
     "factory_leaderboard": "factory_connector",
+    "factory_webhook": "factory_connector",
     "factory_discord_archive_reader": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
     "factory_observe": "factory_connector",

@@ -40,6 +40,7 @@ helm_chart(
         "connector.image": "//projects/factory/connector/image:image.info",
         "discord.hermesImage": "//projects/factory/harness/hermes:image.info",
         "discordRender.image": "//projects/factory/discord/render:image.info",
+        "githubReceiver.image": "//projects/factory/github-receiver/image:image.info",
         "itsaplan.webImage": "//projects/factory/itsaplan-web:image.info",
         "reviewer.image": "//projects/factory/reviewer/image:image.info",
     },

@@ -229,6 +229,8 @@ func start() (*Server, error) {
                 CREATE ROLE factory_storyboard LOGIN NOINHERIT;
 				CREATE ROLE factory_reaper LOGIN NOINHERIT;
                 CREATE ROLE factory_leaderboard LOGIN NOINHERIT;
+                CREATE ROLE factory_reviewer LOGIN;
+                CREATE ROLE factory_webhook LOGIN NOINHERIT;
 				CREATE ROLE factory_bosun_requests LOGIN NOINHERIT;
 				CREATE ROLE factory_observe LOGIN NOINHERIT;
 				CREATE ROLE factory_discord_archive_reader LOGIN NOINHERIT;

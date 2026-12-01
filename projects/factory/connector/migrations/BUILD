@@ -76,6 +76,7 @@ go_library(
         "HOME-1038_storyboard_reviews.sql",
         "HOME-1050_codex_usage_model_tier.sql",
         "HOME-1074_storyboard_review_rounds.sql",
+        "HOME-1094_github_events.sql",
         "HOME-965_issue_tags.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",

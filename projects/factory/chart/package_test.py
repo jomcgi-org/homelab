@@ -25,6 +25,7 @@ _IMAGES = {
     "connector": "image",
     "discord": "hermesImage",
     "discordRender": "image",
+    "githubReceiver": "image",
     "itsaplan": "webImage",
     "reviewer": "image",
 }

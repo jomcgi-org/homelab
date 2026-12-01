@@ -36,6 +36,7 @@ multirun(
         "//projects/factory/codex-code-mode:image.push",
         "//projects/factory/connector/image:image.push",
         "//projects/factory/discord/render:image.push",
+        "//projects/factory/github-receiver/image:image.push",
         "//projects/factory/harness/claude:image.push",
         "//projects/factory/harness/codex:image.push",
         "//projects/factory/harness/hermes:image.push",
