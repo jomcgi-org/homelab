@@ -10,6 +10,7 @@ manifest:
     attrs: attrs
     boto3: boto3
     botocore: botocore
+    certifi: certifi
     colorama: colorama
     dateutil: python_dateutil
     iniconfig: iniconfig
@@ -22,6 +23,7 @@ manifest:
     psycopg_binary: psycopg_binary
     py: pytest
     pygments: pygments
+    pyproj: pyproj
     pytest: pytest
     pytest_asyncio: pytest_asyncio
     referencing: referencing
@@ -33,4 +35,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 761d5622a507ced6ac7e4652d5c372bbf33cba062002da748ed63d420000ec49
+integrity: 3fcb41f58803a80a8fd3d200c7ac1a5fabb8e4a73aea99d383e278adbd4a49bf
