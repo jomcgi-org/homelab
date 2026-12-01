@@ -1,7 +1,9 @@
 package connector_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -82,14 +84,16 @@ func TestLightGallowayCore(t *testing.T) {
 		want bool
 	}{{"2026-07-31", true}, {"2026-12-21", false}} {
 		d := lightDay(t, r.date, 54.95, -4.45)
+		loc, _ := time.LoadLocation("Europe/London")
+		start, _ := time.ParseInLocation(time.DateOnly, d.Date, loc)
 		found := false
 		for _, w := range d.Windows {
 			if w.Kind != "milky_way" {
 				continue
 			}
 			found = true
-			from, _ := time.Parse(time.RFC3339, w.From)
-			until, _ := time.Parse(time.RFC3339, w.Until)
+			from := start.Add(time.Duration(w.From) * time.Second)
+			until := start.Add(time.Duration(w.Until) * time.Second)
 			for at := from.Add(time.Second); at.Before(until.Add(-time.Second)); at = at.Add(5 * time.Minute) {
 				if astro.SunElevation(at, 54.95, -4.45) > -11.99 || astro.GalacticCentreAltitude(at, 54.95, -4.45) < -0.01 {
 					t.Fatalf("physically inconsistent window %+v at %v", w, at)
@@ -102,9 +106,12 @@ func TestLightGallowayCore(t *testing.T) {
 	}
 	d := lightDay(t, "2026-07-31", 54.95, -4.45)
 	at, _ := time.Parse(time.RFC3339, "2026-07-31T23:00:00Z")
+	loc, _ := time.LoadLocation("Europe/London")
+	start, _ := time.ParseInLocation(time.DateOnly, d.Date, loc)
+	offset := at.Unix() - start.Unix()
 	contains := false
 	for _, w := range d.Windows {
-		if w.Kind == "milky_way" && w.From < at.Format(time.RFC3339) && w.Until >= at.Format(time.RFC3339) {
+		if w.Kind == "milky_way" && w.From < offset && w.Until >= offset {
 			contains = true
 		}
 	}
@@ -144,10 +151,10 @@ func TestLightDatesAndMissingEvents(t *testing.T) {
 		d := lightDay(t, date, 60.15, -1.15)
 		start, _ := time.ParseInLocation(time.DateOnly, date, loc)
 		end := start.AddDate(0, 0, 1)
-		last := ""
+		last := int64(-1)
 		for _, w := range d.Windows {
-			from, _ := time.Parse(time.RFC3339, w.From)
-			until, _ := time.Parse(time.RFC3339, w.Until)
+			from := start.Add(time.Duration(w.From) * time.Second)
+			until := start.Add(time.Duration(w.Until) * time.Second)
 			if from.Before(start) || until.After(end) || !from.Before(until) || w.From < last {
 				t.Fatalf("%s unordered/unclipped %+v", date, w)
 			}
@@ -218,7 +225,7 @@ func TestLightValidationAndAstronomyWithoutSnapshot(t *testing.T) {
 	}
 	for _, d := range r.Days {
 		for _, w := range d.Windows {
-			if w.Cloud.Verdict != "unknown" {
+			if w.Verdict != "unknown" {
 				t.Fatal(w)
 			}
 		}
@@ -231,20 +238,51 @@ func TestLightValidationAndAstronomyWithoutSnapshot(t *testing.T) {
 
 func TestLightFixtureCloudAndProvenance(t *testing.T) {
 	svc := fixture.Service(true)
-	p := connector.LightParams{Lat: f(57.3), Lon: f(-3.7), To: s("2026-10-25")}
+	p := connector.LightParams{Lat: f(57.3), Lon: f(-3.7), Compact: true, To: s("2026-10-25")}
 	env, err := svc.Light(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := env.Data.(connector.LightResult)
+	// Measured from the unfiltered envelope at 962ab5cf, with the same fixture clock.
+	const previousBytes = 32511
+	raw, err := json.Marshal(env)
+	if err != nil || 2*len(raw) > previousBytes {
+		t.Fatalf("seven-day envelope: %d bytes, error %v", len(raw), err)
+	}
+	loc, err := time.LoadLocation(r.Timezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.New()
+	for _, day := range r.Days {
+		start, err := time.ParseInLocation(time.DateOnly, day.Date, loc)
+		if err != nil || day.CloudWhy == "" {
+			t.Fatal(day.Date, err)
+		}
+		for _, w := range day.Windows {
+			from := start.Add(time.Duration(w.From) * time.Second).UTC()
+			until := start.Add(time.Duration(w.Until) * time.Second).UTC()
+			verdict := "unknown"
+			if w.Coverage == stars.CoverageFull {
+				verdict = "clear"
+			}
+			fmt.Fprintf(digest, "%s %s %s %s %s %s %d %d\n", w.Kind, from.Format(time.RFC3339), until.Format(time.RFC3339), w.Night, verdict, w.Coverage, w.SupportedSeconds, w.Samples)
+		}
+	}
+	// Digest of the previous response’s ordered window times, night labels and cloud evidence.
+	if fmt.Sprintf("%x", digest.Sum(nil)) != "97a1342e840eb68004ac5eae22c53a1fafa4c2362d373de7d1b3e1160cbfd7b9" {
+		t.Fatal("seven-day window evidence changed")
+	}
+	t.Logf("seven-day envelope: %d bytes", len(raw))
 	if len(r.Days) != 7 || r.Site == nil || r.Site.ID != "scotland-0001" || r.Site.Truncated || env.Meta.DataVersion == "" || env.Meta.ForecastFetchedAt == nil || !strings.Contains(sourceNames(env.Meta), "MET Norway") {
 		t.Fatal("fixture provenance", r.Site, env.Meta)
 	}
 	samples := 0
 	for _, d := range r.Days {
 		for _, w := range d.Windows {
-			samples += w.Cloud.Samples
-			if (w.Kind == "golden" || w.Kind == "blue" || w.Kind == "civil_twilight") && (w.Cloud.Verdict != "unknown" || w.Cloud.Samples != 0) {
+			samples += w.Samples
+			if (w.Kind == "golden" || w.Kind == "blue" || w.Kind == "civil_twilight") && (w.Verdict != "unknown" || w.Samples != 0) {
 				t.Fatal("daylight cloud invented", w)
 			}
 		}
@@ -269,7 +307,7 @@ func TestLightFixtureCloudAndProvenance(t *testing.T) {
 		}
 		for _, d := range env.Data.(connector.LightResult).Days {
 			for _, w := range d.Windows {
-				if w.Cloud.Verdict != "unknown" || w.Cloud.Samples != 0 {
+				if w.Verdict != "unknown" || w.Samples != 0 {
 					t.Fatal("stale or missing forecast", w)
 				}
 			}
@@ -282,7 +320,7 @@ func TestLightFixtureCloudAndProvenance(t *testing.T) {
 		t.Fatal("reach cap", err)
 	}
 	b, err := json.Marshal(env)
-	if err != nil || !strings.Contains(string(b), `"cloud":`) || !strings.Contains(string(b), `"sources":`) {
+	if err != nil || !strings.Contains(string(b), `"cloud_why":`) || !strings.Contains(string(b), `"sources":`) {
 		t.Fatal("serialized response", err)
 	}
 }
@@ -312,7 +350,7 @@ func TestLightCoincidentSitesKeepNightIdentity(t *testing.T) {
 		}
 		for _, d := range r.Days {
 			for _, w := range d.Windows {
-				if w.Cloud.Samples != 0 || w.Cloud.Verdict != "unknown" {
+				if w.Samples != 0 || w.Verdict != "unknown" {
 					t.Fatal("cloud borrowed another site's samples", w)
 				}
 			}

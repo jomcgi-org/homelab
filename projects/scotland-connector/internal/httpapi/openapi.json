@@ -231,6 +231,35 @@
             "in": "query",
             "schema": { "type": "string", "format": "date" },
             "description": "Inclusive last date, three-day default, seven-day maximum, no later than 13 days ahead."
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "golden",
+                  "blue",
+                  "civil",
+                  "nautical",
+                  "astronomical",
+                  "darkness",
+                  "milky_way"
+                ]
+              }
+            }
+          },
+          {
+            "name": "compact",
+            "in": "query",
+            "description": "Opt in to elapsed-second windows and daily cloud explanations.",
+            "schema": { "type": "boolean", "default": false }
           }
         ],
         "responses": {
@@ -1061,7 +1090,25 @@
           "lon": { "type": "number", "minimum": -9, "maximum": -0.5 },
           "radius_km": { "type": "number", "minimum": 1, "maximum": 100 },
           "from": { "type": "string", "format": "date" },
-          "to": { "type": "string", "format": "date" }
+          "to": { "type": "string", "format": "date" },
+          "kinds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "golden",
+                "blue",
+                "civil",
+                "nautical",
+                "astronomical",
+                "darkness",
+                "milky_way"
+              ]
+            }
+          },
+          "compact": { "type": "boolean" }
         }
       },
       "LightResult": {
@@ -1182,7 +1229,16 @@
           "windows": {
             "type": "array",
             "description": "From-inclusive, until-exclusive intervals clipped to local midnight boundaries, sorted by from then kind. Absent windows are omitted, with an empty array when none exist. Sunrise/set and moonrise/set: centre -0.833 degrees. Twilight bands: civil -6 to -0.833, nautical -12 to -6, astronomical -18 to -12. Golden -4 to +6; blue -6 to -4. Milky Way: fixed core RA 17h45m, declination -29 degrees above 0, intersected with sun below -12. July twilight and moonlight can still limit visibility; no terrain/refraction model for core.",
-            "items": { "$ref": "#/components/schemas/LightWindow" }
+            "items": {
+              "oneOf": [
+                { "$ref": "#/components/schemas/LightWindow" },
+                { "$ref": "#/components/schemas/CompactLightWindow" }
+              ]
+            }
+          },
+          "cloud_why": {
+            "type": "string",
+            "description": "Shared explanation for windows with unknown cloud support."
           }
         }
       },
@@ -1210,32 +1266,6 @@
             "description": "Existing NightDay label at the window midpoint, named for its evening."
           },
           "cloud": { "$ref": "#/components/schemas/LightCloud" }
-        }
-      },
-      "LightCloud": {
-        "type": "object",
-        "required": [
-          "verdict",
-          "coverage",
-          "supported_seconds",
-          "samples",
-          "why"
-        ],
-        "description": "Scope is hourly clear twilight-dark sample support at result.site, attributed to MET Norway in meta.sources. A listed hour supports its hourly bucket, clipped further to requested-point sun below -10. This is neither a continuous cloud forecast nor night suitability. Expired, missing or future site fetches, hours before the as-of hour, hours after the earlier site/dataset 48-hour horizon and unsupported portions have no support. Absence never proves cloud.",
-        "properties": {
-          "verdict": {
-            "type": "string",
-            "enum": ["clear", "unknown"],
-            "description": "Clear only when supported hourly bucket intersections cover the entire interval. Unknown when any portion lacks support. No cloudy verdict can be inferred from filtered rows."
-          },
-          "coverage": { "type": "string", "enum": ["full", "partial", "none"] },
-          "supported_seconds": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
-          },
-          "samples": { "type": "integer", "minimum": 0 },
-          "why": { "type": "string" }
         }
       },
       "LightNight": {
@@ -1434,6 +1464,76 @@
         "properties": {
           "data": { "$ref": "#/components/schemas/CheckResult" },
           "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "CompactLightWindow": {
+        "type": "object",
+        "required": ["kind", "from_s", "until_s", "night", "coverage"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "civil_twilight",
+              "nautical_twilight",
+              "astronomical_twilight",
+              "golden",
+              "blue",
+              "astronomical_darkness",
+              "milky_way"
+            ]
+          },
+          "night": {
+            "type": "string",
+            "format": "date",
+            "description": "Existing NightDay label at the window midpoint, named for its evening."
+          },
+          "coverage": {
+            "type": "string",
+            "enum": ["full", "partial", "none"],
+            "description": "Full support means clear. Partial or absent support leaves cloud unknown. Omitted sample and second counts are zero."
+          },
+          "supported_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
+          },
+          "samples": { "type": "integer", "minimum": 0 },
+          "from_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed seconds since the start of this Europe/London civil date."
+          },
+          "until_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed seconds since the start of this Europe/London civil date."
+          }
+        }
+      },
+      "LightCloud": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "coverage",
+          "supported_seconds",
+          "samples",
+          "why"
+        ],
+        "description": "Scope is hourly clear twilight-dark sample support at result.site, attributed to MET Norway in meta.sources. A listed hour supports its hourly bucket, clipped further to requested-point sun below -10. This is neither a continuous cloud forecast nor night suitability. Expired, missing or future site fetches, hours before the as-of hour, hours after the earlier site/dataset 48-hour horizon and unsupported portions have no support. Absence never proves cloud.",
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": ["clear", "unknown"],
+            "description": "Clear only when supported hourly bucket intersections cover the entire interval. Unknown when any portion lacks support. No cloudy verdict can be inferred from filtered rows."
+          },
+          "coverage": { "type": "string", "enum": ["full", "partial", "none"] },
+          "supported_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
+          },
+          "samples": { "type": "integer", "minimum": 0 },
+          "why": { "type": "string" }
         }
       }
     }

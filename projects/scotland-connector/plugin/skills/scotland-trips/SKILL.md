@@ -13,7 +13,11 @@ lists only `go` and `marginal` options, and a day's `walk_note` or
 Individual locations can have shorter coverage. Lead with the verdict and the why;
 they are written to be repeated. `light` has no verdict: it gives sunrise,
 sunset, twilight, golden and blue light, the moon and Milky Way windows for
-photographers and stargazers.
+photographers and stargazers. Pass `kinds` as an array for specific windows
+(e.g. `["golden", "blue"]`), or omit it for all seven kinds. Set `compact` to true for shorter replies. Otherwise use the RFC3339 boundaries and nested cloud verdict. In compact replies, add `from_s`
+and `until_s` as elapsed seconds to local midnight in Europe/London.
+Report the day’s `cloud_why` once. Partial and absent coverage mean unknown
+conditions for that window.
 
 ## plan or check
 

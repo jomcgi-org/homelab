@@ -463,11 +463,27 @@ func TestLightHTTPRoundTripAndCache(t *testing.T) {
 	if other.Code != 200 || other.Header().Get("ETag") == rec.Header().Get("ETag") {
 		t.Fatal("query cache isolation")
 	}
+	filtered, answer := get(t, h, url+"&kinds=civil,blue", "If-None-Match", rec.Header().Get("ETag"))
+	if filtered.Code != 200 || filtered.Header().Get("ETag") == rec.Header().Get("ETag") {
+		t.Fatal("filtered cache collision")
+	}
+	for _, day := range answer["data"].(map[string]any)["days"].([]any) {
+		windows := day.(map[string]any)["windows"].([]any)
+		if len(windows) != 4 {
+			t.Fatal(windows)
+		}
+		for _, raw := range windows {
+			kind := raw.(map[string]any)["kind"]
+			if kind != "civil_twilight" && kind != "blue" {
+				t.Fatal(kind)
+			}
+		}
+	}
 	missing, missingBody := get(t, handler(false), url)
 	if missing.Code != 200 || missingBody["data"].(map[string]any)["site"] != nil {
 		t.Fatal("astronomy unavailable without snapshot")
 	}
-	for _, suffix := range []string{"", "?lat=NaN&lon=-3.7", "?lat=57&lon=Inf", "?lat=57&lon=-4&radius_km=101", "?lat=57&lon=-4&lat=58", "?lat=57&lon=-4&from=no", "?lat=57&lon=-4&to=2026-10-26", "?lat=57&lon=-4&extra=1"} {
+	for _, suffix := range []string{"", "?lat=NaN&lon=-3.7", "?lat=57&lon=Inf", "?lat=57&lon=-4&radius_km=101", "?lat=57&lon=-4&lat=58", "?lat=57&lon=-4&from=no", "?lat=57&lon=-4&to=2026-10-26", "?lat=57&lon=-4&extra=1", "?lat=57&lon=-4&kinds=sunset", "?lat=57&lon=-4&kinds=", "?lat=57&lon=-4&kinds=%ZZ"} {
 		r, b := get(t, h, "/v1/light"+suffix)
 		if r.Code != 400 || b["error"] == nil || r.Header().Get("Cache-Control") != cacheControlError.browser || r.Header().Get("Cloudflare-CDN-Cache-Control") != cacheControlError.edge {
 			t.Fatal(suffix, r.Code, r.Header())
@@ -491,7 +507,16 @@ func TestLightOpenAPIResponse(t *testing.T) {
 	}
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	var validate func(any, map[string]any, string)
+	compact := false
 	validate = func(value any, s map[string]any, path string) {
+		if alternatives, ok := s["oneOf"].([]any); ok {
+			index := 0
+			if compact {
+				index = 1
+			}
+			validate(value, alternatives[index].(map[string]any), path)
+			return
+		}
 		if ref, ok := s["$ref"].(string); ok {
 			name := strings.TrimPrefix(ref, "#/components/schemas/")
 			target, ok := schemas[name].(map[string]any)
@@ -556,9 +581,12 @@ func TestLightOpenAPIResponse(t *testing.T) {
 	}
 	_, body := get(t, handler(true), "/v1/light?lat=57.3&lon=-3.7")
 	validate(body, schemas["LightResponse"].(map[string]any), "response")
+	compact = true
+	_, body = get(t, handler(true), "/v1/light?lat=57.3&lon=-3.7&compact=true")
+	validate(body, schemas["LightResponse"].(map[string]any), "response")
 	op := doc["paths"].(map[string]any)["/v1/light"].(map[string]any)["get"].(map[string]any)
 	params := op["parameters"].([]any)
-	if len(params) != 5 {
+	if len(params) != 7 {
 		t.Fatal(params)
 	}
 	for _, raw := range params {
