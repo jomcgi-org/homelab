@@ -158,3 +158,17 @@ def test_seed_url_must_be_https():
     except subprocess.CalledProcessError:
         return
     raise AssertionError("an http seed URL rendered")
+
+
+def test_roadworks_replay_is_opt_in():
+    _, default = render()
+    assert all(d["metadata"]["name"] != "hikes-roadworks" for d in default)
+    _, enabled = render("roadworks.enabled=true")
+    cron = next(
+        d
+        for d in enabled
+        if d["kind"] == "CronJob" and d["metadata"]["name"] == "hikes-roadworks"
+    )
+    container = pod_of(cron)["containers"][0]
+    assert container["args"] == ["roadworks"]
+    assert not container.get("env")

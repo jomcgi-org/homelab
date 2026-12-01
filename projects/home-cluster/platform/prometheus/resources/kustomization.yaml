@@ -11,6 +11,7 @@ resources:
   - network-policy.yaml
   - scrape-ingress.yaml
   - kube-state-metrics.yaml
+  - ate-exporter.yaml
   - health-exporter.yaml
   - cloudflare-exporter.yaml
   - prometheus.yaml
@@ -47,3 +48,7 @@ configMapGenerator:
     namespace: jomcgi-site-prod
     files:
       - cloudflare_exporter.py
+  - name: ate-exporter
+    namespace: ate-system
+    files:
+      - ate_exporter.py

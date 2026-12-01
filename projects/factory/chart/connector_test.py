@@ -780,6 +780,8 @@ def test_policy_egress_only_to_its_peers() -> None:
             None,
             "8091",
         ),
+        # BuildBuddy's GetLog API, for CI evidence (HOME-125).
+        (None, [{"matchName": "jomcgi.buildbuddy.io"}], "443"),
         (_DB, None, "5432"),
     ]
     spec = policy(_render(["broker.githubApp.enabled=true"]))
@@ -1017,8 +1019,8 @@ _BUILDBUDDY = [
 ]
 
 
-def test_buildbuddy_is_off_by_default() -> None:
-    docs = _render()
+def test_buildbuddy_off_renders_nothing() -> None:
+    docs = _render(["connector.buildbuddy.enabled=false"])
     assert "buildbuddy" not in _config(docs)
     assert not [
         d
@@ -1080,9 +1082,9 @@ def test_buildbuddy_key_and_host_belong_only_to_the_connector() -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        ["connector.buildbuddy.enabled=true"],
+        ["connector.buildbuddy.enabled=true", "connector.buildbuddy.host="],
         _BUILDBUDDY[:2] + ["connector.buildbuddy.itemPath="],
-        [_BUILDBUDDY[0], _BUILDBUDDY[2]],
+        [_BUILDBUDDY[0], _BUILDBUDDY[2], "connector.buildbuddy.host="],
         _BUILDBUDDY + ["connector.buildbuddy.host=https://example.buildbuddy.io"],
         _BUILDBUDDY + ["connector.buildbuddy.host=example.buildbuddy.io/x"],
         _BUILDBUDDY + ["connector.buildbuddy.itemPath=bad-path"],

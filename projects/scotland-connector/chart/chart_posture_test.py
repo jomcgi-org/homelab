@@ -387,3 +387,32 @@ def test_factory_routes_preserve_the_exercised_gateway_policies():
             "scotland-connector",
             80,
         )
+
+
+def test_warning_collection_requires_opt_in() -> None:
+    for docs in (
+        _render(
+            ["config.r2Endpoint=https://example.invalid"], [_CHART_DIR / "values.yaml"]
+        ),
+        _render(values=[_DEPLOY_VALUES, _FACTORY_VALUES]),
+    ):
+        assert all(
+            doc["kind"] not in {"CronJob", "CiliumNetworkPolicy"} for doc in docs
+        )
+    job = _one(_render(["warningsProducer.enabled=true"]), "CronJob")
+    pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["containers"][0]["command"] == ["/usr/local/bin/warnings-producer"]
+    policy = _one(_render(["warningsProducer.enabled=true"]), "CiliumNetworkPolicy")
+    labels = job["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
+    assert (
+        policy["spec"]["endpointSelector"]["matchLabels"]
+        == labels
+        == {"app.kubernetes.io/component": "warnings-producer"}
+    )
+    assert policy["spec"]["egress"] == [
+        {
+            "toFQDNs": [{"matchName": "www.metoffice.gov.uk"}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]

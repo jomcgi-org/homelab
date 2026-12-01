@@ -51,8 +51,8 @@ const maxFindPage = 48 << 20
 // pull request, and edit one that Author wrote. Callers wrap it with TokenReview
 // authorization.
 type CommentProxy struct {
-	// Serialize discovery and writes so overlapping reconciliations cannot create duplicate threads.
-	inlineMu sync.Mutex
+	inlineMu    sync.Mutex
+	inlineLocks map[inlinePR]*inlineLock
 	// Minter mints the comment token for a bound repository.
 	Minter *Minter
 	// Author is the reviewer App's bot login.
@@ -561,6 +561,41 @@ func (p *CommentProxy) threads(ctx context.Context, in inlineRequest) (map[strin
 	return nil, 0, errors.New("incomplete review thread listing")
 }
 
+type inlinePR struct {
+	repository string
+	number     int
+}
+
+type inlineLock struct {
+	mu    sync.Mutex
+	users int // holder and waiters, protected by CommentProxy.inlineMu
+}
+
+func (p *CommentProxy) lockInline(pr inlinePR) func() {
+	p.inlineMu.Lock()
+	if p.inlineLocks == nil {
+		p.inlineLocks = make(map[inlinePR]*inlineLock)
+	}
+	entry := p.inlineLocks[pr]
+	if entry == nil {
+		entry = &inlineLock{}
+		p.inlineLocks[pr] = entry
+	}
+	entry.users++
+	p.inlineMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		p.inlineMu.Lock()
+		entry.users--
+		if entry.users == 0 {
+			delete(p.inlineLocks, pr)
+		}
+		p.inlineMu.Unlock()
+	}
+}
+
 func (p *CommentProxy) inline(w http.ResponseWriter, r *http.Request) {
 	var in inlineRequest
 	if !p.decode(w, r, "inline", &in) {
@@ -570,8 +605,8 @@ func (p *CommentProxy) inline(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "inline", in.Repository, 400, "bad_request", nil)
 		return
 	}
-	p.inlineMu.Lock()
-	defer p.inlineMu.Unlock()
+	unlock := p.lockInline(inlinePR{strings.ToLower(in.Repository), in.Number})
+	defer unlock()
 	ctx := r.Context()
 	threads, count, err := p.threads(ctx, in)
 	if err != nil {

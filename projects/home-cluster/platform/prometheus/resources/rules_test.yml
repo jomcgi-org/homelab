@@ -1831,3 +1831,86 @@ tests:
               threshold: "0"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
               summary: "Runnable factory runs have waited 30 minutes without a successful send."
+
+  # Both pods stay healthy. One refusal at minute 1 ages out, then
+  # refusals recur at minutes 11–18 before the counter levels off.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="egress-scan",instance="a"}'
+        values: "1x25"
+      - series: 'up{job="egress-scan",instance="b"}'
+        values: "1x25"
+      - series: 'factory_egress_scan_checks_total{job="egress-scan",instance="a",outcome="capacity_limited"}'
+        values: "0 1x9 2+1x7 9x7"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: EgressScanCapacityLimited
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: EgressScanCapacityLimited
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: EgressScanCapacityLimited
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Check the capacity_limited series in Checks without a verdict, then compare request volume and handler latency."
+              graph: 'sum(increase(factory_egress_scan_checks_total{job="egress-scan",outcome="capacity_limited"}[5m]))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
+              summary: "The egress scanner repeatedly refused requests at capacity."
+      - eval_time: 24m
+        alertname: EgressScanCapacityLimited
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"}'
+        values: "0 60x16 0"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Factory has waited over 15 minutes to find a pull request after creation"
+              action: "Check the work item logs and search GitHub for open and closed PRs on the branch."
+              graph: 'time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0)'
+              threshold: "900"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
+      - eval_time: 18m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
+        values: "85 86 80"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
+        values: "15 14 20"
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
+        values: "85 85 85"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
+        values: "15 15 15"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: AteFilesystemFilling
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: AteFilesystemFilling
+        exp_alerts:
+          - exp_labels: {node: fixture-a, mount: /var/lib/ate, severity: warning}
+            exp_annotations:
+              summary: "fixture-a /var/lib/ate is 86% full"
+              action: "Inspect ATE disk usage on the affected node."
+              graph: 'node:ate_filesystem_usage:ratio{node="fixture-a"}'
+              threshold: "0.85"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/nodes/cap-ate.sh"
+      - eval_time: 2m
+        alertname: AteFilesystemFilling
+        exp_alerts: []

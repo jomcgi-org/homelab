@@ -275,3 +275,42 @@ func TestClearCommandsEmptiesTheApplicationsCommands(t *testing.T) {
 		t.Fatalf("calls = %v, put body = %q; want %s with []", calls, put, want)
 	}
 }
+
+type measuredAgent struct{}
+
+func (measuredAgent) Turn(ctx context.Context, _, _ string) (string, error) {
+	task := &kagent.Task{}
+	err := json.Unmarshal([]byte(`{"status":{"state":"TASK_STATE_COMPLETED"},"history":[{"metadata":{"kagent.dev/a2a/usage":{"model":"reported-model","promptTokenCount":7,"candidatesTokenCount":3,"extra":"private"}}}]}`), task)
+	if err != nil {
+		return "", err
+	}
+	return awaitAnswer(ctx, nil, kagent.AgentRef{}, task, 0)
+}
+
+func TestDiscordTurnMetadata(t *testing.T) {
+	b, _, _ := newBridge(&fakeAgent{})
+	b.Agent = measuredAgent{}
+	var logs strings.Builder
+	b.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	b.Turn(context.Background(), tagged("1", "private question"))
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(logs.String()), &fields); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]any{"level": "INFO", "msg": "discord turn", "guild": guild, "channel": channel, "model": "reported-model", "outcome": "reply", "input_tokens": float64(7), "output_tokens": float64(3)} {
+		if fields[key] != want {
+			t.Errorf("%s = %v, want %v", key, fields[key], want)
+		}
+		delete(fields, key)
+	}
+	for _, key := range []string{"recall_ms", "agent_ms", "retain_ms", "reply_ms"} {
+		if n, ok := fields[key].(float64); !ok || n < 0 {
+			t.Errorf("%s = %v", key, fields[key])
+		}
+		delete(fields, key)
+	}
+	delete(fields, "time")
+	if len(fields) != 0 {
+		t.Fatalf("unexpected fields: %v", fields)
+	}
+}

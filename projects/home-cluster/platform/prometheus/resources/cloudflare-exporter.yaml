@@ -193,6 +193,17 @@ spec:
             - port: "8080"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.cloudflare.com
     - toFQDNs:
         - matchName: api.cloudflare.com
       toPorts:
@@ -302,6 +313,17 @@ spec:
             - port: "8080"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.cloudflare.com
     - toFQDNs:
         - matchName: api.cloudflare.com
       toPorts:

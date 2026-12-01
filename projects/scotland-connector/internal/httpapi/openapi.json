@@ -11,6 +11,183 @@
   },
   "servers": [{ "url": "/" }],
   "paths": {
+    "/v1/outlook": {
+      "get": {
+        "operationId": "outlook",
+        "security": [],
+        "summary": "Compare stargazing months",
+        "description": "Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "number", "minimum": 54.5, "maximum": 61 },
+            "description": "Latitude, rounded to 0.01 degrees."
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "number", "minimum": -9, "maximum": -0.5 },
+            "description": "Longitude, degrees east, rounded to 0.01 degrees."
+          },
+          {
+            "name": "radius_km",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            },
+            "description": "Site search ceiling; effective reach is min(radius_km,30) km. Nearest site wins, then ID for distance ties."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": { "type": "string", "format": "date" },
+            "description": "First local civil date."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": { "type": "string", "format": "date" },
+            "description": "Last local civil date, inclusive."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Monthly historical counts and rankings, and daily moonless dark windows for short spans.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "object",
+                          "properties": {
+                            "lat": {
+                              "type": "number",
+                              "minimum": 54.5,
+                              "maximum": 61
+                            },
+                            "lon": {
+                              "type": "number",
+                              "minimum": -9,
+                              "maximum": -0.5
+                            },
+                            "radius_km": {
+                              "type": "number",
+                              "minimum": 1,
+                              "maximum": 100,
+                              "default": 30
+                            },
+                            "from": { "type": "string", "format": "date" },
+                            "to": { "type": "string", "format": "date" }
+                          },
+                          "required": ["lat", "lon", "radius_km", "from", "to"]
+                        },
+                        "site_id": { "type": "string" },
+                        "climatology": { "enum": ["CERRA", "unknown"] },
+                        "weather": { "const": "unknown" },
+                        "months": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "month": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 12
+                              },
+                              "dark_hours": { "type": "integer", "minimum": 0 },
+                              "clear_dark_hours": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "clear_dark_share": {
+                                "type": ["number", "null"],
+                                "minimum": 0,
+                                "maximum": 1
+                              }
+                            },
+                            "required": [
+                              "month",
+                              "dark_hours",
+                              "clear_dark_hours",
+                              "clear_dark_share"
+                            ]
+                          }
+                        },
+                        "rate_ranking": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 12
+                          }
+                        },
+                        "absolute_ranking": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 12
+                          }
+                        },
+                        "days": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "date": { "type": "string", "format": "date" },
+                              "moonless_dark_windows": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "until": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "from": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  },
+                                  "required": ["from", "until"]
+                                }
+                              }
+                            },
+                            "required": ["date", "moonless_dark_windows"]
+                          }
+                        }
+                      },
+                      "required": [
+                        "query",
+                        "climatology",
+                        "weather",
+                        "months",
+                        "rate_ranking",
+                        "absolute_ranking"
+                      ]
+                    },
+                    "meta": { "$ref": "#/components/schemas/Meta" }
+                  },
+                  "required": ["data", "meta"]
+                }
+              }
+            }
+          },
+          "304": { "description": "Not modified (If-None-Match matched)." },
+          "400": { "$ref": "#/components/responses/BadRequest" }
+        }
+      }
+    },
     "/v1/light": {
       "get": {
         "operationId": "light",
@@ -54,6 +231,35 @@
             "in": "query",
             "schema": { "type": "string", "format": "date" },
             "description": "Inclusive last date, three-day default, seven-day maximum, no later than 13 days ahead."
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "golden",
+                  "blue",
+                  "civil",
+                  "nautical",
+                  "astronomical",
+                  "darkness",
+                  "milky_way"
+                ]
+              }
+            }
+          },
+          {
+            "name": "compact",
+            "in": "query",
+            "description": "Opt in to elapsed-second windows and daily cloud explanations.",
+            "schema": { "type": "boolean", "default": false }
           }
         ],
         "responses": {
@@ -151,6 +357,25 @@
         "summary": "What to do near a place over the next few days",
         "description": "For each day from `from` to `to`: sunrise, sunset and the moon at the point, then the walks that fit the weather and the night's best stargazing within radius_km, each with a go or marginal verdict and a one-line why; when none suit, walk_note or stargazing_note says why. Walks are Walkhighlands routes whose start is within the radius and whose best good-weather slot fits their estimated time (80% of it in good hours, two hours of credit for walks over seven hours); go before marginal, then the longest slot, then the nearest. Stargazing sites are road-accessible points in the darkest light-pollution zones, ranked by clear dark hours weighted by the moon. Walk weather is forecast at each walk's start, not on summits. When the staged Met Office RSS consumer is enabled, walk and night suitability includes a conservative screen for the activity region. Warning words and links are verbatim; this does not establish polygon or whole-route coverage. Missing, unresolved or over-five-minute-old source observations prevent go or marginal. Yellow caps go at marginal; Amber/Red yields no. Warning assessment uses request time. Enabled responses use no-store on browser and Cloudflare caches, ignore conditional validators and always return a full body.",
         "parameters": [
+          {
+            "name": "hill_class",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+              "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+            }
+          },
+          {
+            "name": "hill_name",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+            }
+          },
           {
             "name": "lat",
             "in": "query",
@@ -469,6 +694,8 @@
         "type": "object",
         "required": ["name", "attribution", "license", "url", "use"],
         "properties": {
+          "version": { "type": "string" },
+          "modifications": { "type": "string" },
           "name": { "type": "string" },
           "attribution": { "type": "string" },
           "license": { "type": "string" },
@@ -520,6 +747,7 @@
               "code": {
                 "enum": [
                   "invalid_parameter",
+                  "feature_not_enabled",
                   "unavailable",
                   "not_found",
                   "method_not_allowed"
@@ -631,6 +859,24 @@
           "slot"
         ],
         "properties": {
+          "hills": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Matched summits, one entry per supported class. Omitted when unmatched. Inferences are qualified in meta.notes.",
+            "items": {
+              "type": "object",
+              "required": ["name", "class", "height_m"],
+              "properties": {
+                "name": { "type": "string" },
+                "class": {
+                  "type": "string",
+                  "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+                  "description": "This summit's DoBIH classification. A summit in multiple supported classes has one entry per class."
+                },
+                "height_m": { "type": "number" }
+              }
+            }
+          },
           "walk_id": {
             "type": "string",
             "description": "Pass to check as walk_id."
@@ -693,6 +939,10 @@
           "site_id": { "type": "string" },
           "lat": { "type": "number" },
           "lon": { "type": "number" },
+          "nearby_place": {
+            "type": "string",
+            "description": "Nearby place from OS Open Names."
+          },
           "light_pollution_zone": {
             "type": "string",
             "description": "pristine, excellent or rural."
@@ -759,8 +1009,13 @@
       },
       "PlanResult": {
         "type": "object",
-        "required": ["query", "days"],
+        "required": ["query", "days", "hourly_until"],
         "properties": {
+          "hourly_until": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Latest hourly cutoff among requested datasets, or null when unavailable. Individual locations can end earlier."
+          },
           "query": {
             "type": "object",
             "description": "The inputs as used, after defaults and rounding.",
@@ -774,6 +1029,17 @@
               "limit"
             ],
             "properties": {
+              "hill_class": {
+                "type": "string",
+                "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+                "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+              },
+              "hill_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+              },
               "lat": { "type": "number" },
               "lon": { "type": "number" },
               "radius_km": { "type": "number" },
@@ -824,7 +1090,25 @@
           "lon": { "type": "number", "minimum": -9, "maximum": -0.5 },
           "radius_km": { "type": "number", "minimum": 1, "maximum": 100 },
           "from": { "type": "string", "format": "date" },
-          "to": { "type": "string", "format": "date" }
+          "to": { "type": "string", "format": "date" },
+          "kinds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "golden",
+                "blue",
+                "civil",
+                "nautical",
+                "astronomical",
+                "darkness",
+                "milky_way"
+              ]
+            }
+          },
+          "compact": { "type": "boolean" }
         }
       },
       "LightResult": {
@@ -945,7 +1229,16 @@
           "windows": {
             "type": "array",
             "description": "From-inclusive, until-exclusive intervals clipped to local midnight boundaries, sorted by from then kind. Absent windows are omitted, with an empty array when none exist. Sunrise/set and moonrise/set: centre -0.833 degrees. Twilight bands: civil -6 to -0.833, nautical -12 to -6, astronomical -18 to -12. Golden -4 to +6; blue -6 to -4. Milky Way: fixed core RA 17h45m, declination -29 degrees above 0, intersected with sun below -12. July twilight and moonlight can still limit visibility; no terrain/refraction model for core.",
-            "items": { "$ref": "#/components/schemas/LightWindow" }
+            "items": {
+              "oneOf": [
+                { "$ref": "#/components/schemas/LightWindow" },
+                { "$ref": "#/components/schemas/CompactLightWindow" }
+              ]
+            }
+          },
+          "cloud_why": {
+            "type": "string",
+            "description": "Shared explanation for windows with unknown cloud support."
           }
         }
       },
@@ -973,32 +1266,6 @@
             "description": "Existing NightDay label at the window midpoint, named for its evening."
           },
           "cloud": { "$ref": "#/components/schemas/LightCloud" }
-        }
-      },
-      "LightCloud": {
-        "type": "object",
-        "required": [
-          "verdict",
-          "coverage",
-          "supported_seconds",
-          "samples",
-          "why"
-        ],
-        "description": "Scope is hourly clear twilight-dark sample support at result.site, attributed to MET Norway in meta.sources. A listed hour supports its hourly bucket, clipped further to requested-point sun below -10. This is neither a continuous cloud forecast nor night suitability. Expired, missing or future site fetches, hours before the as-of hour, hours after the earlier site/dataset 48-hour horizon and unsupported portions have no support. Absence never proves cloud.",
-        "properties": {
-          "verdict": {
-            "type": "string",
-            "enum": ["clear", "unknown"],
-            "description": "Clear only when supported hourly bucket intersections cover the entire interval. Unknown when any portion lacks support. No cloudy verdict can be inferred from filtered rows."
-          },
-          "coverage": { "type": "string", "enum": ["full", "partial", "none"] },
-          "supported_seconds": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
-          },
-          "samples": { "type": "integer", "minimum": 0 },
-          "why": { "type": "string" }
         }
       },
       "LightNight": {
@@ -1049,6 +1316,17 @@
         "type": "object",
         "required": ["items"],
         "properties": {
+          "hill_class": {
+            "type": "string",
+            "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+            "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+          },
+          "hill_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+          },
           "items": {
             "type": "array",
             "minItems": 1,
@@ -1152,6 +1430,17 @@
         "type": "object",
         "required": ["items"],
         "properties": {
+          "hill_class": {
+            "type": "string",
+            "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
+            "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+          },
+          "hill_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+          },
           "limits": {
             "type": "object",
             "description": "The weather limits used, when any were given.",
@@ -1175,6 +1464,79 @@
         "properties": {
           "data": { "$ref": "#/components/schemas/CheckResult" },
           "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "CompactLightWindow": {
+        "type": "object",
+        "required": ["kind", "from_s", "until_s", "night", "coverage"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "civil_twilight",
+              "nautical_twilight",
+              "astronomical_twilight",
+              "golden",
+              "blue",
+              "astronomical_darkness",
+              "milky_way"
+            ]
+          },
+          "night": {
+            "type": "string",
+            "format": "date",
+            "description": "Existing NightDay label at the window midpoint, named for its evening."
+          },
+          "coverage": {
+            "type": "string",
+            "enum": ["full", "partial", "none"],
+            "description": "Full support means clear. Partial or absent support leaves cloud unknown. Omitted sample and second counts are zero."
+          },
+          "supported_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
+          },
+          "samples": { "type": "integer", "minimum": 0 },
+          "from_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed seconds since the start of this Europe/London civil date."
+          },
+          "until_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed seconds since the start of this Europe/London civil date."
+          }
+        }
+      },
+      "LightCloud": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "coverage",
+          "supported_seconds",
+          "samples",
+          "why"
+        ],
+        "description": "Scope is hourly clear twilight-dark sample support at result.site, attributed to MET Norway in meta.sources. A listed hour supports its hourly bucket, clipped further to requested-point sun below -10. This is neither a continuous cloud forecast nor night suitability. Expired, missing or future site fetches, hours before the as-of hour, hours after the earlier site/dataset 48-hour horizon and unsupported portions have no support. Absence never proves cloud.",
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": ["clear", "unknown"],
+            "description": "Clear only when supported hourly bucket intersections cover the entire interval. Unknown when any portion lacks support. No cloudy verdict can be inferred from filtered rows."
+          },
+          "coverage": { "type": "string", "enum": ["full", "partial", "none"] },
+          "supported_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Union of supported bucket intersections, seconds; not a clear-sky probability."
+          },
+          "samples": { "type": "integer", "minimum": 0 },
+          "why": {
+            "type": "string",
+            "description": "Empty for unknown windows. Read cloud_why on the enclosing day."
+          }
         }
       }
     }

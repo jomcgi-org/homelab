@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
+    <channel>
+        <title>Met Office warnings for Grampian</title>
+        <link>https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings</link>
+        <description>Weather warnings of severe and extreme weather from the Met Office</description>
+        <language>en-gb</language>
+        <copyright>(c) Crown copyright</copyright>
+        <pubDate>Tue, 10 Nov 2026 10:00:51 GMT</pubDate>
+        <dc:creator>webteam@metoffice.gov.uk</dc:creator>
+    <item><title>Yellow warning of wind affecting Grampian</title><description>Yellow warning of wind affecting Grampian: Moray valid from 1200 Fri 13 Nov to 1900 Fri 13 Nov</description><link>https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings#?date=2026-11-13&amp;id=synthetic&amp;referrer=rss</link></item>
+    </channel>
+</rss>

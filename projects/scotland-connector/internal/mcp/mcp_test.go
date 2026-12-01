@@ -13,13 +13,27 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/aurora"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/httpapi"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/meter"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 func handler() *Handler {
 	return New(fixture.Service(true), meter.New(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"})
+		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"}, "method text", "OpenAPI text")
+}
+
+func TestHillFiltersReachBothMCPTools(t *testing.T) {
+	for _, call := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan","arguments":{"lat":57,"lon":-4,"activities":["walk"],"hill_class":"Munro"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check","arguments":{"items":[{"activity":"walk","date":"2026-10-20","walk_name":"Ben Nevis"}],"hill_name":"Ben Nevis"}}}`,
+	} {
+		_, _, response := post(t, handler(), call, map[string]string{"MCP-Protocol-Version": "2025-06-18"})
+		body, _ := json.Marshal(response)
+		if !strings.Contains(string(body), `"isError":true`) || !strings.Contains(string(body), "hill filters are not enabled") || strings.Contains(string(body), "retry") {
+			t.Fatal(string(body))
+		}
+	}
 }
 
 // auroraStore is an enabled aurora store whose snapshot has not loaded.
@@ -31,7 +45,7 @@ func auroraHandler() *Handler {
 	svc := fixture.Service(true)
 	svc.AuroraData = auroraStore{}
 	return New(svc, meter.New(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"})
+		ServerInfo{Name: "scotland-connector", Version: "test"}, []string{"https://claude.ai"}, "method text", "OpenAPI text")
 }
 
 // aurora is listed, and named in the instructions, only when its store is
@@ -48,11 +62,11 @@ func TestAuroraListedOnlyWhenEnabled(t *testing.T) {
 		return out, r.Result["instructions"].(string)
 	}
 	off, offText := names(handler())
-	if strings.Join(off, ",") != "light,plan,check" || strings.Contains(offText, "aurora") {
+	if strings.Join(off, ",") != "outlook,light,plan,check" || strings.Contains(offText, "aurora") {
 		t.Errorf("disabled: tools %v, instructions %q", off, offText)
 	}
 	on, onText := names(auroraHandler())
-	if strings.Join(on, ",") != "light,aurora,plan,check" || onText != Instructions {
+	if strings.Join(on, ",") != "outlook,light,aurora,plan,check" || onText != Instructions {
 		t.Errorf("enabled: tools %v, instructions %q", on, onText)
 	}
 	code, _, r := post(t, handler(), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aurora","arguments":{"lat":58.44,"lon":-3.09,"at":"2026-06-15T22:00:00Z"}}}`, map[string]string{"MCP-Protocol-Version": "2025-06-18"})
@@ -124,7 +138,7 @@ func TestToolListAndAnnotations(t *testing.T) {
 			t.Errorf("%s: inputSchema %v", tool["name"], schema)
 		}
 	}
-	if strings.Join(names, ",") != "light,aurora,plan,check" {
+	if strings.Join(names, ",") != "outlook,light,aurora,plan,check" {
 		t.Fatalf("tools = %v", names)
 	}
 }
@@ -250,6 +264,9 @@ func TestPlanToolCall(t *testing.T) {
 		t.Fatalf("result %v", r.Result)
 	}
 	sc := r.Result["structuredContent"].(map[string]any)
+	if cutoff := sc["data"].(map[string]any)["hourly_until"]; cutoff != "2026-10-21T14:20:00Z" {
+		t.Fatalf("hourly_until = %v", cutoff)
+	}
 	days := sc["data"].(map[string]any)["days"].([]any)
 	if len(days) != 1 || sc["meta"].(map[string]any)["api_version"] != "v1" {
 		t.Fatalf("structuredContent %v", sc)
@@ -295,6 +312,33 @@ func TestLightToolCall(t *testing.T) {
 	if string(wantJSON) != string(gotJSON) {
 		t.Fatal("MCP differs from shared service")
 	}
+	firstWindow := r.Result["structuredContent"].(map[string]any)["data"].(map[string]any)["days"].([]any)[0].(map[string]any)["windows"].([]any)[0].(map[string]any)
+	if firstWindow["from"] == nil || firstWindow["until"] == nil || firstWindow["cloud"].(map[string]any)["verdict"] == nil {
+		t.Fatal(firstWindow)
+	}
+	explicitDefault := callTool(t, handler(), "light", strings.TrimSuffix(fixture.LightArgs, "}")+`,"compact":false}`)
+	explicitJSON, err := json.Marshal(explicitDefault.Result["structuredContent"])
+	if err != nil || string(explicitJSON) != string(gotJSON) {
+		t.Fatal("compact=false must match omission", err)
+	}
+	filtered := callTool(t, handler(), "light", `{"lat":57.3,"lon":-3.7,"compact":true,"kinds":["civil","blue"]}`)
+	days := filtered.Result["structuredContent"].(map[string]any)["data"].(map[string]any)["days"].([]any)
+	for _, day := range days {
+		windows := day.(map[string]any)["windows"].([]any)
+		if len(windows) != 4 {
+			t.Fatal(windows)
+		}
+		for _, raw := range windows {
+			window := raw.(map[string]any)
+			if window["from_s"] == nil || window["coverage"] == nil {
+				t.Fatal(window)
+			}
+			kind := window["kind"]
+			if kind != "civil_twilight" && kind != "blue" {
+				t.Fatal(kind)
+			}
+		}
+	}
 	var tool Tool
 	for _, candidate := range Tools {
 		if candidate.Name == "light" {
@@ -302,16 +346,19 @@ func TestLightToolCall(t *testing.T) {
 		}
 	}
 	var schema struct {
-		Properties map[string]struct{ Minimum, Maximum, Default float64 }
-		Required   []string
+		Properties map[string]struct {
+			Minimum, Maximum float64
+			Default          any
+		}
+		Required []string
 	}
 	if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(schema.Required, ",") != "lat,lon" || schema.Properties["radius_km"].Maximum != connector.MaxRadiusKm || schema.Properties["radius_km"].Default != connector.DefaultRadiusKm {
+	if strings.Join(schema.Required, ",") != "lat,lon" || schema.Properties["radius_km"].Maximum != connector.MaxRadiusKm || schema.Properties["radius_km"].Default != float64(connector.DefaultRadiusKm) {
 		t.Fatal(schema)
 	}
-	for _, args := range []string{`{}`, `{"lat":57.3}`, `{"lat":57.3,"lon":-3.7,"to":"2026-10-26"}`, `{"lat":57.3,"lon":-3.7,"extra":1}`} {
+	for _, args := range []string{`{}`, `{"lat":57.3}`, `{"lat":57.3,"lon":-3.7,"to":"2026-10-26"}`, `{"lat":57.3,"lon":-3.7,"kinds":["sunset"]}`, `{"lat":57.3,"lon":-3.7,"kinds":null}`, `{"lat":57.3,"lon":-3.7,"compact":null}`, `{"lat":57.3,"lon":-3.7,"extra":1}`} {
 		r := callTool(t, handler(), "light", args)
 		if r.Result["isError"] != true {
 			t.Fatal(args, r)
@@ -384,7 +431,7 @@ func TestUnsupportedVersionAndDiscover(t *testing.T) {
 		t.Fatalf("discover: status %d result %v", code, r.Result)
 	}
 
-	code, _, r = post(t, h, `{"jsonrpc":"2.0","id":7,"method":"resources/list","params":{`+modernMeta+`}}`, modern("resources/list", ""))
+	code, _, r = post(t, h, `{"jsonrpc":"2.0","id":7,"method":"unknown/method","params":{`+modernMeta+`}}`, modern("unknown/method", ""))
 	if code != http.StatusNotFound || r.Error == nil || r.Error.Code != codeMethodNotFound {
 		t.Fatalf("unknown method: status %d error %+v", code, r.Error)
 	}
@@ -486,5 +533,134 @@ func TestTransportGuards(t *testing.T) {
 	}
 	if code, _, _ := post(t, h, `{"jsonrpc":"2.0","id":1,"method":"x","params":{"pad":"`+strings.Repeat("a", maxBody)+`"}}`, nil); code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized: status %d", code)
+	}
+}
+
+func TestReferenceDiscovery(t *testing.T) {
+	svc := fixture.Service(true)
+	metrics := meter.New(prometheus.NewRegistry())
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	api, err := httpapi.New(svc, metrics, log, "https://example.org/scotland")
+	if err != nil {
+		t.Fatal(err)
+	}
+	methodText, spec := api.Documents()
+	h := New(svc, metrics, log, ServerInfo{Name: "test"}, nil, methodText, spec)
+	for _, version := range append([]string{ModernVersion}, LegacyVersions...) {
+		t.Run(version, func(t *testing.T) {
+			call := func(method, key, value string) reply {
+				t.Helper()
+				params := map[string]any{}
+				headers := map[string]string{"MCP-Protocol-Version": version}
+				if version == ModernVersion {
+					headers = modern(method, value)
+					params["_meta"] = map[string]any{metaPrefix + "protocolVersion": version, metaPrefix + "clientCapabilities": map[string]any{}}
+				}
+				if method == "initialize" {
+					params["protocolVersion"] = version
+					params["capabilities"] = map[string]any{}
+				}
+				if key != "" {
+					params[key] = value
+				}
+				body, err := json.Marshal(map[string]any{"id": 1, "jsonrpc": "2.0", "method": method, "params": params})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, r := post(t, h, string(body), headers)
+				return r
+			}
+			discovery := "initialize"
+			if version == ModernVersion {
+				discovery = "server/discover"
+			}
+			caps := call(discovery, "", "").Result["capabilities"].(map[string]any)
+			for _, key := range []string{"tools", "prompts", "resources"} {
+				if caps[key] == nil {
+					t.Fatalf("missing %s in %v", key, caps)
+				}
+			}
+			var toolNames []string
+			for _, entry := range call("tools/list", "", "").Result["tools"].([]any) {
+				toolNames = append(toolNames, entry.(map[string]any)["name"].(string))
+			}
+			if got := strings.Join(toolNames, ","); got != "outlook,light,plan,check" {
+				t.Fatalf("tools/list returned %s", got)
+			}
+			listed := call("prompts/list", "", "").Result["prompts"].([]any)
+			names := map[string]string{"plan-trip": "plan", "check-walk": "check", "photo-light": "light"}
+			for _, entry := range listed {
+				name := entry.(map[string]any)["name"].(string)
+				tool, ok := names[name]
+				if !ok {
+					t.Fatalf("unexpected prompt %s", name)
+				}
+				delete(names, name)
+				msg := call("prompts/get", "name", name).Result["messages"].([]any)[0].(map[string]any)
+				content := msg["content"].(map[string]any)
+				if msg["role"] != "user" || content["type"] != "text" || !strings.Contains(content["text"].(string), tool) {
+					t.Fatal(msg)
+				}
+			}
+			if len(names) != 0 {
+				t.Fatalf("missing prompts %v", names)
+			}
+			paths := map[string]string{"method": "/v1/method", "openapi": "/v1/openapi.json"}
+			for _, entry := range call("resources/list", "", "").Result["resources"].([]any) {
+				doc := entry.(map[string]any)
+				name := doc["name"].(string)
+				uri := doc["uri"].(string)
+				path, ok := paths[name]
+				if !ok {
+					t.Fatalf("unexpected resource %s", name)
+				}
+				delete(paths, name)
+				rec := httptest.NewRecorder()
+				api.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+				read := call("resources/read", "uri", uri).Result["contents"].([]any)[0].(map[string]any)
+				if rec.Code != 200 || read["text"] != rec.Body.String() || read["uri"] != uri || read["mimeType"] != doc["mimeType"] {
+					t.Fatalf("resource mismatch for %s", uri)
+				}
+			}
+			if len(paths) != 0 {
+				t.Fatalf("missing resources %v", paths)
+			}
+			if r := call("resources/read", "uri", "scotland://missing"); r.Error == nil || r.Error.Code != -32002 {
+				t.Fatal(r)
+			}
+			if r := call("prompts/get", "name", "missing"); r.Error == nil || r.Error.Code != codeInvalidParams {
+				t.Fatal(r)
+			}
+		})
+	}
+}
+
+func TestOutlookRejectsLightOptions(t *testing.T) {
+	for _, args := range []string{`{"lat":57.3,"lon":-3.7,"compact":true}`, `{"lat":57.3,"lon":-3.7,"kinds":["blue"]}`} {
+		r := callTool(t, handler(), "outlook", args)
+		if r.Result["isError"] != true {
+			t.Fatalf("outlook accepted %s", args)
+		}
+	}
+}
+
+func TestOutlookToolParity(t *testing.T) {
+	r := callTool(t, handler(), "outlook", fixture.LightArgs)
+	if r.Error != nil || r.Result["isError"] != false {
+		t.Fatal(r)
+	}
+	env, err := fixture.Service(true).Outlook(fixture.LightParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(env)
+	var want map[string]any
+	if err := json.Unmarshal(b, &want); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, _ := json.Marshal(want)
+	gotJSON, _ := json.Marshal(r.Result["structuredContent"])
+	if string(wantJSON) != string(gotJSON) {
+		t.Fatal("MCP differs from shared service")
 	}
 }

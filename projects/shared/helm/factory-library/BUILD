@@ -16,6 +16,7 @@ py_test(
     data = [
         "README.md",
         "fake_rclone.py",
+        "//projects/home-cluster/platform/network-policy:dns_preflight.py",
         "//projects/shared/helm/factory-library/chart",
         "@multitool//tools/helm",
     ] + glob(["goldens/**"]),

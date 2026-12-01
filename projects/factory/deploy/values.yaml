@@ -339,6 +339,12 @@ connector:
   # only the URL is public (HOME-119).
   links:
     run: https://factory-plan.jomcgi.dev/factory/HOME/agents/queue/{run}
+  # CI evidence for revision rounds (HOME-125): coders cannot read BuildBuddy
+  # logs, so a PR whose pr-checks failed stayed stuck. The key is the chart's
+  # default 1Password item; only the connector pod mounts it.
+  buildbuddy:
+    enabled: true
+    host: jomcgi.buildbuddy.io
   # These values replace the chart's list. The connector runs one planner
   # session at a time, and a run takes at most planner.runTimeout (30m), so
   # triage starts on the hour and every other schedule at minute 35, each in
@@ -505,6 +511,13 @@ reviewer:
   # goal checks gave no answer in 2 h on 2026-11-22). Eight reviews for the
   # 32 coders (2026-12-01).
   concurrency: 8
+  # 120 s between polls of the open PRs, up from the service's 30 s. Each
+  # poll reads every open PR's review heads (pull_request_heads), and on
+  # 2026-12-01 more than 50 open PRs at 30 s used up the installation's
+  # 5,000 GraphQL points an hour (HOME-751). 120 s matches the connector's
+  # reviewPoll.
+  intervals:
+    poll: 120s
   # The coder gets the goal check's private reasons in its next revision
   # round, posted on the issue by the connector (HOME-251).
   goalReasons:

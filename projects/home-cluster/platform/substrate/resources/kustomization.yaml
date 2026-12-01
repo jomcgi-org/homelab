@@ -176,6 +176,21 @@ patches:
   - path: patches/postgres.yaml
   # Private ghcr.io pulls through a kubelet credential plugin (HOME-539).
   - path: patches/atelet-image-credentials.yaml
+  # Allow a minute for new checkpoints to accumulate before uploading. After five
+  # minutes the atelet can detach a checkpoint with a durable remote copy.
+  - target:
+      kind: DaemonSet
+      name: atelet
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: atelet
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --snapshot-upload-delay=1m
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --snapshot-detach-delay=5m
   # Memory requests at the 99th-percentile working set plus 10% (14-16 Nov);
   # the limits stay. The API server peaked at 68Mi against the chart's 256Mi,
   # and its snapshot plugin, which the chart leaves without resources, at

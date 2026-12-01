@@ -4,6 +4,7 @@ import {
   Suspense,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -254,6 +255,19 @@ export function StarsPage() {
     ],
   );
   const selected = rows.find((site) => site.id === selectedId);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const origin = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus();
+  }, [selected?.id]);
+
+  function selectSite(id: Site["id"] | null, control: HTMLElement) {
+    origin.current = control;
+    if (id === selectedId) heading.current?.focus();
+    setSelectedId(id);
+  }
+
   const lastPage = Math.max(0, Math.ceil(rows.length / 30) - 1);
   const currentPage = Math.min(sitePage, lastPage);
   const pageStart = currentPage * 30;
@@ -289,7 +303,7 @@ export function StarsPage() {
                 darkness={darkness}
                 activeNights={activeNights}
                 now={now}
-                onSelect={setSelectedId}
+                onSelect={selectSite}
               />
             </Suspense>
           </MapBoundary>
@@ -450,12 +464,19 @@ export function StarsPage() {
           darkness={darkness}
           nights={activeNights}
           now={now}
-          onClose={() => setSelectedId(null)}
+          headingRef={heading}
+          onClose={() => {
+            setSelectedId(null);
+            const target = origin.current?.isConnected
+              ? origin.current
+              : listHeading.current;
+            target?.focus();
+          }}
         />
       )}
       {(view.mode === "live" ? snapshot : history) && (
         <section aria-labelledby="stars-sites-heading">
-          <h2 id="stars-sites-heading">
+          <h2 id="stars-sites-heading" ref={listHeading} tabIndex={-1}>
             {view.mode === "historical"
               ? `Sites with history ${view.selectedMonth ? `in ${MONTHS[view.selectedMonth - 1]}` : "across the year"}`
               : "Sites with upcoming viewing windows"}
@@ -476,7 +497,9 @@ export function StarsPage() {
                     <button
                       type="button"
                       aria-pressed={selectedId === site.id}
-                      onClick={() => setSelectedId(site.id)}
+                      onClick={(event) =>
+                        selectSite(site.id, event.currentTarget)
+                      }
                     >
                       {siteName(site)}
                     </button>{" "}

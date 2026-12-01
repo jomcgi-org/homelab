@@ -33,9 +33,15 @@ func readOnly(title string) Annotations {
 // Tools is the fixed tool list, in a deterministic order.
 var Tools = []Tool{
 	{
+		Name: "outlook", Title: "Compare Scottish stargazing months",
+		Description: "Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"lat":{"type":"number","minimum":54.5,"maximum":61},"lon":{"type":"number","minimum":-9,"maximum":-0.5},"radius_km":{"type":"number","minimum":1,"maximum":100,"default":30},"from":{"type":"string","format":"date"},"to":{"type":"string","format":"date"}},"required":["lat","lon"],"additionalProperties":false}`),
+		Annotations: readOnly("Compare Scottish stargazing months"),
+	},
+	{
 		Name: "light", Title: "Find Scottish light and night-sky windows",
 		Description: "Sunrise, sunset, twilight, golden and blue light, moon rise/set and phase, and Milky Way core above the horizon in nautical darkness at a Scottish point. Local civil dates, up to seven days, at most 13 days ahead. Cloud describes only supporting clear twilight-dark hourly samples at the nearest snapshot site within min(radius_km,30) km. Unsupported portions, including daylight, remain unknown; night suitability is separate.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"lat":{"type":"number","minimum":54.5,"maximum":61},"lon":{"type":"number","minimum":-9,"maximum":-0.5},"radius_km":{"type":"number","minimum":1,"maximum":100,"default":30},"from":{"type":"string","format":"date","description":"First Europe/London civil date, today by default, at most 13 days ahead."},"to":{"type":"string","format":"date","description":"Inclusive last civil date, three-day default and seven-day maximum; no later than 13 days ahead."}},"required":["lat","lon"],"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"compact":{"type":"boolean","default":false},"kinds":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","enum":["golden","blue","civil","nautical","astronomical","darkness","milky_way"]}},"lat":{"type":"number","minimum":54.5,"maximum":61},"lon":{"type":"number","minimum":-9,"maximum":-0.5},"radius_km":{"type":"number","minimum":1,"maximum":100,"default":30},"from":{"type":"string","format":"date","description":"First Europe/London civil date, today by default, at most 13 days ahead."},"to":{"type":"string","format":"date","description":"Inclusive last civil date, three-day default and seven-day maximum; no later than 13 days ahead."}},"required":["lat","lon"],"additionalProperties":false}`),
 		Annotations: readOnly("Find Scottish light and night-sky windows"),
 	},
 	{
@@ -49,8 +55,9 @@ var Tools = []Tool{
 		Title: "Plan a Scottish outdoor trip",
 		Description: "Find what to do near a place in Scotland over the next few days: walks that fit the weather and where the night sky will be dark and clear. " +
 			"Use this for open questions: where to walk this weekend, what to do each day of a trip to Skye, the best night this week for stars near Inverness. " +
+			"Use data.hourly_until for the latest dataset cutoff and meta.notes for its meaning. " +
 			"For each day it returns sunrise, sunset and the moon, then the best walks and stargazing sites that suit it, each with a verdict (go or marginal) and a one-line why; " +
-			"when none suit, a note says why instead, including when the hourly forecast, about two and a half days ahead, does not reach that far yet. " +
+			"when none suit, the day explains whether the weather is unsuitable or unknown. " +
 			"Walks are Walkhighlands routes that fit a slot of good daylight hours for their estimated time, with the slot (its rain, wind, wet hours and temperatures), a start window and the url for the route. " +
 			"A good hour has at most 2 mm of rain and wind at most 80 km/h by default; pass max_rain_mm_h, max_wind_kmh or min_temp_c to match what the person will put up with, stricter or looser, for example max_rain_mm_h 0 for dry hours (a marginal slot may still hold one bad hour, which check lists hour by hour with what it failed). " +
 			"Stargazing sites are road-accessible spots in the darkest light-pollution zones, judged on clear dark hours and the moon; a site's clear_sky_odds is climatology, its historical share of clear dark hours in that calendar month. " +
@@ -69,6 +76,8 @@ var Tools = []Tool{
     "min_length_km": {"type": "number", "minimum": 0.5, "maximum": 100, "description": "Only walks at least this long, in km."},
     "max_length_km": {"type": "number", "minimum": 0.5, "maximum": 100, "description": "Only walks at most this long, in km."},
     "max_ascent_m": {"type": "integer", "minimum": 1, "maximum": 3000, "description": "Only walks with at most this much ascent, in metres."},
+    "hill_class": {"type":"string", "enum":["Munro","Munro Top","Corbett","Graham","Donald"], "description":"Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments report hill filters are not enabled."},
+    "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Requires enabled hill filters."},
     "max_rain_mm_h": {"type": "number", "minimum": 0, "maximum": 10, "description": "Walks: an hour counts as good only with at most this much rain, in mm. 0 means dry; the default 2 allows light rain; higher accepts wetter hours."},
     "max_wind_kmh": {"type": "number", "minimum": 0, "maximum": 120, "description": "Walks: an hour counts as good only with mean wind at most this, in km/h, at the walk's start. Default 80."},
     "min_temp_c": {"type": "number", "minimum": -30, "maximum": 30, "description": "Walks: an hour counts as good only at or above this temperature, in degrees C. Default none."},
@@ -113,7 +122,9 @@ var Tools = []Tool{
     },
     "max_rain_mm_h": {"type": "number", "minimum": 0, "maximum": 10, "description": "Walks: an hour counts as good only with at most this much rain, in mm. 0 means dry; the default 2 allows light rain; higher accepts wetter hours."},
     "max_wind_kmh": {"type": "number", "minimum": 0, "maximum": 120, "description": "Walks: an hour counts as good only with mean wind at most this, in km/h, at the walk's start. Default 80."},
-    "min_temp_c": {"type": "number", "minimum": -30, "maximum": 30, "description": "Walks: an hour counts as good only at or above this temperature, in degrees C. Default none."}
+    "min_temp_c": {"type": "number", "minimum": -30, "maximum": 30, "description": "Walks: an hour counts as good only at or above this temperature, in degrees C. Default none."},
+    "hill_class": {"type":"string", "enum":["Munro","Munro Top","Corbett","Graham","Donald"], "description":"Filter checked walks and alternatives by hill class. Requires the optional hill snapshot; disabled deployments report hill filters are not enabled."},
+    "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"Exact normalized summit name or bracketed DoBIH alias; both filters must match the same hill. Requires enabled hill filters."}
   },
   "required": ["items"],
   "additionalProperties": false
@@ -128,6 +139,18 @@ func call(svc *connector.Service, name string, args json.RawMessage) (*connector
 		args = json.RawMessage(`{}`)
 	}
 	switch name {
+	case "outlook":
+		var p struct {
+			Lat      *float64 `json:"lat"`
+			Lon      *float64 `json:"lon"`
+			RadiusKm *float64 `json:"radius_km"`
+			From     *string  `json:"from"`
+			To       *string  `json:"to"`
+		}
+		if err := strictDecode(args, &p); err != nil {
+			return nil, err
+		}
+		return svc.Outlook(connector.LightParams{Lat: p.Lat, Lon: p.Lon, RadiusKm: p.RadiusKm, From: p.From, To: p.To})
 	case "light":
 		var p connector.LightParams
 		if err := strictDecode(args, &p); err != nil {

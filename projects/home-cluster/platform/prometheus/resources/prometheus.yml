@@ -448,3 +448,15 @@ scrape_configs:
         target_label: pod
       - source_labels: [__meta_kubernetes_pod_node_name]
         target_label: node
+
+  - job_name: ate-filesystem
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [ate-system]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: ate-exporter;http
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node

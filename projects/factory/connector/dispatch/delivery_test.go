@@ -593,9 +593,14 @@ func newDeliveryEnv(t *testing.T) *env {
 // so the PR is open, and returns its session.
 func (v *env) delivered() string {
 	v.t.Helper()
+	return v.deliverSubject("fix(test): stop the flake")
+}
+
+func (v *env) deliverSubject(subject string) string {
+	v.t.Helper()
 	v.its.add(1, "coder", 101, "HL-7", "Fix the flaky test.")
 	v.tick(v.e)
-	v.gh.push("factory/HL-7", "sha-1", "fix(test): stop the flake")
+	v.gh.push("factory/HL-7", "sha-1", subject)
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
@@ -647,6 +652,21 @@ func (v *env) rounds() []*store.Run {
 		out = append(out, v.run(id))
 	}
 	return out
+}
+
+func TestPrivateSubjectUsesFallbackPRTitle(t *testing.T) {
+	for name, subject := range map[string]string{
+		"secret":         "fix(auth): rotate ghp_" + strings.Repeat("a", 36),
+		"private marker": "fix(network): route to backend.svc." + "cluster.local",
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.deliverSubject(subject)
+			if got := v.gh.PRs()[0].pr.Title; got != "HL-7: factory delivery" {
+				t.Fatal("GitHub received an unexpected title")
+			}
+		})
+	}
 }
 
 func TestFinishedTurnOpensOnePullRequestLinkingIssueRunSessionAttempt(t *testing.T) {
@@ -764,6 +784,36 @@ func TestStoppedCreateAppearsAfterTimeout(t *testing.T) {
 		t.Fatalf("late PR state %s, comment %q", v.gh.byNumber(1).pr.State, v.gh.stopComment)
 	}
 	checkPending(false)
+}
+
+func TestUnresolvedPRCreateMetrics(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-1", "fix: one")
+	v.gh.rejectCreate = &github.HTTPError{Status: 503}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	check := func(count, timestamp float64) {
+		t.Helper()
+		if err := v.e.RefreshDispatchMetrics(v.ctx, v.snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if got := testutil.ToFloat64(v.snapshot.UnresolvedPRCreates); got != count {
+			t.Fatalf("unresolved creates = %v, want %v", got, count)
+		}
+		if got := testutil.ToFloat64(v.snapshot.OldestPRCreateTimestamp); got != timestamp {
+			t.Fatalf("oldest timestamp = %v, want %v", got, timestamp)
+		}
+	}
+	check(1, float64(v.cfg.Now().Unix()))
+	if _, err := v.gh.CreatePullRequest(v.ctx, "jomcgi-org/homelab", github.NewPullRequest{Head: "factory/HL-7", Base: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	v.clk.Advance(time.Minute)
+	v.tick(v.e)
+	check(0, 0)
 }
 
 func TestRejectedCreateClearsPendingHandoff(t *testing.T) {

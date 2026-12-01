@@ -20,7 +20,7 @@ MET Norway's forecast is hourly for about two and a half days, and the
 connector counts 48 hours from each fetch as hourly. Days further out, up to
 13 days ahead, come back **unknown**; for nights the `why` quotes how often
 the site has been clear in that month. A plan lists only go and marginal
-options; a day with none says why in `walk_note` or `stargazing_note`.
+options. Plan data includes `hourly_until`, the latest UTC cutoff among the requested datasets (null if unavailable). Individual locations may end earlier. A day with none says why in `walk_note` or `stargazing_note`.
 
 ## Walks
 
@@ -112,10 +112,10 @@ at most 30 km. The nearest site wins, with ID breaking exact distance ties.
 Astronomy stays at the requested point; the returned `site` identifies where
 the weather samples came from, with its fetch time, horizon and truncation.
 
-All event times are UTC RFC3339 seconds. Each date owns local midnight to
+Sun, moon and twilight crossing times are UTC RFC3339 seconds. Each date owns local midnight to
 the next midnight, so DST dates can have 23 or 25 hours. Null means the
 crossing does not occur on that date. Absent windows are omitted, with an
-empty array when none exist. Intervals include `from` and exclude `until`,
+empty array when none exist. Intervals include their start and exclude their end,
 are clipped at midnight and sorted by start then kind. The same night can
 appear as two civil-date pieces. Each window carries the existing
 noon-to-noon night label at its midpoint.
@@ -139,8 +139,13 @@ uses the existing truncated solar/lunar series and linear sidereal time,
 without terrain or core refraction. Numerical events resolve to about a
 second; the simplified astronomical model has lower physical accuracy.
 
-Every window has `cloud`, scoped to hourly sample support at the nearby
-site. The stars snapshot retains only already-clear (cloud below 10%)
+The optional `kinds` filter selects golden, blue, civil, nautical, astronomical,
+darkness or milky_way windows. Pass a comma-separated query value to REST or
+an array to MCP. Omission selects all windows. By default, windows retain RFC3339 `from` and `until` and a nested `cloud` verdict. For unknown windows, `cloud.why` is an empty string and the enclosing day supplies `cloud_why`. Opt in with `compact=true` (MCP boolean `true`) for the following representation. Each window’s `from_s` and
+`until_s` are elapsed seconds from Europe/London midnight on the day’s date,
+including on clock-change days. Each window reports its own `coverage`.
+The day’s `cloud_why` explains unknown support once. Omitted sample counts
+and supported seconds are zero. The stars snapshot retains only already-clear (cloud below 10%)
 twilight-dark (sun below -10 degrees) samples. Their one-hour buckets are
 intersected with the window and requested-point sun below -10.
 `supported_seconds` measures the union of those intersections. `samples`
@@ -283,3 +288,7 @@ Sources: [NOAA product and fallback description](https://www.spaceweather.gov/pr
 ## Met Office warnings (staged, disabled)
 
 When enabled, plan, check and light read warnings.json. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
+
+## Stargazing outlook
+
+Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.

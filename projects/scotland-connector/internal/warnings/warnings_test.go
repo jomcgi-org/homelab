@@ -2,9 +2,13 @@ package warnings
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -204,5 +208,77 @@ func TestWarningExplanationBoundFailsClosedWithoutTruncatingWords(t *testing.T) 
 	v, why := Apply(s, "gr", now, now, now.Add(time.Hour), verdict.Go, "")
 	if v != verdict.Unknown || len(why) > MaxExplanationBytes || !strings.Contains(why, OfficialURL) || strings.Contains(why, i.Title) {
 		t.Fatal(v, len(why), why)
+	}
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func TestCollectorRealHTTPContractAndPartial(t *testing.T) {
+	now := stamp("2026-11-13T12:00:00Z")
+	for _, failure := range []string{"none", "status", "malformed", "timeout", "permanent redirect", "redirect", "age", "oversized"} {
+		t.Run(failure, func(t *testing.T) {
+			calls := 0
+			tr := transport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.URL.Scheme != "https" || r.URL.Host != "www.metoffice.gov.uk" || r.Header.Get("Authorization") != "" || r.Header.Get("If-None-Match") != "" || r.Header.Get("Cache-Control") != "no-cache" {
+					t.Fatal(r)
+				}
+				code := strings.TrimPrefix(r.URL.String(), FeedBase)
+				b, e := os.ReadFile("testdata/" + code + ".xml")
+				if e != nil {
+					t.Fatal(e)
+				}
+				status := 200
+				h := make(http.Header)
+				if code == "he" {
+					switch failure {
+					case "status":
+						status = 503
+					case "malformed":
+						b = []byte("<rss/>")
+					case "timeout":
+						return nil, context.DeadlineExceeded
+					case "permanent redirect":
+						status = http.StatusMovedPermanently
+						h.Set("Location", "https://evil.example/")
+					case "redirect":
+						status = 302
+						h.Set("Location", "https://evil.example/")
+					case "age":
+						h.Set("Age", "60")
+					case "oversized":
+						b = bytes.Repeat([]byte("x"), MaxFeedBytes+1)
+					}
+				}
+				return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
+			})
+			clock := now
+			s := Collect(context.Background(), tr, func() time.Time { clock = clock.Add(time.Second); return clock })
+			if calls != 6 || s.Regions[1].Complete != (failure == "none") {
+				t.Fatal(calls, s)
+			}
+			b, e := json.Marshal(s)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if failure == "none" {
+				golden, err := os.ReadFile("testdata/warnings.json")
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				var expected Snapshot
+				if err := json.Unmarshal(golden, &expected); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(s, &expected) {
+					t.Fatal("fixture snapshot differs")
+				}
+			}
+			if _, e := Parse(b); e != nil {
+				t.Fatal(e)
+			}
+		})
 	}
 }

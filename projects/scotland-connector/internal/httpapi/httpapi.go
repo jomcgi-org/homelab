@@ -27,6 +27,11 @@ var openAPI []byte
 //go:embed method.md
 var method []byte
 
+// Documents returns the same embedded documents served by the REST routes.
+func (h *Handler) Documents() (methodText, openAPIText string) {
+	return string(method), string(h.spec)
+}
+
 // Cache policies, each a pair: Cache-Control for browsers and other shared
 // caches, and Cloudflare-CDN-Cache-Control for the edge. Cloudflare treats
 // s-maxage as proxy-revalidate, which disables the stale directives, so the
@@ -73,6 +78,7 @@ type Handler struct {
 	log   *slog.Logger
 	mux   *http.ServeMux
 	// specURL is where the published OpenAPI document lives, for 404 hints.
+	spec    []byte
 	specURL string
 }
 
@@ -85,9 +91,11 @@ func New(svc *connector.Service, m *meter.Meter, log *slog.Logger, publicBaseURL
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{svc: svc, meter: m, log: log, mux: http.NewServeMux(), specURL: publicBaseURL + "/v1/openapi.json"}
+	h := &Handler{svc: svc, meter: m, log: log, mux: http.NewServeMux(), spec: spec, specURL: publicBaseURL + "/v1/openapi.json"}
 	h.mux.HandleFunc("GET /v1/plan", h.plan)
-	h.mux.HandleFunc("GET /v1/light", h.light)
+	h.mux.HandleFunc("GET /v1/outlook", h.skyQuery("outlook", h.svc.Outlook))
+	h.mux.HandleFunc("/v1/outlook", h.methodNotAllowed("GET"))
+	h.mux.HandleFunc("GET /v1/light", h.skyQuery("light", h.svc.Light))
 	h.mux.HandleFunc("/v1/light", h.methodNotAllowed("GET"))
 	h.mux.HandleFunc("POST /v1/check", h.check)
 	h.mux.HandleFunc("GET /v1/aurora", h.aurora)
@@ -145,6 +153,7 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 	p.MinLengthKm, err = floatParam(q.Get("min_length_km"), "min_length_km", err)
 	p.MaxLengthKm, err = floatParam(q.Get("max_length_km"), "max_length_km", err)
 	p.MaxAscentM, err = intParam(q.Get("max_ascent_m"), "max_ascent_m", err)
+	p.HillClass, p.HillName = q.Get("hill_class"), q.Get("hill_name")
 	p.MaxRainMMH, err = floatParam(q.Get("max_rain_mm_h"), "max_rain_mm_h", err)
 	p.MaxWindKmh, err = floatParam(q.Get("max_wind_kmh"), "max_wind_kmh", err)
 	p.MinTempC, err = floatParam(q.Get("min_temp_c"), "min_temp_c", err)
@@ -172,28 +181,48 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 	h.respond(w, r, "plan", start, env, err)
 }
 
-func (h *Handler) light(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
-	q := r.URL.Query()
-	var p connector.LightParams
-	var err error
-	if len(r.URL.RawQuery) > 1024 {
-		err = &connector.ParamError{Param: "query", Message: "query too large"}
-	}
-	for k, v := range q {
-		if (k != "lat" && k != "lon" && k != "radius_km" && k != "from" && k != "to") || len(v) != 1 {
-			err = &connector.ParamError{Param: k, Message: "unknown or repeated parameter"}
+func (h *Handler) skyQuery(name string, run func(connector.LightParams) (*connector.Envelope, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+
+		var p connector.LightParams
+		var err error
+		if len(r.URL.RawQuery) > 1024 {
+			h.respond(w, r, name, start, nil, &connector.ParamError{Param: "query", Message: "query too large"})
+			return
 		}
+		q, parseErr := url.ParseQuery(r.URL.RawQuery)
+		if parseErr != nil {
+			h.respond(w, r, name, start, nil, &connector.ParamError{Param: "query", Message: "malformed query"})
+			return
+		}
+		if name == "light" && q.Has("compact") {
+			switch q.Get("compact") {
+			case "true":
+				p.Compact = true
+			case "false":
+			default:
+				err = &connector.ParamError{Param: "compact", Message: "expected true or false"}
+			}
+		}
+		if name == "light" && q.Has("kinds") {
+			p.Kinds = strings.Split(q.Get("kinds"), ",")
+		}
+		for k, v := range q {
+			if (k != "lat" && k != "lon" && k != "radius_km" && k != "from" && k != "to" && (name != "light" || (k != "kinds" && k != "compact"))) || len(v) != 1 {
+				err = &connector.ParamError{Param: k, Message: "unknown or repeated parameter"}
+			}
+		}
+		p.Lat, err = floatParam(q.Get("lat"), "lat", err)
+		p.Lon, err = floatParam(q.Get("lon"), "lon", err)
+		p.RadiusKm, err = floatParam(q.Get("radius_km"), "radius_km", err)
+		p.From, p.To = strParam(q, "from"), strParam(q, "to")
+		var env *connector.Envelope
+		if err == nil {
+			env, err = run(p)
+		}
+		h.respond(w, r, name, start, env, err)
 	}
-	p.Lat, err = floatParam(q.Get("lat"), "lat", err)
-	p.Lon, err = floatParam(q.Get("lon"), "lon", err)
-	p.RadiusKm, err = floatParam(q.Get("radius_km"), "radius_km", err)
-	p.From, p.To = strParam(q, "from"), strParam(q, "to")
-	var env *connector.Envelope
-	if err == nil {
-		env, err = h.svc.Light(p)
-	}
-	h.respond(w, r, "light", start, env, err)
 }
 
 // maxCheckBody bounds a check request: ten items are well under 4 KiB.
@@ -280,6 +309,9 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, tool string, s
 			} else {
 				cacheControlError.set(w.Header())
 			}
+		case errors.Is(err, connector.ErrHillsDisabled):
+			body.Error.Code, body.Error.Message = "feature_not_enabled", err.Error()
+			noStore.set(w.Header())
 		case errors.Is(err, connector.ErrUnavailable):
 			status, outcome = http.StatusServiceUnavailable, "unavailable"
 			body.Error.Code, body.Error.Message = "unavailable", "forecast data is loading; retry shortly"

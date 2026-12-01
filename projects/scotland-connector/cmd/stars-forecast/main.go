@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 )
 
 type bucket struct {
@@ -91,6 +92,46 @@ func dataset[T any](ctx context.Context, b bucket, name string, meta map[string]
 	return key, b.PutReader(ctx, b.name, key, io.LimitReader(file, size), size, digest, "public, max-age=31536000, immutable")
 }
 
+// enrichPlaces reads a local WGS84 Open Names extract. Limit labels to
+// one grid spacing and break equidistant ties by name.
+func enrichPlaces(path string, rows []result, meta map[string]any) error {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var places []struct {
+		Name string   `json:"name"`
+		Lat  *float64 `json:"lat"`
+		Lon  *float64 `json:"lon"`
+	}
+	if err := json.Unmarshal(data, &places); err != nil {
+		return err
+	}
+	for _, p := range places {
+		if p.Name == "" || p.Lat == nil || p.Lon == nil || *p.Lat < -90 || *p.Lat > 90 || *p.Lon < -180 || *p.Lon > 180 {
+			return fmt.Errorf("invalid Open Names place %q", p.Name)
+		}
+	}
+	for i, row := range rows {
+		best := 5.0
+		name := ""
+		for _, p := range places {
+			km := stars.DistanceKm(row.Lat, row.Lon, *p.Lat, *p.Lon)
+			if km < best || (km == best && (name == "" || p.Name < name)) {
+				best, name = km, p.Name
+			}
+		}
+		if name != "" {
+			rows[i].NearbyPlace = name
+			meta["nearby_place_source"] = "OS Open Names. Contains OS data © Crown copyright and database right. Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)."
+		}
+	}
+	return nil
+}
+
 type counts struct {
 	Dark     int `json:"clear_dark_hours"`
 	Twilight int `json:"clear_twilight_hours"`
@@ -102,6 +143,7 @@ type window struct {
 }
 type result struct {
 	site
+	NearbyPlace string `json:"nearby_place,omitempty"`
 	counts
 	Fetched *string  `json:"forecast_fetched_at"`
 	Best    []window `json:"best_hours"`
@@ -365,11 +407,15 @@ func run(ctx context.Context, mode string) error {
 	}
 	files := map[string]string{}
 	payload := map[string]any{"total_sites": len(sites), "count": len(sites), "darkness": darkness, "fetched_at": latest}
+	if err := enrichPlaces(os.Getenv("OS_OPEN_NAMES_FILE"), sites, payload); err != nil {
+		return err
+	}
 	files["sites"], err = dataset(ctx, public, "sites", payload, sites)
 	if err != nil {
 		return err
 	}
 	delete(payload, "total_sites")
+	delete(payload, "nearby_place_source")
 
 	files["map"], err = dataset(ctx, public, "map", payload, maps)
 	if err != nil {

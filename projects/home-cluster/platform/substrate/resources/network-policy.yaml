@@ -96,6 +96,25 @@ spec:
     matchLabels:
       app: atelet
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: storage.googleapis.com
+              - matchName: ghcr.io
+              - matchName: pkg-containers.githubusercontent.com
+              - matchName: index.docker.io
+              - matchName: registry-1.docker.io
+              - matchName: auth.docker.io
+              - matchName: production.cloudflare.docker.com
+              - matchName: production.cloudfront.docker.com
+              - matchName: docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:
@@ -193,6 +212,30 @@ spec:
     matchLabels:
       app: atenet-egress
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: github.com
+              - matchName: api.cloudflare.com
+              - matchName: openrouter.ai
+              - matchName: api.anthropic.com
+              - matchName: api.abliteration.ai
+              - matchName: scotland-mcp.jomcgi.dev
+              - matchName: dl-cdn.alpinelinux.org
+              - matchName: get.helm.sh
+              - matchName: release-assets.githubusercontent.com
+              - matchName: registry.npmjs.org
+              - matchName: pypi.org
+              - matchName: files.pythonhosted.org
+              - matchName: codeload.github.com
+              - matchName: objects.githubusercontent.com
     - toEndpoints:
         - matchLabels:
             app: ate-api-server

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeComments fakes the conversation comment endpoints on
@@ -664,5 +665,82 @@ func TestGraphQLErrorBoundsItsReasons(t *testing.T) {
 	}
 	if errors.Is(err, errGitHubForbidden) {
 		t.Fatal("an untyped refusal passed for a forbidden one")
+	}
+}
+
+func TestConcurrentInlineReviews(t *testing.T) {
+	h, _, p := newCommentHarness(t)
+	head := strings.Repeat("a", 40)
+	key := strings.Repeat("1", 64)
+	reading := make(chan struct{})
+	release := make(chan struct{})
+	var first sync.Once
+	var mu sync.Mutex
+	var nodes []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/graphql":
+			var in struct{ Variables struct{ Number int } }
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+			}
+			var threads []map[string]any
+			if in.Variables.Number == 7 {
+				first.Do(func() { close(reading); <-release })
+				mu.Lock()
+				threads = append(threads, nodes...)
+				mu.Unlock()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"headRefOid": head, "reviewThreads": map[string]any{"nodes": threads}}}}})
+		case "/repos/example-org/homelab/pulls/7/reviews":
+			mu.Lock()
+			nodes = append(nodes, testThread("finding", bot, inlinePrefix+key+" -->\ntext", head))
+			mu.Unlock()
+			fmt.Fprint(w, `{"id":42}`)
+		case "/repos/example-org/homelab/pulls/8/reviews":
+			fmt.Fprint(w, `{"id":43}`)
+		default:
+			h.gh.Config.Handler.ServeHTTP(w, r)
+		}
+	}))
+	defer srv.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	h.minter.App.APIURL = srv.URL
+	send := func(number int) <-chan *httptest.ResponseRecorder {
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			body := fmt.Sprintf(`{"repository":"example-org/homelab","head":%q,"number":%d,"findings":[{"key":%q,"path":"a","start":1,"end":1,"body":"text"}]}`, head, number, key)
+			done <- doProxy(p, "POST", "/?inline=1", body)
+		}()
+		return done
+	}
+	check := func(done <-chan *httptest.ResponseRecorder) {
+		t.Helper()
+		select {
+		case w := <-done:
+			if w.Code != 200 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("inline update blocked")
+		}
+	}
+	a := send(7)
+	select {
+	case <-reading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first PR never reached thread listing")
+	}
+	b := send(7)
+	check(send(8))
+	unblock()
+	check(a)
+	check(b)
+	if len(nodes) != 1 {
+		t.Fatalf("created %d finding threads", len(nodes))
+	}
+	if len(p.inlineLocks) != 0 {
+		t.Fatalf("retained %d PR locks", len(p.inlineLocks))
 	}
 }

@@ -214,9 +214,13 @@ func (b *Bridge) operatorMessage(ctx context.Context, m Message) {
 // operatorTurn runs one operator turn in the thread's session. It recalls
 // and retains nothing: Bosun's channel memory stays out of the session.
 func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
+	record := turnRecord{outcome: "error"}
+	defer record.log(ctx, b, m)
 	l := b.Log.With("guild", m.GuildID, "thread", m.ChannelID, "message", m.ID)
 	s, err := b.Operator.Session(ctx, m.ChannelID)
 	if err != nil {
+		start := time.Now()
+		defer func() { record.reply = time.Since(start) }()
 		l.WarnContext(ctx, "operator session unavailable", "error", err)
 		b.reply(ctx, m, FailureReply(b.turnFailed(ctx, l, m, FailAgentOperator, err)))
 		return
@@ -226,8 +230,12 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 		earlier = b.restore(ctx, m)
 	}
 	// The operator Agent runs on the Codex harness, which takes no images.
-	answer, err := b.Operator.Turn(ctx, m.ChannelID, m.ID, OperatorPrompt(m, b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions), earlier))
+	start := time.Now()
+	answer, err := b.Operator.Turn(context.WithValue(ctx, turnRecordKey{}, &record), m.ChannelID, m.ID, OperatorPrompt(m, b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions), earlier))
+	record.agent = time.Since(start)
 	if err != nil {
+		start = time.Now()
+		defer func() { record.reply = time.Since(start) }()
 		reason := b.turnFailed(ctx, l, m, FailAgentOperator, err)
 		if reason == FailPolicyBlock {
 			b.block(m.ID) // A restored session leaves it out.
@@ -238,7 +246,11 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 		return
 	}
 	text, _, files := Visuals(ctx, b.Render, answer)
-	b.replyWith(ctx, m, text, files)
+	start = time.Now()
+	if b.replyWith(ctx, m, text, files) {
+		record.outcome = "reply"
+	}
+	record.reply = time.Since(start)
 }
 
 // OperatorLine is one of Joe's earlier messages in a session thread.

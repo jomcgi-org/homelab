@@ -19,6 +19,33 @@ MIRRORS = [
 ]
 
 
+def assert_declared_dns(egress):
+    destinations, dns = egress[:-1], egress[-1]
+    assert dns == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "kube-system",
+                    "k8s:k8s-app": "kube-dns",
+                }
+            }
+        ],
+        "toPorts": [
+            {
+                "ports": [{"port": "53", "protocol": "ANY"}],
+                "rules": {
+                    "dns": [
+                        entry
+                        for rule in destinations
+                        for entry in rule.get("toFQDNs", [])
+                    ]
+                },
+            }
+        ],
+    }
+    return destinations
+
+
 def test_public_consumer():
     config = yaml.safe_load((HERE / "values.yaml").read_text())
     assert list(config) == ["buckets", "workloads", "secrets", "healthAlertTest"]
@@ -232,7 +259,9 @@ def test_health_publisher_holds_no_factory_public_credential():
         "vaults/k8s-homelab/items/factory-health-cloudflare"
     )
     egress = docs["CiliumNetworkPolicy", "health"]["spec"]["egress"]
-    assert [rule["toPorts"][0]["ports"][0]["port"] for rule in egress] == [
+    assert [
+        rule["toPorts"][0]["ports"][0]["port"] for rule in assert_declared_dns(egress)
+    ] == [
         "6443",
         "443",
         "3900",

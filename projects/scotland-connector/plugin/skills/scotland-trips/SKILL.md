@@ -9,10 +9,15 @@ The `scotland` MCP server answers with `plan`, `check` and `light`, and
 `aurora` when it is listed. `check` answers each item with a verdict (`go`,
 `marginal`, `no` or `unknown`) and a one-line `why` in UK local time; `plan`
 lists only `go` and `marginal` options, and a day's `walk_note` or
-`stargazing_note` says why it has none. Lead with the verdict and the why;
+`stargazing_note` says why it has none. Report the plan's `data.hourly_until` once.
+Individual locations can have shorter coverage. Lead with the verdict and the why;
 they are written to be repeated. `light` has no verdict: it gives sunrise,
 sunset, twilight, golden and blue light, the moon and Milky Way windows for
-photographers and stargazers.
+photographers and stargazers. Pass `kinds` as an array for specific windows
+(e.g. `["golden", "blue"]`), or omit it for all seven kinds. Set `compact` to true for shorter replies. Otherwise use the RFC3339 boundaries and nested cloud verdict. In compact replies, add `from_s`
+and `until_s` as elapsed seconds to local midnight in Europe/London.
+Report the day’s `cloud_why` once. Partial and absent coverage mean unknown
+conditions for that window.
 
 ## plan or check
 
@@ -65,3 +70,7 @@ Size and effort go on `plan` as `max_duration_h`, `min_duration_h`,
 - Link each walk's `url` for the route; the connector does not carry route
   descriptions.
 - Credit the sources listed in the answer's `meta` when you summarise it.
+
+## Stargazing outlook
+
+Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.

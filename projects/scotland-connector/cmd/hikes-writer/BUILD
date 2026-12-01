@@ -6,6 +6,7 @@ go_library(
         "catalogue.go",
         "forecast.go",
         "main.go",
+        "roadworks.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/scotland-connector/cmd/hikes-writer",
     visibility = ["//visibility:private"],
@@ -25,7 +26,11 @@ go_binary(
 
 go_test(
     name = "hikes-writer_test",
-    srcs = ["writer_test.go"],
+    srcs = [
+        "roadworks_test.go",
+        "writer_test.go",
+    ],
+    data = glob(["testdata/**"]),
     embed = [":hikes-writer_lib"],
     deps = ["//projects/scotland-connector/internal/walks"],
 )

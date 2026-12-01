@@ -24,7 +24,9 @@ const darkScheme = () => matchMedia("(prefers-color-scheme: dark)");
 const baseStyle = () => (darkScheme().matches ? STYLES.dark : STYLES.light);
 
 export default function StarsMap(
-  props: MapData & { onSelect: (id: Site["id"] | null) => void },
+  props: MapData & {
+    onSelect: (id: Site["id"] | null, control: HTMLElement) => void;
+  },
 ) {
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<LibreMap | null>(null);
@@ -88,14 +90,15 @@ export default function StarsMap(
       "Arrow keys pan, plus and minus zoom, Enter selects a site at the map centre. The site list also opens site details.",
     );
     const keyboard = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onSelect.current(null);
+      if (event.key === "Escape") onSelect.current(null, canvas);
       if (event.key !== "Enter" || !instance.getLayer("stars-cells")) return;
       event.preventDefault();
       const feature = instance.queryRenderedFeatures(
         instance.project(instance.getCenter()),
         { layers: ["stars-cells"] },
       )[0];
-      if (feature) onSelect.current(feature.properties.id as Site["id"]);
+      if (feature)
+        onSelect.current(feature.properties.id as Site["id"], canvas);
     };
     canvas.addEventListener("keydown", keyboard);
     // A new base style drops the site cells, so each style load adds them.
@@ -121,7 +124,8 @@ export default function StarsMap(
     });
     instance.on("click", "stars-cells", (event) => {
       const feature = event.features?.[0];
-      if (feature) onSelect.current(feature.properties.id as Site["id"]);
+      if (feature)
+        onSelect.current(feature.properties.id as Site["id"], canvas);
     });
     watchMapHealth(instance, ["stars"], () => setFailed(true));
     // A scheme change loads the other base style. Its style.load adds the

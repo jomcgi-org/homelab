@@ -99,6 +99,7 @@ def test_factory_kustomize_images(application):
     [
         "../../factory/db/resources/cluster.yaml",
         "../../grimoire/data/resources/database.yaml",
+        "../../grimoire/deploy/recovery.yaml",
         "../../factory/kagent-postgres/resources/cluster.yaml",
     ],
 )
@@ -108,3 +109,20 @@ def test_postgres_operand_image(manifest):
     assert not (missing := [msg for doc in docs if doc for msg in violations(doc)]), (
         missing
     )
+
+
+@pytest.mark.parametrize("kind", ["Pod", "Cluster"])
+def test_tag_only_image_reference(kind):
+    image = {"reference": "example:v1"}
+    if kind == "Pod":
+        doc = {"kind": kind, "spec": {"volumes": [{"name": "data", "image": image}]}}
+    else:
+        doc = {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": kind,
+            "spec": {
+                "imageName": "postgres@sha256:" + "a" * 64,
+                "postgresql": {"extensions": [{"name": "vector", "image": image}]},
+            },
+        }
+    assert list(violations(doc)) == ["/: example:v1"]

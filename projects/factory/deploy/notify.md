@@ -57,3 +57,12 @@ Check connector logs for admission, send and tick errors. Compare
 If all slots are occupied, inspect those runs' task progress and lease
 deadlines. If slots are free, inspect the oldest runnable run and its latest
 send outcome. An accepted send or an empty runnable queue clears the alert.
+
+## FactoryUnresolvedPRCreate
+
+Find the work item ID in connector logs around the timestamp reported by
+`factory_connector_oldest_pr_create_timestamp_seconds`. Look for "opening the PR failed"
+and check GitHub for open and closed PRs on the item's branch. Check the connector's
+GitHub access if lookups are failing. Once the connector discovers and records the
+PR, its mark clears. If the branch still has no PR, escalate the work item and
+branch to the delivery owner before attempting another create.

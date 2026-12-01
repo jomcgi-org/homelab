@@ -111,6 +111,9 @@ func TestEnvelopeContract(t *testing.T) {
 		if edge := rec.Header().Get("Cloudflare-CDN-Cache-Control"); edge != CacheControl.edge || strings.Contains(edge, "s-maxage") {
 			t.Fatalf("%s: cache headers %v", url, rec.Header())
 		}
+		if cutoff := body["data"].(map[string]any)["hourly_until"]; cutoff != "2026-10-21T14:20:00Z" {
+			t.Fatalf("hourly_until = %v", cutoff)
+		}
 		checkMeta(t, url, body)
 	}
 	rec, body := postCheck(t, h, checkBody)
@@ -243,6 +246,18 @@ func TestUnavailableIsNotCached(t *testing.T) {
 	}
 }
 
+func TestHillFiltersReachBothRESTTools(t *testing.T) {
+	h := handler(true)
+	r, _ := get(t, h, "/v1/plan?lat=57&lon=-4&activities=walk&hill_class=Munro&hill_name=Ben%20Nevis")
+	if r.Code != http.StatusBadRequest || r.Header().Get("Retry-After") != "" || !strings.Contains(r.Body.String(), `"code":"feature_not_enabled"`) || !strings.Contains(r.Body.String(), "hill filters are not enabled") {
+		t.Fatal(r.Code, r.Body)
+	}
+	r, _ = postCheck(t, h, `{"items":[{"activity":"walk","date":"2026-10-20","walk_name":"Ben Nevis"}],"hill_class":"Munro","hill_name":"Ben Nevis"}`)
+	if r.Code != http.StatusBadRequest || r.Header().Get("Retry-After") != "" || !strings.Contains(r.Body.String(), `"code":"feature_not_enabled"`) || !strings.Contains(r.Body.String(), "hill filters are not enabled") {
+		t.Fatal(r.Code, r.Body)
+	}
+}
+
 func TestUnknownPathIs404(t *testing.T) {
 	for _, p := range []string{"/v1/sites", "/v1/dark-sky-windows", "/v1/walk-windows"} {
 		rec, body := get(t, handler(true), p)
@@ -253,18 +268,19 @@ func TestUnknownPathIs404(t *testing.T) {
 }
 
 type specSchema struct {
-	Type       any                   `json:"type"`
-	Ref        string                `json:"$ref"`
-	Minimum    *float64              `json:"minimum"`
-	Maximum    *float64              `json:"maximum"`
-	Default    any                   `json:"default"`
-	MaxLength  *int                  `json:"maxLength"`
-	MinItems   *int                  `json:"minItems"`
-	MaxItems   *int                  `json:"maxItems"`
-	Enum       []string              `json:"enum"`
-	Required   []string              `json:"required"`
-	Properties map[string]specSchema `json:"properties"`
-	Items      *specSchema           `json:"items"`
+	Description string                `json:"description"`
+	Type        any                   `json:"type"`
+	Ref         string                `json:"$ref"`
+	Minimum     *float64              `json:"minimum"`
+	Maximum     *float64              `json:"maximum"`
+	Default     any                   `json:"default"`
+	MaxLength   *int                  `json:"maxLength"`
+	MinItems    *int                  `json:"minItems"`
+	MaxItems    *int                  `json:"maxItems"`
+	Enum        []string              `json:"enum"`
+	Required    []string              `json:"required"`
+	Properties  map[string]specSchema `json:"properties"`
+	Items       *specSchema           `json:"items"`
 }
 
 // openapi.json is the published contract: its operations must be exactly
@@ -305,7 +321,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 		}
 	}
 	sort.Strings(ops)
-	if got := strings.Join(ops, ","); got != "GET /v1/aurora,GET /v1/light,GET /v1/method,GET /v1/openapi.json,GET /v1/plan,POST /v1/check" {
+	if got := strings.Join(ops, ","); got != "GET /v1/aurora,GET /v1/light,GET /v1/method,GET /v1/openapi.json,GET /v1/outlook,GET /v1/plan,POST /v1/check" {
 		t.Errorf("spec operations = %s", got)
 	}
 
@@ -350,6 +366,14 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			bounds(where, p.Schema, connector.MinTempLimitC, connector.MaxTempLimitC)
 		case "max_ascent_m":
 			bounds(where, p.Schema, 1, connector.MaxAscentM)
+		case "hill_class":
+			if strings.Join(p.Schema.Enum, ",") != "Munro,Munro Top,Corbett,Graham,Donald" {
+				t.Fatal(p.Schema)
+			}
+		case "hill_name":
+			if p.Schema.MaxLength == nil || *p.Schema.MaxLength != connector.MaxNameLength {
+				t.Fatal(p.Schema)
+			}
 		case "from":
 			if !strings.Contains(p.Description, fmt.Sprintf("up to %d days ahead", connector.MaxDaysAhead)) {
 				t.Errorf("%s description %q does not match the code's window", where, p.Description)
@@ -369,7 +393,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			t.Errorf("%s required = %v", where, p.Required)
 		}
 	}
-	if len(seen) != 15 {
+	if len(seen) != 17 {
 		t.Errorf("plan parameters = %v", seen)
 	}
 
@@ -439,11 +463,27 @@ func TestLightHTTPRoundTripAndCache(t *testing.T) {
 	if other.Code != 200 || other.Header().Get("ETag") == rec.Header().Get("ETag") {
 		t.Fatal("query cache isolation")
 	}
+	filtered, answer := get(t, h, url+"&kinds=civil,blue", "If-None-Match", rec.Header().Get("ETag"))
+	if filtered.Code != 200 || filtered.Header().Get("ETag") == rec.Header().Get("ETag") {
+		t.Fatal("filtered cache collision")
+	}
+	for _, day := range answer["data"].(map[string]any)["days"].([]any) {
+		windows := day.(map[string]any)["windows"].([]any)
+		if len(windows) != 4 {
+			t.Fatal(windows)
+		}
+		for _, raw := range windows {
+			kind := raw.(map[string]any)["kind"]
+			if kind != "civil_twilight" && kind != "blue" {
+				t.Fatal(kind)
+			}
+		}
+	}
 	missing, missingBody := get(t, handler(false), url)
 	if missing.Code != 200 || missingBody["data"].(map[string]any)["site"] != nil {
 		t.Fatal("astronomy unavailable without snapshot")
 	}
-	for _, suffix := range []string{"", "?lat=NaN&lon=-3.7", "?lat=57&lon=Inf", "?lat=57&lon=-4&radius_km=101", "?lat=57&lon=-4&lat=58", "?lat=57&lon=-4&from=no", "?lat=57&lon=-4&to=2026-10-26", "?lat=57&lon=-4&extra=1"} {
+	for _, suffix := range []string{"", "?lat=NaN&lon=-3.7", "?lat=57&lon=Inf", "?lat=57&lon=-4&radius_km=101", "?lat=57&lon=-4&lat=58", "?lat=57&lon=-4&from=no", "?lat=57&lon=-4&to=2026-10-26", "?lat=57&lon=-4&extra=1", "?lat=57&lon=-4&kinds=sunset", "?lat=57&lon=-4&kinds=", "?lat=57&lon=-4&kinds=%ZZ"} {
 		r, b := get(t, h, "/v1/light"+suffix)
 		if r.Code != 400 || b["error"] == nil || r.Header().Get("Cache-Control") != cacheControlError.browser || r.Header().Get("Cloudflare-CDN-Cache-Control") != cacheControlError.edge {
 			t.Fatal(suffix, r.Code, r.Header())
@@ -467,7 +507,16 @@ func TestLightOpenAPIResponse(t *testing.T) {
 	}
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	var validate func(any, map[string]any, string)
+	compact := false
 	validate = func(value any, s map[string]any, path string) {
+		if alternatives, ok := s["oneOf"].([]any); ok {
+			index := 0
+			if compact {
+				index = 1
+			}
+			validate(value, alternatives[index].(map[string]any), path)
+			return
+		}
 		if ref, ok := s["$ref"].(string); ok {
 			name := strings.TrimPrefix(ref, "#/components/schemas/")
 			target, ok := schemas[name].(map[string]any)
@@ -532,9 +581,12 @@ func TestLightOpenAPIResponse(t *testing.T) {
 	}
 	_, body := get(t, handler(true), "/v1/light?lat=57.3&lon=-3.7")
 	validate(body, schemas["LightResponse"].(map[string]any), "response")
+	compact = true
+	_, body = get(t, handler(true), "/v1/light?lat=57.3&lon=-3.7&compact=true")
+	validate(body, schemas["LightResponse"].(map[string]any), "response")
 	op := doc["paths"].(map[string]any)["/v1/light"].(map[string]any)["get"].(map[string]any)
 	params := op["parameters"].([]any)
-	if len(params) != 5 {
+	if len(params) != 7 {
 		t.Fatal(params)
 	}
 	for _, raw := range params {
@@ -608,5 +660,38 @@ func TestWarningsNoStoreAcrossTransitionsAndConditionalRequests(t *testing.T) {
 	rec, _ := get(t, h, "/v1/plan")
 	if rec.Code != 400 || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(rec.Code, rec.Header())
+	}
+}
+
+func TestOutlookRejectsLightOptions(t *testing.T) {
+	for _, option := range []string{"compact=true", "kinds=blue"} {
+		rec, _ := get(t, handler(true), "/v1/outlook?lat=57.3&lon=-3.7&"+option)
+		if rec.Code != 400 {
+			t.Fatalf("outlook %s: status %d", option, rec.Code)
+		}
+	}
+}
+
+func TestOutlookHTTPParity(t *testing.T) {
+	h := handler(true)
+	url := "/v1/outlook?lat=57.3&lon=-3.7&from=2026-10-19&to=2026-10-21"
+	rec, body := get(t, h, url)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	checkMeta(t, "outlook", body)
+	env, err := fixture.Service(true).Outlook(fixture.LightParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(env)
+	got, _ := json.Marshal(body)
+	var wantBody map[string]any
+	if err := json.Unmarshal(want, &wantBody); err != nil {
+		t.Fatal(err)
+	}
+	want, _ = json.Marshal(wantBody)
+	if string(want) != string(got) {
+		t.Fatal("REST differs from shared service")
 	}
 }

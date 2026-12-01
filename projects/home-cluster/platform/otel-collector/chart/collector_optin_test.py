@@ -738,7 +738,23 @@ def test_factory_node_agent_pipelines():
     _assert_pipelines_reference_defined_components(config)
 
     pipelines = config["service"]["pipelines"]
-    assert set(pipelines) == {"logs", "logs/audit", "metrics/node"}
+    assert set(pipelines) == {
+        "logs",
+        "logs/audit",
+        "logs/discord-turns",
+        "metrics/node",
+    }
+    turns = pipelines["logs/discord-turns"]
+    assert turns["exporters"] == pipelines["logs"]["exporters"]
+    assert turns["processors"][1:3] == ["transform/discord-turns", "transform/redact"]
+    assert turns["receivers"] == ["file_log/discord-turns"]
+    receiver = config["receivers"]["file_log/discord-turns"]
+    assert receiver["include"] == [
+        "/var/log/pods/factory-discord_discord-bridge-*_*/bridge/*.log"
+    ]
+    assert receiver["operators"][-1]["expr"] == (
+        'body.level != "INFO" or body.msg != "discord turn"'
+    )
     assert pipelines["logs/audit"]["receivers"] == ["file_log/audit"]
     assert config["receivers"]["file_log/audit"]["include"] == [
         "/var/log/k3s-audit/audit.log",

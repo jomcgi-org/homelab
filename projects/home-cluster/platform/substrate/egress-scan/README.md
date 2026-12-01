@@ -144,13 +144,14 @@ only, not this.
 
 ## Alerts
 
-Three warning alerts in `prometheus/resources/rules.yml` read these metrics.
+Four warning alerts in `prometheus/resources/rules.yml` read these metrics.
 Each clears within 5 min of the last event.
 
 | Alert | Fires when | First step |
 | --- | --- | --- |
 | `EgressScanDetectorFailing` | `detector_failures_total` grew in the last 5 min. The `reason` label says why | `timeout` or `budget`: check the Handler latency panel and the pod CPU. `oversize`: a request body was over the size limit. `error` or `panic`: read the scanner logs |
 | `EgressScanBlockSpike` | 5 or more `class="block"` findings for one route in 5 min. It counts in observe mode too | Open the dashboard panels Block findings by route and Block findings by source. Do not read request content from the logs: it is not logged |
+| `EgressScanCapacityLimited` | The cluster-wide capacity refusal counter shows an increase in every rolling 5 min window for 5 min | Check the capacity_limited series in Checks without a verdict. Compare request volume and handler latency to see whether more requests arrived or scans took longer. [Open panel](https://factory-grafana.jomcgi.dev/d/egress-scanning/egress-scanning?viewPanel=24) |
 | `EgressScanScrapeDown` | Fewer than 2 scanner pods (the chart replica count) answer the scrape for 5 min. A pod that is not running has no target, so it counts too | Check that both pods in `ate-system` are ready. The port is 9090. Change the alert when the replica count changes |
 
 The failure counter starts at the first failure, so Prometheus does not see

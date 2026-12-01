@@ -1,5 +1,7 @@
 // Compiled-page acceptance: pnpm build && pnpm test:browser.
 import assert from "node:assert/strict";
+import { BUDGET_BYTES } from "./budget.mjs";
+import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -139,7 +141,7 @@ try {
       await page.clock.install({ time: now });
       const requests = [],
         errors = [];
-      page.on("request", (r) => requests.push(r.url()));
+      context.on("request", (r) => requests.push(r.url()));
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => {
         if (m.type() === "error") errors.push(m.text());
@@ -236,6 +238,32 @@ try {
         !requests.some((url) => /\/historyMap-/.test(url)),
         "history loaded before the Historical view",
       );
+      await page.locator("canvas.maplibregl-canvas").waitFor();
+      await expect.poll(() => servedTiles).toBeGreaterThan(0);
+      await expect
+        .poll(() =>
+          requests.some((url) =>
+            /\/assets\/maplibre-gl-worker-csp2-[\w-]+\.js$/.test(url),
+          ),
+        )
+        .toBe(true);
+      await page.waitForLoadState("networkidle");
+      const scriptsLoaded = new Set(
+        requests
+          .map((url) => new URL(url))
+          .filter(
+            (url) => url.origin === origin && url.pathname.endsWith(".js"),
+          )
+          .map((url) => url.pathname),
+      );
+      let bytes = 0;
+      for (const path of scriptsLoaded)
+        bytes += gzipSync(await readFile(join(root, path))).length;
+      console.log(`Stars cold visit: ${bytes} gzipped bytes`);
+      assert.ok(
+        bytes <= BUDGET_BYTES,
+        `Stars loaded ${bytes} bytes before input`,
+      );
       await page.addScriptTag({ url: `${origin}/axe.js` });
       const check = async (state) => {
         const result = await page.evaluate(() => window.axe.run(document));
@@ -288,7 +316,12 @@ try {
       await expect(firstSite).toHaveText("Site 2");
       await button("Historical").click();
       await button("February").click();
-      await button("Site 1").click();
+      await button("Site 1").press("Enter");
+      await expect(
+        page.getByRole("heading", { name: "Site 1", exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(button("Close site card")).toBeFocused();
       await expect(page.locator(".stars-month-chart rect")).toHaveCount(12);
       await expect(page.locator(".stars-metrics dd").first()).toHaveText("2");
       await button("March").click();
@@ -299,7 +332,14 @@ try {
         1,
       );
       await check("history card and month filter");
-      await button("Close site card").click();
+      await button("Close site card").press("Enter");
+      await expect(button("Site 1")).toBeFocused();
+      await button("Site 1").press("Enter");
+      await button("Next sites").press("Enter");
+      await expect(button("Site 1")).toHaveCount(0);
+      await button("Close site card").press("Enter");
+      await expect(page.locator("#stars-sites-heading")).toBeFocused();
+      await button("Previous sites").press("Enter");
       await page.locator("canvas.maplibregl-canvas").waitFor();
       await check("map");
       assert.ok(
@@ -321,7 +361,8 @@ try {
       await expect(page.getByText(/The map could not load/)).toBeHidden();
       await check("keyboard map selection");
       // A scheme change loads the other base style and keeps the site cells.
-      await button("Close site card").click();
+      await button("Close site card").press("Enter");
+      await expect(page.locator("canvas.maplibregl-canvas")).toBeFocused();
       await page.emulateMedia({ colorScheme: other });
       await expect.poll(() => requests.includes(style(other))).toBe(true);
       await expect(async () => {

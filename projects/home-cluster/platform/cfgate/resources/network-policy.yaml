@@ -8,6 +8,17 @@ spec:
     matchLabels:
       control-plane: controller-manager
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.cloudflare.com
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:
@@ -35,6 +46,20 @@ spec:
       app.kubernetes.io/name: cloudflared
       app.kubernetes.io/managed-by: cfgate
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.cloudflare.com
+              - matchName: _v2-origintunneld._tcp.argotunnel.com
+              - matchName: region1.v2.argotunnel.com
+              - matchName: region2.v2.argotunnel.com
     # Tunnel edge: region1/region2.v2.argotunnel.com on 7844 over QUIC (UDP)
     # or HTTP/2. cloudflared resolves these once at start and reconnects to the
     # cached addresses, so a toFQDNs rule loses them; Cloudflare publishes the

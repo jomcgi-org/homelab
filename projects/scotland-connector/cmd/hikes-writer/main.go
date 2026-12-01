@@ -139,6 +139,9 @@ func merge(data *snapshot, updates []walk) {
 	added := 0
 	for _, w := range updates {
 		if i, ok := index[w.ID]; ok {
+			if w.SummitNames == nil {
+				w.SummitNames = data.Walks[i].SummitNames
+			}
 			w.Fetched = data.Walks[i].Fetched
 			w.Hours = data.Walks[i].Hours
 			data.Walks[i] = w
@@ -314,6 +317,12 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "roadworks" {
+		if err := roadworks(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) != 2 {
 		log.Fatal("expected bootstrap, catalogue, refresh or prune")
 	}

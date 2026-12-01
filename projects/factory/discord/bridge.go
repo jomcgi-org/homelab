@@ -221,9 +221,10 @@ type SessionAgent interface {
 
 // notice is a fixed reply sent off the gateway's reader.
 type notice struct {
-	m     Message
-	text  string
-	files []File
+	limited bool
+	m       Message
+	text    string
+	files   []File
 }
 
 // SetBot records the bot's own user from READY.
@@ -320,7 +321,7 @@ func (b *Bridge) queueTurn(ctx context.Context, notices chan notice, m Message, 
 	}
 	b.mu.Unlock()
 	if !allowed {
-		b.queueNotice(ctx, notices, m, b.noticeFor(m, LimitedReply(retry)))
+		b.sendNotice(ctx, notices, notice{m: m, text: b.noticeFor(m, LimitedReply(retry)), limited: true})
 		return false
 	}
 	return b.enqueue(ctx, notices, q, m)
@@ -370,7 +371,7 @@ func (b *Bridge) enqueue(ctx context.Context, notices chan notice, q chan Messag
 		return true
 	default:
 		b.track(-1)
-		b.queueNotice(ctx, notices, m, b.noticeFor(m, ReplyBusy))
+		b.sendNotice(ctx, notices, notice{m: m, text: b.noticeFor(m, ReplyBusy), limited: true})
 		return false
 	}
 }
@@ -455,12 +456,19 @@ func (b *Bridge) queueNotice(ctx context.Context, notices chan notice, m Message
 
 // queueNoticeFiles queues a fixed reply with images, such as a gloves GIF.
 func (b *Bridge) queueNoticeFiles(ctx context.Context, notices chan notice, m Message, text string, files []File) {
+	b.sendNotice(ctx, notices, notice{m: m, text: text, files: files})
+}
+
+func (b *Bridge) sendNotice(ctx context.Context, notices chan notice, n notice) {
 	b.track(1)
 	select {
-	case notices <- notice{m, text, files}:
+	case notices <- n:
 	default:
 		b.track(-1)
-		b.Log.WarnContext(ctx, "notice dropped", "channel", m.ChannelID, "message", m.ID)
+		if n.limited {
+			(&turnRecord{outcome: "limit"}).log(ctx, b, n.m)
+		}
+		b.Log.WarnContext(ctx, "notice dropped", "channel", n.m.ChannelID, "message", n.m.ID)
 	}
 }
 
@@ -473,7 +481,11 @@ func (b *Bridge) notify(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case n := <-b.notices:
+			start := time.Now()
 			b.replyWith(ctx, n.m, n.text, n.files)
+			if n.limited {
+				(&turnRecord{outcome: "limit", reply: time.Since(start)}).log(ctx, b, n.m)
+			}
 			b.track(-1)
 		}
 	}
@@ -528,12 +540,33 @@ func (b *Bridge) typing(ctx context.Context, channelID string) (stop func()) {
 	return func() { cancel(); <-done }
 }
 
+type turnRecord struct {
+	outcome                      string
+	recall, agent, retain, reply time.Duration
+	model                        string
+	tokens                       []slog.Attr
+}
+
+type turnRecordKey struct{}
+
+func (r *turnRecord) log(ctx context.Context, b *Bridge, m Message) {
+	fields := []slog.Attr{
+		slog.String("guild", m.GuildID), slog.String("channel", m.ChannelID),
+		slog.String("outcome", r.outcome), slog.Int64("recall_ms", r.recall.Milliseconds()),
+		slog.Int64("agent_ms", r.agent.Milliseconds()), slog.Int64("retain_ms", r.retain.Milliseconds()),
+		slog.Int64("reply_ms", r.reply.Milliseconds()), slog.String("model", r.model),
+	}
+	b.Log.LogAttrs(ctx, slog.LevelInfo, "discord turn", append(fields, r.tokens...)...)
+}
+
 // Turn runs one turn for an accepted message. A gloves-off turn
 // (unsafe.go) gets the same prompt, tools and actions on the gloves-off
 // agent, and stays one-way (Joe, 2026-11-29, HOME-938): it remembers,
 // retains and ingests nothing, and every message it posts carries the
 // gloves-off footer, so no normal turn, seed or history reader reads it.
 func (b *Bridge) Turn(ctx context.Context, m Message) {
+	record := turnRecord{outcome: "error"}
+	defer record.log(ctx, b, m)
 	b.Places.Learn(m.GuildID, m.Users()...)
 	w, gloves := b.unsafeWindowOf(m.ID)
 	blocked := false
@@ -624,7 +657,9 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	var err error
 	if q := recallQuery(text, m, since); q != "" {
 		// Recall only reads the bank, so a gloves-off turn recalls too.
+		start := time.Now()
 		memories, err = b.Memory.Recall(ctx, m.GuildID, q)
+		record.recall = time.Since(start)
 		if err != nil {
 			// Answer without memory rather than not at all.
 			l.WarnContext(ctx, "recall failed", "error", err)
@@ -652,16 +687,23 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		prompt = SeedNote + "\n\n" + prompt // Trusted, as note is.
 	}
 	var answer string
+	agentCtx := context.WithValue(ctx, turnRecordKey{}, &record)
+	start := time.Now()
 	attempt := 0
 	switch {
 	case gloves:
 		attempt = b.takeAttempt(m.ID)
-		answer, err = agent.Turn(ctx, key, attemptID(m.ID, attempt), prompt)
+		answer, err = agent.Turn(agentCtx, key, attemptID(m.ID, attempt), prompt)
 	case agent != nil:
 		// Each channel, a thread included, is one session (Joe, 2026-11-27).
-		answer, err = agent.Turn(ctx, key, m.ID, prompt, images...)
+		answer, err = agent.Turn(agentCtx, key, m.ID, prompt, images...)
 	default:
-		answer, err = b.Agent.Turn(ctx, m.ID, prompt)
+		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
+	}
+	record.agent = time.Since(start)
+	if err != nil {
+		start = time.Now()
+		defer func() { record.reply = time.Since(start) }()
 	}
 	if session != "" {
 		b.SessionPlaces.Record(session, SessionPlace{Server: m.GuildID, Channel: m.ChannelID})
@@ -719,7 +761,11 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	answer, poll := Polls(answer)
 	shown, memo, files := Visuals(ctx, b.Render, answer)
 	shown, _ = PlacePoll(shown, "", nil)
+	start = time.Now()
 	done, posted := b.deliver(ctx, l, actor, m, turnTargets(m, since), acts, shown, files, poll, footer)
+	if posted.text || posted.poll || done.Any() {
+		record.outcome = "reply"
+	}
 	if poll != nil && !posted.poll {
 		poll = nil // Memory names only a poll that Discord posted.
 	}
@@ -731,6 +777,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			b.reply(ctx, m, b.noticeFor(m, ReplyActionFailed))
 		}
 	}
+	record.reply = time.Since(start)
 	if gloves {
 		return // One-way: no retain and no ingest (HOME-938).
 	}
@@ -743,6 +790,8 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		at = b.now()
 	}
 	reply := "Bosun (" + b.now().UTC().Format(time.RFC3339) + "): " + answer
+	start = time.Now()
+	defer func() { record.retain = time.Since(start) }()
 	if ingesting {
 		// The tagged message itself was ingested; only the reply is new.
 		b.Ingest.Add(m.GuildID, m.ChannelID, "", b.now(), reply)
@@ -759,10 +808,12 @@ func (b *Bridge) reply(ctx context.Context, m Message, text string) {
 }
 
 // replyWith answers m with text and any rendered images.
-func (b *Bridge) replyWith(ctx context.Context, m Message, text string, files []File) {
+func (b *Bridge) replyWith(ctx context.Context, m Message, text string, files []File) bool {
 	if err := b.Replies.Send(ctx, m.ChannelID, WithImages(NewReply(text, m.ID), text, files)); err != nil {
 		b.Log.WarnContext(ctx, "reply failed", "channel", m.ChannelID, "message", m.ID, "error", err)
+		return false
 	}
+	return true
 }
 
 // delivered is what a turn's delivery posted.

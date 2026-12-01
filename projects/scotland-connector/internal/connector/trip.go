@@ -28,7 +28,13 @@ func (s *Service) walks() *walks.Dataset {
 	if s.Walks == nil {
 		return nil
 	}
-	return s.Walks.Current()
+	ds := s.Walks.Current()
+	if ds != nil && s.Hills != nil {
+		if hills := s.Hills.Current(); hills != nil {
+			return s.hillCache.join(ds, hills)
+		}
+	}
+	return ds
 }
 
 // SlotOut is a walk's best slot on a day and the weather across its good
@@ -82,6 +88,7 @@ type WalkFacts struct {
 
 // WalkOption is one walk on one day.
 type WalkOption struct {
+	Hills []walks.HillMatch `json:"hills,omitempty"`
 	WalkFacts
 	FromPointKm *float64        `json:"from_point_km,omitempty"`
 	Verdict     verdict.Verdict `json:"verdict"`
@@ -97,6 +104,7 @@ type WalkOption struct {
 // SiteFacts identify a dark-sky site: a road-accessible point in the darkest
 // light-pollution zones.
 type SiteFacts struct {
+	NearbyPlace    string  `json:"nearby_place,omitempty"`
 	SiteID         string  `json:"site_id"`
 	Lat            float64 `json:"lat"`
 	Lon            float64 `json:"lon"`
@@ -116,6 +124,15 @@ type NightOption struct {
 	ClearUntil   *string         `json:"clear_until"`
 	ClearDark    int             `json:"clear_dark_hours"`
 	MoonlessDark int             `json:"moonless_clear_dark_hours"`
+}
+
+func hasNearbyPlace(options []NightOption) bool {
+	for _, option := range options {
+		if option.NearbyPlace != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // SkyOut is the sun and moon for a day at a place.
@@ -214,7 +231,7 @@ func walkOption(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, ask 
 	d := ds.DayWithin(w, day, now, ask.lim)
 	a := w.Assess(d, ds.HourlyUntil)
 	a.Verdict, a.Why = ask.warnings.walk(day, w, a)
-	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why}
+	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills}
 	good := 0.0
 	if a.Verdict == verdict.Go || a.Verdict == verdict.Marginal {
 		o.StartFrom, o.StartBy, o.Slot = timep(a.StartFrom), timep(a.StartBy), slotOut(&d, ask.hours)
@@ -294,7 +311,7 @@ func (l WeatherLimits) walks() walks.Limits {
 }
 
 func siteFacts(site *stars.Site, c *stars.Climate) SiteFacts {
-	f := SiteFacts{SiteID: site.ID, Lat: site.Lat, Lon: site.Lon, LightPollution: site.LPZone}
+	f := SiteFacts{NearbyPlace: site.NearbyPlace, SiteID: site.ID, Lat: site.Lat, Lon: site.Lon, LightPollution: site.LPZone}
 	if c != nil && c.Dark > 0 {
 		odds := round(float64(c.ClearDark)/float64(c.Dark), 3)
 		f.ClearSkyOdds = &odds
@@ -303,10 +320,10 @@ func siteFacts(site *stars.Site, c *stars.Climate) SiteFacts {
 }
 
 // nightOption assesses one window (a site on one night).
-func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time, screens ...*warningScreen) (NightOption, float64) {
+func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time, screen *warningScreen, options ...stars.NightAssessmentOptions) (NightOption, float64) {
 	n := &w.Nights[0]
-	a := ds.AssessNight(w.Site, n, night, now, w.Climate)
-	a.Verdict, a.Why = firstScreen(screens).apply(w.Site.WarningRegion, night, true, a.Verdict, a.Why)
+	a := ds.AssessNight(w.Site, n, night, now, w.Climate, options...)
+	a.Verdict, a.Why = screen.apply(w.Site.WarningRegion, night, true, a.Verdict, a.Why)
 	o := NightOption{
 		SiteFacts: siteFacts(w.Site, w.Climate), FromPointKm: round(w.DistanceKm, 1),
 		Verdict: a.Verdict, Why: a.Why, ClearDark: n.ClearDark, MoonlessDark: n.MoonlessDark,
@@ -321,12 +338,12 @@ func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time,
 }
 
 // siteNight assesses one site on one night, with its distance from a point.
-func siteNight(ds *stars.Dataset, site *stars.Site, lat, lon float64, night int32, now time.Time, screens ...*warningScreen) (NightOption, bool) {
+func siteNight(ds *stars.Dataset, site *stars.Site, lat, lon float64, night int32, now time.Time, screen *warningScreen, options ...stars.NightAssessmentOptions) (NightOption, bool) {
 	ws := ds.Windows(stars.WindowsQuery{SiteID: site.ID, Lat: site.Lat, Lon: site.Lon, RadiusKm: 0.01, Nights: 1, Night: night, Limit: 1, Now: now})
 	if len(ws) == 0 || ws[0].Site != site {
 		return NightOption{}, false
 	}
-	o, _ := nightOption(ds, &ws[0], night, now, screens...)
+	o, _ := nightOption(ds, &ws[0], night, now, screen, options...)
 	o.FromPointKm = round(stars.DistanceKm(lat, lon, site.Lat, site.Lon), 1)
 	return o, true
 }

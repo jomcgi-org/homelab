@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -112,6 +113,31 @@ def test_declared_paths_service_api_and_peers(chart):
         },
     )
     golden("declared", objects(render(chart, config)))
+
+
+def test_preflight_workload_scope(chart):
+    config = values()
+    config["workloads"]["client"] = copy.deepcopy(config["workloads"]["app"])
+    config["workloads"]["client"]["network"] = {
+        "egress": [{"peer": "api", "fqdn": "api.example.org", "port": 443}]
+    }
+    docs = objects(render(chart, config))
+    # Probe the peerless workload for accidental DNS coverage of the same name.
+    docs["CiliumNetworkPolicy/app"]["spec"].setdefault("egress", []).append(
+        {"toFQDNs": [{"matchName": "api.example.org"}]}
+    )
+    script = HERE.parents[2] / "home-cluster/platform/network-policy/dns_preflight.py"
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        input=yaml.safe_dump_all(docs.values()),
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.splitlines() == [
+        "default\tapp\tapi.example.org\tmissing",
+        "default\tclient\tapi.example.org\texplicit",
+    ]
+    assert result.returncode == 1
 
 
 def test_exceptions(chart):
@@ -397,6 +423,11 @@ def test_public_bucket_defaults(chart):
     container = mirror_container(docs)
     # The executable shell is exercised below; the golden pins the resources.
     container["command"][2] = "<mirror-script>"
+    policy = docs["CiliumNetworkPolicy/consumer-factory-public-mirror"]["spec"]
+    dns = policy["egress"][-1]["toPorts"][0]["rules"]["dns"]
+    garage = ".".join(("garage", "garage", "svc", "cluster.local"))
+    assert dns[1] == {"matchName": garage}
+    dns[1]["matchName"] = "<garage-service-fqdn>"
     golden("buckets", docs)
 
 

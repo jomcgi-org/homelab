@@ -71,6 +71,9 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: kube-state-metrics
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app.kubernetes.io/name: ate-exporter
+        - matchLabels:
             app.kubernetes.io/name: health-exporter
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: capacity-forecast
@@ -229,6 +232,17 @@ spec:
   egress:
     - toEndpoints:
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: discord.com
+    - toEndpoints:
+        - matchLabels:
             app.kubernetes.io/name: alert-relay
       toPorts:
         - ports:
@@ -290,6 +304,17 @@ spec:
   egress:
     - toEndpoints:
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: discord.com
+    - toEndpoints:
+        - matchLabels:
             app.kubernetes.io/name: prometheus
       toPorts:
         - ports:
@@ -323,6 +348,17 @@ spec:
             - port: "8080"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: factory-data.jomcgi.dev
     # The public health file only (HOME-415).
     - toFQDNs:
         - matchName: factory-data.jomcgi.dev
@@ -351,10 +387,42 @@ spec:
             - port: "8080"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.cloudflare.com
     # Cloudflare's trace page only (HOME-634).
     - toFQDNs:
         - matchName: api.cloudflare.com
       toPorts:
         - ports:
             - port: "443"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ate-exporter
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: ate-exporter
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "8080"
               protocol: TCP

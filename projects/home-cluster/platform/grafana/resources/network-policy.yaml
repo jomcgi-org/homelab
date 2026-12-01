@@ -31,6 +31,17 @@ spec:
             - port: "3000"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: factory-auth.jomcgi.dev
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:

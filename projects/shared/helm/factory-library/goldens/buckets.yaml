@@ -330,7 +330,8 @@ CiliumNetworkPolicy/consumer-factory-public-mirror:
           protocol: ANY
         rules:
           dns:
-          - matchPattern: '*'
+          - matchName: 7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com
+          - matchName: <garage-service-fqdn>
 OnePasswordItem/consumer-factory-public-mirror-r2:
   apiVersion: onepassword.com/v1
   kind: OnePasswordItem
