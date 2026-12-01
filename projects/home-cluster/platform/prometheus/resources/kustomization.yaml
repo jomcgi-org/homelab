@@ -49,6 +49,6 @@ configMapGenerator:
     files:
       - cloudflare_exporter.py
   - name: ate-exporter
-    namespace: prometheus
+    namespace: ate-system
     files:
       - ate_exporter.py

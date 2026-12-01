@@ -71,6 +71,7 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: kube-state-metrics
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
             app.kubernetes.io/name: ate-exporter
         - matchLabels:
             app.kubernetes.io/name: health-exporter
@@ -365,7 +366,7 @@ apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: ate-exporter
-  namespace: prometheus
+  namespace: ate-system
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
@@ -375,6 +376,7 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
             app.kubernetes.io/name: prometheus
       toPorts:
         - ports:

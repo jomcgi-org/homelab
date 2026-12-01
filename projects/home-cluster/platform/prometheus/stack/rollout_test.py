@@ -56,6 +56,21 @@ def test_receiver_cutover(tmp_path):
         == "discord"
     )
     desired = render(kustomize, "build", stack)
+    # ATE already admits hostPath for its node agent (nodes/pod-security.yaml).
+    exporter = next(
+        doc
+        for doc in desired
+        if doc["kind"] == "DaemonSet" and doc["metadata"]["name"] == "ate-exporter"
+    )
+    assert exporter["metadata"]["namespace"] == "ate-system"
+    volumes = exporter["spec"]["template"]["spec"]["volumes"]
+    script = next(v["configMap"]["name"] for v in volumes if "configMap" in v)
+    assert any(
+        doc["kind"] == "ConfigMap"
+        and doc["metadata"]["namespace"] == "ate-system"
+        and doc["metadata"]["name"] == script
+        for doc in desired
+    )
     config = alertmanager_config(desired)
     assert config["route"]["receiver"] == "relay"
     assert_grant_inhibitions(config)
