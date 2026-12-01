@@ -324,3 +324,35 @@ When enabled, plan, check and light read warnings.json. Each walk or site fixtur
 ## Stargazing outlook
 
 Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.
+
+## Planned roadworks near walk starts
+
+When enabled, plan and check add `road_note` for Scottish A/trunk-road closures,
+including motorways, and explicit `Convoy Working` activities listed in the
+Scottish Road Works Register. Roads qualify when the street name starts with
+an A or M number (with an optional `t` suffix), or contains `trunk road`.
+Portable traffic lights alone do not qualify. A match is within 5 km straight-line
+distance of the walk start to the
+provider's plotted location. There is no approach-route or last-road routing
+and no route graph. Notes never affect weather verdicts, ranking or eligibility.
+Check applies the same rule to nearby alternatives and each listed other date.
+
+The requested date is a Europe/London civil date, including daylight-saving
+changes. Start and end are the provider's expected window, with both civil
+dates included. Equal timestamps and a same-date midnight end before a daytime
+start occur in the export. These are single-day windows. A listed multi-week
+range does not mean a continuous closure. Notes retain source reference,
+phase, status, UTC timestamps, location and the full free-text description,
+including overnight restrictions and amnesties. Up to three activities appear
+in stable identity order; `truncated` reports additional matches.
+
+“Planned works listed; check Traffic Scotland on the day.” The daily register
+can lag reality. It excludes unplanned incidents, landslips and crashes from
+this coverage; emergency and urgent categories are filtered out. Missing
+notes never mean roads are open. The optional feed stays outside readiness.
+Invalid, missing, unsupported, future-dated or source data aged 36 hours or
+more produces no notes. Failed polls and conditional 304s preserve source
+clocks. Plan validators include the snapshot digest and freshness state.
+
+Source: [Scottish Road Works Commissioner, SRWR open data](https://roadworks.scot/opendata),
+under [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).

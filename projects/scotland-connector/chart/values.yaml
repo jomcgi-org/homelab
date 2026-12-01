@@ -91,6 +91,8 @@ config:
   warningsKey: warnings.json
   ukvEnabled: false
   summitsKey: summits.json
+  roadworksEnabled: false
+  roadworksKey: roadworks.json
   hillsEnabled: false
   hillsKey: hills.json
   auroraKey: aurora.json

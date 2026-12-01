@@ -890,6 +890,7 @@ this table when the work ships or the issue closes without it.
 
 | Direction                                         | Tracks | State       |
 | ------------------------------------------------- | ------ | ----------- |
+| Planned SRWR road notes near walk starts | #7529 | repository staged off; activation and live acceptance pending |
 | Meter export to Honeycomb, unit price table       | #7245  | not started |
 | Uncapped connector snapshot from the materializer | #7246  | staged off, live acceptance pending |
 | Egress NetworkPolicy enabled                      | #7248  | staged off  |
@@ -902,3 +903,31 @@ this table when the work ships or the issue closes without it.
 ## Stargazing outlook
 
 Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.
+
+## Planned roadworks are staged
+
+Refs #7529. The optional independent `RoadworksStore` conditionally reads
+`stars/roadworks.json`, schema version 1, without gating readiness. Both REST
+and MCP use the same post-selection annotation of plan walks, checked walks,
+nearby alternatives and other dates. A/trunk-road closures, including motorways,
+and explicit convoys match within 5 km of each walk start, using provider plotted
+coordinates and
+inclusive expected-window Europe/London civil dates. No route graph is used.
+Weather verdicts, ranking and eligibility are unchanged. The public method
+records source lag, overnight free text, exclusions and OGL v3 attribution.
+Both producer and consumer identify roads by an initial A or M number with an
+optional `t` suffix, or the words `trunk road` in the provider's street name.
+
+The consumer accepts at most 4 MiB and 5,000 activities, validates replacements
+before atomic publication, and preserves last-good data and clocks across
+failed polls and 304s. Future clocks suppress notes; source age at 36 hours
+suppresses notes. Plan validators include the content digest and exact freshness
+transitions. Notes carry at most three activities in stable identity order,
+with a truncation flag. Absence never means roads are open.
+
+**Why.** Nightly data needs enough tolerance for one late refresh without
+allowing a repeatedly failing poll to renew old claims. A 36-hour source-clock
+limit provides that bound. Straight-line proximity is useful with the walk
+start points already available; routing needs a separate graph and acceptance.
+
+`ROADWORKS_ENABLED` defaults false and is explicitly false in deployed values.

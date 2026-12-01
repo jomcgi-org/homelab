@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/aurora"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/roadworks"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/summits"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
@@ -134,6 +135,7 @@ type Service struct {
 	Hills        interface{ Current() *walks.HillDataset }
 	UKVEnabled   bool
 	SummitData   interface{ Current() *summits.Snapshot }
+	RoadworksData interface{ Current() *roadworks.Snapshot }
 	// MethodURL is published in every envelope.
 	MethodURL string
 	Now       func() time.Time
