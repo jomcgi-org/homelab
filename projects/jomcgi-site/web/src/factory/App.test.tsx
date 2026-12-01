@@ -616,3 +616,44 @@ it("lists a PR from the snapshot before it has events, with its title as text", 
     "https://github.com/jomcgi-org/homelab/pull/12",
   );
 });
+
+it("keeps an open session fold open when a refresh adds an earlier event", async () => {
+  const snapshot = await fixtureSnapshot();
+  const issue = snapshot.issues["DEMO-104"]!;
+  const session = snapshot.sessions["demo-build"]!;
+  const turn = session.turns.find((entry) => !entry.withheld)!;
+  const sessionEvent = {
+    kind: "session" as const,
+    at: "2030-05-01T06:00:00Z",
+    text: "Session turn",
+    sessionId: "demo-build",
+    turn: turn.number,
+  };
+  const page = (timeline: typeof issue.timeline) => (
+    <Pages
+      snapshot={{
+        ...snapshot,
+        issues: { ...snapshot.issues, "DEMO-104": { ...issue, timeline } },
+      }}
+      path="/factory/issues/DEMO-104"
+    />
+  );
+  const { rerender } = render(page([sessionEvent]));
+  fireEvent.click(screen.getByRole("button", { name: /Session demo-build/ }));
+  expect(document.querySelectorAll(".fold-body")).toHaveLength(1);
+  // A newer snapshot records a review before the session.
+  rerender(
+    page([
+      {
+        kind: "review",
+        at: "2030-05-01T05:00:00Z",
+        text: "Review",
+        prNumber: 7,
+        round: 1,
+        outcome: "Changes requested",
+      },
+      sessionEvent,
+    ]),
+  );
+  expect(document.querySelectorAll(".fold-body")).toHaveLength(1);
+});
