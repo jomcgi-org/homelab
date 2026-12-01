@@ -113,8 +113,21 @@ export const terms = {
       heading: "Credit the sources",
       paras: [
         "Answers draw on MET Norway, Copernicus CERRA, OpenStreetMap and Natural Earth under their own licences, and every response lists the sources to credit. Walk routes, maps and descriptions stay on Walkhighlands; each walk links to its page there.",
+        "When an answer includes a confirmed summit match, the summit name on the walk comes from Walkhighlands. Hill classifications come from The Database of British and Irish Hills v18.6 (DoBIH). The catalogue filters the database to Scottish hill classes and matches its entries to walk summit names.",
       ],
-      rows: [{ k: "Method", v: "how verdicts are reached", href: METHOD_URL }],
+      rows: [
+        {
+          k: "Hill data",
+          v: "The Database of British and Irish Hills",
+          href: "https://www.hill-bagging.co.uk/dobih/",
+        },
+        {
+          k: "Hill data licence",
+          v: "Creative Commons Attribution 4.0 International",
+          href: "https://creativecommons.org/licenses/by/4.0/",
+        },
+        { k: "Method", v: "how verdicts are reached", href: METHOD_URL },
+      ],
     },
     {
       id: "liability",
