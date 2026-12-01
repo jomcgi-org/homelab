@@ -15,6 +15,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
+	"golang.org/x/net/html"
 )
 
 // IssueSummary deliberately cannot hold an issue body or its activity.
@@ -133,10 +134,12 @@ func choiceRevision(choices []string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+var choiceMarkdown = goldmark.New()
+
 // invariant: HOME-644-1
 func parseChoices(description string) []string {
 	source := []byte(description)
-	doc := goldmark.DefaultParser().Parse(text.NewReader(source))
+	doc := choiceMarkdown.Parser().Parse(text.NewReader(source))
 	var list *ast.List
 	found, active := false, false
 	for block := doc.FirstChild(); block != nil; block = block.NextSibling() {
@@ -167,11 +170,6 @@ func parseChoices(description string) []string {
 		if item.ChildCount() != 1 || (block.Kind() != ast.KindTextBlock && block.Kind() != ast.KindParagraph) || block.Lines().Len() != 1 {
 			return nil
 		}
-		for inline := block.FirstChild(); inline != nil; inline = inline.NextSibling() {
-			if inline.Kind() != ast.KindText {
-				return nil
-			}
-		}
 		line := block.Lines().At(0)
 		start := bytes.LastIndexByte(source[:line.Start], '\n') + 1
 		if !bytes.HasPrefix(source[start:line.Start], []byte(strconv.Itoa(len(choices)+1)+". ")) {
@@ -179,10 +177,41 @@ func parseChoices(description string) []string {
 		}
 		label, recommended := strings.CutSuffix(strings.TrimSpace(string(line.Value(source))), "(Recommended)")
 		label = strings.TrimSpace(label)
-		if recommended != (len(choices) == 0) || label == "" || strings.Contains(label, "(Recommended)") {
+		if recommended != (len(choices) == 0) || !hasChoiceText(block, source, recommended) || strings.Contains(label, "(Recommended)") {
 			return nil
 		}
 		choices = append(choices, label)
 	}
 	return choices
+}
+
+// Inspect the rendered text while keeping the original Markdown for submissions.
+func hasChoiceText(block ast.Node, source []byte, recommended bool) bool {
+	var rawHTML bool
+	_ = ast.Walk(block, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if n.Kind() == ast.KindRawHTML {
+			rawHTML = true
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if rawHTML {
+		return false
+	}
+	var rendered bytes.Buffer
+	if err := choiceMarkdown.Renderer().Render(&rendered, source, block); err != nil {
+		return false
+	}
+	var visible strings.Builder
+	tokens := html.NewTokenizer(&rendered)
+	for token := tokens.Next(); token != html.ErrorToken; token = tokens.Next() {
+		if token == html.TextToken {
+			visible.Write(tokens.Text())
+		}
+	}
+	label := strings.TrimSpace(visible.String())
+	if recommended {
+		label = strings.TrimSpace(strings.TrimSuffix(label, "(Recommended)"))
+	}
+	return label != ""
 }

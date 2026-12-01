@@ -200,3 +200,22 @@ func TestChoicesRejectComplexItems(t *testing.T) {
 		}
 	}
 }
+
+func TestChoicesKeepFormattedLabelsInOrder(t *testing.T) {
+	got := parseChoices("## Choices\n1. Ship **today** (Recommended)\n2. [Hold](https://example.com)")
+	if len(got) != 2 || got[0] != "Ship **today**" || got[1] != "[Hold](https://example.com)" {
+		t.Fatalf("unexpected choices %q", got)
+	}
+}
+
+func TestChoicesRequireVisibleLabels(t *testing.T) {
+	for _, items := range []string{
+		"1. &#32; (Recommended)\n2. Hold",
+		"1. Ship (Recommended)\n2. **&#32;**",
+		"1. Ship (Recommended)\n2. **<span>Hold</span>**",
+	} {
+		if got := parseChoices("## Choices\n" + items); got != nil {
+			t.Errorf("%q yielded %q", items, got)
+		}
+	}
+}
