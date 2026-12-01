@@ -111,99 +111,10 @@ data:
         tail_storage: pebble_tail_storage
         {{- end }}
         policies:
-          {{- if .Values.sampling.policies }}
-          {{- toYaml .Values.sampling.policies | nindent 10 }}
-          {{- else }}
-          # These two policies are deliberate uncapped exemptions. Explicitly
-          # expected outcomes are excluded, so routine 4xx and backpressure
-          # cannot bypass the composite ceiling even if an instrumentation
-          # regression marks one ERROR. Ordinary OTel 5xx errors from services
-          # that do not add EmberVM's classification remain eligible.
-          - name: keep-errors
-            type: and
-            and:
-              and_sub_policy:
-                - name: error-status
-                  type: status_code
-                  status_code:
-                    status_codes: [ERROR]
-                - name: exclude-expected-class
-                  type: not
-                  not:
-                    not_sub_policy:
-                      name: expected-class
-                      type: string_attribute
-                      string_attribute:
-                        key: ember.failure.class
-                        values: [expected]
-          - name: keep-pi-runtime
-            type: string_attribute
-            string_attribute:
-              key: ember.workload
-              values: [pi-runtime]
-          # Uncapped like the two above. Factory volume is paced by the
-          # factory's own 5-second heartbeats, not by callers; see
-          # sampling.factory in values.yaml.
-          - name: keep-factory
-            type: ottl_condition
-            ottl_condition:
-              error_mode: ignore
-              span:
-                - 'resource.attributes["service.name"] == {{ .Values.sampling.factory.serviceName | quote }} and IsMatch(name, {{ .Values.sampling.factory.spanNamePattern | quote }})'
-          # One composite policy, not three peer policies. tail_sampling ORs
-          # its policies, so peers can only ever admit more traces. The
-          # composite policy imposes the ceiling on ordinary traffic, while the
-          # explicit keep policies above are allowed to exceed it.
-          #
-          # Priority comes from the ORDER OF composite_sub_policy below, not
-          # from policy_order. policy_order parses and is then ignored by the
-          # processor, so reordering it changes nothing: reorder the
-          # composite_sub_policy list instead. It is kept only because the
-          # config shape includes it.
-          #
-          # Sharp edge worth knowing before opting a service in: the budget is
-          # checked per trace against the MATCHING sub-policy alone. A trace
-          # whose span count exceeds that sub-policy's allocation is dropped
-          # outright and does NOT fall through to a later sub-policy, even on
-          # an idle collector. So maxTotalSpansPerSecond has to comfortably
-          # exceed the largest single trace you expect, or large error traces
-          # go missing precisely because they are large.
-          - name: capped
-            type: composite
-            composite:
-              max_total_spans_per_second: {{ .Values.sampling.maxTotalSpansPerSecond }}
-              policy_order: [errors, ember-signal, slow-traces, baseline]
-              composite_sub_policy:
-                - name: errors
-                  type: status_code
-                  status_code:
-                    status_codes: [ERROR]
-                # Capped on purpose, unlike keep-errors: expected denials scale
-                # with caller rate. See sampling.emberSignalAttributes.
-                - name: ember-signal
-                  type: ottl_condition
-                  ottl_condition:
-                    error_mode: ignore
-                    span:
-                      - '{{ range $i, $a := .Values.sampling.emberSignalAttributes }}{{ if $i }} or {{ end }}attributes[{{ $a | quote }}] != nil{{ end }}'
-                - name: slow-traces
-                  type: latency
-                  latency:
-                    threshold_ms: {{ .Values.sampling.latencyThresholdMs }}
-                - name: baseline
-                  type: probabilistic
-                  probabilistic:
-                    sampling_percentage: {{ .Values.sampling.probabilisticPercentage }}
-              rate_allocation:
-                - policy: errors
-                  percent: {{ .Values.sampling.rateAllocation.errorsPercent }}
-                - policy: ember-signal
-                  percent: {{ .Values.sampling.rateAllocation.emberSignalPercent }}
-                - policy: slow-traces
-                  percent: {{ .Values.sampling.rateAllocation.slowPercent }}
-                - policy: baseline
-                  percent: {{ .Values.sampling.rateAllocation.baselinePercent }}
+          {{- if not .Values.sampling.policies }}
+          {{- fail "sampling.policies must be non-empty when allowedServices enables traces" }}
           {{- end }}
+          {{- toYaml .Values.sampling.policies | nindent 10 }}
       {{- end }}
 
     {{- $hcExporter := "otlp/honeycomb" }}

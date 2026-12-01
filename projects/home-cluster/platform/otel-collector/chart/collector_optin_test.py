@@ -65,6 +65,8 @@ _GATEWAY = [
     "environment=production",
     "--set",
     "allowedServices[0]=app",
+    "--set-json",
+    'sampling.policies=[{"name":"sample","type":"always_sample"}]',
 ]
 
 
@@ -97,27 +99,6 @@ def _render_overlay(values_name: str, extra: list[str] | None = None) -> list[di
     result = _run_render(["values", values_name], extra)
     assert result.returncode == 0, f"helm template failed:\n{result.stderr}"
     return [d for d in yaml.safe_load_all(result.stdout) if d]
-
-
-def _matches_policy(policy: dict, spans: list[dict]) -> bool:
-    """Evaluate the focused exact-match collector policy types used here."""
-    if policy["type"] == "status_code":
-        accepted = set(policy["status_code"]["status_codes"])
-        return any(span.get("status_code") in accepted for span in spans)
-    if policy["type"] == "string_attribute":
-        matcher = policy["string_attribute"]
-        accepted = set(matcher["values"])
-        return any(
-            span.get("attributes", {}).get(matcher["key"]) in accepted for span in spans
-        )
-    if policy["type"] == "and":
-        return all(
-            _matches_policy(sub_policy, spans)
-            for sub_policy in policy["and"]["and_sub_policy"]
-        )
-    if policy["type"] == "not":
-        return not _matches_policy(policy["not"]["not_sub_policy"], spans)
-    raise AssertionError(f"unsupported policy type in focused test: {policy['type']}")
 
 
 def _render_default(extra: list[str] | None = None) -> list[dict]:
@@ -207,7 +188,7 @@ def test_empty_allowlist_defines_no_metrics_pipeline():
 
 
 def test_allowlisted_service_gets_a_filtered_traces_pipeline():
-    docs = _render(["--set", "allowedServices[0]=monolith"])
+    docs = _render(["--set", "allowedServices[0]=app"])
     config = _collector_config(docs)
 
     traces = config["service"]["pipelines"]["traces"]
@@ -223,10 +204,10 @@ def test_allowlisted_service_gets_a_filtered_traces_pipeline():
     ]
 
     conditions = config["processors"]["filter/allowlist"]["traces"]["span"]
-    assert any("monolith" in c for c in conditions)
+    assert any("app" in c for c in conditions)
 
 
-def test_tail_sampling_keeps_errors_and_pi_runtime_invokes():
+def test_tail_sampling_uses_explicit_policy():
     config = _collector_config(_render())
     sampling = config["processors"]["tail_sampling"]
 
@@ -234,138 +215,27 @@ def test_tail_sampling_keeps_errors_and_pi_runtime_invokes():
     assert sampling["num_traces"] // 10 >= 5_000
     values = yaml.safe_load(_values("values").read_text())
     assert values["sampling"]["tailStorage"]["maxStorageSizeMib"] == 1_536
-    policies = {policy["name"]: policy for policy in sampling["policies"]}
-    assert policies["keep-errors"] == {
-        "name": "keep-errors",
-        "type": "and",
-        "and": {
-            "and_sub_policy": [
-                {
-                    "name": "error-status",
-                    "type": "status_code",
-                    "status_code": {"status_codes": ["ERROR"]},
-                },
-                {
-                    "name": "exclude-expected-class",
-                    "type": "not",
-                    "not": {
-                        "not_sub_policy": {
-                            "name": "expected-class",
-                            "type": "string_attribute",
-                            "string_attribute": {
-                                "key": "ember.failure.class",
-                                "values": ["expected"],
-                            },
-                        }
-                    },
-                },
-            ]
-        },
-    }
-    assert policies["keep-pi-runtime"] == {
-        "name": "keep-pi-runtime",
-        "type": "string_attribute",
-        "string_attribute": {"key": "ember.workload", "values": ["pi-runtime"]},
-    }
-
-    error_trace = [
-        {"status_code": "UNSET", "attributes": {"ember.workload": "other"}},
-        {
-            "status_code": "ERROR",
-            "attributes": {"ember.failure.class": "infrastructure"},
-        },
-    ]
-    routine_backpressure_trace = [
-        {
-            "status_code": "ERROR",
-            "attributes": {
-                "ember.failure.class": "expected",
-                "ember.reason": "queue_full",
-            },
-        }
-    ]
-    pi_trace = [
-        {"status_code": "UNSET", "attributes": {"ember.workload": "pi-runtime"}}
-    ]
-    ordinary_trace = [
-        {"status_code": "UNSET", "attributes": {"ember.workload": "other"}}
-    ]
-
-    assert _matches_policy(policies["keep-errors"], error_trace)
-    assert _matches_policy(
-        policies["keep-errors"], [{"status_code": "ERROR", "attributes": {}}]
-    )
-    assert not _matches_policy(policies["keep-errors"], routine_backpressure_trace)
-    assert not _matches_policy(policies["keep-pi-runtime"], error_trace)
-    assert _matches_policy(policies["keep-pi-runtime"], pi_trace)
-    assert not _matches_policy(policies["keep-errors"], pi_trace)
-    assert not _matches_policy(policies["keep-errors"], ordinary_trace)
-    assert not _matches_policy(policies["keep-pi-runtime"], ordinary_trace)
+    assert sampling["policies"] == [{"name": "sample", "type": "always_sample"}]
 
 
-def test_ember_signal_is_capped_and_factory_is_uncapped():
-    """ember.reason / ember.placement.outcome traces are kept, but INSIDE the
-    composite ceiling: expected denials scale with caller rate, so an uncapped
-    path would let a denial storm bill the month. Factory traces are paced by
-    the factory's own heartbeats and are an uncapped peer policy."""
-    config = _collector_config(_render())
-    policies = {p["name"]: p for p in config["processors"]["tail_sampling"]["policies"]}
-
-    # keep-errors must still exclude the expected class; this change must not
-    # widen the uncapped path.
-    exclude = policies["keep-errors"]["and"]["and_sub_policy"][1]
-    assert exclude["not"]["not_sub_policy"]["string_attribute"]["values"] == [
-        "expected"
-    ]
-
-    factory = policies["keep-factory"]
-    assert factory["type"] == "ottl_condition"
-    (condition,) = factory["ottl_condition"]["span"]
-    assert 'resource.attributes["service.name"] == "monolith-backend"' in condition
-    for prefix in ("swarm", "drain", "agent_sessions", "factory"):
-        assert prefix in condition
-
-    uncapped_signal = [
-        p
-        for name, p in policies.items()
-        if name != "capped" and "ember.reason" in str(p)
-    ]
-    assert not uncapped_signal, "ember.reason must not bypass the composite ceiling"
-
-    composite = policies["capped"]["composite"]
-    subs = {s["name"]: s for s in composite["composite_sub_policy"]}
-    (signal,) = subs["ember-signal"]["ottl_condition"]["span"]
-    assert signal == (
-        'attributes["ember.reason"] != nil or '
-        'attributes["ember.placement.outcome"] != nil'
-    )
-    # Errors first: composite priority is the sub-policy list order.
-    assert [s["name"] for s in composite["composite_sub_policy"]][:2] == [
-        "errors",
-        "ember-signal",
-    ]
-    # Every sub-policy has an explicit allocation (a missing one silently
-    # falls back to an equal share), each slice holds a whole trace (100
-    # spans), and the allocations do not exceed the ceiling.
-    alloc = {a["policy"]: a["percent"] for a in composite["rate_allocation"]}
-    assert set(alloc) == set(subs)
-    assert sum(alloc.values()) <= 100
-    total = composite["max_total_spans_per_second"]
-    assert all(total * pct / 100 >= 100 for pct in alloc.values())
+def test_trace_receiver_requires_sampling_policy():
+    result = _run_render(["values"], ["--set", "allowedServices[0]=app"])
+    assert result.returncode != 0
+    assert "sampling.policies must be non-empty" in result.stderr
 
 
 def test_allowlist_drops_services_not_named():
     """The conditions are OR-ed drop rules, so an unlisted service must be
     dropped by the same condition that keeps a listed one."""
-    config = _collector_config(_render(["--set", "allowedServices[0]=monolith"]))
+    config = _collector_config(_render(["--set", "allowedServices[0]=app"]))
     conditions = config["processors"]["filter/allowlist"]["traces"]["span"]
     joined = " ".join(conditions)
-    assert 'resource.attributes["service.name"] != "monolith"' in joined
+    assert 'resource.attributes["service.name"] != "app"' in joined
     assert 'resource.attributes["service.name"] == nil' in joined
 
 
 def test_metrics_pipeline_accepts_otlp_when_traces_are_on():
-    config = _collector_config(_render(["--set", "allowedServices[0]=monolith"]))
+    config = _collector_config(_render(["--set", "allowedServices[0]=app"]))
     assert config["service"]["pipelines"]["metrics"]["receivers"] == ["otlp"]
 
 
@@ -388,7 +258,7 @@ def test_metrics_pipeline_uses_otlp_http_exporter_with_dataset_header():
     "extra",
     [
         pytest.param([], id="empty-allowlist"),
-        pytest.param(["--set", "allowedServices[0]=monolith"], id="one-service"),
+        pytest.param(["--set", "allowedServices[0]=app"], id="one-service"),
         pytest.param(
             ["--set", "allowedServices[0]=a", "--set", "allowedServices[1]=b"],
             id="two-services",
@@ -717,14 +587,10 @@ def test_factory_renders_gateway():
         "string_attribute",
     }
     lifecycle = next(p for p in policies if p["name"] == "factory-lifecycle")
-    for event in ("pr_head_delivery", "review_transition"):
-        assert _matches_policy(
-            lifecycle, [{"attributes": {"factory.lifecycle": event}}]
-        )
-    assert not _matches_policy(
-        lifecycle, [{"attributes": {"factory.lifecycle": "other"}}]
-    )
-    assert not _matches_policy(lifecycle, [{"attributes": {}}])
+    assert lifecycle["string_attribute"] == {
+        "key": "factory.lifecycle",
+        "values": ["pr_head_delivery", "review_transition"],
+    }
     kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
     for kind in ("Deployment", "Service", "ConfigMap", "ServiceAccount"):
         assert (kind, RELEASE) in kinds
