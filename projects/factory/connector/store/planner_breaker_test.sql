@@ -184,14 +184,27 @@ BEGIN
             VALUES (pilot.job, 'homelab:docs', 'backlog', pilot.minimum, interval '7 days', 1, true);
         FOR i IN 1..4 LOOP
             run := pilot.job || '-' || i;
-            IF NOT admit_planner_run(pilot.job, run) THEN
+            IF NOT admit_planner_run_with_decay(pilot.job, run) THEN
                 RAISE EXCEPTION 'expected admission for %', run;
             END IF;
             PERFORM finish_planner_run(run);
             UPDATE planner_run SET started_at = started_at - pilot.cadence WHERE schedule = pilot.job;
         END LOOP;
-        IF admit_planner_run(pilot.job, pilot.job || '-5') THEN
+        IF admit_planner_run_with_decay(pilot.job, pilot.job || '-5') THEN
             RAISE EXCEPTION 'unexpected fifth admission for %', pilot.job;
+        END IF;
+        UPDATE planner_schedule SET decay_enabled = true WHERE name = pilot.job;
+        FOR i IN 5..9 LOOP
+            run := pilot.job || '-' || i;
+            IF NOT admit_planner_run_with_decay(pilot.job, run) THEN
+                RAISE EXCEPTION 'expected opt-in admission for %', run;
+            END IF;
+            PERFORM finish_planner_run(run);
+            UPDATE planner_run SET started_at = started_at - pilot.cadence WHERE schedule = pilot.job;
+        END LOOP;
+        UPDATE planner_schedule SET decay_enabled = false WHERE name = pilot.job;
+        IF admit_planner_run_with_decay(pilot.job, pilot.job || '-10') THEN
+            RAISE EXCEPTION 'disabling decay must restore the stored stop';
         END IF;
     END LOOP;
 END;
