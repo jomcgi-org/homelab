@@ -4,6 +4,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Link } from "@astryxdesign/core/Link";
 import {
   HoverCard as AstryxHoverCard,
   type HoverCardProps,
@@ -771,10 +772,16 @@ const defaultTexts = new Set([
 
 function PullRequest({ number, label }: { number: number; label: string }) {
   return (
-    <a href={paths.pr(number)}>
+    <Link
+      href={paths.pr(number)}
+      type="inherit"
+      weight="semibold"
+      color="inherit"
+      hasUnderline
+    >
       {label}
       <Arrow to="out" />
-    </a>
+    </Link>
   );
 }
 function EventDetail({
@@ -880,7 +887,14 @@ function SessionFold({
             ))}
             {!session && <NotAvailable label={name} />}
             <p className="fold-link">
-              <a href={paths.session(sessionId)}>Open {name} on its own page</a>
+              <Link
+                href={paths.session(sessionId)}
+                type="inherit"
+                color="inherit"
+                hasUnderline
+              >
+                Open {name} on its own page
+              </Link>
             </p>
           </div>
         )}
