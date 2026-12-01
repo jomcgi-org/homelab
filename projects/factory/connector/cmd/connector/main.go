@@ -139,7 +139,7 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 		scrape.MustRegister(success)
 		if refresh(ctx, snapshot) == nil {
 			success.Set(1)
-			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns)
+			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp)
 		}
 		promhttp.HandlerFor(prometheus.Gatherers{reg, scrape}, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 	})

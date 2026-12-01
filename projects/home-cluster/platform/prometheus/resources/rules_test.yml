@@ -1863,3 +1863,23 @@ tests:
       - eval_time: 24m
         alertname: EgressScanCapacityLimited
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"}'
+        values: "0 60x16 0"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Factory has waited over 15 minutes to find a pull request after creation"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
+      - eval_time: 18m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts: []
