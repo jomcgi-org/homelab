@@ -39,8 +39,8 @@ const MaxMessageBytes = 64 << 10
 // action of the first four triage runs (HOME-386).
 const ActionFormat = `Return only one JSON object, with no prose and no code fence: {"actions":[],"proposals":[],"cards":[]}. ` +
 	`Each action has exactly four fields: {"op":"<allowed operation>","target":"<issue key, or HOME for rank>","args":{},"reason":"<one line of evidence>"}. ` +
-	`The connector drops an action with a missing, extra or empty field. Args by op: ` +
-	`set_priority {"priority":"low|medium|high"}; move {"position":<number>}; split {"partition":[[1,2],[3]]} (Done when item numbers); ` +
+	`The connector drops an action with a missing or extra field, or an empty reason. Args by op: ` +
+	`set_priority {"priority":"low|medium|high"}; move {"position":<number>}; split {"partition":[[1,2],[3]]} (Done when item numbers, from 1); ` +
 	`index {"summary":"<one line, at most 320 bytes>","size":"S|M|L"}; rank {"order":["HOME-1","HOME-2"]}; every other op {}. ` +
 	`A set_priority against Joe's latest decision adds "overrides":<decision id> and its reason answers his rationale; ` +
 	`a rank that moves a pin adds "overrides":[{"decision":<decision id>,"answer":"<answer to his rationale>"}]. ` +
