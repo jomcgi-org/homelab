@@ -65,6 +65,17 @@ def _atelet(docs: list[dict]) -> dict:
     return _one(docs, "DaemonSet", "atelet")["spec"]["template"]["spec"]
 
 
+def test_atelet_checkpoint_delays() -> None:
+    (atelet,) = [c for c in _atelet(_docs())["containers"] if c["name"] == "atelet"]
+    for flag, delay in [
+        ("snapshot-upload-delay", "1m"),
+        ("snapshot-detach-delay", "5m"),
+    ]:
+        assert [arg for arg in atelet["args"] if arg.startswith(f"--{flag}=")] == [
+            f"--{flag}={delay}"
+        ]
+
+
 def test_plugin_directory_is_an_emptydir_filled_from_the_pinned_image() -> None:
     pod = _atelet(_docs())
     (bin_volume,) = [
