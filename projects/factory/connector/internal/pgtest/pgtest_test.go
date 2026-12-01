@@ -1,6 +1,8 @@
 package pgtest
 
 import (
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,5 +75,39 @@ func TestStartFailureRemovesDataDirectory(t *testing.T) {
 				t.Fatalf("data directory remains after failed start: %v", entries)
 			}
 		})
+	}
+}
+
+func TestNewDBIsolatedAndReleased(t *testing.T) {
+	srv, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.stop()
+	if err := srv.createTemplate(); err != nil {
+		t.Fatal(err)
+	}
+	current = srv
+	defer func() { current = nil }()
+	admin, err := sql.Open("postgres", srv.DSN("postgres"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	for i := 0; i < 2; i++ {
+		t.Run("copy", func(t *testing.T) {
+			db, err := sql.Open("postgres", NewDB(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec("CREATE TABLE fixture_marker (id integer)"); err != nil {
+				t.Fatal(err)
+			}
+		})
+		var count int
+		if err := admin.QueryRow("SELECT count(*) FROM pg_database WHERE datname LIKE $1", fmt.Sprintf("t%d_%%", os.Getpid())).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("remaining test databases: %d, err: %v", count, err)
+		}
 	}
 }
