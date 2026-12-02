@@ -120,6 +120,15 @@ $S
 $F_DEV
 $D --env dev $M" "refresh deploys over its own release"
 
+# Neither the sync hook nor refresh may reconcile subdomain triggers after withdrawal.
+for mode in refresh sync; do
+	reset
+	run env STAGE=dev MODE="$mode" DEV_VERSION_DEPLOY=true
+	expected="wrangler versions upload --env dev $M
+wrangler versions deploy 00000000-0000-0000-0000-000000000001@100% --env dev --yes $M"
+	[[ "$(grep '^wrangler ' "$work/calls")" == "$expected" ]]
+done
+
 # 4. refresh: another release (10) or no deployment (11) at the start, or
 #    another release before the deploy: skip with exit 0 and no deploy.
 for code in 10 11; do
@@ -262,12 +271,4 @@ fi
 	exit 1
 }
 
-# Neither the sync hook nor refresh may reconcile subdomain triggers after withdrawal.
-for mode in refresh sync; do
-	reset
-	run env STAGE=dev MODE="$mode" DEV_VERSION_DEPLOY=true
-	expected="wrangler versions upload --env dev $M
-wrangler versions deploy 00000000-0000-0000-0000-000000000001@100% --env dev --yes $M"
-	[[ "$(grep '^wrangler ' "$work/calls")" == "$expected" ]]
-done
 echo "PASS"
