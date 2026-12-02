@@ -89,6 +89,9 @@ func dataset[T any](ctx context.Context, b bucket, name string, meta map[string]
 	if err != nil {
 		return "", err
 	}
+	if name == "connector-sites" && size > 64<<20 {
+		return "", fmt.Errorf("connector snapshot exceeds 64 MiB: %d bytes", size)
+	}
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
@@ -164,8 +167,16 @@ type window struct {
 	Cloud float64 `json:"cloud_area_fraction"`
 	Dark  bool    `json:"dark"`
 }
+
+// The connector uses clear_hours for the complete forecast.
+type connectorSite struct {
+	result
+	Hours []stars.CompactHour `json:"clear_hours"`
+}
+
 type result struct {
 	*camping.Membership
+	all []stars.CompactHour
 	site
 	NearbyPlace string `json:"nearby_place,omitempty"`
 	// WarningRegion is the Met Office warning region of the site's council
@@ -481,6 +492,7 @@ func run(ctx context.Context, mode string) error {
 				if dark {
 					r.Dark++
 				}
+				r.all = append(r.all, stars.CompactHour{Unix: h.Time.Unix(), Cloud: h.Cloud, Dark: dark})
 				if len(r.Best) < 25 {
 					r.Best = append(r.Best, window{h.Time.UTC().Format("2006-01-02T15:04:05+00:00"), h.Cloud, dark})
 				}
@@ -520,6 +532,15 @@ func run(ctx context.Context, mode string) error {
 		return err
 	}
 	files["sites"], err = dataset(ctx, public, "sites", payload, sites)
+	if err != nil {
+		return err
+	}
+	full := make([]connectorSite, len(sites))
+	for i, row := range sites {
+		row.Best = nil
+		full[i] = connectorSite{row, row.all}
+	}
+	files["connectorSites"], err = dataset(ctx, public, "connector-sites", payload, full)
 	if err != nil {
 		return err
 	}
