@@ -100,8 +100,11 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 		return "refused", "not_in_review", nil
 	}
 	pr, err := e.st.PullRequestFor(ctx, wi.ID)
-	if err != nil || pr == nil {
-		return "refused", "no_pr", err
+	if err != nil {
+		return "", "", err
+	}
+	if pr == nil {
+		return "refused", "no_pr", nil
 	}
 	if err := e.guard(ctx); err != nil {
 		return "", "", err
@@ -271,8 +274,10 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 // of the PR with a recorded verdict, or nil.
 func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequest, head string) (*github.CheckRun, error) {
 	var prior string
-	err := e.st.DB.QueryRowContext(ctx, `SELECT head_sha FROM review_verdict WHERE pull_request_id=$1 AND head_sha<>$2
- ORDER BY completed_at DESC LIMIT 1`, pr.ID, head).Scan(&prior)
+	// A re-cut keeps the pull_request row, so number limits the read to
+	// this PR's own heads.
+	err := e.st.DB.QueryRowContext(ctx, `SELECT head_sha FROM review_verdict WHERE pull_request_id=$1 AND number=$3 AND head_sha<>$2
+ ORDER BY completed_at DESC LIMIT 1`, pr.ID, head, pr.Number).Scan(&prior)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
