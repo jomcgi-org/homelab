@@ -4270,10 +4270,10 @@ def test_claude_api_key_projection(enabled: bool) -> None:
         if secret not in yaml.safe_dump(doc):
             continue
         assert enabled
-        assert doc == broker or doc["kind"] in ("OnePasswordItem", "ConfigMap")
+        assert doc == broker or doc == _in(
+            docs, "ConfigMap", "factory", "factory-broker"
+        )
     if enabled:
-        item = _in(docs, "OnePasswordItem", "factory", secret)
-        assert item["spec"]["itemPath"] == f"vaults/k8s-homelab/items/{secret}"
         pod = broker["spec"]["template"]["spec"]
         volume = next(
             v for v in pod["volumes"] if v.get("secret", {}).get("secretName") == secret
