@@ -111,3 +111,47 @@ func TestSubscribeGivesUpOnASilentStream(t *testing.T) {
 		t.Errorf("gave up after %s", took)
 	}
 }
+
+func FuzzReadTaskStream(f *testing.F) {
+	terminal := sseResult(`{"task":{"id":"t1","status":{"state":"TASK_STATE_COMPLETED"}}}`)
+	f.Add(terminal)
+	f.Add(": oversized comment")
+	f.Add(strings.TrimSuffix(terminal, "\n"))
+	f.Add(sseResult(`{"statusUpdate":{"taskId":"t1","status":{"state":"TASK_STATE_COMPLETED"}}}`))
+	f.Add("data: {}\n\n")
+	f.Fuzz(func(t *testing.T, input string) {
+		read := func(s string) (*Task, error) {
+			return readTaskStream(strings.NewReader(s), nil)
+		}
+		if input == ": oversized comment" {
+			// The first line exactly fills the budget. The next line crosses it.
+			_, err := read(strings.Repeat(":", maxResponseBytes-1) + "\n:\n")
+			if !errors.Is(err, ErrResponseTooLarge) {
+				t.Fatalf("oversized stream returned %v", err)
+			}
+			return
+		}
+		task, err := read(input)
+		if err == nil && (task == nil || !Terminal(task.Status.State)) {
+			t.Fatal("success without settled task")
+		}
+		if input == terminal && err != nil {
+			t.Fatalf("complete task returned %v", err)
+		}
+		if len(input) > maxResponseBytes/8 {
+			return
+		}
+		msg, _ := json.Marshal(input)
+		if _, err := read("data: {\"error\":null," + strings.TrimPrefix(terminal, "data: {")); err == nil {
+			t.Fatal("accepted null RPC error")
+		}
+		if _, err := read("data: {\"error\":{\"message\":" + string(msg) + "},\"result\":{\"task\":{\"status\":{\"state\":\"TASK_STATE_COMPLETED\"}}}}\n\n"); err == nil {
+			t.Fatal("accepted RPC error")
+		}
+		for _, partial := range []string{sseResult(`{"statusUpdate":{"taskId":` + string(msg) + `}}`), strings.TrimSuffix(terminal, "\n")} {
+			if _, err := read(partial); !errors.Is(err, ErrStreamEnded) {
+				t.Fatalf("unfinished stream returned %v", err)
+			}
+		}
+	})
+}
