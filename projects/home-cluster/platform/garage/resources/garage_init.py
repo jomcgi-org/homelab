@@ -457,6 +457,14 @@ def ensure_layout(nodes):
             # replacement in the layout is an operator decision (README).
             print(f"WARNING: nodes without a role: {', '.join(new)}")
         return
+    # Each admin call can reach another pod. During a restart one pod can
+    # report roles and another none, so a run that waited only for QUORUM
+    # nodes must not assign the first layout: a node left out of it never
+    # gets a role (garage-init never changes an existing layout).
+    if len(nodes) < NODES:
+        raise SystemExit(
+            f"no layout yet and only {len(nodes)} of {NODES} nodes up; waiting for the next run"
+        )
     roles = [
         {
             "id": n["id"],

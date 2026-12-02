@@ -564,7 +564,8 @@ A change of replication factor needs a new layout: a node refuses to start
 with a stored layout of another factor. The `layout-rf2` init container
 (`garage.yaml`) moved each node's `cluster_layout` aside once, to
 `cluster_layout.rf3`, and garage-init applied a new layout when all three
-nodes ran. Each node kept its data, and deleted the copies it no longer owns.
+nodes ran. All three pods restarted together (`maxUnavailable: 3`): a
+factor 2 node exits when a peer reports factor 3. Each node kept its data, and deleted the copies it no longer owns.
 
 ## Postgres
 

@@ -127,6 +127,15 @@ spec:
   replicas: 3
   # All nodes start together: none is ready for S3 until the layout exists.
   podManagementPolicy: Parallel
+  # Restart all three pods at once for the replication factor change
+  # (layout-rf2 below): a replication factor 2 node exits when a peer
+  # reports factor 3 (v2.5.0 src/rpc/system.rs, handle_advertise_status), so
+  # a one-at-a-time roll stops at the first pod. Set back to 1 once the new
+  # layout is live (HOME-1172).
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 3
   # PVCs outlive scale-down and StatefulSet deletion.
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
