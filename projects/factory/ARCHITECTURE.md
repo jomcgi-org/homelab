@@ -1004,8 +1004,9 @@ from first receipt. `reviewer.goalAudit.storage` selects the store
   hour, and logs `goal audit copy: volume records=N ...; bucket records=N
   ...`. The copy retries every minute while the key is missing and never
   blocks startup or a goal check.
-- `bucket`: the bucket alone, through a Garage claim. The reviewer has no
-  volume and runs on any node. It prunes the bucket every hour.
+- `bucket` (the chart default): the bucket alone, through a Garage claim.
+  The reviewer has no volume and runs on any node. It prunes the bucket
+  every hour. The chart renders no volume or cleanup CronJob.
 
 Object keys and retention are in `reviewer/review/audit_bucket.go`. The
 reviewer prunes the bucket hourly by each object's first receipt time.
@@ -1013,10 +1014,12 @@ garage-init (`home-cluster/platform/garage/resources/garage_init.py`,
 `LIFECYCLE`) also deletes objects at 14 days from first receipt every 10
 minutes and sets a lifecycle rule as a backstop, so retention holds after a
 chart rollback removes the reviewer's prune. A missing bucket key fails
-goal checks as unavailable and never stops the reviewer. After rollback, keep the PVC, the hourly cleanup CronJob and its
-NetworkPolicy. To retire them, wait until the last audit write is at least
-14 days old, then confirm that a cleanup run has completed successfully
-before deleting all three resources.
+goal checks as unavailable and never stops the reviewer. The old volume,
+its hourly cleanup CronJob and its NetworkPolicy carry `Prune=false`, so
+they stay on the cluster after the switch. An operator deletes them after
+the last mirror copy log shows equal counts:
+`kubectl -n factory delete cronjob/factory-reviewer-goal-audit
+networkpolicy/factory-reviewer-goal-audit pvc/factory-reviewer-goal-audit`.
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's

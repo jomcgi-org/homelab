@@ -312,7 +312,7 @@ def test_one_kept_identity_and_private_image() -> None:
             "name": "FACTORY_TASK_PIN_ACTOR_ISSUER",
             "value": "https://idp.ate-system.svc",
         },
-        {"name": "FACTORY_REVIEWER_GOAL_AUDIT", "value": "mirror"},
+        {"name": "FACTORY_REVIEWER_GOAL_AUDIT", "value": "bucket"},
     ]
     for probe in ("readinessProbe", "livenessProbe"):
         assert container[probe]["httpGet"] == {"path": "/healthz", "port": "metrics"}
@@ -349,11 +349,24 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
     # fence certificate.
     assert not {"runbook-api", "ate"} & mounts.keys()
 
-    claim = _in(docs, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit")
+    # HOME-1160: the bucket store renders no volume and mounts none, so the
+    # reviewer runs on any node. The mirror store still uses it.
+    assert "goal-audit" not in volumes and "goal-audit" not in mounts
+    assert not any(
+        d["kind"] == "PersistentVolumeClaim"
+        and d["metadata"]["name"] == "factory-reviewer-goal-audit"
+        for d in docs
+    )
+    mirror = _render(["reviewer.goalAudit.storage=mirror"])
+    volumes = {v["name"]: v for v in _pod(mirror, "factory-reviewer")["volumes"]}
+    mounts = {m["name"]: m for m in _reviewer(mirror)["volumeMounts"]}
+    claim = _in(
+        mirror, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit"
+    )
     assert claim["spec"]["accessModes"] == ["ReadWriteOnce"]
     assert claim["spec"]["resources"]["requests"]["storage"] == "1Gi"
     assert _KEEP.items() <= claim["metadata"]["annotations"].items()
-    deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
+    deploy = _in(mirror, "Deployment", "factory", "factory-reviewer")
     assert (
         claim["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
         == deploy["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
@@ -367,7 +380,9 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
         "mountPath": "/var/lib/factory-reviewer",
     }
     # Only the reviewer and its separate retention job receive the volume.
-    for workload in docs:
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    mounts = {m["name"]: m for m in _reviewer(docs)["volumeMounts"]}
+    for workload in mirror:
         if workload["kind"] not in (
             "Deployment",
             "StatefulSet",
@@ -487,7 +502,9 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
 
 def test_audit_retention_survives_rollback() -> None:
     digest = "sha256:" + "e" * 64
-    docs = _render(["reviewer.image.digest=" + digest])
+    docs = _render(
+        ["reviewer.image.digest=" + digest, "reviewer.goalAudit.storage=mirror"]
+    )
     name = "factory-reviewer-goal-audit"
     claim = _in(docs, "PersistentVolumeClaim", "factory", name)
     job = _in(docs, "CronJob", "factory", name)
@@ -607,7 +624,9 @@ def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
         ]
 
     local = _render(["reviewer.goalAudit.storage=local"])
-    assert claims(docs) == claims(local)
+    assert claims(docs) == [
+        c for c in claims(local) if c != "factory-reviewer-goal-audit"
+    ]
 
     deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
     labels = deploy["spec"]["template"]["metadata"]["labels"]
@@ -623,13 +642,15 @@ def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
     }
     container = _reviewer(docs)
     env = {e["name"]: e.get("value") for e in container["env"]}
-    assert env["FACTORY_REVIEWER_GOAL_AUDIT"] == "mirror"
+    assert env["FACTORY_REVIEWER_GOAL_AUDIT"] == "bucket"
     assert {
         "name": "goal-audit-s3",
         "mountPath": "/var/run/secrets/goal-audit-s3",
         "readOnly": True,
     } in container["volumeMounts"]
+    # Nothing ties the reviewer to a node: no claim, affinity or selector.
     assert "affinity" not in pod and "nodeSelector" not in pod
+    assert not any("persistentVolumeClaim" in v for v in pod["volumes"])
 
     # The reviewer itself copies the volume (HOME-1160): no Job, hook or
     # CronJob is added that a sync could wait on.
@@ -640,7 +661,11 @@ def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
             if d["kind"] in ("Job", "CronJob", "Deployment", "StatefulSet")
         )
 
-    assert workloads(docs) == workloads(local)
+    # The bucket store drops the volume's cleanup CronJob, and adds nothing.
+    assert workloads(docs) == [
+        w for w in workloads(local) if w != ("CronJob", "factory-reviewer-goal-audit")
+    ]
+    assert workloads(_render(["reviewer.goalAudit.storage=mirror"])) == workloads(local)
     assert not any(
         "argocd.argoproj.io/hook" in d["metadata"].get("annotations", {})
         and "goal-audit" in d["metadata"]["name"]

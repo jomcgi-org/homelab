@@ -41,6 +41,10 @@ data:
   config.yaml: |
     {{- $configYAML | nindent 4 }}
 ---
+{{- /* The bucket store (HOME-1160) renders no volume: a claim with no
+consumer stays Pending on a fresh install and holds the sync (HOME-1152).
+The live claim keeps Prune=false, so it stays until an operator deletes it. */}}
+{{- if ne $c.goalAudit.storage "bucket" }}
 # Private goal replies, retained for 14 days by the reviewer service.
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -59,6 +63,7 @@ spec:
     requests:
       storage: 1Gi
 ---
+{{- end }}
 {{- if include "factory.reviewerGoalBucket" . }}
 {{- $secret := include "factory.reviewerGoalSecret" . }}
 # The goal audit bucket's key (HOME-1160), in the factory library's claim
@@ -216,8 +221,10 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
+            {{- if ne $c.goalAudit.storage "bucket" }}
             - name: goal-audit
               mountPath: /var/lib/factory-reviewer
+            {{- end }}
             {{- if include "factory.reviewerGoalBucket" . }}
             - name: goal-audit-s3
               mountPath: /var/run/secrets/goal-audit-s3
@@ -247,9 +254,11 @@ spec:
         {{- if .Values.runbookRevert.enabled }}
         {{- include "runbook.ownerVolumes" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
         {{- end }}
+        {{- if ne $c.goalAudit.storage "bucket" }}
         - name: goal-audit
           persistentVolumeClaim:
             claimName: {{ $name }}-goal-audit
+        {{- end }}
         {{- if include "factory.reviewerGoalBucket" . }}
         # Optional: the pod starts before garage-init fills the key, and
         # kubelet projects the key files when it does (no restart).

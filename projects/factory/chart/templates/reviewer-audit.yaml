@@ -1,4 +1,7 @@
-{{- if .Values.reviewer.enabled }}
+{{- if and .Values.reviewer.enabled (ne .Values.reviewer.goalAudit.storage "bucket") }}
+{{- /* The bucket store (HOME-1160) needs neither: the reviewer prunes the
+bucket. The live CronJob and policy keep Prune=false until an operator
+deletes them; a rollback to local or mirror renders them again. */}}
 {{- $c := .Values.reviewer }}
 {{- $name := printf "%s-goal-audit" (include "factory.reviewerName" .) }}
 # Keep retention running when a rollback removes audit support from the
