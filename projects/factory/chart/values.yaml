@@ -1829,7 +1829,7 @@ intsecAudit:
     - projects/home-cluster/platform/network-policy
     - projects/home-cluster/platform/garage
     - projects/shared/helm/factory-library
-    # node-1 as workstation and node.
+    # The operator workstation node.
     - projects/home-cluster/nodes
     # The jomcgi-site Worker as the public output path.
     - projects/jomcgi-site
