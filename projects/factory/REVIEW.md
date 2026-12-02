@@ -11,8 +11,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   chart write-back (#7852 then #7853, #7913 then #7915).
 - **Render lock.** A changed `deploy/render.sha256` changes what the cluster
   runs. Name what changes from the chart and values diff, and check the PR
-  says the same. On writable PR branches CI renders the deploy values and refreshes a stale
-  lock before running tests. The lock test checks the resulting head.
+  says the same. Review the normalized Helm diff against the base. To accept
+  that exact render, put `Factory-Render: <sha256>` in the head commit's
+  trailer block before Activation. PR CI reports the digest and writes the
+  lock only when the digest matches. The new head runs the lock test.
 - **Connector state.** Every new external call checks the writer epoch
   first, records its attempt before sending and is idempotent by message ID.
   A new itsaplan or GitHub read on the dispatch path treats 401 and 403 as

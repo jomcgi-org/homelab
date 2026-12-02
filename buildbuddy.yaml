@@ -200,7 +200,16 @@ actions:
               --namespace kagent --values "$factory_dir/deploy/values.yaml" |
               sed -E 's|(helm\.sh/chart: factory-)[^[:space:]]+|\1VERSION|g' |
               sha256sum)
-            printf '%s\n' "${lock_hash%% *}" > "$factory_dir/deploy/render.sha256"
+            digest=${lock_hash%% *}
+            lock="$factory_dir/deploy/render.sha256"
+            if [ "$(cat "$lock")" != "$digest" ]; then
+              accepted=$(git log -1 --format='%(trailers:key=Factory-Render,valueonly)')
+              if [ "$accepted" != "$digest" ]; then
+                echo "Review the normalized render diff. To accept it, add Factory-Render: $digest to the head commit trailers."
+                exit 1
+              fi
+              printf '%s\n' "$digest" > "$lock"
+            fi
             commit_format_drift "chore(factory): refresh render lock"
           fi
 

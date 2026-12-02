@@ -1481,9 +1481,10 @@ func conflictEvent(pr *store.PullRequest, d *github.PullRequestDetail) store.Rev
 
 func conflictFeedback(base string) string {
 	return fmt.Sprintf("The PR conflicts with %s: rebase on origin/%s and resolve the conflicts. ", base, base) +
+		"For a conflict in projects/factory/deploy/render.sha256, restore that file from the rebase target, stage it, and continue the rebase. " +
 		"If projects/factory/deploy/render.sha256 exists, run test_deploy_values_render_is_locked in projects/factory/chart/connector_test.py with the bootstrapped Helm after the rebase. " +
 		"If the lock differs, compare the normalized factory chart renders using each revision's deploy values, from the rebase target to the rebased tree. " +
-		"Include the relevant rendered diff in the private delivery report. Resolve unintended changes. CI refreshes the checksum on the pushed PR branch and tests the resulting head. " +
+		"Include the relevant rendered diff in the private delivery report. Resolve unintended changes. Accept the reviewed render with Factory-Render: <new digest from the lock test> before Activation in the head commit trailers. CI refreshes the checksum on the pushed PR branch and tests the resulting head. " +
 		"Finally, rerun the affected tests and push to the work branch."
 }
 
