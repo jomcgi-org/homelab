@@ -338,16 +338,19 @@ func recordClaim(ctx context.Context, transact func(context.Context, func(*sql.T
 		}
 		state := existing.State
 		if state == RunStale {
-			var pendingResult bool
+			// A retry that released its slot on confirmed runtime loss must
+			// reacquire capacity. An older cancellation cannot park a later send.
 			err := tx.QueryRowContext(ctx, `
-				SELECT EXISTS (SELECT 1 FROM outbox WHERE run_id = $1 AND kind = 'result'
-					AND delivered_at IS NULL AND abandoned_at IS NULL)`, c.ID).Scan(&pendingResult)
+				SELECT CASE
+					WHEN EXISTS (SELECT 1 FROM outbox WHERE run_id = $1 AND kind = 'result'
+						AND delivered_at IS NULL AND abandoned_at IS NULL) THEN 'finishing'
+					WHEN EXISTS (SELECT 1 FROM delivery_attempt a JOIN cancellation c ON c.delivery_attempt_id = a.id
+						WHERE a.id = (SELECT max(id) FROM delivery_attempt WHERE run_id = $1)
+							AND a.state = 'failed' AND a.error_class = 'abandoned'
+							AND c.runtime_ended AND c.state = 'confirmed') THEN 'waiting'
+					ELSE 'dispatched' END`, c.ID).Scan(&state)
 			if err != nil {
 				return err
-			}
-			state = RunDispatched
-			if pendingResult {
-				state = RunFinishing
 			}
 		}
 		run, err = scanRun(tx.QueryRowContext(ctx, `
@@ -391,6 +394,9 @@ func (s *Store) CountActiveRuns(ctx context.Context, agentKey string) (int, erro
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT count(*) FROM run r WHERE r.agent_key = $1 AND r.state NOT IN ('closed', 'stale')
 			AND r.hold_reason = ''
+			AND NOT (r.state = 'waiting' AND coalesce((
+				SELECT a.error_class FROM delivery_attempt a WHERE a.run_id = r.id ORDER BY a.id DESC LIMIT 1
+			), '') = 'abandoned')
 			AND NOT (r.state = 'waiting' AND EXISTS (
 				SELECT 1 FROM work_item w
 				LEFT JOIN grant_block g ON g.scope = 'kagent:' || w.kagent_namespace || '/' || w.kagent_agent
@@ -1147,7 +1153,7 @@ func (s *Store) SupersededGrantFailure(ctx context.Context, tx *sql.Tx, r *Run, 
 		SELECT 1 FROM run r JOIN delivery_attempt a ON a.run_id = r.id
 		WHERE r.id = $1 AND r.work_item_id = $2 AND r.attempt = $3 AND r.state = 'waiting'
 			AND r.stopped_reason IS NULL
-			AND a.id = $4 AND a.state = 'failed' AND a.error_class IN ('credential', 'quota')
+			AND a.id = $4 AND a.state = 'failed' AND a.error_class IN ('credential', 'quota', 'abandoned')
 			AND a.id = (SELECT max(id) FROM delivery_attempt WHERE run_id = r.id)
 			AND EXISTS (SELECT 1 FROM delivery_attempt newer JOIN run nr ON nr.id = newer.run_id
 				WHERE nr.work_item_id = r.work_item_id AND nr.id <> r.id AND newer.id > a.id
@@ -1169,6 +1175,10 @@ func (s *Store) SupersededGrantFailure(ctx context.Context, tx *sql.Tx, r *Run, 
 // or operator-attested fencing; an uncertain cancellation keeps its send open.
 // Accepted tasks and open sends (including ambiguous ones) still fence it.
 func (s *Store) AttemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt, fn func(*sql.Tx) error) error {
+	return s.attemptTx(ctx, writer, r, wi, a, false, fn)
+}
+
+func (s *Store) attemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt, allowOwnCancel bool, fn func(*sql.Tx) error) error {
 	return writer.Tx(ctx, func(tx *sql.Tx) error {
 		if err := lockAttempt(ctx, tx, wi.ID, a.ID); err != nil {
 			return err
@@ -1190,13 +1200,14 @@ func (s *Store) AttemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkI
 					JOIN run other_run ON other_run.id = other.run_id
 					WHERE other_run.work_item_id = w.id AND other.id > a.id
 						AND NOT (r.state = 'waiting' AND a.state = 'failed'
-							AND coalesce(a.error_class, '') IN ('credential', 'quota')
+							AND coalesce(a.error_class, '') IN ('credential', 'quota', 'abandoned')
 							AND other.run_id <> a.run_id AND other.state IN ('failed', 'canceled')
 							AND coalesce(other.task_id, '') = ''))
 				AND NOT EXISTS (SELECT 1 FROM cancellation c JOIN run cr ON cr.id = c.run_id
-					WHERE cr.work_item_id = w.id AND c.state = 'pending'))`,
+					WHERE cr.work_item_id = w.id AND c.state = 'pending'
+                        AND NOT ($16 AND c.delivery_attempt_id = a.id)))`,
 			a.ID, r.ID, wi.ID, r.Attempt, r.State, wi.Epoch, wi.SessionGeneration, wi.SessionID,
-			wi.State, wi.ReviewRounds, wi.EngineeringRetries, wi.TurnAttemptID, a.State, a.TaskID, a.ContextID).Scan(&current)
+			wi.State, wi.ReviewRounds, wi.EngineeringRetries, wi.TurnAttemptID, a.State, a.TaskID, a.ContextID, allowOwnCancel).Scan(&current)
 		if err != nil {
 			return err
 		}
@@ -1428,7 +1439,8 @@ type Cancellation struct {
 	EventCount int
 	// RequestedAt is when the cancellation was recorded, on the engine's
 	// clock (Store.Now).
-	RequestedAt time.Time
+	RequestedAt  time.Time
+	RuntimeEnded bool
 }
 
 // RequestCancellation records a pending cancellation for an attempt; a
@@ -1475,6 +1487,18 @@ func (s *Store) RequestWorkerLossCancel(ctx context.Context, q Querier, a *Attem
  VALUES ($1,$2,'lease_expired','pending',$3,$4,true)
  ON CONFLICT (delivery_attempt_id) WHERE state='pending' DO NOTHING`, a.ID, a.RunID, a.EventCount, s.now())
 	return err
+}
+
+// RequestRuntimeCancel records the observed runtime loss on the fenced attempt.
+func (s *Store) RequestRuntimeCancel(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt) error {
+	return s.attemptTx(ctx, writer, r, wi, a, true, func(q *sql.Tx) error {
+		_, err := q.ExecContext(ctx, `INSERT INTO cancellation
+		(delivery_attempt_id, run_id, reason, state, event_count, requested_at, runtime_ended)
+		VALUES ($1, $2, 'lease_expired', 'pending', $3, $4, true)
+        ON CONFLICT (delivery_attempt_id) WHERE state = 'pending'
+        DO UPDATE SET runtime_ended = true`, a.ID, a.RunID, a.EventCount, s.now())
+		return err
+	})
 }
 
 // RequestQuietCancel records a pending quota_stall or lease_expired
@@ -1531,7 +1555,7 @@ func (s *Store) CancelPending(ctx context.Context, attemptID int64) (bool, error
 func (s *Store) PendingCancellations(ctx context.Context) ([]*Cancellation, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, delivery_attempt_id, run_id, reason, state, requests,
-			coalesce(last_request_at, 'epoch'::timestamptz), coalesce(outcome, ''), coalesce(event_count, 0), requested_at, worker_loss
+			coalesce(last_request_at, 'epoch'::timestamptz), coalesce(outcome, ''), coalesce(event_count, 0), requested_at, worker_loss, runtime_ended
 		FROM cancellation WHERE state = 'pending' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -1540,7 +1564,7 @@ func (s *Store) PendingCancellations(ctx context.Context) ([]*Cancellation, erro
 	var out []*Cancellation
 	for rows.Next() {
 		c := &Cancellation{}
-		if err := rows.Scan(&c.ID, &c.AttemptID, &c.RunID, &c.Reason, &c.State, &c.Requests, &c.LastAt, &c.Outcome, &c.EventCount, &c.RequestedAt, &c.WorkerLoss); err != nil {
+		if err := rows.Scan(&c.ID, &c.AttemptID, &c.RunID, &c.Reason, &c.State, &c.Requests, &c.LastAt, &c.Outcome, &c.EventCount, &c.RequestedAt, &c.WorkerLoss, &c.RuntimeEnded); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
