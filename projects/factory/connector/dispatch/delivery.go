@@ -1475,8 +1475,8 @@ func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 	}
 	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase/%d/%d", wi.ID, wi.RebaseRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, which conflicts with %s, in kagent session %s.",
-			wi.RebaseRounds+1, b.Review.MaxRebaseRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, wi.SessionID)})
+			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, which conflicts with %s, in %s.",
+			wi.RebaseRounds+1, b.Review.MaxRebaseRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, roundSession(wi))})
 	return round, err
 }
 
@@ -1489,9 +1489,27 @@ func (e *Engine) startSplitRound(ctx context.Context, tx *sql.Tx, wi *store.Work
 	}
 	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split/%d/%d", wi.ID, wi.SplitRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-			"The factory started split round %d of %d for %s on PR #%d (%s) at %s, which is over the reviewer's size budget, in kagent session %s.",
-			wi.SplitRounds+1, b.Review.MaxSplitRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), wi.SessionID)})
+			"The factory started split round %d of %d for %s on PR #%d (%s) at %s, which is over the reviewer's size budget, in %s.",
+			wi.SplitRounds+1, b.Review.MaxSplitRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), roundSession(wi))})
 	return round, err
+}
+
+// mergedSession is the session line of a merge comment. The connector
+// deletes the session of a work item that waits in review for an hour.
+func mergedSession(wi *store.WorkItem, link string) string {
+	if wi.SessionID == "" {
+		return "deleted after review"
+	}
+	return link
+}
+
+// roundSession names the session a round runs in. A work item that waited
+// in review for an hour has none: the round opens a new one.
+func roundSession(wi *store.WorkItem) string {
+	if wi.SessionID == "" {
+		return "a new kagent session"
+	}
+	return "kagent session " + wi.SessionID
 }
 
 // capOutcome acts on the current head's review at the cap (HOME-756). A
@@ -2358,7 +2376,7 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		wi.IssueKey,
 		mdLink(wi.IssueKey, e.expand(e.cfg.Links.Issue, wi, 0, "")),
 		mdLink("itsaplan run "+strconv.FormatInt(runID, 10), e.expand(e.cfg.Links.Run, wi, runID, "")),
-		mdLink(wi.SessionID, e.expand(e.cfg.Links.Session, wi, 0, wi.SessionID)),
+		mergedSession(wi, mdLink(wi.SessionID, e.expand(e.cfg.Links.Session, wi, 0, wi.SessionID))),
 		mdLink("#"+strconv.Itoa(pr.Number), pr.URL), mergeLink)
 	headURL := "https://github.com/" + b.repo() + "/commit/" + d.HeadSHA
 	if activation != "none" {
