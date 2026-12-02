@@ -160,3 +160,14 @@ volumeMounts:
   - name: state
     mountPath: /state
 {{- end }}
+
+{{/*
+"true" when the INTSEC sync reads Dependabot alerts: the flag is on and the
+GitHub App's id and installation id are set (dependabot-token.yaml).
+*/}}
+{{- define "factory.dependabotToken" -}}
+{{- $d := .Values.semgrepSync.dependabot }}
+{{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled $d.enabled (gt (int64 $d.appId) 0) (gt (int64 $d.installationId) 0) -}}
+true
+{{- end }}
+{{- end }}
