@@ -234,3 +234,38 @@ func TestCatchUpSkipsTagWithReplyOnFourthPage(t *testing.T) {
 	cancel()
 	b.Wait()
 }
+
+// A live message that a dead bridge never finished does not answer its
+// tag: catch-up deletes it and answers the tag again.
+func TestCatchUpAnswersATagWithAnUnfinishedLiveMessage(t *testing.T) {
+	agent := &fakeAgent{answer: "ok"}
+	b, _, _ := newBridge(agent)
+	rep := &liveReplies{}
+	b.Replies = rep
+	b.Config.Operator.UserID = "u1"
+	b.Config.UserLimit = Limit{}
+	now := b.now()
+	joe := User{ID: "u1", Username: "joe"}
+	tagged := HistoryMessage{Message: Message{ID: at(now.Add(-3*time.Minute), 1), ChannelID: channel, Author: joe, Content: "<@" + bot + "> long one", Mentions: []User{{ID: bot}}}}
+	partial := HistoryMessage{Message: Message{ID: at(now.Add(-2*time.Minute), 2), ChannelID: channel, Author: User{ID: bot, Bot: true}, Content: "Half an answer\n\n" + liveMarker}}
+	partial.Reference = &Reference{MessageID: tagged.ID}
+	src := &catchUpSource{
+		channels: []Channel{{ID: channel, Type: 0, LastMessageID: partial.ID}},
+		messages: map[string][]HistoryMessage{channel: {tagged, partial}},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if n := b.CatchUp(ctx, src, 15*time.Minute); n != 1 {
+		t.Fatalf("catch-up turns = %d, want 1", n)
+	}
+	if got := waitTurns(agent, 1); got != 1 {
+		t.Fatalf("turns = %d", got)
+	}
+	cancel()
+	b.Wait()
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if len(rep.deletes) != 1 || rep.deletes[0] != partial.ID {
+		t.Errorf("deletes %v, want the unfinished live message", rep.deletes)
+	}
+}

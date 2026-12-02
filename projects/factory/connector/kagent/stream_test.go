@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // sseResult is one SSE event carrying a JSON-RPC result.
@@ -88,5 +89,25 @@ func TestSubscribeFailures(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, test.wantText)
 			}
 		})
+	}
+}
+
+// A stream that goes silent ends with ErrStreamIdle, so the caller polls.
+func TestSubscribeGivesUpOnASilentStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(sseResult(`{"statusUpdate":{"taskId":"t1","status":{"state":"TASK_STATE_WORKING"}}}`)))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c := &A2A{BaseURL: srv.URL, HTTP: srv.Client(), StreamIdle: 100 * time.Millisecond}
+	start := time.Now()
+	_, err := c.Subscribe(t.Context(), AgentRef{Namespace: "ns", Name: "bosun"}, "t1", nil)
+	if !errors.Is(err, ErrStreamIdle) {
+		t.Fatalf("err = %v, want ErrStreamIdle", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("gave up after %s", took)
 	}
 }

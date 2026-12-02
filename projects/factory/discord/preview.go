@@ -25,6 +25,21 @@ const (
 	previewEvery = time.Second
 )
 
+// liveMarker ends each version of a live message; the finished reply has
+// none. A bridge that dies mid-turn leaves the marker, so restart catch-up
+// knows the message was never answered (IsLiveReply).
+const liveMarker = "-# writing…"
+
+// IsLiveReply reports whether text is an unfinished live message.
+func IsLiveReply(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == liveMarker {
+			return true
+		}
+	}
+	return false
+}
+
 type progressKey struct{}
 
 // withProgress makes a streaming agent call fn with the turn's text so far
@@ -167,7 +182,7 @@ func (p *livePreview) run() {
 		if text == "" || text == shown {
 			continue
 		}
-		reply := NewReply(withFooter(text, p.footer), p.replyTo)
+		reply := NewReply(withFooter(text+"\n\n"+liveMarker, p.footer), p.replyTo)
 		if id == "" {
 			// The typing indicator stops once text shows.
 			stopTyping(p.ctx)
