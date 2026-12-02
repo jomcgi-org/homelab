@@ -1,4 +1,7 @@
-{{- if .Values.reviewer.enabled }}
+{{- if and .Values.reviewer.enabled (ne .Values.reviewer.goalAudit.storage "bucket") }}
+{{- /* The bucket store (HOME-1160) needs none of this: the reviewer prunes
+the bucket. The volume, its CronJob and policy come back with a rollback to
+local or mirror. */}}
 {{- $c := .Values.reviewer }}
 {{- $name := printf "%s-goal-audit" (include "factory.reviewerName" .) }}
 # Keep retention running when a rollback removes audit support from the
@@ -95,9 +98,7 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress: []
   egress: []
-{{- if ne $c.goalAudit.storage "local" }}
-{{- /* -2 reruns the copy once after the switch to bucket: it picks up any
-write the mirror missed before the reviewer left the volume. */}}
+{{- if eq $c.goalAudit.storage "mirror" }}
 {{- $copy := printf "%s-copy-2" $name }}
 ---
 # The one-shot copy of the goal audit volume to the bucket (HOME-1160). It

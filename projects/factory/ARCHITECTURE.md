@@ -998,20 +998,20 @@ from first receipt. `reviewer.goalAudit.storage` selects the store
   reviewer to the volume's node.
 - `mirror` (migration): the volume stays the source, and the reviewer also
   writes each record to the `factory-reviewer-goal-audit` Garage bucket. The
-  one-shot Job `factory-reviewer-goal-audit-copy-1` mounts the volume
+  one-shot Job `factory-reviewer-goal-audit-copy-2` mounts the volume
   read-only, copies what the bucket lacks, and logs the counts. Its health
   is ignored, so it never holds a sync.
 - `bucket` (the chart default): the bucket alone, through a Garage claim.
   The reviewer has no volume and runs on any node. It prunes the bucket
-  every hour. The copy Job `factory-reviewer-goal-audit-copy-2` makes one
-  last pass from the kept volume after the switch.
+  every hour. The chart renders no volume, cleanup CronJob or copy Job.
 
 Object keys and retention are in `reviewer/review/audit_bucket.go`. A
 missing bucket key fails goal checks as unavailable and never stops the
-reviewer. After rollback, keep the PVC, the hourly cleanup CronJob and its
-NetworkPolicy. To retire them, wait until the last audit write is at least
-14 days old, then confirm that a cleanup run has completed successfully
-before deleting all three resources.
+reviewer. The volume, the hourly cleanup CronJob and its NetworkPolicy
+carry `Prune=false`, so they stay on the cluster after the switch. An
+operator deletes them after the bucket copy counts match:
+`kubectl -n factory delete cronjob/factory-reviewer-goal-audit
+networkpolicy/factory-reviewer-goal-audit pvc/factory-reviewer-goal-audit`.
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's

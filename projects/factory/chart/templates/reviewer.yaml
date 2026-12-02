@@ -41,9 +41,8 @@ data:
   config.yaml: |
     {{- $configYAML | nindent 4 }}
 ---
-# Private goal replies, retained for 14 days by the reviewer service. With
-# reviewer.goalAudit.storage bucket no reviewer mounts it: it stays, bound,
-# for the copy Job and a rollback until a later change retires it.
+{{- if ne $c.goalAudit.storage "bucket" }}
+# Private goal replies, retained for 14 days by the reviewer service.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -54,11 +53,6 @@ metadata:
   annotations:
     # Create with its consumer for WaitForFirstConsumer storage classes.
     argocd.argoproj.io/sync-wave: "1"
-    {{- if eq $c.goalAudit.storage "bucket" }}
-    # Its only consumer is the copy Job. A claim no pod mounts stays
-    # Pending on a fresh install and must not hold a sync (HOME-1152).
-    argocd.argoproj.io/ignore-healthcheck: "true"
-    {{- end }}
     {{- include "factory.keep" . | nindent 4 }}
 spec:
   accessModes: [ReadWriteOnce]
@@ -66,6 +60,7 @@ spec:
     requests:
       storage: 1Gi
 ---
+{{- end }}
 {{- if include "factory.reviewerGoalBucket" . }}
 {{- $secret := include "factory.reviewerGoalSecret" . }}
 # The goal audit bucket's key (HOME-1160), in the factory library's claim
