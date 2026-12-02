@@ -155,3 +155,35 @@ def test_path_edit_beside_an_existing_marker_passes(tmp_path, monkeypatch):
     git("add", ".")
     git("commit", "--amend", "-m", "edit")
     assert run_scan().returncode == 0
+
+
+def test_only_listed_vendored_renders_skip_the_scan(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "test@example.org")
+    (tmp_path / "base").write_text("base\n")
+    git("add", ".")
+    git("commit", "-m", "base")
+    upstream = "example: " + "s3" + "://bucket/path\n"
+    vendored = (
+        tmp_path / "projects/home-cluster/platform/cloudnative-pg/resources/upstream"
+    )
+    vendored.mkdir(parents=True)
+    (vendored / "crds.yaml").write_text(upstream)
+    git("add", ".")
+    git("commit", "-m", "vendor")
+    assert run_scan().returncode == 0
+    # The same text beside it, or in a commit message, is still a finding.
+    (vendored / "operator.yaml").write_text(upstream)
+    git("add", ".")
+    git("commit", "--amend", "-m", "vendor")
+    output = run_scan()
+    text = output.stdout + output.stderr
+    assert output.returncode == 1, text
+    assert "operator.yaml': S3 bucket URI" in text
+    assert "crds.yaml" not in text

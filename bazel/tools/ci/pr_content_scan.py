@@ -79,6 +79,20 @@ def blob_lines(mode, oid):
     return data.decode("utf-8-sig", errors="replace").splitlines()
 
 
+# Vendored upstream renders, each with the test that pins its bytes to a
+# checksummed release archive. Their upstream documentation text (an
+# example key header, storage and secret-reference URIs) is not ours, and a
+# changed byte fails that test, so their additions are not scanned
+# (HOME-814).
+VENDORED_RENDERS = {
+    "projects/home-cluster/platform/cloudnative-pg/resources/upstream/crds.yaml": (
+        "//projects/home-cluster/platform/cloudnative-pg/tests:render_test"
+    ),
+    "projects/home-cluster/platform/external-secrets/resources/upstream/crds.yaml": (
+        "//projects/home-cluster/platform/external-secrets/tests:render_test"
+    ),
+}
+
 GATEWAY_ROUTE_FILES = {
     b"projects/home-cluster/platform/substrate/resources/egress-scan/gateway-policy.yaml",
     b"projects/home-cluster/platform/substrate/resources/egress-scan/gateway-patch.yaml",
@@ -166,6 +180,8 @@ def scan(base, head):
             if old in line:
                 moved.add(line.replace(old, new))
     for path, additions in files:
+        if path in VENDORED_RENDERS:
+            continue
         kept = [line for line in additions if line not in moved]
         found |= report(path, "\n".join(kept))
 
