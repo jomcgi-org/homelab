@@ -914,7 +914,7 @@ set +e
 		if [[ "$1 $2" == 'remote set-url' ]]; then return 0; fi
 		command git "$@"
 	}
-	ON_MAIN=false GIT_BRANCH=feature GIT_PR_NUMBER=0 GHCR_TOKEN=fixture
+	ON_MAIN=false GIT_BRANCH=feature GIT_PR_NUMBER=0 GHCR_TOKEN=
 	source "$format_body"
 	GIT_PR_NUMBER=1
 	source "$repair_root/repair.sh"
