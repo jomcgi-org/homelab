@@ -10,6 +10,7 @@ go_library(
         "bosun_requests.go",
         "deferred.go",
         "delivery.go",
+        "delivery_metrics.go",
         "human_gate.go",
         "notify.go",
         "planner.go",
@@ -41,6 +42,7 @@ go_test(
     name = "store_test",
     srcs = [
         "deferred_test.go",
+        "delivery_metrics_test.go",
         "planner_test.go",
         "poolcapacity_test.go",
         "pooldemand_test.go",

@@ -942,6 +942,12 @@
                   ]
                 }
               },
+              "inputs": {
+                "description": "Connector-generated data appended to the task as quoted evidence (connector/planner.md, Inputs).",
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "enum": ["delivery-metrics"] }
+              },
               "ceiling": { "type": "string" },
               "minInterval": { "type": "string", "minLength": 1 },
               "cooldown": { "type": "string", "minLength": 1 },

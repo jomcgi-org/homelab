@@ -16,6 +16,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/lib/pq"
 )
 
@@ -339,6 +340,13 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 			return err
 		}
 		prompt = r.Prompt + "\n\nAllowed operations: " + strings.Join(ops, ", ") + "\n" + planner.ActionFormat + "\n" + planner.EvidenceOpen + "\n> " + string(quoted) + "\n" + planner.EvidenceClose
+	}
+	if inputs := e.scheduleInputs(r.Schedule); len(inputs) > 0 && !r.SendStarted.Valid {
+		block, err := e.plannerInputs(ctx, r, inputs)
+		if err != nil {
+			return err
+		}
+		prompt += block
 	}
 	if r.ContextID == "" {
 		if err := e.guard(ctx); err != nil {
@@ -738,6 +746,68 @@ func (e *Engine) scheduleActions(name string) []string {
 		}
 	}
 	return nil
+}
+
+func (e *Engine) scheduleInputs(name string) []string {
+	for _, s := range e.cfg.PlannerSchedules {
+		if s.Name == name {
+			return s.Inputs
+		}
+	}
+	return nil
+}
+
+// plannerInputs builds the schedule's inputs once per run, stores them on
+// the run and returns them as one quoted evidence block. A retried send
+// reuses the stored inputs. The inputs come from the connector's own store
+// and are bounded (MaxDeliveryMetricsBytes); the block is still data.
+func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []string) (string, error) {
+	var raw []byte
+	if err := e.st.DB.QueryRowContext(ctx, "SELECT input_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
+		return "", err
+	}
+	if raw == nil {
+		data := map[string]json.RawMessage{}
+		for _, in := range inputs {
+			switch in {
+			case planner.InputDeliveryMetrics:
+				b := e.binding("homelab")
+				if b == nil || b.ItsaplanProject != "HOME" {
+					return "", errors.New("missing HOME binding for delivery metrics")
+				}
+				m, err := e.st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{
+					Project: b.ItsaplanProject, Now: e.cfg.Now(),
+					MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds,
+				})
+				if err != nil {
+					return "", err
+				}
+				enc, err := m.Encode(store.MaxDeliveryMetricsBytes)
+				if err != nil {
+					return "", err
+				}
+				data[in] = enc
+			default:
+				return "", fmt.Errorf("unknown planner input %q", in)
+			}
+		}
+		var err error
+		if raw, err = json.Marshal(data); err != nil {
+			return "", err
+		}
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, "UPDATE planner_run SET input_snapshot=$2 WHERE run_id=$1 AND input_snapshot IS NULL", r.ID, string(raw))
+			return err
+		}); err != nil {
+			return "", err
+		}
+	}
+	// Re-encode JSONB, as for triage, so database normalization cannot unescape a delimiter.
+	quoted, err := json.Marshal(json.RawMessage(raw))
+	if err != nil {
+		return "", err
+	}
+	return "\n\n" + planner.InputPreamble + "\n" + planner.EvidenceOpen + "\n> " + string(quoted) + "\n" + planner.EvidenceClose, nil
 }
 
 func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) (triageSnapshot, error) {

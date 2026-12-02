@@ -171,12 +171,14 @@ def test_deploy_values_turn_the_connector_on() -> None:
     ]
     # The smoke job (HOME-40) files to Backlog and delegates nothing. The
     # triage job (HOME-564) only records the actions it would take. The three
-    # pilots Joe approved (#7935, decision 6891325789) may delegate a fix.
+    # pilots Joe approved (#7935, decision 6891325789) and the delivery
+    # metrics agent may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
         "triage": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
+        "delivery-metrics": "delegate",
         "smoke": "backlog",
     }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
