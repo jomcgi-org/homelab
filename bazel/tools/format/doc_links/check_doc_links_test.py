@@ -126,3 +126,18 @@ def test_relative_links_only_apply_inside_the_adr_tree():
 def test_anchor_suffix_is_stripped():
     text = "[020](020-deprecate-context-forge-mcp-gateway.md#decision)"
     assert c.find_relative_links(f"{PREFIX}agents/003-x.md", text) == [REAL]
+
+
+def test_inline_repository_paths(tmp_path):
+    (tmp_path / "projects").mkdir()
+    text = "```\n`projects/example`\n```\n`projects/missing` `projects/*` `projects/<name>` `projects/`"
+    assert c.check_inline_paths("README.md", text, {"projects"}, tmp_path) == [
+        "README.md:4: missing repository path: projects/missing"
+    ]
+    for doc in (
+        "docs/audits/a.md",
+        "docs/posts/a.md",
+        "docs/archive.md",
+        ".factory/goal-evidence/a.md",
+    ):
+        assert c.check_inline_paths(doc, text, {"projects"}, tmp_path) == []

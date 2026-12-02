@@ -27,7 +27,7 @@ BuildBuddy MCP tools:
 
 The EmberVM Claude runtime image shipped `ci-log <full-commit-sha>`. EmberVM
 was deleted with the hub (HOME-262); tag `hub-final` keeps the script at
-`projects/embervm/runtimes/claude/ci_log.py`. Run it from that tag:
+`hub-final:projects/embervm/runtimes/claude/ci_log.py`. Run it from that tag:
 
 ```bash
 ci-log "$(git rev-parse HEAD)"

@@ -20,11 +20,11 @@ of an incident. Paths overlap; do not add their counts.
 | Area | Commits touching path | `fix` subjects | Explicit `revert` subjects |
 | --- | ---: | ---: | ---: |
 | Repository | 4,036 | 1,405 | 6 |
-| Retiring `projects/monolith/factory` | 839 | 507 | 1 |
+| Retiring `hub-final:projects/monolith/factory` | 839 | 507 | 1 |
 | New `projects/factory` | 136 | 49 | 1 |
-| `projects/embervm` | 824 | 280 | 3 |
-| `projects/monolith/frontend` | 459 | 172 | 1 |
-| `projects/monolith/grimoire` | 140 | 44 | 0 |
+| `hub-final:projects/embervm` | 824 | 280 | 3 |
+| `hub-final:projects/monolith/frontend` | 459 | 172 | 1 |
+| `hub-final:projects/monolith/grimoire` | 140 | 44 | 0 |
 | `bazel`, `.github`, `buildbuddy.yaml` union | 258 | 122 | 0 |
 
 Reproduce the rows with the following history, selecting commits that touch
