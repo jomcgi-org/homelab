@@ -29,3 +29,44 @@ tests:
               graph: 'sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job="prometheus",rule_group="/etc/prometheus/rules.yml;nodes"}[10m]))'
               threshold: "0"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/prometheus.yaml"
+
+  # Prometheus's working set against a limit of 3221225472 bytes (3Gi).
+  # prometheus-0 is at 90% from the start and warns after 15 min. On
+  # prometheus-1 a 10 min spike to 99% (a wide range query) between two
+  # stretches at 80% does not. alertmanager-0 is over its own limit, and it
+  # is not Prometheus.
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource", namespace="prometheus", pod="prometheus-0", container="prometheus"}'
+        values: "2899102925x40"
+      - series: 'kube_pod_container_resource_limits{job="kube-state-metrics", namespace="prometheus", pod="prometheus-0", container="prometheus", resource="memory", unit="byte"}'
+        values: "3221225472x40"
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource", namespace="prometheus", pod="prometheus-1", container="prometheus"}'
+        values: "2576980378x10 3189013217x10 2576980378x20"
+      - series: 'kube_pod_container_resource_limits{job="kube-state-metrics", namespace="prometheus", pod="prometheus-1", container="prometheus", resource="memory", unit="byte"}'
+        values: "3221225472x40"
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource", namespace="prometheus", pod="alertmanager-0", container="alertmanager"}'
+        values: "300000000x40"
+      - series: 'kube_pod_container_resource_limits{job="kube-state-metrics", namespace="prometheus", pod="alertmanager-0", container="alertmanager", resource="memory", unit="byte"}'
+        values: "268435456x40"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PrometheusMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: PrometheusMemoryNearLimit
+        exp_alerts: &prometheus_memory_alert
+          - exp_labels:
+              severity: warning
+              namespace: prometheus
+              pod: prometheus-0
+            exp_annotations:
+              summary: "prometheus-0 uses 90% of its memory limit (threshold 85% for 15 min)"
+              action: "Stop wide range queries against Prometheus. If the working set stays high with no query running, raise the memory limit in prometheus.yaml."
+              graph: 'max by (pod) (container_memory_working_set_bytes{job="kubelet-resource",namespace="prometheus",container="prometheus",pod="prometheus-0"}) / on (pod) max by (pod) (kube_pod_container_resource_limits{job="kube-state-metrics",namespace="prometheus",container="prometheus",resource="memory",pod="prometheus-0"})'
+              threshold: "0.85"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#prometheusmemorynearlimit"
+      # prometheus-1's spike ended at 20m without reaching 15 min.
+      - eval_time: 35m
+        alertname: PrometheusMemoryNearLimit
+        exp_alerts: *prometheus_memory_alert
