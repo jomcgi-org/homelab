@@ -1,6 +1,6 @@
 dependencies:
 - name: factory-library
   repository: file://../../shared/helm/factory-library/chart
-  version: 0.1.0
-digest: sha256:fe1218866688d2a9b87e897223bb9e1e5e81fa248167d8f0517864b8671125ea
-generated: "2026-11-17T17:47:14.842681003Z"
+  version: 0.1.1
+digest: sha256:4df337ccb39b44bcb7cefed1b31500cada79308f8db47db23ac477d9f00398ab
+generated: "2026-12-02T21:42:33.164063626Z"
