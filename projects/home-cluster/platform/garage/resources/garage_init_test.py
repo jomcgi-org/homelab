@@ -394,11 +394,17 @@ def test_expiry_uses_a_short_lived_key(monkeypatch):
 
     monkeypatch.setattr(INIT, "garage", garage)
     monkeypatch.setattr(INIT, "s3", s3)
-    swept = []
-    monkeypatch.setattr(
-        INIT, "expire_by_receipt", lambda *args: swept.append(args) or 0
-    )
-    INIT.ensure_expiry("bid", "factory-reviewer-goal-audit", 14, ["records/", "tasks/"])
+    INIT.ensure_rule("bid", "factory-reviewer-goal-audit", 14, ["records/", "tasks/"])
+    # The key expires on its own if the run dies before deleting it.
+    import datetime
+
+    ((create,),) = [(b,) for m, e, b, q in calls if e == "CreateKey"]
+    expires = datetime.datetime.strptime(
+        create["expiration"], "%Y-%m-%dT%H:%M:%SZ"
+    ).replace(tzinfo=datetime.timezone.utc)
+    left = expires - datetime.datetime.now(datetime.timezone.utc)
+    assert create["name"] == INIT.LIFECYCLE_KEY
+    assert datetime.timedelta(minutes=55) < left <= datetime.timedelta(hours=1)
     assert ("POST", "DeleteKey", None, {"id": "GKstale"}) in calls
     assert ("POST", "DeleteKey", None, {"id": "GKother"}) not in calls
     assert (
@@ -428,9 +434,6 @@ def test_expiry_uses_a_short_lived_key(monkeypatch):
         b"</LifecycleConfiguration>"
     )
     assert "Content-MD5" in headers
-    assert swept == [
-        ("factory-reviewer-goal-audit", 14, ["records/", "tasks/"], "GKlife", "s")
-    ]
 
     # A failed request still deletes the key.
     calls.clear()
@@ -438,7 +441,7 @@ def test_expiry_uses_a_short_lived_key(monkeypatch):
         INIT, "s3", lambda *a, **k: (_ for _ in ()).throw(SystemExit("S3 PUT: 400"))
     )
     with pytest.raises(SystemExit):
-        INIT.ensure_expiry("bid", "b", 14, ["records/"])
+        INIT.ensure_rule("bid", "b", 14, ["records/"])
     assert calls[-1] == ("POST", "DeleteKey", None, {"id": "GKlife"})
 
 
@@ -470,22 +473,34 @@ def test_the_goal_audit_bucket_expires_in_garage_and_init_reaches_s3():
     assert {"port": "3900", "protocol": "TCP"} in out["toPorts"][0]["ports"]
 
 
-def lifecycle_bootstrap(monkeypatch, claims, buckets, lifecycle_ok):
+def lifecycle_bootstrap(monkeypatch, claims, buckets, lifecycle_ok, sweep=None):
     granted, rules = [], []
+    order = []
     monkeypatch.setattr(INIT, "BUCKETS", [])
     monkeypatch.setattr(INIT, "GRANTS", [])
     monkeypatch.setattr(INIT, "wait_for_nodes", lambda: [])
     monkeypatch.setattr(INIT, "ensure_layout", lambda _: None)
     monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
     monkeypatch.setattr(INIT, "discover_grants", lambda: claims)
-    monkeypatch.setattr(INIT, "ensure_grant", lambda *args: granted.append(args))
+    monkeypatch.setattr(
+        INIT,
+        "ensure_grant",
+        lambda *args: granted.append(args) or order.append("grant"),
+    )
 
-    def ensure_expiry(bucket_id, name, days, prefixes):
+    def ensure_rule(bucket_id, name, days, prefixes):
         if not lifecycle_ok:
             raise SystemExit("S3 PUT: 501")
         rules.append(name)
+        order.append("rule")
 
-    monkeypatch.setattr(INIT, "ensure_expiry", ensure_expiry)
+    monkeypatch.setattr(INIT, "ensure_rule", ensure_rule)
+    monkeypatch.setattr(
+        INIT,
+        "sweep",
+        sweep or (lambda *args: order.append("sweep")),
+    )
+    monkeypatch.setattr(INIT, "ORDER", order, raising=False)
 
     def garage(method, endpoint, body=None, query=None, missing_ok=False):
         if endpoint == "GetBucketInfo":
@@ -508,6 +523,8 @@ def test_no_grant_before_the_expiry_rule(monkeypatch):
     granted, rules = lifecycle_bootstrap(monkeypatch, [claim], set(), True)
     INIT.bootstrap()
     assert rules == ["factory-reviewer-goal-audit"] and len(granted) == 1
+    # The rule before the grant; the sweep after every grant.
+    assert INIT.ORDER == ["rule", "grant", "sweep"]
     granted, _ = lifecycle_bootstrap(monkeypatch, [claim], set(), False)
     with pytest.raises(SystemExit, match="lifecycle factory-reviewer-goal-audit"):
         INIT.bootstrap()
@@ -577,10 +594,10 @@ def test_sweep_expires_by_first_receipt_not_upload(monkeypatch):
         return 204, {}, b""
 
     monkeypatch.setattr(INIT, "s3", s3)
-    deleted = INIT.expire_by_receipt(
+    deleted, skipped, complete = INIT.expire_by_receipt(
         "factory-reviewer-goal-audit", 14, ["records/", "tasks/"], "GK", "s", now=now
     )
-    assert deleted == 2
+    assert (deleted, skipped, complete) == (2, 0, True)
     deletes = {p for m, p in calls if m == "DELETE"}
     assert deletes == {
         "/factory-reviewer-goal-audit/records/a/copied.json",
@@ -588,3 +605,75 @@ def test_sweep_expires_by_first_receipt_not_upload(monkeypatch):
     }
     heads = {p for m, p in calls if m == "HEAD"}
     assert "/factory-reviewer-goal-audit/tasks/goal-old.json" not in heads
+
+
+def test_a_failed_sweep_keeps_the_grant(monkeypatch):
+    def sweep(*args):
+        raise SystemExit("S3 GET: 503")
+
+    claim = ("factory-reviewer-goal-audit", "factory", "audit-s3", "readwrite")
+    granted, _ = lifecycle_bootstrap(monkeypatch, [claim], set(), True, sweep=sweep)
+    with pytest.raises(SystemExit, match="expiry sweep factory-reviewer-goal-audit"):
+        INIT.bootstrap()
+    assert len(granted) == 1
+
+
+def test_one_odd_object_cannot_fail_the_sweep(monkeypatch):
+    import datetime
+
+    now = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
+    created = {
+        "records/a/naive.json": "2026-12-01T00:00:00",  # No timezone.
+        "records/a/bad.json": "yesterday",
+        "records/a/old.json": "2026-12-01T00:00:00Z",
+    }
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        if method == "GET":
+            items = "".join(
+                f"<Contents><Key>{k}</Key><LastModified>2026-12-19T00:00:00Z</LastModified></Contents>"
+                for k in created
+            )
+            xml = f"<ListBucketResult><IsTruncated>false</IsTruncated>{items}</ListBucketResult>"
+            return 200, {}, xml.encode()
+        key = path.split("/", 2)[2]
+        if method == "HEAD":
+            return 200, {"x-amz-meta-created-at": created[key]}, b""
+        return 204, {}, b""
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    assert INIT.expire_by_receipt("b", 14, ["records/"], "GK", "s", now=now) == (
+        1,
+        2,
+        True,
+    )
+
+
+def test_the_sweep_stops_at_its_time_budget(monkeypatch):
+    import datetime
+
+    clock = [0.0]
+    monkeypatch.setattr(INIT.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        calls.append(method)
+        clock[0] += 10  # A slow but answering Garage.
+        if method == "GET":
+            items = "".join(
+                f"<Contents><Key>records/a/{i}.json</Key><LastModified>2026-12-19T00:00:00Z</LastModified></Contents>"
+                for i in range(100)
+            )
+            return (
+                200,
+                {},
+                f"<ListBucketResult><IsTruncated>false</IsTruncated>{items}</ListBucketResult>".encode(),
+            )
+        return 200, {"x-amz-meta-created-at": "2026-12-19T00:00:00Z"}, b""
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    now = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
+    deleted, skipped, complete = INIT.expire_by_receipt(
+        "b", 14, ["records/"], "GK", "s", now=now, deadline=INIT.SWEEP_BUDGET
+    )
+    assert not complete and len(calls) <= INIT.SWEEP_BUDGET // 10 + 1
