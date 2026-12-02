@@ -500,14 +500,16 @@ namespace `prometheus`
 The Prometheus network policy admits the `kube-apiserver`, `host` and
 `remote-node` entities on 9090. The API server runs on each node's host
 network, so its proxied request arrives as `host` or `remote-node`. Every
-node host process, the node session included, can therefore reach Prometheus
-on 9090 directly, without RBAC
+node host process, hostNetwork pods and the node session included, can
+therefore reach Prometheus on 9090 directly, without RBAC
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18692)).
 This is read-only only because Prometheus has no write endpoint: the args in
 `platform/prometheus/resources/prometheus.yaml` have no admin API, lifecycle,
 remote-write receiver, OTLP receiver or feature flag.
-`--query.max-samples=20000000` bounds the memory one query can take.
-`read_only_surface_test.py` fails if a write flag is added, if the sample
+`--query.max-samples` and the remote-read limits bound what one request can
+load. The `PrometheusRuleEvaluationFailures` alert fires if a rule fails,
+for example over the sample limit.
+`read_only_surface_test.py` fails if a write flag is added, if a sample
 limit is removed or raised, if the 9090 rule selects other pods, or if
 another ingress rule in that policy file admits a host, API server, CIDR or
 node peer. Alertmanager's policy admits no such peer. As on every pod,

@@ -3,8 +3,8 @@
 network-policy.yaml admits the kube-apiserver, host and remote-node entities
 to Prometheus on 9090, so the API server's proxied reads arrive from any
 node. Every node host process can therefore reach 9090 directly. That is
-safe only while Prometheus has no write endpoint, its sample limit bounds
-one query's memory, and no other policy here admits a host-like peer: in
+safe only while Prometheus has no write endpoint, its sample limits bound
+one request's memory, and no other policy here admits a host-like peer: in
 particular Alertmanager, which accepts writes.
 """
 
@@ -34,8 +34,13 @@ HOST_PEERS = {
 }
 # Peers that select by address or node, not by pod identity.
 ADDRESS_PEERS = {"fromCIDR", "fromCIDRSet", "fromNodes"}
-# About 320 MB of samples for one query, against about 600 MiB of headroom.
-MAX_SAMPLES = 20_000_000
+# Upper bounds for what one request may load, against about 600 MiB of
+# headroom. 0 means no limit, so each value must be positive.
+LIMITS = {
+    "--query.max-samples": 20_000_000,
+    "--storage.remote.read-sample-limit": 1_000_000,
+    "--storage.remote.read-concurrent-limit": 1,
+}
 POLICY_KINDS = {"CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy"}
 PROXY_RULE = {
     "fromEntities": ["kube-apiserver", "host", "remote-node"],
@@ -61,10 +66,10 @@ def test_prometheus_has_no_write_endpoint():
     (container,) = pod["containers"]
     for arg in container.get("command", []) + container["args"]:
         assert not arg.startswith(WRITE_FLAGS), arg
-    limits = [a for a in container["args"] if a.startswith("--query.max-samples=")]
-    assert limits, "a host-reachable Prometheus needs a sample limit"
-    (limit,) = limits
-    assert 0 < int(limit.split("=", 1)[1]) <= MAX_SAMPLES, limit
+    for flag, bound in LIMITS.items():
+        values = [a for a in container["args"] if a.startswith(flag + "=")]
+        assert len(values) == 1, f"a host-reachable Prometheus needs one {flag}"
+        assert 0 < int(values[0].split("=", 1)[1]) <= bound, values[0]
 
 
 def test_only_the_prometheus_pod_admits_host_peers():
@@ -73,7 +78,13 @@ def test_only_the_prometheus_pod_admits_host_peers():
     for policy in policies:
         for rule in policy["spec"].get("ingress", []):
             entities = set(rule.get("fromEntities", []))
-            if entities & HOST_PEERS or ADDRESS_PEERS & set(rule):
+            # reserved:host in an endpoint selector is the host entity.
+            reserved = any(
+                key.startswith("reserved:")
+                for selector in rule.get("fromEndpoints", [])
+                for key in selector.get("matchLabels", {})
+            )
+            if entities & HOST_PEERS or ADDRESS_PEERS & set(rule) or reserved:
                 admitted.append((policy["metadata"]["name"], policy, rule))
     ((name, policy, rule),) = admitted
     assert name == "prometheus"
