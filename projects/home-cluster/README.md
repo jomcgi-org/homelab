@@ -1957,21 +1957,18 @@ On a PR's current head, open Checks and select `factory review` from the
 reviewer App. It starts in progress and completes with findings or success;
 a human gate waits for Joe's approval on that head. The reviewer's comment
 on the PR's conversation shows the same verdict and findings, updated in
-place. Read service logs and
-metrics with:
+place. On the session host, read reviewer logs with the sessions kubeconfig:
 
 ```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory port-forward deploy/factory-reviewer 9090:9090
-# In another terminal:
-curl -fsS localhost:9090/metrics
+KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
 ```
 
-`factory_reviewer_reviews_in_flight`,
-`factory_reviewer_reviews_completed_total`,
-`factory_reviewer_human_gates_total` and
-`factory_reviewer_enqueues_total` show progress; retries and GitHub/kagent
-error counters explain stalled checks. Metrics have no scraper ingress yet.
+With Grafana viewer access, open the [Factory agents dashboard](platform/grafana/resources/dashboards/factory-agents.json)
+and check **Reviews in flight**. The **Reviewer** section shows completed reviews,
+findings and errors. [Prometheus](platform/prometheus/resources/prometheus.yml)
+scrapes the reviewer on port 9090. Viewing those metrics needs no kubectl
+port-forward; the [sessions role](platform/kube-access/resources/sessions.yaml)
+grants port-forward access only to the tracker relay.
 
 Disable through a deploy-values PR setting `reviewer.enabled: false`.
 ArgoCD removes the service and its network grants; the ServiceAccount and
