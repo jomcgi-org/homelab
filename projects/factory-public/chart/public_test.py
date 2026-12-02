@@ -16,6 +16,7 @@ MIRRORS = [
     "factory-public-factory-public-mirror",
     "factory-public-stars-forecast-mirror",
     "factory-public-hikes-mirror",
+    "factory-public-roadworks-mirror",
 ]
 
 
@@ -151,6 +152,12 @@ def test_public_consumer():
             "factory-public",
             "factory-public-hikes-mirror-s3",
             "hikes",
+            "read",
+        ),
+        (
+            "factory-public",
+            "factory-public-roadworks-mirror-s3",
+            "roadworks",
             "read",
         ),
     }
@@ -320,6 +327,7 @@ def test_mirror_publishes_only_health_json_from_the_health_bucket():
     # The sources own these prefixes; the root sync keeps them.
     assert "  --exclude '/stars-forecast/**' \\\n" in script
     assert "  --exclude '/hikes/**' \\\n" in script
+    assert "  --exclude '/roadworks/**' \\\n" in script
     health = (
         'run cat "SRC0:factory-health/health.json" > "$scratch/health.json"\n'
         '  if ! unchanged "R2:$R2_BUCKET/health.json" "$scratch/health.json"; then\n'
@@ -357,6 +365,7 @@ def test_sources_mirror_writer_buckets_under_their_prefixes():
     schedules = {
         "stars-forecast": "*/10 * * * *",
         "hikes": "3-59/10 * * * *",
+        "roadworks": "25 * * * *",
     }
     for prefix, schedule in schedules.items():
         name = f"factory-public-{prefix}-mirror"

@@ -19,11 +19,15 @@
 {{- end }}
 {{- $writers := dict }}
 {{- if and .Values.roadworks.enabled (not .Values.suspendWriters) }}
+{{- /* The nightly SRWR export redirects to a signed Azure blob URL. The job
+publishes latest.json to Garage bucket roadworks. It holds no lock: no other
+writer uses that bucket. */}}
 {{- $env := list }}
-{{- range $name, $value := dict "SRWR_SOURCE_MODIFIED_AT" .Values.roadworks.sourceModifiedAt "SRWR_COLLECTED_AT" .Values.roadworks.collectedAt }}
-{{- $env = append $env (dict "name" $name "value" (required (printf "hikes: %s is required for roadworks" $name) $value)) }}
+{{- range list "AWS_ENDPOINT_URL" "AWS_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
+{{- $env = append $env (dict "name" . "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-roadworks-s3" "key" .))) }}
 {{- end }}
-{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "8Mi")) "env" $env "schedule" .Values.roadworks.schedule "args" (list "roadworks") "resources" $resources }}
+{{- $egress := list (dict "peer" "srwr" "fqdn" "downloads.srwr.scot" "port" 443) (dict "peer" "srwr-export" "fqdn" "srwrexport.blob.core.windows.net" "port" 443) }}
+{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "8Mi")) "env" $env "schedule" .Values.roadworks.schedule "args" (list "roadworks") "resources" (dict "requests" (dict "cpu" "50m" "memory" "128Mi") "limits" (dict "memory" "384Mi")) "network" (dict "egress" $egress) }}
 {{- $_ := set $writers "hikes-roadworks" (include "factory-library.cronjob" (dict "root" . "name" "hikes-roadworks" "workload" $workload)) }}
 {{- end }}
 {{- range $mode, $schedule := .Values.jobs }}
@@ -67,12 +71,7 @@ succeeds. */}}
 {{- else }}
 {{- $pod = $resource.spec.template.spec }}
 {{- end }}
-{{- if eq $name "hikes-roadworks" }}
-{{- $claim := required "hikes: roadworks.exportClaim is required" $.Values.roadworks.exportClaim }}
-{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "export" "persistentVolumeClaim" (dict "claimName" $claim "readOnly" true))) }}
-{{- $container := first $pod.containers }}
-{{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "export" "mountPath" "/input/CurrentActivities.csv" "subPath" "CurrentActivities.csv" "readOnly" true)) }}
-{{- else }}
+{{- if ne $name "hikes-roadworks" }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "writer-lock" "persistentVolumeClaim" (dict "claimName" "hikes-writer-lock"))) }}
 {{- $container := first $pod.containers }}
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "writer-lock" "mountPath" "/var/lock/hikes" "readOnly" true)) }}

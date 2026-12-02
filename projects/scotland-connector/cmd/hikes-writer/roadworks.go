@@ -1,17 +1,25 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"math"
+	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 )
 
 const srwrSource = "https://downloads.srwr.scot/disruptions-export/daily/"
@@ -138,21 +146,71 @@ func replayRoadworks(src io.Reader, modified, collected time.Time) ([]byte, erro
 	return payload, err
 }
 
-// roadworks stages one offline replay in the pod's scratch volume.
+// srwrDaily answers with a redirect to the current nightly export, a
+// short-lived signed blob URL. The export needs no credential.
+const srwrDaily = "https://downloads.srwr.scot/disruptions-export/api/v1/daily/"
+
+// collectRoadworks downloads the nightly export and returns the schema-v1
+// snapshot. The blob's Last-Modified time is the source clock.
+func collectRoadworks(hc *http.Client, address string, collected time.Time) ([]byte, error) {
+	req, err := http.NewRequest("GET", address, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "jomcgi.dev Hikes (https://github.com/jomcgi-org/homelab)")
+	res, err := hc.Do(req)
+	if err != nil {
+		// The redirect URL carries a signature, so log no URL.
+		return nil, errors.New("SRWR export request failed")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("SRWR export: HTTP %d", res.StatusCode)
+	}
+	modified, err := http.ParseTime(res.Header.Get("Last-Modified"))
+	if err != nil {
+		return nil, errors.New("SRWR export has no Last-Modified time")
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, (64<<20)+1))
+	if err != nil {
+		return nil, errors.New("SRWR export read failed")
+	}
+	if len(body) > 64<<20 {
+		return nil, errors.New("SRWR export too large")
+	}
+	archive, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		return nil, errors.New("SRWR export is not a zip archive")
+	}
+	for _, f := range archive.File {
+		if f.Name != "CurrentActivities.csv" {
+			continue
+		}
+		file, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		return replayRoadworks(file, modified.UTC(), collected)
+	}
+	return nil, errors.New("SRWR export has no CurrentActivities.csv")
+}
+
+// roadworks publishes the nightly export to the Garage bucket as latest.json.
+// The factory-public release mirrors it to R2 factory-public/roadworks/.
 func roadworks() error {
-	modified, e1 := time.Parse(time.RFC3339, os.Getenv("SRWR_SOURCE_MODIFIED_AT"))
-	collected, e2 := time.Parse(time.RFC3339, os.Getenv("SRWR_COLLECTED_AT"))
-	if e1 != nil || e2 != nil {
-		return errors.New("SRWR replay requires source and collection clocks")
-	}
-	f, err := os.Open("/input/CurrentActivities.csv")
+	c, err := r2.New(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), r2.Credentials{AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY")}, nil)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	payload, err := replayRoadworks(f, modified, collected)
+	hc := &http.Client{Timeout: 5 * time.Minute}
+	payload, err := collectRoadworks(hc, srwrDaily, time.Now().UTC())
 	if err != nil {
 		return err
 	}
-	return os.WriteFile("/tmp/roadworks.json", payload, 0o600)
+	if err := c.Put(context.Background(), os.Getenv("BUCKET"), "latest.json", payload, "public, max-age=60"); err != nil {
+		return err
+	}
+	log.Printf("roadworks: published %d bytes", len(payload))
+	return nil
 }

@@ -6,6 +6,10 @@ buckets:
   # chart holds no R2 credential.
   - name: hikes
     access: readwrite
+  # The roadworks job writes latest.json here. The factory-public release
+  # mirrors it to R2 factory-public/roadworks/ (HOME-1123).
+  - name: roadworks
+    access: readwrite
 # Off since HOME-477. True suspends every CronJob and removes the bootstrap
 # hook.
 suspendWriters: false
@@ -29,15 +33,12 @@ jobs:
   # hours).
   refresh: "40 1-23/2 * * *"
   prune: "10 * * * *"
-# Offline replay only. Input and export clocks must be supplied before use.
+# Nightly SRWR export to Garage bucket roadworks (HOME-1123). SRWR publishes
+# the export at about 01:20 UTC. The second run is a retry: the connector
+# drops road notes when the export is 36 hours old.
 roadworks:
-  enabled: false
-  schedule: "15 3 * * *"
-  # Supply these together for each verified export. The claim must keep that
-  # export's CurrentActivities.csv at its root for the lifetime of the job.
-  exportClaim: ""
-  sourceModifiedAt: ""
-  collectedAt: ""
+  enabled: true
+  schedule: "15 3,15 * * *"
 # The DoBIH v18.6 hill index (HOME-1070). Joe accepted its CC BY 4.0 terms
 # with the attribution in the index (HOME-1113). The catalogue and the
 # bootstrap hook download the public CSV archive, check its SHA-256 and

@@ -44,6 +44,9 @@ spec:
     - kind: Secret
       name: factory-public-hikes-mirror-s3
       jsonPointers: [/data]
+    - kind: Secret
+      name: factory-public-roadworks-mirror-s3
+      jsonPointers: [/data]
   syncPolicy:
     managedNamespaceMetadata:
       labels:
