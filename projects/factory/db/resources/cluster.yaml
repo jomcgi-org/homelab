@@ -484,23 +484,6 @@ spec:
   cluster:
     name: factory-db
 ---
-# One base backup now, so CloudNativePG applies the 3-day retention at once
-# instead of after the next daily backup: it enforces retention only when a
-# backup ends. The cut from 14 days (HOME-1172) left backups from
-# 2026-11-18, and CNPGBackupRetentionExceeded fires at 5 days. A follow-up
-# removes this object; the backup data stays.
-apiVersion: postgresql.cnpg.io/v1
-kind: Backup
-metadata:
-  name: factory-db-home1172-prune
-  namespace: factory-db
-  annotations:
-    argocd.argoproj.io/sync-wave: "1"
-spec:
-  method: barmanObjectStore
-  cluster:
-    name: factory-db
----
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
