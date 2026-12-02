@@ -303,7 +303,7 @@ def test_the_receiver_route_keeps_substrate_authorization_and_scoped_mtls() -> N
     assert route["hostnames"] == [host]
     assert route["backends"] == [
         {
-            "host": f"{host}:443",
+            "dynamic": {},
             "policies": {
                 "backendTLS": {
                     "hostname": host,
@@ -320,6 +320,32 @@ def test_the_receiver_route_keeps_substrate_authorization_and_scoped_mtls() -> N
     assert route["policies"] == routes[0]["policies"]
     assert "substrateEgress" in route["policies"]
     assert current == original
+
+
+def _routes(config: dict):
+    for bind in config["binds"]:
+        for listener in bind["listeners"]:
+            yield from listener.get("routes", [])
+            yield from listener.get("tcpRoutes", [])
+
+
+def test_substrate_egress_routes_use_only_dynamic_backends() -> None:
+    # substrateEgress resolves each request's target and overrides a dynamic
+    # backend. agentgateway answers 503 "substrateIngress requires a dynamic
+    # route backend" on any other kind, which broke every guarded push
+    # (HOME-804). Check the source and the mounted scan patch.
+    patch = yaml.safe_load((_HERE / "egress-scan/gateway-patch.yaml").read_text())
+    for config in (
+        yaml.safe_load((_HERE / "atenet-egress-config.yaml").read_text()),
+        yaml.safe_load(patch["data"]["config.yaml"]),
+    ):
+        routes = [
+            r for r in _routes(config) if "substrateEgress" in r.get("policies", {})
+        ]
+        assert any(r.get("name") == "factory-push-guard" for r in routes)
+        for route in routes:
+            for backend in route["backends"]:
+                assert "dynamic" in backend, (route.get("name"), backend)
 
 
 _WORKERS_AI_RUN = (

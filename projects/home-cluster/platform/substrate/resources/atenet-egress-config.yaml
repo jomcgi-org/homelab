@@ -42,8 +42,12 @@ binds:
     - name: factory-push-guard
       hostnames:
       - factory-push-guard.factory-r-homelab.svc.cluster.local
+      # substrateEgress resolves the target and overrides a dynamic
+      # backend; agentgateway refuses any other backend kind with 503
+      # "substrateIngress requires a dynamic route backend" (HOME-804). The
+      # hostnames above keep this route to the receiver.
       backends:
-      - host: factory-push-guard.factory-r-homelab.svc.cluster.local:443
+      - dynamic: {}
         policies:
           backendTLS:
             hostname: factory-push-guard.factory-r-homelab.svc.cluster.local
