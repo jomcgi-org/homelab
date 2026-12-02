@@ -68,8 +68,9 @@ CREATE FUNCTION public.factory_reader_embargoed_namespace(namespace text) RETURN
 --
 -- They read as the owner, past row security: the caller cannot see the
 -- embargoed rows that decide them, and policies that read each other's
--- tables would recurse. They return only IDs the reader may see anyway, and
--- the scalar helpers only a boolean; a reader learns at most whether an ID
+-- tables would recurse. A set can hold the ID of a row that the row's text
+-- scan hides, so it tells a reader only that the ID passes the rule; the
+-- scalar helpers return only a boolean. A reader learns at most whether an ID
 -- or key is embargoed, which Joe accepted by design
 -- (https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7353238372).
 -- factory_reader_provision grants them to the reader only. Each lookup
@@ -160,16 +161,17 @@ BEGIN
         RETURN false;
     END IF;
     -- factory_reader_key_hidden for each key the text names, as one query:
-    -- an INTSEC or HUB key, a key of a work item that is not visible, or a
-    -- key a run carries on a work item of another key.
-    RETURN upper($1) ~ '(^|[^A-Z])(INTSEC|HUB)-'
-        OR EXISTS (SELECT 1 FROM regexp_matches(upper($1), '(^|[^A-Z0-9])([A-Z][A-Z0-9]*-[0-9]+)', 'g') AS m
-                   JOIN public.work_item AS w ON upper(w.issue_key) = m[2]
-                   WHERE NOT public.factory_reader_work_item_visible(w.id))
-        OR EXISTS (SELECT 1 FROM regexp_matches(upper($1), '(^|[^A-Z0-9])([A-Z][A-Z0-9]*-[0-9]+)', 'g') AS m
-                   JOIN public.run AS r ON upper(r.issue_key) = m[2]
-                   JOIN public.work_item AS w ON w.id = r.work_item_id
-                   WHERE upper(w.issue_key) <> m[2]);
+    -- an embargoed key (factory_reader_embargoed, the one rule #9106
+    -- extends), a key of a work item that is not visible, or a key a run
+    -- carries on a work item of another key. A key starts after a
+    -- non-alphanumeric character, so GITHUB-1 is no HUB key.
+    RETURN EXISTS (
+        SELECT 1 FROM regexp_matches(upper($1), '(^|[^A-Z0-9])([A-Z][A-Z0-9]*-[0-9]+)', 'g') AS m
+        WHERE public.factory_reader_embargoed(m[2])
+           OR EXISTS (SELECT 1 FROM public.work_item AS w
+                      WHERE upper(w.issue_key) = m[2] AND NOT public.factory_reader_work_item_visible(w.id))
+           OR EXISTS (SELECT 1 FROM public.run AS r JOIN public.work_item AS w ON w.id = r.work_item_id
+                      WHERE upper(r.issue_key) = m[2] AND upper(w.issue_key) <> m[2]));
 END
     $$;
 
