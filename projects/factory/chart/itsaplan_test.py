@@ -8,13 +8,14 @@ import copy
 import importlib.util
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
+
+from projects.factory.chart.render_helper import render as render_chart
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
@@ -103,10 +104,7 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
     ]
     for override in overrides or []:
         argv += ["--set", override]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr)
-    return [d for d in yaml.safe_load_all(result.stdout) if d]
+    return render_chart(argv)
 
 
 def _ours(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:

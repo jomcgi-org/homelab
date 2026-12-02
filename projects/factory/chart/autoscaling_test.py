@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy" / "values.yaml")
@@ -55,10 +57,7 @@ def _render(
     ]
     for s in sets or []:
         argv += ["--set", s]
-    run = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if run.returncode != 0:
-        raise RuntimeError(run.stderr)
-    return [d for d in yaml.safe_load_all(run.stdout) if d]
+    return render_chart(argv)
 
 
 def _one(docs, kind, ns, name):

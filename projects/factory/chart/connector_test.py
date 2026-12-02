@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
@@ -55,7 +57,7 @@ _ENABLE_FILE = Path(tempfile.mkdtemp()) / "enable.yaml"
 _ENABLE_FILE.write_text(yaml.safe_dump(_ENABLE_VALUES))
 
 
-def _helm(chart: Path, args: list[str]) -> str:
+def _helm_args(chart: Path, args: list[str]) -> list[str]:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -67,6 +69,11 @@ def _helm(chart: Path, args: list[str]) -> str:
         str(_DEPLOY_VALUES),
         *args,
     ]
+    return argv
+
+
+def _helm(chart: Path, args: list[str]) -> str:
+    argv = _helm_args(chart, args)
     result = subprocess.run(argv, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(result.stderr)
@@ -108,7 +115,7 @@ def _render(
         args += ["--set", "agents.codex.autoscaling.minReplicas=1"]
     for override in overrides or []:
         args += ["--set", override]
-    return [d for d in yaml.safe_load_all(_helm(_CHART_DIR, args)) if d]
+    return render_chart(_helm_args(_CHART_DIR, args))
 
 
 def _in(
