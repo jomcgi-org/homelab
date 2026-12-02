@@ -1832,6 +1832,13 @@ semgrepSync:
   enabled: false
   # Set the slug when the token can read multiple Semgrep deployments.
   deployment: ""
+  # Mirror open Dependabot alerts too, one issue per advisory, deduplicated
+  # against Supply Chain findings (HOME-1161). Turn on only after the sync's
+  # 1Password item has field github-token: a fine-grained token on
+  # jomcgi-org/homelab with only Dependabot alerts read. Off: no fetch, no
+  # api.github.com egress, and no Dependabot issue is written or closed.
+  dependabot:
+    enabled: false
 
 runbookRevert:
   enabled: false
