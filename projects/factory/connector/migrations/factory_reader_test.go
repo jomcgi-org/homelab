@@ -21,10 +21,9 @@ var issueColumns = []string{
 
 // notEmbargoed are the tables with such a column that factory_reader reads
 // with no embargo policy, and why none of their rows is embargoed work.
+// Every other such table without a policy is unreadable to it.
 var notEmbargoed = map[string]string{
-	"planner_schedule":        "schedule config: its namespace is the planner's",
-	"planner_run":             "planner runs over the HOME board; run_id is the planner's own ID",
-	"planner_tracker_attempt": "the planner's tracker writes into HOME; run_id is a planner run",
+	"planner_schedule": "schedule config: its namespace is the planner's",
 }
 
 // unfilteredViews are the owner-run views with no embargo filter that
@@ -33,7 +32,6 @@ var notEmbargoed = map[string]string{
 // until #9106 filters them.
 var unfilteredViews = map[string]string{
 	"arm_delivery_results": "aggregates pr_delivery_results, which filters",
-	"triage_run":           "planner runs: no issue key or text",
 }
 
 func names(t *testing.T, db *sql.DB, query string, args ...any) []string {
@@ -72,6 +70,7 @@ func TestEveryIssueTableCarriesTheEmbargo(t *testing.T) {
                AND NOT a.attisdropped AND a.attname = ANY ($1))
    AND NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname
                    AND p.policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (p.roles))
+   AND has_table_privilege('factory_reader', c.oid, 'SELECT')
  ORDER BY 1`, "{"+strings.Join(issueColumns, ",")+"}")
 	var listed []string
 	for name := range notEmbargoed {
@@ -79,7 +78,7 @@ func TestEveryIssueTableCarriesTheEmbargo(t *testing.T) {
 	}
 	sort.Strings(listed)
 	if strings.Join(uncovered, ",") != strings.Join(listed, ",") {
-		t.Errorf("tables with an issue column and no factory_reader embargo = %v, want only %v", uncovered, listed)
+		t.Errorf("tables factory_reader reads with an issue column and no embargo = %v, want only %v", uncovered, listed)
 	}
 	unfiltered := names(t, db, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm')

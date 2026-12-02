@@ -43,12 +43,49 @@ func Versions() ([]string, error) {
 // that login's embargo row policies, then its grants, in one transaction,
 // so it never reads without the embargo.
 func GrantReaders(ctx context.Context, db *sql.DB) (int, error) {
+	// The same lock as Apply, so a pass never races a migration's own
+	// provision on the same policy.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
+		return 0, fmt.Errorf("lock migrations: %w", err)
+	}
 	var made int
-	if err := db.QueryRowContext(ctx, `SELECT public.grant_factory_sql_readers()`).Scan(&made); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT public.grant_factory_sql_readers()`).Scan(&made); err != nil {
 		return made, err
 	}
-	embargoed, err := ProvisionReaders(ctx, db)
-	return made + embargoed, err
+	embargoed, err := ProvisionReaders(ctx, tx)
+	if err != nil {
+		return made, err
+	}
+	return made + embargoed, tx.Commit()
+}
+
+// Unowned lists the public relations that another role owns. The
+// embargo cannot cover them (HOME-1163): the provision gives factory_reader
+// no SELECT on them, and factory-observe refuses its calls while it can
+// read one. The connector logs them as a warning.
+func Unowned(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT c.relname FROM pg_class c
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+   AND c.relowner <> current_user::regrole ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
 }
 
 // rowQuerier is a *sql.DB or a *sql.Tx.

@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,7 +210,7 @@ func run(log *slog.Logger) error {
 	}
 	defer st.DB.Close()
 	st.CurrentCrash = currentCrash
-	if err := migrations.Apply(ctx, st.DB); err != nil {
+	if err := applyMigrations(ctx, log, st.DB); err != nil {
 		return err
 	}
 	// factory_sql's logins (HOME-1170) may appear after this start, when
@@ -223,6 +224,13 @@ func run(log *slog.Logger) error {
 			log.Warn("factory_sql reader grants failed", "err", err)
 		} else if made > 0 {
 			log.Info("factory_sql reader grants made", "grants", made)
+		}
+		// factory_reader's embargo cannot cover another role's relation
+		// (HOME-1163); factory-observe refuses its calls while it reads one.
+		if unowned, err := migrations.Unowned(gctx, st.DB); err != nil {
+			log.Warn("factory_sql ownership check failed", "err", err)
+		} else if len(unowned) > 0 {
+			log.Warn("factory_sql cannot secure relations owned by another role", "relations", unowned)
 		}
 	}
 	grantReaders()
@@ -715,4 +723,30 @@ func plannerRuntime(p *config.Planner) *dispatch.PlannerRuntime {
 		Agent:      kagent.AgentRef{Namespace: p.KagentNamespace, Name: p.KagentAgent},
 		RunTimeout: time.Duration(p.RunTimeout),
 	}
+}
+
+// applyMigrations retries migrations.Apply in process. A first apply of
+// HOME-1163 takes short table locks that a long read can refuse (lock
+// timeout or deadlock); each migration rolls back whole, so a retry is safe,
+// and the pod does not crash-loop on a busy minute.
+func applyMigrations(ctx context.Context, log *slog.Logger, db *sql.DB) error {
+	const tries = 6
+	wait := 5 * time.Second
+	var err error
+	for i := 1; i <= tries; i++ {
+		if err = migrations.Apply(ctx, db); err == nil {
+			return nil
+		}
+		if i == tries {
+			break
+		}
+		log.Warn("migrations failed; retrying", "try", i, "of", tries, "in", wait, "err", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 60*time.Second)
+	}
+	return err
 }

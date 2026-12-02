@@ -38,5 +38,6 @@ go_test(
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/connector/internal/pgtest",
+        "//projects/factory/connector/migrations",
     ],
 )
