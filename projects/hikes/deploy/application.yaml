@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: hikes
-    targetRevision: 0.58.72
+    targetRevision: 0.58.74
     helm:
       releaseName: hikes
   destination:
