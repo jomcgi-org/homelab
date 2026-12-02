@@ -269,3 +269,30 @@ func TestCatchUpAnswersATagWithAnUnfinishedLiveMessage(t *testing.T) {
 		t.Errorf("deletes %v, want the unfinished live message", rep.deletes)
 	}
 }
+
+// A live message newer than this bridge belongs to a turn running now:
+// catch-up keeps it and counts its tag as answered.
+func TestCatchUpKeepsARunningTurnsLiveMessage(t *testing.T) {
+	agent := &fakeAgent{answer: "ok"}
+	b, _, _ := newBridge(agent)
+	rep := &liveReplies{}
+	b.Replies = rep
+	b.Config.Operator.UserID = "u1"
+	b.Config.UserLimit = Limit{}
+	b.Now = time.Now
+	now := b.now()
+	joe := User{ID: "u1", Username: "joe"}
+	tagged := HistoryMessage{Message: Message{ID: at(now.Add(-time.Second), 1), ChannelID: channel, Author: joe, Content: "<@" + bot + "> new one", Mentions: []User{{ID: bot}}}}
+	running := HistoryMessage{Message: Message{ID: at(now, 2), ChannelID: channel, Author: User{ID: bot, Bot: true}, Content: "Half\n\n" + liveMarker}}
+	running.Reference = &Reference{MessageID: tagged.ID}
+	src := &catchUpSource{
+		channels: []Channel{{ID: channel, Type: 0, LastMessageID: running.ID}},
+		messages: map[string][]HistoryMessage{channel: {tagged, running}},
+	}
+	if n := b.CatchUp(context.Background(), src, 15*time.Minute); n != 0 {
+		t.Fatalf("catch-up turns = %d, want 0", n)
+	}
+	if len(rep.deletes) != 0 {
+		t.Errorf("deletes %v, want none", rep.deletes)
+	}
+}

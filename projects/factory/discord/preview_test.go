@@ -375,3 +375,14 @@ func TestRESTEditsAndDeletesMessages(t *testing.T) {
 		t.Errorf("delete: %s", calls[2])
 	}
 }
+
+// A long live message keeps its marker, and with gloves off its footer too.
+func TestALongLiveMessageKeepsItsMarker(t *testing.T) {
+	long := strings.Repeat("word ", 1000)
+	for _, end := range []time.Time{{}, time.Date(2026, 11, 17, 12, 30, 0, 0, time.UTC)} {
+		got := replyText(NewReply(liveVersion(long, end), "1"))
+		if !IsLiveReply(got) || (!end.IsZero() && !IsUnsafeReply(got)) {
+			t.Errorf("end %v: a long version lost its marker or footer: …%q", end, got[len(got)-80:])
+		}
+	}
+}
