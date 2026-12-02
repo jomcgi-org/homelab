@@ -154,9 +154,11 @@ func TestTriageGrantRoundRefusesCriticalOrGate(t *testing.T) {
 // finding refuses. A work item out of review is refused afterwards.
 func TestTriageRecutOnCIAtCap(t *testing.T) {
 	for _, tc := range []struct{ earlier, source string }{
-		{"clean", "verdict"}, {"high", "verdict"},
+		{"clean", "verdict"},
+		{"high", "verdict"},
 		// After a rebase, only the PR timeline names the reviewed heads.
-		{"clean", "timeline"}, {"high", "timeline"},
+		{"clean", "timeline"},
+		{"high", "timeline"},
 	} {
 		earlier := tc.earlier
 		t.Run(earlier+"/"+tc.source, func(t *testing.T) {
