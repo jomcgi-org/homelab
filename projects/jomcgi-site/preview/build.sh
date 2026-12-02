@@ -21,5 +21,6 @@ async function walk(dir=""){
   }
 }
 await walk();
+files.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 process.stdout.write(JSON.stringify(files));
 JS

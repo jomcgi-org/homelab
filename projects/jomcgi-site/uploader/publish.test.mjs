@@ -47,7 +47,7 @@ async function execute(bin, args, { cwd }) {
   current = await readFile(join(cwd, "web/dist/index.html"), "utf8");
   const prefix = current === "Access probe" ? "aaaaaaaa" : "bbbbbbbb";
   return {
-    stdout: `Worker Version ID: ${prefix}-0000-0000-0000-000000000000\nVersion Preview URL: ${origin + prefix + suffix}\nVersion Preview Alias URL: ${origin + alias + suffix}`,
+    stdout: `Worker Version ID: ${prefix}-0000-0000-0000-000000000000\nVersion Preview URL: ${origin + prefix + suffix.slice(0, -1)}\nVersion Preview Alias URL: ${origin + alias + suffix.slice(0, -1)}`,
   };
 }
 globalThis.fetch = async (url, options) => {

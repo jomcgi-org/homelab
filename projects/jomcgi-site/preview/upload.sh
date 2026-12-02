@@ -2,15 +2,15 @@
 set -euo pipefail
 pr=${1:?usage: upload.sh PR_NUMBER}
 [[ $pr =~ ^[1-9][0-9]*$ ]]
+scripts=$(cd "$(dirname "$0")" && pwd)
 cd "$(git rev-parse --show-toplevel)"
 sha=$(git rev-parse HEAD)
 tmp=$(mktemp -d)
 trap '[[ -z ${forward:-} ]] || kill "$forward" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+git archive "$sha" | "$scripts/isolated-build.sh" >"$tmp/bundle.json"
 cd "$tmp"
-ssh -o BatchMode=yes site-preview-builder "build $pr $sha" >signed
-IFS= read -r signature <signed
+signature=$(ssh -n -o BatchMode=yes site-preview-builder "build $pr $sha")
 [[ $signature =~ ^[A-Za-z0-9+/=]+$ ]]
-tail -n +2 signed >bundle.json
 kubectl -n jomcgi-site-dev port-forward --address 127.0.0.1 pod/site-preview-0 :8787 >forward.log &
 forward=$!
 for ((i = 0; i < 100; i++)); do

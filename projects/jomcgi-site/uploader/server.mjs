@@ -101,11 +101,17 @@ export async function publish(
       if (!version) throw Error("missing Worker version");
       const generated = "https://" + version[1] + suffix;
       const lines = stdout.split(/\r?\n/).map((line) => line.trim());
-      if (
-        !lines.includes("Version Preview URL: " + generated) ||
-        !lines.includes("Version Preview Alias URL: " + url)
-      )
-        throw Error("unexpected preview URLs");
+      for (const [label, expected] of [
+        ["Version Preview URL: ", generated],
+        ["Version Preview Alias URL: ", url],
+      ]) {
+        const matches = lines.filter((line) => line.startsWith(label));
+        if (
+          matches.length !== 1 ||
+          new URL(matches[0].slice(label.length)).href !== expected
+        )
+          throw Error("unexpected preview URLs");
+      }
       for (const target of [url, generated]) {
         if (!accessDenied(await probe({}, target), env.ACCESS_TEAM_HOST))
           throw Error("Access denial unconfirmed");
