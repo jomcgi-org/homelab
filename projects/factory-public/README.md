@@ -16,7 +16,7 @@ flowchart LR
   hgarage -- "copy health.json only" --> r2
   warnings["scotland-connector warnings CronJob (HOME-1089)"] -- "write warnings.json" --> wgarage[("Garage weather-warnings")]
   wgarage -- "copy warnings.json only" --> r2
-  sources[("Garage stars-forecast, hikes and roadworks")] -- "read-only, one mirror each, under its prefix" --> r2
+  sources[("Garage stars-forecast, hikes, roadworks and ukv-summits")] -- "read-only, one mirror each, under its prefix" --> r2
   r2 --> cdn["factory-data.jomcgi.dev"]
 ```
 
@@ -25,7 +25,8 @@ flowchart LR
 The chart has three `buckets:` entries in `chart/values.yaml`: `factory-public`
 with its mirror, `factory-health` for the health publisher, and
 `weather-warnings`, which this release only reads. The mirror
-also lists the Garage buckets `stars-forecast`, `hikes` and `roadworks` in
+also lists the Garage buckets `stars-forecast`, `hikes`, `roadworks` and
+`ukv-summits` in
 `public.sources`. They render:
 
 - a Garage bucket claim and key Secret for each entry, which garage-init fills;
@@ -42,7 +43,7 @@ also lists the Garage buckets `stars-forecast`, `hikes` and `roadworks` in
   its R2 Secret.
 
 Each root run copies every object except `manifest.json`, `health.json`,
-`warnings.json`, `stars-forecast/`, `hikes/` and `roadworks/` with
+`warnings.json`, `stars-forecast/`, `hikes/`, `roadworks/` and `ukv-summits/` with
 `Cache-Control: public, max-age=31536000, immutable`. Then it uploads the
 `manifest.json` that it saved before the copy, with
 `Cache-Control: public, max-age=60`. Only then does it delete the R2 objects
@@ -61,6 +62,7 @@ excludes ([library rule](../shared/helm/factory-library/README.md#one-public-r2-
 | `stars-forecast` | `projects/stars-forecast` | `https://factory-data.jomcgi.dev/stars-forecast/latest.json` | HOME-478 |
 | `hikes` | `projects/hikes` | `https://factory-data.jomcgi.dev/hikes/latest.json` | HOME-477 |
 | `roadworks` | `projects/hikes` | `https://factory-data.jomcgi.dev/roadworks/latest.json` | HOME-1123 |
+| `ukv-summits` | `projects/hikes` | `https://factory-data.jomcgi.dev/ukv-summits/latest.json` | HOME-1118 |
 
 Stars and Hikes run since their activation. To stop a source, set its `suspend`
 to `true`: R2 keeps what it has. To add a writer, add a `public.sources`

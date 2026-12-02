@@ -44,6 +44,13 @@ buckets:
           manifestName: latest.json
           schedule: "25 * * * *"
           suspend: false
+        # https://factory-data.jomcgi.dev/ukv-summits/latest.json
+        # UKV samples at walk starts (HOME-1118). A new run every 3 hours.
+        - bucket: ukv-summits
+          r2Prefix: ukv-summits
+          manifestName: latest.json
+          schedule: "7-59/15 * * * *"
+          suspend: false
   # The health publisher's own bucket: its write key covers nothing in
   # factory-public (HOME-260).
   - name: factory-health

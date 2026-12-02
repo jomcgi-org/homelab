@@ -17,6 +17,7 @@ MIRRORS = [
     "factory-public-stars-forecast-mirror",
     "factory-public-hikes-mirror",
     "factory-public-roadworks-mirror",
+    "factory-public-ukv-summits-mirror",
 ]
 
 
@@ -158,6 +159,12 @@ def test_public_consumer():
             "factory-public",
             "factory-public-roadworks-mirror-s3",
             "roadworks",
+            "read",
+        ),
+        (
+            "factory-public",
+            "factory-public-ukv-summits-mirror-s3",
+            "ukv-summits",
             "read",
         ),
     }
@@ -328,6 +335,7 @@ def test_mirror_publishes_only_health_json_from_the_health_bucket():
     assert "  --exclude '/stars-forecast/**' \\\n" in script
     assert "  --exclude '/hikes/**' \\\n" in script
     assert "  --exclude '/roadworks/**' \\\n" in script
+    assert "  --exclude '/ukv-summits/**' \\\n" in script
     health = (
         'run cat "SRC0:factory-health/health.json" > "$scratch/health.json"\n'
         '  if ! unchanged "R2:$R2_BUCKET/health.json" "$scratch/health.json"; then\n'
@@ -366,6 +374,7 @@ def test_sources_mirror_writer_buckets_under_their_prefixes():
         "stars-forecast": "*/10 * * * *",
         "hikes": "3-59/10 * * * *",
         "roadworks": "25 * * * *",
+        "ukv-summits": "7-59/15 * * * *",
     }
     for prefix, schedule in schedules.items():
         name = f"factory-public-{prefix}-mirror"
