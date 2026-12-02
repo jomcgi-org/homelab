@@ -10,12 +10,17 @@ The [registry](../web/src/pages.tsx) and [Vite entries](../web/vite.config.ts) b
 descendants. [App.test.tsx](../web/src/factory/App.test.tsx) hydrates the site's
 registered shell at all four fixture routes, with no recoverable hydration errors.
 
-| Route                          | Content in [Pages.tsx](../web/src/factory/Pages.tsx)                                                         | Fixture assertion in [App.test.tsx](../web/src/factory/App.test.tsx)            |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `/factory`                     | `StoryPage`: headline, goal chapters and progress, stats, four charts, work in progress and recently shipped | Four chart tables, unknown stat substitution and both work lists                |
-| `/factory/goals/reading-list`  | `GoalPage`: chapter, issues by state and burn-up                                                             | Every issue state, burn-up, and the empty `quiet-shelf` goal                    |
-| `/factory/issues/DEMO-104`     | `IssuePage`: creation, turns, PR, reviews, checks, queue and merge in one timeline                           | Both review rounds, failed and passed checks, queue entry, PR and session links |
-| `/factory/sessions/demo-build` | `SessionPage`: transcript, folded tools and inline diffs                                                     | 28 turns, withheld content, closed tool details and the literal diff            |
+| Route                          | Content                                                                                                              | Tests                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `/factory`                     | `StoryPage` in [Overview.tsx](../web/src/factory/Overview.tsx): count, action, figures, floor and two short lists   | [views.test.tsx](../web/src/factory/views.test.tsx)                        |
+| `/factory/work`                | `WorkPage` in [Work.tsx](../web/src/factory/Work.tsx): search, state, project and order in the address              | `views.test.tsx`, [work.test.tsx](../web/src/factory/work.test.tsx)        |
+| `/factory/metrics`             | `MetricsPage`: four charts and the shipped and merged definition                                                    | `views.test.tsx`                                                           |
+| `/factory/goals/reading-list`  | `GoalPage`: progress, scope chart and a count for each state                                                        | `views.test.tsx`                                                           |
+| `/factory/issues/DEMO-104`     | `IssuePage` in [Issue.tsx](../web/src/factory/Issue.tsx): standing, brief, history, context panel                   | `views.test.tsx`, [App.test.tsx](../web/src/factory/App.test.tsx)          |
+| `/factory/sessions/demo-build` | `SessionPage` in [Session.tsx](../web/src/factory/Session.tsx): transcript, folded tools, inline diffs, turn index  | `views.test.tsx`, `App.test.tsx`                                           |
+
+The table states the pages after the 2026-12-02 rebuild (HOME-1376). The
+criteria below are the HOME-224 record; some test names in it have changed.
 
 The [reader](../web/src/factory/data.ts) validates HOME-68 schema and hashes,
 fetches `/data/factory/` on this origin and polls the manifest every 60 seconds.

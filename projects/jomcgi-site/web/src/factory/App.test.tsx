@@ -10,28 +10,39 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { FactoryPage as App } from "../factory-page";
 import { render as prerender } from "../prerender";
 import { Root } from "../root";
-import { Pages, withheldMessage } from "./Pages";
 import {
   fixtureFiles,
   fixtureManifest,
-  fixtureSnapshot,
+  indexedFiles,
   mockFiles,
   replaceObject,
 } from "./test-fixtures";
 
 beforeEach(() => window.history.replaceState(null, "", "/factory"));
 
+const sessionTitle = {
+  level: 1,
+  name: "Session 1: Remember the saved reading list",
+};
+const move = (path: string, state: unknown = null) =>
+  act(() => {
+    window.history.replaceState(state, "", path);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+
 it.each([
   // The story's title is its count, and its tab reads "Factory".
   ["/factory", "1 of 5 issues shipped.", null],
   ["/factory/goals/reading-list", "Return to the reading list", ""],
   ["/factory/issues/DEMO-104", "Open a saved reading list", ""],
-  // A transcript has its issue's title. Its tab name tells the two apart.
+  // A transcript names its place in its issue. Its tab names both.
   [
     "/factory/sessions/demo-build",
-    "Remember the saved reading list",
-    "Transcript: ",
+    "Session 1: Remember the saved reading list",
+    "Session 1 · DEMO-104",
   ],
+  ["/factory/work", "Work", ""],
+  ["/factory/metrics", "Metrics", ""],
 ])(
   "hydrates the site's pre-rendered Factory shell from fixtures at %s",
   async (path, title, prefix) => {
@@ -61,153 +72,111 @@ it.each([
       expect(document.title).toBe(
         prefix === null
           ? "Factory · jomcgi.dev"
-          : `${prefix}${title} · Factory · jomcgi.dev`,
+          : `${prefix || title} · Factory · jomcgi.dev`,
       ),
     );
     expect(onRecoverableError).not.toHaveBeenCalled();
+    // The factory's bar is on every page, with the page's view marked and
+    // the time of the data beside it.
+    const bar = screen.getByRole("navigation", { name: "Factory" });
+    expect(
+      [...bar.querySelectorAll("a")].map((tab) => tab.getAttribute("href")),
+    ).toEqual(["/factory", "/factory/work", "/factory/metrics"]);
+    expect(
+      bar.querySelector("[aria-current]")?.getAttribute("data-tab-value"),
+    ).toBe(
+      path === "/factory/metrics"
+        ? "metrics"
+        : /goals|^\/factory$/.test(path)
+          ? "overview"
+          : "work",
+    );
+    expect(container.querySelector(".factory-bar-time")?.textContent).toBe(
+      "Snapshot of 21 May, 18:00 UTC",
+    );
   },
 );
 
-it("shows all the story charts with tables and fills the unknown stat", async () => {
-  const snapshot = await fixtureSnapshot();
-  render(<Pages snapshot={snapshot} path="/factory" />);
+it("shows the shell while the first snapshot loads, with the factory's views as links", async () => {
+  const fetch = mockFiles();
+  fetch.mockImplementation(() => new Promise<Response>(() => {}));
+  window.history.replaceState(null, "", "/factory/issues/DEMO-104");
+  const { container } = render(<App />);
   expect(
-    screen.getByText(/A future measurement reads – until it is available/),
+    screen.getByRole("heading", { level: 1, name: "Factory" }),
   ).toBeDefined();
-  expect(screen.getAllByRole("img")).toHaveLength(4);
-  // Each chart has its table with no control to open: the columns carry
-  // the values for sighted readers.
-  expect(document.querySelectorAll("table caption")).toHaveLength(4);
-  expect(screen.queryByText(/View values/)).toBeNull();
-  expect(
-    screen.getByRole("heading", { name: "Work in progress" }),
-  ).toBeDefined();
-  expect(
-    screen.getByRole("heading", { name: "Recently merged" }),
-  ).toBeDefined();
+  expect(container.querySelectorAll(".pending div")).toHaveLength(3);
+  // The bar marks the view the address belongs to before the data comes.
+  const bar = await screen.findByRole("navigation", { name: "Factory" });
+  await waitFor(() =>
+    expect(
+      bar.querySelector("[aria-current]")?.getAttribute("data-tab-value"),
+    ).toBe("work"),
+  );
+  expect(container.querySelector(".factory-bar-time")).toBeNull();
+  expect(container.querySelector(".unavailable")).toBeNull();
 });
 
-it("shows a goal's issues by state and an empty goal without a misleading chart", async () => {
-  const snapshot = await fixtureSnapshot();
-  const { rerender } = render(
-    <Pages snapshot={snapshot} path="/factory/goals/reading-list" />,
-  );
-  for (const state of [
-    "Working",
-    "In review",
-    "In merge queue",
-    "Shipped",
-    "Stopped",
-  ])
-    expect(screen.getByRole("heading", { name: state })).toBeDefined();
-  expect(
-    screen.getByRole("figure", { name: "Scope and delivery" }),
-  ).toBeDefined();
-  rerender(<Pages snapshot={snapshot} path="/factory/goals/quiet-shelf" />);
-  expect(screen.getByText("No issues yet.")).toBeDefined();
-  expect(screen.getByText("No measurements yet.")).toBeDefined();
-  expect(screen.queryByRole("img")).toBeNull();
-});
-
-it("keeps issue history in one timeline, with typed PR and session links", async () => {
-  const snapshot = await fixtureSnapshot();
-  render(<Pages snapshot={snapshot} path="/factory/issues/DEMO-104" />);
-  const timeline = document.querySelector<HTMLElement>(".timeline")!;
-  expect(within(timeline).getByText("Issue opened")).toBeDefined();
-  expect(
-    within(timeline).getByText("Review round 1: Changes requested"),
-  ).toBeDefined();
-  expect(within(timeline).getByText("Review round 2: Approved")).toBeDefined();
-  expect(
-    within(timeline).getByText("Reading list checks: Failed"),
-  ).toBeDefined();
-  expect(
-    within(timeline).getByText("Reading list checks: Passed"),
-  ).toBeDefined();
-  expect(within(timeline).getByText("Merge queue: Entered")).toBeDefined();
-  expect(
-    screen
-      .getByRole("link", { name: "PR #900004 merged" })
-      .getAttribute("href"),
-  ).toBe("https://github.com/jomcgi-org/homelab/pull/900004");
-  // A session is folded in the history. Opened, it shows its turns and a
-  // link to its own page.
-  fireEvent.click(screen.getByRole("button", { name: /Session demo-build/ }));
-  expect(
-    screen
-      .getByRole("link", { name: "Open Session demo-build on its own page" })
-      .getAttribute("href"),
-  ).toBe("/factory/sessions/demo-build");
-});
-
-it("renders withheld turns, folded tool calls and inline diffs as text", async () => {
-  const snapshot = await fixtureSnapshot();
-  const { container } = render(
-    <Pages snapshot={snapshot} path="/factory/sessions/demo-build" />,
-  );
-  expect(screen.getByText(withheldMessage)).toBeDefined();
-  expect(container.querySelectorAll(".turn")).toHaveLength(28);
-  expect(container.querySelectorAll("details.tool").length).toBeGreaterThan(3);
-  expect(container.querySelector("details[open]")).toBeNull();
-  expect(container.querySelector(".diff pre")?.textContent).toContain(
-    "+const selected = savedItem;",
-  );
-  expect(container.textContent).toContain('<script>alert("fixture")</script>');
-  expect(container.querySelector("script")).toBeNull();
-  expect(container.querySelector("#turn-9")?.textContent).not.toContain(
-    "Tool call",
-  );
-});
-
-it("shows a malformed issue inline and keeps sibling issues visible", async () => {
+it("shows a malformed issue as one notice, keeps its siblings and reads it again on request", async () => {
   const files = fixtureFiles();
-  await replaceObject(files, fixtureManifest().issues["DEMO-101"]!, {
-    kind: "issue",
-  });
-  mockFiles(files);
-  window.history.replaceState(null, "", "/factory/goals/reading-list");
-  render(<App />);
+  const manifest = fixtureManifest();
+  const path = `/data/factory/${manifest.issues["DEMO-105"]!}`;
+  const saved = files.get(path)!;
+  files.set(path, "broken JSON");
+  const fetch = mockFiles(files);
+  window.history.replaceState(null, "", "/factory/work");
+  const { container } = render(<App />);
   expect(
-    await screen.findByText("Issue DEMO-101 not available."),
+    await screen.findByRole("link", { name: "DEMO-105: details did not load" }),
   ).toBeDefined();
   expect(
     screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
   ).toBeDefined();
-});
-
-it("keeps goal content available when the story object is missing", async () => {
-  const snapshot = await fixtureSnapshot();
-  render(
-    <Pages
-      snapshot={{ ...snapshot, story: null }}
-      path="/factory/goals/reading-list"
-    />,
+  expect(container.querySelectorAll(".load-notice")).toHaveLength(1);
+  expect(container.querySelector(".load-notice p")?.textContent).toBe(
+    "The details of one issue did not load. Its row shows its key only.",
+  );
+  // Its own page says the same, and not that the issue does not exist.
+  fireEvent.click(
+    screen.getByRole("link", { name: "DEMO-105: details did not load" }),
   );
   expect(
-    screen.getByRole("heading", {
+    await screen.findByRole("heading", { level: 1, name: "DEMO-105" }),
+  ).toBeDefined();
+  expect(container.querySelector(".load-notice p")?.textContent).toMatch(
+    /^The details of DEMO-105 did not load\./,
+  );
+  // The host answers again: one press reads the record.
+  files.set(path, saved);
+  const reads = fetch.mock.calls.filter(([url]) => url === path).length;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("heading", {
       level: 1,
-      name: "Return to the reading list",
+      name: "Pause automatic topic labels",
     }),
   ).toBeDefined();
-  expect(screen.getByText("Story statistics not available.")).toBeDefined();
-  expect(
-    screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
-  ).toBeDefined();
+  expect(fetch.mock.calls.filter(([url]) => url === path).length).toBe(
+    reads + 1,
+  );
+  expect(container.querySelector(".load-notice")).toBeNull();
 });
 
-it("shows an initial manifest failure with a route back to the overview", async () => {
+it("shows an initial manifest failure and keeps the factory's views reachable", async () => {
   mockFiles(new Map());
   window.history.replaceState(null, "", "/factory/goals/reading-list");
-  render(<App />);
+  const { container } = render(<App />);
   expect(
-    await screen.findByRole("heading", { name: "Factory story" }),
+    (await screen.findByText(/Trying again every minute/)).textContent,
+  ).toBe("Latest snapshot not available. Trying again every minute.");
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Factory" }),
   ).toBeDefined();
   expect(
-    await screen.findByRole("link", { name: "Factory overview" }),
-  ).toBeDefined();
-  expect(screen.getByText(/Trying again every minute/).textContent).toContain(
-    "Trying again every minute",
-  );
+    screen.getByRole("link", { name: "Overview" }).getAttribute("href"),
+  ).toBe("/factory");
+  // Nothing holds a place for data that is not coming.
+  expect(container.querySelector(".pending")).toBeNull();
 });
 
 it("renders a deep link without reading unrelated transcripts and reuses it on Back", async () => {
@@ -229,25 +198,55 @@ it("renders a deep link without reading unrelated transcripts and reuses it on B
   const build = "/factory/sessions/demo-build";
   window.history.replaceState(null, "", build);
   render(<App />);
-  const title = { level: 1, name: "Remember the saved reading list" };
-  await screen.findByRole("heading", title);
+  await screen.findByRole("heading", sessionTitle);
   const reads = (path: string) =>
     fetch.mock.calls.filter(([url]) => url === "/data/factory/" + path).length;
   expect(reads(manifest.sessions["demo-correction"]!)).toBe(0);
   expect(reads(pendingPath)).toBe(0);
-  const move = (path: string) =>
-    act(() => {
-      window.history.replaceState(null, "", path);
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
   move("/factory/sessions/demo-correction");
   await waitFor(() =>
     expect(reads(manifest.sessions["demo-correction"]!)).toBe(1),
   );
   move(build);
-  await screen.findByRole("heading", title);
+  await screen.findByRole("heading", sessionTitle);
   expect(reads(manifest.sessions["demo-build"]!)).toBe(1);
   expect(reads(pendingPath)).toBe(0);
+});
+
+it("reads no issue record for the overview and the work browser when the story has an index", async () => {
+  const fetch = mockFiles(await indexedFiles());
+  const manifest = fixtureManifest();
+  const issuePaths = new Set(
+    Object.values(manifest.issues).map((path) => `/data/factory/${path}`),
+  );
+  const issueReads = () =>
+    fetch.mock.calls.map(([url]) => url).filter((url) => issuePaths.has(url));
+  render(<App />);
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "1 of 5 issues shipped.",
+  });
+  fireEvent.click(screen.getByRole("link", { name: "Explore work" }));
+  await screen.findByRole("heading", { level: 1, name: "Work" });
+  expect(document.querySelectorAll(".records > li")).toHaveLength(5);
+  expect(issueReads()).toEqual([]);
+  // An issue's page reads that issue only.
+  fireEvent.click(
+    screen.getByRole("link", { name: "DEMO-104: Open a saved reading list" }),
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Open a saved reading list",
+  });
+  expect(issueReads()).toEqual([
+    `/data/factory/${manifest.issues["DEMO-104"]!}`,
+  ]);
+  // Its neighbours come from the index.
+  expect(
+    [...document.querySelectorAll(".context-moves a")].map((link) =>
+      link.getAttribute("aria-label"),
+    ),
+  ).toEqual([expect.stringMatching(/^(Previous|Next) issue, DEMO-10\d: /)]);
 });
 
 it("preserves the destination scroll position while its transcript loads", async () => {
@@ -277,12 +276,10 @@ it("preserves the destination scroll position while its transcript loads", async
   await new Promise((resolve) => window.setTimeout(resolve, 180));
   expect(window.history.state.factory.y).toBe(712);
   release();
-  await screen.findByRole("heading", {
-    name: "Remember the saved reading list",
-  });
+  await screen.findByRole("heading", sessionTitle);
 });
 
-it("captures the destination goal with the last validated manifest", async () => {
+it("captures the destination project with the last validated manifest", async () => {
   const files = fixtureFiles();
   const fetch = mockFiles(files);
   const interval = vi.spyOn(window, "setInterval");
@@ -316,7 +313,7 @@ it("captures the destination goal with the last validated manifest", async () =>
   }
 });
 
-it("navigates across pages, focuses the new content, and handles browser history", async () => {
+it("navigates from the overview to a turn and back, with focus on the new content", async () => {
   mockFiles();
   render(<App />);
   fireEvent.click(
@@ -327,17 +324,18 @@ it("navigates across pages, focuses the new content, and handles browser history
     level: 1,
     name: "Return to the reading list",
   });
+  fireEvent.click(screen.getByRole("link", { name: "Browse 5 issues" }));
+  expect(window.location.pathname + window.location.search).toBe(
+    "/factory/work?project=reading-list",
+  );
   fireEvent.click(
     await screen.findByRole("link", {
       name: "DEMO-104: Open a saved reading list",
     }),
   );
   fireEvent.click(
-    await screen.findByRole("button", { name: /Session demo-build/ }),
-  );
-  fireEvent.click(
     await screen.findByRole("link", {
-      name: "Open Session demo-build on its own page",
+      name: "Open the transcript of Session 1",
     }),
   );
   fireEvent.click(await screen.findByRole("link", { name: "Turn 7" }));
@@ -351,22 +349,164 @@ it("navigates across pages, focuses the new content, and handles browser history
       ({ id }) => id,
     ),
   ).toEqual(["turn-7"]);
+  // The way back to the issue lands on the session's row, with its turns
+  // open, and keeps the list the reader came from.
   fireEvent.click(
-    await screen.findByRole("link", { name: "Back to DEMO-104" }),
+    within(
+      screen.getByRole("navigation", { name: "Sessions of DEMO-104" }),
+    ).getByRole("link", { name: "DEMO-104" }),
   );
-  await waitFor(() =>
-    expect(document.activeElement?.id).toBe("factory-content"),
-  );
-  act(() => {
-    window.history.replaceState(null, "", "/factory/goals/reading-list");
-    window.dispatchEvent(new PopStateEvent("popstate"));
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Open a saved reading list",
   });
+  expect(window.history.state).toEqual({
+    factory: {
+      from: "/factory/work?project=reading-list",
+      select: "session-demo-build",
+    },
+  });
+  const row = document.querySelector<HTMLElement>(
+    ".timeline > li[data-current]",
+  )!;
+  expect(row.getAttribute("data-select")).toBe("session-demo-build");
+  expect(row.querySelectorAll(".fold-body .turn").length).toBe(28);
+  await waitFor(() => expect(document.activeElement).toBe(row));
+  move("/factory/goals/reading-list");
   expect(
     await screen.findByRole("heading", {
       level: 1,
       name: "Return to the reading list",
     }),
   ).toBeDefined();
+  await waitFor(() =>
+    expect(document.activeElement?.id).toBe("factory-content"),
+  );
+});
+
+it("keeps the list a reader opens an issue from, through its neighbours and back to its row", async () => {
+  mockFiles();
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const list = "/factory/work?q=reading&sort=oldest";
+  window.history.replaceState(null, "", list);
+  render(<App />);
+  const replace = vi.spyOn(window.history, "replaceState");
+  fireEvent.click(
+    await screen.findByRole("link", {
+      name: "DEMO-102: Review the empty reading list",
+    }),
+  );
+  // The entry the reader leaves marks the row they opened.
+  expect(replace).toHaveBeenCalledWith(
+    { factory: { y: 0, select: "DEMO-102" } },
+    "",
+  );
+  // The new entry keeps the list's address.
+  expect(window.history.state).toEqual({ factory: { from: list } });
+  let context = await screen.findByRole("navigation", {
+    name: "Issues in Search results",
+  });
+  expect(context.querySelector(".context-place")?.textContent).toBe("1 of 3");
+  // Next follows the results, not the project: DEMO-103, then DEMO-104.
+  fireEvent.click(
+    within(context).getByRole("link", { name: /^Next issue, DEMO-103/ }),
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Check the reading list export",
+  });
+  expect(window.history.state).toEqual({ factory: { from: list } });
+  context = screen.getByRole("navigation", {
+    name: "Issues in Search results",
+  });
+  expect(context.querySelector(".context-place")?.textContent).toBe("2 of 3");
+  // The way back opens the same list at the issue the reader is on now.
+  scrollTo.mockClear();
+  const back = context.querySelector<HTMLElement>(".context-back a")!;
+  expect(back.textContent).toBe("Search results");
+  fireEvent.click(back);
+  await screen.findByRole("heading", { level: 1, name: "Work" });
+  expect(window.location.pathname + window.location.search).toBe(list);
+  expect(window.history.state).toEqual({ factory: { select: "DEMO-103" } });
+  const marked = document.querySelectorAll(".records > li[data-current]");
+  expect(marked).toHaveLength(1);
+  expect(marked[0]!.getAttribute("data-select")).toBe("DEMO-103");
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("href")).toBe(
+      "/factory/issues/DEMO-103",
+    ),
+  );
+  // The page rests on that row, not at its top.
+  expect(scrollTo).not.toHaveBeenCalledWith(0, 0);
+  expect(
+    (
+      screen.getByRole("searchbox", {
+        name: "Search issues",
+      }) as HTMLInputElement
+    ).value,
+  ).toBe("reading");
+  vi.restoreAllMocks();
+});
+
+it("holds the work browser's choice in the address, and keeps the reader's place when it changes", async () => {
+  mockFiles();
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  window.history.replaceState(null, "", "/factory/work");
+  render(<App />);
+  const search = (await screen.findByRole("searchbox", {
+    name: "Search issues",
+  })) as HTMLInputElement;
+  const rows = () =>
+    [...document.querySelectorAll(".records a.record")].map((row) =>
+      row.getAttribute("href")!.split("/").at(-1),
+    );
+  expect(rows()).toHaveLength(5);
+  const entries = window.history.length;
+  // The words show at once; the address and the list follow in the same
+  // history entry.
+  search.focus();
+  fireEvent.change(search, { target: { value: "export" } });
+  expect(search.value).toBe("export");
+  await waitFor(() => expect(window.location.search).toBe("?q=export"));
+  expect(rows()).toEqual(["DEMO-103"]);
+  expect(window.history.length).toBe(entries);
+  expect(document.activeElement).toBe(search);
+  fireEvent.change(search, { target: { value: "" } });
+  await waitFor(() => expect(window.location.search).toBe(""));
+  expect(window.history.length).toBe(entries);
+  // A state is a link: a new entry, with the page left where it is.
+  const states = screen.getByRole("navigation", { name: "Issue state" });
+  fireEvent.click(states.querySelector("[data-tab-value='Shipped']")!);
+  expect(window.location.search).toBe("?state=shipped");
+  await waitFor(() => expect(rows()).toEqual(["DEMO-104"]));
+  expect(window.history.length).toBe(entries + 1);
+  expect(
+    states.querySelector("[aria-current]")?.getAttribute("data-tab-value"),
+  ).toBe("Shipped");
+  // The order is a choice in a list.
+  fireEvent.click(states.querySelector("[data-tab-value='all']")!);
+  await waitFor(() => expect(rows()).toHaveLength(5));
+  fireEvent.click(screen.getByRole("combobox", { name: "Order" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Oldest issue" }));
+  await waitFor(() => expect(window.location.search).toBe("?sort=oldest"));
+  expect(rows()).toEqual([
+    "DEMO-101",
+    "DEMO-102",
+    "DEMO-103",
+    "DEMO-104",
+    "DEMO-105",
+  ]);
+  expect(document.querySelector(".work-count")?.textContent).toBe(
+    "5 issues, oldest issue first.",
+  );
+  // None of these moved the page or took the focus to its top.
+  expect(scrollTo).not.toHaveBeenCalled();
+  expect(document.activeElement?.id).not.toBe("factory-content");
+  // Back returns to the list before, and the field follows the address.
+  move("/factory/work?q=place");
+  await waitFor(() => expect(rows()).toEqual(["DEMO-101"]));
+  expect(search.value).toBe("place");
+  vi.restoreAllMocks();
 });
 
 it("retries an interrupted manifest poll on the destination page", async () => {
@@ -447,124 +587,6 @@ it("polls every minute, keeps the last snapshot on failure, recovers and cleans 
   expect(clear).toHaveBeenCalled();
 });
 
-it("shows unavailable records for missing and malformed routes", async () => {
-  const snapshot = await fixtureSnapshot();
-  const { rerender } = render(
-    <Pages snapshot={snapshot} path="/factory/issues/DEMO-999" />,
-  );
-  expect(
-    screen.getByRole("heading", { name: "Record not available" }),
-  ).toBeDefined();
-  rerender(<Pages snapshot={snapshot} path="/factory/sessions/%ZZ" />);
-  expect(
-    screen.getByRole("heading", { name: "Record not available" }),
-  ).toBeDefined();
-});
-
-it("names a square in a card beside it and links each state count", async () => {
-  const snapshot = await fixtureSnapshot();
-  const { container, rerender } = render(
-    <Pages snapshot={snapshot} path="/factory/goals/reading-list" />,
-  );
-  expect(container.querySelector(".floor-readout")?.textContent).toBe(
-    "One square for each issue, oldest first, newest on the right.",
-  );
-  // No card is in the page until the pointer is on a square.
-  expect(container.querySelector(".floor-card")).toBeNull();
-  const square = container.querySelector(".floor-grid [data-key='DEMO-104']")!;
-  fireEvent.pointerEnter(square, { pointerType: "mouse" });
-  fireEvent.mouseEnter(square);
-  await waitFor(() =>
-    expect(document.querySelector(".floor-card")?.textContent).toBe(
-      "DEMO-104Open a saved reading listShipped",
-    ),
-  );
-  // The card holds no control: the square is the link.
-  expect(document.querySelector(".floor-card a")).toBeNull();
-  const count = () =>
-    container
-      .querySelector(".floor-key [data-state='Shipped'] a")
-      ?.getAttribute("href");
-  expect(count()).toBe("#state-shipped");
-  // The story's counts lead to its one goal, so the keyboard reaches every
-  // state from the first page. With several goals they are plain counts.
-  const story = snapshot.story!;
-  rerender(<Pages snapshot={snapshot} path="/factory" />);
-  expect(count()).toBeUndefined();
-  rerender(
-    <Pages
-      snapshot={{ ...snapshot, story: { ...story, goals: [story.goals[0]!] } }}
-      path="/factory"
-    />,
-  );
-  expect(count()).toBe(
-    `/factory/goals/${story.goals[0]!.goalId}#state-shipped`,
-  );
-});
-
-it("counts a goal's progress from its issues' states, as the floor does", async () => {
-  const snapshot = await fixtureSnapshot();
-  const story = snapshot.story!;
-  const goal = story.goals.find(({ goalId }) => goalId === "reading-list")!;
-  const keys = snapshot.goals["reading-list"]!.issueKeys;
-  const shipped = keys.filter(
-    (key) => snapshot.issues[key]?.state === "Shipped",
-  ).length;
-  // The summary counts merges. An issue can stop after a merge.
-  render(
-    <Pages
-      snapshot={{
-        ...snapshot,
-        story: { ...story, goals: [{ ...goal, shipped: shipped + 3 }] },
-      }}
-      path="/factory"
-    />,
-  );
-  expect(
-    screen.getByRole("progressbar", {
-      name: `${goal.title}: ${shipped} shipped of ${keys.length} issues`,
-    }),
-  ).toBeDefined();
-});
-
-it("opens a long list in place and keeps it open for the history entry", async () => {
-  const snapshot = await fixtureSnapshot();
-  const story = snapshot.story!;
-  const page = (
-    <Pages
-      snapshot={{
-        ...snapshot,
-        story: {
-          ...story,
-          recentlyShipped: Array.from({ length: 15 }, (_, index) => ({
-            ...story.recentlyShipped[0]!,
-            issueKey: `DEMO-${200 + index}`,
-          })),
-        },
-      }}
-      path="/factory"
-    />
-  );
-  const rows = () => document.querySelectorAll("#recently-merged > li");
-  const first = render(page);
-  expect(rows()).toHaveLength(12);
-  expect(screen.getByText("12 of 15 shown")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Show all 15" }));
-  expect(rows()).toHaveLength(15);
-  expect(window.history.state).toEqual({
-    factory: { open: ["recently-merged"] },
-  });
-  // Back returns to the same entry: the page draws the list open again.
-  first.unmount();
-  render(page);
-  expect(rows()).toHaveLength(15);
-  const close = screen.getByRole("button", { name: "Show fewer" });
-  expect(close.getAttribute("aria-expanded")).toBe("true");
-  fireEvent.click(close);
-  expect(rows()).toHaveLength(12);
-  expect(window.history.state).toEqual({ factory: { open: [] } });
-});
-
 it("leaves a first visit alone, starts a new page at its top and returns Back to the place the reader left", async () => {
   mockFiles();
   const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -582,298 +604,29 @@ it("leaves a first visit alone, starts a new page at its top and returns Back to
   expect(window.history.state).toBeNull();
   await waitFor(() => expect(scrollTo).toHaveBeenLastCalledWith(0, 0));
   expect(document.activeElement?.id).toBe("factory-content");
-  act(() => {
-    window.history.replaceState({ factory: { y: 640 } }, "", "/factory");
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  });
+  move("/factory", { factory: { y: 640 } });
   await waitFor(() => expect(scrollTo).toHaveBeenLastCalledWith(0, 640));
   vi.restoreAllMocks();
 });
 
-it("shows a turn's first line in the timeline and the facts of an issue", async () => {
-  const snapshot = await fixtureSnapshot();
-  const issue = snapshot.issues["DEMO-104"]!;
-  const session = snapshot.sessions["demo-build"]!;
-  const turn = session.turns.find((entry) => !entry.withheld)!;
-  render(
-    <Pages
-      snapshot={{
-        ...snapshot,
-        issues: {
-          ...snapshot.issues,
-          "DEMO-104": {
-            ...issue,
-            description: "Blocks DEMO-101 and DEMO-104.\n- [x] done",
-            timeline: [
-              {
-                kind: "opened",
-                at: "2030-05-01T00:00:00Z",
-                text: "Issue opened",
-              },
-              {
-                kind: "session",
-                at: "2030-05-01T06:00:00Z",
-                text: "Session turn",
-                sessionId: "demo-build",
-                turn: turn.number,
-              },
-              {
-                kind: "merged",
-                at: "2030-05-02T12:00:00Z",
-                text: "Pull request merged",
-                prNumber: 900004,
-              },
-            ],
-          },
-        },
-      }}
-      path="/factory/issues/DEMO-104"
-    />,
+it("sends an older link to a project's state list on to the work browser", async () => {
+  mockFiles();
+  window.history.replaceState(
+    null,
+    "",
+    "/factory/goals/reading-list#state-stopped",
   );
-  expect(document.querySelector(".facts")?.textContent).toBe(
-    "Shipped Opened 1 May 2030, merged 36 hours later, in one session of one turn.",
+  const entries = window.history.length;
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Work" });
+  expect(window.location.pathname + window.location.search).toBe(
+    "/factory/work?project=reading-list&state=stopped",
   );
-  // The pull request is one row under the title, which opens it on GitHub.
-  const prs = screen.getByRole("list", { name: "Pull requests" });
-  expect(prs.textContent).toContain("#900004 Open a saved list");
-  expect(prs.textContent).toContain("Merged 2 May 2030");
-  expect(within(prs).getByRole("link").getAttribute("href")).toBe(
-    "https://github.com/jomcgi-org/homelab/pull/900004",
-  );
-  // A session is one folded line: its name, its turns and how it starts.
-  expect(document.querySelector(".fold-excerpt")?.textContent).toBeTruthy();
-  // The exporter's default text does not repeat under its own heading.
-  expect(screen.queryByText("Pull request merged")).toBeNull();
-  // Another issue's key is a link. The page's own key is not.
+  // The old address does not stay in the history.
+  expect(window.history.length).toBe(entries);
   expect(
-    [...document.querySelectorAll(".record-text a")].map((a) =>
-      a.getAttribute("href"),
+    [...document.querySelectorAll(".records a.record")].map((row) =>
+      row.getAttribute("href"),
     ),
-  ).toEqual(["/factory/issues/DEMO-101"]);
-  expect(
-    screen.getByRole("navigation", { name: "Issues in this project" }),
-  ).toBeDefined();
-});
-
-it("lists the pages above in the breadcrumb, then this page as current", async () => {
-  const snapshot = await fixtureSnapshot();
-  render(<Pages snapshot={snapshot} path="/factory/sessions/demo-build" />);
-  const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
-  expect(
-    within(trail)
-      .getAllByRole("link")
-      .map((link) => link.getAttribute("href")),
-  ).toEqual([
-    "/factory",
-    "/factory/goals/reading-list",
-    "/factory/issues/DEMO-104",
-  ]);
-  // Only this page's own name, which is not a link, is the current page.
-  await waitFor(() => expect(trail.querySelector("li")).not.toBeNull());
-  expect(
-    [...trail.querySelectorAll("[aria-current]")].map(
-      (item) => item.textContent,
-    ),
-  ).toEqual(["Session demo-build"]);
-});
-
-it("splits a session around a review and states only recorded PR facts", async () => {
-  const snapshot = await fixtureSnapshot();
-  const issue = snapshot.issues["DEMO-104"]!;
-  const session = snapshot.sessions["demo-build"]!;
-  const [first, second] = session.turns.filter((entry) => !entry.withheld);
-  const at = (hour: number) => `2030-05-01T0${hour}:00:00Z`;
-  render(
-    <Pages
-      snapshot={{
-        ...snapshot,
-        sessions: {
-          ...snapshot.sessions,
-          "demo-build": { ...session, turns: [first!, second!] },
-        },
-        issues: {
-          ...snapshot.issues,
-          "DEMO-104": {
-            ...issue,
-            state: "Working",
-            timeline: [
-              { kind: "opened", at: at(0), text: "Issue opened" },
-              { kind: "pullRequest", at: at(1), text: "PR", prNumber: 7 },
-              {
-                kind: "session",
-                at: at(2),
-                text: "Session turn",
-                sessionId: "demo-build",
-                turn: first!.number,
-              },
-              {
-                kind: "review",
-                at: at(3),
-                text: "Review",
-                prNumber: 7,
-                round: 2,
-                outcome: "Changes requested",
-              },
-              {
-                kind: "session",
-                at: at(4),
-                text: "Session turn",
-                sessionId: "demo-build",
-                turn: second!.number,
-              },
-            ],
-          },
-        },
-      }}
-      path="/factory/issues/DEMO-104"
-    />,
-  );
-  // The PR has no merge and no recorded state: the row says what happened.
-  expect(
-    screen.getByRole("list", { name: "Pull requests" }).textContent,
-  ).toContain("Round 2: changes requested");
-  // Two rows for one session, each with only its own turn when opened.
-  const folds = screen.getAllByRole("button", { name: /Session demo-build/ });
-  expect(folds).toHaveLength(2);
-  fireEvent.click(folds[1]!);
-  const opened = document.querySelectorAll(".fold-body");
-  expect(opened).toHaveLength(1);
-  expect(opened[0]!.querySelectorAll(".turn")).toHaveLength(1);
-  expect(opened[0]!.textContent).toContain(`Turn ${second!.number}`);
-});
-
-it("folds a review's findings and shows them as plain text", async () => {
-  const snapshot = await fixtureSnapshot();
-  const issue = snapshot.issues["DEMO-104"]!;
-  const at = "2030-05-01T03:00:00Z";
-  render(
-    <Pages
-      snapshot={{
-        ...snapshot,
-        issues: {
-          ...snapshot.issues,
-          "DEMO-104": {
-            ...issue,
-            timeline: [
-              {
-                kind: "review",
-                at,
-                text: "Changes requested",
-                prNumber: 7,
-                round: 3,
-                outcome: "Changes requested",
-                findings:
-                  "1 blocking finding\n\n### Blocking\n\n- **medium** Guard <b>it</b>.\n  Raised before.",
-              },
-              {
-                kind: "review",
-                at: "2030-05-01T04:00:00Z",
-                text: "Review approved",
-                prNumber: 7,
-                round: 3,
-                outcome: "Approved",
-              },
-            ],
-          },
-        },
-      }}
-      path="/factory/issues/DEMO-104"
-    />,
-  );
-  const timeline = document.querySelector<HTMLElement>(".timeline")!;
-  // Folded, the row names the round and says how the findings start. The
-  // publisher's event text repeats the outcome, so it does not show.
-  const fold = within(timeline).getByRole("button", {
-    name: /Review round 3: Changes requested/,
-  });
-  expect(timeline.querySelector(".fold-excerpt")!.textContent).toBe(
-    "1 blocking finding",
-  );
-  expect(within(timeline).queryByText("Review approved")).toBeNull();
-  expect(within(timeline).getByText("Review round 3: Approved")).toBeDefined();
-  fireEvent.click(fold);
-  const body = timeline.querySelector<HTMLElement>(".findings")!;
-  // One paragraph for each block between blank lines; nothing parses as
-  // Markdown or HTML.
-  expect(
-    [...body.querySelectorAll("p:not(.fold-link)")].map((p) => p.textContent),
-  ).toEqual([
-    "1 blocking finding",
-    "### Blocking",
-    "- **medium** Guard <b>it</b>.\n  Raised before.",
-  ]);
-  expect(body.querySelector("b, strong, h3, h4, ul, li")).toBeNull();
-  expect(
-    within(body)
-      .getByRole("link", { name: /Open PR #7 on GitHub/ })
-      .getAttribute("href"),
-  ).toBe("https://github.com/jomcgi-org/homelab/pull/7");
-});
-
-it("lists a PR from the snapshot before it has events, with its title as text", async () => {
-  const snapshot = await fixtureSnapshot();
-  const issue = snapshot.issues["DEMO-104"]!;
-  render(
-    <Pages
-      snapshot={{
-        ...snapshot,
-        issues: {
-          ...snapshot.issues,
-          "DEMO-104": {
-            ...issue,
-            timeline: [],
-            pullRequests: [{ number: 12, title: "Fix <b>it</b>" }],
-          },
-        },
-      }}
-      path="/factory/issues/DEMO-104"
-    />,
-  );
-  const prs = screen.getByRole("list", { name: "Pull requests" });
-  expect(prs.textContent).toContain("#12 Fix <b>it</b>");
-  expect(prs.querySelector("b")).toBeNull();
-  expect(within(prs).getByRole("link").getAttribute("href")).toBe(
-    "https://github.com/jomcgi-org/homelab/pull/12",
-  );
-});
-
-it("keeps an open session fold open when a refresh adds an earlier event", async () => {
-  const snapshot = await fixtureSnapshot();
-  const issue = snapshot.issues["DEMO-104"]!;
-  const session = snapshot.sessions["demo-build"]!;
-  const turn = session.turns.find((entry) => !entry.withheld)!;
-  const sessionEvent = {
-    kind: "session" as const,
-    at: "2030-05-01T06:00:00Z",
-    text: "Session turn",
-    sessionId: "demo-build",
-    turn: turn.number,
-  };
-  const page = (timeline: typeof issue.timeline) => (
-    <Pages
-      snapshot={{
-        ...snapshot,
-        issues: { ...snapshot.issues, "DEMO-104": { ...issue, timeline } },
-      }}
-      path="/factory/issues/DEMO-104"
-    />
-  );
-  const { rerender } = render(page([sessionEvent]));
-  fireEvent.click(screen.getByRole("button", { name: /Session demo-build/ }));
-  expect(document.querySelectorAll(".fold-body")).toHaveLength(1);
-  // A newer snapshot records a review before the session.
-  rerender(
-    page([
-      {
-        kind: "review",
-        at: "2030-05-01T05:00:00Z",
-        text: "Review",
-        prNumber: 7,
-        round: 1,
-        outcome: "Changes requested",
-      },
-      sessionEvent,
-    ]),
-  );
-  expect(document.querySelectorAll(".fold-body")).toHaveLength(1);
+  ).toEqual(["/factory/issues/DEMO-105"]);
 });

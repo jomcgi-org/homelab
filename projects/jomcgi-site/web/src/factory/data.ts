@@ -2,18 +2,29 @@ import type {
   Documents,
   Goal,
   Issue,
+  IssueEntry,
   Manifest,
   ObjectPath,
   Session,
   Stat,
+  State,
   Story,
 } from "../../../../factory-storyboard/schema/types";
 import { validate } from "../../../../factory-storyboard/schema/validate";
 
+/** What a page knows of an issue without its record. An issue whose record
+ * could not be read keeps its key and project, without a title or a state. */
+export type Entry = Omit<IssueEntry, "title" | "state"> & {
+  title?: string;
+  state?: State;
+};
 export interface Snapshot {
   manifest: Manifest;
   story: Story | null;
   goals: Record<string, Goal | null>;
+  /** One entry for each published issue, in key order. */
+  index: Entry[];
+  /** The issue records this page has read. A null record failed to load. */
   issues: Record<string, Issue | null>;
   sessions: Record<string, Session | null>;
 }
@@ -27,6 +38,8 @@ export const projectName = (id: string, title?: string) =>
   projectNames[id.toLowerCase()] ?? title ?? id;
 
 export const paths = {
+  work: "/factory/work",
+  metrics: "/factory/metrics",
   goal: (id: string) => `/factory/goals/${encodeURIComponent(id)}`,
   issue: (key: string) => `/factory/issues/${encodeURIComponent(key)}`,
   session: (id: string) => `/factory/sessions/${encodeURIComponent(id)}`,
@@ -49,18 +62,100 @@ export async function sha256(bytes: ArrayBuffer): Promise<string> {
   ).join("");
 }
 
+export const natural = new Intl.Collator("en", { numeric: true });
+export const lookup = <T>(
+  records: Record<string, T>,
+  id: string,
+): T | undefined => (Object.hasOwn(records, id) ? records[id] : undefined);
+
+/** The index entry of an issue, from its own record. */
+export function entryOf(issue: Issue): IssueEntry {
+  const entry: IssueEntry = {
+    issueKey: issue.key,
+    goalId: issue.goalId,
+    title: issue.title,
+    state: issue.state,
+  };
+  for (const event of issue.timeline) {
+    if (event.kind === "opened") entry.openedAt ??= event.at;
+    if (event.kind === "merged") entry.mergedAt = event.at;
+    if (!entry.updatedAt || Date.parse(event.at) > Date.parse(entry.updatedAt))
+      entry.updatedAt = event.at;
+  }
+  return entry;
+}
+
+/** How many object reads run at once. The host answers a burst of several
+ * hundred requests with 429; a few at a time pass. */
+const concurrency = 6;
+/** The waits before a second and a third try of a read that failed for a
+ * reason that can pass: a busy host, a server error or a dropped connection.
+ * A test sets this to an empty list. */
+export const retry = { delays: [400, 1200] };
+
+function createQueue(limit: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active >= limit)
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    active++;
+    try {
+      return await task();
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
+  };
+}
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }
+    function stop() {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    }
+    signal.addEventListener("abort", stop, { once: true });
+  });
+class Unavailable extends Error {}
+
 // Only successful, validated immutable objects are cached. Failed reads retry
 // at the next manifest poll, including when the manifest has not changed.
 export function createLoader() {
   const cache = new Map<ObjectPath, unknown>();
+  const queue = createQueue(concurrency);
   async function read(url: string, signal: AbortSignal, immutable = false) {
-    const response = await fetch(url, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-      cache: immutable ? "force-cache" : "no-store",
-      credentials: "omit",
-    });
-    if (!response.ok) throw new Error("Snapshot not available");
-    return response;
+    for (let attempt = 0; ; attempt++) {
+      let wait = retry.delays[attempt];
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          cache: immutable ? "force-cache" : "no-store",
+          credentials: "omit",
+        });
+        if (response.ok) return response;
+        // A missing object stays missing. A busy or failing host can pass.
+        if (
+          wait === undefined ||
+          !(response.status === 429 || response.status >= 500)
+        )
+          throw new Unavailable("Snapshot not available");
+        const after = Number(response.headers?.get("retry-after"));
+        if (after > 0) wait = Math.min(after * 1000, 5000);
+      } catch (error) {
+        if (
+          signal.aborted ||
+          wait === undefined ||
+          error instanceof Unavailable
+        )
+          throw error;
+      }
+      await pause(wait, signal);
+    }
   }
   async function object<K extends Exclude<keyof Documents, "manifest">>(
     kind: K,
@@ -71,9 +166,9 @@ export function createLoader() {
     try {
       let value = cache.get(path);
       if (value === undefined) {
-        const bytes = await (
-          await read(`/data/factory/${path}`, signal, true)
-        ).arrayBuffer();
+        const bytes = await queue(async () =>
+          (await read(`/data/factory/${path}`, signal, true)).arrayBuffer(),
+        );
         if (`objects/${await sha256(bytes)}.json` !== path) return null;
         value = JSON.parse(
           new TextDecoder("utf-8", { fatal: true }).decode(bytes),
@@ -105,7 +200,12 @@ export function createLoader() {
       ),
     );
   }
-  async function readShared(signal: AbortSignal) {
+  type Shared = Pick<Snapshot, "manifest" | "story" | "goals" | "index"> & {
+    /** Every issue record, when the story has no index to list them. */
+    all: Record<string, Issue | null> | null;
+  };
+  let shared: Shared | undefined;
+  async function readShared(signal: AbortSignal): Promise<Shared> {
     const manifest: unknown = await (
       await read("/data/factory/manifest.json", signal)
     ).json();
@@ -118,29 +218,72 @@ export function createLoader() {
       ...Object.values(manifest.sessions),
     ]);
     for (const path of cache.keys()) if (!current.has(path)) cache.delete(path);
-    const [story, goals, issues] = await Promise.all([
+    const [story, goals] = await Promise.all([
       object("story", manifest.story, signal),
       collection("goal", manifest.goals, signal),
-      collection("issue", manifest.issues, signal),
     ]);
-    return { manifest, story, goals, issues };
+    const keys = Object.keys(manifest.issues);
+    // The story's index stands for the issue records only when it lists
+    // exactly the issues the manifest publishes.
+    const listed = story?.issues;
+    const indexed =
+      listed &&
+      listed.length === keys.length &&
+      new Set(listed.map(({ issueKey }) => issueKey)).size === keys.length &&
+      listed.every(({ issueKey }) => Object.hasOwn(manifest.issues, issueKey));
+    let all: Shared["all"] = null;
+    let index: Entry[];
+    if (indexed) index = [...listed];
+    else {
+      const records = await collection("issue", manifest.issues, signal);
+      all = records;
+      const summaries = new Map(
+        [
+          ...(story?.workInProgress ?? []),
+          ...(story?.recentlyShipped ?? []),
+        ].map((summary) => [summary.issueKey, summary]),
+      );
+      const projects = new Map<string, string>();
+      for (const [id, goal] of Object.entries(goals))
+        for (const key of goal?.issueKeys ?? []) projects.set(key, id);
+      index = keys.map((key) => {
+        const issue = records[key];
+        return issue
+          ? entryOf(issue)
+          : (summaries.get(key) ?? {
+              issueKey: key,
+              goalId: projects.get(key) ?? "",
+            });
+      });
+    }
+    index.sort((a, b) => natural.compare(a.issueKey, b.issueKey));
+    return { manifest, story, goals, index, all };
   }
   return async (
     signal: AbortSignal,
     route?: string,
     previous?: Snapshot | null,
   ): Promise<Snapshot> => {
-    const { manifest, story, goals, issues } =
-      previous ?? (await readShared(signal));
+    if (!previous || shared?.manifest !== previous.manifest)
+      shared = await readShared(signal);
+    const { manifest, story, goals, index, all } = shared;
+    const issues: Record<string, Issue | null> = { ...all };
+    const issue = async (key: string) => {
+      if (!Object.hasOwn(manifest.issues, key)) return undefined;
+      if (!Object.hasOwn(issues, key))
+        issues[key] = await object("issue", manifest.issues[key]!, signal, key);
+      return issues[key];
+    };
     let entries = manifest.sessions;
-    if (route !== undefined) {
+    if (route === undefined) {
+      await Promise.all(Object.keys(manifest.issues).map(issue));
+    } else {
       const { kind, id } = factoryRoute(route);
       const ids = new Set<string>();
       if (kind === "sessions") ids.add(id);
-      if (kind === "issues" && Object.hasOwn(issues, id)) {
-        for (const event of issues[id]?.timeline ?? [])
+      if (kind === "issues")
+        for (const event of (await issue(id))?.timeline ?? [])
           if (event.kind === "session") ids.add(event.sessionId);
-      }
       entries = Object.fromEntries(
         [...ids]
           .filter((key) => Object.hasOwn(manifest.sessions, key))
@@ -148,12 +291,18 @@ export function createLoader() {
       );
     }
     const sessions = await collection("session", entries, signal);
+    // A transcript page names its place in its issue's history.
+    if (route !== undefined && factoryRoute(route).kind === "sessions")
+      for (const session of Object.values(sessions))
+        if (session) await issue(session.issueKey);
     signal.throwIfAborted();
-    return { manifest, story, goals, issues, sessions };
+    return { manifest, story, goals, index, issues, sessions };
   };
 }
 
 export function factoryRoute(path: string) {
+  const page = /^\/factory\/(work|metrics)\/?$/.exec(path);
+  if (page) return { kind: page[1], id: "" };
   const match = /^\/factory\/(goals|issues|sessions)\/([^/]+)\/?$/.exec(path);
   let id = "";
   try {
@@ -209,6 +358,11 @@ const dayAndYear = new Intl.DateTimeFormat("en-GB", {
 export function formatDay(value: string): string {
   const time = Date.parse(value);
   return Number.isNaN(time) ? value : dayAndYear.format(time);
+}
+/** The day without its year, for a row: "29 Nov". */
+export function formatDate(value: string): string {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? value : day.format(time);
 }
 /** The labels of the weeks after a weekly series, to name its empty slots. */
 export function weeksAfter(points: readonly Tally[], count: number): string[] {
@@ -288,14 +442,25 @@ export const duration = (hours: number) =>
 export function shippedSentence(shipped: number, total: number) {
   return total > 0 ? `${shipped} of ${total} issues shipped.` : undefined;
 }
-export function weekSentence(points: readonly Tally[]) {
+/** True when the week that starts on the label's date has not ended at
+ * the time of the snapshot. Its count is not final. */
+export function weekOpen(label: string | undefined, now: string): boolean {
+  const date = /(\d{4}-\d{2}-\d{2})$/.exec(label ?? "")?.[1];
+  const start = date ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  const time = Date.parse(now);
+  return !Number.isNaN(start) && !Number.isNaN(time)
+    ? time < start + 7 * 86_400_000
+    : false;
+}
+export function weekSentence(points: readonly Tally[], now = "") {
   const last = points.at(-1);
   const before = points.at(-2);
   if (!last) return undefined;
-  const now = `${formatShort(last.value)} ${last.value === 1 ? "issue" : "issues"} merged in the week of ${axisLabel(last.label)}`;
+  const open = weekOpen(last.label, now);
+  const count = `${formatShort(last.value)} ${last.value === 1 ? "issue" : "issues"} merged ${open ? "so far " : ""}in the week of ${axisLabel(last.label)}`;
   return before
-    ? `${now}, after ${formatShort(before.value)} the week before.`
-    : `${now}.`;
+    ? `${count}, after ${formatShort(before.value)} in the ${open ? "whole " : ""}week before.`
+    : `${count}.`;
 }
 export function mergeSentence(hours: readonly number[]) {
   const middle = median(hours);
@@ -309,9 +474,9 @@ export function roundsSentence(rounds: readonly number[]) {
     ? undefined
     : `A typical PR takes ${formatShort(middle)} review ${middle === 1 ? "round" : "rounds"}.`;
 }
-export function firstPassSentence(points: readonly Tally[]) {
+export function firstPassSentence(points: readonly Tally[], now = "") {
   const last = points.at(-1);
   return last
-    ? `${formatShort(last.value)}% of PRs passed review the first time in the week of ${axisLabel(last.label)}.`
+    ? `${formatShort(last.value)}% of PRs passed review the first time ${weekOpen(last.label, now) ? "so far " : ""}in the week of ${axisLabel(last.label)}.`
     : undefined;
 }

@@ -27,6 +27,12 @@ current content hash.
 
 The story carries its headline, narrative, goal chapters and progress,
 named stats, chart series, work in progress and recently shipped issues.
+The story's optional `issues` index lists every published issue with its
+goal, title, state and the times it opened, merged and last changed. A
+reader lists and counts issues from it without reading each issue object
+([UX review](https://github.com/jomcgi-org/homelab/issues/9193)). The index
+is complete or absent: a reader ignores one that does not list exactly the
+manifest's issues.
 Goals carry their chapter, issue keys and burn-up measurements. Issues carry
 one ordered timeline with issue creation, session turns, PRs, review rounds,
 checks, merge queue changes and merge. Sessions carry individual turns, tool

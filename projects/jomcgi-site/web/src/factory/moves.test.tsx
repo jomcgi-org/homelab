@@ -14,9 +14,14 @@ function Page({ pager = true }: { pager?: boolean }) {
         <span>HOME-2</span>
       </div>
       <input aria-label="Search" />
+      <div className="factory-bar">
+        <a href="/factory/work" data-testid="tab">
+          Work
+        </a>
+      </div>
       <pre data-testid="wide" style={{ overflowX: "auto" }} />
       {pager && (
-        <nav className="pager">
+        <nav className="context pager">
           <a href="/factory/issues/HOME-1" rel="prev">
             Previous
           </a>
@@ -55,9 +60,11 @@ it("follows the pager with the arrow keys and the trail with Escape", () => {
 });
 
 it("leaves keys to fields, layers, shortcuts and pages without the link", () => {
-  const { container, getByLabelText, rerender } = render(<Page />);
+  const { container, getByLabelText, getByTestId, rerender } = render(<Page />);
   const hrefs = followed(container);
   fireEvent.keyDown(getByLabelText("Search"), { key: "ArrowRight" });
+  // The factory's tab strip moves between its own tabs with the arrows.
+  fireEvent.keyDown(getByTestId("tab"), { key: "ArrowRight" });
   fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
   fireEvent.keyDown(window, { key: "ArrowRight", repeat: true });
   // A hover card or a menu closes on Escape and marks the event.
