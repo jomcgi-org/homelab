@@ -867,7 +867,11 @@ Wind/gust use km/h (0 to 500); cloud base uses metres (0 to 20,000) and an
 explicit `mean_sea_level`, `above_ground` or `unknown` reference. Freezing
 level uses metres above mean sea level (-1,000 to 20,000). Point/model surface
 elevations are -500 to 2,000 metres above mean sea level. Invalid values reject
-the replacement; missing values remain null. Above-ground cloud requires
+the replacement; missing values remain null. An optional `omissions` list
+names each field that the producer left null for the whole run, with the
+reason (HOME-1194). The reader accepts at most four entries, each with a
+known field name and a reason of 1 to 300 bytes; `walk.ukv` does not show
+them. Above-ground cloud requires
 model orography for comparison. Route ascent never supplies elevation. Valid
 provenance records the UKV source prefix, CC BY-SA URI and adaptation text.
 Each returned weather field has its own `meta.sources` entry; paid access
