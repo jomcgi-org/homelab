@@ -54,8 +54,9 @@ def test_controller_secret_grants():
                 if not rule.get("resourceNames"):
                     unrestricted[scope].update(rule["verbs"])
 
+    # No cluster-wide grant: the patched controller caches Secrets only in
+    # its own namespace (../secret-cache.patch).
     expected = {
-        None: {"list", "watch"},
         namespace: {"get", "list", "watch", "create", "patch", "update", "delete"},
     }
     assert grants == expected

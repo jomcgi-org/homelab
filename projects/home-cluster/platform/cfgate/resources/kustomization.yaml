@@ -6,8 +6,9 @@ kind: Kustomization
 # byte-for-byte so a re-uploaded release asset cannot change what syncs:
 #   https://github.com/cfgate/cfgate/releases/download/v0.2.0-alpha.11/install.yaml
 #   sha256 009404f7cddf5836c2e8bd9742adf6763f9e59cf2e28aa2a6b493872604b1a9c
-# To upgrade, replace the file, update both lines above and the image digest
-# below. Gateway API itself comes from k3s (v1.6.3 standard channel).
+# To upgrade, replace the file, update both lines above, then rebuild the
+# factory image (../README.md) and pin its digest below. Gateway API itself
+# comes from k3s (v1.6.3 standard channel).
 resources:
   - upstream/cfgate-v0.2.0-alpha.11-install.yaml
   - api-token.yaml
@@ -15,9 +16,12 @@ resources:
   - network-policy.yaml
 
 images:
+  # alpha.11 with ../secret-cache.patch: the Secret informer watches only
+  # cfgate-system. Built by .github/workflows/cfgate-factory-image.yml.
   - name: ghcr.io/cfgate/cfgate
-    newTag: 0.2.0-alpha.11
-    digest: sha256:6cd934b258ee245eadf4fc46704897410be008f0b88296ff77e74f06fc8b4c1a
+    newName: ghcr.io/jomcgi-org/homelab/cfgate-factory
+    newTag: TAG_PLACEHOLDER
+    digest: DIGEST_PLACEHOLDER
 
 patches:
   # The tunnel Gateway and Cloudflare credentials both live in cfgate-system.
@@ -32,8 +36,8 @@ patches:
           apiGroups: [""]
           resources: [secrets]
           verbs: [create, delete, get, list, patch, update, watch]
-  # alpha.11 watches Secrets with the default cluster-wide manager cache.
-  # Drop this rule once the Secret informer targets the Gateway namespaces.
+  # The patched image caches Secrets only in cfgate-system, so the
+  # controller needs no cluster-wide Secret access.
   - target:
       kind: ClusterRole
       name: cfgate-manager-role
@@ -41,9 +45,8 @@ patches:
       - op: test
         path: /rules/1/resources
         value: [secrets]
-      - op: replace
-        path: /rules/1/verbs
-        value: [list, watch]
+      - op: remove
+        path: /rules/1
   # The controller peaked at 46Mi over 14-16 Nov against the release's 128Mi
   # request; its 256Mi limit stays.
   - target:
