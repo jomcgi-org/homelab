@@ -512,6 +512,11 @@ connector:
       minInterval: 5h50m
       cooldown: 72h
       perRun: 2
+      # Its own caps (2 a run, 4 runs a day), so the shared caps of the other
+      # schedules (4 a day, 6 a week, 2 delegated a day) do not stop it.
+      maxPerDay: 8
+      maxPerWeek: 56
+      maxDelegatedPerDay: 8
       cron: "35 1,7,13,19 * * *"
       inputs: [delivery-metrics]
       prompt: >-

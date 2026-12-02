@@ -42,6 +42,12 @@ flowchart TD
   issue creation time is in itsaplan, so the window starts at the first coder
   claim. Review counts match the public storyboard. Inputs and triage
   `actions` cannot be combined.
+- **Caps.** `reserve_planner_proposal` drops a proposal over the caps. A
+  schedule without caps shares 4 a day, 6 a week and 2 delegated a day with
+  the other schedules without caps. A schedule that sets `maxPerDay`,
+  `maxPerWeek` and `maxDelegatedPerDay` counts only its own proposals against
+  them. `delivery-metrics` sets 8, 56 and 8: two proposals for each of its
+  four daily runs.
 - **Session.** The connector creates a fresh session with the message ID as its
   request ID, records the send intent, then sends once. A lost response is
   reconciled read-only by message ID, and a refusal kagent marks definite may

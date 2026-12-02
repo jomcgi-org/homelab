@@ -30,6 +30,13 @@ type Schedule struct {
 	// Inputs names connector-generated data that the connector appends to
 	// the task as a quoted evidence block. See KnownInputs.
 	Inputs []string `yaml:"inputs,omitempty"`
+	// MaxPerDay, MaxPerWeek and MaxDelegatedPerDay give the schedule its own
+	// proposal caps. They are set together or not at all. With them, the
+	// schedule counts only its own proposals; without them, it shares the
+	// connector's global caps with the other schedules without caps.
+	MaxPerDay          int `yaml:"maxPerDay,omitempty"`
+	MaxPerWeek         int `yaml:"maxPerWeek,omitempty"`
+	MaxDelegatedPerDay int `yaml:"maxDelegatedPerDay,omitempty"`
 }
 
 // InputDeliveryMetrics is the delivery-metrics snapshot from the connector
@@ -136,6 +143,9 @@ func (s Schedule) Validate() error {
 		return fmt.Errorf("cron must have five fields")
 	case s.BatchSize < 0 || s.BatchSize > MaxBatchSize:
 		return fmt.Errorf("batchSize must be between 0 and %d", MaxBatchSize)
+	case s.MaxPerDay < 0 || s.MaxPerWeek < 0 || s.MaxDelegatedPerDay < 0 ||
+		(s.MaxPerDay == 0) != (s.MaxPerWeek == 0) || (s.MaxPerDay == 0) != (s.MaxDelegatedPerDay == 0):
+		return fmt.Errorf("maxPerDay, maxPerWeek and maxDelegatedPerDay must all be positive or all unset")
 	case len(s.Inputs) > 0 && len(s.Actions) > 0:
 		// A triage schedule already gets its own snapshot.
 		return fmt.Errorf("inputs and actions cannot be combined")

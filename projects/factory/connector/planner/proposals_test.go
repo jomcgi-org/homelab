@@ -187,13 +187,21 @@ func TestScheduleInputs(t *testing.T) {
 	if err := s.Validate(); err != nil {
 		t.Fatalf("delivery-metrics input: %v", err)
 	}
+	capped := s
+	capped.MaxPerDay, capped.MaxPerWeek, capped.MaxDelegatedPerDay = 8, 56, 8
+	if err := capped.Validate(); err != nil {
+		t.Fatalf("caps: %v", err)
+	}
 	for name, bad := range map[string]Schedule{
 		"unknown":   {Inputs: []string{"board"}},
 		"duplicate": {Inputs: []string{InputDeliveryMetrics, InputDeliveryMetrics}},
 		"actions":   {Inputs: []string{InputDeliveryMetrics}, Actions: []string{"delegate"}},
+		"some caps": {Inputs: s.Inputs, MaxPerDay: 8, MaxPerWeek: 56},
+		"negative":  {Inputs: s.Inputs, MaxPerDay: -1, MaxPerWeek: 56, MaxDelegatedPerDay: 8},
 	} {
 		c := s
 		c.Inputs, c.Actions = bad.Inputs, bad.Actions
+		c.MaxPerDay, c.MaxPerWeek, c.MaxDelegatedPerDay = bad.MaxPerDay, bad.MaxPerWeek, bad.MaxDelegatedPerDay
 		if c.Validate() == nil {
 			t.Errorf("%s inputs passed validation", name)
 		}

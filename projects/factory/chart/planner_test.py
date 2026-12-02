@@ -483,7 +483,17 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
     assert schedule["inputs"] == ["delivery-metrics"]
     assert schedule["ceiling"] == "delegate"
     assert schedule["cron"] == "35 1,7,13,19 * * *"
+    # Its own caps: 2 a run at 4 runs a day.
+    assert (
+        schedule["maxPerDay"],
+        schedule["maxPerWeek"],
+        schedule["maxDelegatedPerDay"],
+    ) == (8, 56, 8)
     # The schema admits only inputs the connector builds.
     unknown = {**metrics, "inputs": ["board"]}
     with pytest.raises(RuntimeError, match="inputs"):
         _helm("connector.plannerSchedules=" + json.dumps([unknown]))
+    # The caps are set together or not at all.
+    partial = {k: v for k, v in metrics.items() if k != "maxPerWeek"}
+    with pytest.raises(RuntimeError, match="maxPerWeek"):
+        _helm("connector.plannerSchedules=" + json.dumps([partial]))
