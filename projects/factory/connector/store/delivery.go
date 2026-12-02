@@ -548,12 +548,17 @@ func (s *Store) StartSplitRound(ctx context.Context, q Querier, w *WorkItem, pro
 	return s.startRound(ctx, q, w, prompt, head, "split")
 }
 
+// startRound gives each round a fresh engineering retry budget. The budget
+// bounds consecutive infrastructure failures within one turn's work, not
+// the work item's life: before this, two failures in early rounds left every
+// later round with no retry, and a broker 503 or a lost session then idled
+// the PR until a person posted a review to start a new round (2026-12-01).
 func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET review_rounds = review_rounds + CASE WHEN $2 = 'review' THEN 1 ELSE 0 END,
 			rebase_rounds = rebase_rounds + CASE WHEN $2 = 'rebase' THEN 1 ELSE 0 END,
 			split_rounds = split_rounds + CASE WHEN $2 = 'split' THEN 1 ELSE 0 END,
-			state = 'active', updated_at = now()
+			engineering_retries = 0, state = 'active', updated_at = now()
 		WHERE id = $1 AND state = 'review'`, w.ID, trigger)
 	if err != nil {
 		return nil, err
@@ -580,8 +585,8 @@ func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, 
 func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *PullRequest, prompt, head string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET session_id = NULL, review_rounds = 0, rebase_rounds = 0, split_rounds = 0,
-			ci_fix_rounds = 0, recuts = recuts + 1, recut_pr = $2, recut_head = $3, recut_closed = false,
-			state = 'active', updated_at = now()
+			ci_fix_rounds = 0, engineering_retries = 0, recuts = recuts + 1, recut_pr = $2, recut_head = $3,
+			recut_closed = false, state = 'active', updated_at = now()
 		WHERE id = $1 AND state = 'review'`, w.ID, pr.Number, head)
 	if err != nil {
 		return nil, err
