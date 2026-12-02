@@ -538,7 +538,7 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 	}
 	sources := []Source{astronomySource("geometric light windows and moon phase; fixed galactic centre RA 17h45m, declination -29 degrees")}
 	if site != nil {
-		sources = append(sources, sourceMET, sourceCERRA, sourceOSM, sourceNaturalEarth)
+		sources = append(sources, sourceMET, sourceCERRA, sourceOSM, sourceNaturalEarth, sourceFalchi)
 	}
 	meta := s.meta(ds, nil, now, sources)
 	screen.annotate(&meta)
@@ -549,5 +549,5 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 	if site != nil && !site.ForecastFetchedAt.IsZero() && !site.ForecastFetchedAt.After(now) && site.Horizon(ds.HourlyUntil).After(now) {
 		freshness = "fresh"
 	}
-	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v5", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
+	return &Envelope{NoStore: screen != nil, Data: res, Meta: meta, ETag: etag("light-v6", meta.DataVersion, meta.AsOf, freshness, canonical(query)), Results: len(res.Days)}, nil
 }

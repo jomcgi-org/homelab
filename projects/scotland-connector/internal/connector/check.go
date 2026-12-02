@@ -395,7 +395,7 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 		if sky = s.Data.Current(); sky == nil {
 			return nil, ErrUnavailable
 		}
-		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth)
+		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth, sourceFalchi)
 	}
 	if walk {
 		if wk = s.walks(); wk != nil {

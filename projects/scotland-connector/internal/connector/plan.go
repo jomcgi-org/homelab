@@ -460,7 +460,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		if sky = s.Data.Current(); sky == nil {
 			return nil, ErrUnavailable
 		}
-		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth)
+		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth, sourceFalchi)
 	}
 	if err := q.WeatherLimits.needsComplete(wk); err != nil {
 		return nil, err

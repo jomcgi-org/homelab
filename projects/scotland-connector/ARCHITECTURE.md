@@ -568,8 +568,8 @@ Every response is `{data, meta}`. `meta` carries `api_version`,
 `forecast_fetched_at` (the older fetch when an answer draws on both
 snapshots), `data_version` (the R2 ETags behind the answer), `method_url`,
 and `sources` with attribution and licence for MET Norway, Walkhighlands,
-Copernicus CERRA, OpenStreetMap and Natural Earth, as the answer uses them. The light-pollution render is not
-attributed until its licence is confirmed (#7253).
+Copernicus CERRA, OpenStreetMap and Natural Earth, as the answer uses them. Stargazing answers also credit the render sampled from
+[Falchi et al. (2016)](https://doi.org/10.5880/GFZ.1.4.2016.001) under CC BY-NC 4.0.
 
 Caps live in `internal/connector` and are mirrored in `openapi.json` and the
 MCP input schemas; tests fail if any copy drifts. A plan covers at most 7
