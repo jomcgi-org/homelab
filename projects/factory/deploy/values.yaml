@@ -598,6 +598,20 @@ reviewer:
       # CI costs no review tokens; the connector sends the failure to the
       # coder first. Remove both lines to revert.
       reviewAfterChecks: true
+      # The service defaults plus vendored upstream renders. Render tests pin
+      # those files byte for byte to checksummed release archives
+      # (HOME-814), so their size does not count toward the diff budget.
+      generatedPaths:
+        - "**/*.lock"
+        - "**/*.lock.json"
+        - "**/*-lock.json"
+        - "**/*-lock.yaml"
+        - "**/go.sum"
+        - "**/render.sha256"
+        - "**/BUILD"
+        - "**/BUILD.bazel"
+        - "**/charts/*.tgz"
+        - "projects/home-cluster/platform/*/resources/upstream/*.yaml"
       enqueueAuthors: []
       # Used only by enqueues, which are off; kept for when they return.
       requiredChecks:
