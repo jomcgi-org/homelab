@@ -1915,6 +1915,32 @@ tests:
         alertname: AteFilesystemFilling
         exp_alerts: []
 
+  # garage-1 returns 6 S3 5xx a minute (0.1/s) for 20 min, then recovers.
+  # garage-0 returns only 403s. The alert fires after 10 min of 5xx.
+  - interval: 1m
+    input_series:
+      - series: 'api_s3_error_counter{job="garage", pod="garage-1", node="node-1", api_endpoint="GetObject", status_code="500"}'
+        values: "0+6x20 120x20"
+      - series: 'api_s3_error_counter{job="garage", pod="garage-0", node="node-2", api_endpoint="HeadObject", status_code="403"}'
+        values: "0+60x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GarageS3ServerErrors
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: GarageS3ServerErrors
+        exp_alerts:
+          - exp_labels: {pod: garage-1, node: node-1, severity: warning}
+            exp_annotations:
+              summary: "garage-1 on node-1 returns 100m S3 5xx/s"
+              action: "Read the pod's log for DB errors. If it shows MDB_BAD_DBI, delete the pod so it restarts."
+              graph: 'sum by (pod) (rate(api_s3_error_counter{job="garage", status_code=~"5..", pod="garage-1"}[5m]))'
+              threshold: "0.05"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/garage/resources/garage.yaml"
+      - eval_time: 35m
+        alertname: GarageS3ServerErrors
+        exp_alerts: []
+
   - interval: 1m
     input_series:
       - series: 'factory_connector_planner_breaker_open{job="factory-connector",schedule="daily"}'
