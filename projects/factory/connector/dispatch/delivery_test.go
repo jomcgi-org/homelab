@@ -430,7 +430,7 @@ func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comp
 	if b == nil {
 		return nil, github.ErrNotFound
 	}
-	return &github.Comparison{AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
+	return &github.Comparison{AheadBy: b.ahead, HeadSHA: b.head, HeadMessage: b.message, HeadSubject: b.subject}, nil
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
@@ -672,8 +672,11 @@ func TestPrivateSubjectUsesFallbackPRTitle(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.deliverSubject(subject)
-			if got := v.gh.PRs()[0].pr.Title; got != "HL-7: factory delivery" {
+			if got := v.gh.PRs()[0].pr.Title; got != "Factory delivery (HL-7)" {
 				t.Fatal("GitHub received an unexpected title")
+			}
+			if strings.Contains(v.gh.PRs()[0].body, subject) {
+				t.Fatal("PR body disclosed the filtered subject")
 			}
 		})
 	}
@@ -683,7 +686,7 @@ func TestFinishedTurnOpensOnePullRequestLinkingIssueRunSessionAttempt(t *testing
 	v := newDeliveryEnv(t)
 	session := v.delivered()
 	pr := v.gh.PRs()[0]
-	if pr.pr.HeadRef != "factory/HL-7" || pr.pr.BaseRef != "main" || pr.pr.Title != "fix(test): stop the flake" {
+	if pr.pr.HeadRef != "factory/HL-7" || pr.pr.BaseRef != "main" || pr.pr.Title != "fix(test): stop the flake (HL-7)" {
 		t.Fatalf("PR = %+v", pr.pr)
 	}
 	for _, want := range []string{
@@ -4941,5 +4944,59 @@ func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
 	if !strings.Contains(text, "names no failing target") ||
 		!strings.Contains(text, "If your tools include ci_log, call it with invocation "+invocation) {
 		t.Fatalf("empty failures = %s, want the ci_log hint", text)
+	}
+}
+
+func TestCompletedTurnStoresOnlyPublicDescription(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-1", "fix: one")
+	v.gh.branches["factory/HL-7"].message = "fix: one\n\nPublic change.\n\nActivation: none"
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "private evidence\n<!-- pr-description -->\nPublic change.\n<!-- /pr-description -->", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	body := v.gh.PRs()[0].body
+	if v.work(101).PRDescription != "Public change." || strings.Contains(body, "private evidence") || !strings.HasPrefix(body, "<!-- pr-description -->\nPublic change.") || !strings.Contains(body, "<details>") {
+		t.Fatal(body)
+	}
+	v.gh.prs[0].body += "\nMaintainer notes."
+	v.its.add(2, "coder", 101, "HL-7", "Revise the change.")
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-2", "fix: revision")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "<!-- pr-description -->\nunfinished", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	body = v.gh.PRs()[0].body
+	if !strings.Contains(body, "Public change.") || !strings.HasSuffix(body, "Maintainer notes.") || strings.Contains(body, "unfinished") || !strings.Contains(body, "itsaplan run 2") {
+		t.Fatal(body)
+	}
+}
+
+func TestUnmarkedRevisionCannotPublishEarlierCandidate(t *testing.T) {
+	const publicMarker = "<!-- pr-description -->"
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-1", "fix: use public subject")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "<!-- pr-description -->\nconfidential fixture\n<!-- /pr-description -->", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	body := v.gh.PRs()[0].body
+	if strings.Contains(body, "confidential fixture") || v.work(101).PRDescriptionCandidate != "confidential fixture" || v.work(101).PRDescription != "" || strings.Contains(body, publicMarker) || !strings.Contains(body, "<details>") {
+		t.Fatal(body)
+	}
+	v.its.add(2, "coder", 101, "HL-7", "Revise the change.")
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.push("factory/HL-7", "sha-2", "fix: routine revision")
+	v.gh.branches["factory/HL-7"].message = "fix: routine revision\n\nconfidential fixture"
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	body = v.gh.PRs()[0].body
+	if strings.Contains(body, "confidential fixture") || strings.Contains(body, publicMarker) || !strings.Contains(body, "itsaplan run 2") {
+		t.Fatalf("revision did not retain the opening description: %s", body)
 	}
 }

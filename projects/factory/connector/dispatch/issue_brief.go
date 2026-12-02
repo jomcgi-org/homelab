@@ -17,7 +17,7 @@ const issueBriefIntro = "## Issue\nThis session has no itsaplan tools, so the is
 	"reports your final message on the issue and opens the pull request from the work branch once you " +
 	"push commits to it.\n" +
 	"Use a Conventional Commit subject for every commit: `type(scope): description`. " +
-	"For example, `fix(factory): retry failed deliveries`.\n"
+	"For example, `fix(factory): retry failed deliveries`.\n" + publicBrief + "\n"
 
 // selfCheckBrief follows the intro of every brief: the first send and each
 // replacement session end with a final message that the factory posts on the
