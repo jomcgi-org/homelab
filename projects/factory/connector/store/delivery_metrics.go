@@ -132,7 +132,7 @@ var metricsDefinitions = map[string]string{
 	"stopped":              "work items now stopped whose last update is in the window",
 	"coder_tokens":         "sum of non-reviewer run totals per merged item; cached input is part of input",
 	"reviewer_tokens":      "sum of reviewer run totals per merged item",
-	"coder_slots":          "Configured coder pools. Concurrent attempts of one run occupy one slot. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before hold history.",
+	"coder_slots":          "Configured coder pools. Each run occupies one slot while its dispatcher state owns capacity. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before occupancy and hold history.",
 	"at_cap":               "open items in review at the review-round or rebase-round cap",
 }
 
@@ -447,8 +447,8 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 	m.Open.CoderCounts = &CoderCounts{Held: map[string]int{}}
 	for i := range m.Windows {
 		w := &m.Windows[i]
-		w.Busy = ptr(0)
 		if !w.From.Before(coverage) {
+			w.Busy = ptr(0)
 			w.Held = map[string]float64{}
 			w.Idle = ptr(0)
 		}
@@ -478,6 +478,9 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 			return err
 		}
 		for i := range m.Windows {
+			if m.Windows[i].Busy == nil {
+				continue
+			}
 			if err := s.slotWindow(ctx, agent, capacity, &m.Windows[i]); err != nil {
 				return err
 			}
@@ -486,13 +489,11 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 	return nil
 }
 
-// Sweep half-open intervals per pool. Union attempts per run before counting
-// busy slots so overlapping retries occupy the same slot.
+// Sweep half-open occupancy and hold intervals per pool.
 func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *MetricsWindow) error {
 	rows, err := s.DB.QueryContext(ctx, `WITH intervals AS (
- SELECT '' AS reason,unnest(range_agg(tstzrange(greatest(a.first_sent_at,$2),least(coalesce(a.finished_at,$3),$3),'[)'))) AS span
- FROM delivery_attempt a JOIN run r ON r.id=a.run_id WHERE r.agent_key=$1 AND r.origin<>'reviewer'
- AND a.first_sent_at<$3 AND coalesce(a.finished_at,$3)>$2 AND (a.finished_at IS NULL OR a.finished_at>a.first_sent_at) GROUP BY r.id
+ SELECT '' AS reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)') AS span
+ FROM coder_slot_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
  UNION ALL
  SELECT reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)')
  FROM admission_hold_interval h JOIN run r ON r.id=h.run_id WHERE r.agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
