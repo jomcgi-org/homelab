@@ -72,6 +72,7 @@ go_test(
         "bosun_requests_test.go",
         "coder_delegate_test.go",
         "deferred_test.go",
+        "delivery_checks_test.go",
         "delivery_test.go",
         "engine_test.go",
         "export_test.go",

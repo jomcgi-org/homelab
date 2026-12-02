@@ -94,7 +94,6 @@ type ItemRow struct {
 
 // DeliveryMetricsQuery selects the project and the binding's round caps.
 type DeliveryMetricsQuery struct {
-	ReviewerCheck   string
 	Project         string
 	Now             time.Time
 	MaxReviewRounds int
@@ -242,9 +241,8 @@ const classifiedWork = `SELECT w.id, w.issue_key, coalesce(p.number,0) AS pr, w.
  WHEN w.state='review' AND w.review_rounds >= $2 + w.granted_rounds THEN 'at_review_cap'
  WHEN w.state='review' AND w.rebase_rounds >= $3 THEN 'at_rebase_bound'
  WHEN p.mergeable='CONFLICTING' THEN 'conflict'
- WHEN w.state='review' AND latest.state='closed' AND latest.round_head_sha=p.head_sha THEN 'idle_round'
- WHEN EXISTS (SELECT 1 FROM review_event e WHERE e.pull_request_id=p.id AND e.commit_sha=p.head_sha
- AND e.disposition IN ('acted','round_limit') AND (e.kind='status_failed' OR (e.kind='check_failed' AND e.author LIKE 'app/%' AND e.source <> $4))) THEN 'ci_failing'
+ WHEN w.state='review' AND p.checks_settled AND latest.state='closed' AND latest.round_head_sha=p.head_sha THEN 'idle_round'
+ WHEN p.ci_failing THEN 'ci_failing'
  WHEN v.conclusion='failure' OR EXISTS (SELECT 1 FROM review_event e WHERE e.pull_request_id=p.id AND e.commit_sha=p.head_sha
  AND e.disposition IN ('acted','round_limit') AND e.kind='changes_requested') THEN 'review_failing'
  WHEN w.state IN ('review','blocked') AND p.state='open' AND coalesce(p.merge_queue_state,'') IN ('','dequeued','ejected') AND v.conclusion IS NULL THEN 'awaiting_review'
@@ -260,7 +258,7 @@ const classifiedWork = `SELECT w.id, w.issue_key, coalesce(p.number,0) AS pr, w.
  WHERE w.state IN ('active','review','merging','blocked','stopped') AND `
 
 func (s *Store) BindingWaitCounts(ctx context.Context, binding string, q DeliveryMetricsQuery) (map[string]int, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT wait,count(*) FROM (`+classifiedWork+`b.name=$1) items GROUP BY wait`, binding, q.MaxReviewRounds, q.MaxRebaseRounds, q.ReviewerCheck)
+	rows, err := s.DB.QueryContext(ctx, `SELECT wait,count(*) FROM (`+classifiedWork+`b.name=$1) items GROUP BY wait`, binding, q.MaxReviewRounds, q.MaxRebaseRounds)
 	if err != nil {
 		return nil, err
 	}
@@ -286,8 +284,8 @@ func (s *Store) openWork(ctx context.Context, q DeliveryMetricsQuery, now time.T
  count(*) OVER (PARTITION BY capped) AS cap_total,
  row_number() OVER (ORDER BY created_at,id) AS age_rank FROM items)
  SELECT issue_key,pr,state,created_at,review_rounds,rebase_rounds,capped,wait,n,cap_total,age_rank
- FROM ranked WHERE age_rank <= $5 OR (capped AND cap_rank <= $5) OR class_rank=1 ORDER BY age_rank`,
-		q.Project, q.MaxReviewRounds, q.MaxRebaseRounds, q.ReviewerCheck, metricsRows)
+ FROM ranked WHERE age_rank <= $4 OR (capped AND cap_rank <= $4) OR class_rank=1 ORDER BY age_rank`,
+		q.Project, q.MaxReviewRounds, q.MaxRebaseRounds, metricsRows)
 	if err != nil {
 		return o, fmt.Errorf("delivery metrics: open: %w", err)
 	}

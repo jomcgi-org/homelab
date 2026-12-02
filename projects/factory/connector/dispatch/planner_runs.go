@@ -1151,9 +1151,5 @@ func readTriage[T any](ctx context.Context, j *triageRead, op, target string, re
 }
 
 func (b *Binding) deliveryMetricsQuery(now time.Time) store.DeliveryMetricsQuery {
-	q := store.DeliveryMetricsQuery{Project: b.ItsaplanProject, Now: now, MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds}
-	if b.Review.ReviewerCheck != nil {
-		q.ReviewerCheck = b.Review.ReviewerCheck.Name
-	}
-	return q
+	return store.DeliveryMetricsQuery{Project: b.ItsaplanProject, Now: now, MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds}
 }

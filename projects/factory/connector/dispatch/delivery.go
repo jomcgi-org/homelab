@@ -1071,6 +1071,11 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if err != nil {
 		return err
 	}
+	_, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET checks_settled=$3, ci_failing=$4 WHERE id=$1 AND head_sha=$2 AND node_id=$5`,
+		pr.ID, d.HeadSHA, settled(&b.Review, d.HeadSHA, checks, statuses), requiredCIFailing(&b.Review, d.HeadSHA, checks, statuses), pr.NodeID)
+	if err != nil {
+		return err
+	}
 	wait, late, err := e.ticketFeedback(ctx, wi, b, pr, checks)
 	if err != nil || (wait && !late && d.Mergeable != "CONFLICTING") {
 		return err
@@ -1893,6 +1898,33 @@ func idleRetryPrompt(wi *store.WorkItem, head string) string {
 		"`git ls-remote origin refs/heads/%s` must show your new commit. If the push fails, report the error. "+
 		"Do not report success without a pushed commit.\n\n",
 		wi.IssueKey, wi.Branch, head, wi.Branch, wi.Branch)
+}
+
+func requiredCIFailing(p *ReviewPolicy, head string, checks []github.CheckRun, statuses []github.Status) bool {
+	for _, c := range p.RequiredChecks {
+		if c.AppID != 0 {
+			var latest *github.CheckRun
+			for i := range checks {
+				r := &checks[i]
+				if r.Name == c.Name && r.AppID == c.AppID && r.HeadSHA == head && (latest == nil || r.ID > latest.ID) {
+					latest = r
+				}
+			}
+			if latest != nil && latest.Status == "completed" && failedConclusion(latest.Conclusion) {
+				return true
+			}
+			continue
+		}
+		for _, s := range statuses { // newest first
+			if s.Context == c.Name && s.SHA == head && strings.EqualFold(s.Creator, c.StatusCreator) {
+				if s.State == "error" || s.State == "failure" {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 // settled reports that every required check and the reviewer check has a
