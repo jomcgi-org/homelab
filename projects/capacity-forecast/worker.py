@@ -81,15 +81,18 @@ def aligned_history(samples, end):
     return history
 
 
+class TooFewSamples(ValueError):
+    pass
+
+
 def forecast_points(
     model, samples, end, labels, covariates=(), min_samples=DEFAULT_MIN_SAMPLES
 ):
     history = aligned_history(samples, end)
-    if (
-        not np.isfinite(history[-1])
-        or np.count_nonzero(np.isfinite(history)) < min_samples
-    ):
-        raise ValueError("Memory history is stale or too sparse")
+    if np.count_nonzero(np.isfinite(history)) < min_samples:
+        raise TooFewSamples("Memory history has too few samples")
+    if not np.isfinite(history[-1]):
+        raise ValueError("Memory history is stale")
 
     past = [aligned_history(samples, end) for samples in covariates]
     past = [series for series in past if np.isfinite(series).sum() >= min_samples]
@@ -160,6 +163,7 @@ def collect_profiles(model, url, profiles, end):
                         file=sys.stderr,
                         flush=True,
                     )
+            skipped = 0
             for pod, samples in targets.items():
                 try:
                     covariates = [
@@ -175,12 +179,20 @@ def collect_profiles(model, url, profiles, end):
                             profile.get("min_samples", DEFAULT_MIN_SAMPLES),
                         )
                     )
+                except TooFewSamples:
+                    skipped += 1
                 except (ValueError, RuntimeError) as error:
                     print(
                         f"Forecast unavailable for {profile['workload']}/{pod}: {error}",
                         file=sys.stderr,
                         flush=True,
                     )
+            print(
+                f"Forecast batch profile={profile['namespace']}/{profile['workload']} "
+                f"series={len(targets)} skipped_too_few_samples={skipped}",
+                file=sys.stderr,
+                flush=True,
+            )
         except (OSError, ValueError, RuntimeError) as error:
             print(
                 f"Profile unavailable for {profile['workload']}: {error}",
@@ -192,6 +204,11 @@ def collect_profiles(model, url, profiles, end):
 
 class MetricsHandler(BaseHTTPRequestHandler):
     points = ()
+
+    def log_request(self, code="-", size="-"):
+        if code == 200 and self.command == "GET" and self.path == "/metrics":
+            return
+        super().log_request(code, size)
 
     def do_GET(self):
         if self.path != "/metrics":
