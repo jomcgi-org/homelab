@@ -26,6 +26,7 @@ go_test(
     name = "observe_test",
     srcs = [
         "ci_test.go",
+        "factory_agents_test.go",
         "observe_test.go",
         "sql_test.go",
         "triage_test.go",

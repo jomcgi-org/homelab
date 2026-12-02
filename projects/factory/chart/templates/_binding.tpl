@@ -34,6 +34,10 @@ BuildBuddy; otherwise ciLog adds nothing. */}}
 {{- if and .coder $r.ciLog $observed }}
 {{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" (list "ci_log")) }}
 {{- end }}
+{{- /* factory_sql for every coder, reviewer and planner binding (HOME-1163, templates/_factory_sql.tpl). */}}
+{{- with include "factory.factorySQLServer" $ }}
+{{- $servers = append $servers (fromJson .) }}
+{{- end }}
 {{- $names := dict }}
 ---
 # Kept: deleting it would take the Agent's WorkerPool and the git token with

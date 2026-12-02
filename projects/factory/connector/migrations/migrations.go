@@ -38,9 +38,38 @@ func Versions() ([]string, error) {
 // the number of grants it made. CloudNativePG may create the logins after
 // the connector migrates, so the connector calls it after Apply and then
 // on a timer; a missing login is not an error.
+//
+// It also runs factory_reader_provision for factory_reader (HOME-1163):
+// that login's embargo row policies, then its grants, in one transaction,
+// so it never reads without the embargo.
 func GrantReaders(ctx context.Context, db *sql.DB) (int, error) {
 	var made int
-	err := db.QueryRowContext(ctx, `SELECT public.grant_factory_sql_readers()`).Scan(&made)
+	if err := db.QueryRowContext(ctx, `SELECT public.grant_factory_sql_readers()`).Scan(&made); err != nil {
+		return made, err
+	}
+	embargoed, err := ProvisionReaders(ctx, db)
+	return made + embargoed, err
+}
+
+// rowQuerier is a *sql.DB or a *sql.Tx.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// ProvisionReaders runs factory_reader_provision for factory_reader
+// (HOME-1163), once the migration that defines it has run, and returns the
+// number of changes it made. applyOne runs it in each migration's
+// transaction and GrantReaders after Apply and every 5 minutes, for a role
+// that CloudNativePG makes later.
+func ProvisionReaders(ctx context.Context, q rowQuerier) (int, error) {
+	var defined bool
+	if err := q.QueryRowContext(ctx,
+		`SELECT to_regprocedure('public.factory_reader_provision(name)') IS NOT NULL`,
+	).Scan(&defined); err != nil || !defined {
+		return 0, err
+	}
+	var made int
+	err := q.QueryRowContext(ctx, `SELECT public.factory_reader_provision('factory_reader')`).Scan(&made)
 	return made, err
 }
 
@@ -89,6 +118,11 @@ func applyOne(ctx context.Context, db *sql.DB, version string) error {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+		return fmt.Errorf("apply %s: %w", version, err)
+	}
+	// The embargo covers what this migration made before it commits, so a
+	// replaced view or a new table is never readable unfiltered (HOME-1163).
+	if _, err := ProvisionReaders(ctx, tx); err != nil {
 		return fmt.Errorf("apply %s: %w", version, err)
 	}
 	if _, err := tx.ExecContext(ctx,

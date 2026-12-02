@@ -1,0 +1,365 @@
+-- factory_reader (HOME-1163) is factory_sql's login for the coder, reviewer
+-- and planner agents. Like bosun_reader (HOME-1170_gloves_off_rows.sql) it
+-- holds no role and reads factory_connector by explicit SELECT grants. The
+-- reviewer writes public comments, so this login never reads embargoed
+-- security work: the storyboard publishes no HUB issue and no INTSEC issue
+-- until it is Done and live for 7 days (decision:
+-- https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18472).
+--
+-- The storyboard also withholds issues by itsaplan label, and this store
+-- holds no labels (20261119215000_storyboard_messages.sql). So this
+-- migration hides what the store can name: rows of an INTSEC or HUB issue,
+-- rows of a binding to those projects, and rows of the security agent's
+-- namespace, factory-intsec, with every row that hangs from them (a run, an
+-- attempt, a PR, a work item). Done + 7 days is not in this store either,
+-- so every INTSEC row stays hidden. A later per-issue withheld flag (#9106)
+-- extends factory_reader_embargoed only.
+--
+-- factory_reader_provision(reader) gives a login its embargo: row
+-- security and restrictive row policies TO that login, then SELECT on each
+-- covered table and view, and none on an uncovered one, in one transaction.
+-- It does nothing while the role does not exist. The connector runs it in
+-- each migration's transaction (migrations.applyOne), so a later
+-- migration's new table or replaced view commits covered or unreadable,
+-- and after Apply and every 5 minutes (migrations.GrantReaders, with
+-- HOME-1170's grants), for a role that CloudNativePG makes later. A login
+-- without the provision has no grant and reads nothing. Other logins, such
+-- as the reaper's with column grants, never evaluate these policies. The
+-- connector owns these tables and skips row security.
+--
+-- Default privileges give the login every later table at creation; the
+-- provision in the same migration revokes it from a table with an issue
+-- column and no rule. TestEveryIssueTableCarriesTheEmbargo then fails in
+-- CI until factory_reader_provision covers the table or lists it as open.
+--
+-- A view reads its tables as the owner, past row security, so a view that
+-- can show an embargoed row filters it itself, as a security_barrier view
+-- so that no caller predicate runs first.
+
+-- This migration takes short table locks; it never queues behind a long read.
+SET LOCAL lock_timeout = '10s';
+
+CREATE FUNCTION public.factory_reader_embargoed(issue_key text) RETURNS boolean
+    LANGUAGE sql STABLE PARALLEL SAFE
+    AS $$ SELECT coalesce(upper(issue_key) ~ '^(INTSEC|HUB)-', false) $$;
+
+CREATE FUNCTION public.factory_reader_embargoed_namespace(namespace text) RETURNS boolean
+    LANGUAGE sql STABLE PARALLEL SAFE
+    AS $$ SELECT coalesce(namespace = 'factory-intsec', false) $$;
+
+-- A binding to an embargoed project or namespace. It reads as the owner,
+-- past row security, because the caller cannot see an embargoed binding.
+-- Views, which run as the owner, join repo_binding themselves instead.
+CREATE FUNCTION public.factory_reader_embargoed_binding(binding text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM public.repo_binding AS b
+        WHERE b.name = $1
+          AND (upper(b.itsaplan_project) IN ('INTSEC', 'HUB')
+               OR public.factory_reader_embargoed_namespace(b.kagent_namespace)))
+    $$;
+-- Only the embargoed logins call it; factory_reader_provision grants it.
+REVOKE ALL ON FUNCTION public.factory_reader_embargoed_binding(text) FROM PUBLIC;
+
+-- An issue ID of an embargoed work item or triage row. It reads as the
+-- owner, past row security, because the caller cannot see those rows.
+-- $1, not the parameter's name: a column such as w.id would shadow it.
+CREATE FUNCTION public.factory_reader_hidden_issue(issue bigint) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM public.work_item AS w
+        WHERE w.issue_id = $1
+          AND (public.factory_reader_embargoed(w.issue_key)
+               OR public.factory_reader_embargoed_namespace(w.kagent_namespace)))
+        OR EXISTS (
+        SELECT 1 FROM public.triage_index AS t
+        WHERE t.issue_id = $1 AND public.factory_reader_embargoed(t.issue_key))
+    $$;
+-- Only the embargoed logins call it; factory_reader_provision grants it.
+REVOKE ALL ON FUNCTION public.factory_reader_hidden_issue(bigint) FROM PUBLIC;
+
+-- Whether the session's login reads under the embargo: it has the embargo
+-- policy that factory_reader_provision makes.
+CREATE FUNCTION public.factory_reader_embargo_applies() RETURNS boolean
+    LANGUAGE sql STABLE PARALLEL SAFE
+    AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_policies
+        WHERE schemaname = 'public' AND tablename = 'work_item'
+          AND policyname = session_user || '_embargo' AND session_user = ANY (roles))
+    $$;
+
+-- Whether an owner-run view filters for the embargo: a security_barrier
+-- view that calls factory_reader_embargo_applies.
+CREATE FUNCTION public.factory_reader_view_filters(view regclass) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT coalesce('security_barrier=true' = ANY (c.reloptions), false)
+       AND position('factory_reader_embargo_applies()' IN pg_get_viewdef(c.oid)) > 0
+    FROM pg_catalog.pg_class AS c WHERE c.oid = view
+    $$;
+
+-- Wraps an owner-run view's current definition in the same columns and the
+-- embargo filter, as a security_barrier view, unless it filters already.
+-- It returns whether it changed the view.
+CREATE FUNCTION public.factory_reader_wrap_view(view text, visible text) RETURNS boolean
+    LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+    AS $fn$
+BEGIN
+    IF to_regclass('public.' || view) IS NULL
+       OR public.factory_reader_view_filters(('public.' || view)::regclass) THEN
+        RETURN false;
+    END IF;
+    EXECUTE format('CREATE OR REPLACE VIEW public.%I WITH (security_barrier = true) AS '
+        'SELECT v.* FROM (%s) AS v WHERE NOT (SELECT public.factory_reader_embargo_applies()) OR (%s)',
+        view, rtrim(pg_get_viewdef(('public.' || view)::regclass), E'; \n'), visible);
+    RETURN true;
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.factory_reader_wrap_view(text, text) FROM PUBLIC;
+
+CREATE FUNCTION public.factory_reader_provision(reader name) RETURNS integer
+    LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+    AS $fn$
+DECLARE
+    rule record;
+    obj record;
+    bound name[];
+    allowed boolean;
+    made integer := 0;
+    -- Tables with an issue column that the login reads with no embargo
+    -- policy, and owner-run views with no filter, because they hold no
+    -- embargoed row. Every other such table or view loses the login's
+    -- SELECT until it is covered (TestEveryIssueTableCarriesTheEmbargo
+    -- states why each one is listed).
+    issue_columns name[] := ARRAY['issue_key', 'issue_id', 'work_item_id', 'work_id', 'run_id',
+        'round_run_id', 'pull_request_id', 'attempt_id', 'delivery_attempt_id', 'target_attempt_id',
+        'call_id', 'gate_id', 'binding_name', 'target', 'namespace', 'kagent_namespace', 'atespace'];
+    open_tables name[] := ARRAY['planner_schedule', 'planner_run', 'planner_tracker_attempt'];
+    -- The HOME storyboard views stay closed until #9106 filters them.
+    open_views name[] := ARRAY['arm_delivery_results', 'triage_run'];
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = reader) THEN
+        RETURN 0;
+    END IF;
+    -- Short locks only. It runs in each migration's transaction, so a
+    -- failure fails that migration; the 5-minute pass retries the rest.
+    PERFORM set_config('lock_timeout', '5s', true);
+    -- Policies first: a grant never exists without them. A policy of this
+    -- name that binds another role (a renamed login) is made again. A row
+    -- that hangs from a parent is visible only with its parent, whose own
+    -- policy applies inside the subquery.
+    FOR rule IN SELECT * FROM (VALUES
+        -- Rows that name their issue, binding or namespace.
+        ('work_item', 'NOT public.factory_reader_embargoed(issue_key) AND NOT public.factory_reader_embargoed_namespace(kagent_namespace) AND NOT public.factory_reader_embargoed_binding(binding_name)'),
+        ('run', 'NOT public.factory_reader_embargoed(issue_key) AND (work_item_id IS NULL OR EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_item_id))'),
+        ('triage_index', 'NOT public.factory_reader_embargoed(issue_key)'),
+        ('triage_action', 'NOT public.factory_reader_embargoed(target)'),
+        ('triage_read', 'NOT public.factory_reader_embargoed(target)'),
+        ('planner_proposal', 'NOT public.factory_reader_embargoed(issue_key)'),
+        ('joe_decision', 'NOT public.factory_reader_embargoed(issue_key)'),
+        ('activation_followup', 'NOT public.factory_reader_embargoed(issue_key) AND EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_item_id)'),
+        ('storyboard_approved_message', 'NOT public.factory_reader_embargoed(issue_key) AND upper(itsaplan_project) NOT IN (''INTSEC'', ''HUB'')'),
+        ('renovate_major', 'NOT public.factory_reader_embargoed(issue_key)'),
+        ('bosun_request', 'NOT public.factory_reader_embargoed(issue_key)'),
+        ('pending_merge_review', 'NOT public.factory_reader_embargoed_binding(binding_name)'),
+        ('repo_binding', 'upper(itsaplan_project) NOT IN (''INTSEC'', ''HUB'') AND NOT public.factory_reader_embargoed_namespace(kagent_namespace)'),
+        ('worker_deletion', 'NOT public.factory_reader_embargoed_namespace(namespace)'),
+        ('worker_pool_capacity', 'NOT public.factory_reader_embargoed_namespace(namespace)'),
+        -- Rows that name only an issue ID.
+        ('deferred_fence', 'NOT public.factory_reader_hidden_issue(issue_id)'),
+        ('triage_digest', 'NOT public.factory_reader_hidden_issue(issue_id)'),
+        -- Rows of a run.
+        ('task_transcript', 'EXISTS (SELECT 1 FROM public.run AS r WHERE r.id = run_id)'),
+        -- A row with no run, such as a deferred start, carries its issue in
+        -- a payload whose shape depends on its kind: withheld.
+        ('outbox', 'EXISTS (SELECT 1 FROM public.run AS r WHERE r.id = run_id)'),
+        ('admission_read', 'EXISTS (SELECT 1 FROM public.run AS r WHERE r.id = run_id)'),
+        ('cancellation', 'EXISTS (SELECT 1 FROM public.run AS r WHERE r.id = run_id) AND EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = delivery_attempt_id)'),
+        ('delivery_attempt', 'EXISTS (SELECT 1 FROM public.run AS r WHERE r.id = run_id) AND NOT public.factory_reader_embargoed_namespace(kagent_namespace)'),
+        -- Rows of a delivery attempt or a Codex call.
+        ('task_metadata_read', 'EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = attempt_id)'),
+        ('unassigned_worker_loss', 'EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = attempt_id)'),
+        ('worker_fence', 'EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = attempt_id) AND NOT public.factory_reader_embargoed_namespace(namespace)'),
+        ('scoped_worker_fence', 'EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = attempt_id) AND NOT public.factory_reader_embargoed_namespace(namespace)'),
+        ('codex_call', 'NOT public.factory_reader_embargoed_namespace(atespace) AND (delivery_attempt_id IS NULL OR EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = delivery_attempt_id))'),
+        ('codex_usage', 'EXISTS (SELECT 1 FROM public.codex_call AS c WHERE c.id = call_id)'),
+        -- Rows of a work item.
+        ('pull_request', 'EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_item_id)'),
+        ('delivery_outcome', 'EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_item_id)'),
+        ('merge_lesson', 'EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_item_id)'),
+        ('recovery_hold', 'EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_item_id)'),
+        ('session_deletion', 'EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_item_id)'),
+        ('assessment', 'EXISTS (SELECT 1 FROM public.work_item AS w WHERE w.id = work_id)'),
+        -- Rows of a pull request.
+        ('review_verdict', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = pull_request_id)'),
+        ('review_event', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = pull_request_id)'),
+        ('delivery_read', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = pull_request_id)'),
+        ('human_gate_issue', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = pull_request_id) AND NOT public.factory_reader_hidden_issue(issue_id)'),
+        ('human_gate_attempt', 'EXISTS (SELECT 1 FROM public.human_gate_issue AS g WHERE g.id = gate_id)')
+    ) AS t (tbl, visible)
+    LOOP
+        -- Some tables come from migrations that sort after this one.
+        CONTINUE WHEN to_regclass('public.' || rule.tbl) IS NULL;
+        -- Row security, with a permissive policy that every other login
+        -- matches.
+        IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || rule.tbl)::regclass) THEN
+            EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', rule.tbl);
+            made := made + 1;
+        END IF;
+        IF NOT EXISTS (SELECT FROM pg_policies WHERE schemaname = 'public' AND tablename = rule.tbl
+                       AND permissive = 'PERMISSIVE') THEN
+            EXECUTE format('CREATE POLICY factory_reader_rows ON public.%I USING (true) WITH CHECK (true)', rule.tbl);
+            made := made + 1;
+        END IF;
+        SELECT p.roles INTO bound FROM pg_policies AS p
+        WHERE p.schemaname = 'public' AND p.tablename = rule.tbl
+          AND p.policyname = reader || '_embargo';
+        CONTINUE WHEN FOUND AND reader = ANY (bound);
+        IF FOUND THEN
+            EXECUTE format('DROP POLICY %I ON public.%I', reader || '_embargo', rule.tbl);
+        END IF;
+        EXECUTE format('CREATE POLICY %I ON public.%I AS RESTRICTIVE FOR SELECT TO %I USING (%s)',
+            reader || '_embargo', rule.tbl, reader, rule.visible);
+        made := made + 1;
+    END LOOP;
+    -- Owner-run views from migrations that sort after this one:
+    -- accepted_actor_call (HOME-403) and bosun_request_status (HOME-1170).
+    -- This runs in each later migration's transaction, so a migration that
+    -- replaces one of them commits it filtered.
+    FOR rule IN SELECT * FROM (VALUES
+        -- The view runs as the owner, so its subquery sees every row.
+        ('accepted_actor_call', 'NOT public.factory_reader_embargoed_namespace(v.kagent_namespace) AND NOT EXISTS (
+            SELECT 1 FROM public.delivery_attempt AS a
+            JOIN public.run AS r ON r.id = a.run_id
+            LEFT JOIN public.work_item AS w ON w.id = r.work_item_id
+            LEFT JOIN public.repo_binding AS b ON b.name = w.binding_name
+            WHERE a.id = v.id
+              AND (public.factory_reader_embargoed(r.issue_key) OR public.factory_reader_embargoed(w.issue_key)
+                   OR public.factory_reader_embargoed_namespace(w.kagent_namespace)
+                   OR upper(b.itsaplan_project) IN (''INTSEC'', ''HUB'')
+                   OR public.factory_reader_embargoed_namespace(b.kagent_namespace)))'),
+        ('bosun_request_status', 'NOT public.factory_reader_embargoed(v.issue_key)')
+    ) AS t (tbl, visible)
+    LOOP
+        IF public.factory_reader_wrap_view(rule.tbl, rule.visible) THEN
+            made := made + 1;
+        END IF;
+    END LOOP;
+    IF NOT has_function_privilege(reader, 'public.factory_reader_hidden_issue(bigint)', 'EXECUTE') THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.factory_reader_hidden_issue(bigint) TO %I', reader);
+        made := made + 1;
+    END IF;
+    IF NOT has_function_privilege(reader, 'public.factory_reader_embargoed_binding(text)', 'EXECUTE') THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.factory_reader_embargoed_binding(text) TO %I', reader);
+        made := made + 1;
+    END IF;
+    -- Then the grants, as grant_factory_sql_readers (HOME-1170) makes them:
+    -- only a missing one, so a repeat call writes no catalog row.
+    IF NOT has_schema_privilege(reader, 'public', 'USAGE') THEN
+        EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', reader);
+        made := made + 1;
+    END IF;
+    -- SELECT on each table and view that is covered, and none on one that
+    -- is not: a new table with an issue column, or a replaced view, from a
+    -- later migration is never readable unfiltered.
+    FOR obj IN SELECT c.oid, c.relname, c.relkind FROM pg_class c
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    LOOP
+        IF obj.relkind IN ('v', 'm') THEN
+            allowed := obj.relname = ANY (open_views) OR public.factory_reader_view_filters(obj.oid);
+        ELSE
+            allowed := obj.relname = ANY (open_tables)
+                OR NOT EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = obj.oid AND a.attnum > 0
+                               AND NOT a.attisdropped AND a.attname = ANY (issue_columns))
+                OR EXISTS (SELECT FROM pg_policies p WHERE p.schemaname = 'public'
+                           AND p.tablename = obj.relname AND p.policyname = reader || '_embargo'
+                           AND reader = ANY (p.roles));
+        END IF;
+        IF allowed AND NOT has_table_privilege(reader, obj.oid, 'SELECT') THEN
+            EXECUTE format('GRANT SELECT ON public.%I TO %I', obj.relname, reader);
+            made := made + 1;
+        ELSIF NOT allowed AND has_table_privilege(reader, obj.oid, 'SELECT') THEN
+            EXECUTE format('REVOKE SELECT ON public.%I FROM %I', obj.relname, reader);
+            made := made + 1;
+        END IF;
+    END LOOP;
+    IF NOT EXISTS (SELECT FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace
+                   WHERE n.nspname = 'public' AND d.defaclobjtype = 'r'
+                   AND d.defaclrole = current_user::text::regrole
+                   AND EXISTS (SELECT FROM aclexplode(d.defaclacl) a
+                               WHERE a.grantee = reader::text::regrole AND a.privilege_type = 'SELECT')) THEN
+        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO %I', reader);
+        made := made + 1;
+    END IF;
+    RETURN made;
+END
+$fn$;
+
+-- Only the owner runs it, as the connector does (migrations.GrantReaders).
+REVOKE ALL ON FUNCTION public.factory_reader_provision(name) FROM PUBLIC;
+
+-- Views that can show an embargoed row to an embargoed login. Of the other
+-- owner-run views, the login reads arm_delivery_results (aggregates of
+-- pr_delivery_results) and triage_run (no issue key or text); the HOME
+-- storyboard views stay closed to it until #9106 filters them.
+-- factory_reader_provision wraps the two that come from later migrations
+-- (TestEveryIssueTableCarriesTheEmbargo lists them).
+CREATE OR REPLACE VIEW public.storyboard_delivery WITH (security_barrier = true) AS
+SELECT binding.itsaplan_project, item.issue_id, item.issue_key, item.session_id,
+       item.state, item.review_rounds, pr.number AS pr_number, pr.merged_at
+FROM public.work_item AS item
+JOIN public.repo_binding AS binding ON binding.name = item.binding_name
+LEFT JOIN public.pull_request AS pr ON pr.work_item_id = item.id
+WHERE NOT (SELECT public.factory_reader_embargo_applies())
+   OR NOT (public.factory_reader_embargoed(item.issue_key)
+           OR public.factory_reader_embargoed_namespace(item.kagent_namespace)
+           OR upper(binding.itsaplan_project) IN ('INTSEC', 'HUB')
+           OR public.factory_reader_embargoed_namespace(binding.kagent_namespace));
+
+CREATE OR REPLACE VIEW public.triage_override WITH (security_barrier = true) AS
+SELECT a.id, a.run_id, a.op, a.target AS issue_key,
+       CASE a.op WHEN 'set_priority' THEN 'priority' ELSE 'rank' END AS field,
+       a.overrides AS decision_id, d.new_value AS joe_value,
+       CASE a.op WHEN 'set_priority' THEN a.args->>'priority' END AS triage_value,
+       a.reason, a.applied_at,
+       n.id AS later_decision_id, n.new_value AS later_value,
+       CASE WHEN n.id IS NULL THEN 'standing'
+            WHEN a.op = 'set_priority' AND n.new_value = a.args->>'priority' THEN 'confirmed'
+            ELSE 'reverted' END AS outcome
+FROM public.triage_action AS a
+JOIN public.joe_decision AS d ON d.id = a.overrides
+LEFT JOIN LATERAL (
+    SELECT x.id, x.new_value FROM public.joe_decision AS x
+    WHERE x.issue_key = a.target AND x.state = 'done' AND x.id > a.overrides
+      AND x.created_at > a.applied_at
+      AND x.field = CASE a.op WHEN 'set_priority' THEN 'priority' ELSE 'rank' END
+    ORDER BY x.id LIMIT 1
+) AS n ON true
+WHERE a.result = 'done' AND a.applied_at IS NOT NULL
+  AND (NOT (SELECT public.factory_reader_embargo_applies()) OR NOT public.factory_reader_embargoed(a.target));
+
+CREATE OR REPLACE VIEW public.pr_delivery_results WITH (security_barrier = true) AS
+SELECT o.node_id, o.work_item_id, o.number, o.arm, o.task_class, o.guidance_version,
+       o.first_build_minutes, o.rework_minutes, o.review_rounds, o.ci_fix_rounds, o.tokens,
+       o.time_held, o.merged_at, o.merge_sha, o.abandoned, o.reverted_at, o.checked_until,
+       o.metrics_recorded, o.retry_at, o.scan_until,
+       o.merged_at IS NOT NULL AS merged, o.reverted_at IS NOT NULL AS reverted
+FROM public.delivery_outcome AS o
+WHERE NOT (SELECT public.factory_reader_embargo_applies())
+   OR EXISTS (SELECT 1 FROM public.work_item AS w
+              JOIN public.repo_binding AS b ON b.name = w.binding_name
+              WHERE w.id = o.work_item_id
+                AND NOT public.factory_reader_embargoed(w.issue_key)
+                AND NOT public.factory_reader_embargoed_namespace(w.kagent_namespace)
+                AND upper(b.itsaplan_project) NOT IN ('INTSEC', 'HUB')
+                AND NOT public.factory_reader_embargoed_namespace(b.kagent_namespace));
+
+-- Approved storyboard messages of any project.
+SELECT public.factory_reader_wrap_view('storyboard_tasks',
+    'upper(v.itsaplan_project) NOT IN (''INTSEC'', ''HUB'') AND NOT public.factory_reader_embargoed_namespace(v.kagent_namespace)');
+SELECT public.factory_reader_wrap_view('storyboard_task_messages',
+    'upper(v.itsaplan_project) NOT IN (''INTSEC'', ''HUB'')');

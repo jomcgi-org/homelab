@@ -63,9 +63,32 @@ type Reader struct {
 	// both are left out. With one, they are listed and answer "not ready
 	// yet" until the file holds a connection string.
 	SQL *FactorySQL
+	// FactoryAtespaces are the factory's coder, reviewer and planner
+	// atespaces (HOME-1163). They read with the factory_reader login.
+	FactoryAtespaces []string
 }
 
-func (r *Reader) sqlOn() bool { return r.SQL != nil && r.SQL.Normal != nil }
+// sqlOn reports whether the caller's factory_sql login is set: factory_reader
+// for a factory agent, else the normal login.
+func (r *Reader) sqlOn(atespace string) bool {
+	if r == nil || r.SQL == nil {
+		return false
+	}
+	if r.factoryAgent(atespace) {
+		return r.SQL.Factory != nil
+	}
+	return r.SQL.Normal != nil
+}
+
+// factoryAgent reports whether the caller is a factory agent (HOME-1163),
+// which reads with factory_reader. Handler.Limits gives it only
+// factory_schema and factory_sql (and ci_log with repositories[].ciLog).
+func (r *Reader) factoryAgent(atespace string) bool {
+	return r != nil && contains(r.FactoryAtespaces, atespace)
+}
+
+// sqlTool reports whether name is factory_schema or factory_sql.
+func sqlTool(name string) bool { return name == "factory_schema" || name == "factory_sql" }
 
 // K8sGet reads one object of an allowlisted kind, or lists them.
 func (r *Reader) K8sGet(ctx context.Context, a GetArgs) (GetResult, error) {

@@ -260,6 +260,7 @@ func start() (*Server, error) {
 				CREATE ROLE factory_observe LOGIN NOINHERIT;
 				CREATE ROLE bosun_reader LOGIN NOINHERIT;
 				CREATE ROLE bosun_gloves_reader LOGIN NOINHERIT;
+				CREATE ROLE factory_reader LOGIN NOINHERIT;
 				CREATE ROLE factory_discord_archive_reader LOGIN NOINHERIT;
 				CREATE ROLE factory_connector_archive LOGIN NOINHERIT;
 				CREATE ROLE factory_discord_sql NOLOGIN NOINHERIT;

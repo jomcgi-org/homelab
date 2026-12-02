@@ -1,0 +1,410 @@
+package observe
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+)
+
+const coderAtespace = "factory-r-homelab"
+
+// embargoed matches a row of embargoed security work in a relation's JSON.
+const embargoed = `(INTSEC|HUB)-[0-9]|factory-intsec|EMBARGOED`
+
+// embargoSeed records, as the connector, one HOME work item and two
+// embargoed ones (INTSEC, and HUB through a HUB binding; HUB's issue ID is
+// not its work item ID, and triage_index has no HUB row) and a row of each in
+// every table factory_reader_provision covers, its text naming the issue
+// key or EMBARGOED. joe_decision accepts HOME keys only, so it gets the HOME
+// row alone.
+const embargoSeed = `
+INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project, kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
+ VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
+  ('intsec', 'org', 'intsec', 'main', 'INTSEC', 'factory-intsec', 'audit', 'factory/', 2),
+  ('hub', 'org', 'hub', 'main', 'HUB', 'factory-r-homelab', 'homelab-codex', 'factory/', 2);
+INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id, blocked_reason)
+ VALUES ('homelab', 1, 'HOME-1', 'factory/HOME-1', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's1', 'visible'),
+  ('intsec', 7, 'INTSEC-7', 'factory/INTSEC-7', 'audit', 'factory-intsec', 'audit', 's7', 'EMBARGOED'),
+  ('hub', 30, 'HUB-3', 'factory/HUB-3', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's3', 'EMBARGOED');
+INSERT INTO run (id, agent_key, work_item_id, trigger, prompt, system_prompt, attempt, state)
+ SELECT issue_id, agent_key, id, 'initial', blocked_reason, '', 1, 'closed' FROM work_item;
+INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+  kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch, kagent_outcome, finished_at)
+ SELECT r.id, r.id, 1, 1, 1, 'd-' || w.issue_key, 'initial', 'm' || r.id, w.kagent_namespace, w.kagent_agent, w.session_id, 't' || r.id,
+  'completed', 1, 'TASK_STATE_COMPLETED', '2026-12-01T12:00:00Z'
+ FROM run r JOIN work_item w ON w.id = r.work_item_id;
+INSERT INTO task_transcript (run_id, attempt, task_id, base_offset, state)
+ SELECT r.id, 1, 't' || r.id, 0, convert_to('{"events":[{"type":"message","id":"m","delta":"' || r.prompt || '"}]}', 'UTF8') FROM run r;
+INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, created_at)
+ SELECT issue_id, id, issue_id + 8000, 'node-' || issue_key, 'head-' || issue_id, 'open', '2026-11-02T12:00:00Z' FROM work_item;
+INSERT INTO triage_index (issue_key, issue_id, title, status, description_sha256)
+ VALUES ('HOME-1', 1, 'visible', 'Todo', 'x'), ('INTSEC-7', 7, 'EMBARGOED', 'Todo', 'x');
+INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, delivery_attempt_id)
+ SELECT id + 100, kagent_namespace, 's', 'u', '2026-12-01T10:05:00Z', id FROM delivery_attempt;
+INSERT INTO codex_usage (call_id, response_id, input_tokens, cached_input_tokens, output_tokens, model)
+ SELECT c.id, 'r' || c.id, 10, 1, 1, w.issue_key FROM codex_call c JOIN delivery_attempt a ON a.id = c.delivery_attempt_id
+ JOIN run r ON r.id = a.run_id JOIN work_item w ON w.id = r.work_item_id;
+-- Every other covered table gets each work item's row; text names its key.
+INSERT INTO planner_schedule (name, namespace, ceiling, min_interval, cooldown, per_run) VALUES ('triage', 'factory-r-homelab-planner', 'backlog', '1h', '1h', 1);
+INSERT INTO planner_run (run_id, schedule) VALUES ('p1', 'triage');
+INSERT INTO triage_action (run_id, op, target, args, reason, state_before, result)
+ SELECT 'p1', 'set_priority', issue_key, '{}', blocked_reason, '{}', 'done' FROM work_item;
+INSERT INTO triage_read (message_id, operation, target, writer_epoch) SELECT 'tr' || id, 'read', issue_key, 1 FROM work_item;
+INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title) SELECT 'p1', 'f' || id, 'backlog', issue_key, blocked_reason FROM work_item;
+-- joe_decision accepts HOME keys only (a CHECK), so it holds no embargoed row.
+INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, channel_id, message_id, author_id)
+ VALUES ('HOME-1', 'priority', 'high', 'visible', '1', '2', '3', '4');
+INSERT INTO activation_followup (work_item_id, issue_id, issue_key) SELECT id, issue_id, issue_key FROM work_item;
+INSERT INTO storyboard_approved_message (itsaplan_project, issue_key, session_id, task_id, text_sha256)
+ SELECT b.itsaplan_project, w.issue_key, 's', 't', repeat('b', 64) FROM work_item w JOIN repo_binding b ON b.name = w.binding_name;
+INSERT INTO renovate_major (repository, number, issue_id, issue_key) SELECT 'r', issue_id, issue_id, issue_key FROM work_item;
+INSERT INTO bosun_request (guild_id, channel_id, message_id, author_id, title, description, issue_id, issue_key, state)
+ SELECT '1', '2', (100 + id)::text, '4', blocked_reason, issue_key, issue_id, issue_key, 'filed' FROM work_item;
+INSERT INTO deferred_fence (issue_id) SELECT issue_id FROM work_item;
+INSERT INTO triage_digest (day, changes, issue_id) SELECT '2026-12-01'::date + id::int, issue_id::int, issue_id FROM work_item;
+INSERT INTO outbox (kind, dedupe_key, run_id, payload) SELECT 'comment', 'o' || id, id, jsonb_build_object('text', prompt) FROM run;
+INSERT INTO cancellation (delivery_attempt_id, run_id, reason, state) SELECT a.id, a.run_id, 'run_canceled', 'pending' FROM delivery_attempt a;
+INSERT INTO admission_read (message_id, run_id, run_attempt, operation, resource, writer_epoch) SELECT 'ar' || id, id, 1, 'read', prompt, 1 FROM run;
+INSERT INTO task_metadata_read (message_id, attempt_id, task_id, context_id, writer_epoch) SELECT 'tm' || id, id, decision_id, 'c', 1 FROM delivery_attempt;
+INSERT INTO unassigned_worker_loss (attempt_id, session_id, actor_uid, crashed_at, actor_version) SELECT id, decision_id, 'u', now(), 1 FROM delivery_attempt;
+INSERT INTO worker_fence (attempt_id, session_id, namespace, pod, uid) SELECT id, decision_id, kagent_namespace, 'p', 'u' || id FROM delivery_attempt;
+INSERT INTO scoped_worker_fence (attempt_id, session_id, namespace, pod, uid) SELECT id, decision_id, kagent_namespace, 'p', 'su' || id FROM delivery_attempt;
+INSERT INTO delivery_outcome (node_id, work_item_id, abandoned, arm) SELECT 'n' || id, id, true, issue_key FROM work_item;
+INSERT INTO merge_lesson (work_item_id, head_sha, lesson) SELECT id, 'h', blocked_reason FROM work_item;
+INSERT INTO recovery_hold (target_attempt_id, work_item_id, fingerprint, snapshot, reason, not_before)
+ SELECT r.id, w.id, repeat(w.id::text, 64), jsonb_build_object('key', w.issue_key), w.blocked_reason, now() FROM work_item w JOIN run r ON r.work_item_id = w.id;
+INSERT INTO session_deletion (context_id, work_item_id, reason, writer_epoch, caller_identity) SELECT 'c' || id, id, 'done', 1, blocked_reason FROM work_item;
+INSERT INTO assessment (work_id, parent_id, days, measure, issue_url, pr_url) SELECT id, id, 3, blocked_reason, 'u', 'https://x/' || issue_key FROM work_item;
+INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+ SELECT p.id, p.head_sha, p.number, 'success', w.blocked_reason, w.issue_key, now() FROM pull_request p JOIN work_item w ON w.id = p.work_item_id;
+INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, disposition)
+ SELECT p.id, p.node_id, 'c', w.blocked_reason, 'changes_requested', 'acted' FROM pull_request p JOIN work_item w ON w.id = p.work_item_id;
+INSERT INTO delivery_read (message_id, pull_request_id, operation, resource, writer_epoch) SELECT 'dr' || id, id, 'read', node_id, 1 FROM pull_request;
+INSERT INTO human_gate_issue (id, repository, number, pull_request_id, issue_id, head_sha, state, description)
+ SELECT p.id, 'r', p.number, p.id, w.issue_id, p.head_sha, 'Todo', w.blocked_reason FROM pull_request p JOIN work_item w ON w.id = p.work_item_id;
+INSERT INTO human_gate_attempt (message_id, gate_id, operation, revision, payload, writer_epoch)
+ SELECT 'hg' || g.id, g.id, 'create', 1, jsonb_build_object('text', g.description), 1 FROM human_gate_issue g;
+INSERT INTO pending_merge_review (binding_name, number, head_sha, pr_url) SELECT binding_name, issue_id::int, 'h', 'https://x/' || issue_key FROM work_item;
+INSERT INTO worker_deletion (operation_id, writer_epoch, namespace, pod, uid, actor_version) SELECT 'wd' || id, 1, kagent_namespace, 'p', 'u', 1 FROM work_item;
+INSERT INTO worker_pool_capacity (namespace, pool, ready, busy) SELECT DISTINCT kagent_namespace, 'p', 1, 0 FROM work_item;
+-- An accepted attempt of each of HOME and HUB, which accepted_actor_call
+-- lists, and a deferred start of each with no run, whose payload names
+-- its issue.
+INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+  kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch)
+ SELECT r.id + 1000, r.id, 2, 1, 1, 'accepted-' || w.issue_key, 'continuation', 'am' || r.id, w.kagent_namespace,
+  w.kagent_agent, w.session_id, 'at' || r.id, 'accepted', 1
+ FROM run r JOIN work_item w ON w.id = r.work_item_id WHERE w.issue_key IN ('HOME-1', 'HUB-3');
+INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, delivery_attempt_id)
+ SELECT id + 1000, kagent_namespace, context_id, 'actor-' || id, now(), id FROM delivery_attempt WHERE state = 'accepted';
+INSERT INTO outbox (kind, dedupe_key, payload)
+ VALUES ('deferred_start', 'deferred/1', '{"Binding": "homelab", "ProjectKey": "HOME", "IssueID": 1}'),
+  ('deferred_start', 'deferred/7', '{"Binding": "intsec", "ProjectKey": "INTSEC", "IssueID": 7, "Title": "EMBARGOED"}');
+
+`
+
+// factoryAgentSQL adds factory_reader to factorySQL's logins and records
+// embargoSeed.
+func factoryAgentSQL(t *testing.T) (*FactorySQL, *sql.DB, string) {
+	t.Helper()
+	f, db := factorySQL(t)
+	f.Factory = &FactoryDB{
+		BaseURL: strings.Replace(f.Normal.BaseURL, "bosun_reader@", "factory_reader@", 1),
+		Ready:   FactoryReaderReady,
+	}
+	factory := f.Factory
+	t.Cleanup(func() { factory.Close() })
+	f.FactoryAtespaces = []string{coderAtespace}
+	connector := &FactoryDB{BaseURL: strings.Replace(f.Normal.BaseURL, "bosun_reader@", "factory_connector@", 1)}
+	t.Cleanup(connector.Close)
+	owner, err := connector.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(embargoSeed); err != nil {
+		t.Fatal(err)
+	}
+	return f, owner, db
+}
+
+// readable lists every public relation the login may SELECT.
+func readable(t *testing.T, conn *sql.DB) []string {
+	t.Helper()
+	rows, err := conn.Query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm') AND has_table_privilege(c.oid, 'SELECT') ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// leaks counts, per relation, the rows whose JSON matches embargoed.
+func leaks(t *testing.T, conn *sql.DB, relations []string) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for _, rel := range relations {
+		var n int
+		q := fmt.Sprintf(`SELECT count(*) FROM public.%q AS t WHERE row_to_json(t)::text ~ $1`, rel)
+		if err := conn.QueryRow(q, embargoed).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		if n > 0 {
+			out[rel] = n
+		}
+	}
+	return out
+}
+
+// TestFactoryReaderHidesEmbargoedSecurityWork covers HOME-1163: through no
+// table or view does factory_reader read a row of an INTSEC or HUB issue or
+// of the security agent's namespace, and the other logins still read them.
+func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
+	f, owner, db := factoryAgentSQL(t)
+	factory, err := f.Factory.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relations := readable(t, factory)
+	if len(relations) < 20 {
+		t.Fatalf("factory_reader reads only %v", relations)
+	}
+	if got := leaks(t, factory, relations); len(got) != 0 {
+		t.Errorf("factory_reader reads embargoed rows: %v", got)
+	}
+	// The HOME rows stay readable, through each table and the delivery view.
+	for _, q := range []string{
+		`SELECT issue_key FROM work_item`,
+		`SELECT r.prompt FROM run r`,
+		`SELECT convert_from(state, 'UTF8') FROM task_transcript`,
+		`SELECT number::text FROM pull_request`,
+		`SELECT title FROM triage_index`,
+		`SELECT issue_key FROM storyboard_delivery`,
+		// Rows that name only an issue ID.
+		`SELECT issue_id::text FROM deferred_fence`,
+		`SELECT issue_id::text FROM triage_digest`,
+		// The HOME binding, and the HOME run's outbox row; no deferred
+		// start, whose payload is the issue's.
+		`SELECT name FROM repo_binding`,
+		`SELECT dedupe_key FROM outbox`,
+		// The HOME accepted attempt only.
+		`SELECT context_id FROM accepted_actor_call`,
+	} {
+		got := titles(t, f, coderAtespace, db, q)
+		if len(got) != 1 || strings.Contains(got[0], "EMBARGOED") {
+			t.Errorf("factory agent %s = %v", q, got)
+		}
+	}
+	// bosun_reader and the connector still read every row.
+	normal, err := f.Normal.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, conn := range map[string]*sql.DB{"bosun_reader": normal, "factory_connector": owner} {
+		var n int
+		if err := conn.QueryRow(`SELECT count(*) FROM task_transcript`).Scan(&n); err != nil || n != 3 {
+			t.Errorf("%s reads %d transcripts: %v", name, n, err)
+		}
+		if err := conn.QueryRow(`SELECT count(*) FROM codex_call WHERE atespace = 'factory-intsec'`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s reads %d security agent calls: %v", name, n, err)
+		}
+	}
+	// After ANALYZE, the catalog shows factory_reader no sampled value: it
+	// holds no role, so pg_statistic and pg_authid refuse it, and pg_stats
+	// hides every table with row security (work_item.branch, issue keys).
+	if _, err := owner.Exec(`ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`SELECT count(*) FROM pg_catalog.pg_statistic`, `SELECT count(*) FROM pg_catalog.pg_authid`} {
+		var n int
+		if err := factory.QueryRow(q).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("factory_reader %s: %d, %v", q, n, err)
+		}
+	}
+	var sampled int
+	if err := factory.QueryRow(`SELECT count(*) FROM pg_catalog.pg_stats WHERE schemaname = 'public'
+ AND tablename IN ('work_item', 'run', 'triage_index', 'task_transcript', 'pull_request', 'delivery_attempt')`).Scan(&sampled); err != nil || sampled != 0 {
+		t.Errorf("factory_reader reads %d pg_stats rows of embargoed tables: %v", sampled, err)
+	}
+	// The connector still writes the tables row security now covers.
+	if _, err := owner.Exec(`UPDATE work_item SET blocked_reason = 'EMBARGOED again' WHERE issue_key = 'INTSEC-7'`); err != nil {
+		t.Errorf("connector update: %v", err)
+	}
+}
+
+// TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned covers the role
+// order (HOME-1163): factory-db may make the reader login after the
+// connector's migration ran. That login reads nothing and is not ready until
+// factory_reader_provision, which the connector runs at every start, gives
+// it the embargo policies and then its grants. Only the owner may run it.
+func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
+	f, owner, db := factoryAgentSQL(t)
+	super := &FactoryDB{BaseURL: strings.Replace(f.Normal.BaseURL, "bosun_reader@", "test@", 1)}
+	t.Cleanup(super.Close)
+	admin, err := super.open("postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := "late_reader_" + db
+	if _, err := admin.Exec(fmt.Sprintf(`CREATE ROLE %q LOGIN NOINHERIT`, role)); err != nil {
+		t.Fatal(err)
+	}
+	late := &FactoryDB{BaseURL: strings.Replace(f.Normal.BaseURL, "bosun_reader@", role+"@", 1), Ready: FactoryReaderReady}
+	t.Cleanup(late.Close)
+	conn, err := late.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := conn.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("unprovisioned login reads work_item: %d, %v", n, err)
+	}
+	var ready bool
+	if err := conn.QueryRow(`SELECT ` + FactoryReaderReady).Scan(&ready); err != nil || ready {
+		t.Errorf("unprovisioned login ready = %v, %v", ready, err)
+	}
+	// bosun_reader may not run the provision.
+	normal, err := f.Normal.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := normal.Exec(`SELECT public.factory_reader_provision($1)`, role); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("bosun_reader ran the provision: %v", err)
+	}
+	// The first call makes the 39 embargo policies and the grants; a repeat
+	// makes none.
+	var made int
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 39 {
+		t.Fatalf("provision made %d: %v", made, err)
+	}
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made != 0 {
+		t.Fatalf("repeat provision made %d: %v", made, err)
+	}
+	if err := conn.QueryRow(`SELECT ` + FactoryReaderReady).Scan(&ready); err != nil || !ready {
+		t.Errorf("provisioned login ready = %v, %v", ready, err)
+	}
+	relations := readable(t, conn)
+	if len(relations) < 20 {
+		t.Fatalf("provisioned login reads only %v", relations)
+	}
+	if got := leaks(t, conn, relations); len(got) != 0 {
+		t.Errorf("a login provisioned after the migration reads embargoed rows: %v", got)
+	}
+	if err := conn.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("provisioned login reads %d work items: %v", n, err)
+	}
+	if err := normal.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("bosun_reader reads %d work items: %v", n, err)
+	}
+	// A provision for a role that does not exist does nothing.
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision('no_such_reader')`).Scan(&made); err != nil || made != 0 {
+		t.Errorf("provision of a missing role made %d: %v", made, err)
+	}
+}
+
+// TestFactorySQLRefusesBeforeTheEmbargo covers the readiness check: a
+// factory_sql call with a Ready expression that is false never runs its
+// query.
+func TestFactorySQLRefusesBeforeTheEmbargo(t *testing.T) {
+	f, _, db := factoryAgentSQL(t)
+	f.Factory.Ready = "false"
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("not ready: %v", err)
+	}
+	if _, err := f.Schema(context.Background(), coderAtespace, SchemaArgs{Database: db}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("schema not ready: %v", err)
+	}
+}
+
+// TestFactoryAgentsReadWithFactoryReader covers the login choice: a factory
+// atespace reads with factory_reader, which row security keeps from
+// gloves-off rows too; without that login it gets an error, never another
+// login.
+func TestFactoryAgentsReadWithFactoryReader(t *testing.T) {
+	f, _, db := factoryAgentSQL(t)
+	got := titles(t, f, coderAtespace, db, `SELECT session_user::text`)
+	if strings.Join(got, ",") != "factory_reader" {
+		t.Errorf("factory agent login = %v", got)
+	}
+	// The gloves-off request and the embargoed issues' requests stay hidden.
+	for _, q := range []string{`SELECT title FROM bosun_request ORDER BY id`, `SELECT title FROM bosun_request_status ORDER BY id`} {
+		if got := titles(t, f, coderAtespace, db, q); strings.Join(got, ",") != "Normal request,visible" {
+			t.Errorf("factory agent %s = %v", q, got)
+		}
+	}
+	f.Factory = nil
+	var pe *ParamError
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.As(err, &pe) {
+		t.Errorf("no factory login: %v", err)
+	}
+}
+
+// TestFactoryAgentsGetOnlyTheSQLTools covers the handler: a factory atespace
+// lists and calls only factory_schema and factory_sql, and lists none
+// without the factory_reader login, even with the cluster tools set.
+func TestFactoryAgentsGetOnlyTheSQLTools(t *testing.T) {
+	list := func(h *Handler, atespace string) []string {
+		h.Verifier = atespaceVerifier{atespace}
+		_, out := call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+		tools, ok := out["result"].(map[string]any)["tools"].([]any)
+		if !ok {
+			t.Fatalf("%s: tools is not a list: %v", atespace, out)
+		}
+		var names []string
+		for _, tool := range tools {
+			names = append(names, tool.(map[string]any)["name"].(string))
+		}
+		return names
+	}
+	sqlOn := &FactorySQL{Normal: &FactoryDB{}, Factory: &FactoryDB{}, FactoryAtespaces: []string{coderAtespace}}
+	reader := &Reader{SQL: sqlOn, FactoryAtespaces: []string{coderAtespace}, DB: &sql.DB{}}
+	h := &Handler{
+		Reader: reader, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Limits: AtespaceLimits(nil, []string{coderAtespace}),
+	}
+	if got := strings.Join(list(h, coderAtespace), ","); got != "factory_schema,factory_sql" {
+		t.Errorf("factory agent tools = %s", got)
+	}
+	if got := list(h, homelabAtespace); len(got) < 7 {
+		t.Errorf("homelab tools = %v", got)
+	}
+	reader.SQL = nil
+	if got := list(h, coderAtespace); len(got) != 0 {
+		t.Errorf("factory agent without factory_sql = %v", got)
+	}
+	reader.SQL = &FactorySQL{Normal: &FactoryDB{}}
+	if got := list(h, coderAtespace); len(got) != 0 {
+		t.Errorf("factory agent without factory_reader = %v", got)
+	}
+	// A coder with ciLog also keeps ci_log.
+	both := AtespaceLimits([]string{coderAtespace, "ci-only"}, []string{coderAtespace})
+	if got := strings.Join(both[coderAtespace], ","); got != "ci_log,factory_schema,factory_sql" {
+		t.Errorf("ciLog factory agent limit = %s", got)
+	}
+	if got := strings.Join(both["ci-only"], ","); got != "ci_log" {
+		t.Errorf("ciLog coder limit = %s", got)
+	}
+	reader.SQL = sqlOn
+	for _, name := range []string{"metrics", "logs", "k8s_get", "triage"} {
+		got := h.call(context.Background(), actorjwt.Identity{Atespace: coderAtespace}, json.RawMessage(`{"name":"`+name+`","arguments":{}}`))
+		if b, _ := json.Marshal(got); !strings.Contains(string(b), "Unknown tool: "+name) {
+			t.Errorf("factory agent %s = %s", name, b)
+		}
+	}
+}

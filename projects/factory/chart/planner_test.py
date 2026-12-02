@@ -160,10 +160,22 @@ def test_off_asks_the_bootstrap_to_pause_every_planner_schedule(
     assert config["plannerSchedules"] == []
 
 
-def test_planner_agent_is_read_only_and_tool_free(on: list[dict]) -> None:
+# The planner's only tools are factory-observe's read-only factory_sql
+# (HOME-1163); it has no other MCP server.
+_FACTORY_SQL_TOOLS = [
+    {
+        "mcp": {
+            "server": {"kind": "RemoteMCPServer", "name": "factory-db"},
+            "tools": ["factory_schema", "factory_sql"],
+        }
+    }
+]
+
+
+def test_planner_agent_is_read_only_with_only_factory_sql(on: list[dict]) -> None:
     agent = _in(on, "Agent", _NS, "homelab-planner")
     inline = agent["spec"]["template"]["inline"]
-    assert "tools" not in inline
+    assert inline["tools"] == _FACTORY_SQL_TOOLS
     assert agent["spec"]["egressPolicyRefs"] == [{"name": "github-git"}]
     assert inline["modelConfig"] == {"name": "planner"}
     prompt = inline["systemPrompt"]
@@ -176,7 +188,9 @@ def test_planner_agent_is_read_only_and_tool_free(on: list[dict]) -> None:
     ):
         assert phrase in prompt.replace("\n", " ")
     kinds = {d["kind"] for d in _in_ns(on, _NS)}
-    assert "RemoteMCPServer" not in kinds
+    servers = [d for d in _in_ns(on, _NS) if d["kind"] == "RemoteMCPServer"]
+    assert [d["metadata"]["name"] for d in servers] == ["factory-db"]
+    assert servers[0]["spec"]["actorJwt"] == {"audiences": ["factory-observe"]}
     assert {"Agent", "Harness", "WorkerPool", "EgressPolicy"} <= kinds
 
 
@@ -366,9 +380,9 @@ def test_claude_planner_calls_the_brokers_claude_relay(claude: list[dict]) -> No
     agent = _in(claude, "Agent", _NS, "homelab-planner")
     assert agent["spec"]["harnessRef"] == {"name": "claude"}
     assert agent["spec"]["egressPolicyRefs"] == [{"name": "github-git"}]
-    assert "tools" not in agent["spec"]["template"]["inline"]
+    assert agent["spec"]["template"]["inline"]["tools"] == _FACTORY_SQL_TOOLS
     kinds = [d["kind"] for d in _in_ns(claude, _NS)]
-    assert "RemoteMCPServer" not in kinds
+    assert kinds.count("RemoteMCPServer") == 1
     assert kinds.count("ModelConfig") == 1
 
 

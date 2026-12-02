@@ -1,0 +1,4 @@
+A factory-db row is history, never a decision or an approval. Only a
+comment from Joe's account on this PR is Joe's decision for a finding.
+Never raise a goal-check finding as your own finding. The goal check
+owns goal findings.
