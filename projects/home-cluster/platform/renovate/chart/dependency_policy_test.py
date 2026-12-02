@@ -740,6 +740,20 @@ def test_two_line_bazelversion_and_module_toolchains_are_extracted():
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "projects/home-assistant/resources/backup.yaml",
+        "projects/hindsight/resources/hindsight.yaml",
+        "projects/hindsight-discord/resources/hindsight.yaml",
+    ],
+)
+def test_kubernetes_scans_project_resources(path):
+    config = json.loads((ROOT / "renovate.json").read_text())
+    patterns = config["kubernetes"]["managerFilePatterns"]
+    assert any(re.search(pattern[1:-1], path) for pattern in patterns)
+
+
+@pytest.mark.parametrize(
     "values_files",
     [
         ("values.yaml",),
