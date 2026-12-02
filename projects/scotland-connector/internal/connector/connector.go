@@ -266,6 +266,16 @@ func (s *Service) meta(sky *stars.Dataset, wk *walks.Dataset, now time.Time, sou
 	return m
 }
 
+func astronomySource(use string) Source {
+	return Source{
+		Name:        "Local astronomical calculation",
+		Attribution: "Truncated Meeus lunar/solar series; NOAA sunrise equation",
+		License:     "MPL 2.0",
+		URL:         "https://github.com/jomcgi-org/homelab/tree/main/projects/scotland-connector/internal/astro",
+		Use:         use,
+	}
+}
+
 func etag(parts ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return `"` + hex.EncodeToString(sum[:12]) + `"`

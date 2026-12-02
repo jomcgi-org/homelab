@@ -536,7 +536,7 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 		n.Verdict, n.Why = screen.apply(region, night, true, n.Verdict, n.Why)
 		res.Nights = append(res.Nights, n)
 	}
-	sources := []Source{{Name: "Local astronomical calculation", Attribution: "Truncated Meeus lunar/solar series; NOAA sunrise equation", License: "MPL 2.0", URL: "https://github.com/jomcgi-org/homelab/tree/main/projects/scotland-connector/internal/astro", Use: "geometric light windows and moon phase; fixed galactic centre RA 17h45m, declination -29 degrees"}}
+	sources := []Source{astronomySource("geometric light windows and moon phase; fixed galactic centre RA 17h45m, declination -29 degrees")}
 	if site != nil {
 		sources = append(sources, sourceMET, sourceCERRA, sourceOSM, sourceNaturalEarth)
 	}
