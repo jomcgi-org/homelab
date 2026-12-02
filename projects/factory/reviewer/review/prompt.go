@@ -485,10 +485,13 @@ const findingClasses = "## Finding classes\n\n" +
 	"A finding often belongs to a class: the same mistake in more places, such as one more table without a row policy, " +
 	"one more caller of a changed function or one more template that renders a changed value. " +
 	"When you raise a finding, search the diff and the code it reaches for every other instance of its class before you report. " +
-	"Name each instance in that finding's detail, by path and symbol, table, column or key, so that one fix covers the whole class. " +
+	"Name every instance in that one finding, so that one fix covers the whole class. " +
+	"Start its detail with \"Instances:\" and a list of at most 400 characters, by path and symbol, table, column or key; " +
+	"name a group when the list is longer. With no other instance, write \"Instances: only this one; searched\" and where you searched. " +
+	"Later text can be cut, so the list comes first. " +
 	"Give an instance its own finding only when its severity differs, with an id that adds its symbol or key. " +
-	"End the detail with \"Other instances:\" and the list, or \"Other instances: none in\" and what you searched. " +
-	"On a later head, check each fix against every instance of its class, and report all the instances that remain in one finding.\n\n"
+	"On a later head, a finding is fixed only when every instance it named is fixed. " +
+	"An instance that no earlier finding named is a new finding, with an id that adds its symbol or key, rated as \"Previous review\" says.\n\n"
 
 // rowSecurityChecklist is the prompt's checklist for a PR that changes SQL.
 // The reviewer cannot apply the migrations: it executes nothing from the PR
@@ -497,21 +500,22 @@ const findingClasses = "## Finding classes\n\n" +
 // PostgreSQL, so the checklist asks for a test that enumerates the class.
 const rowSecurityChecklist = "## Row security and grants\n\n" +
 	"This PR changes SQL files. You cannot apply them: you execute nothing from the PR, and your sandbox has no PostgreSQL. " +
-	"If the change adds or changes row security, a policy, a role, a login or a grant, check each item below by reading " +
-	"the migrations in order, those on `main/` too, and report each gap with all its instances:\n\n" +
+	"If the change adds or changes row security, a policy, a role, a login or a grant, check each item below. " +
+	"Read the migrations in order, those on `main/` too, and report each gap with all its instances:\n\n" +
 	"- Relations: every table, view, materialized view and sequence the role can read after all migrations, in every schema, " +
 	"through direct, schema-wide, column, inherited and PUBLIC grants. Each has row security with a policy for the role, " +
 	"or holds no protected row: read the code that writes it to learn which rows it can hold. " +
 	"`has_table_privilege` is false for a table the role reads through a column grant only.\n" +
 	"- Link columns: every foreign key or ID column that names a protected row, in both directions. A visible row must not show " +
 	"the ID or key of a hidden row, and a join through the link must not return one.\n" +
-	"- Views: a view reads with its owner's rights and skips row security unless it sets `security_invoker`. " +
-	"The table owner skips policies unless the table forces row security, and a superuser or `BYPASSRLS` role always skips them.\n" +
-	"- Policies: a policy for UPDATE or DELETE only does not restrict SELECT, and permissive policies combine with OR. " +
-	"Check that the predicate restricts SELECT for the role.\n" +
+	"- Views and owners: a view applies row security as its owner unless it sets `security_invoker`. " +
+	"The table owner skips policies unless the table forces row security, and a superuser or `BYPASSRLS` role always skips them. " +
+	"So an owner-rights view can return rows that the role cannot read from the table.\n" +
+	"- Policies: permissive policies combine with OR and restrictive ones with AND. A restrictive policy for UPDATE or DELETE " +
+	"only leaves a permissive SELECT or ALL policy unfiltered. Check that the predicate restricts SELECT for the role.\n" +
 	"- Default privileges: `ALTER DEFAULT PRIVILEGES` gives the role tables that later migrations create.\n" +
-	"- Statistics: `pg_class.reltuples`, `pg_stats` and `EXPLAIN` estimates can show counts or common values of hidden rows. " +
-	"Rate such a leak by what it exposes.\n" +
+	"- Statistics: `pg_class.reltuples`, sequence values and `EXPLAIN` estimates can show how many hidden rows exist. " +
+	"`pg_statistic` shows sampled column values to a role with `pg_read_all_data`. Rate such a leak by what it exposes.\n" +
 	"- Functions: a `SECURITY DEFINER` function runs with its owner's rights. PUBLIC can execute a new function unless " +
 	"a migration revokes it. Check what each one the role can call returns or reveals, and that it sets `search_path`.\n\n" +
 	"A database test that enumerates the class is the evidence: run as the role, it lists every relation the role can read " +

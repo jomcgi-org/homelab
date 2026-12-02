@@ -440,6 +440,9 @@ func TestReviewBasisCoversThePrompts(t *testing.T) {
 	if in := fingerprintInputs(); promptFingerprint() == "" || !strings.Contains(Prompt(in[1]), laterRule) {
 		t.Error("the fingerprint inputs do not reach laterRule")
 	}
+	if in := fingerprintInputs(); !strings.Contains(Prompt(in[0]), rowSecurityChecklist) {
+		t.Error("the fingerprint inputs do not reach the row-security checklist")
+	}
 }
 
 func (s *fakeSessions) failAgent(err error) {
