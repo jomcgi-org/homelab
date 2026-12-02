@@ -89,7 +89,8 @@ export function WorkPage({
   const sent = useRef(query.words);
   useEffect(() => {
     // Back or Forward changed the address: the field follows it.
-    if (query.words !== sent.current) {
+    // The address holds the words without the spaces at their ends.
+    if (query.words !== sent.current.trim()) {
       sent.current = query.words;
       setWords(query.words);
     }
@@ -97,6 +98,8 @@ export function WorkPage({
   useEffect(() => {
     if (words === sent.current) return;
     const timer = window.setTimeout(() => {
+      // The reader has gone to another page: the words stay unsent.
+      if (!/^\/factory\/work\/?$/.test(window.location.pathname)) return;
       sent.current = words;
       go(workHref({ ...query, project, words }), { replace: true, stay: true });
     }, 180);

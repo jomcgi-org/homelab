@@ -276,7 +276,9 @@ function findingsOf(body: string): Finding[] | undefined {
     if (!match) return undefined;
     const rest = match[2]!;
     const named =
-      /^(?:`[^`\n]+`\s+)?([^\n]+?)\s+\(`([^`\n]+)`\):\s*([\s\S]*)$/.exec(rest);
+      /^(?:`[^`\n]+`[ \t]+)?(\S[^\n]{0,300}?)[ \t]\(`([^`\n]+)`\):\s*([\s\S]*)$/.exec(
+        rest,
+      );
     findings.push(
       named
         ? {
@@ -375,8 +377,8 @@ function ReviewFold({
             {parts.summary && (
               <p className="findings-summary">{parts.summary}</p>
             )}
-            {parts.sections.map(({ title, body, findings: list }) => (
-              <section key={title} className="findings-section">
+            {parts.sections.map(({ title, body, findings: list }, at) => (
+              <section key={`${at}-${title}`} className="findings-section">
                 <h4>{title}</h4>
                 {list ? (
                   <ul className="finding-list">
@@ -554,7 +556,10 @@ export function missingRounds(issue: Issue): string[] {
   const notes: string[] = [];
   for (const [number, seen] of rounds) {
     const gaps: number[] = [];
-    for (let round = 1; round < Math.max(...seen); round++)
+    // A round number is the publisher's. A very large one is not counted
+    // through.
+    const last = Math.min(Math.max(...seen), 100);
+    for (let round = 1; round < last; round++)
       if (!seen.has(round)) gaps.push(round);
     if (!gaps.length) continue;
     const list =
@@ -752,7 +757,7 @@ export function IssuePage({
         {now && (
           <p className="standing">
             {now.text}
-            {now.count && ` ${now.count}.`}
+            {now.count && ` ${now.count.replace(/[.!?]+$/, "")}.`}
             {now.review?.findings && (
               <>
                 {" "}

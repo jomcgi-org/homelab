@@ -60,14 +60,18 @@ export function useShown(
   id: string,
   least: number,
 ): [number, (count: number) => void] {
-  const [shown, setShown] = useState(() =>
-    Math.max(least, recall().more?.[id] ?? 0),
-  );
+  // The count belongs to one list. A page that changes its list, by a
+  // filter, reads the new list's count from the history entry.
+  const [shown, setShown] = useState(() => ({
+    id,
+    count: recall().more?.[id] ?? 0,
+  }));
+  const count = shown.id === id ? shown.count : (recall().more?.[id] ?? 0);
   return [
-    Math.max(least, shown),
-    (count) => {
-      setShown(count);
-      remember({ more: { ...recall().more, [id]: count } });
+    Math.max(least, count),
+    (next) => {
+      setShown({ id, count: next });
+      remember({ more: { ...recall().more, [id]: next } });
     },
   ];
 }

@@ -576,8 +576,10 @@ The reader uses `projects/factory-storyboard/schema` and polls each minute.
 The story's `issues` index lists every published issue with its state and
 dates, so the Overview and Work pages read three objects, and an issue page
 reads its own record and transcripts. A snapshot without the index makes the
-reader read every issue object. The reader runs at most six object reads at
-once and tries a busy or failing read three times: the host answered a burst
+reader read every issue object. A site build from before the index rejects
+a story that holds it, so the publisher writes the index only after the
+prod pin includes this reader (HOME-1377). The reader runs at most 16 object
+reads at once and tries a busy or failing read three times: the host answered a burst
 of several hundred reads with HTTP 429, and the pages then counted a partial
 set. Every count now comes from the one index. An issue whose record did not
 load keeps its row, one notice says so, and "Try again" reads it again. An

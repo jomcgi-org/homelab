@@ -86,8 +86,9 @@ export function entryOf(issue: Issue): IssueEntry {
 }
 
 /** How many object reads run at once. The host answers a burst of several
- * hundred requests with 429; a few at a time pass. */
-const concurrency = 6;
+ * hundred requests with 429. Sixteen and thirty-two at a time passed with
+ * none (measured 2026-12-02, about 500 objects in under 3 s). */
+export const concurrency = 16;
 /** The waits before a second and a third try of a read that failed for a
  * reason that can pass: a busy host, a server error or a dropped connection.
  * A test sets this to an empty list. */
@@ -97,14 +98,17 @@ function createQueue(limit: number) {
   let active = 0;
   const waiting: (() => void)[] = [];
   return async <T>(task: () => Promise<T>): Promise<T> => {
+    // A finished read hands its place to the next in line, so a new
+    // caller cannot take it first.
     if (active >= limit)
       await new Promise<void>((resolve) => waiting.push(resolve));
-    active++;
+    else active++;
     try {
       return await task();
     } finally {
-      active--;
-      waiting.shift()?.();
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
   };
 }
