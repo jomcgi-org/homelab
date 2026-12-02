@@ -562,6 +562,7 @@ sessions no run will send to again (`DeleteSession`, without force), at most
 10 a sweep:
 - the session of a done work item;
 - the session of a work item stopped for an hour;
+- the session of a work item in review for an hour;
 - a session the work item no longer records, such as a replaced one.
 
 It deletes only sessions its pinned caller lists (`ListSessions` lists the
@@ -573,17 +574,14 @@ for its issue. Before deleting a session its work item still records, the
 connector clears it from the work item, as operator recovery does. A run that
 resumes the work item then opens a new session with the issue brief.
 
-**Why.** Each session keeps a Substrate snapshot (about 340 MB) until it is
-deleted, and kagent's idle TTL is 7 days. On 2026-11-16 the connector's 47
-sessions held 25 GiB on node-2, 26 of them for work that was done,
-stopped or replaced (HOME-136). A stopped work item keeps its session for an
-hour, so a run started again soon after a stop keeps the agent's context.
-A later run opens a new session with the issue brief, the work branch and the
-PR. Joe chose an hour over a day on 2026-11-16
-([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-136#comment-1045),
-[on #8117](https://github.com/jomcgi-org/homelab/pull/8117#issuecomment-6930761660)): a suspended
-session holds no worker or Codex slot, only disk, and the old context is
-rarely worth a day of it.
+**Why.** Each session keeps a Substrate snapshot (about 340 MB, three
+Garage copies) until it is deleted, and kagent's idle TTL is 7 days. On
+2026-11-16, 26 of 47 sessions were for done, stopped or replaced work
+(HOME-136). On 2026-12-02, sessions of work items waiting in review held
+40 GiB and filled a node to 86%. Joe chose an hour for both cases
+([stopped](https://factory-plan.jomcgi.dev/factory/issue/HOME-136#comment-1045),
+[on #8117](https://github.com/jomcgi-org/homelab/pull/8117#issuecomment-6930761660)):
+a suspended session holds only disk, and old context is rarely worth more.
 
 ## Direction
 

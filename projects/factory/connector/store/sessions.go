@@ -9,6 +9,7 @@ import (
 const (
 	SessionDone     = "done"     // its work item merged
 	SessionStopped  = "stopped"  // its work item stopped and no run resumed it
+	SessionReview   = "review"   // its work item waited in review and no run resumed it
 	SessionReplaced = "replaced" // its work item no longer records it
 	SessionStuck    = "stuck"    // kagent did not confirm a cancellation in it (HOME-141)
 )
@@ -33,16 +34,19 @@ type FinishedSession struct {
 //   - the session of a done work item;
 //   - the session of a work item stopped for stoppedKeep, the time a run
 //     that resumes it may still use it;
+//   - the session of a work item in review for reviewKeep. Each session
+//     holds a Substrate snapshot with three Garage copies, and many items
+//     wait in review for hours. A later revision opens a new session.
 //   - every session a work item no longer records.
 //
 // A session whose last attempt finished within quiet, or whose work item
 // has an open run (only for a session the work item still records), is not
 // listed, nor is a session whose deletion is confirmed. Times are the
 // database's.
-func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKeep, quiet time.Duration) ([]FinishedSession, error) {
+func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKeep, reviewKeep, quiet time.Duration) ([]FinishedSession, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT ON (a.context_id) a.context_id, w.id, w.issue_key, a.kagent_namespace, a.kagent_agent,
-			CASE WHEN a.context_id = w.session_id OR (w.session_id IS NULL AND w.state IN ('done', 'stopped'))
+			CASE WHEN a.context_id = w.session_id OR (w.session_id IS NULL AND w.state IN ('done', 'stopped', 'review'))
 				THEN w.state ELSE 'replaced' END,
 			(a.context_id = w.session_id) IS TRUE,
 			coalesce((SELECT d.caller_identity FROM session_deletion d WHERE d.context_id = a.context_id), '')
@@ -51,7 +55,8 @@ func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKee
 		JOIN work_item w ON w.id = r.work_item_id
 		WHERE w.binding_name = $1 AND a.context_id IS NOT NULL
 			AND (a.context_id IS DISTINCT FROM w.session_id OR w.state = 'done'
-				OR (w.state = 'stopped' AND w.updated_at < now() - $2::float8 * interval '1 second'))
+				OR (w.state = 'stopped' AND w.updated_at < now() - $2::float8 * interval '1 second')
+				OR (w.state = 'review' AND w.updated_at < now() - $4::float8 * interval '1 second'))
 			AND NOT EXISTS (SELECT 1 FROM delivery_attempt o WHERE o.context_id = a.context_id
 				AND (o.state IN ('sending', 'ambiguous', 'accepted')
 					OR o.finished_at > now() - $3::float8 * interval '1 second'))
@@ -63,7 +68,7 @@ func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKee
 				WHERE d.context_id = a.context_id AND d.confirmed_at IS NOT NULL)
 			AND (a.context_id IS DISTINCT FROM w.session_id OR NOT EXISTS (SELECT 1 FROM run o
 				WHERE o.state <> 'closed' AND (o.work_item_id = w.id OR o.issue_id = w.issue_id)))
-		ORDER BY a.context_id`, binding, stoppedKeep.Seconds(), quiet.Seconds())
+		ORDER BY a.context_id`, binding, stoppedKeep.Seconds(), quiet.Seconds(), reviewKeep.Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +84,7 @@ func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKee
 	return out, rows.Err()
 }
 
-// ReleaseSession clears a done or stopped work item's session, so a run
+// ReleaseSession clears a done, stopped or review work item's session, so a run
 // that resumes the work item opens a new one with the issue brief, as after
 // a replaced session. It does nothing (false) when the work item no longer
 // records contextID or a run, attempt or recovery hold may still use it.
@@ -88,7 +93,7 @@ func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKee
 func (s *Store) ReleaseSession(ctx context.Context, q Querier, workID int64, contextID string) (bool, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item w SET session_id = NULL, updated_at = now()
-		WHERE w.id = $1 AND w.session_id = $2 AND w.state IN ('done', 'stopped')
+		WHERE w.id = $1 AND w.session_id = $2 AND w.state IN ('done', 'stopped', 'review')
 			AND NOT EXISTS (SELECT 1 FROM run o
 				WHERE o.state <> 'closed' AND (o.work_item_id = w.id OR o.issue_id = w.issue_id))
 			AND NOT EXISTS (SELECT 1 FROM delivery_attempt a
