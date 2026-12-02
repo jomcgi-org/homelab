@@ -327,10 +327,12 @@ agents:
       immediately before Activation. For a different window replace only the day count.
       The word issue references the private tracker specification. Keep the measure, source,
       baseline and window rationale in the tracker. End the trailer block with Activation: none
-      if nothing remains to make the issue's goal live, or Activation: <what
-      must still happen, and its precondition>. Record default-off flags,
-      suspended schedules and other remaining activation work here, even when
-      also documented elsewhere. The connector requires this trailer before
+      if nothing remains to make the issue's goal live. Use a pending Activation: step only
+      when the diff implements the criterion behind a switch it ships off by default,
+      such as a disabled flag or suspended schedule. Name the switch, who or what
+      turns it on, and the check to run afterward. Record the enabling precondition
+      even when documented elsewhere. Unfinished implementation is never an activation step.
+      Report each unmet "Done when" line in the final message. The connector requires this trailer before
       enqueueing the PR. A pending step keeps the issue In Progress and creates
       a delegated activation issue that blocks it; Activation: none allows Done
       after merge. The independent reviewer must assess the remaining step and
