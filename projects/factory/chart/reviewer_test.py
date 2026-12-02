@@ -23,7 +23,18 @@ _KEEP = {
     "argocd.argoproj.io/sync-options": "Prune=false,Delete=false",
     "helm.sh/resource-policy": "keep",
 }
-_TWO_REPOSITORIES = [
+# The deploy values run the code mode experiment (HOME-506) on the homelab
+# binding. These overrides describe an ordinary binding without it.
+_ORDINARY = [
+    "repositories="
+    + json.dumps(
+        [
+            {k: v for k, v in r.items() if k != "codexCodeMode"}
+            for r in yaml.safe_load(_DEPLOY.read_text())["repositories"]
+        ]
+    )
+]
+_TWO_REPOSITORIES = _ORDINARY + [
     "connector.enabled=false",
     "repositories[0].name=homelab",
     "repositories[0].owner=jomcgi-org",
@@ -632,9 +643,9 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
 
 
 def test_only_the_review_harness_takes_the_workload_image() -> None:
-    # Deploy values leave it empty: every Harness keeps kagent's image.
+    # Deploy values leave it empty: every review Harness keeps kagent's image.
     assert yaml.safe_load(_DEPLOY.read_text())["reviewer"].get("harnessImage", "") == ""
-    for docs in (_render(), _render(_TWO_REPOSITORIES)):
+    for docs in (_render(_ORDINARY), _render(_TWO_REPOSITORIES)):
         harnesses = [d for d in docs if d["kind"] == "Harness"]
         assert harnesses
         assert all("workload" not in h["spec"] for h in harnesses)
@@ -668,7 +679,7 @@ def test_a_coding_binding_takes_its_own_harness_image() -> None:
             "pushGuard.indexSHA256=" + "a" * 64,
         ],
     ):
-        docs = _render(["repositories[0].harnessImage=" + image] + receiver)
+        docs = _render(_ORDINARY + ["repositories[0].harnessImage=" + image] + receiver)
         harness = _in(docs, "Harness", "factory-r-homelab", "codex")
         assert harness["spec"]["workload"] == {"image": image}
         policy = _in(docs, "EgressPolicy", "factory-r-homelab", "github-git")
@@ -680,7 +691,7 @@ def test_a_coding_binding_takes_its_own_harness_image() -> None:
 def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     image = "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:" + "e" * 64
     with pytest.raises(RuntimeError, match="require guardedPush"):
-        _render(["repositories[0].harnessImage=" + image])
+        _render(_ORDINARY + ["repositories[0].harnessImage=" + image])
     with pytest.raises(RuntimeError, match="require the private receiver"):
         _render(["repositories[0].guardedPush=true"])
     index = "a" * 64

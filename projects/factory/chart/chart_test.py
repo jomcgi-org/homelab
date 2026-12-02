@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import subprocess
 import tarfile
@@ -109,6 +110,8 @@ def _render(
         # "string:" sets the value as a string (helm --set-string).
         if override.startswith("string:"):
             argv += ["--set-string", override.removeprefix("string:")]
+        elif override.startswith("json:"):
+            argv += ["--set-json", override.removeprefix("json:")]
         else:
             argv += ["--set", override]
     result = subprocess.run(argv, capture_output=True, text=True, check=False)
@@ -124,7 +127,13 @@ def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
 
 
 def test_binding_codex_code_mode_image() -> None:
-    assert "workload" not in _one(_render(), "Harness", "codex")["spec"]
+    # Without the key the binding keeps kagent's own Codex image.
+    repositories = [
+        {k: v for k, v in r.items() if k != "codexCodeMode"}
+        for r in yaml.safe_load(_DEPLOY_VALUES.read_text())["repositories"]
+    ]
+    ordinary = _render(["json:repositories=" + json.dumps(repositories)])
+    assert "workload" not in _one(ordinary, "Harness", "codex")["spec"]
     digest = "sha256:" + "a" * 64
     for mode in ("false", "true"):
         docs = _render(
@@ -139,6 +148,16 @@ def test_binding_codex_code_mode_image() -> None:
             == f"ghcr.io/jomcgi/homelab/projects/factory/codex-code-mode@{digest}"
         )
         assert {"name": "FACTORY_CODE_MODE", "value": mode} in spec["env"]
+    # An unpublished source render (the deploy render lock) has no digest yet
+    # and uses the tag, as the broker image does. package_test.py asserts that
+    # every published chart pins the digest.
+    spec = _one(_render(["repositories[0].codexCodeMode=false"]), "Harness", "codex")[
+        "spec"
+    ]
+    assert (
+        spec["workload"]["image"]
+        == "ghcr.io/jomcgi/homelab/projects/factory/codex-code-mode:main"
+    )
 
 
 # CRDs that the kagent fork controller (deploy values) changes, by the sha256
@@ -3201,6 +3220,8 @@ def _render_explorer(extra: list[str] | None = None) -> list[dict[str, Any]]:
     for override in _EXPLORER + (extra or []):
         if override.startswith("string:"):
             argv += ["--set-string", override.removeprefix("string:")]
+        elif override.startswith("json:"):
+            argv += ["--set-json", override.removeprefix("json:")]
         else:
             argv += ["--set", override]
     result = subprocess.run(argv, capture_output=True, text=True, check=False)

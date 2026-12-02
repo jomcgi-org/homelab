@@ -145,8 +145,12 @@ spec:
   {{- if or (ne $a.harness "codex") (ne $a.model "gpt-6.2-astra") }}
   {{- fail "codexCodeMode requires the gpt-6.2-astra Codex trial model" }}
   {{- end }}
+  {{- /* By digest once helm_chart(images) has pinned it, as factory.brokerImage.
+       package_test.py asserts every published chart has the digest; only an
+       unpublished source render (the deploy render lock) uses the tag. */}}
+  {{- $i := $.Values.codexTrial.image }}
   workload:
-    image: {{ printf "%s@%s" $.Values.codexTrial.image.repository (required "codexCodeMode requires a published trial image digest" $.Values.codexTrial.image.digest) | quote }}
+    image: {{ ternary (printf "%s@%s" $i.repository $i.digest) (printf "%s:%s" $i.repository $i.tag) (not (empty $i.digest)) | quote }}
   {{- end }}
   {{- /* reviewer.harnessImage, repositories[].harnessImage or planner.harnessImage (HOME-530, HOME-652, HOME-40); never with codexCodeMode. */}}
   {{- with $r.workloadImage }}

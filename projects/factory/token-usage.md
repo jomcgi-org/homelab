@@ -271,7 +271,10 @@ web-search overrides to app-server in both arms. The binding's
 
 After CI publishes the image and the factory Application pins the chart with
 its digest, set `repositories[].codexCodeMode: false` on one gpt-6.2-astra
-trial binding. Dispatch the fixed task below, then set the value to true and
+trial binding. The only such binding is `homelab`, so every coder run uses the
+trial image, with web search off, until the key is removed. The package must
+be public first: Substrate pulls the digest without credentials. A source
+render without a digest uses the image tag, as the broker image does. Dispatch the fixed task below, then set the value to true and
 repeat in a fresh session after the Agent revision changes. Record both run
 IDs, effective tool names, input and output totals from the connector. Remove
 the key to return the binding to its ordinary harness.
