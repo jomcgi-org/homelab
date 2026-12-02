@@ -23,6 +23,11 @@ APPLICATIONS = [
     "stars-forecast",
 ]
 
+APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) for a in APPLICATIONS] + [
+    "//projects/grimoire/data:application.yaml",
+    "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
+]
+
 py_library(
     name = "content_rules_lib",
     srcs = ["content_rules.py"],
@@ -50,11 +55,9 @@ py_test(
 py_test(
     name = "coverage_test",
     srcs = ["coverage_test.py"],
-    data = [
-        "//projects:factory_kustomization",
-        "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
-    ] + ["//projects/{}/deploy:content_rules_opt_in".format(a) for a in APPLICATIONS],
+    data = ["//projects:factory_kustomization"] + APPLICATION_MANIFESTS,
     env = {
+        "APPLICATION_MANIFESTS": " ".join(["$(rootpath {})".format(m) for m in APPLICATION_MANIFESTS]),
         "APPLICATIONS": " ".join(APPLICATIONS),
         "KUSTOMIZATION": "$(rootpath //projects:factory_kustomization)",
     },

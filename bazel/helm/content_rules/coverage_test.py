@@ -52,3 +52,22 @@ def test_every_application_opts_in():
     )
     stale = listed - deployed
     assert not stale, f"{sorted(stale)} are listed but not deployed; remove them"
+
+
+def test_restricted_application_namespaces_enforce():
+    for path in os.environ["APPLICATION_MANIFESTS"].split():
+        with open(path) as f:
+            app = yaml.safe_load(f)
+        spec = app["spec"]
+        # Storyboard shares the factory platform namespace.
+        if spec["destination"]["namespace"] == "factory":
+            continue
+        labels = (
+            spec.get("syncPolicy", {})
+            .get("managedNamespaceMetadata", {})
+            .get("labels", {})
+        )
+        prefix = "pod-security.kubernetes.io/"
+        if labels.get(prefix + "warn") == "restricted":
+            assert labels.get(prefix + "enforce") == "restricted", path
+            assert labels.get(prefix + "enforce-version") == "latest", path

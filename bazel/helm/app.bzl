@@ -60,10 +60,9 @@ def argocd_app(
     if content_rules:
         # //bazel/helm/content_rules:coverage_test depends on this marker for
         # each application chart it lists, so a listed chart must opt in.
-        native.genrule(
+        native.filegroup(
             name = "content_rules_opt_in" + target_suffix,
-            outs = ["content_rules_opt_in" + target_suffix + ".txt"],
-            cmd = "echo {} > $@".format(release_name),
+            srcs = [application_file],
             visibility = ["//bazel/helm/content_rules:__pkg__"],
         )
 
