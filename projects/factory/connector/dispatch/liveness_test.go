@@ -621,29 +621,45 @@ func TestEndedRuntimeDuringToolCall(t *testing.T) {
 }
 
 func TestRuntimeLossCanceledBeforeDelete(t *testing.T) {
-	v := newEnv(t)
-	v.its.add(1, "coder", 101, "HL-1", "Do it.")
-	v.tick(v.e)
-	a := v.latest(1)
-	v.kg.tool(a.TaskID, "ci-1", kagent.PartToolCall)
-	v.clk.Advance(time.Minute)
-	v.tick(v.e)
-	v.kg.crash(a.ContextID)
-	v.kg.onSessionRead = func(id string) {
-		if id == a.ContextID {
-			v.kg.finish(a.TaskID, kagent.StateCanceled, "", nil)
-		}
-	}
-	v.clk.Advance(time.Minute)
-	v.tick(v.e)
-	if v.run(1).State != store.RunWaiting || v.work(101).SessionID != "" || len(v.kg.Forced()) != 0 {
-		t.Fatal("terminal evidence must release the slot and detach the failed session")
-	}
-	if busy, err := v.st.CountBusyRuns(v.ctx, "coder", 0); err != nil || busy != 0 {
-		t.Fatalf("busy on terminal confirmation pass=%d err=%v", busy, err)
-	}
-	v.tickUntil(time.Second, 10, func() bool { return v.kg.Executions() == 2 })
-	if next := v.latest(1); next.ID == a.ID || next.ContextID == "" || next.ContextID == a.ContextID {
-		t.Fatalf("retry did not acquire a fresh session: %+v", next)
+	for _, scenario := range []string{"during poll", "already canceled", "quota pending", "metadata unavailable"} {
+		t.Run(scenario, func(t *testing.T) {
+			v := newEnv(t)
+			v.its.add(1, "coder", 101, "HL-1", "Do it.")
+			v.tick(v.e)
+			a := v.latest(1)
+			v.kg.tool(a.TaskID, "ci-1", kagent.PartToolCall)
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			v.kg.crash(a.ContextID)
+			switch scenario {
+			case "during poll":
+				v.kg.onSessionRead = func(string) { v.kg.finish(a.TaskID, kagent.StateCanceled, "", nil) }
+			case "already canceled", "quota pending":
+				if scenario == "quota pending" {
+					if err := v.st.RequestCancellation(v.ctx, v.st.DB, a.ID, a.RunID, store.CancelQuotaStall); err != nil {
+						t.Fatal(err)
+					}
+				}
+				v.kg.sessions[a.ContextID].State = kagent.RuntimeDeleted
+				v.kg.finish(a.TaskID, kagent.StateCanceled, "", nil)
+			case "metadata unavailable":
+				v.kg.sessions[a.ContextID].State = kagent.RuntimeDeleted
+				v.kg.onSessionRead = func(string) { v.kg.taskReadErr = errors.New("metadata unavailable") }
+			}
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			if v.run(1).State != store.RunWaiting || v.work(101).SessionID != "" || (len(v.kg.Forced()) > 0) != (scenario == "metadata unavailable") {
+				t.Fatal("terminal evidence must release the slot and detach the failed session")
+			}
+			if busy, err := v.st.CountBusyRuns(v.ctx, "coder", 0); err != nil || busy != 0 {
+				t.Fatalf("busy on terminal confirmation pass=%d err=%v", busy, err)
+			}
+			v.kg.onSessionRead = nil
+			v.kg.taskReadErr = nil
+			v.tickUntil(time.Second, 10, func() bool { return v.kg.Executions() == 2 })
+			if next := v.latest(1); next.ID == a.ID || next.ContextID == "" || next.ContextID == a.ContextID {
+				t.Fatalf("retry did not acquire a fresh session: %+v", next)
+			}
+		})
 	}
 }

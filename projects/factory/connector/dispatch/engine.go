@@ -1953,6 +1953,14 @@ func sessionLost(err error) bool {
 	return errors.Is(err, kagent.ErrSessionNotFound) || errors.Is(err, kagent.ErrSessionUnrecoverable)
 }
 
+func endedRuntime(s *kagent.Session, wi *store.WorkItem, a *store.Attempt) bool {
+	return s != nil && wi.SessionID == a.ContextID && a.ContextID != "" &&
+		s.ID == a.ContextID && s.ContextID == a.ContextID &&
+		s.AgentNamespace == a.KagentNamespace && s.AgentName == a.KagentAgent &&
+		(s.State == kagent.RuntimeDeleted || (s.State == kagent.RuntimeFailed &&
+			(s.FailureReason == kagent.ReasonRuntimeCrashed || s.FailureReason == "RuntimeDead")))
+}
+
 // watchSession checks a running turn's session every SessionCheck. Lifecycle
 // loss requires explicit fencing; controller state cannot prove actor cessation.
 func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
@@ -1977,8 +1985,7 @@ func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkI
 	case s == nil || s.ID != a.ContextID || s.ContextID != a.ContextID ||
 		s.AgentNamespace != a.KagentNamespace || s.AgentName != a.KagentAgent:
 		return errors.New("session liveness: invalid session identity")
-	case wi.SessionID == a.ContextID && (s.State == kagent.RuntimeDeleted ||
-		(s.State == kagent.RuntimeFailed && (s.FailureReason == kagent.ReasonRuntimeCrashed || s.FailureReason == "RuntimeDead"))):
+	case endedRuntime(s, wi, a):
 		return e.st.RequestRuntimeCancel(ctx, e.w, r, wi, a)
 	case s.State == kagent.RuntimeDeleting:
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
@@ -2104,6 +2111,17 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 		return err
 	} else if sticky {
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
+	}
+	// Deleting a session also cancels its task. Sample the session before
+	// delivering that cancellation, even between periodic session checks.
+	if metadata.Status.State == kagent.StateCanceled && e.sessions != nil && wi.SessionID == a.ContextID {
+		session, err := e.sessions.GetSession(ctx, a.ContextID)
+		if err != nil && !sessionLost(err) {
+			return err
+		}
+		if err == nil && endedRuntime(session, wi, a) {
+			return e.st.RequestRuntimeCancel(ctx, e.w, r, wi, a)
+		}
 	}
 	if a.Error == boundedOutput {
 		return e.outputLimited(ctx, r, wi, a, metadata)
@@ -2546,7 +2564,7 @@ func (e *Engine) stepCancellation(ctx context.Context, c *store.Cancellation) er
 	}
 	t, err := e.taskMetadata(ctx, a)
 	switch {
-	case errors.Is(err, kagent.ErrTaskNotFound) && escalate:
+	case err != nil && escalate && (c.RuntimeEnded || errors.Is(err, kagent.ErrTaskNotFound)):
 		return e.forceDelete(ctx, c, r, wi, a)
 	case errors.Is(err, kagent.ErrTaskNotFound):
 		return e.missingTask(ctx, r, wi, a)
