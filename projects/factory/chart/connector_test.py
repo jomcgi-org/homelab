@@ -1367,3 +1367,19 @@ def test_leaderboard_uses_its_own_credentials_when_enabled():
         "name": "factory-leaderboard-db",
         "key": "DATABASE_URL",
     }
+
+
+def test_runbook_container_resources_and_probes() -> None:
+    docs = [doc for doc in yaml.safe_load_all(_helm(_CHART_DIR, [])) if doc]
+    for namespace, deployment, name in (
+        ("grafana", "runbook-deadline", "webhook"),
+        (_NS, "factory-connector", "runbook-owner"),
+        (_NS, "factory-reviewer", "runbook-owner"),
+    ):
+        pod = _in(docs, "Deployment", namespace, deployment)["spec"]["template"]["spec"]
+        (container,) = [c for c in pod["containers"] if c["name"] == name]
+        assert container["resources"]["requests"] == {"cpu": "10m", "memory": "32Mi"}
+        assert container["resources"]["limits"]["memory"] == "128Mi"
+        if name == "webhook":
+            for probe in ("readinessProbe", "livenessProbe"):
+                assert container[probe]["tcpSocket"]["port"] == 8443
