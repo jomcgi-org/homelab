@@ -884,6 +884,7 @@
               }
             }
           },
+          "winter_note": { "$ref": "#/components/schemas/WinterNote" },
           "road_note": { "$ref": "#/components/schemas/RoadNote" },
           "walk_id": {
             "type": "string",
@@ -1522,6 +1523,15 @@
           "location": {
             "type": "string"
           }
+        }
+      },
+      "WinterNote": {
+        "type": "object",
+        "description": "From 1 December through 30 April, walk starts within our approximate area boxes carry a link to the regional SAIS avalanche forecast. The link has no effect on the verdict.",
+        "required": ["area", "url"],
+        "properties": {
+          "area": { "type": "string" },
+          "url": { "type": "string", "format": "uri" }
         }
       },
       "RoadNote": {

@@ -1176,6 +1176,9 @@
               }
             }
           },
+          "winter_note": {
+            "$ref": "#/$defs/WinterNote"
+          },
           "road_note": {
             "$ref": "#/$defs/RoadNote"
           },
@@ -1235,6 +1238,20 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "WinterNote": {
+        "type": "object",
+        "description": "From 1 December through 30 April, walk starts within our approximate area boxes carry a link to the regional SAIS avalanche forecast. The link has no effect on the verdict.",
+        "required": ["area", "url"],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
           }
         }
       },
@@ -1784,6 +1801,9 @@
               }
             }
           },
+          "winter_note": {
+            "$ref": "#/$defs/WinterNote"
+          },
           "road_note": {
             "$ref": "#/$defs/RoadNote"
           },
@@ -1843,6 +1863,20 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "WinterNote": {
+        "type": "object",
+        "description": "From 1 December through 30 April, walk starts within our approximate area boxes carry a link to the regional SAIS avalanche forecast. The link has no effect on the verdict.",
+        "required": ["area", "url"],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
           }
         }
       },
