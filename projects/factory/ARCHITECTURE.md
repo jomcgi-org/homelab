@@ -996,22 +996,42 @@ cleanup CronJob and its NetworkPolicy. To retire them, wait until the last
 audit write is at least 14 days old, then confirm that a cleanup run has
 completed successfully before deleting all three resources.
 
-Before syncing, provision a private network filesystem mountable from every
-factory node and writable by UID/GID 65532. Reserve a classless ReadWriteMany
-PV named `factory-reviewer-goal-audit-shared` (at least 1Gi, Retain reclaim
-policy) for the identically named PVC in the factory namespace.
+Before CI writes the new chart pin to `deploy/application.yaml`, pause
+reconciliation of the `software-factory` Application. Ensure the parent
+Application preserves the pause and wait for any active sync to finish.
+Provision a private filesystem mountable from every factory node and writable
+by UID/GID 65532. Reserve a classless ReadWriteMany PV named
+`factory-reviewer-goal-audit-shared` (at least 1Gi, Retain reclaim policy)
+with its claimRef set to the identically named PVC in namespace `factory`.
 
-For upgrades, pause reconciliation, stop the reviewer, suspend the old
-cleanup job and wait for running jobs to finish. Copy the old claim's
-contents including hidden files, permissions and timestamps to the new
-volume and verify file checksums before resuming sync. Resume the old
-cleanup job to expire its retained copy. Verify reviewer readiness and
-audit reads and writes on another factory node.
+While reconciliation is paused, render the new chart with the deployment
+values. Apply only the destination PVC and verify it binds to the reserved PV
+before stopping the reviewer. From the repository root, with yq v4:
 
-A revert restores the old claim and its cleanup job. Before switching back,
-quiesce both cleanup jobs and the writer and copy the current shared
-contents back to the old claim, verifying as above. The shared PVC, cleanup
-job and isolation policy survive pruning and follow the retirement rule above.
+```sh
+helm template factory projects/factory/chart -n kagent -f projects/factory/deploy/values.yaml |
+  yq 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "factory-reviewer-goal-audit-shared")' |
+  kubectl apply -f -
+kubectl -n factory wait --for=jsonpath='{.status.phase}'=Bound pvc/factory-reviewer-goal-audit-shared --timeout=5m
+```
+
+For upgrades, stop the reviewer, suspend the old cleanup CronJob and wait
+for its active jobs to finish. On the node with access to the old claim,
+mount it read-only and mount the shared claim writable. Mirror the audit
+contents, including hidden files, numeric ownership, permissions and
+timestamps. Verify matching relative file lists and checksums before
+unmounting both claims and resuming sync. Resume the old cleanup job to
+expire its retained copy. Move the reviewer to another factory node and
+verify readiness and audit reads and writes there.
+
+Before reverting, pause reconciliation, stop the reviewer, suspend both
+cleanup jobs and wait for active jobs to finish. Mount the shared claim
+read-only as the source and the old claim as the destination. Confirm the
+mounts and mirror the audit directory back, removing destination-only files
+including stale goal-task indexes. Verify identical relative file lists and
+checksums before unmounting and syncing the revert. Resume cleanup on both
+claims. The shared PVC, cleanup job and isolation policy survive pruning and
+follow the retirement rule above.
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's
