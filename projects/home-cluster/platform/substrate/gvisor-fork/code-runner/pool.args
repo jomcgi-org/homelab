@@ -8,3 +8,4 @@
 --recycle-after=40s
 --hard-after=50s
 --sweep-grace=120s
+--max-body=1048576

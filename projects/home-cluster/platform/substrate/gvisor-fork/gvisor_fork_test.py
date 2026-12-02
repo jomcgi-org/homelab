@@ -915,7 +915,7 @@ if verb == ["get", "workers"]:
     state = env("FAKE_WORKER_STATE", "WORKER_STATE_ACTIVE")
     out({"workers": [
         {"workerPool": "other", "status": {"state": "WORKER_STATE_ACTIVE"}},
-        {"workerPool": "gvisor-fork", "status": {"state": state, "seeds": seed_rows()}}]})
+        {"workerPool": os.environ.get("FAKE_POOL", "gvisor-fork"), "status": {"state": state, "seeds": seed_rows()}}]})
 if verb == ["create", "atespace"]:
     st["atespaces"].append(a[2]); out({})
 if verb == ["create", "actor-template"]:
@@ -1094,9 +1094,15 @@ def test_code_runner_fork_conformance(tmp_path: Path) -> None:
     source = (_HERE / "code-runner/template.yaml.in").read_text()
     template = source.replace("IMAGE_REF", "example.invalid/runner@sha256:" + "a" * 64)
     assert _fork_template_errors(yaml.safe_load(template)) == []
+    assert yaml.safe_load(template)["workerSelector"]["matchLabels"] == {
+        "workload": "code-runner-conformance"
+    }
     run, state = _conformance(
         tmp_path,
         template,
+        POOL="code-runner-conformance",
+        FAKE_POOL="code-runner-conformance",
+        FORKS="4",
         TEMPLATE="code-runner",
         ATESPACE="code-runner-conformance",
         OTHER_ATESPACE="code-runner-conformance-other",

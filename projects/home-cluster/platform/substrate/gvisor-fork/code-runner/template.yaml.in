@@ -3,7 +3,7 @@ metadata:
   name: code-runner
 workerSelector:
   matchLabels:
-    workload: gvisor-fork
+    workload: code-runner-conformance
 containers:
   - name: code-runner
     image: IMAGE_REF
