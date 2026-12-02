@@ -287,3 +287,22 @@ median elapsed hours from original merge to revert merge among those failures.
 An empty cohort shows “no data”, including restore time when no revert was
 observed. Issue-to-merge lead time measures time from issue creation to merge
 across public shipped issues.
+
+## Generated narrative
+
+With `narrative.enabled` on, the publisher sends the tool-free kagent agent a JSON
+object containing public statistics, project summaries and up to twenty recent
+shipments and twenty active issues. The agent uses the broker model relay.
+The scheduled writer records the input digest and attempt time in
+`narrative-attempt.json` before dispatch. It sends changed inputs at most once
+per hour. A valid answer supplies the headline and paragraphs for the story
+and each project. The headline limit is 120 characters. Each section allows
+one to four paragraphs of up to 400 characters. Numbers require known
+`{{stat:key}}` references. Issue identifiers, links and markup are excluded.
+If generation fails, the publisher reuses compatible prose from the committed
+manifest, or the static headline and empty paragraphs on first install.
+
+The value defaults to off. Activation requires kagent, Substrate and broker
+model access for the storyboard-agent namespace. Turning it off restores the
+static story on the next publish. The attempt marker stays in the bucket and
+old snapshot objects follow normal publisher retention.

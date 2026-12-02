@@ -8,6 +8,13 @@ automountServiceAccountToken: false
 {{- $resource := fromYaml $doc }}
 {{- if eq $resource.kind "CronJob" }}
 {{- $_ := set $resource.spec.jobTemplate.spec.template.spec "serviceAccountName" "factory-storyboard" }}
+{{- if $.Values.narrative.enabled }}
+{{- $pod := $resource.spec.jobTemplate.spec.template.spec }}
+{{- $container := first $pod.containers }}
+{{- $_ := set $container "env" (append $container.env (dict "name" "STORYBOARD_AGENT_URL" "value" "http://kagent-controller.kagent.svc:8083/agents/storyboard-agent/storyboard")) }}
+{{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "invocation" "mountPath" "/var/run/storyboard" "readOnly" true)) }}
+{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "invocation" "projected" (dict "sources" (list (dict "serviceAccountToken" (dict "audience" "kagent-invocation" "expirationSeconds" 600 "path" "token")))))) }}
+{{- end }}
 {{- end }}
 ---
 {{ toYaml $resource }}

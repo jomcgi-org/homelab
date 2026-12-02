@@ -1,6 +1,7 @@
 """Publish one complete snapshot. A failed source read aborts the cycle."""
 
 import hashlib
+import narrative
 import json
 import logging
 import os
@@ -362,10 +363,21 @@ def main():
             )
     if docs is None:
         return
+    s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
+    now = datetime.now(timezone.utc)
+    if url := os.environ.get("STORYBOARD_AGENT_URL"):
+        narrative.refresh(
+            s3,
+            os.environ["BUCKET"],
+            now,
+            docs[0],
+            docs[1],
+            lambda facts: narrative.invoke(url, facts),
+        )
     publish(
-        boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"]),
+        s3,
         os.environ["BUCKET"],
-        datetime.now(timezone.utc),
+        now,
         *docs,
     )
 
