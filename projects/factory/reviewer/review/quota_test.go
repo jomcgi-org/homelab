@@ -163,7 +163,22 @@ func TestQuotaReadFailureWaitsWithoutSending(t *testing.T) {
 	e, ctx, _ := h.start()
 	e.Tick(ctx)
 	rec := waitForQuotaCheck(t, h)
+	files := "GET /repos/" + testRepo + "/pulls/7/files"
+	check := fmt.Sprintf("PATCH /repos/%s/check-runs/%d", testRepo, h.gh.check(shaA).ID)
+	reads, writes := h.gh.countCalls(files), h.gh.countCalls(check)
+	for range 3 {
+		e.Tick(ctx)
+	}
+	if h.gh.countCalls(files) != reads || h.gh.countCalls(check) != writes {
+		t.Fatal("unchanged quota wait repeated a file listing or check write")
+	}
+	h.gh.mu.Lock()
+	h.gh.baseHead = "base-2"
+	h.gh.mu.Unlock()
 	e.Tick(ctx)
+	if h.gh.countCalls(files) != reads+1 {
+		t.Fatal("changed base did not trigger a fresh size check")
+	}
 	snapshot := e.QueueSnapshot()
 	if len(snapshot.Waiting) != 0 || len(snapshot.QuotaHeld) != 1 ||
 		snapshot.QuotaHeld[0].Head != shaA || snapshot.QuotaHeld[0].Position != 0 {
