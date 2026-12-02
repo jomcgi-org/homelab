@@ -1935,3 +1935,22 @@ tests:
       - eval_time: 1m
         alertname: FactoryPlannerBreakerOpen
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'rpc_client_call_duration_seconds_count{job="kagent-controller", pod="controller", rpc_method="substrate.ateapi.v1.Control/SuspendActor"}'
+        values: "0 1 3"
+      - series: 'rpc_client_call_duration_seconds_bucket{job="kagent-controller", pod="controller", rpc_method="substrate.ateapi.v1.Control/SuspendActor", le="60"}'
+        values: "0 1 2"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: KagentSuspendSlow
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: KagentSuspendSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pod: controller
+            exp_annotations:
+              summary: "A session suspend on controller exceeded 60 seconds"
