@@ -254,8 +254,10 @@ var (
 		"secrets": true, "credential": true, "credentials": true, "password": true,
 		"line": true, "lines": true,
 	}
-	bannedStems = []string{"vulnerab", "exploit", "inject", "travers", "attack", "bypass", "payload", "malicious", "unsafe", "insecure", "leak",
-		"sanitiz", "escap", "parameteriz", "deserializ", "sql"}
+	bannedStems = []string{
+		"vulnerab", "exploit", "inject", "travers", "attack", "bypass", "payload", "malicious", "unsafe", "insecure", "leak",
+		"sanitiz", "escap", "parameteriz", "deserializ", "sql",
+	}
 	wordSplit = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
