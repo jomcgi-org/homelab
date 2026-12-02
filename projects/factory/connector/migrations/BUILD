@@ -84,6 +84,7 @@ go_library(
         "HOME-963_note_quote.sql",
         "HOME-965_issue_tags.sql",
         "HOME-993_planner_decay.sql",
+        "HOME-993_planner_decay_pilots.sql",
         "HOME-566_triage_delivery.sql",
         "HOME-1170_gloves_off_rows.sql",
     ],
@@ -93,7 +94,10 @@ go_library(
 
 go_test(
     name = "migrations_test",
-    srcs = ["grants_test.go"],
+    srcs = [
+        "decay_pilots_test.go",
+        "grants_test.go",
+    ],
     data = ["@postgres_test//:postgres"],
     deps = [
         ":migrations",

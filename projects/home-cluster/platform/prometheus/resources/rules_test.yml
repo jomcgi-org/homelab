@@ -2026,14 +2026,17 @@ tests:
         alertname: GarageS3ServerErrors
         exp_alerts: []
 
-  # The breaker opens, closes for 10 min and opens again: the alert stays
-  # on through the close. It ends 15 min after the last close.
+  # The breaker stays open for 25 h, then closes. The alert fires after
+  # 24 h open and ends 15 min after the close.
   - interval: 1m
     input_series:
       - series: 'factory_connector_planner_breaker_open{job="factory-connector",schedule="daily"}'
-        values: "1 0x10 1 0x20"
+        values: "1x1500 0x30"
     alert_rule_test:
-      - eval_time: 0m
+      - eval_time: 23h50m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: []
+      - eval_time: 24h10m
         alertname: FactoryPlannerBreakerOpen
         exp_alerts: &breaker_daily
           - exp_labels:
@@ -2045,13 +2048,20 @@ tests:
               threshold: "1"
               graph: 'max(factory_connector_planner_breaker_open{schedule="daily"})'
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/connector/planner.md"
-      - eval_time: 6m
+      - eval_time: 25h10m
         alertname: FactoryPlannerBreakerOpen
         exp_alerts: *breaker_daily
-      - eval_time: 26m
+      - eval_time: 25h20m
         alertname: FactoryPlannerBreakerOpen
-        exp_alerts: *breaker_daily
-      - eval_time: 28m
+        exp_alerts: []
+
+  # A breaker that closes for 10 min starts its 24 h again.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_planner_breaker_open{job="factory-connector",schedule="daily"}'
+        values: "1x1000 0x9 1x1000"
+    alert_rule_test:
+      - eval_time: 24h10m
         alertname: FactoryPlannerBreakerOpen
         exp_alerts: []
 
