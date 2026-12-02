@@ -50,6 +50,14 @@ func TestRejectsOtherRoutesAndMissingCredential(t *testing.T) {
 		{http.MethodGet, "/different.git/info/refs?service=git-receive-pack", http.StatusNotFound},
 		{http.MethodPost, route + "/git-receive-pack", http.StatusUnauthorized},
 		{http.MethodGet, route + "/info/refs?service=git-receive-pack", http.StatusUnauthorized},
+		// The same endpoints without the .git suffix; a trailing slash on the
+		// remote URL gives these same paths.
+		{http.MethodPost, bareRoute + "/git-receive-pack", http.StatusUnauthorized},
+		{http.MethodGet, bareRoute + "/info/refs?service=git-receive-pack", http.StatusUnauthorized},
+		{http.MethodGet, bareRoute + "/info/refs?service=git-upload-pack", http.StatusNotFound},
+		{http.MethodPost, bareRoute + "/git-upload-pack", http.StatusNotFound},
+		{http.MethodGet, bareRoute + "x/info/refs?service=git-receive-pack", http.StatusNotFound},
+		{http.MethodGet, bareRoute + "/.git/info/refs?service=git-receive-pack", http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		w := httptest.NewRecorder()
@@ -134,12 +142,24 @@ func TestGitPushIsCheckedBeforeItReachesUpstream(t *testing.T) {
 	srv := httptest.NewServer(newReceiver(staging, index, "fixture"))
 	defer srv.Close()
 	dest := srv.URL + route
-	push := func(branch string) (string, error) {
+	pushTo := func(url, branch string) (string, error) {
 		cmd := exec.Command("/usr/bin/git", "-c", "http.extraHeader=Authorization: Basic eC1hY2Nlc3MtdG9rZW46Zml4dHVyZQ==",
-			"push", dest, "HEAD:"+branch)
+			"push", url, "HEAD:"+branch)
 		cmd.Dir = local
 		out, err := cmd.CombinedOutput()
 		return string(out), err
+	}
+	push := func(branch string) (string, error) { return pushTo(dest, branch) }
+	// A clone without the .git suffix, or with a trailing slash, reaches
+	// the same hook and upstream.
+	for _, url := range []string{srv.URL + bareRoute, srv.URL + bareRoute + "/"} {
+		git(t, local, "commit", "--allow-empty", "-qm", "push to "+url)
+		if out, err := pushTo(url, ref); err != nil {
+			t.Fatalf("push to %s: %v\n%s", url, err, out)
+		}
+		if got, want := git(t, upstream, "rev-parse", ref), git(t, local, "rev-parse", "HEAD"); got != want {
+			t.Fatalf("push to %s: upstream got %s, want %s", url, got, want)
+		}
 	}
 	git(t, local, "commit", "--allow-empty", "-qm", "ordinary push")
 	if out, err := push(ref); err != nil {
