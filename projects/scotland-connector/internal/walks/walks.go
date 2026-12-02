@@ -103,12 +103,13 @@ type Walk struct {
 	Hours             []Hour
 	// good is Hours under DefaultTest, worked out once: most questions use
 	// the default test, and a plan asks it of every walk on every day.
-	good       []Hour
-	cosLat     float64
-	required   float64
-	shoulderHr int
-	nameTokens []string
-	nameKey    string
+	good          []Hour
+	cosLat        float64
+	required      float64
+	shoulderHr    int
+	relaxedTokens []string
+	nameTokens    []string
+	nameKey       string
 }
 
 // Dataset is one parsed snapshot.
@@ -179,7 +180,8 @@ func Parse(body []byte, version string) (*Dataset, error) {
 		ds.FetchedAt = t.UTC()
 	}
 	var latest int64
-	for _, w := range d.Walks {
+	for k := range d.Walks {
+		w := &d.Walks[k]
 		// One bad row must not take out every walk: skip it and count it.
 		if w.ID == "" || w.Name == "" || w.URL == "" || !(w.DurationH > 0) {
 			ds.Skipped++
@@ -195,6 +197,7 @@ func Parse(body []byte, version string) (*Dataset, error) {
 			nameKey:  Normalize(w.Name),
 		}
 		out.nameTokens = strings.Fields(out.nameKey)
+		out.relaxedTokens = significant(out.nameTokens, true)
 		if w.ForecastFetchedAt != nil && *w.ForecastFetchedAt != "" {
 			t, err := time.Parse(time.RFC3339, *w.ForecastFetchedAt)
 			if err != nil {
@@ -328,10 +331,14 @@ func Normalize(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// Match scores a walk name against a normalized query: 0 is no match, 1 is
-// every query word starting a word of the name, 2 is the name starting with
-// the whole query ("ben nevis" against "Ben Nevis by the Mountain Path").
-func (w *Walk) Match(query string) int { return w.match(query, strings.Fields(query)) }
+// Match ranks whole-query and word prefixes above relaxed prefixes and one-edit matches.
+func (w *Walk) Match(query string) int {
+	words := strings.Fields(query)
+	if score := w.match(query, words); score > 0 {
+		return score + 2
+	}
+	return w.relaxedScore(significant(words, false))
+}
 
 // match is Match with the query already split into words, so a search over
 // every walk splits it once.
@@ -355,6 +362,95 @@ func (w *Walk) match(query string, q []string) int {
 		return 2
 	}
 	return 1
+}
+
+// significant skips linking words. In snapshot names it rejoins the possessive
+// suffix split by Normalize, so either "giant" or "giants" is a prefix.
+func significant(words []string, joinPossessives bool) []string {
+	var out []string
+	for _, word := range words {
+		switch word {
+		case "and", "the", "of", "walk", "route", "from", "via":
+		case "s":
+			if joinPossessives && len(out) > 0 {
+				out[len(out)-1] += "s"
+			}
+		default:
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
+// distance computes Levenshtein distance on normalized ASCII names.
+func distance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(a) {
+		prev := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			cost := 0
+			if a[i] != b[j] {
+				cost = 1
+			}
+			next := min(prev+cost, row[j]+1, row[j+1]+1)
+			prev, row[j+1] = row[j+1], next
+		}
+	}
+	return row[len(b)]
+}
+
+func (w *Walk) relaxedScore(words []string) int {
+	if len(words) == 0 {
+		return 0
+	}
+	score := 2
+	for _, word := range words {
+		best := 0
+		for _, candidate := range w.relaxedTokens {
+			if strings.HasPrefix(candidate, word) {
+				best = 2
+				break
+			}
+			if len(candidate) >= 5 && len(word)+1 >= len(candidate) && len(candidate)+1 >= len(word) && distance(word, candidate) == 1 {
+				best = 1
+			}
+		}
+		if best == 0 || (best == 1 && score == 1) {
+			return 0
+		}
+		score = min(score, best)
+	}
+	return score
+}
+
+// Suggestions returns up to three distinct names ordered by normalized edit distance.
+func (d *Dataset) Suggestions(query string) []string {
+	type candidate struct {
+		name  string
+		edits int
+	}
+	var best []candidate
+	for k := range d.Walks {
+		w := &d.Walks[k]
+		c := candidate{w.Name, distance(query, w.nameKey)}
+		i := sort.Search(len(best), func(i int) bool { return best[i].edits > c.edits || best[i].edits == c.edits && best[i].name >= c.name })
+		if i == 3 || i < len(best) && best[i].name == c.name {
+			continue
+		}
+		best = append(best, c)
+		copy(best[i+1:], best[i:])
+		best[i] = c
+		best = best[:min(3, len(best))]
+	}
+	var names []string
+	for _, c := range best {
+		names = append(names, c.name)
+	}
+	return names
 }
 
 // Run is the best slot on one day: its first and last good hour, how many
@@ -722,6 +818,14 @@ func (d *Dataset) Named(query string) []*Walk {
 	for i := range d.Walks {
 		if s := d.Walks[i].match(query, words); s > 0 {
 			hits = append(hits, hit{&d.Walks[i], s})
+		}
+	}
+	if len(hits) == 0 {
+		words = significant(words, false)
+		for i := range d.Walks {
+			if score := d.Walks[i].relaxedScore(words); score > 0 {
+				hits = append(hits, hit{&d.Walks[i], score})
+			}
 		}
 	}
 	sort.Slice(hits, func(i, j int) bool {

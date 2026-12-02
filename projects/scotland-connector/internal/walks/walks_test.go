@@ -312,6 +312,9 @@ func TestNameMatching(t *testing.T) {
 		strings.Replace(walkJSON("cmd", 56.80, -4.99, 10, 1500, 0, 1, 2), `"Walk cmd"`, `"Carn Mor Dearg Arête and Ben Nevis"`, 1),
 		strings.Replace(walkJSON("dd", 56.78, -5.07, 3.5, 314, 0, 1, 2, 3), `"Walk dd"`, `"Dùn Deardail fort, Glen Nevis"`, 1),
 		strings.Replace(walkJSON("sc", 56.9, -5.3, 5, 800), `"Walk sc"`, `"Stob Coire a'Chearcaill"`, 1),
+		strings.Replace(walkJSON("sch", 57, -4, 3, 0), `"Walk sch"`, `"Schiehallion"`, 1),
+		strings.Replace(walkJSON("gf", 57, -4, 3, 0), `"Walk gf"`, `"Glenashdale Falls & Giant’s Graves"`, 1),
+		strings.Replace(walkJSON("st", 57, -4, 3, 0), `"Walk st"`, `"The Storr, via the Old Man"`, 1),
 	))
 	for _, c := range []struct {
 		query string
@@ -325,6 +328,12 @@ func TestNameMatching(t *testing.T) {
 		{"a'chearcaill", "sc"},            // with or without a space after
 		{"Dun Deardail", "dd"},
 		{"ben lomond", ""},
+		{"Schiehallion walk", "sch"},
+		{"Glenashdale Falls and Giants Graves", "gf"},
+		{"Old Man of Storr", "st"},
+		{"ben nevs", "bn,cmd"},
+		{"ben nevxx", ""},
+		{"bin nevis", ""},
 	} {
 		var ids []string
 		for _, w := range ds.Named(Normalize(c.query)) {
@@ -553,5 +562,12 @@ func TestDoableMatchesHikesAtFractionalSunset(t *testing.T) {
 		if d.GoodHours != 4 || d.Doable != c.want {
 			t.Fatalf("duration %g: %+v", c.duration, d)
 		}
+	}
+}
+
+func TestNearestDistinctNames(t *testing.T) {
+	ds := mustParse(t, snapshot(walkJSON("aa", 57, -4, 3, 0), walkJSON("ab", 57, -4, 3, 0), walkJSON("abc", 57, -4, 3, 0), walkJSON("abcd", 57, -4, 3, 0), walkJSON("aa", 57, -4, 3, 0)))
+	if got := strings.Join(ds.Suggestions("walk ax"), ","); got != "Walk aa,Walk ab,Walk abc" {
+		t.Fatal(got)
 	}
 }
