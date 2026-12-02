@@ -126,12 +126,14 @@ def scan(base, head):
     start = git("merge-base", base, head).decode().strip()
     # Renames compare against the old blob, so a moved file adds only its
     # edits. A layout move otherwise rescans every moved line as new.
+    # A deleted file adds nothing and gives its lines to the removed set: a
+    # file split into new files is a deletion and additions, with no rename.
     changes = git(
         "diff",
         "--raw",
         "--no-abbrev",
         "--find-renames",
-        "--diff-filter=AMTR",
+        "--diff-filter=AMTRD",
         "-z",
         start,
         head,

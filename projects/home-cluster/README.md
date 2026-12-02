@@ -1461,7 +1461,8 @@ to the edge Gateway and inherits its default-deny SecurityPolicy. See the
 [gateway policy](platform/edge/chart/templates/security-policy.yaml)
 and [group authorization rule](platform/edge/chart/templates/_oidc.tpl).
 
-Prometheus evaluates `resources/rules.yml` and sends firing alerts to one
+Prometheus evaluates the rule files in `platform/prometheus/resources/rules/`
+and sends firing alerts to one
 Alertmanager (`resources/alertmanager.yaml`), which forwards them to alert-relay. The relay queries Prometheus for a graph
 and posts it to the homelab Discord channel. Select a firing alert’s title
 to inspect the same query in Grafana Explore. AlertRelayDown goes directly
@@ -1526,31 +1527,9 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
   -d '[{"labels":{"alertname":"AlertPathTest"},"annotations":{"summary":"Test relay availability (minimum 1 replica)","graph":"up{job=\"prometheus\"}","threshold":"1","action":"Verify the attached graph.","runbook":"https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#alertrelaydown"}}]'
 ```
 
-| Alert | Fires when |
-| --- | --- |
-| `NodeDiskFilling` | A node's root filesystem is more than 72% full by `df` for 10 min (warning). The disk-pressure taint was observed at about 80%, image garbage collection starts at 85% and the kubelet evicts pods at 90%. It stays on for 15 min after usage drops. While `NodeDiskCritical` or `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
-| `NodeDiskCritical` | A node's root filesystem is more than 78% full by `df` for 5 min (critical). It stays on for 15 min after usage drops. While `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
-| `NodeDiskPressure` | A node has the `DiskPressure` condition or the `node.kubernetes.io/disk-pressure` taint for 2 min (critical). No new pod starts there |
-| `PodsUnschedulable` | At least one pod has been unschedulable (the state of a `FailedScheduling` event) for 20 min |
-| `CNPGBackupRetentionExceeded` | Oldest recoverable point exceeds 3 days for kagent-pg or 16 days for factory-db or authentik-pg for 1 hour |
-| `ArgoCDAppStuck` | For 1 h, an Argo CD Application's sync is Running or Terminating, or it Failed and the app is not `Synced`, or its health is `Degraded` or `Missing` (warning). OutOfSync after a Succeeded sync is drift and does not fire. The message names the sync and health status and the last operation phase |
-| `ArgoCDAppMetricsMissing` | Prometheus has no Argo CD Application status series from kube-state-metrics for 15 min (warning), so `ArgoCDAppStuck` cannot fire |
-| `KagentSuspendTimedOut` | A `SuspendActor` call passed the controller's 120-second deadline. There is one alert for each controller pod, so one incident sends one message. The summary gives the count since the controller started. The alert ends an hour after the last timeout and sends nothing then |
-| `FactoryItsaplanOutage` | A connector dispatch phase has been failing on itsaplan for 10 min. A failure shorter than 10 min sends nothing. The runbook page lists the checks: connector and itsaplan API logs, the coordinator key counter ([HOME-385 procedure](../factory/deploy/notify.md#home-385-rollout-verification)) and the connector outbox. |
-| `FactoryCodexQuotaLow` | A Codex grant has used 90% or more of a quota window for 5 min |
-| `FactoryCodexQuotaExhausted` | A Codex grant is out of quota for 5 min. Coder and review turns fail until a person resets the plan or changes the account. The message gives, for each window the grant has used up, its reset time or that it has none; when no window reads 100%, every window's reset. It and `FactoryCodexQuotaLow` repeat every 120 h, not every 12 h. It suppresses `FactoryCodexQuotaLow` for the same grant |
-| `FactoryCodexGrantNotReady` | A Codex grant is in a state other than `ready` (`login_required`, `refresh_blocked`, `error` or `missing`) for 10 min, also across a move between those states. The message names the current state |
-| `FactoryCodexQuotaReadingStale` | The broker's newest Codex quota reading is more than 2 h old, or there is no reading at all, for 15 min, so the quota alerts could not fire |
-| `FactoryWorkerWaitNotHolding` | The connector's send wait recorded a `timeout` or `unknown` in the last 15 min: a send went with no free worker, or with no fresh capacity row. A pool at zero can then fail the send with "no worker has room". Check the reaper and the pool's HPA ([verify steps](../factory/ARCHITECTURE.md#worker-pool-autoscaling)). It stays on for 15 min more, so bursts with short gaps are one alert |
-| `SemgrepSyncFailed` | The newest Semgrep to INTSEC sync Job in its namespace has failed. A run of failed Jobs is one alert; it ends 45 min after the last failed Job |
-| `EgressScanDetectorFailing` | The egress scanner detector had a call with no verdict (timeout, budget, oversize, error or panic) in the last 5 min (warning). With enforce mode and failure mode deny, each one denied a request. See the [scanner alerts](platform/substrate/egress-scan/README.md#alerts) |
-| `EgressScanBlockSpike` | The scanner found 5 or more credential block findings for one route in the last 5 min (warning). It counts in observe mode too |
-| `EgressScanScrapeDown` | Fewer than 2 egress scanner pods (the chart replica count) answer the scrape for 5 min (warning) |
-| `AlertRelayDown` | No ready relay replica for 5 min |
-| `FactoryHealthUnhealthy` | The public `health.json` reports a `status` other than `healthy` for 5 min. The message names each down component |
-| `FactoryHealthStale` | The newest `health.json` that Prometheus read has a `generatedAt` more than 10 min old, or Prometheus read none in 15 min, for 2 min |
-| `FactoryEgressIPChanged` | The egress IP that Cloudflare sees differs from an address of the last hour. It fires at the first scrape of the new address, names both addresses and clears 1 h later |
-| `CloudflareCredentialRefused` | Cloudflare refuses a factory API token with HTTP 401 or 403 for 5 min. The message names the token and the current egress IP. The R2 keys are not tested |
+Each rule group has its own files in
+[`platform/prometheus/resources/rules/`](platform/prometheus/resources/rules/README.md).
+`<group>.md` there lists the alerts of the group and when each one fires.
 
 #### CNPGBackupRetentionExceeded
 
@@ -1585,6 +1564,10 @@ ClusterRole still lists and watches `applications.argoproj.io` and
 `customresourcedefinitions`.
 
 #### Writing an alert
+
+Add a new alert as a new rule group in its own files. The
+[rule file layout](platform/prometheus/resources/rules/README.md#add-an-alert)
+gives the steps.
 
 Write a `summary` that gives the observed value and the threshold, with units.
 Give the responder one concrete next step in `action` and link the relevant

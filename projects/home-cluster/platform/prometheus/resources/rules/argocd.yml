@@ -1,0 +1,55 @@
+groups:
+  # On 2026-11-28 software-factory's sync failed after 5 retries and stayed
+  # undeployed for about 23 h (HOME-950). Every Application now retries
+  # without limit and refreshes to the latest revision on each retry (Joe,
+  # 2026-12-02). Retries show as a Running operation, so this alert still
+  # fires when they do not succeed within 1 h.
+  #
+  # Stuck means, for 1 h: the operation is Running or Terminating (a sync that
+  # hangs, or its retries), or it Failed or Errored and the app is not Synced,
+  # or the health is Degraded or Missing. OutOfSync after a Succeeded sync is
+  # drift, not stuck. kube-state-metrics reads these from each Application
+  # (kube-state-metrics-argocd.yaml). The rule groups by name only, so a move
+  # from Running to Failed keeps the 1 h timer.
+  - name: argocd
+    rules:
+      - alert: ArgoCDAppStuck
+        expr: |
+          count by (name) (
+            (
+              argocd_application_operation_phase{job="kube-state-metrics", phase=~"Failed|Error"} == 1
+              and on (name)
+              argocd_application_sync_status{job="kube-state-metrics", status!="Synced"} == 1
+            )
+            or argocd_application_operation_phase{job="kube-state-metrics", phase=~"Running|Terminating"} == 1
+            or argocd_application_health_status{job="kube-state-metrics", status=~"Degraded|Missing"} == 1
+          ) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+          graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name={{ printf "%q" $labels.name }}})'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+          summary: >-
+            Argo CD app {{ $labels.name }} has been stuck for over 1 h
+            (threshold 1 h): sync {{ with printf `argocd_application_sync_status{job="kube-state-metrics",name=%q} == 1` $labels.name | query }}{{ (. | first).Labels.status }}{{ else }}unknown{{ end }},
+            health {{ with printf `argocd_application_health_status{job="kube-state-metrics",name=%q} == 1` $labels.name | query }}{{ (. | first).Labels.status }}{{ else }}unknown{{ end }},
+            last operation {{ with printf `argocd_application_operation_phase{job="kube-state-metrics",name=%q} == 1` $labels.name | query }}{{ (. | first).Labels.phase }}{{ else }}unknown{{ end }}
+          description: >-
+            Argo CD stops automated retries after retry.limit and does not
+            sync the same revision again by itself. Runbook:
+            projects/home-cluster/README.md, "Alerts".
+      # Without these series, ArgoCDAppStuck matches nothing and stays silent.
+      - alert: ArgoCDAppMetricsMissing
+        expr: (count(argocd_application_sync_status{job="kube-state-metrics"}) or vector(0)) < 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          action: "Check the kube-state-metrics logs for its custom resource config and its access to applications.argoproj.io."
+          graph: 'count(argocd_application_sync_status{job="kube-state-metrics"}) or vector(0)'
+          threshold: "1"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#argocdappstuck"
+          summary: "Prometheus has {{ $value }} Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"

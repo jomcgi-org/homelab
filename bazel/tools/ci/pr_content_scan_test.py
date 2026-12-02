@@ -126,6 +126,40 @@ def test_moves_scan_only_their_edits(tmp_path, monkeypatch):
     assert "pure.yaml" not in text
 
 
+def test_split_file_scans_only_its_edits(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "test@example.org")
+    one, two = "node" + "-1", "node" + "-2"
+    body = "".join(f"line {i}\n" for i in range(40))
+    (tmp_path / "all.yaml").write_text(f"host: {one}\n" + body)
+    git("add", ".")
+    git("commit", "-m", "base")
+    # Each part is too small for Git to report a rename.
+    git("rm", "all.yaml")
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts/a.yaml").write_text(f"host: {one}\nline 1\n")
+    (tmp_path / "parts/b.yaml").write_text("line 2\n")
+    git("add", ".")
+    git("commit", "-m", "split the file")
+    output = run_scan()
+    assert output.returncode == 0, output.stdout + output.stderr
+    # A line that the deleted file did not hold is still an addition.
+    (tmp_path / "parts/b.yaml").write_text(f"line 2\nhost: {two}\n")
+    git("add", ".")
+    git("commit", "--amend", "-m", "split the file")
+    output = run_scan()
+    text = output.stdout + output.stderr
+    assert output.returncode == 1, text
+    assert "'parts/b.yaml': cluster node name" in text
+    assert "a.yaml" not in text
+
+
 def test_path_edit_beside_an_existing_marker_passes(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 

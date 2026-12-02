@@ -1,0 +1,51 @@
+groups:
+  - name: factory-dispatch
+    interval: 10s
+    rules:
+      - alert: FactoryUnresolvedPRCreate
+        expr: time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0) > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "Factory has waited over 15 minutes to find a pull request after creation"
+          action: "Check the work item logs and search GitHub for open and closed PRs on the branch."
+          graph: 'time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0)'
+          threshold: "900"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
+      - record: factory_connector:runnable_runs:max
+        # An unavailable queue breaks the observed stall window.
+        expr: max(factory_connector_runnable_runs{job="factory-connector"}) or vector(0)
+      # invariant: HOME-571-1
+      - alert: FactoryConnectorStalled
+        expr: |
+          factory_connector:runnable_runs:max > 0
+          and min_over_time(factory_connector:runnable_runs:max[30m]) > 0
+          and factory_connector:runnable_runs:max offset 30m > 0
+          unless sum(increase(factory_connector_sends_total{job="factory-connector",outcome="accepted"}[30m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          action: "Check connector logs for dispatch errors and compare occupied scheduler slots by agent with its concurrency limit."
+          graph: 'max(factory_connector_runnable_runs{job="factory-connector"})'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
+          summary: "Runnable factory runs have waited 30 minutes without a successful send."
+
+      # The send wait (intervals.workerWait) holds a send until its pool has a
+      # free worker. "timeout" sent after the bound with no worker, and
+      # "unknown" sent with no fresh capacity row: either way the send can fail
+      # with "no worker has room". A pool that scales to zero needs the wait to
+      # hold (projects/factory/ARCHITECTURE.md, "Worker pool autoscaling").
+      # Gaps of 3 to 14 min between bursts made 8 alerts on 2026-12-02. A
+      # burst less than 15 min after the alert ends keeps the same alert.
+      - alert: FactoryWorkerWaitNotHolding
+        expr: sum by (outcome) (increase(factory_connector_worker_waits_total{job="factory-connector",outcome=~"timeout|unknown"}[15m])) > 0
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          action: "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events)."
+          graph: 'sum(increase(factory_connector_worker_waits_total{job="factory-connector",outcome={{ printf "%q" $labels.outcome }}}[15m]))'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+          summary: "The connector's worker wait ended as {{ $labels.outcome }} {{ $value | humanize }} time(s) in the last 15 min"

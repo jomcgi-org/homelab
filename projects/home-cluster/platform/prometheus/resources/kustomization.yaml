@@ -22,7 +22,25 @@ configMapGenerator:
     namespace: prometheus
     files:
       - prometheus.yml
-      - rules.yml
+  # One key for each rule file. kustomize takes no glob here, so add a new
+  # rule file to this list in name order (stack/rollout_test.py checks it).
+  - name: prometheus-rules
+    namespace: prometheus
+    files:
+      - rules/argocd.yml
+      - rules/capacity-shadow.yml
+      - rules/cloudflare.yml
+      - rules/cnpg-backups.yml
+      - rules/codex.yml
+      - rules/egress-scan.yml
+      - rules/factory-connector.yml
+      - rules/factory-dispatch.yml
+      - rules/factory-health.yml
+      - rules/factory-semgrep-sync.yml
+      - rules/kagent.yml
+      - rules/nodes.yml
+      - rules/prometheus.yml
+      - rules/relay.yml
   - name: kube-state-metrics-config
     namespace: prometheus
     files:

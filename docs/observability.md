@@ -86,10 +86,11 @@ namespaces, and anything below WARN, still stay only in the pod logs.
 
 ## Alerting
 
-Prometheus evaluates
-`projects/home-cluster/platform/prometheus/resources/rules.yml`. The
-[Alerts section](../projects/home-cluster/README.md#alerts) of the
-factory cluster README lists each alert, the Discord path and the runbooks.
+Prometheus evaluates the rule files in
+[`projects/home-cluster/platform/prometheus/resources/rules/`](../projects/home-cluster/platform/prometheus/resources/rules/README.md),
+one rule group in each file. `<group>.md` there lists the alerts of the group.
+The [Alerts section](../projects/home-cluster/README.md#alerts) of the
+factory cluster README gives the Discord path and the runbooks.
 
 ## Configuration
 

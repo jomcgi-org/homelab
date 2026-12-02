@@ -1,0 +1,35 @@
+# Alert rules
+
+One file holds one rule group, and the group has the name of the file.
+Prometheus loads every rule file: `rule_files` in
+[`prometheus.yml`](../prometheus.yml) is a glob on the mounted
+`prometheus-rules` ConfigMap. The
+[Alerts section](../../../../README.md#alerts) of the factory cluster README
+has the Discord path and the runbooks.
+
+| File | Holds |
+| --- | --- |
+| `<group>.yml` | The rule group |
+| `<group>_test.yml` | Its promtool tests, with one sample a minute |
+| `<group>_30s_test.yml` | Optional tests on the production 30 s rule grid |
+| `<group>.md` | The alerts of the group and when each one fires |
+
+## Add an alert
+
+Add a new alert as a new group in new files. Two PRs that add alerts then
+change different files and do not conflict. Put an alert in an existing file
+only when it reads a recording rule of that group.
+
+1. Write `<group>.yml` with one group named `<group>`. Follow
+   [Writing an alert](../../../../README.md#writing-an-alert).
+2. Write `<group>_test.yml` with `rule_files: [<group>.yml]`.
+3. Add `rules/<group>.yml` to the `prometheus-rules` list in
+   [`kustomization.yaml`](../kustomization.yaml), in name order. kustomize
+   takes no glob, so this list is the only shared file.
+4. Write `<group>.md` with one table row for each alert.
+
+The Bazel targets take the new files from a glob.
+`//projects/home-cluster/platform/prometheus/resources:rules_test` runs
+promtool on every rule file and test file.
+`//projects/home-cluster/platform/prometheus/stack:rollout_test` checks the
+list, the mount, the group name, the annotations and the labels.
