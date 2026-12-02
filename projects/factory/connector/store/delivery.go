@@ -40,7 +40,10 @@ func (s *Store) DeliveryWork(ctx context.Context, due time.Time) ([]*WorkItem, e
 				AND (p.polled_at IS NULL OR p.polled_at <= $1))))
 			OR (state = 'review' AND turn_attempt_id IS NOT DISTINCT FROM synced_attempt_id
 				AND NOT EXISTS (SELECT 1 FROM pull_request p WHERE p.work_item_id = w.id)
-				AND NOT EXISTS (SELECT 1 FROM activation_followup f WHERE f.issue_id = w.issue_id))
+				AND NOT EXISTS (SELECT 1 FROM activation_followup f WHERE f.issue_id = w.issue_id)
+				-- A queued re-delegation resumes the item; a stop would fail it.
+				AND NOT EXISTS (SELECT 1 FROM run r WHERE r.issue_id = w.issue_id
+					AND r.state NOT IN ('closed', 'stale')))
 			OR (state = 'done' AND turn_attempt_id IS DISTINCT FROM synced_attempt_id)
 			OR (state = 'stopped' AND pr_create_check_at <= $1)
 			OR (state = 'stopped' AND EXISTS (
