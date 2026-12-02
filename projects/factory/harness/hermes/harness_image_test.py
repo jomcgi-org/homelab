@@ -870,7 +870,7 @@ def test_a2a_turn_through_packaged_runner(rootfs):
             "--pid",
             "--fork",
             "--kill-child",
-            "--mount-proc",
+            f"--mount-proc={rootfs / 'proc'}",
             sys.executable,
             "-c",
             "import runpy, sys; from pathlib import Path; "
@@ -892,9 +892,13 @@ def _run_isolated_turn(rootfs: Path):
         current = fcntl.ioctl(sock, 0x8913, request)
         flags = struct.unpack_from("H", current, 16)[0]
         fcntl.ioctl(sock, 0x8914, struct.pack("16sH22x", b"lo", flags | 1))
-    low_port = Path("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+    low_port = rootfs / "proc/sys/net/ipv4/ip_unprivileged_port_start"
     if int(low_port.read_text()) > 80:
         low_port.write_text("80")
+    # OCI supplies a character device. Python subprocess.DEVNULL opens it
+    # read/write even when redirecting only stdout or stderr. This bind
+    # mount lives only in the mount namespace created by --mount-proc.
+    subprocess.run(["mount", "--bind", "/dev/null", rootfs / "dev/null"], check=True)
     store = _TaskStore()
     _FakeModel.calls.clear()
     with (
