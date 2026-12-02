@@ -20,6 +20,8 @@ import os
 import re
 import signal
 import subprocess
+import sys
+import tempfile
 from typing import Protocol
 
 SANDBOX_ENV = "INTSEC_SANDBOX"
@@ -33,6 +35,7 @@ AGENT_ENV_KEEP = {
     "ANTHROPIC_BASE_URL",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_CONFIG_DIR",
+    "DISABLE_UPDATES",
     "HTTPS_PROXY",
     "https_proxy",
     "NO_PROXY",
@@ -60,10 +63,26 @@ class AgentError(RuntimeError):
     """An agent run failed. The pipeline must not report it as a clean run."""
 
 
+# The tail of an agent's stderr that a failure message quotes.
+STDERR_TAIL = 400
+
+
 def agent_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in AGENT_ENV_KEEP}
-    env.update(CLAUDECODE="", **({SANDBOX_ENV: "1"} if sandboxed() else {}))
+    env.update(CLAUDECODE="")
+    if sandboxed():
+        # Substrate runs the sandbox's processes as root, and Claude Code
+        # refuses bypassPermissions as root unless IS_SANDBOX=1.
+        env.update({SANDBOX_ENV: "1", "IS_SANDBOX": "1"})
     return env
+
+
+def _stderr_tail(f) -> str:
+    """The stream's last STDERR_TAIL characters as one line, also logged."""
+    f.seek(0)
+    text = f.read()
+    sys.stderr.write(text)
+    return " ".join(text.split())[-STDERR_TAIL:]
 
 
 class Backend(Protocol):
@@ -167,7 +186,8 @@ class ClaudeCLI:
         ]
         for d in self.plugin_dirs:
             cmd += ["--plugin-dir", d]
-        cmd.append(prompt)
+        # The prompt goes on stdin: a find prompt lists every changed file,
+        # and one argv string stops at 128 KiB (MAX_ARG_STRLEN).
 
         self._runs += 1
         transcript = None
@@ -178,42 +198,54 @@ class ClaudeCLI:
         env = agent_env()
         messages: list[dict] = []
         result: dict | None = None
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=workdir,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                text=True,
-            )
-            assert proc.stdout
-            for line in proc.stdout:
-                line = line.strip()
-                if not line:
-                    continue
+        with tempfile.TemporaryFile(mode="w+", errors="replace") as stderr:
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=workdir,
+                    env=env,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=stderr,
+                    text=True,
+                )
+                assert proc.stdin and proc.stdout
                 try:
-                    msg = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                messages.append(msg)
+                    proc.stdin.write(prompt)
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass  # It exited early; rc and stderr say why.
+                for line in proc.stdout:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        msg = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    messages.append(msg)
+                    if transcript:
+                        transcript.write(line + "\n")
+                        transcript.flush()
+                    if msg.get("type") == "result":
+                        # Background tasks can keep the stream open after the
+                        # result, so stop on the first result.
+                        result = msg
+                        proc.terminate()
+                        break
+                rc = proc.wait()
+                why = _stderr_tail(stderr)
+            finally:
                 if transcript:
-                    transcript.write(line + "\n")
-                    transcript.flush()
-                if msg.get("type") == "result":
-                    # Background tasks can keep the stream open after the
-                    # result, so stop on the first result.
-                    result = msg
-                    proc.terminate()
-                    break
-            rc = proc.wait()
-        finally:
-            if transcript:
-                transcript.close()
+                    transcript.close()
+        why = f": {why}" if why else ""
         if result is None:
-            raise AgentError(f"{role} agent exited rc={rc} without a result")
+            raise AgentError(f"{role} agent exited rc={rc} without a result{why}")
         if result.get("is_error"):
-            raise AgentError(f"{role} agent failed: {result.get('subtype')}")
+            # An API error is in the result text, not on stderr.
+            text = " ".join(str(result.get("result") or "").split())[-STDERR_TAIL:]
+            why = f": {text}" if text else why
+            raise AgentError(f"{role} agent failed: {result.get('subtype')}{why}")
         if rc not in (0, -signal.SIGTERM):
-            raise AgentError(f"{role} agent exited rc={rc}")
+            raise AgentError(f"{role} agent exited rc={rc}{why}")
         return find_tagged_message(messages, tag)

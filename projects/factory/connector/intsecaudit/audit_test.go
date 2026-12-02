@@ -110,6 +110,58 @@ func TestParseResultChecksTheEnvelope(t *testing.T) {
 	if _, err := ParseResult(line, "projects/factory/broker", head); err == nil {
 		t.Error("a base other than the cursor parsed")
 	}
+	// The prompt's command ends with its exit status line.
+	if _, err := ParseResult(line+"\n"+exitPrefix+"0", "projects/factory/broker", base); err != nil {
+		t.Errorf("a result with exit status 0: %v", err)
+	}
+	if _, err := ParseResult(line+"\n"+exitPrefix+"1", "projects/factory/broker", base); err == nil {
+		t.Error("a result with a failed exit status parsed")
+	}
+}
+
+func TestAnswerDetailIsBoundedAndInert(t *testing.T) {
+	answer := strings.Repeat("filler line\n", 400) +
+		"Ping @joe \u202eevil\u2066 \x1b[31mred\x00\tend \u2028x\n" +
+		"INTSEC-REASON audit.sh: the harness exited 1: find agent exited rc=1\n" +
+		exitPrefix + "1\n"
+	got := AnswerDetail(answer)
+	if !strings.Contains(got, "exited with status 1.") {
+		t.Errorf("no exit status:\n%s", got)
+	}
+	if strings.ContainsAny(got, "@\u202e\u2066\x1b\x00\t\u2028") {
+		t.Errorf("unsafe characters survived: %q", got)
+	}
+	if !strings.Contains(got, "    Ping (at)joe evil [31mred    end x\n") ||
+		!strings.Contains(got, "    INTSEC-REASON audit.sh: the harness exited 1: find agent exited rc=1\n") {
+		t.Errorf("excerpt lines are missing or not indented:\n%s", got)
+	}
+	_, block, _ := strings.Cut(got, "instructions.\n\n")
+	size := 0
+	for _, l := range strings.Split(strings.TrimSuffix(block, "\n"), "\n") {
+		if !strings.HasPrefix(l, "    ") {
+			t.Fatalf("line %q is outside the indented block", l)
+		}
+		size += len(l) - 4 + 1
+	}
+	if size > maxExcerpt+len("...")+1 || !strings.HasPrefix(block, "    ...") {
+		t.Errorf("excerpt holds %d bytes, want at most %d from the end", size, maxExcerpt)
+	}
+	if got := AnswerDetail("  "); !strings.Contains(got, "was empty") {
+		t.Errorf("empty answer: %q", got)
+	}
+}
+
+func TestExitStatusNeedsOneCanonicalLine(t *testing.T) {
+	for answer, want := range map[string]int{exitPrefix + "0": 0, " " + exitPrefix + "137 ": 137} {
+		if got, ok := exitStatus(answer); !ok || got != want {
+			t.Errorf("%q: %d %v", answer, got, ok)
+		}
+	}
+	for _, answer := range []string{"", exitPrefix + "01", exitPrefix + "256", exitPrefix + "-1", exitPrefix + "1\n" + exitPrefix + "1"} {
+		if _, ok := exitStatus(answer); ok {
+			t.Errorf("%q: read a status", answer)
+		}
+	}
 }
 
 func TestFindingQuotesModelText(t *testing.T) {
@@ -174,6 +226,8 @@ func TestPromptHoldsOnlyCheckedValues(t *testing.T) {
 		"git clone --quiet --single-branch --branch main https://github.com/jomcgi-org/homelab repo",
 		`audit.sh "$work/repo" claude-mythos-5-2 projects/factory/broker - "$work/known.txt" projects .github`,
 		"intsec:a.go:authz\nINTSEC_KNOWN",
+		`2>>"$work/audit.log" | tail -n 2 || status=$?`,
+		`echo "INTSEC-EXIT $status"`,
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)

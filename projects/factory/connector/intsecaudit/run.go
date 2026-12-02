@@ -112,18 +112,22 @@ func (j *Job) Run(ctx context.Context) error {
 	}
 	answer, failure := j.session(ctx, deadline, j.Config.Prompt(subsystem, cursor.Head, fps))
 	var env *Envelope
+	detail := ""
 	if failure == "" {
 		env, err = ParseResult(answer, subsystem, cursor.Head)
 		if err != nil {
 			j.Log.WarnContext(ctx, "intsec-audit result rejected", "error", err)
 			failure = "the session's result did not pass the job's checks"
+			// The transcript is out of the job's reach, so the comment
+			// keeps the end of the answer for diagnosis.
+			detail = AnswerDetail(answer)
 		}
 	}
 	if failure != "" {
 		// A fresh context: the run's may have ended, and this record matters.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if err := j.Tracker.Comment(cctx, parent, FailedComment(subsystem, failure)); err != nil {
+		if err := j.Tracker.Comment(cctx, parent, FailedComment(subsystem, failure)+detail); err != nil {
 			j.Log.WarnContext(ctx, "intsec-audit failure comment", "error", err)
 		}
 		return errors.New("intsec-audit: " + failure)

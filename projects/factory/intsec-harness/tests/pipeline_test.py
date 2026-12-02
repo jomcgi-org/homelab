@@ -290,14 +290,18 @@ def _assistant(text: str) -> dict:
 OK_RESULT = {"type": "result", "subtype": "success", "is_error": False}
 
 
-def _fake_claude(tmp_path: Path, lines: list[dict], rc: int = 0) -> Path:
-    """A fake `claude` that records argv and env, then prints a stream."""
+def _fake_claude(
+    tmp_path: Path, lines: list[dict], rc: int = 0, stderr: str = ""
+) -> Path:
+    """A fake `claude` that records argv, env and stdin, then prints a stream."""
     fake = tmp_path / "claude"
     stream = "\n".join(json.dumps(m) for m in lines)
     fake.write_text(
         "#!/bin/sh\n"
         f"printf '%s\\n' \"$@\" > {tmp_path}/argv\n"
         f"env > {tmp_path}/env\n"
+        f"cat > {tmp_path}/stdin\n"
+        f"printf '%s\\n' '{stderr}' >&2\n"
         f"cat <<'EOF'\n{stream}\nEOF\n"
         f"exit {rc}\n"
     )
@@ -332,7 +336,9 @@ def test_claude_cli_backend_returns_the_tagged_message(tmp_path, monkeypatch):
     argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[argv.index("--model") + 1] == "claude-mythos-5-2"
     assert argv[argv.index("--plugin-dir") + 1] == "/skills/a"
-    assert argv[-1] == "the prompt"
+    # The prompt goes on stdin, so its size has no argv limit.
+    assert "the prompt" not in argv
+    assert (tmp_path / "stdin").read_text() == "the prompt"
     assert len(list((tmp_path / "t").iterdir())) == 1
     # The agent gets only the allowlisted environment.
     env = (tmp_path / "env").read_text()
@@ -355,9 +361,31 @@ def test_claude_cli_backend_returns_the_tagged_message(tmp_path, monkeypatch):
 def test_claude_cli_backend_raises_on_a_failed_run(tmp_path, lines, rc, why):
     from intsec_harness.agent import AgentError
 
-    backend = _cli(tmp_path, _fake_claude(tmp_path, lines, rc))
-    with pytest.raises(AgentError, match=why):
+    backend = _cli(tmp_path, _fake_claude(tmp_path, lines, rc, stderr="boom here"))
+    # The error quotes the agent's stderr, so audit.sh can report the cause.
+    with pytest.raises(AgentError, match=f"{why}.*boom here"):
         backend("grade", "p", str(tmp_path), "verdict")
+
+
+def test_sandboxed_agents_get_is_sandbox(tmp_path, monkeypatch):
+    # Substrate runs the sandbox as root; Claude Code refuses
+    # bypassPermissions as root without IS_SANDBOX=1.
+    monkeypatch.setenv("INTSEC_SANDBOX", "1")
+    monkeypatch.delenv("IS_SANDBOX", raising=False)
+    backend = _cli(tmp_path, _fake_claude(tmp_path, [_assistant("x"), OK_RESULT]))
+    backend("grade", "p", str(tmp_path), "verdict")
+    env = (tmp_path / "env").read_text().splitlines()
+    assert "IS_SANDBOX=1" in env
+    argv = (tmp_path / "argv").read_text().splitlines()
+    assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+
+
+def test_unsandboxed_agents_do_not_get_is_sandbox(tmp_path, monkeypatch):
+    monkeypatch.delenv("INTSEC_SANDBOX", raising=False)
+    monkeypatch.setenv("IS_SANDBOX", "1")
+    backend = _cli(tmp_path, _fake_claude(tmp_path, [_assistant("x"), OK_RESULT]))
+    backend("grade", "p", str(tmp_path), "verdict")
+    assert "IS_SANDBOX" not in (tmp_path / "env").read_text()
 
 
 @pytest.mark.parametrize(
