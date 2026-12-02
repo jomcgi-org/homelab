@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ci-diff-manifests.sh — Render Helm manifests from main and PR, diff with dyff,
+# ci-diff-manifests.sh — Render application manifests from main and PR, diff with dyff,
 # post a PR comment with collapsible sections per changed app.
 #
 # Usage: ./bazel/helm/ci-diff-manifests.sh
@@ -9,354 +9,12 @@
 
 set -euo pipefail
 
-main() {
+render_tree() {
+	python3 "${BASH_SOURCE[0]%/*}/render-applications.py" "$1" "$2" "$HELM" "$KUSTOMIZE" "$YQ" || exit 1
+}
 
-	REPO_ROOT="$(git rev-parse --show-toplevel)"
-	cd "$REPO_ROOT"
-
-	# ── Configuration ──────────────────────────────────────────────────
-	COMMENT_MARKER="<!-- helm-manifest-diff -->"
-	# GitHub rejects a comment over 65536 characters. Each app's diff is cut
-	# at MAX_APP_DIFF_CHARS, and apps after MAX_BODY_CHARS are only named.
-	MAX_APP_DIFF_CHARS=10000
-	MAX_BODY_CHARS=50000
-	OMITTED=""
-	MAIN_REF="origin/main"
-	TMPDIR_BASE=$(mktemp -d)
-	MAIN_RENDER_DIR="$TMPDIR_BASE/main"
-	PR_RENDER_DIR="$TMPDIR_BASE/pr"
-	MAIN_TREE_DIR="$TMPDIR_BASE/main-tree"
-	mkdir -p "$MAIN_RENDER_DIR" "$PR_RENDER_DIR" "$MAIN_TREE_DIR"
-
-	trap 'rm -rf "$TMPDIR_BASE"' EXIT
-
-	# ── Phase 1: Setup tools ──────────────────────────────────────────
-	echo "==> Building tools..."
-	# --config=ci is REQUIRED: it disables the shared ~/.cache disk cache
-	# (.bazelrc `build:ci --disk_cache=`). BuildBuddy's workflow pool is
-	# mixed-arch, so a plain build pulls a wrong-arch helm/dyff/gh out of that
-	# cross-arch-contaminated disk cache and it dies with "cannot execute binary
-	# file: Exec format error" (why the manifest comment never posted).
-	#
-	# Capture the whole build log instead of piping into `tail -1` (#4749):
-	# one line of a bazel failure is rarely the useful line, and a failed
-	# build must be reported AS a build failure, never fall through to the
-	# missing-tool error below.
-	TOOL_BUILD_LOG="$TMPDIR_BASE/tool-build.log"
-	if ! bazel build @multitool//tools/helm @multitool//tools/dyff @multitool//tools/gh @multitool//tools/yq --config=ci >"$TOOL_BUILD_LOG" 2>&1; then
-		echo "ERROR: tool build FAILED (bazel exited non-zero), full output:"
-		cat "$TOOL_BUILD_LOG"
-		exit 1
-	fi
-	tail -1 "$TOOL_BUILD_LOG"
-	BAZEL_BIN="$(git rev-parse --show-toplevel)/bazel-bin"
-
-	# Resolve tool paths from the build that just ran (#4749). Walking the
-	# bazel-bin convenience symlink can miss freshly built tools when the
-	# symlink points at a different output base than --config=ci wrote to,
-	# which surfaced as "DYFF not found in bazel-bin" after a SUCCESSFUL
-	# build. cquery reports the artifacts that build produced; its paths are
-	# exec-root-relative, so resolve them against the exec root derived from
-	# the symlink chain, then workspace-relative (bazel-out/... resolves via
-	# the bazel-out symlink).
-	EXEC_ROOT=""
-	if [ -L "$BAZEL_BIN" ]; then
-		# <ws>/bazel-bin -> <output_base>/execroot/<ws>/bazel-out/<cfg>/bin,
-		# so the exec root sits two directory levels up the link target.
-		EXEC_ROOT="$(dirname "$(dirname "$(readlink "$BAZEL_BIN")")")"
-	fi
-
-	resolve_tool() {
-		local label="$1" rel
-		while IFS= read -r rel; do
-			[ -n "$rel" ] || continue
-			case "$rel" in
-			/*)
-				if [ -f "$rel" ] && [ -x "$rel" ]; then
-					printf '%s\n' "$rel"
-					return 0
-				fi
-				;;
-			*)
-				if [ -n "$EXEC_ROOT" ] && [ -f "$EXEC_ROOT/$rel" ] && [ -x "$EXEC_ROOT/$rel" ]; then
-					printf '%s\n' "$EXEC_ROOT/$rel"
-					return 0
-				fi
-				if [ -f "$REPO_ROOT/$rel" ] && [ -x "$REPO_ROOT/$rel" ]; then
-					printf '%s\n' "$REPO_ROOT/$rel"
-					return 0
-				fi
-				;;
-			esac
-		done < <(bazel cquery --config=ci --output=files "$label" 2>/dev/null || true)
-		return 1
-	}
-
-	# Legacy fallback, kept only as insurance in case cquery misbehaves where
-	# `bazel info` already does in this environment. Same walk as pre-#4749.
-	fallback_find_tool() {
-		find -L "$BAZEL_BIN/external" -name "$1" -type f -perm /111 2>/dev/null | head -1
-	}
-
-	HELM=$(resolve_tool "@multitool//tools/helm" || true)
-	DYFF=$(resolve_tool "@multitool//tools/dyff" || true)
-	GH=$(resolve_tool "@multitool//tools/gh" || true)
-	YQ=$(resolve_tool "@multitool//tools/yq" || true)
-	if [ -z "$HELM" ]; then HELM=$(fallback_find_tool "helm"); fi
-	if [ -z "$DYFF" ]; then DYFF=$(fallback_find_tool "dyff"); fi
-	if [ -z "$GH" ]; then GH=$(fallback_find_tool "gh"); fi
-	if [ -z "$YQ" ]; then YQ=$(fallback_find_tool "yq"); fi
-
-	for tool_name in HELM DYFF GH YQ; do
-		tool_path="${!tool_name}"
-		if [ -z "$tool_path" ]; then
-			lower_name="$(printf '%s' "$tool_name" | tr '[:upper:]' '[:lower:]')"
-			echo "ERROR: $tool_name not found after a successful tool build"
-			echo "(lookup failure, NOT a build failure; see #4749)"
-			ls -la "$BAZEL_BIN" || true
-			find -L "$BAZEL_BIN/external" -maxdepth 3 -name "*$lower_name*" || true
-			echo "--- cquery said ---"
-			bazel cquery --config=ci --output=files "@multitool//tools/$lower_name" || true
-			exit 1
-		fi
-		echo "  $tool_name: $tool_path"
-	done
-
-	# Authenticate gh with GHCR_TOKEN (also used for GitHub API)
-	export GH_TOKEN="${GHCR_TOKEN:-}"
-	if [ -z "$GH_TOKEN" ]; then
-		echo "WARNING: GHCR_TOKEN not set, PR comment will be skipped"
-	fi
-
-	# ── Phase 2: Discover applications ────────────────────────────────
-	echo ""
-	echo "==> Discovering ArgoCD applications..."
-
-	# parse_app extracts helm config from an application.yaml file.
-	# Outputs: release_name|chart_path|namespace|values_file1,values_file2,...
-	parse_app() {
-		local app_file="$1"
-
-		if grep -q 'sources:' "$app_file" 2>/dev/null; then
-			parse_published_app "$app_file"
-			return
-		fi
-
-		# Extract fields using grep/awk — these are simple structured YAML
-		local chart_path release_name namespace
-		chart_path=$(grep '^\s*path:' "$app_file" | head -1 | awk '{print $2}' | tr -d '"')
-		release_name=$(grep '^\s*releaseName:' "$app_file" | head -1 | awk '{print $2}' | tr -d '"')
-		namespace=$(awk '/destination:/{found=1} found && /namespace:/{print $2; exit}' "$app_file" | tr -d '"')
-
-		# Fallback: release_name defaults to metadata.name
-		if [ -z "$release_name" ]; then
-			release_name=$(awk '/^metadata:/{found=1} found && /name:/{print $2; exit}' "$app_file" | tr -d '"')
-		fi
-
-		# Extract values files (lines under helm.valueFiles)
-		local values_csv=""
-		local in_values=false
-		while IFS= read -r line; do
-			if echo "$line" | grep -q 'valueFiles:'; then
-				in_values=true
-				continue
-			fi
-			if $in_values; then
-				# Stop at next non-list-item line
-				if echo "$line" | grep -qE '^\s*-\s'; then
-					local vf
-					vf=$(echo "$line" | sed 's/^[[:space:]]*-[[:space:]]*//' | tr -d '"' | xargs)
-					if [ -n "$values_csv" ]; then
-						values_csv="$values_csv,$vf"
-					else
-						values_csv="$vf"
-					fi
-				else
-					in_values=false
-				fi
-			fi
-		done <"$app_file"
-
-		if [ -z "$chart_path" ] || [ -z "$namespace" ]; then
-			return
-		fi
-
-		echo "${release_name}|${chart_path}|${namespace}|${values_csv}"
-	}
-
-	# parse_published_app handles a multi-source app that deploys a chart CI
-	# publishes from this repository (ghcr.io/jomcgi/homelab/charts), with its
-	# values from `$values/` refs. It renders the chart's source directory, as
-	# the factory's render lock did before (HOME-1314), so the PR comment shows
-	# what ArgoCD will apply. Other multi-source apps (upstream charts, inline
-	# valuesObject or parameters) are skipped.
-	parse_published_app() {
-		local app_file="$1"
-		local charts chart_name source
-		charts=$("$YQ" -r '.spec.sources[] | select(.repoURL == "ghcr.io/jomcgi/homelab/charts") | .chart' "$app_file" 2>/dev/null) || return 0
-		[ "$(printf '%s\n' "$charts" | grep -c .)" -eq 1 ] || return 0
-		chart_name="$charts"
-		source='.spec.sources[] | select(.repoURL == "ghcr.io/jomcgi/homelab/charts")'
-		if [ -n "$("$YQ" -r "$source | .helm | (.valuesObject // .values // .parameters // \"\")" "$app_file")" ]; then
-			return 0
-		fi
-
-		# The chart's source is the one Chart.yaml in projects/ with that name.
-		local chart_files chart_path
-		chart_files=$(find projects -name Chart.yaml -not -path "*/charts/*" -print0 |
-			xargs -0 grep -lx "name: ${chart_name}" || true)
-		[ "$(printf '%s\n' "$chart_files" | grep -c .)" -eq 1 ] || return 0
-		chart_path=$(dirname "$chart_files")
-
-		local release_name namespace
-		release_name=$("$YQ" -r "$source | .helm.releaseName // \"\"" "$app_file")
-		[ -n "$release_name" ] || release_name=$("$YQ" -r '.metadata.name' "$app_file")
-		namespace=$("$YQ" -r '.spec.destination.namespace // ""' "$app_file")
-		[ -n "$namespace" ] || return 0
-
-		# render_app resolves values files against the chart directory.
-		local values_csv="" vf
-		while IFS= read -r vf; do
-			[ -n "$vf" ] || continue
-			case "$vf" in
-			'$values/'*) vf=$(realpath -m --relative-to="$chart_path" "${vf#\$values/}") ;;
-			*) return 0 ;;
-			esac
-			values_csv="${values_csv:+$values_csv,}$vf"
-		done < <("$YQ" -r "$source | .helm.valueFiles[]?" "$app_file")
-
-		echo "${release_name}|${chart_path}|${namespace}|${values_csv}"
-	}
-
-	# Collect all apps
-	APPS=()
-	while IFS= read -r app_file; do
-		result=$(parse_app "$app_file")
-		if [ -n "$result" ]; then
-			APPS+=("$result")
-		fi
-	done < <(find projects -name "application.yaml" \
-		-not -path "*/charts/*" | sort)
-
-	echo "  Found ${#APPS[@]} application(s)"
-
-	# ── Phase 3: Render from main ─────────────────────────────────────
-	# Ensure we have the main ref
-	git fetch origin main --quiet 2>/dev/null || true
-	# Compare with the merge base, so a PR behind main shows only its own
-	# changes. A shallow clone with no merge base falls back to main's tip.
-	MAIN_REF=$(git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
-
-	echo ""
-	echo "==> Rendering manifests from $MAIN_REF..."
-
-	render_app() {
-		local helm_bin="$1" output_dir="$2" tree_root="$3"
-		local app_spec="$4"
-
-		IFS='|' read -r release_name chart_path namespace values_csv <<<"$app_spec"
-
-		local chart_full_path="$tree_root/$chart_path"
-		if [ ! -d "$chart_full_path" ]; then
-			echo "  SKIP $release_name (chart dir not found: $chart_path)"
-			return 1
-		fi
-
-		# Build values args
-		local values_args=()
-		if [ -n "$values_csv" ]; then
-			IFS=',' read -ra vfiles <<<"$values_csv"
-			for vf in "${vfiles[@]}"; do
-				# Resolve relative to chart path
-				local resolved="$tree_root/$chart_path/$vf"
-				if [ -f "$resolved" ]; then
-					values_args+=(--values "$resolved")
-				else
-					echo "  WARNING: values file not found: $chart_path/$vf"
-				fi
-			done
-		fi
-
-		local output_file="$output_dir/${release_name}.yaml"
-		local helm_stderr
-		helm_stderr=$(mktemp)
-		if "$helm_bin" template "$release_name" "$chart_full_path" \
-			--namespace "$namespace" \
-			"${values_args[@]}" \
-			>"$output_file" 2>"$helm_stderr"; then
-			rm -f "$helm_stderr"
-			return 0
-		else
-			echo "  ERROR rendering $release_name:" >&2
-			cat "$helm_stderr" >&2
-			rm -f "$output_file" "$helm_stderr"
-			return 1
-		fi
-	}
-
-	# Reconstruct main tree using git show
-	# We need chart dirs and values files referenced by the apps (which may be outside the chart path)
-	reconstruct_main_tree() {
-		for app_spec in "${APPS[@]}"; do
-			IFS='|' read -r release_name chart_path namespace values_csv <<<"$app_spec"
-
-			# Get list of files in the chart path from main
-			local files
-			files=$(git ls-tree -r --name-only "$MAIN_REF" -- "$chart_path" 2>/dev/null) || continue
-
-			while IFS= read -r file; do
-				local dest="$MAIN_TREE_DIR/$file"
-				mkdir -p "$(dirname "$dest")"
-				git show "$MAIN_REF:$file" >"$dest" 2>/dev/null || true
-			done <<<"$files"
-
-			# Also fetch values files that may be outside the chart path (e.g. ../deploy/values.yaml)
-			if [ -n "$values_csv" ]; then
-				IFS=',' read -ra vfiles <<<"$values_csv"
-				for vf in "${vfiles[@]}"; do
-					# Resolve relative path from chart_path
-					local resolved
-					resolved=$(cd "$REPO_ROOT" && realpath -m --relative-to=. "$chart_path/$vf" 2>/dev/null) || continue
-					local dest="$MAIN_TREE_DIR/$resolved"
-					if [ ! -f "$dest" ]; then
-						mkdir -p "$(dirname "$dest")"
-						git show "$MAIN_REF:$resolved" >"$dest" 2>/dev/null || true
-					fi
-				done
-			fi
-		done
-	}
-
-	reconstruct_main_tree
-
-	main_ok=0
-	main_fail=0
-	for app_spec in "${APPS[@]}"; do
-		IFS='|' read -r release_name _ _ _ <<<"$app_spec"
-		if render_app "$HELM" "$MAIN_RENDER_DIR" "$MAIN_TREE_DIR" "$app_spec"; then
-			main_ok=$((main_ok + 1))
-		else
-			main_fail=$((main_fail + 1))
-		fi
-	done
-	echo "  Rendered: $main_ok ok, $main_fail failed/skipped"
-
-	# ── Phase 4: Render from PR ───────────────────────────────────────
-	echo ""
-	echo "==> Rendering manifests from PR branch..."
-
-	pr_ok=0
-	pr_fail=0
-	for app_spec in "${APPS[@]}"; do
-		IFS='|' read -r release_name _ _ _ <<<"$app_spec"
-		if render_app "$HELM" "$PR_RENDER_DIR" "$REPO_ROOT" "$app_spec"; then
-			pr_ok=$((pr_ok + 1))
-		else
-			pr_fail=$((pr_fail + 1))
-		fi
-	done
-	echo "  Rendered: $pr_ok ok, $pr_fail failed/skipped"
-
+check_duplicate_envs() {
+	local pr_file main_file release_name
 	# ── Phase 5: Validate no new duplicate env vars ───────────────────
 	echo ""
 	echo "==> Checking for duplicate env var names introduced by this PR..."
@@ -415,10 +73,10 @@ main() {
 	}
 
 	env_check_failed=0
-	for app_spec in "${APPS[@]}"; do
-		IFS='|' read -r release_name _ _ _ <<<"$app_spec"
+	for pr_file in "$PR_RENDER_DIR"/*.yaml; do
+		[ -f "$pr_file" ] || continue
+		release_name=$(basename "$pr_file" .yaml)
 
-		pr_file="$PR_RENDER_DIR/${release_name}.yaml"
 		main_file="$MAIN_RENDER_DIR/${release_name}.yaml"
 
 		pr_dupes=$(find_duplicate_envs "$pr_file") || true
@@ -459,6 +117,136 @@ main() {
 	fi
 	echo "  No new duplicate env var names introduced."
 
+}
+
+main() {
+
+	REPO_ROOT="$(git rev-parse --show-toplevel)"
+	cd "$REPO_ROOT"
+
+	# ── Configuration ──────────────────────────────────────────────────
+	COMMENT_MARKER="<!-- helm-manifest-diff -->"
+	# GitHub rejects a comment over 65536 characters. Each app's diff is cut
+	# at MAX_APP_DIFF_CHARS, and apps after MAX_BODY_CHARS are only named.
+	MAX_APP_DIFF_CHARS=10000
+	MAX_BODY_CHARS=50000
+	OMITTED=""
+	MAIN_REF="origin/main"
+
+	TMPDIR_BASE=$(mktemp -d)
+	MAIN_RENDER_DIR="$TMPDIR_BASE/main"
+	PR_RENDER_DIR="$TMPDIR_BASE/pr"
+	MAIN_TREE_DIR="$TMPDIR_BASE/main-tree"
+	mkdir -p "$MAIN_RENDER_DIR" "$PR_RENDER_DIR" "$MAIN_TREE_DIR"
+
+	trap 'rm -rf "$TMPDIR_BASE"' EXIT
+
+	# ── Phase 1: Setup tools ──────────────────────────────────────────
+	echo "==> Building tools..."
+	# --config=ci is REQUIRED: it disables the shared ~/.cache disk cache
+	# (.bazelrc `build:ci --disk_cache=`). BuildBuddy's workflow pool is
+	# mixed-arch, so a plain build pulls a wrong-arch helm/dyff/gh out of that
+	# cross-arch-contaminated disk cache and it dies with "cannot execute binary
+	# file: Exec format error" (why the manifest comment never posted).
+	#
+	# Capture the whole build log instead of piping into `tail -1` (#4749):
+	# one line of a bazel failure is rarely the useful line, and a failed
+	# build must be reported AS a build failure, never fall through to the
+	# missing-tool error below.
+	TOOL_BUILD_LOG="$TMPDIR_BASE/tool-build.log"
+	if ! bazel build @multitool//tools/kustomize @multitool//tools/helm @multitool//tools/dyff @multitool//tools/gh @multitool//tools/yq --config=ci >"$TOOL_BUILD_LOG" 2>&1; then
+		echo "ERROR: tool build FAILED (bazel exited non-zero), full output:"
+		cat "$TOOL_BUILD_LOG"
+		exit 1
+	fi
+	tail -1 "$TOOL_BUILD_LOG"
+	BAZEL_BIN="$(git rev-parse --show-toplevel)/bazel-bin"
+
+	# Resolve tool paths from the build that just ran (#4749). Walking the
+	# bazel-bin convenience symlink can miss freshly built tools when the
+	# symlink points at a different output base than --config=ci wrote to,
+	# which surfaced as "DYFF not found in bazel-bin" after a SUCCESSFUL
+	# build. cquery reports the artifacts that build produced; its paths are
+	# exec-root-relative, so resolve them against the exec root derived from
+	# the symlink chain, then workspace-relative (bazel-out/... resolves via
+	# the bazel-out symlink).
+	EXEC_ROOT=""
+	if [ -L "$BAZEL_BIN" ]; then
+		# <ws>/bazel-bin -> <output_base>/execroot/<ws>/bazel-out/<cfg>/bin,
+		# so the exec root sits two directory levels up the link target.
+		EXEC_ROOT="$(dirname "$(dirname "$(readlink "$BAZEL_BIN")")")"
+	fi
+
+	resolve_tool() {
+		local label="$1" rel
+		while IFS= read -r rel; do
+			[ -n "$rel" ] || continue
+			case "$rel" in
+			/*)
+				if [ -f "$rel" ] && [ -x "$rel" ]; then
+					printf '%s\n' "$rel"
+					return 0
+				fi
+				;;
+			*)
+				if [ -n "$EXEC_ROOT" ] && [ -f "$EXEC_ROOT/$rel" ] && [ -x "$EXEC_ROOT/$rel" ]; then
+					printf '%s\n' "$EXEC_ROOT/$rel"
+					return 0
+				fi
+				if [ -f "$REPO_ROOT/$rel" ] && [ -x "$REPO_ROOT/$rel" ]; then
+					printf '%s\n' "$REPO_ROOT/$rel"
+					return 0
+				fi
+				;;
+			esac
+		done < <(bazel cquery --config=ci --output=files "$label" 2>/dev/null || true)
+		return 1
+	}
+
+	# Legacy fallback, kept only as insurance in case cquery misbehaves where
+	# `bazel info` already does in this environment. Same walk as pre-#4749.
+	fallback_find_tool() {
+		find -L "$BAZEL_BIN/external" -name "$1" -type f -perm /111 2>/dev/null | head -1
+	}
+
+	KUSTOMIZE=$(resolve_tool "@multitool//tools/kustomize" || fallback_find_tool kustomize)
+	HELM=$(resolve_tool "@multitool//tools/helm" || true)
+	DYFF=$(resolve_tool "@multitool//tools/dyff" || true)
+	GH=$(resolve_tool "@multitool//tools/gh" || true)
+	YQ=$(resolve_tool "@multitool//tools/yq" || true)
+	if [ -z "$HELM" ]; then HELM=$(fallback_find_tool "helm"); fi
+	if [ -z "$DYFF" ]; then DYFF=$(fallback_find_tool "dyff"); fi
+	if [ -z "$GH" ]; then GH=$(fallback_find_tool "gh"); fi
+	if [ -z "$YQ" ]; then YQ=$(fallback_find_tool "yq"); fi
+
+	for tool_name in HELM KUSTOMIZE DYFF GH YQ; do
+		tool_path="${!tool_name}"
+		if [ -z "$tool_path" ]; then
+			lower_name="$(printf '%s' "$tool_name" | tr '[:upper:]' '[:lower:]')"
+			echo "ERROR: $tool_name not found after a successful tool build"
+			echo "(lookup failure, NOT a build failure; see #4749)"
+			ls -la "$BAZEL_BIN" || true
+			find -L "$BAZEL_BIN/external" -maxdepth 3 -name "*$lower_name*" || true
+			echo "--- cquery said ---"
+			bazel cquery --config=ci --output=files "@multitool//tools/$lower_name" || true
+			exit 1
+		fi
+		echo "  $tool_name: $tool_path"
+	done
+
+	# Authenticate gh with GHCR_TOKEN (also used for GitHub API)
+	export GH_TOKEN="${GHCR_TOKEN:-}"
+	if [ -z "$GH_TOKEN" ]; then
+		echo "WARNING: GHCR_TOKEN not set, PR comment will be skipped"
+	fi
+
+	git fetch origin main --quiet || true
+	MAIN_REF=$(git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
+	# Kustomizations may refer to bases outside the Application path.
+	git archive "$MAIN_REF" | tar -x -C "$MAIN_TREE_DIR" || exit 1
+	render_tree "$MAIN_TREE_DIR" "$MAIN_RENDER_DIR"
+	render_tree "$REPO_ROOT" "$PR_RENDER_DIR"
+	check_duplicate_envs
 	# ── Phase 6: Diff and post comment ────────────────────────────────
 	echo ""
 	echo "==> Comparing manifests..."
@@ -487,8 +275,8 @@ main() {
 			"$f"
 	}
 
-	for app_spec in "${APPS[@]}"; do
-		IFS='|' read -r release_name _ _ _ <<<"$app_spec"
+	while IFS= read -r filename; do
+		release_name=${filename%.yaml}
 
 		main_file="$MAIN_RENDER_DIR/${release_name}.yaml"
 		pr_file="$PR_RENDER_DIR/${release_name}.yaml"
@@ -560,7 +348,7 @@ ${local_diff}
 
 "
 		fi
-	done
+	done < <(find "$MAIN_RENDER_DIR" "$PR_RENDER_DIR" -type f -name "*.yaml" -exec basename {} \; | sort -u)
 
 	echo ""
 	echo "  $CHANGED_COUNT of $TOTAL_COUNT application(s) have manifest changes"
@@ -638,4 +426,6 @@ ${DIFF_BODY}"
 }
 
 # Non-blocking — this is informational only, never fail the CI build
-main || echo "Manifest diff failed (non-fatal)"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+	main || echo "Manifest diff failed (non-fatal)"
+fi

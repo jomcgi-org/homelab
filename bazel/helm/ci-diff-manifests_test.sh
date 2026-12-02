@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+HELM=$(realpath "$1")
+KUSTOMIZE=$(realpath "$2")
+YQ=$(realpath "$3")
+# shellcheck source=bazel/helm/ci-diff-manifests.sh
+source "${BASH_SOURCE[0]%/*}/ci-diff-manifests.sh"
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+PR_RENDER_DIR="$root/pr"
+MAIN_RENDER_DIR="$root/main"
+mkdir -p "$PR_RENDER_DIR" "$MAIN_RENDER_DIR"
+for app in helm registry overlay unsupported; do
+	project="$root/projects/$app"
+	mkdir -p "$project/deploy"
+	src="path: projects/$app"
+	case "$app" in
+	helm | registry)
+		chart="$project"
+		if [[ $app == registry ]]; then
+			chart="$project/chart"
+			src="chart: demo"
+			echo 'label: from-deploy' >"$project/deploy/values.yaml"
+		fi
+		mkdir -p "$chart/templates"
+		printf 'apiVersion: v2\nname: demo\nversion: 1.0.0\n' >"$chart/Chart.yaml"
+		printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: {{ .Values.label | default "fixture" }}}\n' >"$chart/templates/config.yaml"
+		;;
+	overlay)
+		echo 'resources: [deployment.yaml]' >"$project/kustomization.yaml"
+		cat >"$project/deployment.yaml" <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: fixture}
+spec:
+  template:
+    spec:
+      containers:
+        - name: server
+          env: [{name: MODE, value: a}, {name: MODE, value: b}]
+EOF
+		;;
+	esac
+	cat >"$project/deploy/application.yaml" <<EOF
+kind: Application
+metadata: {name: $app}
+spec:
+  source:
+    repoURL: https://github.com/jomcgi-org/homelab.git
+    $src
+  destination: {namespace: test}
+EOF
+done
+render_tree "$root" "$PR_RENDER_DIR" >"$root/log" 2>&1
+grep -F '3 rendered, 1 skipped' "$root/log"
+grep -F 'SKIP unsupported' "$root/log"
+if grep -F 'Chart.yaml file is missing' "$root/log"; then exit 1; fi
+grep -F 'from-deploy' "$PR_RENDER_DIR/registry.yaml"
+grep -F 'fixture' "$PR_RENDER_DIR/helm.yaml"
+if (check_duplicate_envs) >"$root/guard"; then exit 1; fi
+grep -F 'duplicated: MODE' "$root/guard"

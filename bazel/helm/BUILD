@@ -4,6 +4,8 @@ load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
 # generates main-module binaries without a duplicate package-wide library.
 # gazelle:python_generation_mode file
 # gazelle:exclude **/*.bzl
+# The shell renderer invokes this source directly with python3.
+# gazelle:exclude render-applications.py
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":generation_contract_test.bzl", "helm_admissibility_consumers_test")
@@ -210,5 +212,22 @@ bzl_library(
         "//bazel/tools/oci:providers",  # keep
         "@bazel_skylib//lib:paths",  # keep
         "@rules_shell//shell:rules_bzl",  # keep
+    ],
+)
+
+sh_test(
+    name = "ci_diff_manifests_test",
+    srcs = ["ci-diff-manifests_test.sh"],
+    args = [
+        "$(rootpath @multitool//tools/helm)",
+        "$(rootpath @multitool//tools/kustomize)",
+        "$(rootpath @multitool//tools/yq)",
+    ],
+    data = [
+        "ci-diff-manifests.sh",
+        "render-applications.py",
+        "@multitool//tools/helm",
+        "@multitool//tools/kustomize",
+        "@multitool//tools/yq",
     ],
 )
