@@ -95,7 +95,7 @@ func (e *Engine) escalating(ctx context.Context, c *store.Cancellation, a *store
 	if e.sessions == nil || a.ContextID == "" {
 		return false, nil
 	}
-	if e.cfg.Now().Sub(c.RequestedAt) >= e.cfg.ForceDelete {
+	if c.RuntimeEnded || e.cfg.Now().Sub(c.RequestedAt) >= e.cfg.ForceDelete {
 		return true, nil
 	}
 	// Worker loss shortens the deadline. stepCancellation still reconciles
@@ -123,7 +123,13 @@ func (e *Engine) escalating(ctx context.Context, c *store.Cancellation, a *store
 func (e *Engine) forceDelete(ctx context.Context, c *store.Cancellation, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
 	now := e.cfg.Now()
 	if c.Requests > 0 && now.Sub(c.LastAt) < e.cfg.CancelInterval {
-		return nil
+		if !c.RuntimeEnded {
+			return nil
+		}
+		// A recent CancelTask does not delay the first delete. Space subsequent deletes as usual.
+		if deleting, err := e.st.ForceDeleting(ctx, a.ContextID); err != nil || deleting {
+			return err
+		}
 	}
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		if err := e.st.RecordForceDelete(ctx, tx, a.ContextID, wi.ID, e.w.Epoch, wi.CallerIdentity); err != nil {
@@ -214,7 +220,7 @@ func (e *Engine) revertRefused(ctx context.Context, r *store.Run, wi *store.Work
 // engineering retry (engineeringFailure). A send kagent never admitted
 // leaves the session it named, so the retry opens a fresh one; a force
 // delete already cleared it.
-func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *store.Attempt, outcome string) error {
+func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *store.Attempt, outcome string, runtimeEnded bool) error {
 	switch {
 	case !a.Open():
 		return nil
@@ -245,14 +251,20 @@ func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *sto
 		}
 		return e.failRun(ctx, tx, r, "superseded: the work item was reassigned to another agent")
 	}
-	if outcome == stepNotStarted {
+	if outcome == stepNotStarted || runtimeEnded {
 		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET session_id = NULL, updated_at = now()
 			WHERE id = $1 AND session_id = $2`, r.WorkItemID, a.ContextID); err != nil {
 			return err
 		}
 	}
 	e.log.WarnContext(ctx, "turn abandoned after its liveness lease", "run", r.ID, "attempt", a.Seq, "outcome", outcome)
-	return e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptFailed, ClassAbandoned, msg)
+	if err := e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptFailed, ClassAbandoned, msg); err != nil {
+		return err
+	}
+	if runtimeEnded {
+		return e.st.SetRunState(ctx, tx, r.ID, store.RunWaiting, "")
+	}
+	return nil
 }
 
 // leaseYields withdraws a lease_expired cancellation that has sent no
