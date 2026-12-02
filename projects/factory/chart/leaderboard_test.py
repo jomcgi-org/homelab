@@ -37,6 +37,23 @@ def test_rejects_private_fields():
         snapshot([dict(ROW, median_rounds={"title": "private"})])
 
 
+@pytest.mark.parametrize(
+    "arm", ["mandoline", "Codex-Mandoline", "astra-MANDOLINE-high"]
+)
+def test_rejects_mandoline_arms(arm):
+    with pytest.raises(ValueError, match="private arm"):
+        snapshot([ROW, dict(ROW, arm=arm)])
+
+
+def test_query_excludes_mandoline_arms():
+    sql = Path(
+        os.getenv("QUERY", Path(__file__).parent / "files/leaderboard.sql")
+    ).read_text()
+    selects = [line for line in sql.splitlines() if "WHERE arm IS NOT NULL" in line]
+    assert len(selects) == 2
+    assert all("arm !~* 'mandoline'" in line for line in selects)
+
+
 def test_publish_proposes_only_the_site_snapshot(monkeypatch):
     publish = module["publish"]
     repo = "https://api.github.com/repos/jomcgi-org/homelab"

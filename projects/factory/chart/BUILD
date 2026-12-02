@@ -301,7 +301,13 @@ filegroup(
 py_test(
     name = "leaderboard_test",
     srcs = ["leaderboard_test.py"],
-    data = ["files/leaderboard.py"],
-    env = {"SCRIPT": "$(rootpath files/leaderboard.py)"},
+    data = [
+        "files/leaderboard.py",
+        "files/leaderboard.sql",
+    ],
+    env = {
+        "SCRIPT": "$(rootpath files/leaderboard.py)",
+        "QUERY": "$(rootpath files/leaderboard.sql)",
+    },
     deps = ["@pip//pytest"],
 )

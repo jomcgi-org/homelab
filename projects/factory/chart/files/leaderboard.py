@@ -34,6 +34,9 @@ def snapshot(rows):
     for row in rows:
         if set(row) != FIELDS or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", row["arm"]):
             raise ValueError("invalid aggregate fields or arm")
+        # Mandoline is private (HOME-861); leaderboard.sql excludes it first.
+        if "mandoline" in row["arm"].lower():
+            raise ValueError("private arm")
         n, merges, reverts = (row[k] for k in ("n", "merges", "reverts"))
         if not all(type(x) is int for x in (n, merges, reverts)) or not (
             n > 0 and 0 <= reverts <= merges <= n
@@ -110,7 +113,7 @@ def publish(rows):
             dict(
                 branch=branch,
                 sha=sha,
-                message="Refresh factory outcomes",
+                message="chore(jomcgi-site): refresh factory outcomes",
                 content=base64.b64encode(data).decode(),
             ),
         )
@@ -118,7 +121,11 @@ def publish(rows):
         github(
             "/pulls",
             "POST",
-            dict(title="Refresh factory outcomes", head=branch, base="main"),
+            dict(
+                title="chore(jomcgi-site): refresh factory outcomes",
+                head=branch,
+                base="main",
+            ),
         )
 
 
