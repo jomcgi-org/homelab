@@ -168,6 +168,9 @@ type Bridge struct {
 	// Archive forgets the archive row of a message the filter refused
 	// (archive.go); nil forgets none.
 	Archive ArchiveForgetter
+	// previewTiming replaces the live message's delay and edit interval in
+	// tests; nil uses previewDelay and previewEvery.
+	previewTiming func() (delay, every time.Duration)
 	// OfferWriter writes a gloves-off offer's line on the gloves-off Agent,
 	// one stateless turn per offer (offer.go); nil uses canned lines.
 	OfferWriter Agent
@@ -502,7 +505,8 @@ func (b *Bridge) worker(ctx context.Context, q chan Message, turn func(context.C
 			return
 		case m := <-q:
 			stop := b.typing(ctx, m.ChannelID)
-			turn(ctx, m)
+			// A live message stops the indicator once its text shows.
+			turn(context.WithValue(ctx, typingKey{}, stop), m)
 			stop()
 			b.track(-1)
 		}
@@ -545,6 +549,12 @@ type turnRecord struct {
 	recall, agent, retain, reply time.Duration
 	model                        string
 	tokens                       []slog.Attr
+	// stream is "live" when the answer streamed, "fallback" when the
+	// stream failed and the turn polled, and "" when it did not stream.
+	// live is "posted" when a live message showed the answer as it was
+	// written; edits counts its edits.
+	stream, live string
+	edits        int
 }
 
 type turnRecordKey struct{}
@@ -555,6 +565,12 @@ func (r *turnRecord) log(ctx context.Context, b *Bridge, m Message) {
 		slog.String("outcome", r.outcome), slog.Int64("recall_ms", r.recall.Milliseconds()),
 		slog.Int64("agent_ms", r.agent.Milliseconds()), slog.Int64("retain_ms", r.retain.Milliseconds()),
 		slog.Int64("reply_ms", r.reply.Milliseconds()), slog.String("model", r.model),
+	}
+	if r.stream != "" {
+		fields = append(fields, slog.String("stream", r.stream))
+	}
+	if r.live != "" {
+		fields = append(fields, slog.String("live", r.live), slog.Int("live_edits", r.edits))
 	}
 	b.Log.LogAttrs(ctx, slog.LevelInfo, "discord turn", append(fields, r.tokens...)...)
 }
@@ -688,6 +704,19 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	}
 	var answer string
 	agentCtx := context.WithValue(ctx, turnRecordKey{}, &record)
+	// A server agent's answer shows in a live message while it is written
+	// (HOME-909). A gloves-off one carries the gloves-off footer in every
+	// version, as its final reply does, so it stays one-way.
+	var live *livePreview
+	if agent != nil {
+		end := time.Time{}
+		if gloves {
+			end = w.end
+		}
+		if live = b.newPreview(ctx, m, end); live != nil {
+			agentCtx = withProgress(agentCtx, live.update)
+		}
+	}
 	start := time.Now()
 	attempt := 0
 	switch {
@@ -701,6 +730,14 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
 	}
 	record.agent = time.Since(start)
+	liveID, edits := live.finish()
+	if liveID != "" {
+		record.live, record.edits = "posted", edits
+	}
+	if err != nil {
+		// A failed turn's text never stays: a refused one most of all.
+		b.dropLive(l, m.ChannelID, liveID)
+	}
 	if err != nil {
 		start = time.Now()
 		defer func() { record.reply = time.Since(start) }()
@@ -726,6 +763,9 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			// archive keep it.
 			blocked = true
 			b.block(m.ID)
+			if b.Archive != nil && liveID != "" {
+				b.Archive.Forget(m.GuildID, m.ChannelID, liveID)
+			}
 			if !b.offerGloves(ctx, l, m) {
 				b.reply(ctx, m, ReplyBlocked)
 			}
@@ -762,7 +802,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	shown, memo, files := Visuals(ctx, b.Render, answer)
 	shown, _ = PlacePoll(shown, "", nil)
 	start = time.Now()
-	done, posted := b.deliver(ctx, l, actor, m, turnTargets(m, since), acts, shown, files, poll, footer)
+	done, posted := b.deliver(ctx, l, actor, m, turnTargets(m, since), acts, shown, files, poll, footer, liveID)
 	if posted.text || posted.poll || done.Any() {
 		record.outcome = "reply"
 	}
@@ -830,7 +870,11 @@ type delivered struct {
 // calls it: notices, failure replies and operator turns do no actions.
 // A non-zero footer is a gloves-off window's end: the text and the share
 // confirmation then end with the gloves-off footer (HOME-938).
-func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Message, targets Targets, acts Actions, text string, files []File, poll *Poll, footer time.Time) (done Actions, posted delivered) {
+// live is the turn's live message (preview.go): the text reply becomes it
+// when it answers the tagged message in its channel. Otherwise, or when the
+// edit fails, it is deleted and the text posts as a new message.
+func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Message, targets Targets, acts Actions, text string, files []File, poll *Poll, footer time.Time, live string) (done Actions, posted delivered) {
+	defer func() { b.dropLive(l, m.ChannelID, live) }()
 	target := func(action, label string) string {
 		id, ok := targets.Resolve(label, m.ID)
 		if !ok {
@@ -873,7 +917,18 @@ func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Mes
 		text = withFooter(text, footer)
 		reply := WithImages(NewReply(text, replyTo), text, files)
 		var err error
-		replyID, err = b.post(ctx, actor, channelID, reply)
+		if editor, ok := b.Replies.(Editor); ok && live != "" && channelID == m.ChannelID && replyTo == m.ID {
+			if err = editor.Edit(ctx, channelID, live, reply); err == nil {
+				replyID, live = live, ""
+			} else {
+				l.WarnContext(ctx, "live message not finished; posting the answer", "error", err)
+			}
+		}
+		if replyID == "" {
+			b.dropLive(l, m.ChannelID, live)
+			live = ""
+			replyID, err = b.post(ctx, actor, channelID, reply)
+		}
 		if err != nil && channelID != m.ChannelID {
 			l.WarnContext(ctx, "reply in thread failed", "error", err)
 			channelID, replyTo = m.ChannelID, answerTo

@@ -129,23 +129,45 @@ func (r *REST) Send(ctx context.Context, channelID string, reply Reply) error {
 // Post posts a reply in a channel, with rule lines as dividers (Layout),
 // and returns the new message's ID.
 func (r *REST) Post(ctx context.Context, channelID string, reply Reply) (string, error) {
-	reply = reply.Layout()
-	path := "/channels/" + channelID + "/messages"
 	var out struct {
 		ID string `json:"id"`
 	}
+	err := r.write(ctx, http.MethodPost, "/channels/"+channelID+"/messages", reply.Layout(), &out)
+	return out.ID, err
+}
+
+// Edit replaces the text, images and components of one of the bot's
+// messages. A message keeps the message it replies to.
+func (r *REST) Edit(ctx context.Context, channelID, messageID string, reply Reply) error {
+	reply = reply.Layout()
+	reply.MessageReference, reply.Nonce, reply.EnforceNonce = nil, "", false
+	return r.write(ctx, http.MethodPatch, "/channels/"+channelID+"/messages/"+messageID, reply, nil)
+}
+
+// Delete deletes one of the bot's messages. A message already gone is
+// deleted.
+func (r *REST) Delete(ctx context.Context, channelID, messageID string) error {
+	err := r.do(ctx, http.MethodDelete, "/channels/"+channelID+"/messages/"+messageID, nil, nil)
+	var he *HTTPError
+	if errors.As(err, &he) && he.Status == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+// write sends a message body: JSON, or multipart with its files.
+func (r *REST) write(ctx context.Context, method, path string, reply Reply, out any) error {
 	if len(reply.Files) == 0 {
-		err := r.do(ctx, http.MethodPost, path, reply, &out)
-		return out.ID, err
+		return r.do(ctx, method, path, reply, out)
 	}
 	payload, err := json.Marshal(reply)
 	if err != nil {
-		return "", err
+		return err
 	}
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
 	if err := w.WriteField("payload_json", string(payload)); err != nil {
-		return "", err
+		return err
 	}
 	for n, f := range reply.Files {
 		h := textproto.MIMEHeader{}
@@ -153,17 +175,16 @@ func (r *REST) Post(ctx context.Context, channelID string, reply Reply) (string,
 		h.Set("Content-Type", "image/png")
 		part, err := w.CreatePart(h)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if _, err := part.Write(f.Data); err != nil {
-			return "", err
+			return err
 		}
 	}
 	if err := w.Close(); err != nil {
-		return "", err
+		return err
 	}
-	err = r.send(ctx, http.MethodPost, path, body.Bytes(), w.FormDataContentType(), &out)
-	return out.ID, err
+	return r.send(ctx, method, path, body.Bytes(), w.FormDataContentType(), out)
 }
 
 // React adds a Unicode emoji reaction as the bot. It needs the Add

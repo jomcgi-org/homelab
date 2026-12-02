@@ -1441,6 +1441,39 @@ Manage Events also lets the bot create events. Without a permission,
 Discord answers 403 and the bridge logs `event refused: the bot lacks the
 Create Events permission`.
 
+### Live replies (HOME-909)
+
+A server agent's answer shows while the model writes it (Joe,
+2026-12-02). The kagent fork's Hermes runner calls `/v1/responses` with
+`stream: true` and sends each text delta to the task as an artifact
+update. The completed task's status message carries the settled answer,
+which leaves out the notes Hermes writes before a tool call.
+
+```text
+bridge                              kagent             Hermes runner
+SendMessage (returnImmediately) ->  task (working)
+SubscribeToTask (SSE)           ->  artifact updates <- text deltas
+  first text + 1 s: post the live message (typing stops)
+  later text: edit it, at most once per second
+                                <-  settled task     <- response.completed
+final: edit the live message into the finished reply
+```
+
+- The live message replies to the tagged message as Components V2 text.
+  It never shows an action, poll or diagram block, nor a fenced block that
+  is not closed yet (`PreviewText`, `preview.go`).
+- The final reply has the usual handling: actions, events, tables and
+  diagrams as images, polls, the footer. It replaces the live message's
+  text in place when it answers the tagged message in its channel. A
+  thread, another reply target or a failed edit deletes the live message
+  and posts the reply as before.
+- A failed turn deletes its live message before its failure reply. A
+  refused turn's live message also leaves the archive.
+- A gloves-off live message carries the gloves-off footer in every
+  version, so history readers and the archive skip it (one-way rule).
+- A failed stream falls back to polling `GetTask`. The `discord turn` log
+  line has `stream` (`live` or `fallback`), `live` and `live_edits`.
+
 ### Gloves off (HOME-938)
 
 Joe can turn one channel to a second agent for chat that the normal
