@@ -45,6 +45,7 @@ type Itsaplan interface {
 	GetRun(ctx context.Context, runID int64) (*itsaplan.RunStatus, error)
 	Comment(ctx context.Context, issueID int64, body string) error
 	GetIssue(ctx context.Context, issueID int64) (*itsaplan.Issue, error)
+	DescriptionRevision(ctx context.Context, issue *itsaplan.Issue) (int64, error)
 	GetAttachments(ctx context.Context, issueID int64) ([]itsaplan.Attachment, error)
 	ProjectColumns(ctx context.Context, projectKey string) ([]itsaplan.Column, error)
 	MoveIssue(ctx context.Context, issueID, columnID int64) error

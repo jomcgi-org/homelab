@@ -66,6 +66,7 @@ func (f *fakeQuota) count() int {
 // leases, attempts, 404 for a reclaimed or finished attempt, offset-checked
 // events and terminal results.
 type fakeItsaplan struct {
+	revisions      map[int64]int64 // issue ID to its description's change-log ID
 	reviewReceipts map[string]bool
 	// requestKeys maps FileRequest keys to issues; requestErr fails them.
 	requestKeys map[string]int64
@@ -404,6 +405,13 @@ func (f *fakeItsaplan) Comment(_ context.Context, issueID int64, body string) er
 		return errors.New("lost comment response")
 	}
 	return nil
+}
+
+// DescriptionRevision returns the change-log ID a test set for the issue.
+func (f *fakeItsaplan) DescriptionRevision(_ context.Context, issue *itsaplan.Issue) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.revisions[issue.ID], nil
 }
 
 func (f *fakeItsaplan) GetIssue(ctx context.Context, issueID int64) (*itsaplan.Issue, error) {

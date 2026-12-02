@@ -89,16 +89,33 @@ func (f *FeedItem) OriginalComment() bool {
 // cannot mask a later untrusted edit of the same field.
 // invariant: HOME-538-1
 func (c *Client) IssueTextAuthors(ctx context.Context, issue *Issue) ([]string, error) {
+	authors, _, err := c.IssueTextHistory(ctx, issue)
+	return authors, err
+}
+
+// DescriptionRevision is the ID of the change-log entry that set the issue's
+// current description. It is 0 when the newest description entry in the
+// bounded history holds other text, or when there is none.
+func (c *Client) DescriptionRevision(ctx context.Context, issue *Issue) (int64, error) {
+	_, revision, err := c.IssueTextHistory(ctx, issue)
+	return revision, err
+}
+
+// IssueTextHistory returns IssueTextAuthors and DescriptionRevision from one
+// read. The revision names the description a reader saw without a hash of its
+// text, so a public record can hold it.
+func (c *Client) IssueTextHistory(ctx context.Context, issue *Issue) ([]string, int64, error) {
 	q := url.Values{"filter": {"history"}, "order": {"desc"}, "limit": {"100"}}
 	fields := []string{"title", "description"}
 	want := map[string]string{"title": issue.Title, "description": issue.Description}
 	seen := map[string]bool{}
 	authors := map[string]string{}
+	var revision int64
 	for range 10 {
 		var out feedPage
 		path := "/issues/" + strconv.FormatInt(issue.ID, 10) + "/feed?" + q.Encode()
 		if err := c.do(ctx, c.Coordinator, http.MethodGet, path, nil, &out); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, item := range out.Items {
 			if item.Kind != "activity" || item.IssueID != issue.ID {
@@ -112,20 +129,23 @@ func (c *Client) IssueTextAuthors(ctx context.Context, issue *Issue) ([]string, 
 				seen[field] = true
 				if side != nil && side.Value != nil && *side.Value == want[field] {
 					authors[field] = item.ActorUserID
+					if field == "description" && item.ID > 0 {
+						revision = item.ID
+					}
 				}
 			}
 		}
 		if len(seen) == 2 || out.NextCursor == nil {
-			return []string{authors["title"], authors["description"]}, nil
+			return []string{authors["title"], authors["description"]}, revision, nil
 		}
 		cursor, err := json.Marshal(out.NextCursor)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		q.Set("cursor", string(cursor))
 	}
 	// The bounded history does not establish the remaining fields' provenance.
-	return []string{authors["title"], authors["description"]}, nil
+	return []string{authors["title"], authors["description"]}, revision, nil
 }
 
 type feedCursor struct {

@@ -1343,9 +1343,12 @@ ticket alongside any reviewed activation step. A verdict on the whole goal
 references the source issue. The delivery owner records live evidence after
 rollout and completes the ticket. Activation recovery reuses the recorded child
 on retry and observes its completion before closing the still-started source.
-The reviewer publishes only criterion numbers and verdicts for this handoff.
-The reviewer records a digest of the source description alongside its verdicts.
-A changed description, an older verdict without the digest, an unresolved
+The reviewer publishes only criterion numbers, verdicts and a revision for this
+handoff. The revision is the ID of the tracker change-log entry that set the
+description the reviewer judged. The check is public, so it never holds a hash
+of the private description: an unkeyed hash confirms a guess at the text. The
+connector reads the current entry's ID and compares the two. A description
+edited after the review, an older verdict without the revision, an unresolved
 number, or a whole-goal verdict leaves the linked ticket undelegated. The
 delivery owner must supply a self-contained reviewed check and complete it
 before closing the source.

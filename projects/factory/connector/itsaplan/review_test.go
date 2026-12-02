@@ -152,6 +152,42 @@ func TestIssueTextAuthorsRequireMatchingImmutableSnapshots(t *testing.T) {
 	}
 }
 
+// HOME-180: the revision is the ID of the newest description entry, and only
+// when that entry holds the current text. An edit after a review has a new ID.
+func TestDescriptionRevisionNamesTheEntryThatSetTheCurrentText(t *testing.T) {
+	const created = `{"id":3,"issueId":95,"kind":"activity","action":"created","actorUserId":"joe","payload":{"title":{"value":"Goal"},"description":{"value":"Draft"}}}`
+	const edited = `{"id":9,"issueId":95,"kind":"activity","action":"description","actorUserId":"joe","payload":{"to":{"value":"Criteria"}}}`
+	for _, tc := range []struct {
+		name, items, current string
+		want                 int64
+	}{
+		{"creation snapshot", created, "Draft", 3},
+		{"edit", edited + "," + created, "Criteria", 9},
+		{"older text restored without an entry", edited + "," + created, "Draft", 0},
+		{"title edit keeps the revision", `{"id":12,"issueId":95,"kind":"activity","action":"title","actorUserId":"joe","payload":{"to":{"value":"Goal"}}},` + edited, "Criteria", 9},
+		{"comment cannot forge history", `{"id":12,"issueId":95,"kind":"comment","action":"description","payload":{"to":{"value":"Criteria"}}}`, "Criteria", 0},
+		{"no history", "", "Criteria", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got seen
+			c := server(t, 200, `{"items":[`+tc.items+`],"nextCursor":null}`, &got)
+			issue := &Issue{ID: 95, Title: "Goal", Description: tc.current}
+			revision, err := c.DescriptionRevision(context.Background(), issue)
+			if err != nil || revision != tc.want {
+				t.Fatalf("revision = %d, %v, want %d", revision, err, tc.want)
+			}
+			if _, both, err := c.IssueTextHistory(context.Background(), issue); err != nil || both != tc.want {
+				t.Fatalf("history revision = %d, %v", both, err)
+			}
+		})
+	}
+	var got seen
+	c := server(t, 503, `{"message":"private failure"}`, &got)
+	if revision, err := c.DescriptionRevision(context.Background(), &Issue{ID: 95}); err == nil || revision != 0 {
+		t.Fatal("failed history supplied a revision")
+	}
+}
+
 func TestIssueHistoryBoundAndReadFailure(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

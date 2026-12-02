@@ -1201,10 +1201,11 @@ func TestRolloutCriteriaBlockSourceThroughRetry(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
 	v.its.issues[101].Description = "## Done when\n- private first check\n- private live check"
+	v.its.revisions = map[int64]int64{101: 7}
 	v.gh.green("sha-1")
 	for i, c := range v.gh.checks["sha-1"] {
 		if c.Name == "semgrep-review" {
-			data := []byte(`{"goalKey":"HL-7","goal":{"head":"sha-1","sourceDigest":"` + itsaplan.CriterionSourceDigest(v.its.issues[101].Description) + `","criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"after_rollout"}]}}`)
+			data := []byte(`{"goalKey":"HL-7","goal":{"head":"sha-1","sourceRevision":7,"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"after_rollout"}]}}`)
 			v.gh.checks["sha-1"][i].ExternalID = "factory-review/jomcgi-org/homelab/1/sha-1"
 			v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(data) + github.ReviewStateSuffix
 		}
@@ -1230,20 +1231,27 @@ func TestRolloutCriteriaBlockSourceThroughRetry(t *testing.T) {
 }
 
 func TestIncompleteRolloutBriefStaysUndelegated(t *testing.T) {
+	// The reviewer judged change-log entry 7. The check publishes that ID
+	// and no hash of the description.
 	const reviewed = "## Done when\n- first\n- second"
-	for _, tc := range []struct{ name, source, verdict string }{
-		{"reordered", "## Done when\n- second\n- first", `"criteria":[{"criterion":2,"verdict":"after_rollout"}]`},
-		{"unresolved", reviewed, `"criteria":[{"criterion":3,"verdict":"after_rollout"}]`},
-		{"overall", reviewed, `"overall":"after_rollout"`},
+	for _, tc := range []struct {
+		name, source, verdict string
+		current               int64
+	}{
+		{"reordered", "## Done when\n- second\n- first", `"sourceRevision":7,"criteria":[{"criterion":2,"verdict":"after_rollout"}]`, 8},
+		{"no revision", reviewed, `"criteria":[{"criterion":2,"verdict":"after_rollout"}]`, 7},
+		{"unresolved", reviewed, `"sourceRevision":7,"criteria":[{"criterion":3,"verdict":"after_rollout"}]`, 7},
+		{"overall", reviewed, `"sourceRevision":7,"overall":"after_rollout"`, 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.delivered()
 			v.its.issues[101].Description = tc.source
+			v.its.revisions = map[int64]int64{101: tc.current}
 			v.gh.green("sha-1")
 			for i, c := range v.gh.checks["sha-1"] {
 				if c.Name == "semgrep-review" {
-					data := []byte(fmt.Sprintf(`{"goalKey":"HL-7","goal":{"head":"sha-1","sourceDigest":"%s",%s}}`, itsaplan.CriterionSourceDigest(reviewed), tc.verdict))
+					data := []byte(fmt.Sprintf(`{"goalKey":"HL-7","goal":{"head":"sha-1",%s}}`, tc.verdict))
 					v.gh.checks["sha-1"][i].ExternalID = "factory-review/jomcgi-org/homelab/1/sha-1"
 					v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(data) + github.ReviewStateSuffix
 				}
@@ -1256,6 +1264,10 @@ func TestIncompleteRolloutBriefStaysUndelegated(t *testing.T) {
 			child := v.its.issues[1001]
 			if child == nil || len(child.Links) != 1 || len(v.its.activationDelegations) != 0 || v.its.issues[101].ColumnID != 2 {
 				t.Fatal("incomplete brief must remain linked and undelegated")
+			}
+			// A brief the reviewer did not bind copies no criterion text.
+			if tc.name != "unresolved" && tc.name != "overall" && (strings.Contains(child.Description, "first") || strings.Contains(child.Description, "second")) {
+				t.Fatal(child.Description)
 			}
 		})
 	}

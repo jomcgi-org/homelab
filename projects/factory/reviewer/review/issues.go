@@ -27,7 +27,7 @@ type Itsaplan interface {
 	GetIssueByNumber(context.Context, string, int64) (*itsaplan.Issue, error)
 	FindIssue(context.Context, string) (*itsaplan.Issue, error)
 	IssueAuthor(context.Context, int64) (string, error)
-	IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error)
+	IssueTextHistory(context.Context, *itsaplan.Issue) ([]string, int64, error)
 	LinkedComment(context.Context, int64, int64) (*itsaplan.FeedItem, error)
 	RecentComments(context.Context, int64) ([]itsaplan.FeedItem, error)
 }
@@ -63,7 +63,10 @@ type IssueContext struct {
 	Pending []Finding
 
 	taskClass string // Label snapshot for private run provenance.
-	digest    string // The evidence MAC (sealIssues); never marshaled.
+	// revision is the ID of the change-log entry that set Issue.Description,
+	// or 0. It is unexported, so the evidence MAC does not change.
+	revision int64
+	digest   string // The evidence MAC (sealIssues); never marshaled.
 }
 
 // issueDigest is the evidence MAC, or "" for a PR that gets no evidence.
@@ -450,7 +453,7 @@ func (e *Engine) issueContext(ctx context.Context, b *Binding, pr github.PullReq
 				break
 			}
 			author, trusted := issueAccount(p, uid, b.TrustedItsaplanAuthors)
-			authors, textErr := e.cfg.Itsaplan.IssueTextAuthors(ctx, goal)
+			authors, revision, textErr := e.cfg.Itsaplan.IssueTextHistory(ctx, goal)
 			if textErr != nil {
 				in.unread("author", "The issue's text history could not be read; no issue text was supplied. The service will retry.")
 				break
@@ -476,7 +479,7 @@ func (e *Engine) issueContext(ctx context.Context, b *Binding, pr github.PullReq
 				in.unread("labels", "Issue labels could not be resolved.")
 				break
 			}
-			in.taskClass = class
+			in.taskClass, in.revision = class, revision
 			in.GoalReply, in.ReplyRevision, err = e.ticketGoalReply(ctx, b, pr, p, goal.ID)
 			if err != nil {
 				in.unread("goal-reply", "The ticket replies could not be read. The service will retry.")

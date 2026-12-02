@@ -68,6 +68,7 @@ func TestGoalCheckActivationStagedCriterion(t *testing.T) {
 			h, api := issueHarness(t)
 			withComments(h)
 			api.issue.Description = "Done when:\n1. The reviewer scans each PR."
+			api.revision = 41
 			message := "feat(reviewer): scan each PR\n\nRefs HOME-58"
 			verdict := `{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"not_met"}`
 			r := maps.Clone(passing)
@@ -101,6 +102,11 @@ func TestGoalCheckActivationStagedCriterion(t *testing.T) {
 			}
 			if blocked == staged {
 				t.Fatalf("criterion 1 blocking = %t with staged = %t: %+v", blocked, staged, st.Blocking)
+			}
+			// HOME-180: the connector resolves a rollout criterion against
+			// the description revision this answer judged.
+			if st.Goal == nil || st.Goal.SourceRevision != 41 {
+				t.Fatalf("goal = %+v, want source revision 41", st.Goal)
 			}
 		})
 	}

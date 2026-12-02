@@ -70,9 +70,12 @@ type activationPayload struct {
 	Complete     *issueDonePayload `json:"complete,omitempty"`
 }
 
-func verificationChecklist(key, description, digest string, ids []int) (string, bool) {
+// verificationChecklist resolves criterion numbers only when reviewed is set:
+// the description is the revision the reviewer judged. Otherwise each line
+// asks the delivery owner for the target, and the brief is not ready.
+func verificationChecklist(key, description string, reviewed bool, ids []int) (string, bool) {
 	var criteria []string
-	if digest == itsaplan.CriterionSourceDigest(description) {
+	if reviewed {
 		criteria = itsaplan.ParseCriterionList(description, false)
 	}
 	ready := true

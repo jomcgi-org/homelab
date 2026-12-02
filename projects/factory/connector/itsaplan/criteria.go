@@ -1,8 +1,6 @@
 package itsaplan
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -109,8 +107,3 @@ var (
 	// setext heading underline.
 	ruleLine = regexp.MustCompile(`(?m)^[ \t]*(?:(?:[-*_][ \t]*){3,}|=+[ \t]*)$`)
 )
-
-// CriterionSourceDigest binds numbered criteria to the reviewed issue description.
-func CriterionSourceDigest(description string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(description)))
-}

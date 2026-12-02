@@ -64,8 +64,12 @@ type goalAnswer struct {
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
 type GoalCheck struct {
-	SourceDigest string            `json:"sourceDigest,omitempty"`
-	Acknowledged map[string]string `json:"acknowledged,omitempty"`
+	// SourceRevision is the ID of the tracker change-log entry that set the
+	// issue description these verdicts judged, or 0. The connector resolves
+	// criterion numbers only against that revision. It is an ID, never a
+	// hash: an unkeyed hash would confirm a guess at the private text.
+	SourceRevision int64             `json:"sourceRevision,omitempty"`
+	Acknowledged   map[string]string `json:"acknowledged,omitempty"`
 	// AuditID names the private reply this check used (auditID). It is a
 	// hash, so the public State can keep it.
 	AuditID         string         `json:"audit_id,omitempty"`
@@ -878,7 +882,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 			a.verifyOwnership(in.issues)
 			g = &GoalCheck{Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
 			if goalKey(in.issues) != "" {
-				g.SourceDigest = itsaplan.CriterionSourceDigest(in.issues.Issue.Description)
+				g.SourceRevision = in.issues.revision
 			}
 			evidenceReply := reply
 			if initial != nil {

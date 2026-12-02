@@ -80,6 +80,7 @@ type issueAPI struct {
 	issue                             *itsaplan.Issue
 	author                            string
 	textAuthors                       []string
+	revision                          int64
 	comments                          map[int64]*itsaplan.FeedItem
 	fail                              string
 	issueReads, commentReads, lookups int
@@ -117,11 +118,11 @@ func (a *issueAPI) IssueAuthor(context.Context, int64) (string, error) {
 	return a.author, nil
 }
 
-func (a *issueAPI) IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error) {
+func (a *issueAPI) IssueTextHistory(context.Context, *itsaplan.Issue) ([]string, int64, error) {
 	if a.fail == "history" {
-		return nil, errors.New("private API failure body")
+		return nil, 0, errors.New("private API failure body")
 	}
-	return a.textAuthors, nil
+	return a.textAuthors, a.revision, nil
 }
 
 func (a *issueAPI) LinkedComment(ctx context.Context, _ int64, id int64) (*itsaplan.FeedItem, error) {

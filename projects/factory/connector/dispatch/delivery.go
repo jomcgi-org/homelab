@@ -2438,7 +2438,7 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	var verification string
 	if check := deferredCheck(b, d.PullRequest, checks); check != nil && check.Conclusion == "success" {
-		ids, digest := github.RolloutCriteria(check.Text, d.HeadSHA, wi.IssueKey)
+		ids, revision := github.RolloutCriteria(check.Text, d.HeadSHA, wi.IssueKey)
 		if len(ids) > 0 {
 			if err := e.beginEjectionRead(ctx, pr, "verification-criteria", d.HeadSHA); err != nil {
 				return err
@@ -2447,8 +2447,21 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			if err != nil {
 				return err
 			}
+			// The check publishes a change-log ID, never a hash of the
+			// private description. An edit after the review has a newer ID.
+			reviewed := false
+			if revision != 0 {
+				if err := e.beginEjectionRead(ctx, pr, "verification-revision", d.HeadSHA); err != nil {
+					return err
+				}
+				current, err := e.its.DescriptionRevision(ctx, source)
+				if err != nil {
+					return err
+				}
+				reviewed = current == revision
+			}
 			var ready bool
-			verification, ready = verificationChecklist(wi.IssueKey, source.Description, digest, ids)
+			verification, ready = verificationChecklist(wi.IssueKey, source.Description, reviewed, ids)
 			if activation == "none" {
 				step = "Verify the listed goals after the delivered head rolls out."
 				activation = step

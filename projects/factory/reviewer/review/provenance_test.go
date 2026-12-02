@@ -672,8 +672,8 @@ func TestRefusedGoalUsesFreshSessionOnNextPoll(t *testing.T) {
 			if goal == nil || len(h.k.sends) != 2 || h.k.sends[1].ContextID == h.k.sends[0].ContextID || len(h.k.created) != 2 {
 				t.Fatal("next poll did not execute in a fresh session")
 			}
-			if goal.SourceDigest != "" {
-				t.Fatal("goal without source issue recorded a source digest")
+			if goal.SourceRevision != 0 {
+				t.Fatal("goal without source issue recorded a source revision")
 			}
 		})
 	}
