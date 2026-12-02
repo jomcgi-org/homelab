@@ -1,25 +1,7 @@
 # Renovate
 
-Renovate runs on the factory home cluster through the
-[factory Application](../application.yaml).
-It loads `values.yaml` then `values-factory.yaml` and renders a Kubernetes
-CronJob in namespace `renovate`. The factory has no Argo Workflows.
-
-**The daily Renovate CronJob runs again (2026-11-29, HOME-953).** It was
-suspended from 2026-11-25 while its 4 GiB memory request fit no node. Its PRs
-come from `jomcgi-factory-renovate[bot]`, which is not in the reviewer's
-`reviewAuthors`, so they get no model review and wait for Joe while he
-assesses their frequency and usefulness. The weekly apko lock CronJob stays
-suspended: its PR comes from the factory App and would get a model review.
-HOME-878 moves the scan to a scheduled BuildBuddy action.
-
-**The CronJob ran daily until then.** Manual runs on 2026-11-15 verified the App's
-authentication, `jomcgi-factory-renovate[bot]` authorship and verified commits
-(#8075). #8041 then set `suspend: false` in `values-factory.yaml`; setting it
-back to `true` stops the scheduled writer. The factory owns weekly apko lock PRs through the same App. The weekly
-CronJob runs Mondays at 01:00 America/Vancouver with auto-merge disabled.
-After rollout, verify the first scheduled Job and its PR or current-lock log.
-The hub schedules left with the hub (HOME-262).
+BuildBuddy runs the daily scan at 12:00 UTC on the default branch. The factory
+Application retains the suspended weekly apko helper and its OnePasswordItem.
 
 ## GitHub credential
 
@@ -33,40 +15,15 @@ The SSH Key item's `private key` field becomes Secret key `private-key`,
 alongside text fields `app-id` and `installation-id`, matching
 [the factory App's layout](../../../../factory/ARCHITECTURE.md#inputs-from-joe).
 
-Each Pod's `github-app-token` init container uses Node from the same Renovate
-image. It signs an RS256 App JWT with `iat` 60 seconds back and `exp` nine
-minutes ahead, then calls `POST /app/installations/{installation-id}/access_tokens`
-for `homelab`. It resolves the bot ID with
-`GET /users/jomcgi-factory-renovate%5Bbot%5D` and checks the returned login
-and type before constructing
-`jomcgi-factory-renovate[bot] <id+jomcgi-factory-renovate[bot]@users.noreply.github.com>`.
-This lookup uses GitHub's bot user ID, which differs from the App ID.
-
-Only the init container mounts the App Secret. It writes the token and author
-to owner-readable files in a memory-backed emptyDir. Renovate mounts that
-volume read-only, loads `RENOVATE_TOKEN` and `RENOVATE_GIT_AUTHOR` at startup,
-and runs with `username: jomcgi-factory-renovate[bot]` and
-`platformCommit: enabled`. Commits go through GitHub's API for verification.
-The init script never logs the key, JWT, token, API response bodies or raw
-errors. Authentication or bot lookup failure prevents Renovate from starting.
-
-The retired hub used the `renovate-github` OnePasswordItem and a PAT. Joe
-deletes the old PAT and `k8s-homelab/renovate-github`.
+The weekly helper mounts its Operator-managed App credential in an init
+container. For the external runner, provision the same App identity through
+BuildBuddy secrets `RENOVATE_APP_ID`, `RENOVATE_INSTALLATION_ID` and
+`RENOVATE_PRIVATE_KEY` (multiline PEM). Confirm the credential is available
+only to trusted workflow code before provisioning it. The minting container
+uses the shared token helper and passes the installation token and Git author
+over stdin to the separate scan container.
 
 ## Operations
-
-The scan runs daily at 04:00 America/Vancouver with `concurrencyPolicy: Forbid`.
-Each Job has a 45-minute deadline and two retries. The deadline includes init
-time and retries and stays below the installation token's one-hour lifetime.
-Kubernetes retains one
-successful Job and up to five failed Jobs, with finished Jobs expiring after
-one day. The workspace is a disposable 4 GiB emptyDir.
-
-The runner requests and limits memory at 4 GiB. The repository has more than
-500 extracted dependencies; a 2 GiB limit was repeatedly killed during
-registry metadata resolution. It runs as the image's non-root UID 12021
-with a read-only root filesystem, no extra capabilities and no mounted
-Kubernetes API token.
 
 Renovate targets only `jomcgi-org/homelab`, requires the checked-in
 `renovate.json`, and disables autodiscovery and onboarding. Package lifecycle
@@ -142,30 +99,11 @@ upstream redirect before proposing a narrower source addition.
 
 ## Verify one run
 
-After merge, wait for ArgoCD's `renovate` Application to be Synced and Healthy,
-its OnePasswordItem to materialize `private-key`, `app-id` and `installation-id`
-in Secret `factory-renovate-gh-app`, and its Cilium policy to exist. Check key
-names only; do not display Secret values. Confirm `pr-checks` and `factory review`
-are required and this App has no bypass.
-Suspend the CronJob while re-verifying a credential change.
-
-Ensure no other Renovate Job is running. Manually created Jobs bypass the
-CronJob's concurrency policy.
-
-```bash
-export KUBECONFIG=~/.kube/factory.yaml
-kubectl -n renovate get cronjob renovate
-kubectl -n renovate get jobs
-run="renovate-manual-$(date +%s)"
-KUBECONFIG=~/.kube/factory.yaml kubectl -n renovate create job --from=cronjob/renovate "$run"
-kubectl -n renovate logs --follow --pod-running-timeout=10m "job/$run" -c renovate
-kubectl -n renovate wait --for=condition=complete "job/$run" --timeout=46m
-```
-
-Confirm the init container exits zero and extraction completes without
-authentication failures, OOM kills or registry timeouts. If initialization
-fails, inspect `kubectl -n renovate logs "job/$run" -c github-app-token` and
-pod events; do not dump the Secret or token volume.
+After the action reaches the default branch and its secrets are available,
+confirm Argo CD has pruned the daily CronJob and there is no scan in flight.
+Use ExecuteWorkflow with action name `renovate`. Check the invocation and
+the resulting Python dependency PR for regenerated locks. Check that
+`PodsUnschedulable{namespace="renovate"}` is inactive.
 
 Outside Monday's PR window, a successful scan may create no ordinary PR;
 that alone does not verify PR authorship or signed commits. For any PR the
@@ -179,8 +117,11 @@ gh api repos/jomcgi-org/homelab/pulls/<pr-number>/commits \
 ```
 
 Verify that each dependency PR has no auto-merge request and requires review
-and checks on its current head. Suspending the CronJob stops future
-scheduled Jobs; it does not stop a running Job or cancel an armed PR.
+and checks on its current head.
+
+Reverting restores the enabled daily CronJob on Argo CD sync. Remove the
+BuildBuddy credential copies after any in-flight action finishes. Existing
+PRs survive rollback.
 
 ## Repository checks
 

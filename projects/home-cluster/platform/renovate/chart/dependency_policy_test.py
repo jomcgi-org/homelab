@@ -739,14 +739,7 @@ def test_two_line_bazelversion_and_module_toolchains_are_extracted():
     assert [dep["currentValue"] for dep in values] == ["22.22.0", "10.34.5"]
 
 
-@pytest.mark.parametrize(
-    "values_files",
-    [
-        ("values.yaml",),
-        ("values.yaml", "values-factory.yaml"),
-    ],
-)
-def test_overlays_are_scanned_and_python_regeneration_is_root_only(values_files):
+def test_overlays_are_scanned_and_python_regeneration_is_root_only():
     config = json.loads((ROOT / "renovate.json").read_text())
     for path in (
         "projects/home-cluster/platform/edge/chart/values.yaml",
@@ -773,15 +766,6 @@ def test_overlays_are_scanned_and_python_regeneration_is_root_only(values_files)
     )
     helm = [r for r in config["packageRules"] if r.get("matchManagers") == ["helmv3"]]
     assert helm[0]["postUpdateOptions"] == ["helmUpdateSubChartArchives"]
-    # Check the effective runner after Helm resolves the shared container
-    # template.
-    container = _cron_job_container(_render(*values_files), "renovate")
-    assert "bump-renovated-chart" not in json.dumps(container)
-    env = {entry["name"]: entry for entry in container["env"]}
-    assert env["RENOVATE_REPOSITORIES"]["value"] == "jomcgi-org/homelab"
-    assert json.loads(env["RENOVATE_ALLOWED_COMMANDS"]["value"]) == [
-        r"^bazel/tools/format/update-python-requirements\.sh$"
-    ]
 
 
 def test_envoy_family_is_held_but_cloudflared_and_other_upstreams_are_eligible():
@@ -1299,11 +1283,11 @@ def test_app_token_minting_verifies_identity_and_never_logs_credentials(tmp_path
 
 
 def test_native_uv_artifacts_cannot_execute_source_build_backends():
-    env = _cron_job_container(_factory(), "renovate")["env"]
-    custom = next(
-        row["value"] for row in env if row["name"] == "RENOVATE_CUSTOM_ENV_VARIABLES"
+    env = dict(
+        line.split("=", 1)
+        for line in (HERE / "files/scan.env").read_text().splitlines()
     )
-    assert json.loads(custom) == {"UV_NO_BUILD": "true"}
+    assert json.loads(env["RENOVATE_CUSTOM_ENV_VARIABLES"]) == {"UV_NO_BUILD": "true"}
 
 
 @pytest.mark.parametrize(

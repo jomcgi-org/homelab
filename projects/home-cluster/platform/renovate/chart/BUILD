@@ -70,13 +70,14 @@ py_test(
     ],
 )
 
-# The factory root must deploy only a CronJob with the shared runtime limits.
+# Verify the scheduled scan and the remaining factory maintenance job.
 py_test(
     name = "factory_deployment_test",
     srcs = ["factory_deployment_test.py"],
     args = ["$(rootpath factory_deployment_test.py)"],
     data = [
         ":chart",
+        "//:buildbuddy.yaml",
         "//projects:factory_renovate_enrollment_manifests",
         "//projects/home-cluster/platform/renovate:manifests",
         "@multitool//tools/helm",

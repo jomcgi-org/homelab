@@ -1,12 +1,6 @@
 # Dependency coverage
 
-Dependency updates require manual landing through `pr-checks` and `factory review`. The factory CronJob authenticates as the dedicated
-`jomcgi-factory-renovate` GitHub App, with a fresh installation token per Pod
-and a 45-minute Job deadline. It resolves the bot's numeric user ID through
-GitHub and sets its username and noreply author; `platformCommit: enabled`
-uses the API for verified commits. The App is outside the ruleset's bypass
-list. Manual runs proved authentication, bot PR authorship and verified
-commits before the daily schedule was enabled; see [README.md](README.md).
+Dependency updates require manual landing through `pr-checks` and `factory review`. The scheduled BuildBuddy scan uses the dedicated Renovate App and requests GitHub platform commits. See [runtime verification](README.md#verify-one-run).
 A configured extractor
 proves discovery; registry lookup, artifact regeneration, independent review
 and CI must also pass before an update can merge.

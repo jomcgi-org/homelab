@@ -330,3 +330,43 @@ actions:
           workspace_breakdown "pr-checks end"
 
   # Separate publish-action history is recorded in bazel/ARCHITECTURE.md#ci-runner-history.
+
+  - name: "renovate"
+    container_image: "ubuntu-24.04"
+    timeout: "45m"
+    resource_requests:
+      cpu: "4"
+      memory: "8GB"
+      disk: "30GB"
+    triggers:
+      schedule:
+        crons: ["0 12 * * *"]
+    steps:
+      - run: |
+          set -euo pipefail
+          chart=projects/home-cluster/platform/renovate/chart
+          image=ghcr.io/renovatebot/renovate:44.14.10-full@sha256:2574cd4c19f3ec74d72c5254e4bb2cffff4533ab9c2a688282a57b42fdd6ac2e
+          # Keep the App key in the minting container. Pass only the short-lived
+          # token and public author to the scan through the private pipe.
+          docker run --rm -i --read-only --cap-drop ALL --tmpfs /tmp \
+            --env RENOVATE_APP_ID --env RENOVATE_INSTALLATION_ID --env RENOVATE_PRIVATE_KEY \
+            --env-file "$chart/files/scan.env" --entrypoint /bin/sh "$image" -ec '
+              umask 077
+              export GITHUB_APP_CREDENTIALS_DIR=/tmp RENOVATE_TOKEN_DIR=/tmp
+              printf %s "${RENOVATE_APP_ID:?}" > /tmp/app-id
+              printf %s "${RENOVATE_INSTALLATION_ID:?}" > /tmp/installation-id
+              printf %s "${RENOVATE_PRIVATE_KEY:?}" > /tmp/private-key
+              node --input-type=module
+              cat /tmp/token
+              echo
+              cat /tmp/git-author
+              echo
+            ' < "$chart/files/github-app-token.mjs" |
+            docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --volume /tmp --memory=4g --env-file "$chart/files/scan.env" \
+              "$image" /bin/sh -ec '
+                IFS= read -r RENOVATE_TOKEN
+                IFS= read -r RENOVATE_GIT_AUTHOR
+                export RENOVATE_TOKEN RENOVATE_GIT_AUTHOR
+                exec renovate
+              '

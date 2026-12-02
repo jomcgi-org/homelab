@@ -77,7 +77,6 @@ def test_factory_root_reaches_the_shared_chart_and_namespace_policy():
 def test_factory_renders_scheduled_jobs_and_app_credential():
     docs = _render()
     assert {(doc["kind"], doc["metadata"]["name"]) for doc in docs} == {
-        ("CronJob", "renovate"),
         ("CronJob", "renovate-apko-lock-maintenance"),
         ("ConfigMap", "renovate-apko-lock-maintenance"),
         ("OnePasswordItem", "factory-renovate-gh-app"),
@@ -90,13 +89,13 @@ def test_factory_renders_scheduled_jobs_and_app_credential():
     cron = next(doc for doc in docs if doc["kind"] == "CronJob")
     assert cron["apiVersion"] == "batch/v1"
     spec = cron["spec"]
-    assert spec["suspend"] is False  # HOME-953
-    assert spec["schedule"] == "0 4 * * *"
+    assert spec["suspend"] is True
+    assert spec["schedule"] == "0 1 * * 1"
     assert spec["timeZone"] == "America/Vancouver"
     assert spec["concurrencyPolicy"] == "Forbid"
     assert spec["startingDeadlineSeconds"] == 3600
     job = spec["jobTemplate"]["spec"]
-    assert job["activeDeadlineSeconds"] == 2700
+    assert job["activeDeadlineSeconds"] == 3300
     assert 0 < job["activeDeadlineSeconds"] < 3600
     assert job["backoffLimit"] == 2
     assert job["ttlSecondsAfterFinished"] == 86400
@@ -114,54 +113,9 @@ def test_factory_renders_scheduled_jobs_and_app_credential():
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
     assert container["securityContext"]["allowPrivilegeEscalation"] is False
     assert container["securityContext"]["capabilities"]["drop"] == ["ALL"]
-    env = {entry["name"]: entry for entry in container["env"]}
-    assert "RENOVATE_TOKEN" not in env
-    assert not any("valueFrom" in entry for entry in container["env"])
-    for name, value in {
-        "RENOVATE_PLATFORM": "github",
-        "RENOVATE_REPOSITORIES": "jomcgi-org/homelab",
-        "RENOVATE_AUTODISCOVER": "false",
-        "RENOVATE_ONBOARDING": "false",
-        "RENOVATE_REQUIRE_CONFIG": "required",
-        "RENOVATE_ALLOW_SCRIPTS": "false",
-        "RENOVATE_ALLOW_PLUGINS": "false",
-        "RENOVATE_USERNAME": "jomcgi-factory-renovate[bot]",
-        "RENOVATE_PLATFORM_COMMIT": "enabled",
-    }.items():
-        assert env[name]["value"] == value
-    assert json.loads(env["RENOVATE_CUSTOM_ENV_VARIABLES"]["value"]) == {
-        "UV_NO_BUILD": "true"
-    }
-    commands = json.loads(env["RENOVATE_ALLOWED_COMMANDS"]["value"])
-    assert len(commands) == 1
-    command = "bazel/tools/format/update-python-requirements.sh"
-    assert re.fullmatch(commands[0], command)
-    for unsafe in [command + "; id", command + " extra", command.replace(".sh", "Xsh")]:
-        assert not re.fullmatch(commands[0], unsafe)
-    assert json.loads(env["RENOVATE_ALLOWED_UNSAFE_EXECUTIONS"]["value"]) == [
-        "bazelModDeps"
-    ]
-    mounts = {mount["name"]: mount["mountPath"] for mount in container["volumeMounts"]}
-    assert mounts == {"workspace": "/tmp", "github-token": "/var/run/renovate-token"}
-    assert (
-        next(
-            mount
-            for mount in container["volumeMounts"]
-            if mount["name"] == "github-token"
-        )["readOnly"]
-        is True
-    )
-    assert "command" not in container  # Keep the image's entrypoint.
-    assert container["args"][:2] == ["/bin/sh", "-c"]
-    startup = container["args"][2]
-    assert 'RENOVATE_TOKEN="$(cat /var/run/renovate-token/token)"' in startup
-    assert 'RENOVATE_GIT_AUTHOR="$(cat /var/run/renovate-token/git-author)"' in startup
-    assert "export RENOVATE_TOKEN RENOVATE_GIT_AUTHOR" in startup
-    assert "exec renovate" in startup
-
     volumes = {volume["name"]: volume for volume in pod["volumes"]}
-    assert set(volumes) == {"github-app", "github-token", "workspace"}
-    assert volumes["workspace"]["emptyDir"] == {"sizeLimit": "4Gi"}
+    assert set(volumes) == {"github-app", "github-token", "workspace", "script"}
+    assert volumes["workspace"]["emptyDir"] == {"sizeLimit": "16Gi"}
     assert volumes["github-token"]["emptyDir"] == {
         "medium": "Memory",
         "sizeLimit": "1Mi",
@@ -174,6 +128,41 @@ def test_factory_renders_scheduled_jobs_and_app_credential():
             for name in ("private-key", "app-id", "installation-id")
         ],
     }
+
+
+def test_daily_scan_uses_the_buildbuddy_schedule_and_restricted_environment():
+    actions = _load(ROOT / "buildbuddy.yaml")["actions"]
+    action = next(action for action in actions if action["name"] == "renovate")
+    assert action["triggers"] == {"schedule": {"crons": ["0 12 * * *"]}}
+    assert action["timeout"] == "45m"
+    step = action["steps"][0]["run"]
+    assert "files/github-app-token.mjs" in step
+    assert '--env-file "$chart/files/scan.env"' in step
+    assert "exec renovate" in step
+    env = dict(
+        line.split("=", 1)
+        for line in (HERE / "files/scan.env").read_text().splitlines()
+    )
+    for name, value in {
+        "RENOVATE_PLATFORM": "github",
+        "RENOVATE_REPOSITORIES": "jomcgi-org/homelab",
+        "RENOVATE_AUTODISCOVER": "false",
+        "RENOVATE_ONBOARDING": "false",
+        "RENOVATE_REQUIRE_CONFIG": "required",
+        "RENOVATE_ALLOW_SCRIPTS": "false",
+        "RENOVATE_ALLOW_PLUGINS": "false",
+        "RENOVATE_USERNAME": "jomcgi-factory-renovate[bot]",
+        "RENOVATE_PLATFORM_COMMIT": "enabled",
+    }.items():
+        assert env[name] == value
+    assert json.loads(env["RENOVATE_CUSTOM_ENV_VARIABLES"]) == {"UV_NO_BUILD": "true"}
+    commands = json.loads(env["RENOVATE_ALLOWED_COMMANDS"])
+    assert len(commands) == 1
+    command = "bazel/tools/format/update-python-requirements.sh"
+    assert re.fullmatch(commands[0], command)
+    for unsafe in [command + "; id", command + " extra", command.replace(".sh", "Xsh")]:
+        assert not re.fullmatch(commands[0], unsafe)
+    assert json.loads(env["RENOVATE_ALLOWED_UNSAFE_EXECUTIONS"]) == ["bazelModDeps"]
 
 
 def test_factory_mints_the_token_in_the_renovate_image_before_startup():
@@ -262,7 +251,7 @@ def test_factory_refuses_jobs_that_can_outlive_an_installation_token():
                 "--values",
                 str(HERE / "values-factory.yaml"),
                 "--set",
-                f"activeDeadlineSeconds={deadline}",
+                f"apkoLockMaintenance.activeDeadlineSeconds={deadline}",
             ],
             capture_output=True,
             text=True,

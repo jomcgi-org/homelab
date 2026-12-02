@@ -71,7 +71,10 @@ exports_files(
 
 exports_files(
     ["buildbuddy.yaml"],
-    visibility = ["//bazel/tools/ci:__pkg__"],
+    visibility = [
+        "//bazel/tools/ci:__pkg__",
+        "//projects/home-cluster/platform/renovate/chart:__pkg__",
+    ],
 )
 
 # preview_test checks that git ignores the local preview's output.
