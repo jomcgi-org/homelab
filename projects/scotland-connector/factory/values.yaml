@@ -11,6 +11,9 @@ config:
   forecastManifestKey: stars-forecast/latest.json
   hikesManifestBucket: factory-public
   hikesManifestKey: hikes/latest.json
+  # The connector reads the DoBIH hill index that hikes/latest.json names
+  # (HOME-1113), for the plan and check hill_class and hill_name filters.
+  hillsEnabled: true
 route:
   enabled: false
 networkPolicy:
