@@ -91,7 +91,8 @@ try {
     "OpenFreeMap",
     "MET Norway",
     "CC BY 4.0",
-    "Copernicus",
+    "Copernicus CERRA regional reanalysis",
+    "Generated using Copernicus Climate Change Service information",
     "Contains OS data © Crown copyright and database right",
   ])
     assert.ok(credits.includes(source));
