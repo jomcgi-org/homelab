@@ -1040,6 +1040,56 @@ _BUILDBUDDY = [
 ]
 
 
+_PROMETHEUS = [
+    {
+        "matchLabels": {
+            "k8s:io.kubernetes.pod.namespace": "prometheus",
+            "app.kubernetes.io/name": "prometheus",
+        }
+    }
+]
+
+
+def test_alert_tickets_read_prometheus_with_the_coordinator() -> None:
+    # HOME-1171: the chart default files issues for long alerts. The config
+    # carries no credential: the syncer uses the coordinator key.
+    docs = _render()
+    assert _config(docs)["alertTickets"] == {
+        "prometheusURL": "http://prometheus.prometheus.svc:9090",
+        "grafanaURL": "https://factory-grafana.jomcgi.dev",
+        "project": "HOME",
+        "label": "Alerts",
+        "interval": "5m",
+        "minFiring": "24h",
+        "window": "168h",
+        "resolveAfter": "1h",
+        "maxWrites": 5,
+    }
+    egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
+        "egress"
+    ]
+    assert {
+        "toEndpoints": _PROMETHEUS,
+        "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
+    } in egress
+
+
+def test_alert_tickets_off_removes_config_and_egress() -> None:
+    docs = _render(
+        ["connector.alertTickets.enabled=false", "runbookRevert.enabled=false"]
+    )
+    assert "alertTickets" not in _config(docs)
+    egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
+        "egress"
+    ]
+    assert not any(r.get("toEndpoints") == _PROMETHEUS for r in egress)
+
+
+def test_alert_tickets_reject_an_outside_prometheus() -> None:
+    with pytest.raises(RuntimeError, match="prometheusURL"):
+        _render(["connector.alertTickets.prometheusURL=http://prometheus.example.com"])
+
+
 def test_buildbuddy_off_renders_nothing() -> None:
     docs = _render(["connector.buildbuddy.enabled=false"])
     assert "buildbuddy" not in _config(docs)

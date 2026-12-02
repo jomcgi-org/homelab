@@ -75,6 +75,44 @@ type File struct {
 	// TriageQueue bounds first admissions to the top ready runs in triage
 	// rank order (HOME-386). Zero selects 15; negative turns it off.
 	TriageQueue int `yaml:"triageQueue"`
+	// AlertTickets, when set, files a HOME issue for each alert that keeps
+	// firing (HOME-1171). Absent, the connector reads no alerts.
+	AlertTickets *AlertTickets `yaml:"alertTickets"`
+}
+
+// AlertTickets reads Prometheus's alerts and files issues as the coordinator.
+type AlertTickets struct {
+	// PrometheusURL is an in-cluster http://<service>.<namespace>.svc:<port>.
+	PrometheusURL string   `yaml:"prometheusURL"`
+	GrafanaURL    string   `yaml:"grafanaURL"`
+	Project       string   `yaml:"project"`
+	Label         string   `yaml:"label"`
+	Interval      Duration `yaml:"interval"`
+	MinFiring     Duration `yaml:"minFiring"`
+	Window        Duration `yaml:"window"`
+	ResolveAfter  Duration `yaml:"resolveAfter"`
+	MaxWrites     int      `yaml:"maxWrites"`
+}
+
+func (a *AlertTickets) validate() error {
+	u, err := url.Parse(a.PrometheusURL)
+	if err != nil || u.Scheme != "http" || u.Host == "" || !strings.HasSuffix(u.Hostname(), ".svc") ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+		return fmt.Errorf("config: alertTickets.prometheusURL must be a plain in-cluster http://<service>.<namespace>.svc:<port> URL")
+	}
+	if g, err := url.Parse(a.GrafanaURL); a.GrafanaURL != "" && (err != nil || g.Scheme != "https" || g.Host == "") {
+		return fmt.Errorf("config: alertTickets.grafanaURL must be an https URL")
+	}
+	if a.Project == "" || a.Label == "" {
+		return fmt.Errorf("config: alertTickets needs project and label")
+	}
+	if a.Interval < Duration(time.Minute) || a.MinFiring <= 0 || a.ResolveAfter <= 0 || a.Window < a.MinFiring {
+		return fmt.Errorf("config: alertTickets needs interval >= 1m, positive minFiring and resolveAfter, and window >= minFiring")
+	}
+	if a.MaxWrites < 1 || a.MaxWrites > 20 {
+		return fmt.Errorf("config: alertTickets.maxWrites must be 1 to 20")
+	}
+	return nil
 }
 
 // Links are URL templates for PR bodies and Done comments; see dispatch.Links.
@@ -368,6 +406,11 @@ func Parse(b []byte) (*File, error) {
 	}
 	if f.BuildBuddy != nil {
 		if err := f.BuildBuddy.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if f.AlertTickets != nil {
+		if err := f.AlertTickets.validate(); err != nil {
 			return nil, err
 		}
 	}

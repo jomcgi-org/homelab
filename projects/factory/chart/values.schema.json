@@ -1117,6 +1117,29 @@
             "key": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$" }
           }
         },
+        "alertTickets": {
+          "description": "File a HOME issue for each alert that keeps firing (HOME-1171).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "prometheusURL": {
+              "type": "string",
+              "pattern": "^http://[a-z0-9-]+\\.[a-z0-9-]+\\.svc(:[0-9]+)?/?$"
+            },
+            "grafanaURL": {
+              "type": "string",
+              "pattern": "^$|^https://[^/?#@]+/?$"
+            },
+            "project": { "type": "string", "minLength": 1 },
+            "label": { "type": "string", "minLength": 1 },
+            "interval": { "type": "string", "minLength": 1 },
+            "minFiring": { "type": "string", "minLength": 1 },
+            "window": { "type": "string", "minLength": 1 },
+            "resolveAfter": { "type": "string", "minLength": 1 },
+            "maxWrites": { "type": "integer", "minimum": 1, "maximum": 20 }
+          }
+        },
         "database": {
           "type": "object",
           "additionalProperties": false,

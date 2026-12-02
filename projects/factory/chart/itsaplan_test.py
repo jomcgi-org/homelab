@@ -937,6 +937,7 @@ def test_bootstrap_declares_home_areas_and_factory_page():
             "Scotland",
             "Forecasts",
             "Trips",
+            "Alerts",
             "Retired",
         ],
     }

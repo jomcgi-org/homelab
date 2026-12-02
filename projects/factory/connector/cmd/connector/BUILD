@@ -15,6 +15,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//projects/factory/broker/auth",
+        "//projects/factory/connector/alerts",
         "//projects/factory/connector/buildbuddy",
         "//projects/factory/connector/config",
         "//projects/factory/connector/dispatch",
