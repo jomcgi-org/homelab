@@ -103,7 +103,8 @@ func (f *fakeArchive) propose(id int64, source, key, field, value, by string) {
 	}
 	p := &archive.Proposal{MessageID: fmt.Sprint(9000 + id), SourceID: source, DecisionID: id, GuildID: "1", ChannelID: "2", Text: archive.ProposalText(id, key, field, value), ConfirmedBy: by}
 	if by != "" {
-		p.ConfirmedAt = time.Now()
+		p.PostedAt = time.Now()
+		p.ConfirmedAt = p.PostedAt
 	}
 	f.props[id] = p
 }
@@ -219,10 +220,9 @@ func TestJoeDecisionsWriteAsJoeSessions(t *testing.T) {
 	v.joeDecides(archive, 6, "HOME-5", "rank", "top", "Joe wants it next.")
 	v.joeDecides(archive, 7, "HOME-99", "priority", "low", "No such issue.")
 	v.joeDecides(archive, 8, "HOME-3", "note", "Pairs with HOME-5.", "Keep them together.")
-	// Joe confirmed the note's proposal text; a later edit of the source
-	// message changes nothing.
+	// Only the exact excerpt from Joe’s message reaches the tracker.
 	archive.mu.Lock()
-	archive.msgs["8"].Content = "Edited later."
+	archive.msgs["8"].Content = "Please note: Pairs with HOME-5."
 	archive.mu.Unlock()
 	v.tick(v.e)
 
@@ -383,7 +383,7 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	joe := &fakeJoe{its: v.its}
 	archive := &fakeArchive{}
 	v.e.JoeSessions, v.e.JoeMessages = joe, archive
-	for i := int64(1); i <= 12; i++ {
+	for i := int64(1); i <= 14; i++ {
 		v.its.issues[i] = &itsaplan.Issue{ID: i, Identifier: fmt.Sprintf("HOME-%d", i), ColumnID: 1, Priority: priority("low")}
 		if _, err := v.st.DB.Exec(`INSERT INTO triage_index(issue_key,issue_id,title,status,description_sha256) VALUES ($1,$2,'t','Todo','h')`, fmt.Sprintf("HOME-%d", i), i); err != nil {
 			t.Fatal(err)
@@ -433,22 +433,27 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	archive.msgs["11"].Author = "9"
 	v.joeDecides(archive, 12, "HOME-12", "note", "Old note.", "x")
 	archive.msgs["12"].SentAt = archive.msgs["12"].SentAt.Add(-time.Hour)
-	// Twelve rows fill more than one batch of ten.
+	d13 := v.joeDecides(archive, 13, "HOME-13", "priority", "high", "Later.")
+	archive.props[d13].ConfirmedAt = archive.props[d13].PostedAt.Add(24 * time.Hour)
+	v.joeDecides(archive, 14, "HOME-14", "note", "Generated text.", "My actual words.")
+	archive.msgs["14"].Content = "My actual words."
 	v.tick(v.e)
 	v.due()
 	v.tick(v.e)
 	got := v.decisions()
 	for k, w := range map[string]string{
-		"HOME-1:priority": "Discord message 1 is not one Joe wrote, so the decision is not his.",
-		"HOME-2:priority": "Discord message 2 is not Joe's message in the claimed server and channel.",
-		"HOME-3:priority": "Discord message 3 is not the turn that made this decision.",
-		"HOME-4:priority": "The confirmed proposal does not match this decision.",
-		"HOME-8:priority": "The ✅ on the proposal is not Joe's.",
-		"HOME-6:priority": "Joe deleted Discord message 6.",
-		"HOME-7:cancel":   fmt.Sprintf("Joe did not confirm decision %d with ✅ within 24 hours.", d7),
-		"HOME-10:note":    "Discord message 10 is not one Joe wrote, so the decision is not his.",
-		"HOME-11:note":    "Discord message 11 is not Joe's message in the claimed server and channel.",
-		"HOME-12:note":    "Discord message 12 is not the turn that made this decision.",
+		"HOME-1:priority":  "Discord message 1 is not one Joe wrote, so the decision is not his.",
+		"HOME-2:priority":  "Discord message 2 is not Joe's message in the claimed server and channel.",
+		"HOME-3:priority":  "Discord message 3 is not the turn that made this decision.",
+		"HOME-4:priority":  "The confirmed proposal does not match this decision.",
+		"HOME-8:priority":  "The ✅ on the proposal is not Joe's.",
+		"HOME-6:priority":  "Joe deleted Discord message 6.",
+		"HOME-7:cancel":    fmt.Sprintf("Joe did not confirm decision %d with ✅ within 24 hours.", d7),
+		"HOME-13:priority": "The confirmation is outside the proposal window.",
+		"HOME-14:note":     "The confirmed note is not a quote from Joe’s message.",
+		"HOME-10:note":     "Discord message 10 is not one Joe wrote, so the decision is not his.",
+		"HOME-11:note":     "Discord message 11 is not Joe's message in the claimed server and channel.",
+		"HOME-12:note":     "Discord message 12 is not the turn that made this decision.",
 	} {
 		if got[k].State != "refused" || got[k].Refusal != w {
 			t.Fatalf("%s = %+v, want refused %q", k, got[k], w)
@@ -460,7 +465,7 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	if len(joe.comments) != 0 {
 		t.Fatalf("wrote %v", joe.comments)
 	}
-	for i := int64(1); i <= 12; i++ {
+	for i := int64(1); i <= 14; i++ {
 		if *v.its.issues[i].Priority != "low" || v.its.issues[i].ColumnID != 1 {
 			t.Fatalf("HOME-%d changed", i)
 		}
