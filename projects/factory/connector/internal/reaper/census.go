@@ -96,8 +96,11 @@ func decodeHolder(proto []byte) (holds bool, pool Pool, pod string, err error) {
 		return false, Pool{}, "", nil
 	}
 	worker, ok, err := strictField(status, 2, protowire.BytesType)
-	if state == stateResuming && err == nil && !ok {
-		// A resuming actor waiting for assignment occupies no worker pod.
+	if (state == stateResuming || state == stateReverting) && err == nil && !ok {
+		// A resuming actor waiting for assignment occupies no worker pod. Nor
+		// does a reverting one that had none: Substrate reverts a CRASHED actor
+		// (workflow_revert.go revertableStates), and a crash clears the
+		// assignment. Such a row failed every census from 2026-12-01 (HOME-1153).
 		return false, Pool{}, "", nil
 	}
 	if err != nil || !ok {
