@@ -106,6 +106,15 @@ sh_test(
 )
 
 sh_test(
+    name = "registry_login_test",
+    srcs = ["registry_login_test.sh"],
+    data = [
+        "registry-login.sh",
+        "//:buildbuddy.yaml",
+    ],
+)
+
+sh_test(
     name = "local_affected_test_test",
     srcs = ["local_affected_test_test.sh"],
     data = ["local-affected-test.sh"],

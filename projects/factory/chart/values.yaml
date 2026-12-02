@@ -1634,9 +1634,9 @@ connector:
   # status fails, the connector reads its invocation's log through
   # BuildBuddy's GetLog API at https://<host> and names only the failing
   # targets and tests in the round's prompt (connector/buildbuddy). The
-  # 1Password item at itemPath holds a read-only API key in field `key`; only
-  # the connector and, with observe.buildbuddy.enabled, factory-observe mount
-  # it, and only their pods may reach the host. Set this in
+  # 1Password item at itemPath holds a read-only API key in field `key`. Only
+  # the connector, factory-observe (observe.buildbuddy.enabled) and the
+  # ciKick job mount it, and only their pods may reach the host. Set this in
   # deploy values only after CI publishes a chart with this field.
   buildbuddy:
     enabled: false
@@ -2038,6 +2038,28 @@ observe:
 
 # Model providers beyond the broker's relay.
 providers: {}
+
+# The fallback pr-checks trigger (templates/ci-kick.yaml). BuildBuddy starts
+# pr-checks from GitHub's pull_request webhook, and GitHub delays or drops
+# these during an incident (2026-12-02, bazel/ARCHITECTURE.md "CI runner
+# history"). On each schedule, the job looks at open PRs from repo that had
+# no update for quietMinutes and an update within maxAgeHours. For a head
+# with no BuildBuddy run of action and no commit status named action from
+# statusCreator, it calls ExecuteWorkflow with the PR number and base branch.
+# It starts at most maxKicks runs. quietMinutes is above the 44-minute delays
+# of 2026-12-02: the job replaces dropped events, and a kick that races a
+# late webhook cancels one of two runs on the same head. It reads GitHub without a token and uses
+# connector.buildbuddy's host and 1Password item. dryRun only logs the heads.
+ciKick:
+  enabled: false
+  schedule: "*/10 * * * *"
+  repo: jomcgi-org/homelab
+  action: pr-checks
+  statusCreator: buildbuddy-io[bot]
+  quietMinutes: 45
+  maxAgeHours: 24
+  maxKicks: 5
+  dryRun: false
 
 # Off until HOME-392 turns it on and checks the first live run
 # (decision: https://factory-plan.jomcgi.dev/factory/issue/HOME-329#comment-3951).
