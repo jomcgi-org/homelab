@@ -101,6 +101,9 @@ flowchart LR
   `diffRoots` entry they changed, plus the whole next subsystem of
   `rotation`. The rotation covers the controls of each trust boundary in
   `docs/THREAT-MODEL.md`.
+  A changed file is one the range adds or edits; a pure rename is not. One
+  diff pass reads at most 300 changed files, in path order. The envelope
+  counts the rest as `skipped_files`, and the run comment names the count.
 - **Sandbox.** The Agent runs Claude Code on the private Claude+mandoline
   image with `INTSEC_SANDBOX=1`. Its model calls, and those of the
   harness's agents, go to the broker's Claude relay. The broker admits

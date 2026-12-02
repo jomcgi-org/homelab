@@ -28,7 +28,7 @@ import sys
 import tempfile
 from collections.abc import Sequence
 
-from . import cli
+from . import cli, pipeline
 from .agent import Backend
 
 RESULT_PREFIX = "INTSEC-RESULT "
@@ -58,6 +58,10 @@ _RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 TOOLCHAIN_PROBLEMS = ("go-version", "module-cache")
 # The diff passes start here when the job has no last audited commit.
 FIRST_RUN_WINDOW = "7.days.ago"
+# The most changed files one diff pass audits. The envelope counts the rest
+# as skipped_files, and the run comment names the count. The subsystem pass
+# has no cap: it is the rotation's whole subsystem.
+DIFF_MAX_FILES = 300
 
 
 def _git(repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -193,15 +197,21 @@ def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> i
         flags.append("--no-mandoline")
 
     records: dict[str, dict] = {}
+    skipped_files = 0
     with tempfile.TemporaryDirectory(prefix="intsec-weekly-") as work:
         known_file = os.path.join(work, "known.txt")
         out = os.path.join(work, "records.json")
-        for git_range, subsystem in passes(
-            args.repo, base, head, args.subsystem, args.diff_root
-        ):
+        plan = passes(args.repo, base, head, args.subsystem, args.diff_root)
+        for i, (git_range, subsystem) in enumerate(plan):
             # A later pass skips what an earlier pass verified.
             with open(known_file, "w") as f:
                 f.writelines(f"{fp}\n" for fp in [*known, *records])
+            cap = []
+            if i < len(plan) - 1:  # a diff pass; the last is the subsystem's
+                cap = ["--max-files", str(DIFF_MAX_FILES)]
+                skipped_files += pipeline.resolve_scope(
+                    args.repo, git_range, subsystem, DIFF_MAX_FILES
+                ).skipped_files
             rc = cli.main(
                 [
                     "--repo",
@@ -214,6 +224,7 @@ def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> i
                     out,
                     "--known",
                     known_file,
+                    *cap,
                     *flags,
                 ],
                 backend=backend,
@@ -232,6 +243,7 @@ def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> i
             "base": base,
             "head": head,
             "subsystem": args.subsystem,
+            "skipped_files": skipped_files,
             "toolchain_ok": not args.toolchain_problem,
             "toolchain_problems": sorted(set(args.toolchain_problem)),
         },
