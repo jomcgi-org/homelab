@@ -295,6 +295,27 @@ The script refuses to run as root, with no exception. It reads its user ids
 from `/proc/self/status`, so neither the environment nor a program named `id`
 can change them.
 
+## Repo root sync
+
+The repo root on node-1 (`~/repos/homelab`) stays clean on `main`. Sessions work
+in worktrees, so nothing else moves the root, and it goes stale.
+[`nodes/repo-root-sync.sh`](nodes/repo-root-sync.sh) fetches `origin/main` and
+fast-forwards the root. It skips, and prints why, when the root is not on
+`main`, has tracked changes, or is in a merge or rebase. It never merges,
+resets or stashes. Untracked files do not block it. A timer runs it every
+5 minutes as a user unit, so no root access is needed:
+
+```bash
+install -D -m 0755 projects/home-cluster/nodes/repo-root-sync.sh ~/.local/libexec/repo-root-sync.sh
+install -D -m 0644 -t ~/.config/systemd/user \
+  projects/home-cluster/nodes/repo-root-sync.service projects/home-cluster/nodes/repo-root-sync.timer
+systemctl --user daemon-reload
+systemctl --user enable --now repo-root-sync.timer
+journalctl --user -u repo-root-sync -n 20   # the last runs
+```
+
+Run these from a worktree, not the root. Set `REPO_ROOT` to sync another path.
+
 ## Network policy
 
 Ordering matters inside an Application. A pod that starts before its policy
