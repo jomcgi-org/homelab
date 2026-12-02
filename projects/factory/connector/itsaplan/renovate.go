@@ -15,6 +15,9 @@ type NewIssue struct {
 	Title          string `json:"title"`
 	Description    string `json:"description"`
 	ColumnID       int64  `json:"columnId"`
+	// ParentID files the issue as a subtask; LabelIDs labels it on create.
+	ParentID int64   `json:"parentId,omitempty"`
+	LabelIDs []int64 `json:"labelIds,omitempty"`
 }
 
 // CreateIssue deliberately leaves delegation until the real identifier is

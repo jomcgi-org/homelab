@@ -112,6 +112,16 @@ def snapshot(repo: str, commit: str, dest: str) -> str:
     return dest
 
 
+def fingerprint(file: str, bug_class: str) -> str:
+    """The dedupe key of a finding. This is the only place that sets its format.
+
+    The audit job (connector/intsecaudit) treats it as an opaque token of
+    safe characters, so a new part, such as the function name, needs no
+    change there.
+    """
+    return f"intsec:{file}:{bug_class}"
+
+
 def _validate(raw: dict, scope: Scope) -> dict | None:
     """A normalised candidate, or None if it breaks the record contract."""
     try:
@@ -132,7 +142,7 @@ def _validate(raw: dict, scope: Scope) -> dict | None:
         return None
     cand = {k: raw.get(k, "") for k in _RECORD_FIELDS}
     cand.update(file=file, line=line, bug_class=cls)
-    cand["fingerprint"] = f"intsec:{file}:{cls}"
+    cand["fingerprint"] = fingerprint(file, cls)
     return cand
 
 

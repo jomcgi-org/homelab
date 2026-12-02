@@ -1,0 +1,176 @@
+"""One run of the weekly INTSEC audit binding (HOME-235).
+
+A run has two kinds of pass, each one harness run:
+
+- the diff passes: main's commits since the last audited commit, once for
+  each root in ``--diff-root`` that the range changed;
+- the subsystem pass: the whole ``--subsystem``, as the range from the
+  repository's first commit to the head.
+
+A failed pass fails the run, and the run then prints no result. A good run
+prints one line, ``INTSEC-RESULT`` and the JSON envelope. The connector's
+``intsec-audit`` job reads that line from the session's final message.
+
+    python -m intsec_harness.weekly --repo repo --subsystem projects/factory/broker \\
+        --diff-root projects --base 0123abc... --model claude-mythos-5-2 --no-skills
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from collections.abc import Sequence
+
+from . import cli
+from .agent import Backend
+
+RESULT_PREFIX = "INTSEC-RESULT "
+ENVELOPE_VERSION = 1
+# The diff passes start here when the job has no last audited commit.
+FIRST_RUN_WINDOW = "7.days.ago"
+
+
+def _git(repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", repo, *args], check=check, capture_output=True, text=True
+    )
+
+
+def _commit(repo: str, ref: str) -> str:
+    return _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.strip()
+
+
+def first_commit(repo: str, head: str) -> str:
+    """The oldest root commit of ``head``. Its range covers every file."""
+    roots = _git(repo, "rev-list", "--max-parents=0", head).stdout.split()
+    return roots[-1]
+
+
+def default_base(repo: str, head: str) -> str:
+    """The first-parent commit a week before ``head``, else the first commit."""
+    base = _git(
+        repo, "rev-list", "-1", "--first-parent", f"--before={FIRST_RUN_WINDOW}", head
+    ).stdout.strip()
+    return base or first_commit(repo, head)
+
+
+def _exists(repo: str, head: str, path: str) -> bool:
+    return _git(repo, "cat-file", "-e", f"{head}:{path}", check=False).returncode == 0
+
+
+def passes(
+    repo: str, base: str, head: str, subsystem: str, diff_roots: Sequence[str]
+) -> list[tuple[str, str]]:
+    """The (range, subsystem) of each harness run, diff passes first."""
+    out = []
+    if base != head:
+        for root in diff_roots:
+            changed = _git(
+                repo, "diff", "--quiet", base, head, "--", root, check=False
+            ).returncode
+            if changed == 1 and _exists(repo, head, root):
+                out.append((f"{base}..{head}", root))
+    out.append((f"{first_commit(repo, head)}..{head}", subsystem))
+    return out
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="intsec-weekly", description=__doc__.split("\n")[0]
+    )
+    p.add_argument("--repo", required=True, help="throwaway clone of the repository")
+    p.add_argument("--head", default="HEAD", help="the commit to audit")
+    p.add_argument("--base", default="", help="the last audited commit, if any")
+    p.add_argument("--subsystem", required=True, help="this run's rotation entry")
+    p.add_argument(
+        "--diff-root", action="append", default=[], help="a root for the diff passes"
+    )
+    p.add_argument("--known", help="file with one known fingerprint per line")
+    p.add_argument("--model", default=os.environ.get("INTSEC_MODEL"))
+    p.add_argument("--skills-dir")
+    p.add_argument("--no-skills", action="store_true")
+    p.add_argument("--no-mandoline", action="store_true")
+    return p
+
+
+def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> int:
+    args = _parser().parse_args(argv)
+    head = _commit(args.repo, args.head)
+    base = _commit(args.repo, args.base) if args.base else default_base(args.repo, head)
+    if (
+        _git(
+            args.repo, "merge-base", "--is-ancestor", base, head, check=False
+        ).returncode
+        != 0
+    ):
+        # A rewritten main makes the range meaningless: audit nothing.
+        print(f"intsec-weekly: {base} is not an ancestor of {head}", file=sys.stderr)
+        return 2
+    known: list[str] = []
+    if args.known:
+        with open(args.known) as f:
+            known = [line.strip() for line in f if line.strip()]
+    flags = []
+    if args.model:
+        flags += ["--model", args.model]
+    if args.skills_dir:
+        flags += ["--skills-dir", args.skills_dir]
+    if args.no_skills:
+        flags.append("--no-skills")
+    if args.no_mandoline:
+        flags.append("--no-mandoline")
+
+    records: dict[str, dict] = {}
+    with tempfile.TemporaryDirectory(prefix="intsec-weekly-") as work:
+        known_file = os.path.join(work, "known.txt")
+        out = os.path.join(work, "records.json")
+        for git_range, subsystem in passes(
+            args.repo, base, head, args.subsystem, args.diff_root
+        ):
+            # A later pass skips what an earlier pass verified.
+            with open(known_file, "w") as f:
+                f.writelines(f"{fp}\n" for fp in [*known, *records])
+            rc = cli.main(
+                [
+                    "--repo",
+                    args.repo,
+                    "--range",
+                    git_range,
+                    "--subsystem",
+                    subsystem,
+                    "--out",
+                    out,
+                    "--known",
+                    known_file,
+                    *flags,
+                ],
+                backend=backend,
+            )
+            if rc != 0:
+                print(
+                    f"intsec-weekly: pass {subsystem} failed (rc={rc})", file=sys.stderr
+                )
+                return rc
+            with open(out) as f:
+                for record in json.load(f):
+                    records.setdefault(record["fingerprint"], record)
+    envelope = {
+        "version": ENVELOPE_VERSION,
+        "base": base,
+        "head": head,
+        "subsystem": args.subsystem,
+        "records": list(records.values()),
+    }
+    # ASCII only, one line: the session copies it into its final message.
+    print(
+        RESULT_PREFIX + json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

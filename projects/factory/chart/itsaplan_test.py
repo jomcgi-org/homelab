@@ -745,6 +745,65 @@ def test_sync_bootstrap_grants_only_read_and_create_in_intsec(bootstrap, monkeyp
     } == {("work_items", "read")}
 
 
+def test_audit_bootstrap_grants_create_and_comment_in_intsec_only(
+    bootstrap, monkeypatch
+):
+    api = ReviewerBootstrapAPI()
+    original_call = api.call
+    labels = [{"name": "semgrep"}]
+
+    def call(method, path, body=None):
+        if path == "/projects/INTSEC":
+            return {"project": {"id": 4, "teamId": 1}, "labels": labels}
+        if path == "/projects/INTSEC/labels":
+            assert method == "POST"
+            labels.append(body)
+            return body
+        if path == "/projects/INTSEC/members":
+            assert method == "POST" and body["roleId"] == api.role["id"]
+            api.agent["projects"] = [{"id": 4}]
+            return
+        return original_call(method, path, body)
+
+    bootstrap.CONFIG["agents"] = [
+        {"username": "homelab-intsec", "name": "Weekly INTSEC audit"}
+    ]
+    monkeypatch.setattr(api, "call", call)
+    published = []
+    monkeypatch.setattr(
+        bootstrap, "write_secret", lambda name, data: published.append(data)
+    )
+    bootstrap.ensure_agents(api, 1, 3)
+    assert published[0]["projectKey"] == "INTSEC"
+    # INTSEC only: no HOME (project 3) membership.
+    assert api.agent["projects"] == [{"id": 4}]
+    assert api.agent["triggerOnAssign"] is False
+    assert api.agent["triggerOnMention"] is False
+    assert api.role["name"] == "INTSEC audit"
+    # itsaplan checks work_items edit for a comment.
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read"), ("work_items", "create"), ("work_items", "edit")}
+    assert {"name": "intsec"} in labels
+
+
+def test_disabled_audit_agent_drops_to_read(bootstrap):
+    api = ReviewerBootstrapAPI()
+    api.agents["homelab-intsec"] = {"id": 9, "username": "homelab-intsec"}
+    bootstrap.CONFIG["agents"] = []
+    bootstrap.ensure_agents(api, 1, 3)
+    assert api.role["name"] == "INTSEC audit"
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read")}
+
+
 def test_reviewer_bootstrap_does_not_publish_when_role_fails(bootstrap, monkeypatch):
     api = ReviewerBootstrapAPI()
     api.fail_role = True

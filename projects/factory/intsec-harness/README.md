@@ -64,7 +64,8 @@ find prompt tells the agent to use it. The harness works without it.
 ## Record
 
 One record per verified finding. The fingerprint is
-`intsec:<file>:<bug-class>`. The bug classes are in
+`intsec:<file>:<bug-class>`, set only by `fingerprint` in
+`intsec_harness/pipeline.py`. The bug classes are in
 `intsec_harness/prompts.py`.
 
 Fields: `fingerprint`, `title`, `severity`, `confidence`, `component`,
@@ -73,10 +74,49 @@ Fields: `fingerprint`, `title`, `severity`, `confidence`, `component`,
 `gaps`, `bug_class`, `location` (`file:line`), `commit`, `range`,
 `subsystem`, `verification`.
 
+## Weekly audit
+
+The weekly audit binding (HOME-235) runs the harness on `main` once a week.
+The chart's `intsecAudit` values turn it on (`templates/intsec-audit.yaml`).
+
+```mermaid
+flowchart LR
+  cron["CronJob<br/>connector intsec-audit"] -->|"one message"| agent["audit Agent<br/>factory-intsec sandbox"]
+  agent -->|"audit.sh, weekly.py"| result["INTSEC-RESULT line"]
+  result --> cron
+  cron -->|"homelab-intsec key"| intsec["INTSEC: findings,<br/>run comment"]
+```
+
+- **Scope.** Each run audits the commits since the last run, once for each
+  `diffRoots` entry they changed, plus the whole next subsystem of
+  `rotation`. The rotation covers the controls of each trust boundary in
+  `docs/THREAT-MODEL.md`.
+- **Sandbox.** The Agent runs Claude Code on the private Claude+mandoline
+  image with `INTSEC_SANDBOX=1`. Its model calls, and those of the
+  harness's agents, go to the broker's Claude relay. The broker admits
+  `claude-mythos-5-2` for this atespace only. `audit.sh` clones the public
+  repository and installs Python and the Go toolchain, and the Go module
+  proxy fills the module cache. These four origins carry no credential.
+  The harness loads no trailofbits skills (`--no-skills`).
+- **State.** The job owns one parent issue in INTSEC. Each good run adds a
+  cursor comment with the audited head and the next rotation index. A
+  failed run adds a failure comment and keeps the cursor, so the next run
+  audits the same commits.
+- **Output.** Each new verified record becomes an INTSEC subtask of the
+  parent with the `intsec` label. A fingerprint that an INTSEC issue
+  already holds, archived or not, is not filed again. The job writes the
+  title and the priority from checked fields. The other fields stay JSON
+  in an indented block with `@` escaped, so no mention fires and no
+  Markdown renders. Joe triages each finding; the job files no fix ticket.
+- **Boundary.** The `homelab-intsec` key has read, create and edit in
+  INTSEC only. itsaplan checks edit for a comment. The storyboard reads
+  HOME, and the reviewer and the connector get neither the key nor the
+  session.
+
 ## Test
 
 ```bash
-bazel test //projects/factory/intsec-harness:pipeline_test
+bazel test //projects/factory/intsec-harness:pipeline_test //projects/factory/intsec-harness:weekly_test
 ```
 
 The test injects a fake agent backend. The harness runs the fake grader's
