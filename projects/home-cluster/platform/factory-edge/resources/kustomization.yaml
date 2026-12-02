@@ -8,5 +8,6 @@ kind: Kustomization
 # any other hostname answers 404.
 resources:
   - tunnel.yaml
+  - cloudflared-pdb.yaml
   - gateway.yaml
   - dns.yaml
