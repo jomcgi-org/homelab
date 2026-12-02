@@ -34,7 +34,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	joe := "joe-id"
 	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "First", ColumnID: 1, Priority: priority("low"), Description: "one"}
 	v.its.issues[2] = &itsaplan.Issue{
-		ID: 2, Identifier: "HOME-2", Title: "Second", ColumnID: 1, Priority: priority("medium"),
+		ID: 2, Identifier: "HOME-2", Title: "Second", UpdatedAt: "2026-12-01T12:30:00Z", ColumnID: 1, Priority: priority("medium"),
 		Links: []itsaplan.IssueLink{{Relation: "blocked_by", IssueID: 1}, {Relation: "blocked_by", IssueID: 4}},
 	}
 	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
@@ -62,7 +62,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		`{"op":"rank","target":"HOME","args":{"order":["HOME-2","HOME-1"]},"reason":"two matters most"}`,
 		`{"op":"delegate","target":"HOME-1","args":{},"reason":"observed only"}`,
 	}
-	v.its.issues[2].Priority = priority("high")
+	v.its.issues[2].UpdatedAt = "2026-12-01T12:31:00Z"
 	v.endPlannerTask(kagent.StateCompleted, `{"actions":[`+strings.Join(actions, ",")+`],"proposals":[],"cards":[]}`)
 	for range 3 {
 		v.tick(v.e)
@@ -92,7 +92,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 			t.Fatalf("results = %v, want %v", results, want)
 		}
 	}
-	if *v.its.issues[1].Priority != "high" || *v.its.issues[3].Priority != "low" || *v.its.issues[2].Priority != "high" || v.its.priorityWrites != 1 {
+	if *v.its.issues[1].Priority != "high" || *v.its.issues[3].Priority != "low" || *v.its.issues[2].Priority != "medium" || v.its.priorityWrites != 1 {
 		t.Fatalf("priorities %s %s %s after %d writes", *v.its.issues[1].Priority, *v.its.issues[2].Priority, *v.its.issues[3].Priority, v.its.priorityWrites)
 	}
 
@@ -140,7 +140,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		t.Fatalf("notices = %v", sent)
 	}
 	if msgs := sent[0].DiscordMessages(); len(msgs) != 1 || msgs[0] != "Triage digest 2026-11-14 (UTC): 1 priority changes applied\n- HOME-1 low→high, triage's reason: blocks HOME-2 \\<b\\>\nDetails: https://factory-plan.jomcgi.dev/issue/386"+
-		"\nTriage rank, top 2:\n1. HOME-2 (high, ?) — Second\n2. HOME-1 (high, S) — Adds one so two can start." {
+		"\nTriage rank, top 2:\n1. HOME-2 (medium, ?) — Second\n2. HOME-1 (high, S) — Adds one so two can start." {
 		t.Fatalf("discord messages = %q", msgs)
 	}
 	var body string
@@ -164,14 +164,14 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		v.tick(v.e)
 	}
 	if len(sent) != 2 || sent[1].Day != "2026-11-15" || sent[1].Changes != 0 || len(sent[1].Lines) != 0 || len(sent[1].Ranked) != 2 ||
-		sent[1].Ranked[0] != (dispatch.TriageRanked{Rank: 1, Issue: "HOME-2", Priority: "high", Text: "Second"}) {
+		sent[1].Ranked[0] != (dispatch.TriageRanked{Rank: 1, Issue: "HOME-2", Priority: "medium", Text: "Second"}) {
 		t.Fatalf("notices = %v", sent)
 	}
 	if len(v.its.Comments()) != comments {
 		t.Fatal("a day without changes wrote a comment")
 	}
 	if msgs := sent[1].DiscordMessages(); len(msgs) != 1 || !strings.HasPrefix(msgs[0], "Triage digest 2026-11-15 (UTC): 0 priority changes applied\n") ||
-		!strings.Contains(msgs[0], "\n1. HOME-2 (high, ?) — Second") {
+		!strings.Contains(msgs[0], "\n1. HOME-2 (medium, ?) — Second") {
 		t.Fatalf("discord messages = %q", msgs)
 	}
 }

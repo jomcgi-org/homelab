@@ -294,6 +294,7 @@ type pendingPriority struct {
 	ID, IssueID  int64
 	Target       string
 	Want, Before string
+	UpdatedAt    string
 	IssueIDKnown bool
 	// AgainstJoe: Joe's latest applied priority decision on the target, read
 	// when the action applies, sets another priority and the action does not
@@ -316,7 +317,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		}
 		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op='set_priority' ORDER BY id LIMIT $1)
  UPDATE triage_action a SET attempts=a.attempts+1 FROM due WHERE a.id=due.id
- RETURNING a.id,a.target,a.args->>'priority',coalesce(a.state_before->>'priority',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
+ RETURNING a.id,a.target,a.args->>'priority',coalesce(a.state_before->>'priority',''),coalesce(a.state_before->>'updatedAt',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
  coalesce((SELECT j.id IS DISTINCT FROM a.overrides AND j.new_value IS DISTINCT FROM a.args->>'priority' FROM joe_decision j
   WHERE j.issue_key=a.target AND j.field='priority' AND j.state='done' ORDER BY j.id DESC LIMIT 1),false)`, triagePriorityLimit)
 		if err != nil {
@@ -326,7 +327,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		for rows.Next() {
 			var p pendingPriority
 			var id sql.NullInt64
-			if err := rows.Scan(&p.ID, &p.Target, &p.Want, &p.Before, &id, &p.AgainstJoe); err != nil {
+			if err := rows.Scan(&p.ID, &p.Target, &p.Want, &p.Before, &p.UpdatedAt, &id, &p.AgainstJoe); err != nil {
 				return err
 			}
 			p.IssueID, p.IssueIDKnown = id.Int64, id.Valid
@@ -387,6 +388,9 @@ func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, h
 	}
 	if err != nil {
 		return "", err
+	}
+	if is.UpdatedAt != p.UpdatedAt {
+		return "stale", nil
 	}
 	live := ""
 	if is.Priority != nil {

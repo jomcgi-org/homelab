@@ -945,7 +945,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		if err != nil {
 			return s, err
 		}
-		raw, err := json.Marshal(map[string]any{"key": i.Identifier, "column": i.ColumnID, "priority": i.Priority, "position": i.Position, "assignee": i.AssigneeUserID, "delegate": i.DelegateUserID, "labels": i.LabelIDs, "links": detail.Links, "title": detail.Title, "description": truncateDescription(detail.Description, triageDescriptionBytes), "needsSummary": needsSummary[i.Identifier]})
+		raw, err := json.Marshal(map[string]any{"key": detail.Identifier, "updatedAt": detail.UpdatedAt, "column": detail.ColumnID, "priority": detail.Priority, "position": detail.Position, "assignee": detail.AssigneeUserID, "delegate": detail.DelegateUserID, "labels": detail.LabelIDs, "links": detail.Links, "title": detail.Title, "description": truncateDescription(detail.Description, triageDescriptionBytes), "needsSummary": needsSummary[detail.Identifier]})
 		if err != nil {
 			return s, err
 		}
