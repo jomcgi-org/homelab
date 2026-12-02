@@ -403,6 +403,18 @@ go_deps.gazelle_override(
     path = "github.com/spiffe/go-spiffe/v2",
 )
 
+# go-native-netcdf drops the chunk layout of a dataset when the object header
+# holds the Data Layout message before the Datatype message. It then returns
+# the chunks as one stream, with shifted rows and chunk padding in the grid.
+# Met Office UKV wind speed and cloud base files have that header order
+# (HOME-1194). The hikes-writer test TestDecodeUKVProviderLayout fails without
+# the patch. Drop the patch when the pinned version keeps the layout.
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//:bazel/patches/go_native_netcdf_chunk_layout.patch"],
+    path = "github.com/batchatco/go-native-netcdf",
+)
+
 # All *direct* Go dependencies of the module have to be listed explicitly.
 # Run 'bazel mod tidy' to update this.
 # org_golang_google_grpc_cmd_protoc_gen_go_grpc pins the plugin that
