@@ -71,9 +71,11 @@ var promptFingerprint = sync.OnceValue(func() string {
 // fingerprintInputs are a first review, a later head with a scoped interdiff,
 // and that later head resumed in the earlier session.
 func fingerprintInputs() []PromptInput {
-	first := PromptInput{Repo: "o/r", Number: 1, Base: "main", SHA: "a", Title: "t", Body: "b", Rules: &Rules{Commit: "fingerprint"}, Attempt: 1, CheckName: "c",
+	first := PromptInput{
+		Repo: "o/r", Number: 1, Base: "main", SHA: "a", Title: "t", Body: "b", Rules: &Rules{Commit: "fingerprint"}, Attempt: 1, CheckName: "c",
 		// A .sql file reaches the row-security checklist (changesSQL).
-		Files: []github.PullRequestFile{{Path: "m.sql", Status: "added", Additions: 1}}}
+		Files: []github.PullRequestFile{{Path: "m.sql", Status: "added", Additions: 1}},
+	}
 	later := first
 	later.SHA, later.PreviousHead = "b", "a"
 	later.Previous = []Finding{{ID: "x.go:correctness", Severity: SeverityHigh, Path: "x.go", Title: "t"}}
