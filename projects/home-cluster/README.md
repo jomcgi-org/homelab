@@ -295,8 +295,6 @@ The script refuses to run as root, with no exception. It reads its user ids
 from `/proc/self/status`, so neither the environment nor a program named `id`
 can change them.
 
-No timer runs the script. A person decides whether to install one.
-
 ## Network policy
 
 Ordering matters inside an Application. A pod that starts before its policy
