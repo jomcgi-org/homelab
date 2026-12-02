@@ -83,9 +83,9 @@ func (f *fakeTracker) CreateIssue(_ context.Context, _ string, in itsaplan.NewIs
 	return &c, nil
 }
 
-func (f *fakeTracker) UpdateIssue(_ context.Context, id int64, in itsaplan.IssueUpdate) error {
+func (f *fakeTracker) AddIssueLabels(_ context.Context, _ string, id int64, labelIDs ...int64) error {
 	f.updates++
-	f.issues[id].LabelIDs = in.LabelIDs
+	f.issues[id].LabelIDs = append(f.issues[id].LabelIDs, labelIDs...)
 	return nil
 }
 
@@ -123,6 +123,7 @@ func setup(t *testing.T) (*Syncer, *fakeSource, *fakeTracker, *clock, *sql.DB) {
 		Config: Config{
 			Project: "HOME", Label: "Alerts", MinFiring: 24 * time.Hour, Window: 7 * 24 * time.Hour,
 			ResolveAfter: time.Hour, MaxWrites: 5, GrafanaURL: "https://grafana.example",
+			NoticeGap: 24 * time.Hour,
 		},
 	}
 	return s, src, plan, c, db
@@ -244,20 +245,85 @@ func TestResolveAndRefireComment(t *testing.T) {
 	if plan.issues[id].ColumnID != 2 {
 		t.Fatal("resolve moved the issue")
 	}
-	// It fires again: one comment, no new issue.
+	// It fires again within a day: no comment yet, no new issue.
 	src.firing = []Alert{a}
 	c.t = c.t.Add(time.Hour)
+	runPass(t, s)
+	if n := len(plan.comments[id]); n != 1 || plan.creates != 1 {
+		t.Fatalf("comments = %d, creates = %d within the notice gap", n, plan.creates)
+	}
+	// A day after the resolve comment: one refire comment.
+	c.t = c.t.Add(23 * time.Hour)
 	runPass(t, s)
 	runPass(t, s)
 	if plan.creates != 1 {
 		t.Fatalf("creates = %d, want 1", plan.creates)
 	}
-	if n := len(plan.comments[id]); n != 2 || !strings.HasPrefix(plan.comments[id][1], "The alert fires again") {
+	if n := len(plan.comments[id]); n != 2 || !strings.HasPrefix(plan.comments[id][1], "The alert is firing again") {
 		t.Fatalf("comments = %q, want resolve then refire", plan.comments[id])
 	}
 	var state string
 	if err := db.QueryRow(`SELECT state FROM alert_ticket`).Scan(&state); err != nil || state != "firing" {
 		t.Fatalf("state = %q (%v)", state, err)
+	}
+}
+
+func TestFlappingAlertCommentsOncePerDay(t *testing.T) {
+	s, src, plan, c, _ := setup(t)
+	a := disk
+	src.firing = []Alert{a}
+	src.history[Key(a.Labels)] = 30 * time.Hour
+	runPass(t, s)
+	var id int64
+	for k := range plan.issues {
+		id = k
+	}
+	// 10 minutes firing, 70 minutes quiet, for 20 hours.
+	for range 15 {
+		src.firing = nil
+		c.t = c.t.Add(70 * time.Minute)
+		runPass(t, s)
+		src.firing = []Alert{a}
+		c.t = c.t.Add(10 * time.Minute)
+		runPass(t, s)
+	}
+	if n := len(plan.comments[id]); n != 1 {
+		t.Fatalf("comments = %d over 20 hours of flapping, want 1", n)
+	}
+	// It keeps firing past the gap: one comment reports the new state.
+	c.t = c.t.Add(6 * time.Hour)
+	runPass(t, s)
+	runPass(t, s)
+	if n := len(plan.comments[id]); n != 2 || !strings.HasPrefix(plan.comments[id][1], "The alert is firing again") {
+		t.Fatalf("comments = %q, want a refire after the gap", plan.comments[id])
+	}
+}
+
+func TestOneFailingAlertDoesNotBlockOthers(t *testing.T) {
+	s, src, plan, _, db := setup(t)
+	for _, node := range []string{"a", "b"} {
+		a := Alert{Labels: map[string]string{"alertname": "NodeDiskFilling", "node": node}}
+		src.firing = append(src.firing, a)
+		src.history[Key(a.Labels)] = 30 * time.Hour
+	}
+	runPass(t, s)
+	// One issue is hard-deleted: its reads now fail with 404.
+	var gone int64
+	for k := range plan.issues {
+		gone = k
+		break
+	}
+	delete(plan.issues, gone)
+	if _, err := db.Exec(`UPDATE alert_ticket SET labeled=false`); err != nil {
+		t.Fatal(err)
+	}
+	plan.labels = []string{"Factory", "Alerts"}
+	if err := s.Pass(context.Background()); err == nil {
+		t.Fatal("pass hid the failure")
+	}
+	var labeled int
+	if err := db.QueryRow(`SELECT count(*) FROM alert_ticket WHERE labeled`).Scan(&labeled); err != nil || labeled != 1 {
+		t.Fatalf("labeled rows = %d (%v), want the healthy one", labeled, err)
 	}
 }
 

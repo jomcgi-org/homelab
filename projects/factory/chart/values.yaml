@@ -1636,9 +1636,9 @@ connector:
     key: API_KEY
   # HOME-1171: file a HOME issue in Todo, with the label and no assignee or
   # delegate, for each alert that fired for minFiring in total within
-  # window. One issue per alert (all labels); the connector comments once
-  # when it stays quiet for resolveAfter and once when it fires again, and
-  # never closes the issue. It reads Prometheus's alerts and ALERTS history
+  # window. One issue per alert (all labels); the connector comments when it
+  # stays quiet for resolveAfter or fires again, at most once a day per
+  # issue, and never closes the issue. It reads Prometheus's alerts and ALERTS history
   # and uses the coordinator key, so it needs no new credential. window stays
   # within Prometheus's 7 d retention. The itsaplan bootstrap creates the
   # label in the project's Area group.

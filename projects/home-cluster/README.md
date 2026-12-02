@@ -1448,6 +1448,8 @@ stateDiagram-v2
   description finds the issue again after a lost create.
 - The issue holds the summary, action, labels, graph query, runbook and
   Grafana links to the graph and the `ALERTS` series.
+- A flapping alert gets at most one comment a day. After the gap, one
+  comment reports the current state if it changed.
 - The connector never closes the issue. Close it when the cause is fixed.
 - Calls use the coordinator key and its shared request limits, at most 5
   tracker writes per pass. Each pass is a `factory.alert_tickets` trace.
