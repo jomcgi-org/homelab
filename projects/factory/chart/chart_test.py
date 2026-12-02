@@ -92,6 +92,10 @@ def _render(
             "discord.bridge.policy.users=all",
             "--set",
             "kagent.rbac.namespaces={kagent,factory-r-homelab}",
+            # factory-observe's ci_log read (HOME-566) is on in deploy
+            # values; the ci_log tests turn it on.
+            "--set",
+            "observe.buildbuddy.enabled=false",
             # The scheduled planner and its Claude relay (HOME-40) need the
             # reviewer, which these tests turn off; planner_test.py and
             # reviewer_test.py cover them.
@@ -3705,7 +3709,9 @@ def test_coder_reads_ci_logs_with_an_actor_jwt() -> None:
     assert not [
         d
         for d in off
-        if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "observe"
+        if d["kind"] == "RemoteMCPServer"
+        and d["metadata"]["name"] == "observe"
+        and d["metadata"]["namespace"] == "factory-r-homelab"
     ]
     docs = _render(
         _OBSERVE
