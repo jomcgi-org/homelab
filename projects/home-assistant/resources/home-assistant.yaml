@@ -8,6 +8,8 @@ automountServiceAccountToken: false
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   name: home-assistant-config
 spec:
   accessModes: [ReadWriteOnce]

@@ -36,3 +36,12 @@ helm_admissibility_render(
     release_name = "factory",
     values_files = [":deploy_values"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

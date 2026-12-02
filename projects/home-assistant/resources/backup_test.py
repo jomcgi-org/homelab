@@ -202,3 +202,21 @@ def test_kustomization_ships_the_backup():
     assert "backup.yaml" in kustomization["resources"]
     generators = {g["name"]: g for g in kustomization["configMapGenerator"]}
     assert generators["home-assistant-backup"]["files"] == ["backup.sh"]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "name"),
+    [
+        ("home-assistant.yaml", "home-assistant-config"),
+        ("zigbee2mqtt.yaml", "zigbee2mqtt-data"),
+    ],
+)
+def test_volume_survives_argocd_prune_and_delete(manifest, name):
+    (claim,) = [
+        doc for doc in read(HERE / manifest) if doc["kind"] == "PersistentVolumeClaim"
+    ]
+    assert claim["metadata"]["name"] == name
+    assert (
+        claim["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+        == "Prune=false,Delete=false"
+    )

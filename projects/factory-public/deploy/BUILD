@@ -19,3 +19,12 @@ argocd_app(
     ],
     values_files = ["//projects/factory-public/chart:values.yaml"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

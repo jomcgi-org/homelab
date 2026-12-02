@@ -48,3 +48,16 @@ resources:
   - ./t3 # Relay to the node-1 T3 socket
   - ../../home-assistant # Home Assistant at home.jomcgi.dev; Zigbee2MQTT on the node with the Zigbee dongle
   - ../../grimoire/data
+
+patches:
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: Application
+    patch: |-
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata:
+        name: child
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false,Delete=false
