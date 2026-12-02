@@ -1090,6 +1090,21 @@ mirror copy log shows equal counts:
 `kubectl -n factory delete cronjob/factory-reviewer-goal-audit
 networkpolicy/factory-reviewer-goal-audit pvc/factory-reviewer-goal-audit`.
 
+Only the reviewer reads the bucket. A maintainer session reads the reasons
+for a head through the connector's private reply on the HOME issue
+([recipe](../../docs/agents/reference.md#private-goal-reasons),
+[HOME-1365](https://factory-plan.jomcgi.dev/factory/issue/HOME-1365),
+[Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1365#comment-20264)).
+That path already checks the requesting account, the current head and the
+completed check. itsaplan sign-in admits only `factory-operators` and
+authentik admins, with a second factor, and the storyboard publishes no
+issue comments. The goal finding text names the recipe.
+
+| Option | Why not chosen |
+| --- | --- |
+| A read tool on factory-observe or factory-mcp | Factory agents call these services, so the tool needs a new caller identity and its own head checks. |
+| A session key for the bucket | A second bucket credential with no head or check proof, and a raw record holds more than the reasons. |
+
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's
 approval against the current head and applies the authorship waiver as

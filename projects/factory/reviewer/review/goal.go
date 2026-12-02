@@ -242,6 +242,12 @@ func (g *GoalCheck) explainsUnclear(reply string) bool {
 	return true
 }
 
+// goalReasonsPrivate tells the author how to read the private reasons. The
+// reasons never reach GitHub: they come from the private issue. Keep it no
+// longer than the text it replaced: 50 criteria must fit in one check.
+const goalReasonsPrivate = "The goal check's reasons are private, because the issue is: " +
+	"docs/agents/reference.md \"Private goal reasons\" says how to read them."
+
 // goalFindings renders a goal check. Each word is the service's: the issue
 // key, a criterion number and fixed text. A nil check is unavailable.
 func goalFindings(key string, g *GoalCheck) []Finding {
@@ -262,8 +268,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		case goalNotMet:
 			f.Severity, f.Title = SeverityMedium, title+"not met"
 			f.Detail = "The goal check found that the diff does not meet " + subject +
-				". Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " +
-				"The goal check's reasons are private, because the issue is: the delivery owner reads them in the reviewer's goal audit record for this head."
+				". Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " + goalReasonsPrivate
 		case goalUnclear:
 			f.Severity, f.Title, f.Kind = SeverityMedium, title+"unverified", KindEvidence
 			f.Detail = "Missing evidence, not a confirmed defect: the goal check cannot verify the PR against " + subject +
@@ -281,7 +286,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	if g.Overall == goalNotMet {
 		out = append(out, Finding{
 			ID: key + ":goal", Severity: SeverityHigh, Verdict: goalNotMet, Title: key + ": stated problem not addressed",
-			Detail: "The goal check found that the PR does not address the stated problem of " + key + ".",
+			Detail: "The goal check found that the PR does not address the stated problem of " + key + ". " + goalReasonsPrivate,
 		})
 	} else {
 		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall)

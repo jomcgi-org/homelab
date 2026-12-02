@@ -236,19 +236,6 @@ completed column (HOME-55). A canceled blocker or a cycle keeps the hold and
 gets a comment; complete the blocker or change the link. Never predict a new issue's
 key: other sessions create issues concurrently, so read it from the response.
 
-Joe can request private goal feedback for a maintainer PR by posting an
-original comment on the HOME ticket named by the review. Use the full head
-SHA on a single line.
-
-```text
-Request goal feedback for jomcgi-org/homelab#8538@<full head SHA>
-```
-
-The connector checks the authenticated maintainer, current head, independent
-review and ticket before it replies with the bounded private assessment. It
-checks them again before posting. Each request can receive one reply. A new
-head or another assessment requires a new request.
-
 To schedule factory work for later, put the issue in Backlog, set its start
 date, add the project label `deferred`, and leave its delegate empty. The
 bootstrap creates this label in each bound project. On the first poll on
@@ -262,6 +249,62 @@ For a full observation window, calculate its end from verified rollout.
 If the end falls after midnight UTC, set the deferred start date to the
 following UTC date. To run earlier on the day the window ends, delegate after
 its end time.
+
+### Private goal reasons
+
+A `factory review` goal finding, such as `HOME-N: stated problem not
+addressed` or `HOME-N criterion 3: not met`, gives no reason on GitHub. The
+reasons come from the private issue, so they stay off GitHub. The reviewer
+keeps them in its goal audit bucket, which only the reviewer can read.
+
+- **Factory PR:** the connector sends the reasons to the coder with its
+  revision task.
+- **Maintainer PR** (author `jomcgi`): request them on the HOME issue
+  that the finding names. The connector replies there with a comment.
+
+```mermaid
+sequenceDiagram
+  participant S as Session (joesessions)
+  participant I as itsaplan HOME issue
+  participant C as Connector
+  participant R as Reviewer
+  S->>I: Request goal feedback for repo#PR@head
+  C->>I: Read the request (every 120 s, 4 PRs a poll)
+  C->>R: Read the reasons for that head and check
+  C->>I: Reply comment with the reasons
+  S->>I: Read the reply
+```
+
+1. Wait until `factory review` completes on the current head of the PR.
+   The PR must be open, not a draft, on a branch in `jomcgi-org/homelab`,
+   with base `main`.
+2. Sign in as `joesessions` ([API access](#api-access)). Get the issue ID
+   from `GET /projects/HOME/issues/board`.
+3. Post an original comment with `POST /issues/<id>/comments`. Use the full
+   head SHA, on one line, and do not edit it:
+
+   ```text
+   Request goal feedback for jomcgi-org/homelab#9098@<full head SHA>
+   ```
+
+4. Read the reply with
+   `GET /issues/<id>/feed?filter=comments&order=desc&limit=20`. It starts
+   with "The reviewer's goal check gave these reasons for PR #N". Each
+   120 s poll visits 4 open maintainer PRs in turn, so with 12 open PRs
+   the reply comes in about 6 minutes.
+
+The connector checks the maintainer, the current head, the completed review
+check and the issue before it replies, and again before it posts. Each
+request gets one reply. A new head needs a new request. No reply comes when
+the head moved, the review did not complete, or the goal check gave no
+reasons.
+
+The reply is private. Use it to change the diff or the issue. Do not copy
+its text to GitHub (PR text, comments, commits), to an issue title or
+description (the storyboard publishes those), or to a factory agent's task.
+The storyboard does not publish issue comments. itsaplan sign-in admits only
+`factory-operators` and authentik admins, with a second factor, and
+dispatched agents have no itsaplan access.
 
 ## Human handoff
 
