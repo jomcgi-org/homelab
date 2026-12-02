@@ -97,6 +97,7 @@ def test_declared_paths_service_api_and_peers(chart):
     config = values()
     app = config["workloads"]["app"]
     app.update(
+        replicas=2,
         kubernetesApi=True,
         writablePaths=[{"name": "tmp", "mountPath": "/tmp", "sizeLimit": "16Mi"}],
         service={"ports": [{"name": "http", "port": 8080, "targetPort": "http"}]},
