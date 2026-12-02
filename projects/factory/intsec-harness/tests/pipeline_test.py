@@ -63,6 +63,7 @@ CANDIDATES = [
     {
         "file": "svc/files/files.go",
         "line": 12,
+        "function": "Read",
         "bug_class": "path-traversal",
         "title": "Read joins an unchecked name to root",
         "severity": "high",
@@ -221,8 +222,9 @@ def test_planted_fixture_gives_two_verified_records(tmp_path):
     records, agent = _run(repo, tmp_path)
 
     assert sorted(r["fingerprint"] for r in records) == [
-        "intsec:svc/files/files.go:path-traversal",
-        "intsec:svc/runner/runner.py:injection",
+        "intsec:svc/files/files.go:Read:path-traversal",
+        # No function given: the stable fallback.
+        "intsec:svc/runner/runner.py:-:injection",
     ]
     for r in records:
         assert {"title", "severity", "location", "reproduction", "fix_idea"} <= r.keys()
@@ -459,3 +461,11 @@ def test_dirty_skills_cache_is_fetched_again(tmp_path, monkeypatch):
     skills.fetch(str(dest), commit)
     assert (dest / "f").read_text() == "pinned\n"
     assert not (dest / "extra").exists()
+
+
+def test_function_part_is_stable():
+    assert pipeline.function_part("Client.Do") == "Client.Do"
+    assert pipeline.function_part(" greet() ") == "greet"
+    for raw in (None, "", "-", "top level", "a/b", "x" * 200, "f(x)"):
+        assert pipeline.function_part(raw) == pipeline.NO_FUNCTION
+    assert pipeline.fingerprint("a.go", "-", "authz") == "intsec:a.go:-:authz"

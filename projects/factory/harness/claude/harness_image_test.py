@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
@@ -35,16 +36,50 @@ def _layers(layout: Path) -> list[str]:
     return [layer["digest"] for layer in _manifest(layout)["layers"]]
 
 
-def test_image_keeps_the_pinned_harness_and_adds_two_analysis_layers() -> None:
+def _added(index: int) -> Path:
+    """The blob of the image's index-th layer above the harness base."""
+    base = _layers(Path(os.environ["BASE_LAYOUT"]))
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    return _blob(layout, _layers(layout)[len(base) + index])
+
+
+def test_image_keeps_the_pinned_harness_and_adds_the_audit_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    assert len(image) == len(base) + 2
+    # mandoline, factory-mandoline, Python, Go and the Go module proxy.
+    assert len(image) == len(base) + 5
+
+
+def _names(layer: Path) -> set[str]:
+    with tarfile.open(layer) as tar:
+        return {m.name.removeprefix("./") for m in tar.getmembers()}
+
+
+def test_image_holds_python_go_and_the_module_proxy() -> None:
+    python = _names(Path(os.environ["PYTHON_LAYER"]))
+    assert "opt/python/bin/python3" in python
+    go = Path(os.environ["GO_LAYER"])
+    with tarfile.open(go) as tar:
+        version = tar.extractfile("./usr/local/go/VERSION").read().decode()
+    # The release go.mod names: toolchain.bzl fails the build otherwise.
+    assert version.startswith("go1.")
+    proxy = _names(Path(os.environ["GOPROXY_LAYER"]))
+    assert any(
+        n.startswith("opt/go-proxy/google.golang.org/grpc/@v/") and n.endswith(".zip")
+        for n in proxy
+    )
+    assert not any(n.endswith(".lock") for n in proxy)
+    # The image carries these layers in this order.
+    for i, env in enumerate(["PYTHON_LAYER", "GO_LAYER", "GOPROXY_LAYER"], start=2):
+        blob = _added(i).read_bytes()
+        if blob[:2] == b"\x1f\x8b":
+            blob = gzip.decompress(blob)
+        assert blob == Path(os.environ[env]).read_bytes(), env
 
 
 def test_image_runs_the_pinned_mandoline() -> None:
-    layout = Path(os.environ["IMAGE_LAYOUT"])
-    last = _blob(layout, _layers(layout)[-2])
+    last = _added(0)
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(last) as layer:
         member = layer.getmember(_MANDOLINE)
         assert member.isfile() and member.mode & 0o111
@@ -58,8 +93,7 @@ def test_image_runs_the_pinned_mandoline() -> None:
 
 
 def test_image_runs_the_factory_mandoline_command() -> None:
-    layout = Path(os.environ["IMAGE_LAYOUT"])
-    runner_layer = _blob(layout, _layers(layout)[-1])
+    runner_layer = _added(1)
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(runner_layer) as layer:
         member = next(
             m for m in layer.getmembers() if m.name.removeprefix("./") == _RUNNER

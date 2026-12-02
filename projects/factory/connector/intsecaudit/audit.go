@@ -9,6 +9,7 @@
 package intsecaudit
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,6 +88,7 @@ const (
 	cursorMarker      = "INTSEC audit cursor v1 "
 	failedMarker      = "INTSEC audit run failed v1"
 	resultPrefix      = "INTSEC-RESULT "
+	checkPrefix       = "INTSEC-CHECK "
 	failedAnswer      = "INTSEC-FAILED"
 	envelopeVersion   = 1
 	maxFieldBytes     = 4000
@@ -114,7 +116,7 @@ type Cursor struct {
 
 // CursorComment records a finished run. Only its first line is state.
 func CursorComment(c Cursor, subsystem string, verified, filed, skipped int) string {
-	return fmt.Sprintf("%shead=%s next=%d\n\nAudited main to %s and the subsystem `%s`: %d verified, %d new, %d not filed (over the run's limit).\n",
+	return fmt.Sprintf("%shead=%s next=%d\n\nAudited main to %s and the subsystem `%s`: %d verified, %d new, %d not filed (over the size budget or the run's limit).\n",
 		cursorMarker, c.Head, c.Next, c.Head, subsystem, verified, filed, skipped)
 }
 
@@ -159,6 +161,7 @@ type Record struct {
 	Severity    string          `json:"severity"`
 	Confidence  string          `json:"confidence"`
 	BugClass    string          `json:"bug_class"`
+	Function    string          `json:"function"`
 	Location    string          `json:"location"`
 	Commit      string          `json:"commit"`
 	Range       string          `json:"range"`
@@ -168,11 +171,14 @@ type Record struct {
 
 // Envelope is the result line of one run (intsec_harness/weekly.py).
 type Envelope struct {
-	Version   int      `json:"version"`
-	Base      string   `json:"base"`
-	Head      string   `json:"head"`
-	Subsystem string   `json:"subsystem"`
-	Records   []Record `json:"-"`
+	Version   int    `json:"version"`
+	Base      string `json:"base"`
+	Head      string `json:"head"`
+	Subsystem string `json:"subsystem"`
+	// Dropped counts the records the harness left out to stay under its
+	// size budget, lowest severity first.
+	Dropped int      `json:"dropped"`
+	Records []Record `json:"-"`
 }
 
 var priorities = map[string]string{"critical": "urgent", "high": "high", "medium": "medium", "low": "low"}
@@ -184,17 +190,13 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	if answer == failedAnswer {
 		return nil, errors.New("the session reported a failed run")
 	}
-	var line string
-	for _, l := range strings.Split(answer, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), resultPrefix) {
-			if line != "" {
-				return nil, errors.New("the answer holds more than one result line")
-			}
-			line = strings.TrimPrefix(strings.TrimSpace(l), resultPrefix)
-		}
+	line, check, err := resultLines(answer)
+	if err != nil {
+		return nil, err
 	}
-	if line == "" {
-		return nil, errors.New("the answer holds no result line")
+	sum := sha256.Sum256([]byte(line))
+	if check != fmt.Sprintf("sha256=%x bytes=%d", sum, len(line)) {
+		return nil, errors.New("the result line does not match its check line: a damaged copy")
 	}
 	var raw struct {
 		Envelope
@@ -209,6 +211,8 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	}
 	env := raw.Envelope
 	switch {
+	case env.Dropped < 0:
+		return nil, errors.New("envelope dropped count is negative")
 	case env.Version != envelopeVersion:
 		return nil, fmt.Errorf("envelope version %d is not %d", env.Version, envelopeVersion)
 	case !shaRE.MatchString(env.Head) || !shaRE.MatchString(env.Base):
@@ -230,6 +234,24 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 		env.Records = append(env.Records, rec)
 	}
 	return &env, nil
+}
+
+// resultLines finds the one result line and the one check line.
+func resultLines(answer string) (line, check string, err error) {
+	var lines, checks []string
+	for _, l := range strings.Split(answer, "\n") {
+		l = strings.TrimSpace(l)
+		if rest, ok := strings.CutPrefix(l, resultPrefix); ok {
+			lines = append(lines, rest)
+		}
+		if rest, ok := strings.CutPrefix(l, checkPrefix); ok {
+			checks = append(checks, rest)
+		}
+	}
+	if len(lines) != 1 || len(checks) != 1 {
+		return "", "", fmt.Errorf("the answer holds %d result and %d check lines, not one each", len(lines), len(checks))
+	}
+	return lines[0], checks[0], nil
 }
 
 func (r *Record) check(head string) error {
@@ -295,6 +317,9 @@ func plain(s string, limit int) string {
 			b.WriteString("(at)")
 		case unicode.IsControl(r):
 			b.WriteRune(' ')
+		case unicode.Is(unicode.Cf, r):
+			// Bidi overrides and isolates, zero-width and other invisible
+			// format characters could disguise the title.
 		default:
 			b.WriteRune(r)
 		}
@@ -352,10 +377,18 @@ func NewFinding(r Record) Finding {
 	}
 	return Finding{
 		Fingerprint: r.Fingerprint,
-		Title:       plain(fmt.Sprintf("INTSEC %s %s: %s", r.Severity, r.BugClass, file), 200),
+		Title:       plain(title(r, file), 200),
 		Description: body.String(),
 		Priority:    priorities[r.Severity],
 	}
+}
+
+func title(r Record, file string) string {
+	t := fmt.Sprintf("INTSEC %s %s: %s", r.Severity, r.BugClass, file)
+	if r.Function != "" && r.Function != "-" {
+		t += " " + r.Function
+	}
+	return t
 }
 
 // Subsystem is the rotation entry of a run with cursor index next.
@@ -393,9 +426,10 @@ func (c *Config) Prompt(subsystem, base string, known []string) string {
 	for _, root := range c.DiffRoots {
 		b.WriteString(" " + root)
 	}
-	b.WriteString(" 2>\"$work/audit.log\" | tail -n 1\n```\n\n")
-	b.WriteString("If the command succeeds and prints one line that starts with " + resultPrefix +
-		", your final message is that line, copied exactly, and nothing else. Otherwise " +
-		"your final message is exactly " + failedAnswer + ".\n")
+	b.WriteString(" 2>\"$work/audit.log\" | tail -n 2\n```\n\n")
+	b.WriteString("If the command succeeds, it prints two lines: one that starts with " + resultPrefix +
+		"and one that starts with " + checkPrefix + ". Your final message is those two lines, " +
+		"copied exactly, character for character, and nothing else. Otherwise your final " +
+		"message is exactly " + failedAnswer + ".\n")
 	return b.String()
 }

@@ -164,6 +164,10 @@ spec:
       value: {{ $a.bashTimeoutMs | int | toString | quote }}
     - name: BASH_MAX_TIMEOUT_MS
       value: {{ $a.bashTimeoutMs | int | toString | quote }}
+    # Above the harness's 20,000-byte envelope budget
+    # (intsec_harness/weekly.py), so the result line reaches the model whole.
+    - name: BASH_MAX_OUTPUT_LENGTH
+      value: "40000"
     # No credential helper or prompt: git has no credential to send, so it
     # reads only the public repository.
     - name: GIT_TERMINAL_PROMPT
@@ -180,11 +184,10 @@ spec:
     snapshotPolicy:
       location: {{ printf "%s%s/" .Values.workers.snapshotLocationPrefix $ns | quote }}
 ---
-# Public reads with no credential: the repository (github.com), Python from
-# the image's signed Alpine repository (dl-cdn.alpinelinux.org), the Go
-# toolchain that go.mod names (dl.google.com) and the Go modules
-# (proxy.golang.org, checked against go.sum). intsec-harness/audit.sh uses
-# each one.
+# The public repository only, with no credential. The image holds Python,
+# Go and a Go module proxy directory (projects/factory/harness/claude), so
+# the sandbox needs no download origin, and the Go module proxy, which
+# would fetch any module path, stays out of reach.
 apiVersion: api.kagent.dev/v1alpha3
 kind: EgressPolicy
 metadata:
@@ -197,9 +200,6 @@ metadata:
 spec:
   destinations:
     - origin: https://github.com
-    - origin: https://dl-cdn.alpinelinux.org
-    - origin: https://dl.google.com
-    - origin: https://proxy.golang.org
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent

@@ -1,7 +1,9 @@
 package intsecaudit
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -30,7 +32,7 @@ func testConfig() Config {
 
 func record(fp, severity string) map[string]any {
 	return map[string]any{
-		"fingerprint": fp, "title": "Ping @joe now", "severity": severity,
+		"fingerprint": fp, "title": "Ping @joe now", "severity": severity, "function": "Serve",
 		"confidence": "high", "bug_class": "authz", "location": "projects/a.go:12",
 		"commit": head, "range": base + ".." + head, "subsystem": "projects/factory/broker",
 		"trace":        []string{"a.go:12 - x"},
@@ -41,13 +43,18 @@ func record(fp, severity string) map[string]any {
 func resultLine(t *testing.T, records ...map[string]any) string {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{
-		"version": 1, "base": base, "head": head,
+		"version": 1, "base": base, "head": head, "dropped": 0,
 		"subsystem": "projects/factory/broker", "records": records,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resultPrefix + string(b)
+	return withCheck(string(b))
+}
+
+// withCheck is what weekly.py prints: the result line, then its check line.
+func withCheck(line string) string {
+	return fmt.Sprintf("%s%s\n%ssha256=%x bytes=%d", resultPrefix, line, checkPrefix, sha256.Sum256([]byte(line)), len(line))
 }
 
 func TestConfigRejectsShellText(t *testing.T) {
@@ -87,7 +94,9 @@ func TestParseResultChecksTheEnvelope(t *testing.T) {
 		"other subsystem": line,
 		"bad record":      resultLine(t, record("intsec:a b:authz", "high")),
 		"bad severity":    resultLine(t, record("intsec:projects/a.go:authz", "severe")),
-		"trailing":        line + " {}",
+		"no check":        strings.SplitN(line, "\n", 2)[0],
+		"damaged copy":    strings.Replace(line, `"high"`, `"hihg"`, 1),
+		"trailing":        withCheck(strings.TrimPrefix(strings.SplitN(line, "\n", 2)[0], resultPrefix) + " {}"),
 	} {
 		want := "projects/factory/broker"
 		if name == "other subsystem" {
@@ -110,7 +119,7 @@ func TestFindingQuotesModelText(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := NewFinding(env.Records[0])
-	if f.Priority != "urgent" || f.Title != "INTSEC critical authz: projects/a.go" {
+	if f.Priority != "urgent" || f.Title != "INTSEC critical authz: projects/a.go Serve" {
 		t.Fatalf("finding %+v", f)
 	}
 	if strings.Contains(f.Description, "@") {
@@ -174,5 +183,12 @@ func TestPromptHoldsOnlyCheckedValues(t *testing.T) {
 	}
 	if got := c.Subsystem(3); got != "projects/factory/connector" {
 		t.Errorf("rotation index 3 is %q", got)
+	}
+}
+
+func TestTitleDropsInvisibleFormatting(t *testing.T) {
+	got := plain("a\u202eb\u2066c\u200bd\u00ade@f\n", 200)
+	if got != "abcde(at)f" {
+		t.Fatalf("plain = %q", got)
 	}
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -76,8 +77,10 @@ def _record(fingerprint: str) -> dict:
 
 def _result(capsys) -> dict:
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 1 and lines[0].startswith(weekly.RESULT_PREFIX)
-    return json.loads(lines[0].removeprefix(weekly.RESULT_PREFIX))
+    assert len(lines) == 2 and lines[0].startswith(weekly.RESULT_PREFIX)
+    line = lines[0].removeprefix(weekly.RESULT_PREFIX)
+    assert lines[1] == weekly.check_line(line)
+    return json.loads(line)
 
 
 def test_diff_passes_cover_changed_roots_then_the_subsystem(repo, monkeypatch, capsys):
@@ -179,3 +182,36 @@ def test_a_base_off_main_audits_nothing(repo, monkeypatch, capsys):
     assert rc == 2
     assert fake.calls == []
     assert weekly.RESULT_PREFIX not in capsys.readouterr().out
+
+
+def test_result_line_stays_under_the_budget_dropping_low_severity_first():
+    big = "x" * 50_000
+    records = [
+        {
+            "fingerprint": f"intsec:a{i}.go:-:authz",
+            "severity": sev,
+            "location": f"a{i}.go:1",
+            "impact": big,
+            "trace": [big, "short"],
+            "verification": {"test_command": big},
+        }
+        for i, sev in enumerate(["low", "critical", "medium", "high"] * 10)
+    ]
+    line, dropped = weekly.result_line({"version": 1}, records)
+    assert len(line) <= weekly.ENVELOPE_BUDGET
+    envelope = json.loads(line)
+    kept = envelope["records"]
+    assert dropped == envelope["dropped"] == len(records) - len(kept) > 0
+    order = [weekly._RANK[r["severity"]] for r in kept]
+    assert order == sorted(order) and order[0] == 0
+    # Free text is clipped; keys the job checks are exact.
+    assert len(kept[0]["impact"]) == weekly.FIELD_LIMIT + 3
+    assert len(kept[0]["verification"]["test_command"]) == weekly.FIELD_LIMIT + 3
+    assert kept[0]["fingerprint"].startswith("intsec:a")
+    assert line.isascii() and "\n" not in line
+
+
+def test_check_line_binds_the_exact_bytes():
+    line, _ = weekly.result_line({"version": 1}, [])
+    digest = hashlib.sha256(line.encode()).hexdigest()
+    assert weekly.check_line(line) == f"INTSEC-CHECK sha256={digest} bytes={len(line)}"

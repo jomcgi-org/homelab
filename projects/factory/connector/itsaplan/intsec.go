@@ -31,3 +31,10 @@ func (c *Client) ArchivedIssues(ctx context.Context, key string) ([]Issue, error
 	err := c.do(ctx, c.Coordinator, http.MethodGet, "/projects/"+url.PathEscape(key)+"/issues/archived", nil, &out)
 	return out, err
 }
+
+// FindComment reads an issue's comments newest first, a page at a time, and
+// returns the first that matches. It reads at most ten pages of 100; past
+// that it fails, so a caller never mistakes a hidden comment for none.
+func (c *Client) FindComment(ctx context.Context, issueID int64, matches func(FeedItem) bool) (*FeedItem, error) {
+	return c.findComment(ctx, issueID, nil, matches)
+}

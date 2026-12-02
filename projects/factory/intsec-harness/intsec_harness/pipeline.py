@@ -19,6 +19,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -112,14 +113,28 @@ def snapshot(repo: str, commit: str, dest: str) -> str:
     return dest
 
 
-def fingerprint(file: str, bug_class: str) -> str:
-    """The dedupe key of a finding. This is the only place that sets its format.
+# A function name part of the fingerprint: identifier characters and dots.
+_FUNCTION = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")
+NO_FUNCTION = "-"
 
-    The audit job (connector/intsecaudit) treats it as an opaque token of
-    safe characters, so a new part, such as the function name, needs no
-    change there.
+
+def function_part(raw: object) -> str:
+    """The enclosing function as the agent named it, or ``-``.
+
+    ``-`` covers top-level code, non-code files and a name that is not a
+    plain identifier, so the same finding keeps the same fingerprint.
     """
-    return f"intsec:{file}:{bug_class}"
+    name = str(raw or "").strip().removesuffix("()")
+    return name if _FUNCTION.fullmatch(name) else NO_FUNCTION
+
+
+def fingerprint(file: str, function: str, bug_class: str) -> str:
+    """The dedupe key of a finding: intsec:<file>:<function>:<bug-class>.
+
+    This is the only place that sets its format. The audit job
+    (connector/intsecaudit) treats it as an opaque token.
+    """
+    return f"intsec:{file}:{function}:{bug_class}"
 
 
 def _validate(raw: dict, scope: Scope) -> dict | None:
@@ -142,7 +157,8 @@ def _validate(raw: dict, scope: Scope) -> dict | None:
         return None
     cand = {k: raw.get(k, "") for k in _RECORD_FIELDS}
     cand.update(file=file, line=line, bug_class=cls)
-    cand["fingerprint"] = fingerprint(file, cls)
+    cand["function"] = function_part(raw.get("function"))
+    cand["fingerprint"] = fingerprint(file, cand["function"], cls)
     return cand
 
 
@@ -270,6 +286,7 @@ def verify(cand: dict, scope: Scope, backend: Backend, work: str) -> dict | None
         **{k: cand[k] for k in _RECORD_FIELDS},
         "reproduction": parse_xml_tag(text, "reproduction") or cand["reproduction"],
         "bug_class": cand["bug_class"],
+        "function": cand["function"],
         "location": f"{cand['file']}:{cand['line']}",
         "commit": scope.head,
         "range": f"{scope.base}..{scope.head}",

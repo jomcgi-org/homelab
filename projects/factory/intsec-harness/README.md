@@ -44,16 +44,16 @@ python3 -m intsec_harness --repo . --range BASE..HEAD \
   --out findings.json
 ```
 
-| Flag | Use |
-|------|-----|
-| `--range BASE..HEAD` | Commit range. The find agent starts from the files it changed. |
-| `--subsystem PATH` | Repo-relative path. Records outside it are dropped. |
-| `--out FILE` | JSON array of records. Default: stdout. |
-| `--model` | Model ID. Default: `INTSEC_MODEL`. |
-| `--known FILE` | One known fingerprint per line. The harness skips them. |
-| `--transcript-dir DIR` | One stream-json transcript per agent. |
-| `--skills-dir DIR`, `--no-skills` | Where to keep trailofbits/skills, or do not load them. |
-| `--no-mandoline` | Do not tell the agents about `mandoline`. |
+| Flag                              | Use                                                            |
+| --------------------------------- | -------------------------------------------------------------- |
+| `--range BASE..HEAD`              | Commit range. The find agent starts from the files it changed. |
+| `--subsystem PATH`                | Repo-relative path. Records outside it are dropped.            |
+| `--out FILE`                      | JSON array of records. Default: stdout.                        |
+| `--model`                         | Model ID. Default: `INTSEC_MODEL`.                             |
+| `--known FILE`                    | One known fingerprint per line. The harness skips them.        |
+| `--transcript-dir DIR`            | One stream-json transcript per agent.                          |
+| `--skills-dir DIR`, `--no-skills` | Where to keep trailofbits/skills, or do not load them.         |
+| `--no-mandoline`                  | Do not tell the agents about `mandoline`.                      |
 
 The harness fetches
 [trailofbits/skills](https://github.com/trailofbits/skills) (CC-BY-SA-4.0)
@@ -64,11 +64,13 @@ find prompt tells the agent to use it. The harness works without it.
 ## Record
 
 One record per verified finding. The fingerprint is
-`intsec:<file>:<bug-class>`, set only by `fingerprint` in
-`intsec_harness/pipeline.py`. The bug classes are in
+`intsec:<file>:<function>:<bug-class>`, set only by `fingerprint` in
+`intsec_harness/pipeline.py`. The find agent names the enclosing function.
+Top-level code, a non-code file or a name that is not a plain identifier
+gives `-`. The bug classes are in
 `intsec_harness/prompts.py`.
 
-Fields: `fingerprint`, `title`, `severity`, `confidence`, `component`,
+Fields: `fingerprint`, `function`, `title`, `severity`, `confidence`, `component`,
 `attacker_prerequisite`, `trace`, `impact`, `config_evidence`,
 `reproduction` (words only), `fix_idea`, `neutral_fix_title`, `assumptions`,
 `gaps`, `bug_class`, `location` (`file:line`), `commit`, `range`,
@@ -94,10 +96,21 @@ flowchart LR
 - **Sandbox.** The Agent runs Claude Code on the private Claude+mandoline
   image with `INTSEC_SANDBOX=1`. Its model calls, and those of the
   harness's agents, go to the broker's Claude relay. The broker admits
-  `claude-mythos-5-2` for this atespace only. `audit.sh` clones the public
-  repository and installs Python and the Go toolchain, and the Go module
-  proxy fills the module cache. These four origins carry no credential.
-  The harness loads no trailofbits skills (`--no-skills`).
+  `claude-mythos-5-2` for this atespace only. Its only other egress is
+  github.com, with no credential, for the clone. The image holds Python, the
+  Go release that `go.mod` names (pinned by sha256) and a Go module proxy
+  directory built from `go.sum` (`projects/factory/harness/claude/toolchain.bzl`).
+  `audit.sh` fills the module cache from that directory with no network.
+  **Rebuild the image, and bump the deployed digest, when `go.sum` changes.**
+  With an older image, a reproduction that needs a newer module fails, so its
+  finding does not verify. The harness loads no trailofbits skills
+  (`--no-skills`).
+- **Result.** `weekly.py` prints the envelope as one line and a check line
+  with its sha256 and length. The session copies both into its final
+  message, and the job rejects a copy that does not match. The envelope
+  stays under 20,000 bytes: each free-text field is clipped to 1,200
+  characters, and the lowest-severity records are dropped first and
+  counted in the run comment.
 - **State.** The job owns one parent issue in INTSEC. Each good run adds a
   cursor comment with the audited head and the next rotation index. A
   failed run adds a failure comment and keeps the cursor, so the next run
