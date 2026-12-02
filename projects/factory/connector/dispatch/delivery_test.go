@@ -3651,6 +3651,9 @@ func TestCILogReadFailureStillStartsTheRound(t *testing.T) {
 		invocation+" (status_401)") || strings.Contains(text, "unauthorized") {
 		t.Fatalf("round prompt = %s, want the failure by class only", text)
 	}
+	if text := v.lastSendText(); !strings.Contains(text, "If your tools include ci_log, call it with invocation "+invocation) {
+		t.Fatalf("round prompt = %s, want the ci_log hint", text)
+	}
 }
 
 func TestCIStatusOutsideTheConfiguredPrefixIsNotRead(t *testing.T) {
@@ -4787,4 +4790,12 @@ func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator st
 		}
 	}
 	return "", err
+}
+
+func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
+	text := dispatch.FormatFailures(invocation, &buildbuddy.Failures{})
+	if !strings.Contains(text, "names no failing target") ||
+		!strings.Contains(text, "If your tools include ci_log, call it with invocation "+invocation) {
+		t.Fatalf("empty failures = %s, want the ci_log hint", text)
+	}
 }

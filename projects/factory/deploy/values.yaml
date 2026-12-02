@@ -290,6 +290,9 @@ repositories:
     # receiver route gets the write credential. Set after the receiver was
     # Ready (HOME-804).
     guardedPush: true
+    # factory-observe's ci_log tool, with an actor JWT; the server admits
+    # this atespace for ci_log only (HOME-566).
+    ciLog: true
 
 # The private Git push receiver for the homelab coder (HOME-651, HOME-804;
 # projects/factory/push-guard/README.md). The digest is the image CI
@@ -787,6 +790,9 @@ discord:
 # homelab agent and, through toolsFrom, the gloves-off agent.
 observe:
   enabled: true
+  # ci_log reads BuildBuddy logs with connector.buildbuddy's key (HOME-566).
+  buildbuddy:
+    enabled: true
 
 semgrepSync:
   enabled: true

@@ -117,9 +117,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   A matching log pattern alone is not verification. Never use PR-head or
   merge-group source for this allowlist. Raw pages and provider errors never
   reach a connector prompt or comment. A coder with `repositories[].ciLog`
-  may read filtered log lines itself through factory-observe `ci_log`, as
-  untrusted tool output: its actor JWT admits it to that tool only, and the
-  BuildBuddy key stays in the factory-observe pod
+  may read the redacted log of any invocation in the BuildBuddy org itself
+  through factory-observe `ci_log`, as untrusted tool output: its actor JWT
+  admits it to that tool only, and the BuildBuddy key stays in the
+  factory-observe pod
   (`TestLimitedAtespaceUsesOnlyItsTools`,
   `test_coder_reads_ci_logs_with_an_actor_jwt`). Critical.
 - **Planner exception.** `homelab-planner` may also receive text from any
