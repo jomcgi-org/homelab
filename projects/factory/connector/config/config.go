@@ -165,8 +165,8 @@ type Binding struct {
 	MaxRebaseRounds  *int     `yaml:"maxRebaseRounds"`
 	MaxSplitRounds   *int     `yaml:"maxSplitRounds"`
 	// DeferAtReviewCap marks a PR at the review-round cap for the reviewer,
-	// which then defers its medium findings (HOME-756). It stays off until
-	// merge-time filing of deferred findings is live.
+	// which then defers its medium findings (HOME-756). The merge files them
+	// as follow-up issues (#8446).
 	DeferAtReviewCap bool `yaml:"deferAtReviewCap"`
 	// MaxRecuts bounds re-cuts of a PR whose review at the cap still has a
 	// critical or high finding (HOME-756, default 2). 0 stops delivery at
