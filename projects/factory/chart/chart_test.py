@@ -1182,7 +1182,7 @@ def test_binding_worker_pool_sets_resources_and_concurrency() -> None:
     assert config["runtimeDefaults"]["traceRelay"] == {
         "enabled": True,
         "exporter": {
-            "endpoint": "http://otel-collector.otel-collector.svc.cluster.local:4317",
+            "endpoint": "http://otel-collector.otel-collector.svc:4317",
             "protocol": "grpc",
         },
         "serviceName": "kagent-harness",
