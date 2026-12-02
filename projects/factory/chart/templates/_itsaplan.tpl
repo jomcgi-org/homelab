@@ -39,6 +39,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "homelab-intsec" -}}
 {{- fail "homelab-intsec is reserved for the weekly INTSEC audit" -}}
 {{- end -}}
+{{- if eq (lower .username) "homelab-intsec-fix" -}}
+{{- fail "homelab-intsec-fix is reserved for the daily INTSEC triage" -}}
+{{- end -}}
 {{- if eq (lower .username) "factory-reviewer" -}}
 {{- fail "factory-reviewer is reserved for the chart's read-only reviewer identity" -}}
 {{- end -}}
@@ -57,11 +60,18 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if .Values.intsecAudit.enabled -}}
 {{- $agents = append $agents (dict "username" (include "factory.intsecAuditAgentKey" .) "name" "Weekly INTSEC audit") -}}
 {{- end -}}
+{{- /* HOME read and create only, for neutral fix tickets (bootstrap.py, FIX_AGENT). */ -}}
+{{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled -}}
+{{- $agents = append $agents (dict "username" (include "factory.intsecTriageFixAgentKey" .) "name" "Daily INTSEC triage") -}}
+{{- end -}}
 {{- toJson $agents -}}
 {{- end -}}
 
 {{/* The itsaplan agent of the weekly INTSEC audit (HOME-235). */}}
 {{- define "factory.intsecAuditAgentKey" -}}homelab-intsec{{- end }}
+
+{{/* The HOME itsaplan agent of the daily INTSEC triage (HOME-86). */}}
+{{- define "factory.intsecTriageFixAgentKey" -}}homelab-intsec-fix{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
 {{- define "factory.itsaplanKeep" -}}

@@ -689,15 +689,25 @@ def ensure_coordinator_permissions(session, team_id, agent, key):
     )
 
 
-# The agents granted INTSEC only, never the bootstrap project: their role,
-# its work_items actions and the label they file with. The Semgrep sync
-# creates through its own route, so it reads only. The weekly audit job
-# (HOME-235) creates issues and comments; itsaplan checks work_items edit
-# for a comment.
+# The agents with one scoped project grant: their role, its work_items
+# actions and the labels they need. The Semgrep sync creates through its
+# own route, so it reads only. The weekly audit job (HOME-235) and the daily
+# triage job (HOME-86) create issues, comment and label in INTSEC; itsaplan
+# checks work_items edit for a comment. Every INTSEC agent is INTSEC only.
 INTSEC_AGENTS = {
-    "intsec-sync": ("INTSEC sync", ("read",), "semgrep"),
-    "homelab-intsec": ("INTSEC audit", ("read", "create", "edit"), "intsec"),
+    "intsec-sync": ("INTSEC sync", ("read",), ("semgrep",)),
+    "homelab-intsec": (
+        "INTSEC audit",
+        ("read", "create", "edit"),
+        ("intsec", "needs-dismissal"),
+    ),
 }
+
+# The triage job's HOME identity (HOME-86): it creates neutral fix tickets
+# and rotation tasks in the bootstrap project, and never edits or comments.
+# A separate agent keeps HOME out of homelab-intsec's grant.
+FIX_AGENT = "homelab-intsec-fix"
+FIX_ROLE = ("INTSEC fix tickets", ("read", "create"))
 
 
 def ensure_agents(session, team_id, project_id):
@@ -720,25 +730,36 @@ def ensure_agents(session, team_id, project_id):
         ensure_scoped_role(
             session, team_id, INTSEC_AGENTS["homelab-intsec"][0], ("read",)
         )
+    # A disabled triage job keeps its agent, so drop its role to read.
+    if FIX_AGENT in existing and not any(
+        a["username"] == FIX_AGENT for a in CONFIG["agents"]
+    ):
+        ensure_scoped_role(session, team_id, FIX_ROLE[0], ("read",))
     for want in CONFIG["agents"]:
         username = want["username"]
         read_only = want.get("readOnly") is True
         intsec = INTSEC_AGENTS.get(username)
         sync = intsec is not None
-        if read_only and (sync or username == coordinator):
+        fix = username == FIX_AGENT
+        if read_only and (sync or fix or username == coordinator):
             raise SystemExit(f"{username} cannot be a readOnly agent")
-        restricted = read_only or sync
+        if fix and username == coordinator:
+            raise SystemExit(f"{username} cannot be the coordinator")
+        restricted = read_only or sync or fix
         target_key = "INTSEC" if sync else CONFIG["project"]["key"]
         target_id = project_id
         if sync:
-            role_name, actions, label = intsec
+            role_name, actions, labels = intsec
             setup = session.call("GET", "/projects/INTSEC")
             target_id = setup["project"]["id"]
             if setup["project"]["teamId"] != team_id:
                 raise SystemExit("INTSEC belongs to another team")
-            if not any(entry["name"] == label for entry in setup["labels"]):
-                session.call("POST", "/projects/INTSEC/labels", {"name": label})
+            for label in labels:
+                if not any(entry["name"] == label for entry in setup["labels"]):
+                    session.call("POST", "/projects/INTSEC/labels", {"name": label})
             role_id = ensure_scoped_role(session, team_id, role_name, actions)
+        elif fix:
+            role_id = ensure_scoped_role(session, team_id, *FIX_ROLE)
         elif read_only:
             role_id = ensure_scoped_role(session, team_id, READ_ONLY_ROLE, ("read",))
         name = os.environ["AGENT_SECRET_PREFIX"] + username

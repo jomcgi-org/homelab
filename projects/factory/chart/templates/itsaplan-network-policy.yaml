@@ -53,6 +53,10 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: factory-intsec-audit
         {{- end }}
+        {{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled }}
+        - matchLabels:
+            app.kubernetes.io/name: factory-intsec-triage
+        {{- end }}
         {{- if .Values.reviewer.enabled }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
