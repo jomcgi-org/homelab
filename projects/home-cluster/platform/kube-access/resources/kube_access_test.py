@@ -103,6 +103,10 @@ case "$1" in
         printf '%s\\n' pods secrets deployments.apps policyreports.wgpolicyk8s.io
         ;;
     auth)
+        if [[ "$2" == "whoami" ]]; then
+            echo oidc-test-session
+            exit 0
+        fi
         [[ "$2" == "can-i" ]] || exit 2
         case " $* " in
             *" policyreports.wgpolicyk8s.io "*)

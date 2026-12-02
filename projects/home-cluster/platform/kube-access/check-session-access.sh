@@ -67,7 +67,8 @@ done
 expect_denied -n factory get services/other --subresource=proxy
 # The node session reads alert state through the named Prometheus service
 # proxy, with get only: a proxied POST authorizes as create.
-if [[ $(kubectl "$@" auth whoami -o jsonpath='{.status.userInfo.username}') == system:serviceaccount:kube-system:factory-node1-sessions ]]; then
+whoami=$(kubectl "$@" auth whoami -o jsonpath='{.status.userInfo.username}')
+if [[ $whoami == system:serviceaccount:kube-system:factory-node1-sessions ]]; then
 	"${session[@]}" -n prometheus get services/prometheus:9090 --subresource=proxy --quiet
 	expect_denied -n prometheus create services/prometheus:9090 --subresource=proxy
 	expect_denied -n prometheus get services/alertmanager:9093 --subresource=proxy
