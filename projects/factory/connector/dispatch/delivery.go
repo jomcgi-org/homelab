@@ -1429,12 +1429,12 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 			var err error
 			switch {
 			case rebase:
-				rebaseLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase-limit/%d", wi.ID), 0, "",
+				rebaseLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase-limit/%s", roundCommentScope(wi)), 0, "",
 					commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
 						"%s reached its bound of %d rebase rounds; PR #%d (%s) conflicts with %s and waits for a person.",
 						wi.IssueKey, p.MaxRebaseRounds, pr.Number, pr.URL, b.BaseBranch)})
 			case split:
-				splitLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split-limit/%d", wi.ID), 0, "",
+				splitLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split-limit/%s", roundCommentScope(wi)), 0, "",
 					commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
 						"%s reached its bound of %d split rounds; PR #%d (%s) is over the reviewer's size budget and waits for a person.",
 						wi.IssueKey, p.MaxSplitRounds, pr.Number, pr.URL)})
@@ -1491,7 +1491,7 @@ func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 	if err != nil {
 		return nil, err
 	}
-	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase/%d/%d", wi.ID, wi.RebaseRounds+1), round.ID, "",
+	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase/%s/%d", roundCommentScope(wi), wi.RebaseRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, which conflicts with %s, in %s.",
 			wi.RebaseRounds+1, b.Review.MaxRebaseRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, roundSession(wi))})
@@ -1505,7 +1505,7 @@ func (e *Engine) startSplitRound(ctx context.Context, tx *sql.Tx, wi *store.Work
 	if err != nil {
 		return nil, err
 	}
-	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split/%d/%d", wi.ID, wi.SplitRounds+1), round.ID, "",
+	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split/%s/%d", roundCommentScope(wi), wi.SplitRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"The factory started split round %d of %d for %s on PR #%d (%s) at %s, which is over the reviewer's size budget, in %s.",
 			wi.SplitRounds+1, b.Review.MaxSplitRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), roundSession(wi))})
@@ -1656,6 +1656,14 @@ func (e *Engine) closeCapped(ctx context.Context, wi *store.WorkItem, b *Binding
 	return nil
 }
 
+// roundCommentScope keeps the original outbox keys until a re-cut resets the counters.
+func roundCommentScope(wi *store.WorkItem) string {
+	if wi.Recuts == 0 {
+		return fmt.Sprint(wi.ID)
+	}
+	return fmt.Sprintf("%d/recut/%d", wi.ID, wi.Recuts)
+}
+
 // startReviewRound records the run and its announcement together with the
 // event that prompted it. Callers check the issue and round bound first.
 func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,
@@ -1670,7 +1678,7 @@ func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 			return nil, err
 		}
 	}
-	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round/%d/%d", wi.ID, wi.ReviewRounds+1), round.ID, "",
+	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round/%s/%d", roundCommentScope(wi), wi.ReviewRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"The factory started review round %d of %d for %s on PR #%d (%s) at %s.",
 			wi.ReviewRounds+1, b.Review.roundCap(wi), wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA))})
@@ -1779,13 +1787,13 @@ func finished(c Check, head string, checks []github.CheckRun, statuses []github.
 
 func (e *Engine) reviewRoundLimit(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding, pr *store.PullRequest) error {
 	if b.Review.DeferAtReviewCap {
-		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%d", wi.ID), 0, "",
+		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%s", roundCommentScope(wi)), 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 				"%s reached its bound of %d review rounds on PR #%d (%s). The reviewer defers its medium findings "+
 					"to follow-up issues; the PR lands if no critical or high finding remains (HOME-756).",
 				wi.IssueKey, b.Review.MaxReviewRounds, pr.Number, pr.URL)})
 	}
-	return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%d", wi.ID), 0, "",
+	return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%s", roundCommentScope(wi)), 0, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"%s reached its bound of %d review rounds; PR #%d (%s) waits for a person.",
 			wi.IssueKey, b.Review.MaxReviewRounds, pr.Number, pr.URL)})
