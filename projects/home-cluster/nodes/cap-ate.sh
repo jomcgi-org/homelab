@@ -5,12 +5,16 @@
 # every node once the larger worker pools ran, and gVisor sandboxes died with
 # "no space left on device" (2026-12-01, HOME-141). A smaller existing image
 # grows online.
+# The mount uses online discard. Without it, blocks that sandboxes free stay
+# allocated in the image file: on 2026-12-02 each node image held ~30 GiB on
+# disk for ~3 GiB of state, and one node reached 81% used. The weekly fstrim
+# timer was too slow for the churn.
 set -euo pipefail
 umask 077
 state=/var/lib/ate
 image=/var/lib/factory-ate.ext4
 size=$((32 * 1024 ** 3))
-entry="$image $state ext4 loop 0 0"
+entry="$image $state ext4 loop,discard 0 0"
 # Fail when adding $1 bytes in directory $2 would leave 10% or less of its
 # filesystem free: keep the backing filesystem above kubelet's
 # nodefs.available threshold.
@@ -52,10 +56,16 @@ if [[ ! -e "$image" ]]; then
 	mv "$stage/image" "$image"
 fi
 if ! grep -Fxq "$entry" /etc/fstab; then
+	# Replace an older entry for the image (for example without discard).
+	sed -i "\\#^$image[[:space:]]#d" /etc/fstab
 	echo "$entry" >>/etc/fstab
 fi
 systemctl daemon-reload
 mountpoint -q "$state" || mount "$state"
+if ! findmnt -no OPTIONS --mountpoint "$state" | tr , '\n' | grep -Fxq discard; then
+	mount -o remount,discard "$state"
+	fstrim "$state"
+fi
 dev="$(findmnt -no SOURCE --mountpoint "$state")"
 losetup -j "$image" | cut -d: -f1 | grep -Fxq "$dev"
 # Grow a smaller image online: extend the file, make the loop device read
