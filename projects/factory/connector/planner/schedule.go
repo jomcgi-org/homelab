@@ -131,8 +131,8 @@ func (s Schedule) Validate() error {
 		return fmt.Errorf("namespace must be the first two fingerprint segments")
 	case s.MinInterval < time.Microsecond || s.Cooldown < time.Microsecond:
 		return fmt.Errorf("minInterval and cooldown must be positive PostgreSQL intervals")
-	case s.PerRun < 1 || s.PerRun > 4:
-		return fmt.Errorf("perRun must be between 1 and 4")
+	case s.PerRun < 1 || s.PerRun > 5:
+		return fmt.Errorf("perRun must be between 1 and 5")
 	case strings.TrimSpace(s.IssueTitle) == "":
 		return fmt.Errorf("issueTitle is required")
 	case strings.TrimSpace(s.Instructions) == "" || len(s.Instructions) > maxInstructionsBytes:

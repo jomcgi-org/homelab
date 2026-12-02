@@ -46,8 +46,12 @@ flowchart TD
   schedule without caps shares 4 a day, 6 a week and 2 delegated a day with
   the other schedules without caps. A schedule that sets `maxPerDay`,
   `maxPerWeek` and `maxDelegatedPerDay` counts only its own proposals against
-  them. `delivery-metrics` sets 8, 56 and 8: two proposals for each of its
-  four daily runs.
+  them. `delivery-metrics` sets 20, 140 and 20: five proposals for each of
+  its four daily runs. A run returns at most `perRun` proposals, 1 to 5.
+- **Priority.** A planner sets priority by impact tier: `urgent` for an
+  exploitable security vulnerability or credential exposure, `high` for a
+  factory process fix that makes all other work better, `medium` or `low`
+  for the rest ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1184)).
 - **Session.** The connector creates a fresh session with the message ID as its
   request ID, records the send intent, then sends once. A lost response is
   reconciled read-only by message ID, and a refusal kagent marks definite may

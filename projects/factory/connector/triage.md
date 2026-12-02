@@ -54,6 +54,11 @@ indexed yet is never held by the queue. The last saved ranking applies
 until replaced. An index with no ranking turns the
 queue off ([admission order](admission-order.md)).
 
+**Impact tiers.** The ranking puts tiers first, then pay-off inside a tier:
+exploitable security vulnerabilities, then factory process fixes that make
+all other work faster, cheaper or more reliable, then the rest
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1184)).
+
 **Joe's decisions.** Joe sets a priority, pins a rank (a position, `top`
 or `bottom`), defers to a date, cancels or notes a Backlog or Todo issue
 through Bosun's write tools. bosun-requests stores a `joe_decision` row

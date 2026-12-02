@@ -487,12 +487,13 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
     assert schedule["inputs"] == ["delivery-metrics"]
     assert schedule["ceiling"] == "delegate"
     assert schedule["cron"] == "35 1,7,13,19 * * *"
-    # Its own caps: 2 a run at 4 runs a day.
+    # Its own caps: 5 a run at 4 runs a day (HOME-1184).
+    assert schedule["perRun"] == 5
     assert (
         schedule["maxPerDay"],
         schedule["maxPerWeek"],
         schedule["maxDelegatedPerDay"],
-    ) == (8, 56, 8)
+    ) == (20, 140, 20)
     # The schema admits only inputs the connector builds.
     unknown = {**metrics, "inputs": ["board"]}
     with pytest.raises(RuntimeError, match="inputs"):

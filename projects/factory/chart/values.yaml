@@ -430,6 +430,11 @@ agents:
       namespace the task names), priority (low, medium, high or urgent) and
       fix ("agent" when a coding agent can fix it from the repository alone,
       "human" for a ruleset, App, credential or other human-gated decision).
+      Set priority by impact tier, then by the size of the pay-off:
+      urgent for an exploitable security vulnerability or credential
+      exposure; high for a factory process fix that makes all other work
+      faster, cheaper or more reliable (review rounds, CI, admission, merge
+      time, agent tools or prompts); medium or low for everything else.
       Return at most the number of elements the task allows. Return [] when
       you find nothing you can prove. Never print credentials.
 
@@ -1529,7 +1534,7 @@ connector:
     - username: task-agent
       concurrency: 1
   # Reviewed planner jobs. Each entry sets name, namespace (the first two
-  # fingerprint segments), ceiling, minInterval, cooldown, perRun (1–4),
+  # fingerprint segments), ceiling, minInterval, cooldown, perRun (1–5),
   # issueTitle and instructions. An unknown ceiling routes to Backlog.
   # With planner.enabled, an entry that also sets `cron` (five fields, UTC)
   # and `prompt` (the fixed task the connector sends to the planner) gets an

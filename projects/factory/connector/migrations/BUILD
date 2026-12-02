@@ -89,6 +89,7 @@ go_library(
         "HOME-1176_planner_decay_pilots.sql",
         "HOME-1171_alert_tickets.sql",
         "HOME-40_planner_inputs_and_caps.sql",
+        "HOME-1184_planner_per_run_five.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
     visibility = ["//visibility:public"],
