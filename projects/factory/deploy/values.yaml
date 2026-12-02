@@ -302,7 +302,7 @@ repositories:
     # Pushes go through the private receiver (pushGuard below); only the
     # receiver route gets the write credential. Set after the receiver was
     # Ready (HOME-804).
-    guardedPush: false
+    guardedPush: true
     # factory-observe's ci_log tool, with an actor JWT; the server admits
     # this atespace for ci_log only (HOME-566).
     ciLog: true
