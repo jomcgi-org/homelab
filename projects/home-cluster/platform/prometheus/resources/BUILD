@@ -66,8 +66,15 @@ py_test(
     name = "read_only_surface_test",
     srcs = ["read_only_surface_test.py"],
     data = [
+        "alertmanager.yaml",
+        "ate-exporter.yaml",
+        "cloudflare-exporter.yaml",
+        "health-exporter.yaml",
+        "kube-state-metrics.yaml",
+        "kustomization.yaml",
         "network-policy.yaml",
         "prometheus.yaml",
+        "scrape-ingress.yaml",
     ],
     deps = ["@pip//pyyaml"],
 )

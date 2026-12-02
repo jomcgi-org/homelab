@@ -57,7 +57,10 @@ spec:
     # --web.enable-admin-api, --web.enable-lifecycle,
     # --web.enable-remote-write-receiver or --web.enable-otlp-receiver flag,
     # and read_only_surface_test.py fails if one is added. Alertmanager
-    # accepts writes, so it admits no such peer.
+    # accepts writes, so its policy admits no host or API server peer. As on
+    # every pod, Cilium's default allow-localhost still lets host processes on
+    # Alertmanager's own node reach it; its affinity prefers a node other than
+    # the session host.
     - fromEntities: [kube-apiserver]
       toPorts:
         - ports:

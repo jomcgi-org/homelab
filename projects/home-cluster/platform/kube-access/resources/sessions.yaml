@@ -15,7 +15,7 @@ metadata:
 # or services/proxy opens a channel that runs commands in a pod or sends
 # requests to the kubelet or a workload. Those are writes, and sessions get
 # no writes except the named port-forward below. The node session alone
-# gets the named Prometheus and Alertmanager service proxies at the end.
+# gets the named Prometheus service proxy at the end; Alertmanager gets none.
 rules:
   - apiGroups: [""]
     resources:

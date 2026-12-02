@@ -493,7 +493,8 @@ The node session reads live alert state from Prometheus through the API
 server's service proxy. Its Role in namespace `prometheus` grants only `get`
 on `services/proxy` for the `prometheus` Service. The API server authorizes a
 proxied POST as `create`, so it is forbidden. Alertmanager gets no proxy: it
-accepts writes such as silences. No port-forward or exec is granted
+accepts writes such as silences. No port-forward or exec is granted in
+namespace `prometheus`
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
 
 The Prometheus network policy admits the `kube-apiserver` entity on 9090. The
@@ -503,8 +504,12 @@ can reach Prometheus on 9090 directly, without RBAC. This is acceptable only
 because Prometheus has no write endpoint: the args in
 `platform/prometheus/resources/prometheus.yaml` have no admin API, lifecycle,
 remote-write receiver or OTLP receiver flag.
-`read_only_surface_test.py` fails if one is added, or if Alertmanager's policy
-admits a host peer.
+`read_only_surface_test.py` fails if one is added, if the 9090 rule selects
+other pods, or if another ingress rule in that policy file admits a host,
+API server, CIDR or node peer. Alertmanager's policy admits no such peer.
+As on every pod, Cilium's default allow-localhost still lets host processes
+on Alertmanager's own node reach it; its affinity prefers a node other than
+the session host.
 
 ```sh
 export KUBECONFIG=~/.kube/factory-sessions.yaml
