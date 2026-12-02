@@ -102,10 +102,11 @@ sh_test(
     ],
 )
 
-# The factory harness toolchain guards read MODULE.bazel.
+# The schema and factory harness toolchain guards read MODULE.bazel.
 exports_files(
     ["MODULE.bazel"],
     visibility = [
+        "//bazel/helm:__pkg__",
         "//projects/factory/harness/claude:__pkg__",
         "//projects/factory/harness/codex:__pkg__",
     ],

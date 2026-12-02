@@ -17,6 +17,11 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/kube-access/resources:__pkg__"],
 )
 
+exports_files(
+    ["install-node.sh"],
+    visibility = ["//bazel/helm:__pkg__"],
+)
+
 py_test(
     name = "install_t3_socket_test",
     srcs = ["install_t3_socket_test.py"],
