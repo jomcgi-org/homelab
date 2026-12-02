@@ -55,7 +55,10 @@ func strictField(msg []byte, number protowire.Number, typ protowire.Type) ([]byt
 		if size < 0 {
 			return nil, false, protowire.ParseError(size)
 		}
-		if n == number && t == typ && !ok {
+		if n == number && t != typ {
+			return nil, false, fmt.Errorf("field %d has wire type %d, want %d", number, t, typ)
+		}
+		if n == number && !ok {
 			ok = true
 			switch t {
 			case protowire.BytesType:
@@ -71,7 +74,7 @@ func strictField(msg []byte, number protowire.Number, typ protowire.Type) ([]byt
 
 // decodeHolder reads the state of one actor row and, when the actor holds a
 // worker, the pool and pod. Every field that decides the count must be present
-// and well-formed: the actor's state (1 to 7), and for a holding state the
+// and well-formed: the actor's state (1 to 7), and for an assigned holder the
 // worker's namespace, pool and pod.
 func decodeHolder(proto []byte) (holds bool, pool Pool, pod string, err error) {
 	bad := func(why string) (bool, Pool, string, error) {
@@ -93,6 +96,13 @@ func decodeHolder(proto []byte) (holds bool, pool Pool, pod string, err error) {
 		return false, Pool{}, "", nil
 	}
 	worker, ok, err := strictField(status, 2, protowire.BytesType)
+	if (state == stateResuming || state == stateReverting) && err == nil && !ok {
+		// A resuming actor waiting for assignment occupies no worker pod. Nor
+		// does a reverting one that had none: Substrate reverts a CRASHED actor
+		// (workflow_revert.go revertableStates), and a crash clears the
+		// assignment. Such a row failed every census from 2026-12-01 (HOME-1153).
+		return false, Pool{}, "", nil
+	}
 	if err != nil || !ok {
 		return bad("holding state without a readable worker assignment")
 	}

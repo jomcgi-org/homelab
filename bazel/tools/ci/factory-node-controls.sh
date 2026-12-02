@@ -13,6 +13,7 @@ grep -Fq 'fallocate -l 32G' cap-ate.sh
 grep -Fq 'losetup -c' cap-ate.sh
 grep -Fq 'resize2fs' cap-ate.sh
 grep -Fq 'RequiresMountsFor=' cap-ate.sh
+grep -Fq 'ext4 loop,discard' cap-ate.sh
 # Both bootstrap modes must execute the checked local download.
 awk '/^[[:space:]]*echo "[a-f0-9]+  .*install.sh.*sha256sum -c/ {checked=1}
 	index($0, "sh \"${tmp}/install.sh\" server") {if (!checked) exit 1; calls++}

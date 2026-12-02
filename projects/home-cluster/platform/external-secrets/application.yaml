@@ -11,18 +11,14 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
+  # The vendored External Secrets 2.15.0 render (README.md) and the local
+  # guard chart. The Application name is unchanged, so ArgoCD tracks the
+  # same objects and patches them in place: same UIDs, no delete or
+  # recreate.
   sources:
-    - repoURL: https://charts.external-secrets.io
-      chart: external-secrets
-      targetRevision: 2.15.0
-      helm:
-        releaseName: external-secrets
-        valueFiles:
-          - $values/projects/home-cluster/platform/external-secrets/values.yaml
-        ignoreMissingValueFiles: false
     - repoURL: https://github.com/jomcgi-org/homelab.git
       targetRevision: HEAD
-      ref: values
+      path: projects/home-cluster/platform/external-secrets/resources
     - repoURL: https://github.com/jomcgi-org/homelab.git
       targetRevision: HEAD
       path: projects/home-cluster/platform/external-secrets/chart
@@ -33,13 +29,19 @@ spec:
     namespace: external-secrets
   syncPolicy:
     automated:
-      prune: true
+      # Off for the switch from the upstream Helm repository (HOME-814): an
+      # object missing from the new source shows OutOfSync instead of being
+      # deleted. Turn it back on after the switch is verified.
+      prune: false
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
+      # Patch in place. Never add Replace=true or Force=true: they delete
+      # and recreate, and a recreated CRD deletes every object of its kind.
       - ServerSideApply=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

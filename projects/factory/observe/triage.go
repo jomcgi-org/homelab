@@ -125,7 +125,7 @@ type TriageResult struct {
 // a login that may only SELECT triage_index, triage_action, joe_decision and
 // the triage_run and triage_override views.
 func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (TriageResult, error) {
-	if r.TriageDB == nil {
+	if r.DB == nil {
 		return TriageResult{}, &ParamError{"tool", "triage is not configured on this server"}
 	}
 	limit := a.Limit
@@ -155,7 +155,7 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 	if len(a.Op) > 64 {
 		return TriageResult{}, &ParamError{"op", "too long"}
 	}
-	db := r.TriageDB
+	db := r.DB
 	out := TriageResult{Index: []TriageIndexRow{}, Runs: []TriageRun{}, Actions: []TriageAction{}, Overrides: []TriageOverride{}}
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM triage_index`).Scan(&out.Open); err != nil {
 		return TriageResult{}, err

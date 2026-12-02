@@ -71,6 +71,23 @@ stargazing at a labelled site shows `nearby_place` with OS Open Names in
 `meta.sources`. To stop the labels, set `openNames.enabled: false`. The next
 refresh publishes without them.
 
+## Warning regions (HOME-1081)
+
+Every refresh sets `warning_region` on each site in `sites` to the Met Office
+warning region (`os`, `he`, `gr`, `st`, `ta` or `dg`) of its council area. The
+council polygons are simplified OS Boundary-Line data in
+[`internal/warnregion`](../scotland-connector/internal/warnregion/prepare_councils.py),
+under OGL v3. The sites dataset has `warning_region_source`, the OS
+attribution. Live check after a refresh:
+
+```bash
+base=https://factory-data.jomcgi.dev/stars-forecast
+key=$(curl -sS "$base/latest.json" | jq -r .files.sites)
+curl -sS "$base/$key" | jq '{warning_region_source, missing: ([.sites[] | select(.warning_region == null)] | length)}'
+```
+
+Expect the attribution and 0 missing.
+
 ## Site readers
 
 The site snapshot reads Stars from `factory-public/stars-forecast/latest.json`

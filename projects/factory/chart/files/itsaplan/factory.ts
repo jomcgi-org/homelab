@@ -67,6 +67,10 @@ await db.transaction(async (tx) => {
 });
 
 const conflict = (message: string) => new HttpError(409, message);
+// INTSEC sync finding keys. A GitHub advisory ID uses its own alphabet only.
+const SEMGREP_FINDING =
+  "^((sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+" +
+  "|dependabot/GHSA(-[23456789cfghjmpqrvwx]{4}){3})$";
 const api = {
   transaction: factoryTransaction,
   conflict,
@@ -563,9 +567,7 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
     {
       permission: ["work_items", "read"],
       body: t.Object({
-        finding: t.String({
-          pattern: "^((sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+)$",
-        }),
+        finding: t.String({ pattern: SEMGREP_FINDING }),
         description: t.String({ maxLength: ISSUE_TEXT_LIMIT }),
       }),
     },
@@ -632,9 +634,7 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
       workItem: "read",
       params: t.Object({ issueId: t.Numeric({ minimum: 1 }) }),
       body: t.Object({
-        finding: t.String({
-          pattern: "^((sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+)$",
-        }),
+        finding: t.String({ pattern: SEMGREP_FINDING }),
         title: t.Optional(t.String()),
         description: t.Optional(t.String()),
         columnId: t.Optional(t.Integer()),

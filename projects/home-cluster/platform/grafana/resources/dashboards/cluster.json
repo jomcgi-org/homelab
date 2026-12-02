@@ -18,7 +18,15 @@
   "annotations": {
     "list": []
   },
-  "links": [],
+  "links": [
+    {
+      "type": "link",
+      "title": "Cluster capacity",
+      "url": "/d/factory-capacity",
+      "icon": "dashboard",
+      "keepTime": true
+    }
+  ],
   "panels": [
     {
       "type": "row",
@@ -485,7 +493,7 @@
     {
       "type": "timeseries",
       "title": "Memory working set",
-      "description": "16 GiB per node; node-1 is also the operator's workstation.",
+      "description": "Share of each node's physical memory; the nodes differ in size. One node is also the operator's workstation.",
       "targets": [
         {
           "datasource": {

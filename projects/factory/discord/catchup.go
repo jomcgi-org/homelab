@@ -121,6 +121,13 @@ func (b *Bridge) catchUpChannel(ctx context.Context, src CatchUpSource, gid stri
 	}
 	answered := map[string]bool{}
 	for _, h := range msgs {
+		if h.Author.ID == bot && IsLiveReply(h.Text()) && SentAt(h.Message).Before(processStart) {
+			// A live message an earlier bridge never finished (preview.go):
+			// its message is still unanswered, and the partial text goes.
+			// A newer one belongs to a turn running now.
+			b.dropLive(b.Log, c.ID, h.ID)
+			continue
+		}
 		if h.Author.ID == bot && h.Reference != nil && h.Reference.MessageID != "" {
 			answered[h.Reference.MessageID] = true
 		}

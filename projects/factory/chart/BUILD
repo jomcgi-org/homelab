@@ -237,6 +237,8 @@ py_test(
         "//projects/factory/chart/configcheck",
         "//projects/factory/deploy:deploy_values",
         "//projects/factory/deploy:render_lock",
+        "//projects/home-cluster/platform/garage/resources:garage_init.py",
+        "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "charts/**",
@@ -280,6 +282,55 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_test(
+    name = "intsec_audit_test",
+    srcs = ["intsec_audit_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "intsec_triage_test",
+    srcs = ["intsec_triage_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = ["@pip//pyyaml"],
 )
 
 py_test(

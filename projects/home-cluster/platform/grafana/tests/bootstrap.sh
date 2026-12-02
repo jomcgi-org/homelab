@@ -22,6 +22,10 @@ docker run -d --name "$grafana" -v "$tmp/run:/run/grafana:ro" \
 client=(docker run --rm --network "container:$grafana" -v "$PWD:/test:ro" -v "$root:/resources:ro" -v "$tmp:/fixture" -v "$tmp/run:/run/grafana:ro")
 "${client[@]}" "$python_image" python /test/provision.py
 mapfile -t args < <(sed -n '/^          args:/,/^          env:/s/^            - \(--.*\)/\1/p' "$root/mcp-grafana.yaml")
+# Expand $(SERVICE_DOMAIN) as Kubernetes does, from the Deployment's env.
+domain=$(awk '/- name: SERVICE_DOMAIN/ {getline; print $2; exit}' "$root/mcp-grafana.yaml")
+[[ -n $domain ]]
+args=("${args[@]//\$(SERVICE_DOMAIN)/$domain}")
 docker run -d --name "$mcp" --network "container:$grafana" --env-file "$tmp/caller.env" \
 	-e GRAFANA_URL=http://127.0.0.1:3000 -e GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE=/viewer \
 	-v "$tmp/viewer:/viewer:ro" --entrypoint /app/mcp-grafana "$mcp_image" "${args[@]}" >/dev/null

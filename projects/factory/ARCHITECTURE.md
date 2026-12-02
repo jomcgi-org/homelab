@@ -32,7 +32,7 @@ flowchart LR
 | itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.10.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
 | connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
 | taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
-| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork ce4e068bc4a0 | Tasks and session messages | Controller ServiceAccount |
+| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork 8ca835bb6927 | Tasks and session messages | Controller ServiceAccount |
 | Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `1e7a877d0` | Workspace traffic | Actor identity and credentials scoped by policy |
 | browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
 | toolchain | Installs local checks for the coding binding | `toolchain/` | Built from this repo | Tool downloads | None |
@@ -49,10 +49,11 @@ flowchart LR
 | kagent-postgres | kagent's CNPG Cluster and the Secrets the factory chart reads | `kagent-postgres/` | CNPG operator | kagent controller queries | Generated database logins |
 | buckets | The factory namespace's Garage bucket keys | `buckets/` | Garage | None | Garage bucket keys |
 | discord | Routes mentions to Bosun | `discord/` | Built from this repo | Discord messages | Bot token and Discord memory access |
-| observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects) to Discord server agents (HOME-504) | `observe/` | Built from this repo | Log lines, events and object text | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps |
+| observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader` and `bosun_gloves_reader` logins, with SELECT on factory_connector only |
 | alert-relay | Forwards Alertmanager notifications to Discord | `alert-relay/` | Built from this repo | Alertmanager webhooks | Discord webhook URL |
 | harness | Private Codex and Claude harness images with Semgrep Mandoline; a slim Hermes Agent image with the kagent fork's runner, for the homelab Discord agent (HOME-907) | `harness/` | Built from this repo on the pinned Codex and Claude harness images, Hermes Agent 0.23.4 and the fork's hermes-runner | Task and checkout; Hermes gets A2A turn text | Gateway placeholders |
 | mandoline | Runs bounded analysis on a pinned, clean checkout | `mandoline/` | Static command in the private Codex and Claude harnesses only | Tool output and checkout | None |
+| intsec-harness | Finds and verifies security bugs in one git range of one subsystem (HOME-233) | `intsec-harness/` | Fork of defending-code-reference-harness d3bea6b5793b; trailofbits/skills pinned at run time | Checkout and agent output | None; runs in the private Claude harness |
 
 ## Current state
 
@@ -348,7 +349,8 @@ records how they relate and routes results and feedback between them.
    the itsaplan PR confirms the operator's cancel action.
 8. **kagent speaks A2A v1.0.** [V] The gateway at
    `/agents/{namespace}/{name}` takes JSON-RPC methods `SendMessage`,
-   `GetTask`, `ListTasks` and `CancelTask`, requires the `A2A-Version: 1.0`
+   `GetTask`, `ListTasks` and `CancelTask`, and `SubscribeToTask` as
+   Server-Sent Events that end with the settled task. It requires the `A2A-Version: 1.0`
    header, and uses `TASK_STATE_*` and `ROLE_USER` values. `SessionService`
    is gRPC only, served as h2c on the controller's `:8083` listener.
 9. **kagent accepts a task-opening message once per session.** [V] A
@@ -731,6 +733,10 @@ When set, the chart renders:
 - the connector's `planner` config (agent key, key file, Agent, run timeout),
   and the planner's key file beside the agents' in the connector's key volume.
 
+A schedule's `inputs` adds data that the connector reads from its own
+database, as quoted evidence ([Inputs](connector/planner.md)). The planner
+Agent itself still reads only the repository.
+
 ```mermaid
 flowchart LR
   B[bootstrap Job] -->|cron schedule planner-job| I[itsaplan]
@@ -990,11 +996,37 @@ apply. HOME-416 covers plain lists only, and HOME-436 owns unusual Markdown
 and full CommonMark parsing
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-416#comment-4353)).
 
-The reviewer stores private goal replies on the `factory-reviewer-goal-audit`
-PVC for 14 days from first receipt. After rollback, keep the PVC, the hourly
-cleanup CronJob and its NetworkPolicy. To retire them, wait until the last
-audit write is at least 14 days old, then confirm that a cleanup run has
-completed successfully before deleting all three resources.
+The reviewer stores private goal replies and goal task indexes for 14 days
+from first receipt. `reviewer.goalAudit.storage` selects the store
+([HOME-1164](https://factory-plan.jomcgi.dev/factory/issue/HOME-1164)):
+
+- `local`: the `factory-reviewer-goal-audit` RWO volume. It pins the
+  reviewer to the volume's node.
+- `mirror` (for the migration): the volume stays the source, and the
+  reviewer also writes each record to the `factory-reviewer-goal-audit`
+  Garage bucket. In the background it copies what the bucket lacks, at
+  start and then every hour, and logs `goal audit copy: volume records=N
+  ...; bucket records=N ...`. The copy retries every minute while the key
+  is missing and never blocks startup or a goal check.
+- `bucket` (the chart default,
+  [HOME-1165](https://factory-plan.jomcgi.dev/factory/issue/HOME-1165)):
+  the bucket alone, through a Garage claim. The reviewer has no volume and
+  runs on any node. It prunes the bucket every hour. The chart renders no
+  volume or cleanup CronJob.
+
+The bucket name is fixed, because garage-init's expiry names it. Object
+keys and retention are in `reviewer/review/audit_bucket.go`. The reviewer
+prunes the bucket hourly by each object's first receipt time. garage-init
+(`home-cluster/platform/garage/resources/garage_init.py`, `LIFECYCLE`) also
+deletes objects at 14 days from first receipt every 10 minutes and sets a
+lifecycle rule as a backstop, so retention holds after a chart rollback
+removes the reviewer's prune. A missing bucket key fails goal checks as
+unavailable and never stops the reviewer. The old volume, its hourly
+cleanup CronJob and its NetworkPolicy carry `Prune=false`, so they stay on
+the cluster after the switch. An operator deletes them after the last
+mirror copy log shows equal counts:
+`kubectl -n factory delete cronjob/factory-reviewer-goal-audit
+networkpolicy/factory-reviewer-goal-audit pvc/factory-reviewer-goal-audit`.
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's

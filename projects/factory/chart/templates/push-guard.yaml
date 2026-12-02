@@ -41,6 +41,11 @@ metadata:
   namespace: {{ $namespace }}
   annotations:
     {{- include "factory.keep" . | nindent 4 }}
+    # With the Deployment, after every other wave: local-path binds the
+    # claim only when the pod schedules, and the seed waits for the
+    # operator's index, so an earlier wave would hold the chart's later
+    # waves until the index is on the volume.
+    argocd.argoproj.io/sync-wave: "4"
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: {{ $cfg.storageClass | quote }}
@@ -66,6 +71,8 @@ kind: Deployment
 metadata:
   name: factory-push-guard
   namespace: {{ $namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
 spec:
   replicas: 1
   strategy:

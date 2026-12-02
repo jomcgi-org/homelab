@@ -1,8 +1,9 @@
 // Command factory-observe serves read-only MCP tools on the factory cluster
 // (projects/factory/observe, HOME-504): PromQL and alerts from Prometheus,
 // pod logs, Argo CD and Kargo rollout status, and allowlisted Kubernetes
-// objects, and the triage planner's ranking and action audit in
-// factory_connector. Callers are agents whose actor JWT Substrate's egress gateway
+// objects, the triage planner's ranking and action audit in
+// factory_connector, read-only SQL on factory-db, and filtered BuildBuddy CI
+// logs. Callers are agents whose actor JWT Substrate's egress gateway
 // injects.
 package main
 
@@ -32,6 +33,15 @@ func main() {
 	}
 }
 
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
 func list(name string) []string {
 	var out []string
 	for _, v := range strings.Split(os.Getenv(name), ",") {
@@ -54,6 +64,20 @@ func run(log *slog.Logger) error {
 	if len(atespaces) == 0 {
 		// An empty list would admit every atespace's actors.
 		return errorString("ACTOR_JWT_ATESPACES is required")
+	}
+	// Coder atespaces may use ci_log and no other tool.
+	limits := map[string][]string{}
+	for _, a := range list("CI_LOG_ATESPACES") {
+		for _, full := range atespaces {
+			if a == full {
+				return errorString("CI_LOG_ATESPACES must not repeat an ACTOR_JWT_ATESPACES entry")
+			}
+		}
+		limits[a] = []string{"ci_log"}
+	}
+	admitted := atespaces
+	for a := range limits {
+		admitted = append(admitted, a)
 	}
 	namespaces := list("OBSERVE_NAMESPACES")
 	if len(namespaces) == 0 {
@@ -82,7 +106,7 @@ func run(log *slog.Logger) error {
 		Issuer:           os.Getenv("ACTOR_JWT_ISSUER"),
 		Audience:         os.Getenv("ACTOR_JWT_AUDIENCE"),
 		CAFile:           os.Getenv("ACTOR_JWT_CA_FILE"),
-		AllowedAtespaces: atespaces,
+		AllowedAtespaces: admitted,
 		Logger:           log,
 	})
 	if err != nil {
@@ -96,7 +120,7 @@ func run(log *slog.Logger) error {
 		Namespaces: observe.NewNamespaces(namespaces),
 		ArgoCDNS:   argocd,
 	}
-	// The triage tool is on when its SELECT-only login is set (HOME-386).
+	// triage is on when its SELECT-only login is set (HOME-386).
 	if dsn := os.Getenv("TRIAGE_DATABASE_URL"); dsn != "" {
 		db, err := sql.Open("postgres", dsn)
 		if err != nil {
@@ -105,10 +129,43 @@ func run(log *slog.Logger) error {
 		defer db.Close()
 		db.SetMaxOpenConns(2)
 		db.SetConnMaxIdleTime(5 * time.Minute)
-		reader.TriageDB = db
+		reader.DB = db
+	}
+	// factory_schema and factory_sql are on when the normal agent's read-all
+	// login is set (HOME-1170). The gloves-off agent's atespaces read with
+	// their own login, which row security does not filter (HOME-938).
+	if urlFile := os.Getenv("FACTORY_SQL_DATABASE_URL_FILE"); urlFile != "" {
+		databases := list("FACTORY_SQL_DATABASES")
+		if len(databases) == 0 {
+			return errorString("FACTORY_SQL_DATABASES is required with FACTORY_SQL_DATABASE_URL_FILE")
+		}
+		for _, refused := range observe.RefusedDatabases {
+			if contains(databases, refused) {
+				return errorString("FACTORY_SQL_DATABASES must not list " + refused)
+			}
+		}
+		host := os.Getenv("FACTORY_SQL_HOST")
+		reader.SQL = &observe.FactorySQL{
+			Normal:             &observe.FactoryDB{URLFile: urlFile, Host: host},
+			GlovesOffAtespaces: list("GLOVES_OFF_ATESPACES"),
+			Databases:          databases,
+		}
+		defer reader.SQL.Normal.Close()
+		if g := os.Getenv("FACTORY_SQL_GLOVES_OFF_DATABASE_URL_FILE"); g != "" {
+			reader.SQL.GlovesOff = &observe.FactoryDB{URLFile: g, Host: host}
+			defer reader.SQL.GlovesOff.Close()
+		}
+	}
+	// ci_log is on when a BuildBuddy key is mounted (HOME-566).
+	if keyFile := os.Getenv("BUILDBUDDY_API_KEY_FILE"); keyFile != "" {
+		apiURL := os.Getenv("BUILDBUDDY_API_URL")
+		if !strings.HasPrefix(apiURL, "https://") {
+			return errorString("BUILDBUDDY_API_URL must be an https URL")
+		}
+		reader.CI = &observe.CI{APIURL: apiURL, KeyFile: keyFile, Client: &http.Client{Timeout: 30 * time.Second}}
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log})
+	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log, Limits: limits})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -123,7 +180,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "prometheus", promURL, "triage", reader.TriageDB != nil)
+	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "ci_log_atespaces", list("CI_LOG_ATESPACES"), "prometheus", promURL, "triage", reader.DB != nil, "factory_sql", reader.SQL != nil, "factory_sql_gloves_off", reader.SQL != nil && reader.SQL.GlovesOff != nil, "ci_log", reader.CI != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}

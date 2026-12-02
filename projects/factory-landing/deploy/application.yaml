@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: factory-landing
-    targetRevision: 0.82.53
+    targetRevision: 0.89.37
     helm:
       releaseName: factory-landing
       valuesObject:
@@ -34,7 +34,8 @@ spec:
     syncOptions:
       - ServerSideApply=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

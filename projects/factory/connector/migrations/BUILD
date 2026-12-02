@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 filegroup(
     name = "sql",
@@ -77,6 +77,7 @@ go_library(
         "HOME-1038_storyboard_reviews.sql",
         "HOME-1050_codex_usage_model_tier.sql",
         "HOME-1074_storyboard_review_rounds.sql",
+        "HOME-1075_runtime_ended.sql",
         "HOME-1094_github_events.sql",
         "HOME-136_review_sessions.sql",
         "HOME-141_refused_send_revert.sql",
@@ -84,7 +85,24 @@ go_library(
         "HOME-965_issue_tags.sql",
         "HOME-993_planner_decay.sql",
         "HOME-566_triage_delivery.sql",
+        "HOME-1170_gloves_off_rows.sql",
+        "HOME-1176_planner_decay_pilots.sql",
+        "HOME-1171_alert_tickets.sql",
+        "HOME-40_planner_inputs_and_caps.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "migrations_test",
+    srcs = [
+        "decay_pilots_test.go",
+        "grants_test.go",
+    ],
+    data = ["@postgres_test//:postgres"],
+    deps = [
+        ":migrations",
+        "//projects/factory/connector/internal/pgtest",
+    ],
 )

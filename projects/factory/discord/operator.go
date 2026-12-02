@@ -388,6 +388,10 @@ type KagentOperator struct {
 	// Log reports a blocked session that could not be deleted; nil logs
 	// nothing.
 	Log *slog.Logger
+	// Stream follows a turn with SubscribeToTask and passes its text to the
+	// turn's progress function (withProgress) as it is written (HOME-909).
+	// A failed stream falls back to polling.
+	Stream bool
 
 	mu    sync.Mutex
 	known map[string]knownSession
@@ -575,5 +579,43 @@ func (k *KagentOperator) turn(ctx context.Context, contextID, messageID, prompt 
 	if task.ContextID != contextID {
 		return "", errors.New("discord: kagent answered from another session")
 	}
+	if fn := progressOf(ctx); k.Stream && fn != nil && !kagent.Terminal(task.Status.State) {
+		if answer, ok, err := k.follow(ctx, task, fn); ok {
+			return answer, err
+		}
+	}
 	return awaitAnswer(ctx, k.A2A, k.Agent, task, poll)
+}
+
+// follow streams a task's text to fn until the task settles, and returns
+// its answer. ok is false when the stream failed before the task settled:
+// the caller then polls, which reads the same settled task.
+func (k *KagentOperator) follow(ctx context.Context, task *kagent.Task, fn func(string)) (answer string, ok bool, err error) {
+	record, _ := ctx.Value(turnRecordKey{}).(*turnRecord)
+	var text kagent.TextOf
+	settled, err := k.A2A.Subscribe(ctx, k.Agent, task.ID, func(e kagent.StreamEvent) {
+		if text.Add(e) {
+			fn(text.Text())
+		}
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", true, err
+		}
+		if record != nil {
+			record.stream = "fallback"
+		}
+		if k.Log != nil {
+			k.Log.WarnContext(ctx, "task stream failed; polling", "task", task.ID, "error", err)
+		}
+		return "", false, nil
+	}
+	if record != nil {
+		record.stream = "live"
+	}
+	if settled.ID != task.ID || settled.ContextID != task.ContextID {
+		return "", true, errors.New("discord: kagent streamed another task")
+	}
+	answer, err = settledAnswer(ctx, settled)
+	return answer, true, err
 }

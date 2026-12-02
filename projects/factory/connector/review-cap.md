@@ -95,8 +95,8 @@ flowchart TD
 
 ## Rollout
 
-`deferAtReviewCap` stays off in `deploy/values.yaml` until merge-time filing
-of deferred findings is live
-([#8446](https://github.com/jomcgi-org/homelab/pull/8446), HOME-640). Then one
-values change turns it on for both services, with re-cuts. `maxRecuts: 0`
-stops delivery at the first failed capped review instead of re-cutting.
+The homelab binding enables `deferAtReviewCap` in `deploy/values.yaml` for
+both services. This requires merge-time filing of deferred findings
+([#8446](https://github.com/jomcgi-org/homelab/pull/8446)).
+`maxRecuts: 0` stops delivery at the first failed capped review instead of
+re-cutting.

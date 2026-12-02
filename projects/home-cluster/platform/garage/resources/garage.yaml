@@ -1,4 +1,5 @@
-# Garage v2.5.0: three nodes, one per k3s node, replication factor 3
+# Garage v2.5.0: three nodes, one per k3s node, replication factor 2 with
+# write quorum 1 (garage.toml)
 # (projects/home-cluster/README.md, "Object storage"). Plain manifests
 # rather than the upstream chart, which lives only in Garage's Git repository
 # (no published release to pin by digest) and generates its RPC secret with
@@ -109,7 +110,8 @@ metadata:
   name: garage
   namespace: garage
 spec:
-  # Writes need two of three replicas; drain one node at a time.
+  # Reads and writes need one live copy, and each object has two; drain one
+  # node at a time so that every object keeps a copy.
   maxUnavailable: 1
   selector:
     matchLabels:

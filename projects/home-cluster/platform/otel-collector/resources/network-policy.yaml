@@ -107,6 +107,13 @@ spec:
             - key: app.kubernetes.io/name
               operator: In
               values: [factory-connector, factory-broker, factory-reviewer]
+        # The kagent controller relays Codex harness spans after it checks
+        # the actor, keeps allowlisted attributes and sets service.name
+        # (HOME-862). Actor pods stay outside this policy.
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/name: kagent
+            app.kubernetes.io/component: controller
       toPorts:
         - ports:
             - port: "4317"

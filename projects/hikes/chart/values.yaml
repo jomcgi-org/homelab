@@ -10,6 +10,10 @@ buckets:
   # mirrors it to R2 factory-public/roadworks/ (HOME-1123).
   - name: roadworks
     access: readwrite
+  # The ukv job writes latest.json here. The factory-public release mirrors
+  # it to R2 factory-public/ukv-summits/ (HOME-1118).
+  - name: ukv-summits
+    access: readwrite
 # Off since HOME-477. True suspends every CronJob and removes the bootstrap
 # hook.
 suspendWriters: false
@@ -39,6 +43,12 @@ jobs:
 roadworks:
   enabled: true
   schedule: "15 3,15 * * *"
+# UKV fields sampled at each walk start (HOME-1118), from the Met Office open
+# data on AWS (CC BY-SA 4.0, no credential). The job skips a run it already
+# published, so it downloads about 270 MB once for each 3-hourly run.
+ukv:
+  enabled: true
+  schedule: "50 * * * *"
 # The DoBIH v18.6 hill index (HOME-1070). Joe accepted its CC BY 4.0 terms
 # with the attribution in the index (HOME-1113). The catalogue and the
 # bootstrap hook download the public CSV archive, check its SHA-256 and

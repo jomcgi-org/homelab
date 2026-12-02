@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -106,6 +107,8 @@ def _helm(
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
     ]
     if enable:
         args += [
@@ -311,6 +314,7 @@ def test_one_kept_identity_and_private_image() -> None:
             "name": "FACTORY_TASK_PIN_ACTOR_ISSUER",
             "value": "https://idp.ate-system.svc",
         },
+        {"name": "FACTORY_REVIEWER_GOAL_AUDIT", "value": "bucket"},
     ]
     for probe in ("readinessProbe", "livenessProbe"):
         assert container[probe]["httpGet"] == {"path": "/healthz", "port": "metrics"}
@@ -347,11 +351,24 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
     # fence certificate.
     assert not {"runbook-api", "ate"} & mounts.keys()
 
-    claim = _in(docs, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit")
+    # HOME-1165: the bucket store renders no volume and mounts none, so the
+    # reviewer runs on any node. The mirror store still uses it.
+    assert "goal-audit" not in volumes and "goal-audit" not in mounts
+    assert not any(
+        d["kind"] == "PersistentVolumeClaim"
+        and d["metadata"]["name"] == "factory-reviewer-goal-audit"
+        for d in docs
+    )
+    mirror = _render(["reviewer.goalAudit.storage=mirror"])
+    volumes = {v["name"]: v for v in _pod(mirror, "factory-reviewer")["volumes"]}
+    mounts = {m["name"]: m for m in _reviewer(mirror)["volumeMounts"]}
+    claim = _in(
+        mirror, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit"
+    )
     assert claim["spec"]["accessModes"] == ["ReadWriteOnce"]
     assert claim["spec"]["resources"]["requests"]["storage"] == "1Gi"
     assert _KEEP.items() <= claim["metadata"]["annotations"].items()
-    deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
+    deploy = _in(mirror, "Deployment", "factory", "factory-reviewer")
     assert (
         claim["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
         == deploy["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
@@ -365,7 +382,9 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
         "mountPath": "/var/lib/factory-reviewer",
     }
     # Only the reviewer and its separate retention job receive the volume.
-    for workload in docs:
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    mounts = {m["name"]: m for m in _reviewer(docs)["volumeMounts"]}
+    for workload in mirror:
         if workload["kind"] not in (
             "Deployment",
             "StatefulSet",
@@ -404,7 +423,10 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
         assert mounts[name]["readOnly"] is True
     assert volumes["config"]["configMap"]["name"] == "factory-reviewer"
     assert mounts["config"]["mountPath"] == "/etc/factory-reviewer"
-    assert [v["name"] for v in pod["volumes"] if "secret" in v] == ["itsaplan-key"]
+    assert [v["name"] for v in pod["volumes"] if "secret" in v] == [
+        "goal-audit-s3",
+        "itsaplan-key",
+    ]
     assert volumes["itsaplan-key"]["secret"] == {
         "secretName": "factory-itsaplan-agent-factory-reviewer",
         "optional": True,
@@ -444,8 +466,21 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
                 ]["template"]["inline"]["systemPrompt"],
             },
             "authorApproved": True,
+            "deferAtReviewCap": True,
             "reviewAuthors": ["jomcgi", "jomcgi-factory[bot]"],
             "reviewAfterChecks": True,
+            "generatedPaths": [
+                "**/*.lock",
+                "**/*.lock.json",
+                "**/*-lock.json",
+                "**/*-lock.yaml",
+                "**/go.sum",
+                "**/render.sha256",
+                "**/BUILD",
+                "**/BUILD.bazel",
+                "**/charts/*.tgz",
+                "projects/home-cluster/platform/*/resources/upstream/*.yaml",
+            ],
             "enqueueAuthors": [],
             "humanApprovers": ["jomcgi"],
             "itsaplanProject": "HOME",
@@ -469,7 +504,9 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
 
 def test_audit_retention_survives_rollback() -> None:
     digest = "sha256:" + "e" * 64
-    docs = _render(["reviewer.image.digest=" + digest])
+    docs = _render(
+        ["reviewer.image.digest=" + digest, "reviewer.goalAudit.storage=mirror"]
+    )
     name = "factory-reviewer-goal-audit"
     claim = _in(docs, "PersistentVolumeClaim", "factory", name)
     job = _in(docs, "CronJob", "factory", name)
@@ -510,6 +547,157 @@ def test_audit_retention_survives_rollback() -> None:
     )
     assert policy["spec"]["policyTypes"] == ["Ingress", "Egress"]
     assert policy["spec"]["ingress"] == policy["spec"]["egress"] == []
+
+
+_GARAGE_EGRESS = {
+    "toEndpoints": [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "garage",
+                "app.kubernetes.io/name": "garage",
+            }
+        }
+    ],
+    "toPorts": [{"ports": [{"port": "3900", "protocol": "TCP"}]}],
+}
+_GARAGE_POLICY = (
+    _CHART.parent.parent / "home-cluster/platform/garage/resources/network-policy.yaml"
+)
+
+
+def _admits_garage_client(labels: dict[str, str]) -> bool:
+    (policy,) = [
+        d
+        for d in yaml.safe_load_all(_GARAGE_POLICY.read_text())
+        if d
+        and d["kind"] == "CiliumNetworkPolicy"
+        and d["metadata"]["name"] == "garage"
+    ]
+    for rule in policy["spec"]["ingress"]:
+        if rule["toPorts"] != [{"ports": [{"port": "3900", "protocol": "TCP"}]}]:
+            continue
+        for endpoint in rule["fromEndpoints"]:
+            want = endpoint.get("matchLabels", {})
+            if want and want.items() <= labels.items():
+                return True
+    return False
+
+
+def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
+    # HOME-1164: the chart default mirrors every write to a Garage bucket,
+    # and a one-shot Job copies the volume. Nothing new can stay Pending.
+    docs = _render()
+    secret = "factory-reviewer-goal-audit-s3"
+    claim = _in(
+        docs,
+        "ConfigMap",
+        "garage",
+        "garage-claim-" + hashlib.sha256(f"factory/{secret}".encode()).hexdigest(),
+    )
+    assert claim["data"] == {
+        "namespace": "factory",
+        "secretName": secret,
+        "bucket": "factory-reviewer-goal-audit",
+        "access": "readwrite",
+    }
+    assert claim["metadata"]["labels"] == {"factory.jomcgi.dev/garage-claim": "true"}
+    key = _in(docs, "Secret", "factory", secret)
+    assert "data" not in key and _KEEP.items() <= key["metadata"]["annotations"].items()
+    role = _in(docs, "Role", "factory", secret)
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": [secret],
+            "verbs": ["get", "update"],
+        }
+    ]
+    assert _in(docs, "RoleBinding", "factory", secret)["subjects"] == [
+        {"kind": "ServiceAccount", "name": "garage-init", "namespace": "garage"}
+    ]
+
+    # No new volume claim: a claim with no volume behind it stays Pending
+    # and holds every sync (HOME-1152).
+    def claims(rendered: list[dict[str, Any]]) -> list[str]:
+        return [
+            d["metadata"]["name"]
+            for d in rendered
+            if d["kind"] == "PersistentVolumeClaim"
+        ]
+
+    local = _render(["reviewer.goalAudit.storage=local"])
+    assert claims(docs) == [
+        c for c in claims(local) if c != "factory-reviewer-goal-audit"
+    ]
+
+    deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
+    labels = deploy["spec"]["template"]["metadata"]["labels"]
+    assert _admits_garage_client(
+        {"k8s:io.kubernetes.pod.namespace": "factory", **labels}
+    )
+    pod = deploy["spec"]["template"]["spec"]
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert volumes["goal-audit-s3"]["secret"] == {
+        "secretName": secret,
+        "optional": True,
+        "defaultMode": 0o440,
+    }
+    container = _reviewer(docs)
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert env["FACTORY_REVIEWER_GOAL_AUDIT"] == "bucket"
+    assert {
+        "name": "goal-audit-s3",
+        "mountPath": "/var/run/secrets/goal-audit-s3",
+        "readOnly": True,
+    } in container["volumeMounts"]
+    # Nothing ties the reviewer to a node: no claim, affinity or selector.
+    assert "affinity" not in pod and "nodeSelector" not in pod
+    assert not any("persistentVolumeClaim" in v for v in pod["volumes"])
+
+    # The reviewer itself copies the volume (HOME-1164): no Job, hook or
+    # CronJob is added that a sync could wait on.
+    def workloads(rendered: list[dict[str, Any]]) -> list[tuple[str, str]]:
+        return sorted(
+            (d["kind"], d["metadata"]["name"])
+            for d in rendered
+            if d["kind"] in ("Job", "CronJob", "Deployment", "StatefulSet")
+        )
+
+    # The bucket store drops the volume's cleanup CronJob, and adds nothing.
+    assert workloads(docs) == [
+        w for w in workloads(local) if w != ("CronJob", "factory-reviewer-goal-audit")
+    ]
+    assert workloads(_render(["reviewer.goalAudit.storage=mirror"])) == workloads(local)
+    assert not any(
+        "argocd.argoproj.io/hook" in d["metadata"].get("annotations", {})
+        and "goal-audit" in d["metadata"]["name"]
+        for d in docs
+    )
+
+    # local keeps the volume alone.
+    assert not any(
+        d["metadata"]["name"].startswith(("garage-claim-", secret)) for d in local
+    )
+    local_labels = _in(local, "Deployment", "factory", "factory-reviewer")["spec"][
+        "template"
+    ]["metadata"]["labels"]
+    assert "factory.jomcgi.dev/garage-client" not in local_labels
+    assert (
+        _GARAGE_EGRESS
+        not in _in(local, "CiliumNetworkPolicy", "factory", "factory-reviewer")["spec"][
+            "egress"
+        ]
+    )
+    with pytest.raises(RuntimeError):
+        _render(["reviewer.goalAudit.storage=nfs"])
+    # The bucket name is fixed, so garage-init's expiry, which names it
+    # (garage_init.py LIFECYCLE), always covers the bucket the reviewer uses.
+    with pytest.raises(RuntimeError, match="bucket"):
+        _render(["reviewer.goalAudit.bucket=elsewhere"])
+    lifecycle = (
+        _CHART.parent.parent / "home-cluster/platform/garage/resources/garage_init.py"
+    ).read_text()
+    assert '"factory-reviewer-goal-audit": (14,' in lifecycle
 
 
 def test_reviewer_identity_is_mandatory_and_isolated() -> None:
@@ -682,7 +870,7 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     with pytest.raises(RuntimeError, match="require guardedPush"):
         _render(["repositories[0].harnessImage=" + image])
     with pytest.raises(RuntimeError, match="require the private receiver"):
-        _render(["repositories[0].guardedPush=true"])
+        _render(["repositories[0].guardedPush=true", "pushGuard.enabled=false"])
     index = "a" * 64
     docs = _render(
         _TWO_REPOSITORIES
@@ -716,6 +904,23 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
         and item["metadata"]["name"] == "factory-push-guard"
     )
     assert deployment["spec"]["strategy"] == {"type": "Recreate"}
+    # The receiver and its claim sync last, so a missing index holds no
+    # other wave.
+    claim = _in(
+        docs, "PersistentVolumeClaim", "factory-r-homelab", "factory-push-guard"
+    )
+    waves = [
+        int(
+            (item["metadata"].get("annotations") or {}).get(
+                "argocd.argoproj.io/sync-wave", 0
+            )
+        )
+        for item in docs
+    ]
+    for item in (deployment, claim):
+        assert item["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == str(
+            max(waves)
+        )
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
@@ -898,7 +1103,7 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         broker["reviewTaskPinOwnerUrl"]
         == "http://factory-reviewer-task-pin.factory.svc.cluster.local:8086"
     )
-    assert len(spec["egress"]) == 10
+    assert len(spec["egress"]) == 11
     assert spec["egress"][0] == {
         "toEndpoints": [
             {
@@ -979,12 +1184,18 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
             )
             for entry in peer["ingress"]
         )
-    assert spec["egress"][9] == {
+    # The goal audit bucket (HOME-1164).
+    assert spec["egress"][9] == _GARAGE_EGRESS
+    assert spec["egress"][10] == {
         "toFQDNs": [{"matchName": "api.github.com"}],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
     off = _render(
-        ["networkPolicy.cilium=false", "connector.triageDigestWebhook.enabled=false"]
+        [
+            "networkPolicy.cilium=false",
+            "connector.triageDigestWebhook.enabled=false",
+            "pushGuard.enabled=false",
+        ]
     )
     assert not any(d["kind"] == "CiliumNetworkPolicy" for d in off)
 
@@ -1158,6 +1369,7 @@ def test_long_default_namespace_requires_an_explicit_review_namespace() -> None:
         f"repositories[0].namespace={coding_namespace}",
         "repositories[0].agent=codex",
         f"kagent.rbac.namespaces={{kagent,{coding_namespace},short-review}}",
+        "pushGuard.enabled=false",
     ]
     with pytest.raises(RuntimeError, match="at most 63 characters"):
         _render(overrides)
@@ -1345,14 +1557,12 @@ def test_reviewer_trace_endpoint_configures_export_and_gateway_egress() -> None:
 def test_review_cap_deferral_reaches_both_services() -> None:
     # HOME-756: one connector binding flag turns on deferral at the review
     # cap in the connector (the marker) and in the reviewer (the verdict).
-    # It stays off in the deploy values until merge-time filing is live.
     docs = _render()
-    connector = _config(docs, "factory-connector")["bindings"][0]
-    assert "deferAtReviewCap" not in connector
-    assert "deferAtReviewCap" not in _config(docs, "factory-reviewer")["bindings"][0]
-    on = _render(["connector.bindings.homelab.deferAtReviewCap=true"])
-    assert _config(on, "factory-connector")["bindings"][0]["deferAtReviewCap"] is True
-    assert _config(on, "factory-reviewer")["bindings"][0]["deferAtReviewCap"] is True
+    for component in ("factory-connector", "factory-reviewer"):
+        binding = next(
+            b for b in _config(docs, component)["bindings"] if b["repo"] == "homelab"
+        )
+        assert binding["deferAtReviewCap"] is True
     # The re-cut off switch passes the schema and reaches the connector.
     off = _render(["connector.bindings.homelab.maxRecuts=0"])
     assert _config(off, "factory-connector")["bindings"][0]["maxRecuts"] == 0

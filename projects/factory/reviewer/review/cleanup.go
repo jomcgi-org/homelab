@@ -19,6 +19,9 @@ import (
 type SessionCleaner interface {
 	ListSessions(ctx context.Context, agent kagent.AgentRef, pageToken string) ([]*kagent.Session, string, error)
 	DeleteSession(ctx context.Context, id string) (*kagent.Session, error)
+	// ForceDeleteSession also ends the session's active tasks. The sweep
+	// uses it only for a session whose open task is stuck (stuckAfter).
+	ForceDeleteSession(ctx context.Context, id string) (*kagent.Session, error)
 	NameSession(ctx context.Context, id, name string) (*kagent.Session, error)
 }
 
@@ -32,6 +35,11 @@ const (
 	// reviewer named its sessions, or whose name write failed) must go
 	// without a task change before it is deleted.
 	unnamedIdle = 12 * time.Hour
+	// reviewIdle is how long the newest session of an open PR is kept
+	// without a task change. A later head then reviews in a new session.
+	// Joe chose one hour on 2026-12-02, when review sessions held 14 GiB of
+	// each node's Garage copy (HOME-1172; coder sessions: #9034).
+	reviewIdle = time.Hour
 	// maxSessionPages bounds one sweep's listing. A sweep that cannot list
 	// every session deletes none, since an unlisted session may be the
 	// newest of its PR.
@@ -44,7 +52,9 @@ const (
 	cleanupClosed     = "closed"     // its PR is no longer open into the base branch
 	cleanupSuperseded = "superseded" // a newer session of the same PR exists
 	cleanupIdle       = "idle"       // unnamed, and idle for unnamedIdle
+	cleanupStale      = "stale"      // the newest of an open PR, idle for reviewIdle
 	cleanupRetry      = "retry"      // an admitted delete left it DELETING
+	cleanupStuck      = "stuck"      // deleted with force: its open task is stuck
 )
 
 // SessionName is the display name of the sessions that review PR number of
@@ -113,12 +123,23 @@ func (e *Engine) sweepSessions(ctx context.Context, b *Binding, prs []github.Pul
 //     later head resumes only the session the last review recorded, and
 //     that is the PR's newest unless every later attempt failed;
 //   - an unnamed session idle for unnamedIdle (idle);
+//   - the newest session of an open PR idle for reviewIdle (stale). The
+//     next review of the PR then finds it missing and starts fresh;
 //   - a session left DELETING by a delete kagent admitted but did not
 //     finish (retry). kagent keeps such a delete retryable without force.
 //
+// A session of the first four kinds whose open tasks are all stuck is
+// deleted with force (stuck). An open task is stuck when its state has not
+// changed for stuckAfter, twice the attempt timeout: the review that sent it
+// gave up and cancelled it after the timeout, and kagent did not confirm the
+// cancellation, as when the turn's runtime died. kagent refuses a delete
+// without force while any task of the session is open, so without force such
+// a session stays until kagent's idle TTL (HOME-1172).
+//
 // It never deletes a session younger than cleanupGrace, one named for
-// another repository, or one with a task that still executes; kagent also
-// refuses to delete a session during a turn.
+// another repository, or one with an open task that changed within
+// stuckAfter. kagent refuses a delete without force during a turn; the
+// force delete of a stuck session skips that check.
 func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *slog.Logger) {
 	now := e.cfg.Now()
 	var all []*kagent.Session
@@ -192,10 +213,12 @@ func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *sl
 			reason = cleanupClosed
 		case newest[en.pr] != s:
 			reason = cleanupSuperseded
-		default:
+		case now.Sub(s.CreatedAt) < reviewIdle:
 			continue
+		default:
+			reason = cleanupStale
 		}
-		last, running, ok := e.sessionActivity(ctx, b, s, l)
+		last, running, stuck, ok := e.sessionActivity(ctx, b, s, l)
 		switch {
 		case !ok:
 			failed++
@@ -205,6 +228,13 @@ func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *sl
 			continue
 		case reason == cleanupIdle && now.Sub(last) < unnamedIdle:
 			continue
+		case reason == cleanupStale && now.Sub(last) < reviewIdle:
+			continue
+		}
+		if stuck {
+			l.InfoContext(ctx, "a review session's open task is stuck; deleting it with force",
+				"context_id", s.ID, "pr", en.pr, "reason", reason, "last_change", last)
+			reason = cleanupStuck
 		}
 		if !e.deleteSession(ctx, b, s, reason, en.pr, l) {
 			failed++
@@ -213,14 +243,18 @@ func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *sl
 		deleted[reason]++
 	}
 	l.InfoContext(ctx, "review sessions swept", "listed", len(all), "closed", deleted[cleanupClosed],
-		"superseded", deleted[cleanupSuperseded], "idle", deleted[cleanupIdle], "retried", deleted[cleanupRetry],
+		"superseded", deleted[cleanupSuperseded], "idle", deleted[cleanupIdle], "stale", deleted[cleanupStale], "stuck", deleted[cleanupStuck], "retried", deleted[cleanupRetry],
 		"busy", busy, "failed", failed)
 }
 
-// deleteSession deletes one session without force and reports whether it is
-// gone or going.
+// deleteSession deletes one session, with force only for reason stuck, and
+// reports whether it is gone or going.
 func (e *Engine) deleteSession(ctx context.Context, b *Binding, s *kagent.Session, reason string, pr int, l *slog.Logger) bool {
-	if _, err := e.cfg.Cleaner.DeleteSession(ctx, s.ID); err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+	del := e.cfg.Cleaner.DeleteSession
+	if reason == cleanupStuck {
+		del = e.cfg.Cleaner.ForceDeleteSession
+	}
+	if _, err := del(ctx, s.ID); err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
 		e.kagentError(ctx, l, b, "delete_session", err)
 		return false
 	}
@@ -229,37 +263,80 @@ func (e *Engine) deleteSession(ctx context.Context, b *Binding, s *kagent.Sessio
 	return true
 }
 
+// stuckAfter is how long an open task may go without a state change before
+// the sweep treats it as stuck: twice the attempt timeout, after which the
+// review that sent it has cancelled it.
+func (e *Engine) stuckAfter() time.Duration { return 2 * e.cfg.Timeout }
+
 // sessionActivity reads a session's tasks: when one last changed (the
-// session's creation when none reports a time), and whether one still
-// executes. ok is false when the listing failed or was incomplete.
-func (e *Engine) sessionActivity(ctx context.Context, b *Binding, s *kagent.Session, l *slog.Logger) (last time.Time, running, ok bool) {
+// session's creation when none reports a time), whether an open task
+// changed within stuckAfter (running), and whether the session has open
+// tasks and all of them are older (stuck). ok is false when the listing
+// failed or was incomplete.
+func (e *Engine) sessionActivity(ctx context.Context, b *Binding, s *kagent.Session, l *slog.Logger) (last time.Time, running, stuck, ok bool) {
 	page, err := e.tasks.ListTasks(ctx, b.Agent, s.ID, "", "")
 	if err != nil {
 		if errors.Is(err, kagent.ErrTaskNotFound) {
-			return s.CreatedAt, false, true
+			return s.CreatedAt, false, false, true
 		}
 		e.kagentError(ctx, l, b, "list_tasks", err)
-		return time.Time{}, false, false
+		return time.Time{}, false, false, false
 	}
 	if page == nil || page.NextPageToken != "" || page.TotalSize != len(page.Tasks) {
-		return time.Time{}, false, false
+		return time.Time{}, false, false, false
 	}
+	now := e.cfg.Now()
 	last = s.CreatedAt
+	open := false
 	for _, t := range page.Tasks {
 		if t == nil {
 			continue
 		}
-		if !kagent.Quiescent(t.Status.State) {
-			return last, true, true
-		}
 		at, err := time.Parse(time.RFC3339Nano, t.Status.Timestamp)
 		if err != nil {
-			// Unknown activity: treat it as now, so an idle check keeps it.
-			at = e.cfg.Now()
+			at = taskCreated(t.ID, now)
 		}
 		if at.After(last) {
 			last = at
 		}
+		if !kagent.Quiescent(t.Status.State) {
+			open = true
+			if now.Sub(at) < e.stuckAfter() {
+				running = true
+			}
+		}
 	}
-	return last, false, true
+	return last, running, open && !running, true
+}
+
+// taskCreated is the creation time in a UUIDv7 task ID, or now. kagent
+// leaves the status time empty on some open tasks: on 2026-12-02, 27 review
+// sessions held a WORKING task with no time, created 1 to 15 days earlier
+// (HOME-1172). A task changes no earlier than it is created, so its
+// creation time bounds its last change from below. Any other ID counts as
+// now, so an idle check keeps the session and an open task counts as
+// running.
+func taskCreated(id string, now time.Time) time.Time {
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+		return now
+	}
+	hex := strings.ReplaceAll(id, "-", "")
+	// Version 7, RFC 9562 variant (10xx).
+	if len(hex) != 32 || hex[12] != '7' || !strings.ContainsRune("89abAB", rune(hex[16])) {
+		return now
+	}
+	for _, c := range hex {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return now
+		}
+	}
+	ms, err := strconv.ParseUint(hex[:12], 16, 64)
+	if err != nil {
+		return now
+	}
+	at := time.UnixMilli(int64(ms))
+	if at.After(now) {
+		return now
+	}
+	return at
 }

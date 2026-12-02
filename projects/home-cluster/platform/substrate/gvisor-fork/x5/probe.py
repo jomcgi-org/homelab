@@ -6,7 +6,8 @@ any socket (a seed must hold no endpoint at the checkpoint). Each forked child
 returns from the checkpoint, binds port 80 and serves:
 
   GET  /healthz  200, for the wakeup probe
-  POST /run      runs the three X5 checks once, answers with their JSON, and
+  POST /run      runs the three X5 checks once, answers with their JSON
+                 (Connection: close), waits for the router to close, and
                  exits, so the single-use child ends
 
 The checks, from inside the child's own network namespace:
@@ -45,6 +46,7 @@ DENIED_URL = os.environ.get(
 DNS_NAME = os.environ.get("DNS_NAME", "example.com")
 TIMEOUT = float(os.environ.get("PROBE_TIMEOUT_SECONDS", "10"))
 CHECKPOINT = os.environ.get("PROBE_CHECKPOINT", "1") != "0"
+LINGER = float(os.environ.get("PROBE_LINGER_SECONDS", "5"))
 
 INITIALIZE = json.dumps(
     {
@@ -125,10 +127,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args) -> None:
         pass
 
-    def answer(self, status: int, body: bytes) -> None:
+    def answer(self, status: int, body: bytes, close: bool = False) -> None:
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if close:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -145,9 +149,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length:
             self.rfile.read(min(length, 1 << 16))
-        self.answer(200, json.dumps(run_checks()).encode())
+        self.answer(200, json.dumps(run_checks()).encode(), close=True)
         self.wfile.flush()
-        # Single use: the child ends after one run.
+        self.drain_and_exit()
+
+    def drain_and_exit(self) -> None:
+        """Single use: the child ends after one run, but only after the router
+        has read the answer. An exit straight after the write ended the sandbox
+        while the answer was still in its network stack (run -4, od-3: the
+        router logged "error reading a body from connection"). So send FIN and
+        wait until the router closes its side (Connection: close) or LINGER
+        passes."""
+        sock = self.connection
+        try:
+            sock.shutdown(socket.SHUT_WR)
+            sock.settimeout(LINGER)
+            while sock.recv(4096):
+                pass
+        except OSError:
+            pass
         os._exit(0)
 
 

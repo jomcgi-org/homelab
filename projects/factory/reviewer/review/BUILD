@@ -4,6 +4,7 @@ go_library(
     name = "review",
     srcs = [
         "audit.go",
+        "audit_bucket.go",
         "authorapproved.go",
         "cited.go",
         "cleanup.go",
@@ -20,6 +21,7 @@ go_library(
         "report.go",
         "reuse.go",
         "rules.go",
+        "s3.go",
         "semgrep.go",
         "session.go",
     ],
@@ -31,6 +33,7 @@ go_library(
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/provenance",
+        "//projects/factory/connector/semgreptriage",
         "//projects/factory/reviewer/config",
         "//projects/factory/reviewer/metrics",
         "@in_gopkg_yaml_v3//:yaml_v3",
@@ -44,6 +47,7 @@ go_library(
 go_test(
     name = "review_test",
     srcs = [
+        "audit_bucket_test.go",
         "audit_test.go",
         "authorapproved_test.go",
         "cited_test.go",
@@ -64,6 +68,7 @@ go_test(
         "reuse_test.go",
         "reviewscope_test.go",
         "rules_test.go",
+        "s3_test.go",
         "semgrep_test.go",
         "session_test.go",
     ],

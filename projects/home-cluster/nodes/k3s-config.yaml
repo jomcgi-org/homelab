@@ -66,5 +66,8 @@ kubelet-arg:
   - "system-reserved=cpu=500m,memory=1Gi"
   - "kube-reserved=cpu=500m,memory=1Gi"
   - "eviction-hard=memory.available<500Mi,nodefs.available<10%"
-  - "image-gc-high-threshold=85"
-  - "image-gc-low-threshold=80"
+  # Unused images go when the root filesystem passes 70%, below the 72%
+  # NodeDiskFilling alert, until it is at 60% or no unused image is left
+  # (HOME-1172).
+  - "image-gc-high-threshold=70"
+  - "image-gc-low-threshold=60"

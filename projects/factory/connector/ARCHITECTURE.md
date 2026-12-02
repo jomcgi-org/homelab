@@ -400,10 +400,10 @@ guarded, so a stop that races them stands; an enqueue that lost the race
 is dequeued. The stop is announced on the issue. A new itsaplan run on the
 issue resumes delivery; a closed PR must be reopened by a person first.
 
-A missing accepted task or a session observed crashed, deleting, deleted,
-missing, or unrecoverable enters an explicit fencing hold. The connector does
-not revert or replace it automatically: controller absence and READY after a
-revert do not prove the old physical writer stopped. A positive original task
+A matching current session reported deleted, or failed with crash or death evidence, triggers automatic force deletion for a running turn even during pending cancellation.
+HOME-1075 releases the coder slot on the poll that confirms deletion. An open tool call does not delay cleanup. A refused delete retains the slot pending deletion or terminal task evidence, and an abandoned turn must reacquire capacity for its retry.
+A missing accepted task, deleting, missing or unrecoverable session, or unsent continuation with uncertain runtime enters an explicit fencing hold.
+A positive original task
 clears a missing-task hold; a lifecycle hold remains sticky until attested,
 even if the task returns or the session later reports READY. The attempt and
 concurrency slot remain occupied, including an unsent continuation whose
@@ -576,7 +576,7 @@ for its issue. Before deleting a session its work item still records, the
 connector clears it from the work item, as operator recovery does. A run that
 resumes the work item then opens a new session with the issue brief.
 
-**Why.** Each session keeps a Substrate snapshot (about 340 MB, three
+**Why.** Each session keeps a Substrate snapshot (about 340 MB, two
 Garage copies) until it is deleted, and kagent's idle TTL is 7 days. On
 2026-11-16, 26 of 47 sessions were for done, stopped or replaced work
 (HOME-136). On 2026-12-02, sessions of work items waiting in review held

@@ -645,18 +645,25 @@ together from reviewed main outside the checkout. Run the installed
 in a disposable local container. A separate builder rebuilds that SHA and
 returns the signature. The uploader verifies the signature against the bytes
 from the local build; differing builds fail verification.
-The uploader listens on pod loopback. Grant the submitting factory session
-get on pod/site-preview-0 and create on its pods/portforward subresource in
-jomcgi-site-dev. The launcher needs Bash, SSH, kubectl, curl and Git.
+The uploader listens on pod loopback. The factory node session gets get and create
+on pods/portforward of site-preview-0 in jomcgi-site-dev, and nothing else
+there (`projects/home-cluster/platform/kube-access/resources/sessions.yaml`).
+The launcher needs Bash, SSH, kubectl, curl and Git.
 
 Before enabling `previewUploader.enabled` on dev, configure Cloudflare
 Access for all dev Worker version previews (including aliases), allow the
-reviewers and service token, and bootstrap the dev Worker and its custom domain. Provision ghcr-imagepull-secret in jomcgi-site-dev and
-the site-preview-uploader Secret with CLOUDFLARE_API_TOKEN (dev Worker
+reviewers and service token, and bootstrap the dev Worker and its custom domain. The chart already provisions
+ghcr-imagepull-secret in jomcgi-site-dev. Create the 1Password item
+`previewUploader.onePasswordItem` (default `jomcgi-site-preview-uploader`, in the
+vault of the chart's other items) with CLOUDFLARE_API_TOKEN (dev Worker
 upload), CLOUDFLARE_ACCOUNT_ID, GITHUB_TOKEN (read PRs and write comments),
 COMMENT_LOGIN (that token's author), WORKERS_SUBDOMAIN, ACCESS_TEAM_HOST,
-ACCESS_CLIENT_ID and ACCESS_CLIENT_SECRET. Allow uploader egress to the
-GitHub and Cloudflare APIs and the dev preview hosts. The image supplies
+ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET and PREVIEW_BUILD_PUBLIC_KEY; the chart
+makes it the site-preview-uploader Secret. Set
+`previewUploader.workersSubdomain` to the same subdomain. The uploader's
+network policy (`templates/preview.yaml`) denies ingress and allows egress
+only to `api.github.com`, `api.cloudflare.com` and
+`*-jomcgi-site-dev.<subdomain>.workers.dev` on 443, with DNS for those names. The image supplies
 the reviewed site config and routing files. An upload only updates the PR
 comment after the alias challenges anonymous access and returns the submitted
 index with the service token.

@@ -273,6 +273,41 @@ func TestParseReviewerGoalURL(t *testing.T) {
 	}
 }
 
+func TestParseAlertTickets(t *testing.T) {
+	const good = `alertTickets:
+  prometheusURL: http://prometheus.prometheus.svc:9090
+  grafanaURL: https://factory-grafana.jomcgi.dev
+  project: HOME
+  label: Alerts
+  interval: 5m
+  minFiring: 24h
+  window: 168h
+  resolveAfter: 1h
+  maxWrites: 5
+`
+	f, err := Parse([]byte(sample + good))
+	if err != nil || f.AlertTickets == nil || time.Duration(f.AlertTickets.MinFiring) != 24*time.Hour || f.AlertTickets.MaxWrites != 5 {
+		t.Fatalf("alertTickets = %+v, %v", f.AlertTickets, err)
+	}
+	f, err = Parse([]byte(sample))
+	if err != nil || f.AlertTickets != nil {
+		t.Fatalf("absent alertTickets = %+v, %v", f.AlertTickets, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "http://prometheus.prometheus.svc:9090", "http://prometheus.example.com:9090", 1),
+		strings.Replace(good, "https://factory-grafana", "http://factory-grafana", 1),
+		strings.Replace(good, "label: Alerts", "label: \"\"", 1),
+		strings.Replace(good, "interval: 5m", "interval: 10s", 1),
+		strings.Replace(good, "window: 168h", "window: 1h", 1),
+		strings.Replace(good, "maxWrites: 5", "maxWrites: 0", 1),
+		good + "  extra: true\n",
+	} {
+		if _, err := Parse([]byte(sample + bad)); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}
+
 func TestParsePlannerSchedules(t *testing.T) {
 	const schedule = `  - name: delivery-health
     namespace: homelab:factory

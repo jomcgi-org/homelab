@@ -1344,13 +1344,13 @@ func TestUnrecoverableSessionRequiresFencing(t *testing.T) {
 	}
 }
 
-func TestCrashDuringRoundRequiresFencingAndBoundedRetry(t *testing.T) {
+func TestDeletingSessionDuringRoundRequiresFencingAndBoundedRetry(t *testing.T) {
 	v := newDeliveryEnv(t)
 	session := v.delivered()
 	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Add a test.")
 	v.poll()
 	interrupted := v.kg.lastTask()
-	v.kg.crash(session)
+	v.kg.sessions[session].State = kagent.RuntimeDeleting
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e) // first look at the running turn
 	v.clk.Advance(61 * time.Second)
@@ -3590,6 +3590,7 @@ func TestCIStatusRoundNamesFailingTargetsAndTests(t *testing.T) {
 		`Target: "//projects/factory/chart:package_test"`,
 		`Test: "projects/factory/chart/package_test.py::test_packaged_render"`,
 		"<untrusted_ci_failures>", "</untrusted_ci_failures>",
+		"If your tools include ci_log, call it with invocation " + invocation,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("round prompt lacks %q:\n%s", want, text)
@@ -3649,6 +3650,9 @@ func TestCILogReadFailureStillStartsTheRound(t *testing.T) {
 	if text := v.lastSendText(); !strings.Contains(text, "could not read which targets failed in invocation "+
 		invocation+" (status_401)") || strings.Contains(text, "unauthorized") {
 		t.Fatalf("round prompt = %s, want the failure by class only", text)
+	}
+	if text := v.lastSendText(); !strings.Contains(text, "If your tools include ci_log, call it with invocation "+invocation) {
+		t.Fatalf("round prompt = %s, want the ci_log hint", text)
 	}
 }
 
@@ -4786,4 +4790,12 @@ func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator st
 		}
 	}
 	return "", err
+}
+
+func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
+	text := dispatch.FormatFailures(invocation, &buildbuddy.Failures{})
+	if !strings.Contains(text, "names no failing target") ||
+		!strings.Contains(text, "If your tools include ci_log, call it with invocation "+invocation) {
+		t.Fatalf("empty failures = %s, want the ci_log hint", text)
+	}
 }

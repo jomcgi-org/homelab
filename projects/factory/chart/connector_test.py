@@ -92,6 +92,11 @@ def _render(
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
+        # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
+        "--set",
+        "observe.buildbuddy.enabled=false",
     ]
     if trial:
         args += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
@@ -168,12 +173,14 @@ def test_deploy_values_turn_the_connector_on() -> None:
     ]
     # The smoke job (HOME-40) files to Backlog and delegates nothing. The
     # triage job (HOME-564) only records the actions it would take. The three
-    # pilots Joe approved (#7935, decision 6891325789) may delegate a fix.
+    # pilots Joe approved (#7935, decision 6891325789) and the delivery
+    # metrics agent may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
         "triage": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
+        "delivery-metrics": "delegate",
         "smoke": "backlog",
     }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
@@ -226,6 +233,22 @@ def test_joe_decisions_check_the_archive() -> None:
     ]
     assert ("GET", "^/proposals$") in bridge_rules
     assert ("POST", "^/proposals/[0-9]+/posted$") in bridge_rules
+    # Cilium enforces both ends: the bridge's egress must allow the same
+    # routes, or its L7 proxy answers 403 before bosun-requests sees them.
+    assert _bridge_egress_to_requests(on) == sorted(bridge_rules)
+    assert all("proposals" not in path for _, path in _bridge_egress_to_requests(off))
+
+
+def _bridge_egress_to_requests(docs: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    policy = _in(docs, "CiliumNetworkPolicy", "factory-discord", "discord-bridge")
+    return sorted(
+        (h["method"], h["path"])
+        for r in policy["spec"]["egress"]
+        if r.get("toEndpoints")
+        and r["toEndpoints"][0]["matchLabels"].get("app.kubernetes.io/name")
+        == "bosun-requests"
+        for h in r["toPorts"][0]["rules"]["http"]
+    )
 
 
 def test_deploy_values_link_the_itsaplan_run() -> None:
@@ -313,6 +336,8 @@ def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
             "broker.claude.enabled=false",
             "--set",
             "discord.explorer.enabled=false",
+            "--set",
+            "intsecAudit.enabled=false",
         ]
         assert _helm(_CHART_DIR, off) == _helm(bare, off)
 
@@ -631,6 +656,7 @@ def test_bindings_derive_from_repositories() -> None:
             ],
             "reviewerCheck": {"name": "semgrep", "appId": 12345},
             "maxReviewRounds": 6,
+            "deferAtReviewCap": True,
             "maxRebaseRounds": 5,
             "maxSplitRounds": 2,
         }
@@ -1018,6 +1044,56 @@ _BUILDBUDDY = [
     "connector.buildbuddy.host=example.buildbuddy.io",
     "connector.buildbuddy.itemPath=vaults/k8s-homelab/items/buildbuddy",
 ]
+
+
+_PROMETHEUS = [
+    {
+        "matchLabels": {
+            "k8s:io.kubernetes.pod.namespace": "prometheus",
+            "app.kubernetes.io/name": "prometheus",
+        }
+    }
+]
+
+
+def test_alert_tickets_read_prometheus_with_the_coordinator() -> None:
+    # HOME-1171: the chart default files issues for long alerts. The config
+    # carries no credential: the syncer uses the coordinator key.
+    docs = _render()
+    assert _config(docs)["alertTickets"] == {
+        "prometheusURL": "http://prometheus.prometheus.svc:9090",
+        "grafanaURL": "https://factory-grafana.jomcgi.dev",
+        "project": "HOME",
+        "label": "Alerts",
+        "interval": "5m",
+        "minFiring": "24h",
+        "window": "168h",
+        "resolveAfter": "1h",
+        "maxWrites": 5,
+    }
+    egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
+        "egress"
+    ]
+    assert {
+        "toEndpoints": _PROMETHEUS,
+        "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
+    } in egress
+
+
+def test_alert_tickets_off_removes_config_and_egress() -> None:
+    docs = _render(
+        ["connector.alertTickets.enabled=false", "runbookRevert.enabled=false"]
+    )
+    assert "alertTickets" not in _config(docs)
+    egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
+        "egress"
+    ]
+    assert not any(r.get("toEndpoints") == _PROMETHEUS for r in egress)
+
+
+def test_alert_tickets_reject_an_outside_prometheus() -> None:
+    with pytest.raises(RuntimeError, match="prometheusURL"):
+        _render(["connector.alertTickets.prometheusURL=http://prometheus.example.com"])
 
 
 def test_buildbuddy_off_renders_nothing() -> None:

@@ -73,7 +73,7 @@ def test_receiver_cutover(tmp_path):
     )
     config = alertmanager_config(desired)
     assert config["route"]["receiver"] == "relay"
-    assert_grant_inhibitions(config)
+    assert_inhibitions_and_quota_route(config)
     relay = deployment(
         render(
             os.environ["HELM_BIN"],
@@ -104,7 +104,7 @@ def test_alert_links_open_grafana_explore(tmp_path):
     assert "--web.route-prefix=/" in args
 
 
-def assert_grant_inhibitions(config):
+def assert_inhibitions_and_quota_route(config):
     assert config["inhibit_rules"] == [
         {
             "source_matchers": ['alertname="FactoryCodexQuotaExhausted"'],
@@ -116,7 +116,25 @@ def assert_grant_inhibitions(config):
             "target_matchers": ['alertname=~"FactoryCodexQuota(Low|Exhausted)"'],
             "equal": ["grant"],
         },
+        {
+            "source_matchers": ['alertname="NodeDiskPressure"'],
+            "target_matchers": ['alertname=~"NodeDisk(Critical|Filling)"'],
+            "equal": ["node"],
+        },
+        {
+            "source_matchers": ['alertname="NodeDiskCritical"'],
+            "target_matchers": ['alertname="NodeDiskFilling"'],
+            "equal": ["node"],
+        },
     ]
+    # A grant out of quota sends once per notification log retention, not
+    # every 12 h.
+    (quota,) = [
+        route
+        for route in config["route"]["routes"]
+        if route["matchers"] == ['alertname=~"FactoryCodexQuota(Low|Exhausted)"']
+    ]
+    assert quota["repeat_interval"] == "120h"
 
 
 def test_alert_annotations():
@@ -125,6 +143,35 @@ def test_alert_annotations():
         for rule in group["rules"]:
             if "alert" in rule:
                 assert_alert_annotations(rule)
+
+
+def test_alert_labels_are_identity():
+    # A label whose value changes while the incident lasts (a count, a start
+    # time, a Job name) makes each change a new alert and a new message.
+    rules = Path(__file__).absolute().parent.parent / "resources/rules.yml"
+    for group in yaml.safe_load(rules.read_text())["groups"]:
+        for rule in group["rules"]:
+            if "alert" in rule:
+                assert_identity_labels(rule)
+
+
+def assert_identity_labels(rule):
+    assert "count_values" not in rule["expr"], (
+        f"{rule['alert']} turns a value into a label; put it in an annotation"
+    )
+    for key, value in rule.get("labels", {}).items():
+        assert "{{" not in str(value), (
+            f"{rule['alert']} label {key} is a template; put it in an annotation"
+        )
+
+
+def test_count_label_fails():
+    rule = {
+        "alert": "Example",
+        "expr": 'count_values by (pod) ("timeouts", errors_total > 0)',
+    }
+    with pytest.raises(AssertionError, match="Example turns a value into a label"):
+        assert_identity_labels(rule)
 
 
 def assert_alert_annotations(rule):

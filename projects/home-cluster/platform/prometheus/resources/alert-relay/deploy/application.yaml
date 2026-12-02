@@ -18,7 +18,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: alert-relay
-      targetRevision: 0.47.115
+      targetRevision: 0.54.37
       helm:
         releaseName: alert-relay
     - repoURL: https://github.com/jomcgi-org/homelab.git
@@ -36,7 +36,8 @@ spec:
       - ServerSideApply=true
       - PruneLast=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

@@ -10,6 +10,7 @@ exports_files(
     [
         "home-cluster/platform/cloudnative-pg/deploy/values.yaml",
         "home-cluster/platform/cloudnative-pg/values.yaml",
+        "home-cluster/platform/cloudnative-pg/resources/upstream/crds.yaml",
         "home-cluster/platform/cloudnative-pg/resources/upstream/operator.yaml",
     ],
     visibility = ["//projects/home-cluster/platform/cloudnative-pg/tests:__pkg__"],

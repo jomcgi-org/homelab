@@ -36,3 +36,7 @@ projects/home-cluster/platform/onepassword/chart/charts/connect/**
 # Storyboard objects are addressed by the SHA-256 of their exact bytes.
 # Edit deliberately and run fixtures/rehash.mjs to update their addresses.
 projects/factory-storyboard/fixtures/objects/*.json
+
+# prepare_councils.py writes this compact derived table; reformatting it would
+# multiply its size and diverge from the generator.
+projects/scotland-connector/internal/warnregion/councils.json

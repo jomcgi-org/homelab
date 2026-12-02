@@ -54,10 +54,18 @@ type Reader struct {
 	Namespaces  Namespaces
 	ArgoCDNS    string
 	MaxResponse int
-	// TriageDB reads the triage index and audit; nil leaves the triage tool
-	// out.
-	TriageDB *sql.DB
+	// DB is the factory_observe login. It reads the triage index and
+	// audit; nil leaves triage out.
+	DB *sql.DB
+	// CI reads BuildBuddy logs; nil leaves the ci_log tool out.
+	CI *CI
+	// SQL runs factory_schema and factory_sql; without a normal login file
+	// both are left out. With one, they are listed and answer "not ready
+	// yet" until the file holds a connection string.
+	SQL *FactorySQL
 }
+
+func (r *Reader) sqlOn() bool { return r.SQL != nil && r.SQL.Normal != nil }
 
 // K8sGet reads one object of an allowlisted kind, or lists them.
 func (r *Reader) K8sGet(ctx context.Context, a GetArgs) (GetResult, error) {

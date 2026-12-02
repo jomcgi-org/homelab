@@ -13,6 +13,7 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 | `hikes-refresh` | `40 1-23/2 * * *`, wave 1 | Replaces each walk's daylight hours from met.no. |
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
 | `hikes-roadworks` | `15 3,15 * * *`, wave 1 | Publishes the nightly SRWR export to Garage `roadworks` (HOME-1123). |
+| `hikes-ukv` | `50 * * * *`, wave 1 | Publishes UKV samples at each walk start to Garage `ukv-summits` (HOME-1118). |
 
 ## Activation (HOME-477)
 
@@ -51,6 +52,23 @@ After the rollout:
 
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
+
+## Warning regions (HOME-1081)
+
+Every write sets `warning_region` on each walk to the Met Office warning
+region (`os`, `he`, `gr`, `st`, `ta` or `dg`) of the council area at the walk
+start. The council polygons are simplified OS Boundary-Line data in
+[`internal/warnregion`](../scotland-connector/internal/warnregion/prepare_councils.py),
+under OGL v3. The snapshot has `warning_region_source`, the OS attribution.
+A walk more than 3 km from Scotland has no region. Live check after a write:
+
+```bash
+base=https://factory-data.jomcgi.dev/hikes
+key=$(curl -sS "$base/latest.json" | jq -r .walks)
+curl -sS "$base/$key" | jq '{warning_region_source, missing: ([.walks[] | select(.warning_region == null)] | length)}'
+```
+
+Expect the attribution and 0 missing.
 
 ## Hill index (HOME-1113)
 
@@ -135,3 +153,31 @@ bucket. The `factory-public` release mirrors it to
 SRWR publishes the export at about 01:20 UTC. The 15:15 run is a retry: the
 connector drops road notes when the source clock is 36 hours old. To stop the
 job, set `roadworks.enabled: false`. R2 keeps the last snapshot.
+
+## UKV samples
+
+The `hikes-ukv` job reads the Met Office UK deterministic 2 km (UKV) open data
+on AWS, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The data needs no credential. The job uses the newest 3-hourly run of the
+past 12 hours whose T+54 files are all present. It stops if it already
+published that run, so it downloads about 270 MB once for each run.
+
+```mermaid
+flowchart LR
+  hikes[("Garage hikes, latest generation")] -- "walk starts" --> job["hikes-ukv"]
+  s3[("UKV NetCDF files, one per field and hour")] --> job
+  job -- "latest.json, schema 1" --> garage[("Garage ukv-summits")]
+  garage -- "factory-public source mirror" --> r2[("R2 factory-public/ukv-summits/")]
+```
+
+For each walk start, the job takes the nearest cell of the standard grid
+(Lambert azimuthal equal-area). It samples each hour from the current hour to
+T+54: wind and gust at 10 m (km/h), cloud base where cover is 2.5 oktas or
+more (metres above ground) and freezing level. The provider gives the freezing
+level above ground; the job adds the cell's model orography to give metres
+above mean sea level. A missing file or a provider fill value gives `null`.
+The job checks the result with the connector's own parser before it writes
+`latest.json`. Points are walk starts only: no summit coverage is claimed.
+
+To stop the job, set `ukv.enabled: false`. R2 keeps the last snapshot, and the
+connector marks it stale after 12 hours.

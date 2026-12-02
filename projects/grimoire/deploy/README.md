@@ -148,7 +148,7 @@ the snapshot. The final transfer runs with the hub writers closed.
 ### Restore a backup
 
 The `grimoire` Cluster archives WAL to `s3://grimoire-backups/grimoire-v1`.
-`grimoire-daily` takes a base backup at 03:15 UTC. The retention is 14 days.
+`grimoire-daily` takes a base backup at 03:15 UTC. The retention is 3 days.
 
 1. Stop the Grimoire writers.
 2. Wait for a completed Backup after the last write. Record its name.

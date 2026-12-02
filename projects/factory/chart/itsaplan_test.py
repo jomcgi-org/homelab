@@ -94,6 +94,8 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
     ]
     for override in overrides or []:
         argv += ["--set", override]
@@ -180,6 +182,7 @@ def test_rebuilt_web_has_pull_credentials(broker_enabled: bool) -> None:
             "connector.enabled=false",
             "reviewer.enabled=false",
             "repositories=null",
+            "pushGuard.enabled=false",
         ]
     docs = _render(overrides)
     web = _one(docs, "Deployment", "factory-itsaplan-web")
@@ -744,6 +747,110 @@ def test_sync_bootstrap_grants_only_read_and_create_in_intsec(bootstrap, monkeyp
     } == {("work_items", "read")}
 
 
+def test_audit_bootstrap_grants_create_and_comment_in_intsec_only(
+    bootstrap, monkeypatch
+):
+    api = ReviewerBootstrapAPI()
+    original_call = api.call
+    labels = [{"name": "semgrep"}]
+
+    def call(method, path, body=None):
+        if path == "/projects/INTSEC":
+            return {"project": {"id": 4, "teamId": 1}, "labels": labels}
+        if path == "/projects/INTSEC/labels":
+            assert method == "POST"
+            labels.append(body)
+            return body
+        if path == "/projects/INTSEC/members":
+            assert method == "POST" and body["roleId"] == api.role["id"]
+            api.agent["projects"] = [{"id": 4}]
+            return
+        return original_call(method, path, body)
+
+    bootstrap.CONFIG["agents"] = [
+        {
+            "username": "homelab-intsec",
+            "name": "Weekly INTSEC audit",
+            "labels": ["needs-dismissal"],
+        }
+    ]
+    monkeypatch.setattr(api, "call", call)
+    published = []
+    monkeypatch.setattr(
+        bootstrap, "write_secret", lambda name, data: published.append(data)
+    )
+    bootstrap.ensure_agents(api, 1, 3)
+    assert published[0]["projectKey"] == "INTSEC"
+    # INTSEC only: no HOME (project 3) membership.
+    assert api.agent["projects"] == [{"id": 4}]
+    assert api.agent["triggerOnAssign"] is False
+    assert api.agent["triggerOnMention"] is False
+    assert api.role["name"] == "INTSEC audit"
+    # itsaplan checks work_items edit for a comment.
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read"), ("work_items", "create"), ("work_items", "edit")}
+    assert {"name": "intsec"} in labels
+    # The chart passes the daily triage's (HOME-86) dismiss label.
+    assert {"name": "needs-dismissal"} in labels
+
+
+def test_disabled_audit_agent_drops_to_read(bootstrap):
+    api = ReviewerBootstrapAPI()
+    api.agents["homelab-intsec"] = {"id": 9, "username": "homelab-intsec"}
+    bootstrap.CONFIG["agents"] = []
+    bootstrap.ensure_agents(api, 1, 3)
+    assert api.role["name"] == "INTSEC audit"
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read")}
+
+
+def test_triage_fix_agent_gets_home_read_and_create_only(bootstrap, monkeypatch):
+    api = ReviewerBootstrapAPI()
+    bootstrap.CONFIG["agents"] = [
+        {"username": "homelab-intsec-fix", "name": "Daily INTSEC triage"}
+    ]
+    published = []
+    monkeypatch.setattr(
+        bootstrap, "write_secret", lambda name, data: published.append(data)
+    )
+    bootstrap.ensure_agents(api, 1, 3)
+    assert published[0]["projectKey"] == "HOME"
+    assert api.agent["projects"] == [{"id": 3}]
+    assert api.agent["triggerOnAssign"] is False
+    assert api.agent["triggerOnMention"] is False
+    assert api.role["name"] == "INTSEC fix tickets"
+    assert api.member["roleId"] == api.role["id"]
+    # No edit: the job never changes or comments on a HOME issue.
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read"), ("work_items", "create")}
+
+
+def test_disabled_triage_fix_agent_drops_to_read(bootstrap):
+    api = ReviewerBootstrapAPI()
+    api.agents["homelab-intsec-fix"] = {"id": 9, "username": "homelab-intsec-fix"}
+    bootstrap.CONFIG["agents"] = []
+    bootstrap.ensure_agents(api, 1, 3)
+    assert api.role["name"] == "INTSEC fix tickets"
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read")}
+
+
 def test_reviewer_bootstrap_does_not_publish_when_role_fails(bootstrap, monkeypatch):
     api = ReviewerBootstrapAPI()
     api.fail_role = True
@@ -877,6 +984,7 @@ def test_bootstrap_declares_home_areas_and_factory_page():
             "Scotland",
             "Forecasts",
             "Trips",
+            "Alerts",
             "Retired",
         ],
     }
@@ -926,6 +1034,183 @@ def test_semgrep_sync_schedule_and_token():
     assert _one(docs, "OnePasswordItem", name)["spec"]["itemPath"] == (
         "vaults/k8s-homelab/items/factory-semgrep-sync"
     )
+
+
+_DEPENDABOT_ON = [
+    "semgrepSync.dependabot.enabled=true",
+    "semgrepSync.dependabot.appId=1234567",
+    "semgrepSync.dependabot.installationId=7654321",
+]
+_DEPENDABOT_KINDS = {
+    "OnePasswordItem",
+    "GithubAccessToken",
+    "ExternalSecret",
+    "SecretStore",
+    "ServiceAccount",
+    "Role",
+    "RoleBinding",
+    "CiliumNetworkPolicy",
+}
+
+
+def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
+    name = "factory-semgrep-sync"
+    cases = (
+        ([], False),
+        # The flag without the App's ids renders nothing.
+        (["semgrepSync.dependabot.enabled=true"], False),
+        (_DEPENDABOT_ON[:2], False),
+        (_DEPENDABOT_ON, True),
+    )
+    for flag, on in cases:
+        docs = _render(["semgrepSync.enabled=true", *flag])
+        spec = _one(docs, "CronJob", name)["spec"]["jobTemplate"]["spec"]
+        (container,) = spec["template"]["spec"]["containers"]
+        tokens = [v for v in container["env"] if v["name"] == "DEPENDABOT_TOKEN"]
+        policy = _one(docs, "CiliumNetworkPolicy", name)
+        fqdns = [
+            n["matchName"]
+            for r in policy["spec"]["egress"]
+            for n in r.get("toFQDNs", [])
+        ]
+        minting = [
+            d
+            for d in docs
+            if d["metadata"]["name"].startswith("factory-dependabot-sync")
+            or d["metadata"]["name"] == "external-secrets-github"
+        ]
+        if on:
+            (token,) = tokens
+            assert token["valueFrom"]["secretKeyRef"] == {
+                "name": "factory-dependabot-sync-token",
+                "key": "token",
+            }
+            assert fqdns == ["semgrep.dev", "api.github.com"]
+            assert {d["kind"] for d in minting} == _DEPENDABOT_KINDS
+        else:
+            assert tokens == [] and fqdns == ["semgrep.dev"] and minting == []
+
+
+def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name():
+    docs = _render(["semgrepSync.enabled=true", *_DEPENDABOT_ON])
+    roots = "factory-credentials"
+    minted = "factory-dependabot-sync-token"
+    reader = "factory-dependabot-sync-reader"
+
+    item = _one(docs, "OnePasswordItem", "factory-dependabot-sync", roots)
+    assert item["spec"]["itemPath"].split("/") == [
+        "vaults",
+        "k8s-homelab",
+        "items",
+        "factory-dependabot-sync",
+    ]
+    # The admission guards require explicit, non-empty scope.
+    generator = _one(docs, "GithubAccessToken", "factory-dependabot-sync", roots)
+    assert generator["spec"] == {
+        "appID": "1234567",
+        "installID": "7654321",
+        "repositories": ["homelab"],
+        "permissions": {"vulnerability_alerts": "read"},
+        "auth": {
+            "privateKey": {
+                "secretRef": {"name": "factory-dependabot-sync", "key": "private-key"}
+            }
+        },
+    }
+    mint = _one(docs, "ExternalSecret", minted, roots)["spec"]
+    assert mint["target"]["name"] == minted
+    assert mint["dataFrom"] == [
+        {
+            "sourceRef": {
+                "generatorRef": {
+                    "apiVersion": "generators.external-secrets.io/v1alpha1",
+                    "kind": "GithubAccessToken",
+                    "name": "factory-dependabot-sync",
+                }
+            }
+        }
+    ]
+
+    # The reader may get only the minted Secret, never the private key.
+    assert _one(docs, "Role", reader, roots)["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": [minted],
+            "verbs": ["get"],
+        }
+    ]
+    binding = _one(docs, "RoleBinding", reader, roots)
+    assert binding["roleRef"]["name"] == reader
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": reader, "namespace": _NS}
+    ]
+    account = _one(docs, "ServiceAccount", reader, _NS)
+    assert account["automountServiceAccountToken"] is False
+    assert _one(docs, "Role", f"{reader}-token", _NS)["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["serviceaccounts/token"],
+            "resourceNames": [reader],
+            "verbs": ["create"],
+        }
+    ]
+    assert _one(docs, "RoleBinding", f"{reader}-token", _NS)["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "external-secrets",
+            "namespace": "external-secrets",
+        }
+    ]
+    store = _one(docs, "SecretStore", "factory-dependabot-sync", _NS)
+    assert store["spec"]["provider"]["kubernetes"] == {
+        "remoteNamespace": roots,
+        "server": {
+            "caProvider": {
+                "type": "ConfigMap",
+                "name": "kube-root-ca.crt",
+                "key": "ca.crt",
+            }
+        },
+        "auth": {"serviceAccount": {"name": reader}},
+    }
+    copy = _one(docs, "ExternalSecret", minted, _NS)["spec"]
+    assert copy["secretStoreRef"] == {
+        "kind": "SecretStore",
+        "name": "factory-dependabot-sync",
+    }
+    assert copy["target"]["name"] == minted
+    assert copy["data"] == [
+        {"secretKey": "token", "remoteRef": {"key": minted, "property": "token"}}
+    ]
+    assert "dataFrom" not in copy
+
+    # A token lives 1 h. Its worst age at Job start plus the Job's deadline
+    # stays below that.
+    minutes = {"5m": 5, "20m": 20}
+    deadline = _one(docs, "CronJob", "factory-semgrep-sync")["spec"]["jobTemplate"][
+        "spec"
+    ]["activeDeadlineSeconds"]
+    worst = minutes[mint["refreshInterval"]] + minutes[copy["refreshInterval"]]
+    assert worst + deadline / 60 < 60
+
+    # Only the ESO controller gets GitHub egress, on 443.
+    egress = _one(docs, "CiliumNetworkPolicy", "external-secrets-github")
+    assert egress["metadata"]["namespace"] == "external-secrets"
+    assert egress["spec"] == {
+        "endpointSelector": {
+            "matchLabels": {
+                "app.kubernetes.io/instance": "external-secrets",
+                "app.kubernetes.io/name": "external-secrets",
+            }
+        },
+        "egress": [
+            {
+                "toFQDNs": [{"matchName": "api.github.com"}],
+                "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+            }
+        ],
+    }
 
 
 def test_semgrep_sync_key_limit_without_connector():

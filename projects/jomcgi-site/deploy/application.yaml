@@ -17,7 +17,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: jomcgi-site
-    targetRevision: 0.171.35
+    targetRevision: 0.179.37
     helm:
       releaseName: jomcgi-site-dev
   destination:
@@ -35,7 +35,8 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
     retry:
-      limit: 2
+      limit: -1
+      refresh: true
       backoff:
         duration: 30s
         factor: 2

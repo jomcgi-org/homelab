@@ -517,3 +517,149 @@ func TestCompletedTurnSurvivesWorkerLoss(t *testing.T) {
 		t.Fatalf("worker loss discarded the completed turn: results=%+v forced=%v", got, v.kg.Forced())
 	}
 }
+
+func TestEndedRuntimeDuringToolCall(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		state   int
+		reason  string
+		foreign bool
+		delete  bool
+	}{
+		{"crashed", kagent.RuntimeFailed, kagent.ReasonRuntimeCrashed, false, true},
+		{"dead", kagent.RuntimeFailed, "RuntimeDead", false, true},
+		{"deleted", kagent.RuntimeDeleted, "", false, true},
+		{"wrong session", kagent.RuntimeFailed, kagent.ReasonRuntimeCrashed, true, false},
+		{"failed revert", kagent.RuntimeFailed, "", false, false},
+		{"unexplained failure", kagent.RuntimeFailed, "", false, false},
+		{"stale crash reason", kagent.RuntimeReady, kagent.ReasonRuntimeCrashed, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newEnv(t)
+			v.its.add(1, "coder", 101, "HL-1", "Do it.")
+			v.tick(v.e)
+			a := v.latest(1)
+			v.kg.tool(a.TaskID, "ci-1", kagent.PartToolCall)
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			s := v.kg.sessions[a.ContextID]
+			if tc.name == "dead" {
+				// A cancellation already attempted this instant must escalate on this poll.
+				_, err := v.st.DB.Exec(`INSERT INTO cancellation
+					(delivery_attempt_id, run_id, reason, state, requested_at, requests, last_request_at)
+					VALUES ($1,$2,'lease_expired','pending',$3,1,$3)`, a.ID, a.RunID, v.clk.Now().Add(time.Minute))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.State, s.FailureReason = tc.state, tc.reason
+			if tc.name == "failed revert" {
+				s.Operation = kagent.OperationRevert
+			}
+			if tc.foreign {
+				s.ID = "another-session"
+			}
+			v.kg.forceErr = errors.New("cleanup pending")
+			v.kg.revertErr = []error{errors.New("revert refused")}
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			n, _, _, confirmed, attempted := v.forced(a.ContextID)
+			if attempted != tc.delete || confirmed || v.kg.tasks[a.TaskID].cancelRequested {
+				t.Fatalf("delete attempted=%t confirmed=%t task=%+v", attempted, confirmed, v.kg.tasks[a.TaskID])
+			}
+			active, err := v.st.CountActiveRuns(v.ctx, "coder")
+			if err != nil || active != 1 || !v.latest(1).Open() {
+				t.Fatalf("active=%d attempt=%+v err=%v", active, v.latest(1), err)
+			}
+			if tc.name == "failed revert" && v.currentRecovery().Reason != "session lifecycle requires fencing" {
+				t.Fatal("ambiguous failed revert escaped the lifecycle hold")
+			}
+			if !tc.delete {
+				return
+			}
+			if n != 1 {
+				t.Fatalf("first pass sent %d deletes", n)
+			}
+			v.kg.forceErr = nil
+			v.clk.Advance(30 * time.Second)
+			v.tick(v.e)
+			busy, err := v.st.CountBusyRuns(v.ctx, "coder", 0)
+			if err != nil || busy != 0 {
+				t.Fatalf("busy on confirmation pass=%d err=%v", busy, err)
+			}
+			active, err = v.st.CountActiveRuns(v.ctx, "coder")
+			if err != nil || active != 0 {
+				t.Fatalf("active on confirmation pass=%d err=%v", active, err)
+			}
+			if _, _, _, confirmed, _ := v.forced(a.ContextID); !confirmed {
+				t.Fatal("slot released before deletion was confirmed")
+			}
+			if tc.name == "crashed" {
+				fr := v.its.Run(1)
+				if err := v.st.MarkStale(v.ctx, v.st.DB, 1, fr.attempts); err != nil {
+					t.Fatal(err)
+				}
+				v.its.holdElsewhere(1)
+				v.its.add(2, "coder", 102, "HL-2", "Use a released slot.")
+				v.its.add(3, "coder", 103, "HL-3", "Fill the other slot.")
+				v.tick(v.e)
+				if busy, err := v.st.CountBusyRuns(v.ctx, "coder", 0); err != nil || busy != 2 {
+					t.Fatalf("before redelivery busy=%d err=%v", busy, err)
+				}
+				fr = v.its.Run(1)
+				claim := fr.run
+				claim.Attempts = fr.attempts
+				if err := v.e.HandleClaim(v.ctx, "coder", &claim); err != nil {
+					t.Fatal(err)
+				}
+				if v.run(1).State != store.RunWaiting || v.latest(1).ID != a.ID {
+					t.Fatal("redelivery retried the abandoned turn without a free slot")
+				}
+			}
+		})
+	}
+}
+
+func TestRuntimeLossCanceledBeforeDelete(t *testing.T) {
+	for _, scenario := range []string{"during poll", "already canceled", "quota pending", "metadata unavailable"} {
+		t.Run(scenario, func(t *testing.T) {
+			v := newEnv(t)
+			v.its.add(1, "coder", 101, "HL-1", "Do it.")
+			v.tick(v.e)
+			a := v.latest(1)
+			v.kg.tool(a.TaskID, "ci-1", kagent.PartToolCall)
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			v.kg.crash(a.ContextID)
+			switch scenario {
+			case "during poll":
+				v.kg.onSessionRead = func(string) { v.kg.finish(a.TaskID, kagent.StateCanceled, "", nil) }
+			case "already canceled", "quota pending":
+				if scenario == "quota pending" {
+					if err := v.st.RequestCancellation(v.ctx, v.st.DB, a.ID, a.RunID, store.CancelQuotaStall); err != nil {
+						t.Fatal(err)
+					}
+				}
+				v.kg.sessions[a.ContextID].State = kagent.RuntimeDeleted
+				v.kg.finish(a.TaskID, kagent.StateCanceled, "", nil)
+			case "metadata unavailable":
+				v.kg.sessions[a.ContextID].State = kagent.RuntimeDeleted
+				v.kg.onSessionRead = func(string) { v.kg.taskReadErr = errors.New("metadata unavailable") }
+			}
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+			if v.run(1).State != store.RunWaiting || v.work(101).SessionID != "" || (len(v.kg.Forced()) > 0) != (scenario == "metadata unavailable") {
+				t.Fatal("terminal evidence must release the slot and detach the failed session")
+			}
+			if busy, err := v.st.CountBusyRuns(v.ctx, "coder", 0); err != nil || busy != 0 {
+				t.Fatalf("busy on terminal confirmation pass=%d err=%v", busy, err)
+			}
+			v.kg.onSessionRead = nil
+			v.kg.taskReadErr = nil
+			v.tickUntil(time.Second, 10, func() bool { return v.kg.Executions() == 2 })
+			if next := v.latest(1); next.ID == a.ID || next.ContextID == "" || next.ContextID == a.ContextID {
+				t.Fatalf("retry did not acquire a fresh session: %+v", next)
+			}
+		})
+	}
+}

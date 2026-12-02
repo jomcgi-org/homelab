@@ -21,7 +21,9 @@ Uses only the standard library and the pod's service account token.
 """
 
 import base64
+import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -32,6 +34,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 NAMESPACE = "garage"
@@ -42,7 +45,8 @@ REGION = "garage"
 
 # Garage pods and the initial layout. Each pod runs on its own node
 # (required anti-affinity), so the pod's hostname is its zone. The first
-# layout waits for all of them; later runs need only a write quorum.
+# layout waits for all of them; later runs need two, which together hold a
+# copy of every object (replication factor 2, garage.toml).
 NODES = 3
 QUORUM = 2
 CAPACITY = 50 * 10**9  # bytes per node; used for balancing, not enforced
@@ -187,12 +191,244 @@ def garage(method, endpoint, body=None, query=None, missing_ok=False):
         raise SystemExit(f"{method} {endpoint}: {e.code}")
 
 
+# Buckets whose objects expire outside their consumer, so expiry holds when
+# the consumer's chart is rolled back to a release without its own prune:
+# each run (every 10 minutes) deletes objects first received `days` ago or
+# more (x-amz-meta-created-at), and a Garage lifecycle rule (daily, from the
+# last upload) is the backstop if these runs stop. Per key prefix.
+LIFECYCLE = {
+    # The reviewer's private goal audits (HOME-1160): its own prune keeps
+    # 14 days from first receipt; this bounds a rollback.
+    "factory-reviewer-goal-audit": (14, ["records/", "tasks/", "invalid/"]),
+}
+LIFECYCLE_KEY = "garage-init-lifecycle"
+
+
+def lifecycle_xml(days, prefixes):
+    rules = "".join(
+        f"<Rule><ID>expire-{prefix.strip('/')}</ID><Status>Enabled</Status>"
+        f"<Filter><Prefix>{prefix}</Prefix></Filter>"
+        f"<Expiration><Days>{days}</Days></Expiration></Rule>"
+        for prefix in prefixes
+    )
+    return f"<LifecycleConfiguration>{rules}</LifecycleConfiguration>".encode()
+
+
+def _hmac(key, data):
+    return hmac.new(key, data.encode(), hashlib.sha256).digest()
+
+
+def s3_signed(method, path, query, headers, body, key_id, secret, now=None):
+    """SigV4 headers for a path-style request, as the Go clients sign them
+    (projects/factory/reviewer/review/s3.go, which Garage accepts)."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    digest = hashlib.sha256(body).hexdigest()
+    host = urllib.parse.urlsplit(S3_ENDPOINT).netloc
+    headers = {k.lower(): v for k, v in headers.items()}
+    headers.update({"x-amz-content-sha256": digest, "x-amz-date": amz_date})
+    signed = sorted([*headers, "host"])
+    canonical_headers = "".join(
+        f"{name}:{(host if name == 'host' else headers[name]).strip()}\n"
+        for name in signed
+    )
+    canonical_path = "/".join(
+        urllib.parse.quote(part, safe="-_.~") for part in path.split("/")
+    )
+    canonical_query = "&".join(
+        f"{urllib.parse.quote(k, safe='-_.~')}={urllib.parse.quote(v, safe='-_.~')}"
+        for k, v in sorted(query.items())
+    )
+    canonical = "\n".join(
+        [
+            method,
+            canonical_path,
+            canonical_query,
+            canonical_headers,
+            ";".join(signed),
+            digest,
+        ]
+    )
+    scope = f"{amz_date[:8]}/{REGION}/s3/aws4_request"
+    to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            scope,
+            hashlib.sha256(canonical.encode()).hexdigest(),
+        ]
+    )
+    key = ("AWS4" + secret).encode()
+    for part in (amz_date[:8], REGION, "s3", "aws4_request"):
+        key = _hmac(key, part)
+    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    headers["authorization"] = (
+        f"AWS4-HMAC-SHA256 Credential={key_id}/{scope},"
+        f"SignedHeaders={';'.join(signed)},Signature={signature}"
+    )
+    return headers, canonical_query
+
+
+def s3(method, path, query, body, key_id, secret, headers=None):
+    """One signed S3 request: (status, response headers, body). A HEAD or
+    GET of a missing key is None."""
+    headers, canonical_query = s3_signed(
+        method, path, query, headers or {}, body, key_id, secret
+    )
+    url = S3_ENDPOINT + path + ("?" + canonical_query if canonical_query else "")
+    req = urllib.request.Request(url, method=method, data=body or None, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.headers, resp.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and method in ("GET", "HEAD") and path.count("/") > 1:
+            return None
+        raise SystemExit(f"S3 {method} {path}: {e.code}")
+
+
+def s3_time(value):
+    """An S3 or Go RFC 3339 time; Python reads at most 6 fraction digits."""
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value.strip()).replace("Z", "+00:00")
+    return datetime.datetime.fromisoformat(value)
+
+
+SAFE_KEY = re.compile(r"[A-Za-z0-9._/-]+")
+
+
+SWEEP_BUDGET = 60  # seconds for all expiry sweeps in one run
+
+
+def expire_by_receipt(name, days, prefixes, key_id, secret, now=None, deadline=None):
+    """Delete each object first received `days` ago or more.
+
+    The consumer writes its first receipt time as x-amz-meta-created-at; a
+    copy or rewrite moves the upload time, not that. An object last written
+    before the cutoff is older still and needs no metadata read. An object
+    without readable metadata is logged and left to the lifecycle rule, so
+    one odd object cannot fail the run. It stops at `deadline` (a
+    time.monotonic() value); the next run continues. Returns (deleted,
+    skipped, complete)."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(days=days)
+    deleted = skipped = 0
+    for prefix in prefixes:
+        token = None
+        while True:
+            if deadline is not None and time.monotonic() > deadline:
+                return deleted, skipped, False
+            query = {"list-type": "2", "prefix": prefix, "max-keys": "1000"}
+            if token:
+                query["continuation-token"] = token
+            _, _, body = s3("GET", f"/{name}", query, b"", key_id, secret)
+            root = ET.fromstring(body)
+            ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
+            for item in root.iter(f"{ns}Contents"):
+                if deadline is not None and time.monotonic() > deadline:
+                    return deleted, skipped, False
+                key = item.findtext(f"{ns}Key", "")
+                if not SAFE_KEY.fullmatch(key) or ".." in key:
+                    skipped += 1
+                    continue
+                try:
+                    expired = s3_time(item.findtext(f"{ns}LastModified", "")) <= cutoff
+                    if not expired:
+                        head = s3("HEAD", f"/{name}/{key}", {}, b"", key_id, secret)
+                        created = head and head[1].get("x-amz-meta-created-at")
+                        expired = bool(created) and s3_time(created) <= cutoff
+                    if expired:
+                        s3("DELETE", f"/{name}/{key}", {}, b"", key_id, secret)
+                        deleted += 1
+                except (Exception, SystemExit) as e:
+                    print(
+                        f"WARNING: expiry {name}/{key}: {e}; left to the lifecycle rule"
+                    )
+                    skipped += 1
+            if root.findtext(f"{ns}IsTruncated", "false") != "true":
+                break
+            token = root.findtext(f"{ns}NextContinuationToken")
+            if not token:
+                raise SystemExit(f"S3 list {name}: truncated with no token")
+    return deleted, skipped, True
+
+
+def temp_key(bucket_id):
+    """A key for this run only, with full rights on one bucket. Consumer keys
+    never hold owner rights. It expires in an hour if a run dies before
+    deleting it, and a key left by an earlier run is deleted first."""
+    for key in garage("GET", "ListKeys") or []:
+        if key.get("name") == LIFECYCLE_KEY:
+            garage("POST", "DeleteKey", query={"id": key["id"]})
+    expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    key = garage(
+        "POST",
+        "CreateKey",
+        {"name": LIFECYCLE_KEY, "expiration": expires.strftime("%Y-%m-%dT%H:%M:%SZ")},
+    )
+    try:
+        garage(
+            "POST",
+            "AllowBucketKey",
+            {
+                "bucketId": bucket_id,
+                "accessKeyId": key["accessKeyId"],
+                "permissions": {"read": True, "write": True, "owner": True},
+            },
+        )
+    except BaseException:
+        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+        raise
+    return key
+
+
+def ensure_rule(bucket_id, name, days, prefixes):
+    """Set the bucket's lifecycle rule: the backstop that holds if garage-init
+    stops."""
+    key = temp_key(bucket_id)
+    try:
+        body = lifecycle_xml(days, prefixes)
+        md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
+        s3(
+            "PUT",
+            f"/{name}",
+            {"lifecycle": ""},
+            body,
+            key["accessKeyId"],
+            key["secretAccessKey"],
+            {"Content-MD5": md5, "Content-Type": "application/xml"},
+        )
+    finally:
+        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+    print(
+        f"bucket {name}: objects under {', '.join(prefixes)} expire after {days} days"
+    )
+
+
+def sweep(bucket_id, name, days, prefixes, deadline):
+    key = temp_key(bucket_id)
+    try:
+        deleted, skipped, complete = expire_by_receipt(
+            name,
+            days,
+            prefixes,
+            key["accessKeyId"],
+            key["secretAccessKey"],
+            deadline=deadline,
+        )
+    finally:
+        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+    more = "" if complete else "; stopped at the time budget, next run continues"
+    print(
+        f"bucket {name}: deleted {deleted} objects first received {days} days ago, "
+        f"skipped {skipped}{more}"
+    )
+
+
 def wait_for_nodes(timeout=600):
     deadline = time.monotonic() + timeout
     while True:
         try:
             # With a layout in place a node down for maintenance must not
-            # fail the run: two of three still serve every read and write.
+            # fail the run: the other two hold a copy of every object.
             need = QUORUM if garage("GET", "GetClusterLayout")["roles"] else NODES
             # A peer's hostname arrives with its first status exchange, a
             # few seconds after it connects; it names the node's zone.
@@ -210,6 +446,47 @@ def wait_for_nodes(timeout=600):
         time.sleep(10)
 
 
+# A node whose metadata database fails keeps its ports open, so the TCP
+# liveness probe passes. On 2026-12-02 garage-1's LMDB answered every call
+# with MDB_BAD_DBI from 03:15Z until the process crashed at 07:35Z: every
+# write that reached it returned 500 and public health.json went stale
+# (HOME-1174). GetNodeStatistics reads each table's length from the local
+# database, so such a node reports a DB error there.
+DB_ERROR = re.compile(r"DB error|LMDB|MDB_", re.IGNORECASE)
+
+
+def restart_broken_node(nodes):
+    """Delete the pod of one node whose local database fails, when every
+    other node reads its own. The StatefulSet starts it again, and a fresh
+    process reopens the database. One pod per run, and only while the other
+    two nodes answer, because together they hold a copy of every object."""
+    stats = garage("GET", "GetNodeStatistics", query={"node": "*"})
+    healthy = set(stats.get("success") or {})
+    broken = sorted(
+        node_id
+        for node_id, message in (stats.get("error") or {}).items()
+        if DB_ERROR.search(message)
+    )
+    if not broken:
+        return None
+    hostnames = {n["id"]: n.get("hostname") for n in nodes}
+    node_id = broken[0]
+    pod = hostnames.get(node_id)
+    if len(broken) > 1 or len(healthy) < QUORUM:
+        print(
+            f"ERROR: database errors on {len(broken)} node(s) with "
+            f"{len(healthy)} healthy; no restart unless two other nodes answer"
+        )
+        return None
+    if not pod or not re.fullmatch(r"garage-\d+", pod):
+        print(f"ERROR: node {node_id[:16]} has a database error and no pod name")
+        return None
+    print(f"node {node_id[:16]} ({pod}) database error: {stats['error'][node_id]}")
+    k8s("DELETE", f"/api/v1/namespaces/{NAMESPACE}/pods/{pod}")
+    print(f"deleted pod {pod}; the StatefulSet starts it again")
+    return pod
+
+
 def ensure_layout(nodes):
     layout = garage("GET", "GetClusterLayout")
     if layout["roles"]:
@@ -221,6 +498,14 @@ def ensure_layout(nodes):
             # replacement in the layout is an operator decision (README).
             print(f"WARNING: nodes without a role: {', '.join(new)}")
         return
+    # Each admin call can reach another pod. During a restart one pod can
+    # report roles and another none, so a run that waited only for QUORUM
+    # nodes must not assign the first layout: a node left out of it never
+    # gets a role (garage-init never changes an existing layout).
+    if len(nodes) < NODES:
+        raise SystemExit(
+            f"no layout yet and only {len(nodes)} of {NODES} nodes up; waiting for the next run"
+        )
     roles = [
         {
             "id": n["id"],
@@ -417,6 +702,17 @@ def discover_grants():
 
 def bootstrap():
     nodes = wait_for_nodes()
+    # First: a broken node fails the bucket and key calls below.
+    try:
+        restarted = restart_broken_node(nodes)
+    except (Exception, SystemExit) as e:
+        restarted = None
+        print(f"ERROR: node database check: {e}")
+    if restarted:
+        # The admin Service can still route to the terminating pod, so the
+        # calls below could fail. The next run completes the bootstrap.
+        print(f"restarted {restarted}; the next run completes the bootstrap")
+        return
     ensure_layout(nodes)
     ids = {name: ensure_bucket(name) for name in BUCKETS}
     failed = []
@@ -432,15 +728,51 @@ def bootstrap():
     except (Exception, SystemExit) as e:
         print(f"ERROR: claim discovery: {e}")
         failed.append("claim discovery")
+    # The rule first, for every listed bucket that exists, with or without a
+    # claim: a bucket gets no grant until its rule is in place, and a bucket
+    # whose claim was rolled back keeps its rule and sweep.
+    expiring = set()
+    for name, (days, prefixes) in LIFECYCLE.items():
+        try:
+            if name not in ids:
+                if not any(bucket == name for bucket, *_ in grants):
+                    info = garage(
+                        "GET",
+                        "GetBucketInfo",
+                        query={"globalAlias": name},
+                        missing_ok=True,
+                    )
+                    if info is None:
+                        continue  # No claim and no bucket: nothing to expire.
+                    ids[name] = info["id"]
+                else:
+                    ids[name] = ensure_bucket(name)
+            ensure_rule(ids[name], name, days, prefixes)
+            expiring.add(name)
+        except (Exception, SystemExit) as e:
+            print(f"ERROR: lifecycle {name}: {e}")
+            failed.append(f"lifecycle {name}")
     # One bad grant must not stop the others.
     for bucket, namespace, name, access in grants:
         try:
+            if bucket in LIFECYCLE and bucket not in expiring:
+                raise RuntimeError(f"{bucket} has no expiry rule yet; no grant")
             if bucket not in ids:
                 ids[bucket] = ensure_bucket(bucket)
             ensure_grant(ids[bucket], bucket, namespace, name, access)
         except (Exception, SystemExit) as e:
             print(f"ERROR: {namespace}/{name}: {e}")
             failed.append(f"{namespace}/{name}")
+    # Sweeps last, within one time budget, so a slow Garage never delays a
+    # grant or a key import.
+    deadline = time.monotonic() + SWEEP_BUDGET
+    for name in sorted(expiring):
+        days, prefixes = LIFECYCLE[name]
+        try:
+            sweep(ids[name], name, days, prefixes, deadline)
+        except (Exception, SystemExit) as e:
+            print(f"ERROR: expiry sweep {name}: {e}")
+            failed.append(f"expiry sweep {name}")
     health = garage("GET", "GetClusterHealth")
     print(
         f"cluster {health['status']}: {health['storageNodesUp']}/{health['storageNodes']} "

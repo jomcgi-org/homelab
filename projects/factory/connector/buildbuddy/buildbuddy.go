@@ -162,7 +162,7 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 		}
 		return nil, &Error{Class: "key", Err: err}
 	}
-	endpoint, err := url.JoinPath(c.APIURL, "/api/v1/GetLog")
+	endpoint, err := url.JoinPath(c.APIURL, "/api/v1/")
 	if err != nil {
 		return nil, &Error{Class: "decode", Err: err}
 	}
@@ -177,22 +177,27 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 	if before == nil {
 		return nil, &Error{Class: "error", Err: errors.New("page fence required")}
 	}
-	p := newParser()
-	token := ""
-	for page := 0; page < MaxPages; page++ {
-		var req getLogRequest
-		req.Selector.InvocationID = id
-		req.PageToken = token
+	reads := 0
+	var fenceErr error
+	read := func(method string, req any) ([]byte, error) {
+		if fenceErr != nil {
+			return nil, fenceErr
+		}
+		if reads >= MaxPages {
+			return nil, &Error{Class: "too_large"}
+		}
 		body, _ := json.Marshal(req)
-		hr, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		hr, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/"+method, bytes.NewReader(body))
 		if err != nil {
 			return nil, &Error{Class: "transport", Err: err}
 		}
 		hr.Header.Set("Content-Type", "application/json")
 		hr.Header.Set("x-buildbuddy-api-key", string(bytes.TrimSpace(key)))
-		if err := before(page); err != nil {
+		if err := before(reads); err != nil {
+			fenceErr = err
 			return nil, err
 		}
+		reads++
 		resp, err := client.Do(hr)
 		if err != nil {
 			return nil, &Error{Class: "transport", Err: err}
@@ -203,9 +208,21 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 		case err != nil:
 			return nil, &Error{Class: "transport", Err: err}
 		case resp.StatusCode != http.StatusOK:
-			return nil, &Error{Class: fmt.Sprintf("status_%d", resp.StatusCode), Err: fmt.Errorf("GetLog page %d", page)}
+			return nil, &Error{Class: fmt.Sprintf("status_%d", resp.StatusCode), Err: errors.New(method)}
 		case len(raw) > MaxPageBytes:
-			return nil, &Error{Class: "too_large", Err: fmt.Errorf("GetLog page %d exceeds %d bytes", page, MaxPageBytes)}
+			return nil, &Error{Class: "too_large", Err: errors.New(method)}
+		}
+		return raw, nil
+	}
+	p := newParser()
+	token := ""
+	for page := 0; page < MaxPages; page++ {
+		var req getLogRequest
+		req.Selector.InvocationID = id
+		req.PageToken = token
+		raw, err := read("GetLog", req)
+		if err != nil {
+			return nil, err
 		}
 		var out getLogResponse
 		if err := json.Unmarshal(raw, &out); err != nil {
@@ -215,11 +232,104 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 		// the parser; neither the page nor its token is evidence for a prompt.
 		p.write(out.Log.Contents)
 		if out.NextPageToken == "" || out.NextPageToken == token {
-			return p.done(false), nil
+			f := p.done(false)
+			if len(f.Targets) > 0 && len(f.Tests) == 0 {
+				addTestResults(id, f, read)
+				if fenceErr != nil {
+					return nil, fenceErr
+				}
+			}
+			return f, nil
 		}
 		token = out.NextPageToken
 	}
 	return p.done(true), nil
+}
+
+// addTestResults retains the target summary if optional artifacts are unavailable.
+func addTestResults(id string, f *Failures, read func(string, any) ([]byte, error)) {
+	ids := []string{id}
+	tests := newParser()
+	for i := 0; i < len(ids); i++ {
+		for _, target := range f.Targets {
+			selector := map[string]string{"invocation_id": ids[i], "target_label": target}
+			token := ""
+			for {
+				raw, err := read("GetAction", map[string]any{"selector": selector, "page_token": token})
+				if err != nil {
+					return
+				}
+				var result struct {
+					Action []struct {
+						File []struct {
+							Name, URI string
+							Contents  []byte
+						}
+					}
+					NextPageToken string
+				}
+				if json.Unmarshal(raw, &result) != nil {
+					return
+				}
+				for _, action := range result.Action {
+					for _, file := range action.File {
+						if file.Name != "test.log" {
+							continue
+						}
+						data := file.Contents
+						if len(data) == 0 {
+							uri, err := url.Parse(file.URI)
+							if err != nil || uri.Scheme != "bytestream" || uri.Host != "remote.buildbuddy.io" || uri.User != nil {
+								continue
+							}
+							data, err = read("GetFile", map[string]string{"uri": file.URI})
+							if Class(err) == "status_404" {
+								continue
+							}
+							if err != nil {
+								return
+							}
+						}
+						for _, name := range Parse(string(data)).Tests {
+							if strings.Contains(name, ".py::") {
+								tests.add(&f.Tests, MaxTests, name)
+							}
+						}
+						f.Truncated = f.Truncated || tests.truncated
+					}
+				}
+				if result.NextPageToken == "" || result.NextPageToken == token {
+					break
+				}
+				token = result.NextPageToken
+			}
+		}
+		if len(f.Tests) > 0 {
+			return
+		}
+		// Workflow status links can point at the parent of the Bazel invocation.
+		if i == 0 {
+			raw, err := read("GetInvocation", map[string]any{"selector": map[string]string{"invocation_id": id}, "include_child_invocations": true})
+			if err != nil {
+				return
+			}
+			var out struct {
+				Invocation []struct {
+					ChildInvocations []struct{ InvocationID string }
+				}
+			}
+			if json.Unmarshal(raw, &out) != nil {
+				return
+			}
+			for _, inv := range out.Invocation {
+				for _, child := range inv.ChildInvocations {
+					if invocationID.MatchString(child.InvocationID) {
+						ids = append(ids, child.InvocationID)
+					}
+				}
+			}
+		}
+	}
 }
 
 // Parse returns the failures named in a whole log.

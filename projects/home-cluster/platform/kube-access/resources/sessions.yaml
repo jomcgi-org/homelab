@@ -14,7 +14,8 @@ metadata:
 # a GET on pods/exec, pods/attach, pods/portforward, pods/proxy, nodes/proxy
 # or services/proxy opens a channel that runs commands in a pod or sends
 # requests to the kubelet or a workload. Those are writes, and sessions get
-# no writes except the named port-forward below.
+# no writes except the named port-forward below. The node session alone
+# gets the named Prometheus service proxy at the end; Alertmanager gets none.
 rules:
   - apiGroups: [""]
     resources:
@@ -138,6 +139,69 @@ subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
     name: "authentik:factory-kube-sessions"
+  - kind: ServiceAccount
+    name: factory-node1-sessions
+    namespace: kube-system
+---
+# The jomcgi-site PR fixture uploader (HOME-877, projects/jomcgi-site/README.md
+# "PR fixture uploads") listens on the loopback of pod site-preview-0. The
+# installed upload.sh on the session host reaches it with kubectl
+# port-forward. Only the node session gets it: no remote session submits
+# previews.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-sessions
+  namespace: jomcgi-site-dev
+rules:
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    resourceNames: [site-preview-0]
+    # kubectl port-forward over WebSocket authorizes as get; SPDY as create.
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-sessions
+  namespace: jomcgi-site-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-sessions
+subjects:
+  - kind: ServiceAccount
+    name: factory-node1-sessions
+    namespace: kube-system
+---
+# Read-only alert state for the node session, from Prometheus only
+# ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
+# The API server maps the proxied HTTP method to the verb: GET and HEAD to
+# get, POST to create, PUT to update, PATCH to patch, DELETE to delete. The
+# names are the path segment the API server checks, with and without the
+# port. Alertmanager is left out: it accepts writes, such as silences, and
+# its network policy admits no API server proxy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-sessions
+  namespace: prometheus
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames: [prometheus, "prometheus:9090"]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-sessions
+  namespace: prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-sessions
+subjects:
   - kind: ServiceAccount
     name: factory-node1-sessions
     namespace: kube-system

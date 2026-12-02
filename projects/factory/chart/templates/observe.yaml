@@ -6,9 +6,18 @@ planner's index and action audit in factory_connector (HOME-386) with
 factory_observe (factory-observe-db, filled by factory-db-setup), a login
 that may only SELECT triage_index, triage_action and the triage_run view.
 The Secret is optional: without it the tool is left out.
+factory_schema and factory_sql (HOME-1170) run one read-only query on the
+observe.sql databases with a login that holds SELECT grants only:
+bosun_reader for the routed agents, which row security keeps from
+gloves-off rows, and bosun_gloves_reader for the gloves-off agent's
+atespace. The verified caller picks the login.
+ci_log reads BuildBuddy CI logs (HOME-566) when observe.buildbuddy.enabled
+is set; it uses connector.buildbuddy's host and 1Password item, and only
+this pod and the connector mount the key.
 
 Callers are the actors of the routed server agents and of the gloves-off
-agent (toolsFrom), as for bosun-history. Substrate's egress gateway injects
+agent (toolsFrom), as for bosun-history, and the coders of repositories
+with ciLog set, which may call ci_log only (CI_LOG_ATESPACES). Substrate's egress gateway injects
 an actor JWT with audience factory-observe; the service verifies it against
 the issuer's keys and admits only those atespaces.
 
@@ -36,7 +45,51 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- fail (printf "observe.namespaces must not list %s: it is the gloves-off agent's namespace" $glove) }}
 {{- end }}
 {{- end }}
+{{- $sql := $o.sql | default dict }}
+{{- if or (not $sql.host) (not $sql.databases) }}
+{{- fail "observe.sql needs host and databases" }}
+{{- end }}
+{{- if has "factory_discord_archive" $sql.databases }}
+{{- fail "observe.sql.databases must not list factory_discord_archive: its per-server logins stay its only readers" }}
+{{- end }}
+{{- if has "itsaplan" $sql.databases }}
+{{- fail "observe.sql.databases must not list itsaplan: it holds session tokens in plain text" }}
+{{- end }}
+{{- $bb := dict }}
+{{- if ($o.buildbuddy | default dict).enabled }}
+{{- $bb = .Values.connector.buildbuddy | default dict }}
+{{- if or (not $bb.host) (not $bb.itemPath) }}
+{{- fail "observe.buildbuddy.enabled needs connector.buildbuddy.host and itemPath" }}
+{{- end }}
+{{- end }}
+{{- /* Coder atespaces with repositories[].ciLog may call ci_log only. */}}
+{{- $ciLog := list }}
+{{- if $bb }}
+{{- range $r := .Values.repositories }}
+{{- if $r.ciLog }}
+{{- if has $r.namespace $atespaces }}
+{{- fail (printf "repositories %s: a ciLog namespace must not be a Discord tool atespace" $r.name) }}
+{{- end }}
+{{- $ciLog = append $ciLog $r.namespace }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if $atespaces }}
+{{- if $bb }}
+---
+# BuildBuddy's API key for ci_log; the same item the connector mounts.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $name }}-buildbuddy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ $bb.itemPath | quote }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -185,12 +238,37 @@ spec:
               value: /run/substrate-servicedns/trust-bundle.pem
             - name: ACTOR_JWT_ATESPACES
               value: {{ join "," $atespaces | quote }}
+            {{- if $ciLog }}
+            - name: CI_LOG_ATESPACES
+              value: {{ join "," ($ciLog | uniq | sortAlpha) | quote }}
+            {{- end }}
             - name: TRIAGE_DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: factory-observe-db
                   key: DATABASE_URL
                   optional: true
+            # factory_schema and factory_sql (HOME-1170) read each login's
+            # connection string from its mounted Secret on first use per
+            # database. factory-db-setup may fill the Secrets after this pod
+            # starts, and the kubelet updates the files without a restart;
+            # until then the tools answer "not ready yet".
+            - name: FACTORY_SQL_DATABASE_URL_FILE
+              value: /var/run/secrets/factory-sql/normal/DATABASE_URL
+            - name: FACTORY_SQL_GLOVES_OFF_DATABASE_URL_FILE
+              value: /var/run/secrets/factory-sql/gloves-off/DATABASE_URL
+            - name: FACTORY_SQL_HOST
+              value: {{ $sql.host | quote }}
+            - name: FACTORY_SQL_DATABASES
+              value: {{ join "," $sql.databases | quote }}
+            - name: GLOVES_OFF_ATESPACES
+              value: {{ join "," (include "factory.discordGlovesAtespaces" . | fromJsonArray) | quote }}
+            {{- if $bb }}
+            - name: BUILDBUDDY_API_URL
+              value: {{ printf "https://%s" $bb.host | quote }}
+            - name: BUILDBUDDY_API_KEY_FILE
+              value: /var/run/secrets/factory-buildbuddy/api-key
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -210,7 +288,45 @@ spec:
             - name: substrate-servicedns
               mountPath: /run/substrate-servicedns
               readOnly: true
+            - name: factory-sql-normal
+              mountPath: /var/run/secrets/factory-sql/normal
+              readOnly: true
+            - name: factory-sql-gloves-off
+              mountPath: /var/run/secrets/factory-sql/gloves-off
+              readOnly: true
+            {{- if $bb }}
+            - name: buildbuddy
+              mountPath: /var/run/secrets/factory-buildbuddy
+              readOnly: true
+            {{- end }}
       volumes:
+        # Optional, and not subPath mounts, so the pod starts before
+        # factory-db-setup fills them and later sees their contents.
+        - name: factory-sql-normal
+          secret:
+            secretName: bosun-reader-db
+            optional: true
+            items:
+              - key: DATABASE_URL
+                path: DATABASE_URL
+        - name: factory-sql-gloves-off
+          secret:
+            secretName: bosun-gloves-reader-db
+            optional: true
+            items:
+              - key: DATABASE_URL
+                path: DATABASE_URL
+        {{- if $bb }}
+        # Optional so the pod starts before the operator syncs the item;
+        # until then ci_log fails with a backend error.
+        - name: buildbuddy
+          secret:
+            secretName: {{ $name }}-buildbuddy
+            optional: true
+            items:
+              - key: {{ $bb.key }}
+                path: api-key
+        {{- end }}
         # Substrate's service-DNS trust bundle, to verify the actor JWT
         # issuer (idp.<substrate>.svc), as the broker does.
         - name: substrate-servicedns
@@ -279,6 +395,15 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    {{- if $bb }}
+    # BuildBuddy's GetLog API, for ci_log.
+    - toFQDNs:
+        - matchName: {{ $bb.host }}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

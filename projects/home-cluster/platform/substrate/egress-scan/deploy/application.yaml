@@ -22,7 +22,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: egress-scan
-      targetRevision: 0.43.115
+      targetRevision: 0.50.37
       helm:
         releaseName: egress-scan
         # The one detector of the scanner. Joe chose Betterleaks on 2026-11-24
@@ -61,7 +61,8 @@ spec:
       # The SandboxConfig is applied with the CRD that defines it.
       - SkipDryRunOnMissingResource=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

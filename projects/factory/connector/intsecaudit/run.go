@@ -1,0 +1,354 @@
+package intsecaudit
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+)
+
+// Tracker is the part of the itsaplan client the job uses, with the
+// homelab-intsec key as its coordinator.
+type Tracker interface {
+	Me(ctx context.Context) (string, error)
+	GetProject(ctx context.Context, key string) (*itsaplan.Project, error)
+	ProjectIssues(ctx context.Context, key string) ([]itsaplan.Issue, error)
+	ArchivedIssues(ctx context.Context, key string) ([]itsaplan.Issue, error)
+	IssueAuthor(ctx context.Context, id int64) (string, error)
+	FindComment(ctx context.Context, issueID int64, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error)
+	CreateIssue(ctx context.Context, project string, in itsaplan.NewIssue) (*itsaplan.Issue, error)
+	Comment(ctx context.Context, issueID int64, body string) error
+}
+
+// Sessions is the part of kagent's SessionService the job uses.
+type Sessions interface {
+	CreateSession(ctx context.Context, agent kagent.AgentRef, requestID string) (*kagent.Session, error)
+	DeleteSession(ctx context.Context, id string) (*kagent.Session, error)
+}
+
+// Tasks is the part of kagent's A2A gateway the job uses.
+type Tasks interface {
+	Send(ctx context.Context, agent kagent.AgentRef, msg kagent.Message) (*kagent.Task, error)
+	GetTask(ctx context.Context, agent kagent.AgentRef, taskID string) (*kagent.Task, error)
+	CancelTask(ctx context.Context, agent kagent.AgentRef, taskID string) (*kagent.Task, error)
+}
+
+// Job is one run.
+type Job struct {
+	Config   Config
+	Tracker  Tracker
+	Sessions Sessions
+	Tasks    Tasks
+	// RunID names this run (the Kubernetes Job's name). The session's
+	// request ID and the message ID derive from it.
+	RunID string
+	Poll  time.Duration
+	Log   *slog.Logger
+	Now   func() time.Time
+}
+
+// Run audits once. Nothing reaches INTSEC unless the whole run succeeds:
+// then the job files the new findings and, last, the cursor comment.
+func (j *Job) Run(ctx context.Context) error {
+	timeout, err := j.Config.Validate()
+	if err != nil {
+		return fmt.Errorf("intsec-audit config: %w", err)
+	}
+	if j.Now == nil {
+		j.Now = time.Now
+	}
+	if j.Poll <= 0 {
+		j.Poll = time.Minute
+	}
+	deadline := j.Now().Add(timeout)
+	me, err := j.Tracker.Me(ctx)
+	if err != nil {
+		return fmt.Errorf("itsaplan identity: %w", err)
+	}
+	project, err := j.Tracker.GetProject(ctx, j.Config.Project)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", j.Config.Project, err)
+	}
+	if project.Project.Key != j.Config.Project {
+		return fmt.Errorf("the key reads project %q, not %s", project.Project.Key, j.Config.Project)
+	}
+	column, label, err := j.target(project)
+	if err != nil {
+		return err
+	}
+	active, err := j.Tracker.ProjectIssues(ctx, j.Config.Project)
+	if err != nil {
+		return fmt.Errorf("read %s issues: %w", j.Config.Project, err)
+	}
+	archived, err := j.Tracker.ArchivedIssues(ctx, j.Config.Project)
+	if err != nil {
+		return fmt.Errorf("read archived %s issues: %w", j.Config.Project, err)
+	}
+	known := map[string]bool{}
+	for _, issue := range append(active, archived...) {
+		if fp, ok := FindingFingerprint(issue.Description); ok {
+			known[fp] = true
+		}
+	}
+	parent, err := j.parent(ctx, me, active, column)
+	if err != nil {
+		return err
+	}
+	cursor, err := j.cursor(ctx, me, parent)
+	if err != nil {
+		return err
+	}
+	subsystem := j.Config.Subsystem(cursor.Next)
+	fps := make([]string, 0, len(known))
+	for fp := range known {
+		fps = append(fps, fp)
+	}
+	answer, failure := j.session(ctx, deadline, j.Config.Prompt(subsystem, cursor.Head, fps))
+	var env *Envelope
+	if failure == "" {
+		env, err = ParseResult(answer, subsystem, cursor.Head)
+		if err != nil {
+			j.Log.WarnContext(ctx, "intsec-audit result rejected", "error", err)
+			failure = "the session's result did not pass the job's checks"
+		}
+	}
+	if failure != "" {
+		// A fresh context: the run's may have ended, and this record matters.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := j.Tracker.Comment(cctx, parent, FailedComment(subsystem, failure)); err != nil {
+			j.Log.WarnContext(ctx, "intsec-audit failure comment", "error", err)
+		}
+		return errors.New("intsec-audit: " + failure)
+	}
+	var fresh []Record
+	for _, r := range env.Records {
+		if !known[r.Fingerprint] {
+			known[r.Fingerprint] = true
+			fresh = append(fresh, r)
+		}
+	}
+	// Worst first, so a cut keeps the findings that matter most.
+	rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
+	sort.SliceStable(fresh, func(a, b int) bool { return rank[fresh[a].Severity] < rank[fresh[b].Severity] })
+	skipped := 0
+	if len(fresh) > j.Config.MaxNewIssues {
+		skipped = len(fresh) - j.Config.MaxNewIssues
+		fresh = fresh[:j.Config.MaxNewIssues]
+	}
+	for _, r := range fresh {
+		f := NewFinding(r)
+		issue := itsaplan.NewIssue{
+			Title: f.Title, Description: f.Description, Priority: f.Priority,
+			ColumnID: column, ParentID: parent, LabelIDs: []int64{label},
+		}
+		if _, err := j.Tracker.CreateIssue(ctx, j.Config.Project, issue); err != nil {
+			// The cursor stays: the next run audits the same range, and the
+			// filed findings dedupe by fingerprint.
+			return fmt.Errorf("file a finding: %w", err)
+		}
+	}
+	next := Cursor{Head: env.Head, Next: (cursor.Next + 1) % len(j.Config.Rotation)}
+	if err := j.Tracker.Comment(ctx, parent, CursorComment(next, subsystem, len(env.Records)+env.Dropped, len(fresh), skipped+env.Dropped, env.ToolchainProblems)); err != nil {
+		return fmt.Errorf("record the cursor: %w", err)
+	}
+	if len(env.ToolchainProblems) > 0 {
+		j.Log.WarnContext(ctx, "intsec-audit image is stale", "problems", env.ToolchainProblems)
+	}
+	j.Log.InfoContext(ctx, "intsec-audit run done", "subsystem", subsystem, "head", env.Head,
+		"verified", len(env.Records)+env.Dropped, "filed", len(fresh), "skipped", skipped, "dropped", env.Dropped)
+	return nil
+}
+
+// target is the project's first backlog column and the job's label.
+func (j *Job) target(p *itsaplan.Project) (column, label int64, err error) {
+	best := -1
+	for _, c := range p.Columns {
+		if c.StateType == "backlog" && (best < 0 || c.Position < best) {
+			best, column = c.Position, c.ID
+		}
+	}
+	for _, l := range p.Labels {
+		if l.Name == j.Config.Label {
+			label = l.ID
+		}
+	}
+	switch {
+	case column == 0:
+		return 0, 0, fmt.Errorf("%s has no backlog column", j.Config.Project)
+	case label == 0:
+		return 0, 0, fmt.Errorf("%s has no %q label: run the itsaplan bootstrap", j.Config.Project, j.Config.Label)
+	}
+	return column, label, nil
+}
+
+// parent is the issue the job created to hold its runs, created on the
+// first run. Another author's copy of the marker is ignored.
+func (j *Job) parent(ctx context.Context, me string, issues []itsaplan.Issue, column int64) (int64, error) {
+	var ids []int64
+	for _, issue := range issues {
+		if issue.Parent == nil && strings.HasPrefix(issue.Description, ParentMarker+"\n") {
+			ids = append(ids, issue.ID)
+		}
+	}
+	sort.Slice(ids, func(a, b int) bool { return ids[a] < ids[b] })
+	for _, id := range ids {
+		author, err := j.Tracker.IssueAuthor(ctx, id)
+		if err != nil {
+			return 0, fmt.Errorf("read the author of issue %d: %w", id, err)
+		}
+		if author == me {
+			return id, nil
+		}
+	}
+	created, err := j.Tracker.CreateIssue(ctx, j.Config.Project, itsaplan.NewIssue{
+		Title: ParentTitle, Description: ParentDescription(), ColumnID: column,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("create the parent issue: %w", err)
+	}
+	return created.ID, nil
+}
+
+// cursor is the newest cursor comment the job itself wrote, or the zero
+// cursor on the first run. The lookup pages through the comments and fails
+// when they are too many to read, never falling back to the zero cursor.
+func (j *Job) cursor(ctx context.Context, me string, parent int64) (Cursor, error) {
+	var cur Cursor
+	found, err := j.Tracker.FindComment(ctx, parent, func(c itsaplan.FeedItem) bool {
+		if c.Kind != "comment" || c.IssueID != parent || c.ActorUserID != me {
+			return false
+		}
+		parsed, ok := ParseCursor(c.Body)
+		cur = parsed
+		return ok
+	})
+	if err != nil {
+		return Cursor{}, fmt.Errorf("read the cursor: %w", err)
+	}
+	if found == nil {
+		return Cursor{}, nil
+	}
+	return cur, nil
+}
+
+// session runs the audit in a fresh kagent session and returns the final
+// message, or a fixed failure text.
+func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (string, string) {
+	return SessionRun{
+		Sessions: j.Sessions, Tasks: j.Tasks,
+		Agent: kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
+		Kind:  "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
+	}.Run(ctx, prompt)
+}
+
+// SessionRun is one message to a fresh kagent session of one Agent, which
+// the job deletes when the turn ends. The daily INTSEC triage (HOME-86)
+// uses it too.
+type SessionRun struct {
+	Sessions Sessions
+	Tasks    Tasks
+	Agent    kagent.AgentRef
+	// Kind names the job in IDs, logs and failure texts ("audit").
+	Kind     string
+	RunID    string
+	Deadline time.Time
+	Poll     time.Duration
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// Run sends prompt and returns the final message, or a fixed failure text.
+func (s SessionRun) Run(ctx context.Context, prompt string) (string, string) {
+	ref := s.Agent
+	name := "intsec-" + s.Kind
+	id := fmt.Sprintf("%s-%x", name, sha256.Sum256([]byte(s.RunID)))[:45]
+	sess, err := s.Sessions.CreateSession(ctx, ref, id)
+	if err != nil {
+		s.Log.WarnContext(ctx, name+" create session", "error", err)
+		return "", "kagent did not create the session"
+	}
+	if sess == nil || sess.ContextID == "" || sess.AgentNamespace != ref.Namespace || sess.AgentName != ref.Name {
+		return "", "the session does not belong to the " + s.Kind + " Agent"
+	}
+	defer func() {
+		// A fresh context: the run's may have ended.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), kagent.DeleteSessionTimeout)
+		defer cancel()
+		if _, err := s.Sessions.DeleteSession(dctx, sess.ID); err != nil {
+			s.Log.WarnContext(ctx, name+" delete session", "session", sess.ID, "error", err)
+		}
+	}()
+	task, err := s.Tasks.Send(ctx, ref, kagent.Message{
+		MessageID: id,
+		ContextID: sess.ContextID,
+		Parts:     []kagent.Part{{Text: prompt}},
+		Metadata:  map[string]any{"factory.jomcgi.dev/" + name + "-run": s.RunID},
+	})
+	if err != nil || task == nil || task.ID == "" {
+		s.Log.WarnContext(ctx, name+" send", "error", err)
+		return "", "kagent did not accept the " + s.Kind + " message"
+	}
+	for {
+		if s.Now().After(s.Deadline) {
+			if _, err := s.Tasks.CancelTask(ctx, ref, task.ID); err != nil {
+				s.Log.WarnContext(ctx, name+" cancel", "error", err)
+			}
+			return "", "the run passed its timeout"
+		}
+		select {
+		case <-ctx.Done():
+			return "", "the job stopped before the run ended"
+		case <-time.After(s.Poll):
+		}
+		t, err := s.Tasks.GetTask(ctx, ref, task.ID)
+		if errors.Is(err, kagent.ErrTaskNotFound) {
+			return "", "the " + s.Kind + " task is gone"
+		}
+		if err != nil {
+			s.Log.WarnContext(ctx, name+" read task", "error", err)
+			continue
+		}
+		switch state := t.Status.State; {
+		case state == kagent.StateCompleted || state == kagent.StateInputRequired:
+			// A finished turn, as the planner reads it (dispatch/planner_runs.go).
+			return Answer(t), ""
+		case kagent.Quiescent(state):
+			return "", "the " + s.Kind + " task ended as " + strings.ToLower(strings.TrimPrefix(state, "TASK_STATE_"))
+		}
+	}
+}
+
+// Answer is the task's final message: the status message, else the last
+// agent message.
+func Answer(t *kagent.Task) string {
+	text := func(m *kagent.Message) string {
+		var parts []string
+		for _, p := range m.Parts {
+			if p.Text != "" {
+				parts = append(parts, p.Text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	if t.Status.Message != nil {
+		if s := text(t.Status.Message); s != "" {
+			return s
+		}
+	}
+	for i := len(t.History) - 1; i >= 0; i-- {
+		if m := t.History[i]; m != nil && m.Role != "ROLE_USER" {
+			if s := text(m); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}

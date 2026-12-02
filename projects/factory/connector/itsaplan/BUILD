@@ -21,6 +21,7 @@ go_library(
         "decision.go",
         "deferred.go",
         "human_gate.go",
+        "intsec.go",
         "renovate.go",
         "requests.go",
         "review.go",

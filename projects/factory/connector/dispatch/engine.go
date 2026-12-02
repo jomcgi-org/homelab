@@ -1478,10 +1478,10 @@ func (e *Engine) resumeWaiting(ctx context.Context, r *store.Run) error {
 		return err
 	}
 	// Fence before ready can inspect or cancel tasks in the current session.
-	if grantFailure(a) && a.WorkItemEpoch != wi.Epoch {
+	if waitingFailure(a) && a.WorkItemEpoch != wi.Epoch {
 		return e.failRun(ctx, e.st.DB, r, "superseded: the work item was reassigned to another agent")
 	}
-	if grantFailure(a) {
+	if waitingFailure(a) {
 		if finished, err := e.finishSupersededGrantFailure(ctx, r, a); err != nil || finished {
 			return err
 		}
@@ -1496,10 +1496,10 @@ func (e *Engine) resumeWaiting(ctx context.Context, r *store.Run) error {
 	if err != nil || busy >= e.concurrency(r.AgentKey) {
 		return err
 	}
-	if grantFailure(a) && a.ErrorClass == ClassQuota {
+	if waitingFailure(a) && a.ErrorClass == ClassQuota {
 		return e.resumeQuotaFailure(ctx, r, wi, b, a)
 	}
-	if grantFailure(a) {
+	if waitingFailure(a) {
 		return e.engineeringFailure(ctx, r, wi, a, a.Error)
 	}
 	return e.sendNext(ctx, r, wi, b, 0)
@@ -1556,12 +1556,10 @@ func (e *Engine) resumeQuotaFailure(ctx context.Context, r *store.Run, wi *store
 	return e.issue(ctx, r, wi, b, next)
 }
 
-// grantFailure is durable evidence that a terminal external task needs a
-// resend once its grant is unblocked: an engineering retry after a
-// credential failure, a quota resume after a quota failure.
-func grantFailure(a *store.Attempt) bool {
+// waitingFailure identifies terminal attempts whose retry must reacquire capacity.
+func waitingFailure(a *store.Attempt) bool {
 	return a != nil && a.State == store.AttemptFailed &&
-		(a.ErrorClass == ClassCredential || a.ErrorClass == ClassQuota)
+		(a.ErrorClass == ClassCredential || a.ErrorClass == ClassQuota || a.ErrorClass == ClassAbandoned)
 }
 
 func (e *Engine) concurrency(agent string) int {
@@ -1955,6 +1953,14 @@ func sessionLost(err error) bool {
 	return errors.Is(err, kagent.ErrSessionNotFound) || errors.Is(err, kagent.ErrSessionUnrecoverable)
 }
 
+func endedRuntime(s *kagent.Session, wi *store.WorkItem, a *store.Attempt) bool {
+	return s != nil && wi.SessionID == a.ContextID && a.ContextID != "" &&
+		s.ID == a.ContextID && s.ContextID == a.ContextID &&
+		s.AgentNamespace == a.KagentNamespace && s.AgentName == a.KagentAgent &&
+		(s.State == kagent.RuntimeDeleted || (s.State == kagent.RuntimeFailed &&
+			(s.FailureReason == kagent.ReasonRuntimeCrashed || s.FailureReason == "RuntimeDead")))
+}
+
 // watchSession checks a running turn's session every SessionCheck. Lifecycle
 // loss requires explicit fencing; controller state cannot prove actor cessation.
 func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
@@ -1976,6 +1982,11 @@ func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkI
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
 	case err != nil:
 		return err
+	case s == nil || s.ID != a.ContextID || s.ContextID != a.ContextID ||
+		s.AgentNamespace != a.KagentNamespace || s.AgentName != a.KagentAgent:
+		return errors.New("session liveness: invalid session identity")
+	case endedRuntime(s, wi, a):
+		return e.st.RequestRuntimeCancel(ctx, e.w, r, wi, a)
 	case s.State == kagent.RuntimeDeleting:
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
 	case s.Gone():
@@ -2040,7 +2051,7 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 	// A stale waiting run resumes as dispatched on transport redelivery.
 	// Its finished grant failure still requires waiting admission, including
 	// the reassignment fence for attempts that need no cancellation.
-	if grantFailure(a) {
+	if waitingFailure(a) && a.ErrorClass != ClassAbandoned {
 		if err := e.setRunState(ctx, r.ID, store.RunWaiting, ""); err != nil {
 			return err
 		}
@@ -2063,7 +2074,6 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 		}
 	}
 	if a.State == store.AttemptFailed && a.ErrorClass == ClassAbandoned {
-		// The liveness lease ended the turn; retry within the budget.
 		return e.engineeringFailure(ctx, r, wi, a, a.Error)
 	}
 	switch a.State {
@@ -2101,6 +2111,17 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 		return err
 	} else if sticky {
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
+	}
+	// Deleting a session also cancels its task. Sample the session before
+	// delivering that cancellation, even between periodic session checks.
+	if metadata.Status.State == kagent.StateCanceled && e.sessions != nil && wi.SessionID == a.ContextID {
+		session, err := e.sessions.GetSession(ctx, a.ContextID)
+		if err != nil && !sessionLost(err) {
+			return err
+		}
+		if err == nil && endedRuntime(session, wi, a) {
+			return e.st.RequestRuntimeCancel(ctx, e.w, r, wi, a)
+		}
 	}
 	if a.Error == boundedOutput {
 		return e.outputLimited(ctx, r, wi, a, metadata)
@@ -2543,7 +2564,7 @@ func (e *Engine) stepCancellation(ctx context.Context, c *store.Cancellation) er
 	}
 	t, err := e.taskMetadata(ctx, a)
 	switch {
-	case errors.Is(err, kagent.ErrTaskNotFound) && escalate:
+	case err != nil && escalate && (c.RuntimeEnded || errors.Is(err, kagent.ErrTaskNotFound)):
 		return e.forceDelete(ctx, c, r, wi, a)
 	case errors.Is(err, kagent.ErrTaskNotFound):
 		return e.missingTask(ctx, r, wi, a)
@@ -2556,7 +2577,7 @@ func (e *Engine) stepCancellation(ctx context.Context, c *store.Cancellation) er
 	if kagent.Terminal(t.Status.State) {
 		return e.confirmCancel(ctx, c, a, strings.ToLower(strings.TrimPrefix(t.Status.State, "TASK_STATE_")))
 	}
-	if c.WorkerLoss && c.Requests == 0 {
+	if c.WorkerLoss && !c.RuntimeEnded && c.Requests == 0 {
 		gone, err := e.st.WorkerGone(ctx, a)
 		if err != nil {
 			return err
@@ -2691,7 +2712,7 @@ func (e *Engine) confirmCancelTx(ctx context.Context, tx *sql.Tx, c *store.Cance
 		return e.confirmQuotaStall(ctx, tx, r, a, outcome)
 	}
 	if c.Reason == store.CancelLeaseExpired && r.State == store.RunDispatched {
-		return e.abandonTx(ctx, tx, r, a, outcome)
+		return e.abandonTx(ctx, tx, r, a, outcome, c.RuntimeEnded)
 	}
 	if a.Open() {
 		if err := e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptCanceled, ClassCanceled, c.Reason+": "+outcome); err != nil {

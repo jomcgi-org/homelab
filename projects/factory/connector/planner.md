@@ -29,6 +29,25 @@ flowchart TD
   that says it was not admitted. The claim, the admission and the run's
   itsaplan ID commit in one transaction. A redelivered claim finds its row and
   starts nothing (invariant HOME-40-1).
+- **Inputs.** A schedule with `inputs: [delivery-metrics]` gets connector
+  data after its reviewed prompt, in one quoted `<untrusted-evidence>` block.
+  The connector builds the input once per run from its own database, keeps
+  it in `planner_run.input_snapshot` and sends the same data on a retry.
+  `delivery-metrics` (`store/delivery_metrics.go`) compares `last_7d` with
+  `prior_7d`. It holds merged PRs, start-to-merge hours, reviews per PR,
+  first-pass rate, rebase and CI fix rounds, stops, reverts, and coder and
+  reviewer tokens per merged item. It also lists outliers and open work by
+  issue key and PR number. The snapshot is at most 12 KiB, beside the 16 KiB
+  prompt bound. A value with no data is null or listed in `unavailable`. The
+  issue creation time is in itsaplan, so the window starts at the first coder
+  claim. Review counts match the public storyboard. Inputs and triage
+  `actions` cannot be combined.
+- **Caps.** `reserve_planner_proposal` drops a proposal over the caps. A
+  schedule without caps shares 4 a day, 6 a week and 2 delegated a day with
+  the other schedules without caps. A schedule that sets `maxPerDay`,
+  `maxPerWeek` and `maxDelegatedPerDay` counts only its own proposals against
+  them. `delivery-metrics` sets 8, 56 and 8: two proposals for each of its
+  four daily runs.
 - **Session.** The connector creates a fresh session with the message ID as its
   request ID, records the send intent, then sends once. A lost response is
   reconciled read-only by message ID, and a refusal kagent marks definite may
@@ -64,7 +83,8 @@ exception". A single planner slot keeps a runaway schedule from taking coding
 capacity.
 
 After four consecutive low-yield completions, admission stops until a useful
-outcome clears the breaker or an operator resets it.
+outcome clears the breaker or an operator resets it. At the 6-hour cadence of
+`delivery-metrics`, that is one day of runs with no issue that reached Done.
 When FactoryPlannerBreakerOpen fires, inspect the schedule's recent runs.
 To clear its score immediately, connect to the connector database as an
 operator with schedule write access and run the following with the affected
@@ -77,12 +97,15 @@ SELECT reset_planner_breaker('delivery-health');
 Schedules default to the four-run stop. With per-schedule decay enabled,
 only admissions in the trailing 24 hours count toward the stop. The stored
 streak is retained, so disabling decay restores the original policy immediately.
-Once Joe authorizes decay for all three pilots and approves the reviewed head,
-confirm all three schedules are present and enabled in the connector database.
-Run the update and verify it returns each pilot name with decay enabled.
+Migration `HOME-1176_planner_decay_pilots` enabled decay for the three pilots
+and reset the delivery-health breaker
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
+FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours.
+To restore the four-run stop for a schedule, run the following as an operator
+with schedule write access and verify the returned row.
 
 ```sql
-UPDATE planner_schedule SET decay_enabled = true
-WHERE enabled AND name IN ('delivery-health', 'trust-drift', 'documentation-drift')
+UPDATE planner_schedule SET decay_enabled = false
+WHERE name = 'delivery-health'
 RETURNING name, decay_enabled;
 ```

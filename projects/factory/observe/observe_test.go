@@ -25,7 +25,8 @@ func TestRedactSecretShapes(t *testing.T) {
 		"AKIA" + "IOSFODNN7EXAMPLE",
 		"-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA " + "PRIVATE KEY-----",
 		"-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
-		"postgres://user:hunter2pass@factory-db:5432/x",
+		// Split so that Semgrep Secrets does not report the fake password.
+		"postgres://user:" + "hunter2pass@factory-db:5432/x",
 		"password=correct-horse-battery",
 		`"api_key": "k3y-value-here"`,
 		"xoxb-123456789012-abcdefghij",
@@ -305,10 +306,13 @@ func TestRolloutWithKargoStage(t *testing.T) {
 	}
 }
 
-type fakeVerifier struct{ err error }
+type fakeVerifier struct {
+	err      error
+	atespace string
+}
 
 func (f fakeVerifier) Verify(context.Context, string) (actorjwt.Identity, error) {
-	return actorjwt.Identity{Subject: "actor"}, f.err
+	return actorjwt.Identity{Subject: "actor", Atespace: f.atespace}, f.err
 }
 
 func call(t *testing.T, h *Handler, auth, body string) (int, map[string]any) {
@@ -348,8 +352,9 @@ func TestHandlerAuthAndTools(t *testing.T) {
 			t.Errorf("%s is not read-only", m["name"])
 		}
 	}
-	// Without a database the triage tool, last, is left out.
-	if want := ToolNames[:len(ToolNames)-1]; strings.Join(names, ",") != strings.Join(want, ",") {
+	// Without databases or a BuildBuddy key, triage, factory_schema,
+	// factory_sql and ci_log, last, are left out.
+	if want := ToolNames[:len(ToolNames)-4]; strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)
@@ -360,6 +365,38 @@ func TestHandlerAuthAndTools(t *testing.T) {
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"alerts","arguments":{"typo":1}}}`)
 	if out["result"].(map[string]any)["isError"] != true {
 		t.Errorf("unknown argument accepted: %v", out)
+	}
+}
+
+func TestLimitedAtespaceUsesOnlyItsTools(t *testing.T) {
+	r, _ := newReader(t, map[string]string{
+		"/api/v1/alerts": `{"status":"success","data":{"alerts":[]}}`,
+	})
+	r.CI = &CI{APIURL: "https://bb.invalid", KeyFile: "/nonexistent"}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	limits := map[string][]string{"factory-r-homelab": {"ci_log"}}
+	coder := &Handler{Reader: r, Verifier: fakeVerifier{atespace: "factory-r-homelab"}, Log: log, Limits: limits}
+	_, out := call(t, coder, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	tools := out["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "ci_log" {
+		t.Errorf("coder tools = %v, want only ci_log", tools)
+	}
+	_, out = call(t, coder, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)
+	res := out["result"].(map[string]any)
+	if res["isError"] != true || !strings.Contains(res["content"].([]any)[0].(map[string]any)["text"].(string), "Unknown tool") {
+		t.Errorf("coder called alerts: %v", res)
+	}
+	// ci_log itself is allowed; the missing key fails it at the backend.
+	_, out = call(t, coder, "Bearer x", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ci_log","arguments":{"invocation":"7bcf60b5-f6f4-413c-9f42-ba57cbd8fe95"}}}`)
+	if text := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string); strings.Contains(text, "Unknown tool") {
+		t.Errorf("coder refused ci_log: %s", text)
+	}
+	// Another atespace is not limited: every tool but triage, factory_schema
+	// and factory_sql, which need databases.
+	bosun := &Handler{Reader: r, Verifier: fakeVerifier{atespace: "discord-x"}, Log: log, Limits: limits}
+	_, out = call(t, bosun, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+	if n := len(out["result"].(map[string]any)["tools"].([]any)); n != len(ToolNames)-3 {
+		t.Errorf("unlimited tools = %d, want %d", n, len(ToolNames)-3)
 	}
 }
 

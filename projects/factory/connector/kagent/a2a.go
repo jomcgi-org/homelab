@@ -229,6 +229,9 @@ type A2A struct {
 	HTTP        *http.Client
 	Tokens      *TokenSource
 	SendTimeout time.Duration
+	// StreamIdle bounds each silence on a task stream (Subscribe); zero
+	// is DefaultStreamIdle.
+	StreamIdle time.Duration
 }
 
 type rpcRequest struct {

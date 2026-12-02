@@ -1,0 +1,104 @@
+package migrations_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
+	"github.com/jomcgi/homelab/projects/factory/connector/migrations"
+)
+
+func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+
+// TestMigrationsRunBeforeTheReaderLoginsExist covers a rollout in which the
+// connector migrates before CloudNativePG creates factory_sql's logins
+// (HOME-1170): the migrations succeed, and GrantReaders grants once the
+// logins exist, by default on later tables too, and makes no change after.
+func TestMigrationsRunBeforeTheReaderLoginsExist(t *testing.T) {
+	ctx := context.Background()
+	// The test login is the server's superuser.
+	dsn := strings.Replace(pgtest.NewDB(t), "user=factory_connector", "user=test", 1)
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	readers := []string{"bosun_reader", "bosun_gloves_reader"}
+	// Renamed, so the template's grants stay with the old logins.
+	for _, r := range readers {
+		if _, err := admin.Exec(fmt.Sprintf(`ALTER ROLE %s RENAME TO %s_away`, r, r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, r := range readers {
+			_, _ = admin.Exec(fmt.Sprintf(`DROP ROLE IF EXISTS %s`, r))
+			_, _ = admin.Exec(fmt.Sprintf(`ALTER ROLE %s_away RENAME TO %s`, r, r))
+		}
+	})
+	if _, err := admin.Exec(`CREATE DATABASE no_readers OWNER factory_connector`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(`DROP DATABASE no_readers WITH (FORCE)`) })
+	owner, err := sql.Open("postgres", strings.Replace(dsnFor(dsn, "no_readers"), "user=test", "user=factory_connector", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+
+	if err := migrations.Apply(ctx, owner); err != nil {
+		t.Fatalf("migrate without the readers: %v", err)
+	}
+	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made != 0 {
+		t.Fatalf("grants without the readers = %d, %v", made, err)
+	}
+
+	for _, r := range readers {
+		if _, err := admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOINHERIT`, r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two grants a login: SELECT on the tables, and the default privilege.
+	// Schema USAGE comes from PUBLIC already.
+	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made != 4 {
+		t.Fatalf("grants = %d, %v", made, err)
+	}
+	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made != 0 {
+		t.Fatalf("repeat grants = %d, %v", made, err)
+	}
+	if _, err := owner.Exec(`CREATE TABLE later (n int); INSERT INTO later VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range readers {
+		reader, err := sql.Open("postgres", strings.Replace(dsnFor(dsn, "no_readers"), "user=test", "user="+r, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := reader.QueryRow(`SELECT count(*) FROM codex_usage`).Scan(&n); err != nil {
+			t.Errorf("%s reads codex_usage: %v", r, err)
+		}
+		if err := reader.QueryRow(`SELECT n FROM later`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s reads a later table: %d, %v", r, n, err)
+		}
+		if _, err := reader.Exec(`INSERT INTO later VALUES (2)`); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("%s writes: %v", r, err)
+		}
+		reader.Close()
+	}
+}
+
+// dsnFor names another database in a key-value connection string.
+func dsnFor(dsn, database string) string {
+	fields := strings.Fields(dsn)
+	for i, f := range fields {
+		if strings.HasPrefix(f, "dbname=") {
+			fields[i] = "dbname=" + database
+		}
+	}
+	return strings.Join(fields, " ")
+}

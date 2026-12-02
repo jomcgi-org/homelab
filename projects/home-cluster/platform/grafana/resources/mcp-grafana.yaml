@@ -81,10 +81,17 @@ spec:
           args:
             - --transport=streamable-http
             - --address=0.0.0.0:8000
-            - --allowed-hosts=mcp-grafana.grafana.svc.cluster.local:8000
+            # Exact Host header values. Direct callers send the port. The Substrate
+            # egress gateway sends the name without it (X5 run -5 got "forbidden:
+            # host not allowed" through the gateway, HOME-924). Kubernetes
+            # expands $(SERVICE_DOMAIN) from env below; tests/bootstrap.sh does
+            # the same.
+            - --allowed-hosts=mcp-grafana.grafana.$(SERVICE_DOMAIN):8000,mcp-grafana.grafana.$(SERVICE_DOMAIN)
             - --enabled-tools=search,dashboard,prometheus,datasource,alerting
             - --disable-write
           env:
+            - name: SERVICE_DOMAIN
+              value: svc.cluster.local
             - name: GRAFANA_URL
               value: http://grafana.grafana.svc.cluster.local:3000
             - name: GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE

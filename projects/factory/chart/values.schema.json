@@ -806,6 +806,14 @@
         "metricsPort": {
           "$ref": "#/definitions/port"
         },
+        "goalAudit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["storage"],
+          "properties": {
+            "storage": { "enum": ["local", "mirror", "bucket"] }
+          }
+        },
         "goalReasons": {
           "type": "object",
           "additionalProperties": false,
@@ -910,6 +918,11 @@
               "issueTitle",
               "instructions"
             ],
+            "dependencies": {
+              "maxPerDay": ["maxPerWeek", "maxDelegatedPerDay"],
+              "maxPerWeek": ["maxPerDay", "maxDelegatedPerDay"],
+              "maxDelegatedPerDay": ["maxPerDay", "maxPerWeek"]
+            },
             "properties": {
               "name": { "type": "string", "minLength": 1 },
               "namespace": {
@@ -934,11 +947,20 @@
                   ]
                 }
               },
+              "inputs": {
+                "description": "Connector-generated data appended to the task as quoted evidence (connector/planner.md, Inputs).",
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "enum": ["delivery-metrics"] }
+              },
               "ceiling": { "type": "string" },
               "minInterval": { "type": "string", "minLength": 1 },
               "cooldown": { "type": "string", "minLength": 1 },
               "perRun": { "type": "integer", "minimum": 1, "maximum": 4 },
               "batchSize": { "type": "integer", "minimum": 0, "maximum": 100 },
+              "maxPerDay": { "type": "integer", "minimum": 1 },
+              "maxPerWeek": { "type": "integer", "minimum": 1 },
+              "maxDelegatedPerDay": { "type": "integer", "minimum": 1 },
               "issueTitle": { "type": "string", "minLength": 1 },
               "instructions": { "type": "string", "minLength": 1 },
               "cron": {
@@ -1107,6 +1129,29 @@
               "pattern": "^$|^vaults/[^/]+/items/[^/]+$"
             },
             "key": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$" }
+          }
+        },
+        "alertTickets": {
+          "description": "File a HOME issue for each alert that keeps firing (HOME-1171).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "prometheusURL": {
+              "type": "string",
+              "pattern": "^http://[a-z0-9-]+\\.[a-z0-9-]+\\.svc(:[0-9]+)?/?$"
+            },
+            "grafanaURL": {
+              "type": "string",
+              "pattern": "^$|^https://[^/?#@]+/?$"
+            },
+            "project": { "type": "string", "minLength": 1 },
+            "label": { "type": "string", "minLength": 1 },
+            "interval": { "type": "string", "minLength": 1 },
+            "minFiring": { "type": "string", "minLength": 1 },
+            "window": { "type": "string", "minLength": 1 },
+            "resolveAfter": { "type": "string", "minLength": 1 },
+            "maxWrites": { "type": "integer", "minimum": 1, "maximum": 20 }
           }
         },
         "database": {
@@ -1284,6 +1329,11 @@
           "toolchain": {
             "description": "Opt in to the homelab Alpine bootstrap and public download origins for this coding binding.",
             "enum": ["homelab"]
+          },
+          "ciLog": {
+            "description": "Bind factory-observe's ci_log tool to this coder with an actor JWT. Binds nothing unless factory-observe renders with observe.buildbuddy.enabled.",
+            "type": "boolean",
+            "default": false
           },
           "mcpServers": {
             "type": "array",

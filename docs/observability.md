@@ -60,7 +60,7 @@ not on the list, so a service whose `OTEL_SERVICE_NAME` differs from its
 allowlist entry exports successfully and has every span discarded, with nothing
 reporting the mismatch.
 
-The factory gateway accepts only traces, and only from the `factory-connector`, `factory-broker` and `factory-reviewer` pods. Actor pods have no route to it; kagent harness export waits on a producer-only path (HOME-544). Before sampling, the factory collector deletes `gen_ai` prompt, completion, message, system instruction and tool call argument and result attributes from spans and span events. Token counts, model names and tool names remain.
+The factory gateway accepts only traces, and only from the `factory-connector`, `factory-broker` and `factory-reviewer` pods and the kagent controller. Actor pods have no route to it. A Codex harness sends its spans to the kagent controller over its control plane route. The controller accepts them only from a verified actor, keeps an attribute allowlist, sets `service.name` to `kagent-harness` and `kagent.session.id` to the actor's Session, and exports them to the gateway (`kagent.config.runtimeDefaults.traceRelay`, HOME-862). Before sampling, the factory collector deletes `gen_ai` prompt, completion, message, system instruction and tool call argument and result attributes from spans and span events. Token counts, model names and tool names remain.
 
 ## Pod logs
 

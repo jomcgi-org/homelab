@@ -460,10 +460,11 @@ its enforce label to `privileged` in git.
 
 Node-1 operator sessions use the local k3s API. The node-1 helper asks k3s
 for a ten-minute token for `kube-system/factory-node1-sessions`, then returns
-the token and its expiry to kubectl. The account reuses the two
+the token and its expiry to kubectl. The account reuses the
 `factory-sessions` roles. Its grants cover cluster reads, the tracker
-relay and the named tracker Secret. The helper uses the root-only k3s
-kubeconfig with a fixed TokenRequest and takes no arguments. The kubeconfig in
+relay, the named tracker Secret and read-only Prometheus queries. The
+helper uses the root-only k3s kubeconfig with a fixed TokenRequest and
+takes no arguments. The kubeconfig in
 `nodes/factory-session-kubeconfig.yaml` runs the helper through a privileged
 wrapper.
 [Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-710#comment-9315)
@@ -487,6 +488,49 @@ Use `/etc/factory/kube-session.yaml` for that check too. Then back up any
 previous `~/.kube/factory-sessions.yaml` outside the repo and link that path
 to `/etc/factory/kube-session.yaml`. Refresh the CA copy
 after a k3s server CA rotation.
+
+The node session reads live alert state from Prometheus through the API
+server's service proxy. Its Role in namespace `prometheus` grants only `get`
+on `services/proxy` for the `prometheus` Service. The API server authorizes a
+proxied POST as `create`, so it is forbidden. Alertmanager gets no proxy: it
+accepts writes such as silences. No port-forward or exec is granted in
+namespace `prometheus`
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
+
+The Prometheus network policy admits the `kube-apiserver`, `host` and
+`remote-node` entities on 9090. The API server runs on each node's host
+network, so its proxied request arrives as `host` or `remote-node`. Every
+node host process, hostNetwork pods and the node session included, can
+therefore reach Prometheus on 9090 directly, without RBAC
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18692)).
+This is read-only only because Prometheus has no write endpoint: the args in
+`platform/prometheus/resources/prometheus.yaml` have no admin API, lifecycle,
+remote-write receiver, OTLP receiver or feature flag.
+`--query.max-samples` bounds each query. The remote-read limits bound
+sampled reads and allow one read at a time, streamed reads included. The `PrometheusRuleEvaluationFailures` alert fires if a rule fails,
+for example over the sample limit.
+`read_only_surface_test.py` fails if a write flag is added, if a sample
+limit is removed or raised, if the 9090 rule selects other pods, or if
+another ingress rule in that policy file admits a host, API server, CIDR or
+node peer. Alertmanager's policy admits no such peer. As on every pod,
+Cilium's default allow-localhost still lets host processes on Alertmanager's
+own node reach it; its affinity prefers a node other than the session host.
+
+```sh
+export KUBECONFIG=~/.kube/factory-sessions.yaml
+# Pending and firing alerts.
+kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/alerts'
+kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=ALERTS'
+# Any PromQL query; URL-encode the expression.
+kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=up%7Bjob%3D%22kube-state-metrics%22%7D'
+```
+
+To check the grant, name the subresource. `kubectl auth can-i get
+services/proxy` reads `proxy` as an object name and checks `get services`:
+
+```sh
+kubectl auth can-i get services/prometheus:9090 --subresource=proxy -n prometheus
+```
 
 To revert, prepare a sessions kubeconfig from the
 [interactive Authentik setup](#kubectl-through-authentik). Set kubelogin's
@@ -533,9 +577,41 @@ Secret's data.
 garage-init never changes an existing layout. If a Garage pod loses its
 metadata volume, it comes back with a new node ID, and garage-init logs
 `WARNING: nodes without a role`. Replace the node from a Garage pod to get
-three-way replication back: `garage layout assign` the new node ID with the
+two-way replication back: `garage layout assign` the new node ID with the
 old node's zone and capacity, `garage layout remove` the old ID, then
 `garage layout apply` the next version.
+
+### Replication and consistency
+
+Garage keeps two copies of each object on three nodes, with consistency mode
+`dangerous`: reads and writes need one live copy. Joe chose this on
+2026-12-02 so that Garage keeps working with one node down
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)).
+Replication factor 3 kept a full copy on each node and filled the workstation node.
+
+| Mode on 3 nodes | Copies | Write quorum | Writes with one node down |
+| --- | --- | --- | --- |
+| RF 3 `consistent` (before) | 3 | 2 | yes |
+| RF 2 `consistent` or `degraded` | 2 | 2 | no |
+| RF 2 `dangerous` (now) | 2 | 1 | yes |
+
+The cost:
+
+- A read can return an old version or miss a new object until the second
+  copy arrives. Garage writes the second copy in the background.
+- A write that only one node acknowledged is lost if that node fails before
+  the second copy exists.
+- With two nodes down, objects whose two copies are both on those nodes are
+  unavailable.
+
+A change of replication factor needs a new layout on all nodes at once: a
+node refuses to start with a stored layout of another factor, and exits
+when a peer reports a higher one. The change from 3 to 2 on 2026-12-02 used
+a one-time init container (#9124): each node moved its `cluster_layout`
+to `cluster_layout.rf3`, all three pods restarted together
+(`maxUnavailable: 3`), and garage-init applied layout version 1. S3 was
+unavailable for about 14 seconds. Each node kept its data, and deletes the
+copies it no longer owns.
 
 ## Postgres
 
@@ -1076,7 +1152,7 @@ Substrate"). To roll back, revert the PR: the images return to
 
 #### Gate X5 for fork children (HOME-924)
 
-The Job `gvisor-fork-x5-4` (`gvisor-fork/x5/`) runs once on sync. It needs the
+The Job `gvisor-fork-x5-6` (`gvisor-fork/x5/`) runs once on sync. It needs the
 gateway egress re-pin above and the `ate-client` SPIFFE ID in the router's
 ingress allowlist (`values/substrate.yaml`, Joe chose a permanent grant on
 2026-11-28). The same change restarts the pool's worker
@@ -1102,11 +1178,11 @@ prepared pool of four.
 Verify, read-only:
 
 ```sh
-kubectl -n ate-system logs job/gvisor-fork-x5-4 | grep '^X5 ' | grep -E 'event=(stats|summary|error)'
-kubectl -n ate-system logs job/gvisor-fork-x5-4 | grep '^X5 ' | grep 'pass_.*=False'   # none
+kubectl -n ate-system logs job/gvisor-fork-x5-6 | grep '^X5 ' | grep -E 'event=(stats|summary|error)'
+kubectl -n ate-system logs job/gvisor-fork-x5-6 | grep '^X5 ' | grep 'pass_.*=False'   # none
 ```
 
-Run `-1` (2026-11-28 10:42Z) failed before any seed: the API refuses a container argument over 4096 characters, and the inlined probe was 5314. `x5.py` now inlines it as code only (3379). Run `-2` (10:55Z) forked and served children, but each child took about 60 s and the third passed the 60 s request timeout; the script logged nothing before the end. `-3` logs each child at once with the time of each check, waits up to 180 s, and counts a timeout as a failed sample. Run `-4` resolves both Service addresses in the Job and sends their HTTP Host headers from the child, so DNS denial cannot short-circuit either POST. It requires the origin’s expected 401. `event=summary result=ok` passes the gate. The stats lines give p50 and p95 of
+Run `-1` (2026-11-28 10:42Z) failed before any seed: the API refuses a container argument over 4096 characters, and the inlined probe was 5314. `x5.py` now inlines it as code only (3379). Run `-2` (10:55Z) forked and served children, but each child took about 60 s and the third passed the 60 s request timeout; the script logged nothing before the end. `-3` logs each child at once with the time of each check, waits up to 180 s, and counts a timeout as a failed sample. Run `-4` resolves both Service addresses in the Job and sends their HTTP Host headers from the child, so DNS denial cannot short-circuit either POST. It requires the origin’s expected 401. Run `-4` (2026-11-29 23:10Z) served all 20 children through the router, each in about 20 s, but failed: the router logged `error reading a body from connection` for `od-3`, because the child exited straight after its write. The pod and its log were gone before anyone read them, and `ate-system` logs are not exported, so read the log soon after the run. Run `-5` sends `Connection: close`, shuts down its write side and exits only after the router closes (at most 5 s). Run `-5` (2026-12-02 10:14Z) returned all 20 answers. `denied` and `dns` passed, but every `allowed` call got 403 `forbidden: host not allowed` from mcp-grafana: the egress gateway sends the Host without the port, and `--allowed-hosts` held only the form with `:8000`. Run `-6` needs mcp-grafana with both forms (`platform/grafana/resources/mcp-grafana.yaml`) live first. The `dns` check takes about 20 s, two resolver timeouts, because the gateway does not answer the public name; that is a pass. `event=summary result=ok` passes the gate. The stats lines give p50 and p95 of
 `send_to_result_ms` and `mcp_ms` in modes `ondemand` and `pool`. To roll back,
 remove `x5` from `gvisor-fork/kustomization.yaml`; the ate-client router grant
 stays.
@@ -1393,6 +1469,37 @@ from Alertmanager to Discord. The path uses nothing in the hub, so an
 alert arrives while the hub is down. Alertmanager keeps silences in an
 emptyDir: a restart forgets them.
 
+#### Alert issues
+
+An alert that keeps firing gets a HOME issue, so it has an owner
+([HOME-1171](https://factory-plan.jomcgi.dev/factory/issue/HOME-1171)).
+Every 5 min the factory connector reads Prometheus's firing alerts and the
+`ALERTS` history of the last 7 days. An alert that fired for 24 h in total
+gets one issue in Todo with the `Alerts` label and no assignee or delegate.
+The history total counts gaps from restarts and flapping, so an alert that
+fires on and off for days also qualifies. Factory triage routes the issue.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Watching: alert fires
+  Watching --> Filed: 24 h in total in 7 days → create issue
+  Filed --> Resolved: no firing for 1 h → comment
+  Resolved --> Filed: fires again → comment
+```
+
+- One issue per alert identity (all labels). factory-db table
+  `alert_ticket` holds the fingerprint and the issue key. A marker in the
+  description finds the issue again after a lost create.
+- The issue holds the summary, action, labels, graph query, runbook and
+  Grafana links to the graph and the `ALERTS` series.
+- A flapping alert gets at most one comment a day. After the gap, one
+  comment reports the current state if it changed.
+- The connector never closes the issue. Close it when the cause is fixed.
+- Calls use the coordinator key and its shared request limits, at most 5
+  tracker writes per pass. Each pass is a `factory.alert_tickets` trace.
+- `connector.alertTickets` in the factory chart sets the timings;
+  `enabled: false` turns it off. The itsaplan bootstrap creates the label.
+
 The webhook URL comes from 1Password item `factory-alerts-discord` in vault
 `k8s-homelab`, field `webhook-url`. To create it, in the Discord channel open
 Edit Channel, Integrations, Webhooks, New Webhook, and copy the URL. If the
@@ -1421,21 +1528,21 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
 
 | Alert | Fires when |
 | --- | --- |
-| `NodeDiskFilling` | A node's root filesystem is more than 72% full by `df` for 10 min (warning). The disk-pressure taint was observed at about 80%, image garbage collection starts at 85% and the kubelet evicts pods at 90% |
-| `NodeDiskCritical` | A node's root filesystem is more than 78% full by `df` for 5 min (critical) |
+| `NodeDiskFilling` | A node's root filesystem is more than 72% full by `df` for 10 min (warning). The disk-pressure taint was observed at about 80%, image garbage collection starts at 85% and the kubelet evicts pods at 90%. It stays on for 15 min after usage drops. While `NodeDiskCritical` or `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
+| `NodeDiskCritical` | A node's root filesystem is more than 78% full by `df` for 5 min (critical). It stays on for 15 min after usage drops. While `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
 | `NodeDiskPressure` | A node has the `DiskPressure` condition or the `node.kubernetes.io/disk-pressure` taint for 2 min (critical). No new pod starts there |
 | `PodsUnschedulable` | At least one pod has been unschedulable (the state of a `FailedScheduling` event) for 20 min |
 | `CNPGBackupRetentionExceeded` | Oldest recoverable point exceeds 3 days for kagent-pg or 16 days for factory-db or authentik-pg for 1 hour |
 | `ArgoCDAppStuck` | For 1 h, an Argo CD Application's sync is Running or Terminating, or it Failed and the app is not `Synced`, or its health is `Degraded` or `Missing` (warning). OutOfSync after a Succeeded sync is drift and does not fire. The message names the sync and health status and the last operation phase |
 | `ArgoCDAppMetricsMissing` | Prometheus has no Argo CD Application status series from kube-state-metrics for 15 min (warning), so `ArgoCDAppStuck` cannot fire |
-| `KagentSuspendTimedOut` | A `SuspendActor` call passed the controller's 120-second deadline. Each scrape (30 s) that shows more timeouts sends one message with the count, so two timeouts in one scrape give one message. The alert ends an hour later and sends nothing then |
+| `KagentSuspendTimedOut` | A `SuspendActor` call passed the controller's 120-second deadline. There is one alert for each controller pod, so one incident sends one message. The summary gives the count since the controller started. The alert ends an hour after the last timeout and sends nothing then |
 | `FactoryItsaplanOutage` | A connector dispatch phase has been failing on itsaplan for 10 min. A failure shorter than 10 min sends nothing. The runbook page lists the checks: connector and itsaplan API logs, the coordinator key counter ([HOME-385 procedure](../factory/deploy/notify.md#home-385-rollout-verification)) and the connector outbox. |
 | `FactoryCodexQuotaLow` | A Codex grant has used 90% or more of a quota window for 5 min |
-| `FactoryCodexQuotaExhausted` | A Codex grant is out of quota for 5 min. Coder and review turns fail until a person resets the plan or changes the account. The message gives, for each window the grant has used up, its reset time or that it has none; when no window reads 100%, every window's reset |
+| `FactoryCodexQuotaExhausted` | A Codex grant is out of quota for 5 min. Coder and review turns fail until a person resets the plan or changes the account. The message gives, for each window the grant has used up, its reset time or that it has none; when no window reads 100%, every window's reset. It and `FactoryCodexQuotaLow` repeat every 120 h, not every 12 h. It suppresses `FactoryCodexQuotaLow` for the same grant |
 | `FactoryCodexGrantNotReady` | A Codex grant is in a state other than `ready` (`login_required`, `refresh_blocked`, `error` or `missing`) for 10 min, also across a move between those states. The message names the current state |
 | `FactoryCodexQuotaReadingStale` | The broker's newest Codex quota reading is more than 2 h old, or there is no reading at all, for 15 min, so the quota alerts could not fire |
-| `FactoryWorkerWaitNotHolding` | The connector's send wait recorded a `timeout` or `unknown` in the last 15 min: a send went with no free worker, or with no fresh capacity row. A pool at zero can then fail the send with "no worker has room". Check the reaper and the pool's HPA ([verify steps](../factory/ARCHITECTURE.md#worker-pool-autoscaling)). |
-| `SemgrepSyncFailed` | The newest Semgrep to INTSEC sync Job in its namespace has failed |
+| `FactoryWorkerWaitNotHolding` | The connector's send wait recorded a `timeout` or `unknown` in the last 15 min: a send went with no free worker, or with no fresh capacity row. A pool at zero can then fail the send with "no worker has room". Check the reaper and the pool's HPA ([verify steps](../factory/ARCHITECTURE.md#worker-pool-autoscaling)). It stays on for 15 min more, so bursts with short gaps are one alert |
+| `SemgrepSyncFailed` | The newest Semgrep to INTSEC sync Job in its namespace has failed. A run of failed Jobs is one alert; it ends 45 min after the last failed Job |
 | `EgressScanDetectorFailing` | The egress scanner detector had a call with no verdict (timeout, budget, oversize, error or panic) in the last 5 min (warning). With enforce mode and failure mode deny, each one denied a request. See the [scanner alerts](platform/substrate/egress-scan/README.md#alerts) |
 | `EgressScanBlockSpike` | The scanner found 5 or more credential block findings for one route in the last 5 min (warning). It counts in observe mode too |
 | `EgressScanScrapeDown` | Fewer than 2 egress scanner pods (the chart replica count) answer the scrape for 5 min (warning) |
@@ -1450,20 +1557,23 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
 Check the latest scheduled backup for the named cluster. For kagent-pg,
 pruning follows the 02:30 UTC backup. Inspect the backup logs for retention
 cleanup errors and confirm the configured recovery window (1 day for
-kagent-pg, 14 days for factory-db and authentik-pg). After the next
+kagent-pg, 3 days for factory-db and authentik-pg). After the next
 successful backup and prune, confirm the first recoverability point advances
 in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
 
-Argo CD retries a failed automated sync `retry.limit` times (5) and then
-stops. It does not auto-sync the same revision again, so the app stays stuck
-until a person acts or main moves (HOME-950). kube-state-metrics reads each
-Application's sync status, health and operation phase
+Every Application retries a failed automated sync without limit
+(`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry
+read the latest revision, so a fix on main ends the loop. The alert fires
+when the retries do not succeed within 1 h (HOME-950). kube-state-metrics
+reads each Application's sync status, health and operation phase
 (`prometheus/resources/kube-state-metrics-argocd.yaml`). Open
 `https://factory-argocd.jomcgi.dev/applications/argocd/<name>` and read the
-last sync result. Find the failing or Degraded resource, fix its cause, then
-press Sync on the app or land any commit. OutOfSync after a Succeeded sync is
+last sync result. Find the failing or Degraded resource and fix its cause.
+Land the fix on main, and the next retry applies it. A fix outside git needs
+Terminate on the running operation, then Sync, because Argo CD refuses a Sync
+while the retries run. OutOfSync after a Succeeded sync is
 drift and does not fire the alert; fix the manifest. A one-time Job (a gate
 run) whose result is read from its log carries
 `argocd.argoproj.io/ignore-healthcheck: "true"`, so its failure does not make
@@ -1483,11 +1593,18 @@ for the affected resource, and set `threshold` to the numeric boundary in
 the graph’s units. Choose a `for` duration long enough that a brief blip
 does not page anyone. Use `critical` only when a person must act now.
 
+Keep labels to what names the affected thing (node, pod, grant). A count,
+a start time or a Job name that changes during one incident makes each
+change a new alert and a new message; put it in an annotation
+(`platform/prometheus/stack/rollout_test.py` checks for `count_values`). If the condition can
+clear and return within minutes, set `keep_firing_for`. If one alert
+implies another, add an inhibit rule in `platform/prometheus/stack/alertmanager.yml`.
+
 #### SemgrepSyncFailed
 
 With the factory kubeconfig, run `kubectl -n <namespace> logs job/<job_name>`
-using the namespace and Job name in the alert summary. The alert clears when a
-newer sync Job starts unless that Job also fails.
+using the namespace and Job name in the alert summary. The alert clears 45 min
+after a newer sync Job replaces the failed one, unless that Job also fails.
 
 #### AlertRelayDown
 
@@ -1954,21 +2071,18 @@ On a PR's current head, open Checks and select `factory review` from the
 reviewer App. It starts in progress and completes with findings or success;
 a human gate waits for Joe's approval on that head. The reviewer's comment
 on the PR's conversation shows the same verdict and findings, updated in
-place. Read service logs and
-metrics with:
+place. On the session host, read reviewer logs with the sessions kubeconfig:
 
 ```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory port-forward deploy/factory-reviewer 9090:9090
-# In another terminal:
-curl -fsS localhost:9090/metrics
+KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
 ```
 
-`factory_reviewer_reviews_in_flight`,
-`factory_reviewer_reviews_completed_total`,
-`factory_reviewer_human_gates_total` and
-`factory_reviewer_enqueues_total` show progress; retries and GitHub/kagent
-error counters explain stalled checks. Metrics have no scraper ingress yet.
+With Grafana viewer access, open the [Factory agents dashboard](platform/grafana/resources/dashboards/factory-agents.json)
+and check **Reviews in flight**. The **Reviewer** section shows completed reviews,
+findings and errors. [Prometheus](platform/prometheus/resources/prometheus.yml)
+scrapes the reviewer on port 9090. Viewing those metrics needs no kubectl
+port-forward; the [sessions role](platform/kube-access/resources/sessions.yaml)
+grants port-forward access only to the tracker relay.
 
 Disable through a deploy-values PR setting `reviewer.enabled: false`.
 ArgoCD removes the service and its network grants; the ServiceAccount and

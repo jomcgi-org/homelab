@@ -51,3 +51,6 @@ const OutboxMaxTries = outboxMaxTries
 
 // ApplyTriageDelivery runs pending grant_round and recut actions (HOME-566).
 func (e *Engine) ApplyTriageDelivery(ctx context.Context) error { return e.applyTriageDelivery(ctx) }
+
+// FormatFailures is the CI evidence text of one invocation's failures.
+var FormatFailures = formatFailures

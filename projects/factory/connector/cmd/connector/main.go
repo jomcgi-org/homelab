@@ -9,6 +9,8 @@
 //	                           running connector cancels its running turn and
 //	                           dequeues its PR; --by defaults to $USER
 //	connector recovery ...    inspect holds or attest operator fencing
+//	connector intsec-audit    run the weekly INTSEC audit once (HOME-235)
+//	connector intsec-triage   run the daily INTSEC triage once (HOME-86)
 package main
 
 import (
@@ -34,6 +36,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/auth"
+	"github.com/jomcgi/homelab/projects/factory/connector/alerts"
 	"github.com/jomcgi/homelab/projects/factory/connector/buildbuddy"
 	"github.com/jomcgi/homelab/projects/factory/connector/config"
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
@@ -59,6 +62,10 @@ func main() {
 		err = runRevert(log)
 	case len(os.Args) == 2 && os.Args[1] == "reaper":
 		err = runReaper(log)
+	case len(os.Args) == 2 && os.Args[1] == "intsec-audit":
+		err = runIntsecAudit(log)
+	case len(os.Args) == 2 && os.Args[1] == "intsec-triage":
+		err = runIntsecTriage(log)
 	case len(os.Args) > 1 && os.Args[1] == "recovery":
 		err = recoveryCLI(os.Args[2:])
 	case len(os.Args) == 3 && os.Args[1] == "unblock":
@@ -205,6 +212,32 @@ func run(log *slog.Logger) error {
 	if err := migrations.Apply(ctx, st.DB); err != nil {
 		return err
 	}
+	// factory_sql's logins (HOME-1170) may appear after this start, when
+	// CloudNativePG creates them: grant to them now and every 5 minutes. A
+	// failure is logged and never stops the connector, and a grant that waits
+	// on a catalog lock gives up after 30 s.
+	grantReaders := func() {
+		gctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if made, err := migrations.GrantReaders(gctx, st.DB); err != nil {
+			log.Warn("factory_sql reader grants failed", "err", err)
+		} else if made > 0 {
+			log.Info("factory_sql reader grants made", "grants", made)
+		}
+	}
+	grantReaders()
+	go func() {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				grantReaders()
+			}
+		}
+	}()
 
 	// Workers the connector's unfinished sends need, per pool.
 	// The collector reads on each scrape, so a recorded send shows at once.
@@ -583,6 +616,34 @@ func run(log *slog.Logger) error {
 			}
 		}()
 		defer pinServer.Close()
+	}
+
+	if at := cfg.File.AlertTickets; at != nil {
+		// Each request is journaled and fenced like a status read, and the
+		// itsaplan calls share the coordinator key's request limits.
+		alertHTTP := &http.Client{Timeout: 30 * time.Second, Transport: &status.WriterTransport{Begin: beginAttempt}}
+		syncer := &alerts.Syncer{
+			DB: st.DB,
+			Plan: &itsaplan.Client{
+				Limits: limits, BaseURL: cfg.ItsaplanURL, KeyFunc: keys.Key,
+				Coordinator: cfg.File.Coordinator.Key, HTTP: alertHTTP,
+			},
+			Source: &alerts.Prometheus{BaseURL: at.PrometheusURL, HTTP: alertHTTP},
+			Log:    log,
+			Now:    time.Now,
+			Config: alerts.Config{
+				Project: at.Project, Label: at.Label, GrafanaURL: at.GrafanaURL,
+				MinFiring: time.Duration(at.MinFiring), Window: time.Duration(at.Window),
+				ResolveAfter: time.Duration(at.ResolveAfter), MaxWrites: at.MaxWrites,
+				// A flapping alert gets at most one comment a day.
+				NoticeGap: 24 * time.Hour,
+			},
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			syncer.Run(ctx, time.Duration(at.Interval))
+		}()
 	}
 
 	wg.Add(1)

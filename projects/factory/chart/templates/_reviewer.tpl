@@ -10,6 +10,20 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewerName" . }}
 {{- end }}
 
+{{/* "true" when the goal audit uses the Garage bucket (HOME-1164). */}}
+{{- define "factory.reviewerGoalBucket" -}}
+{{- $s := .Values.reviewer.goalAudit.storage -}}
+{{- if not (has $s (list "local" "mirror" "bucket")) -}}
+{{- fail "reviewer.goalAudit.storage must be local, mirror or bucket" -}}
+{{- end -}}
+{{- if ne $s "local" }}true{{ end -}}
+{{- end }}
+
+{{/* Fixed: garage-init's expiry (garage_init.py LIFECYCLE) names it. */}}
+{{- define "factory.reviewerGoalBucketName" -}}factory-reviewer-goal-audit{{- end }}
+
+{{- define "factory.reviewerGoalSecret" -}}{{ include "factory.reviewerName" . }}-goal-audit-s3{{- end }}
+
 {{- define "factory.reviewerImage" -}}
 {{- $i := .Values.reviewer.image -}}
 {{- if $i.digest -}}{{ $i.repository }}@{{ $i.digest }}{{- else -}}{{ $i.repository }}:{{ $i.tag }}{{- end -}}

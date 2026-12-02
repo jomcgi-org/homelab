@@ -1,0 +1,241 @@
+"""The daily INTSEC triage binding (HOME-86): its Agent, job and keys.
+
+Off by default. These tests render the deploy values with the audit and the
+triage turned on. They check that the Semgrep key reaches only the job pod,
+never the agent's pod spec or sandbox (Done-when 3), that the Agent's egress
+is the public repository only, and that the HOME identity is a separate
+itsaplan agent.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+_CHART = Path(__file__).resolve().parent
+_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
+_NS = "factory-intsec"
+_IMAGE = "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:" + "a" * 64
+_SUBJECT = f"actor/{_NS}/session-*"
+_SEMGREP_SECRET = "factory-semgrep-sync"
+_JOB = "factory-intsec-triage"
+
+
+def _helm(*sets: str, triage: bool = True, audit: bool = True):
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    args = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "factory",
+        str(_CHART),
+        "-n",
+        "kagent",
+        "-f",
+        str(_DEPLOY),
+    ]
+    if audit:
+        models = dict(deploy["broker"]["claude"]["modelAllowlist"])
+        models[_SUBJECT] = ["claude-mythos-5-2"]
+        args += [
+            "--set",
+            "intsecAudit.enabled=true",
+            "--set",
+            f"intsecAudit.harnessImage={_IMAGE}",
+            "--set-json",
+            "kagent.rbac.namespaces="
+            + json.dumps(deploy["kagent"]["rbac"]["namespaces"] + [_NS]),
+            "--set-json",
+            f"broker.claude.modelAllowlist={json.dumps(models)}",
+        ]
+    if triage:
+        args += ["--set", "intsecTriage.enabled=true"]
+    for s in sets:
+        args += ["--set", s]
+    return subprocess.run(args, check=False, capture_output=True, text=True)
+
+
+def _render(*sets: str, **kw) -> list[dict[str, Any]]:
+    out = _helm(*sets, **kw)
+    assert out.returncode == 0, out.stderr
+    return [d for d in yaml.safe_load_all(out.stdout) if d]
+
+
+def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
+    found = [
+        d
+        for d in docs
+        if d["kind"] == kind
+        and d["metadata"]["name"] == name
+        and (namespace is None or d["metadata"].get("namespace") == namespace)
+    ]
+    assert len(found) == 1, (kind, name, namespace, len(found))
+    return found[0]
+
+
+def _fails(*sets: str, match: str, **kw) -> None:
+    out = _helm(*sets, **kw)
+    assert out.returncode != 0
+    assert match in out.stderr, out.stderr
+
+
+def test_off_by_default_renders_nothing():
+    # With only the audit on, the triage stays off too.
+    for docs in (_render(triage=False, audit=False), _render(triage=False)):
+        assert "intsec-triage" not in yaml.safe_dump_all(docs)
+        scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts", "factory")
+        config = json.loads(scripts["data"]["config.json"])
+        assert "homelab-intsec-fix" not in [a["username"] for a in config["agents"]]
+
+
+def test_semgrep_key_is_not_in_the_agent_pod_spec_or_sandbox():
+    """Done-when 3: only the job pod in the factory namespace has the key."""
+    docs = _render()
+    # Of the pods the triage adds, only the job mounts the Semgrep Secret.
+    mounts = [
+        (d["kind"], d["metadata"]["name"], d["metadata"].get("namespace"))
+        for d in docs
+        if d["kind"] in ("CronJob", "Deployment", "StatefulSet", "Job", "Pod")
+        and _SEMGREP_SECRET in json.dumps(d.get("spec", {}))
+        and "triage" in d["metadata"]["name"]
+    ]
+    assert mounts == [("CronJob", _JOB, "factory")]
+    # Nothing in the agent namespace names Semgrep's API, a Secret, a
+    # credential injection or an MCP server.
+    agent_ns = [d for d in docs if d["metadata"].get("namespace") == _NS]
+    assert agent_ns
+    for d in agent_ns:
+        text = json.dumps(d).lower()
+        assert "semgrep" not in text, d["metadata"]["name"]
+        assert "secretkeyref" not in text and "secretname" not in text
+        assert "envfrom" not in text
+        assert d["kind"] not in ("Secret", "OnePasswordItem", "RemoteMCPServer")
+    agent = _one(docs, "Agent", "intsec-triage", _NS)["spec"]
+    assert "tools" not in agent["template"]["inline"]
+    assert agent["harnessRef"] == {"name": "intsec-triage"}
+    harness = _one(docs, "Harness", "intsec-triage", _NS)["spec"]
+    assert {e["name"] for e in harness["env"]} == {
+        "GIT_TERMINAL_PROMPT",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+    }
+    assert all("valueFrom" not in e for e in harness["env"])
+    pool = _one(docs, "WorkerPool", "intsec-triage", _NS)["spec"]
+    assert "env" not in json.dumps(pool["template"])
+    # Egress: the public repository with no credential, and the broker relay
+    # through Substrate's gateway; never semgrep.dev.
+    assert agent["egressPolicyRefs"] == [{"name": "intsec-triage-sources"}]
+    egress = _one(docs, "EgressPolicy", "intsec-triage-sources", _NS)["spec"]
+    assert egress == {"destinations": [{"origin": "https://github.com"}]}
+    # The job reads the key from a file; no environment variable holds it.
+    pod = _one(docs, "CronJob", _JOB, "factory")["spec"]["jobTemplate"]["spec"][
+        "template"
+    ]["spec"]
+    (container,) = pod["containers"]
+    assert all(
+        "valueFrom" not in e or "fieldRef" in e["valueFrom"] for e in container["env"]
+    )
+    (semgrep,) = [v for v in pod["volumes"] if v["name"] == "semgrep"]
+    assert semgrep["secret"] == {
+        "secretName": _SEMGREP_SECRET,
+        "items": [{"key": "token", "path": "key"}],
+    }
+
+
+def test_the_job_runs_daily_with_its_two_itsaplan_keys():
+    docs = _render()
+    cron = _one(docs, "CronJob", _JOB, "factory")["spec"]
+    assert cron["schedule"] == "41 5 * * *"
+    assert cron["concurrencyPolicy"] == "Forbid"
+    job = cron["jobTemplate"]["spec"]
+    assert job["backoffLimit"] == 0
+    pod = job["template"]["spec"]
+    assert pod["serviceAccountName"] == _JOB
+    assert pod["automountServiceAccountToken"] is False
+    (container,) = pod["containers"]
+    assert container["args"] == ["intsec-triage"]
+    secrets = sorted(v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v)
+    assert secrets == [
+        "factory-itsaplan-agent-homelab-intsec",
+        "factory-itsaplan-agent-homelab-intsec-fix",
+        "factory-semgrep-sync",
+    ]
+    config = json.loads(_one(docs, "ConfigMap", _JOB, "factory")["data"]["config.json"])
+    assert config["agentNamespace"] == _NS and config["agentName"] == "intsec-triage"
+    assert config["agentKey"] == "homelab-intsec"
+    assert config["fixAgentKey"] == "homelab-intsec-fix"
+    assert config["project"] == "INTSEC" and config["fixProject"] == "HOME"
+    assert config["syncAgent"] == "intsec-sync" and config["syncLabel"] == "semgrep"
+    assert config["assignee"] == "joe"
+    # The job reaches only the itsaplan api, the kagent controller and
+    # semgrep.dev, and the api and the controller admit it.
+    cnp = _one(docs, "CiliumNetworkPolicy", _JOB, "factory")["spec"]
+    assert cnp["egress"][2] == {
+        "toFQDNs": [{"matchName": "semgrep.dev"}],
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    }
+    assert len(cnp["egress"]) == 3 and "ingress" not in cnp
+    selector = {"app.kubernetes.io/name": _JOB}
+    controller = _one(docs, "CiliumNetworkPolicy", "kagent-controller", "kagent")
+    assert {"k8s:io.kubernetes.pod.namespace": "factory", **selector} in [
+        p["matchLabels"] for p in controller["spec"]["ingress"][0]["fromEndpoints"]
+    ]
+    api = _one(docs, "CiliumNetworkPolicy", "factory-itsaplan-api", "factory")
+    assert selector in [
+        p["matchLabels"] for p in api["spec"]["ingress"][0]["fromEndpoints"]
+    ]
+
+
+def test_home_identity_is_a_separate_agent_only_the_job_holds():
+    docs = _render()
+    scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts", "factory")
+    config = json.loads(scripts["data"]["config.json"])
+    (agent,) = [a for a in config["agents"] if a["username"] == "homelab-intsec-fix"]
+    assert not agent.get("triggerOnAssign") and not agent.get("triggerOnMention")
+    # One source for the dismiss label: the chart value reaches both the
+    # bootstrap (homelab-intsec's labels) and the job's config.
+    (audit,) = [a for a in config["agents"] if a["username"] == "homelab-intsec"]
+    assert audit["labels"] == ["needs-dismissal"]
+    job = json.loads(_one(docs, "ConfigMap", _JOB, "factory")["data"]["config.json"])
+    assert job["dismissLabel"] == "needs-dismissal"
+    docs = _render("intsecTriage.dismissLabel=joe-dismisses")
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-itsaplan-scripts", "factory")["data"][
+            "config.json"
+        ]
+    )
+    (audit,) = [a for a in config["agents"] if a["username"] == "homelab-intsec"]
+    assert audit["labels"] == ["joe-dismisses"]
+    holders = [
+        (d["kind"], d["metadata"]["name"])
+        for d in docs
+        if "factory-itsaplan-agent-homelab-intsec-fix" in json.dumps(d)
+        and d["kind"] not in ("Secret", "Role")
+    ]
+    assert holders == [("CronJob", _JOB)]
+    connector = _one(docs, "ConfigMap", "factory-connector", "factory")
+    assert "homelab-intsec-fix" not in json.dumps(connector["data"])
+
+
+def test_render_refuses_unsafe_values():
+    _fails(
+        "intsecAudit.enabled=false",
+        audit=False,
+        match="intsecTriage needs intsecAudit.enabled",
+    )
+    _fails("intsecTriage.fixProject=INTSEC", match="not be the private INTSEC")
+    _fails("intsecTriage.fixProject=OTHER", match="must be the bootstrap project")
+    _fails("intsecTriage.name=intsec-audit", match="must differ")
+    _fails("intsecTriage.semgrepSecret=", match="intsecTriage.semgrepSecret")
+    _fails(
+        "itsaplan.bootstrap.agents[0].username=homelab-intsec-fix",
+        "itsaplan.bootstrap.agents[0].name=x",
+        triage=False,
+        audit=False,
+        match="reserved for the daily INTSEC triage",
+    )

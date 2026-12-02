@@ -32,6 +32,10 @@ var secretPatterns = []secretPattern{
 	// Google API keys and Slack tokens.
 	{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`), Redacted},
 	{regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`), Redacted},
+	// PostgreSQL password verifiers (pg_authid.rolpassword): SCRAM and md5.
+	// No factory_sql login may read pg_authid; this is a second guard.
+	{regexp.MustCompile(`SCRAM-SHA-256\$[0-9]+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+`), Redacted},
+	{regexp.MustCompile(`\bmd5[0-9a-f]{32}\b`), Redacted},
 	// Credentials in a URL: scheme://user:password@host.
 	{regexp.MustCompile(`(://[^\s:/@"']+:)[^\s@/"']+@`), "${1}" + Redacted + "@"},
 }

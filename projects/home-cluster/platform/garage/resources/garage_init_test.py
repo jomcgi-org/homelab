@@ -239,6 +239,12 @@ def test_discovery_rbac_and_garage_ingress():
             "resourceNames": ["garage-secrets"],
             "verbs": ["get", "update"],
         },
+        {
+            "apiGroups": [""],
+            "resources": ["pods"],
+            "resourceNames": ["garage-0", "garage-1", "garage-2"],
+            "verbs": ["delete"],
+        },
     ]
     policy = next(
         doc
@@ -323,6 +329,7 @@ def test_website_is_turned_off_on_other_buckets(monkeypatch):
 
 def test_the_artifact_share_key_is_read_only(monkeypatch):
     granted = []
+    monkeypatch.setattr(INIT, "LIFECYCLE", {})
     monkeypatch.setattr(INIT, "wait_for_nodes", lambda: [])
     monkeypatch.setattr(INIT, "ensure_layout", lambda _: None)
     monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
@@ -348,3 +355,433 @@ def test_the_artifact_share_key_is_read_only(monkeypatch):
     assert access["factory-discord", "bosun-notes-viewer-s3"] == "read"
     assert access["factory-discord", "bosun-notes-s3"] == "readwrite"
     assert {a for a in access.values()} == {"read", "readwrite"}
+
+
+def test_s3_signature_matches_the_garage_verified_go_signer():
+    # projects/factory/discord/artifacts/sigv4_test.go: Garage v2.5.0
+    # accepted this request; the Python signer must sign it the same way.
+    import datetime
+
+    headers, query = INIT.s3_signed(
+        "DELETE",
+        "/bosun-artifacts/1501965852042330302/1/a b.html",
+        {},
+        {},
+        b"",
+        "GKtest",
+        "secret",
+        now=datetime.datetime(2026, 11, 27, 12, 0, tzinfo=datetime.timezone.utc),
+    )
+    assert query == ""
+    assert headers["authorization"] == (
+        "AWS4-HMAC-SHA256 Credential=GKtest/20261127/garage/s3/aws4_request,"
+        "SignedHeaders=host;x-amz-content-sha256;x-amz-date,"
+        "Signature=ec987c602592adda8ee1f5b1bac7313c1b0df14d391f69c661e507dc03689fd2"
+    )
+
+
+def test_expiry_uses_a_short_lived_key(monkeypatch):
+    calls, puts = [], []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append((method, endpoint, body, query))
+        if endpoint == "ListKeys":
+            return [
+                {"id": "GKstale", "name": INIT.LIFECYCLE_KEY},
+                {"id": "GKother", "name": "x"},
+            ]
+        if endpoint == "CreateKey":
+            return {"accessKeyId": "GKlife", "secretAccessKey": "s"}
+        return {}
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        puts.append((method, path, query, body, key_id, headers))
+        return 200, {}, b""
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    monkeypatch.setattr(INIT, "s3", s3)
+    INIT.ensure_rule("bid", "factory-reviewer-goal-audit", 14, ["records/", "tasks/"])
+    # The key expires on its own if the run dies before deleting it.
+    import datetime
+
+    ((create,),) = [(b,) for m, e, b, q in calls if e == "CreateKey"]
+    expires = datetime.datetime.strptime(
+        create["expiration"], "%Y-%m-%dT%H:%M:%SZ"
+    ).replace(tzinfo=datetime.timezone.utc)
+    left = expires - datetime.datetime.now(datetime.timezone.utc)
+    assert create["name"] == INIT.LIFECYCLE_KEY
+    assert datetime.timedelta(minutes=55) < left <= datetime.timedelta(hours=1)
+    assert ("POST", "DeleteKey", None, {"id": "GKstale"}) in calls
+    assert ("POST", "DeleteKey", None, {"id": "GKother"}) not in calls
+    assert (
+        "POST",
+        "AllowBucketKey",
+        {
+            "bucketId": "bid",
+            "accessKeyId": "GKlife",
+            "permissions": {"read": True, "write": True, "owner": True},
+        },
+        None,
+    ) in calls
+    assert calls[-1] == ("POST", "DeleteKey", None, {"id": "GKlife"})
+    ((method, path, query, body, key_id, headers),) = puts
+    assert (method, path, query, key_id) == (
+        "PUT",
+        "/factory-reviewer-goal-audit",
+        {"lifecycle": ""},
+        "GKlife",
+    )
+    assert body == (
+        b"<LifecycleConfiguration>"
+        b"<Rule><ID>expire-records</ID><Status>Enabled</Status><Filter><Prefix>records/</Prefix></Filter>"
+        b"<Expiration><Days>14</Days></Expiration></Rule>"
+        b"<Rule><ID>expire-tasks</ID><Status>Enabled</Status><Filter><Prefix>tasks/</Prefix></Filter>"
+        b"<Expiration><Days>14</Days></Expiration></Rule>"
+        b"</LifecycleConfiguration>"
+    )
+    assert "Content-MD5" in headers
+
+    # A failed request still deletes the key.
+    calls.clear()
+    monkeypatch.setattr(
+        INIT, "s3", lambda *a, **k: (_ for _ in ()).throw(SystemExit("S3 PUT: 400"))
+    )
+    with pytest.raises(SystemExit):
+        INIT.ensure_rule("bid", "b", 14, ["records/"])
+    assert calls[-1] == ("POST", "DeleteKey", None, {"id": "GKlife"})
+
+
+def test_the_goal_audit_bucket_expires_in_garage_and_init_reaches_s3():
+    # HOME-1160: retention that a reviewer chart rollback cannot remove.
+    import yaml
+
+    assert INIT.LIFECYCLE["factory-reviewer-goal-audit"] == (
+        14,
+        ["records/", "tasks/", "invalid/"],
+    )
+    here = Path(__file__).parent
+    docs = list(yaml.safe_load_all((here / "network-policy.yaml").read_text()))
+    garage = next(d for d in docs if d["metadata"]["name"] == "garage")
+    init = next(d for d in docs if d["metadata"]["name"] == "garage-init")
+    admin = next(
+        r
+        for r in garage["spec"]["ingress"]
+        if r["fromEndpoints"]
+        == [{"matchLabels": {"app.kubernetes.io/name": "garage-init"}}]
+    )
+    assert {"port": "3900", "protocol": "TCP"} in admin["toPorts"][0]["ports"]
+    out = next(
+        r
+        for r in init["spec"]["egress"]
+        if r.get("toEndpoints")
+        == [{"matchLabels": {"app.kubernetes.io/name": "garage"}}]
+    )
+    assert {"port": "3900", "protocol": "TCP"} in out["toPorts"][0]["ports"]
+
+
+def lifecycle_bootstrap(monkeypatch, claims, buckets, lifecycle_ok, sweep=None):
+    granted, rules = [], []
+    order = []
+    monkeypatch.setattr(INIT, "BUCKETS", [])
+    monkeypatch.setattr(INIT, "GRANTS", [])
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: [])
+    monkeypatch.setattr(INIT, "ensure_layout", lambda _: None)
+    monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
+    monkeypatch.setattr(INIT, "discover_grants", lambda: claims)
+    monkeypatch.setattr(
+        INIT,
+        "ensure_grant",
+        lambda *args: granted.append(args) or order.append("grant"),
+    )
+
+    def ensure_rule(bucket_id, name, days, prefixes):
+        if not lifecycle_ok:
+            raise SystemExit("S3 PUT: 501")
+        rules.append(name)
+        order.append("rule")
+
+    monkeypatch.setattr(INIT, "ensure_rule", ensure_rule)
+    monkeypatch.setattr(
+        INIT,
+        "sweep",
+        sweep or (lambda *args: order.append("sweep")),
+    )
+    monkeypatch.setattr(INIT, "ORDER", order, raising=False)
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "GetBucketInfo":
+            name = query["globalAlias"]
+            return {"id": "id-" + name} if name in buckets else None
+        return {
+            "status": "healthy",
+            "storageNodesUp": 3,
+            "storageNodes": 3,
+            "partitionsAllOk": 1,
+            "partitions": 1,
+        }
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    return granted, rules
+
+
+def test_no_grant_before_the_expiry_rule(monkeypatch):
+    claim = ("factory-reviewer-goal-audit", "factory", "audit-s3", "readwrite")
+    granted, rules = lifecycle_bootstrap(monkeypatch, [claim], set(), True)
+    INIT.bootstrap()
+    assert rules == ["factory-reviewer-goal-audit"] and len(granted) == 1
+    # The rule before the grant; the sweep after every grant.
+    assert INIT.ORDER == ["rule", "grant", "sweep"]
+    granted, _ = lifecycle_bootstrap(monkeypatch, [claim], set(), False)
+    with pytest.raises(SystemExit, match="lifecycle factory-reviewer-goal-audit"):
+        INIT.bootstrap()
+    assert granted == []
+
+
+def test_expiry_is_kept_after_the_claim_is_removed(monkeypatch):
+    # A reviewer chart rollback removes the claim; the bucket and its
+    # objects stay, so the rule is still reconciled.
+    _, rules = lifecycle_bootstrap(
+        monkeypatch, [], {"factory-reviewer-goal-audit"}, True
+    )
+    INIT.bootstrap()
+    assert rules == ["factory-reviewer-goal-audit"]
+    # No claim and no bucket: nothing is created.
+    _, rules = lifecycle_bootstrap(monkeypatch, [], set(), True)
+    INIT.bootstrap()
+    assert rules == []
+
+
+def test_sweep_expires_by_first_receipt_not_upload(monkeypatch):
+    import datetime
+
+    now = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
+    objects = {
+        # Copied today, first received 15 days ago: past retention.
+        "records/a/copied.json": (
+            "2026-12-20T11:00:00.000Z",
+            "2026-12-05T11:00:00.123456789Z",
+        ),
+        # Received 13 days ago: kept.
+        "records/a/young.json": ("2026-12-07T12:00:00.000Z", "2026-12-07T12:00:00Z"),
+        # Last written before the cutoff: older still, no metadata read.
+        "tasks/goal-old.json": ("2026-12-01T00:00:00.000Z", None),
+        # No metadata: left to the lifecycle rule.
+        "tasks/goal-bare.json": ("2026-12-19T00:00:00.000Z", None),
+    }
+    calls = []
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        calls.append((method, path))
+        if method == "GET":
+            prefix = query["prefix"]
+            if prefix == "records/" and "continuation-token" not in query:
+                keys, more = ["records/a/copied.json"], True
+            elif prefix == "records/":
+                keys, more = ["records/a/young.json"], False
+            else:
+                keys, more = [k for k in objects if k.startswith(prefix)], False
+            items = "".join(
+                f"<Contents><Key>{k}</Key><LastModified>{objects[k][0]}</LastModified></Contents>"
+                for k in keys
+            )
+            xml = (
+                '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                f"<IsTruncated>{'true' if more else 'false'}</IsTruncated>"
+                + ("<NextContinuationToken>n1</NextContinuationToken>" if more else "")
+                + items
+                + "</ListBucketResult>"
+            )
+            return 200, {}, xml.encode()
+        key = path.split("/", 2)[2]
+        if method == "HEAD":
+            created = objects[key][1]
+            return 200, {"x-amz-meta-created-at": created} if created else {}, b""
+        assert method == "DELETE"
+        return 204, {}, b""
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    deleted, skipped, complete = INIT.expire_by_receipt(
+        "factory-reviewer-goal-audit", 14, ["records/", "tasks/"], "GK", "s", now=now
+    )
+    assert (deleted, skipped, complete) == (2, 0, True)
+    deletes = {p for m, p in calls if m == "DELETE"}
+    assert deletes == {
+        "/factory-reviewer-goal-audit/records/a/copied.json",
+        "/factory-reviewer-goal-audit/tasks/goal-old.json",
+    }
+    heads = {p for m, p in calls if m == "HEAD"}
+    assert "/factory-reviewer-goal-audit/tasks/goal-old.json" not in heads
+
+
+def test_a_failed_sweep_keeps_the_grant(monkeypatch):
+    def sweep(*args):
+        raise SystemExit("S3 GET: 503")
+
+    claim = ("factory-reviewer-goal-audit", "factory", "audit-s3", "readwrite")
+    granted, _ = lifecycle_bootstrap(monkeypatch, [claim], set(), True, sweep=sweep)
+    with pytest.raises(SystemExit, match="expiry sweep factory-reviewer-goal-audit"):
+        INIT.bootstrap()
+    assert len(granted) == 1
+
+
+def test_one_odd_object_cannot_fail_the_sweep(monkeypatch):
+    import datetime
+
+    now = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
+    created = {
+        "records/a/naive.json": "2026-12-01T00:00:00",  # No timezone.
+        "records/a/bad.json": "yesterday",
+        "records/a/old.json": "2026-12-01T00:00:00Z",
+    }
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        if method == "GET":
+            items = "".join(
+                f"<Contents><Key>{k}</Key><LastModified>2026-12-19T00:00:00Z</LastModified></Contents>"
+                for k in created
+            )
+            xml = f"<ListBucketResult><IsTruncated>false</IsTruncated>{items}</ListBucketResult>"
+            return 200, {}, xml.encode()
+        key = path.split("/", 2)[2]
+        if method == "HEAD":
+            return 200, {"x-amz-meta-created-at": created[key]}, b""
+        return 204, {}, b""
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    assert INIT.expire_by_receipt("b", 14, ["records/"], "GK", "s", now=now) == (
+        1,
+        2,
+        True,
+    )
+
+
+def test_the_sweep_stops_at_its_time_budget(monkeypatch):
+    import datetime
+
+    clock = [0.0]
+    monkeypatch.setattr(INIT.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        calls.append(method)
+        clock[0] += 10  # A slow but answering Garage.
+        if method == "GET":
+            items = "".join(
+                f"<Contents><Key>records/a/{i}.json</Key><LastModified>2026-12-19T00:00:00Z</LastModified></Contents>"
+                for i in range(100)
+            )
+            return (
+                200,
+                {},
+                f"<ListBucketResult><IsTruncated>false</IsTruncated>{items}</ListBucketResult>".encode(),
+            )
+        return 200, {"x-amz-meta-created-at": "2026-12-19T00:00:00Z"}, b""
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    now = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
+    deleted, skipped, complete = INIT.expire_by_receipt(
+        "b", 14, ["records/"], "GK", "s", now=now, deadline=INIT.SWEEP_BUDGET
+    )
+    assert not complete and len(calls) <= INIT.SWEEP_BUDGET // 10 + 1
+
+
+def test_first_layout_needs_every_node(monkeypatch):
+    calls = []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append(endpoint)
+        if endpoint == "GetClusterLayout":
+            return {"roles": [], "version": 0}
+        return {}
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    two = [{"id": f"n{i}", "hostname": f"h{i}"} for i in range(2)]
+    with pytest.raises(SystemExit):
+        INIT.ensure_layout(two)
+    assert calls == ["GetClusterLayout"]
+
+    calls.clear()
+    three = two + [{"id": "n2", "hostname": "h2"}]
+    INIT.ensure_layout(three)
+    assert calls == ["GetClusterLayout", "UpdateClusterLayout", "ApplyClusterLayout"]
+
+
+NODES = [
+    {"id": "a" * 64, "hostname": "garage-0", "isUp": True},
+    {"id": "b" * 64, "hostname": "garage-1", "isUp": True},
+    {"id": "c" * 64, "hostname": "garage-2", "isUp": True},
+]
+BAD_DBI = (
+    "Internal error: DB error: database error: LMDB: MDB_BAD_DBI: "
+    "The specified DBI handle was closed/changed unexpectedly"
+)
+
+
+def stats(success, error):
+    return {"success": {i * 64: {"freeform": ""} for i in success}, "error": error}
+
+
+def record_k8s(monkeypatch):
+    calls = []
+    monkeypatch.setattr(INIT, "k8s", lambda *args, **kwargs: calls.append(args))
+    return calls
+
+
+def test_a_node_with_a_broken_database_is_restarted(monkeypatch):
+    calls = record_garage(monkeypatch, stats("ac", {"b" * 64: BAD_DBI}))
+    deleted = record_k8s(monkeypatch)
+    assert INIT.restart_broken_node(NODES) == "garage-1"
+    assert calls == [("GET", "GetNodeStatistics", None, {"node": "*"})]
+    assert deleted == [("DELETE", "/api/v1/namespaces/garage/pods/garage-1")]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        stats("abc", {}),
+        # A node that does not answer is not a database failure.
+        stats("ac", {"b" * 64: "Timeout"}),
+        # Two broken nodes: a restart would drop below quorum.
+        stats("a", {"b" * 64: BAD_DBI, "c" * 64: BAD_DBI}),
+        # One broken, one unreachable: only one node reads its database.
+        stats("a", {"b" * 64: BAD_DBI, "c" * 64: "Timeout"}),
+        # An ID that is not a current node has no pod to restart.
+        stats("abc", {"d" * 64: BAD_DBI}),
+    ],
+)
+def test_no_restart_without_a_safe_single_database_failure(monkeypatch, result):
+    record_garage(monkeypatch, result)
+    deleted = record_k8s(monkeypatch)
+    assert INIT.restart_broken_node(NODES) is None
+    assert deleted == []
+
+
+def test_bootstrap_continues_when_the_node_check_fails(monkeypatch):
+    order = []
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
+
+    def broken(nodes):
+        order.append("check")
+        raise SystemExit("GET GetNodeStatistics: 500")
+
+    monkeypatch.setattr(INIT, "restart_broken_node", broken)
+
+    def layout(nodes):
+        order.append("layout")
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(INIT, "ensure_layout", layout)
+    with pytest.raises(RuntimeError):
+        INIT.bootstrap()
+    assert order == ["check", "layout"]
+
+
+def test_bootstrap_stops_after_a_restart(monkeypatch):
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
+    monkeypatch.setattr(INIT, "restart_broken_node", lambda nodes: "garage-1")
+
+    def layout(nodes):
+        raise AssertionError("bootstrap went on after a restart")
+
+    monkeypatch.setattr(INIT, "ensure_layout", layout)
+    INIT.bootstrap()

@@ -407,7 +407,7 @@ go_deps.gazelle_override(
 # Run 'bazel mod tidy' to update this.
 # org_golang_google_grpc_cmd_protoc_gen_go_grpc pins the plugin that
 # regenerates the checked-in ateapi .pb.go files (go.mod; tools/setup-local-tests.sh).
-use_repo(go_deps, "com_github_bazelbuild_buildtools", "com_github_betterleaks_betterleaks_v2", "com_github_envoyproxy_go_control_plane", "com_github_envoyproxy_go_control_plane_envoy", "com_github_go_logr_logr", "com_github_google_go_containerregistry", "com_github_google_uuid", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_prometheus_client_golang", "com_github_spf13_cobra", "com_github_spf13_viper", "com_github_spiffe_go_spiffe_v2", "com_github_stretchr_testify", "com_github_yuin_goldmark", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_k8s_utils", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_sys", "org_golang_x_time")
+use_repo(go_deps, "com_github_batchatco_go_native_netcdf", "com_github_bazelbuild_buildtools", "com_github_betterleaks_betterleaks_v2", "com_github_envoyproxy_go_control_plane", "com_github_envoyproxy_go_control_plane_envoy", "com_github_go_logr_logr", "com_github_google_go_containerregistry", "com_github_google_uuid", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_prometheus_client_golang", "com_github_spf13_cobra", "com_github_spf13_viper", "com_github_spiffe_go_spiffe_v2", "com_github_stretchr_testify", "com_github_yuin_goldmark", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_k8s_utils", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_sys", "org_golang_x_time")
 
 #########################
 # JavaScript and pnpm package manager
@@ -543,11 +543,27 @@ use_repo(oci, "custom_crane_regctl_toolchains")
 
 oci.pull(
     name = "factory_codex_upstream",
-    digest = "sha256:e6e89c4783b16d21e8bea8875ff9ea65ac010ed082f0e9bb2eeea6f29d40f887",
+    digest = "sha256:407249f91ba0041dae48a4755c81fc5c93d9dc44ec23ee17c41dfa56ea1ca903",
     image = "ghcr.io/jomcgi-org/kagent/codex-harness",
     platforms = ["linux/amd64"],
 )
 use_repo(oci, "factory_codex_upstream_linux_amd64")
+
+# The INTSEC audit image's tools (projects/factory/harness/claude, HOME-235):
+# Python, the Go release go.mod names, and a Go module proxy directory for
+# go.sum. The audit sandbox has no download egress. Bump go_* with go.mod.
+intsec_toolchain_layers = use_repo_rule("//projects/factory/harness/claude:toolchain.bzl", "intsec_toolchain_layers")
+
+intsec_toolchain_layers(
+    name = "intsec_toolchain",
+    go_mod = "//:go.mod",
+    go_sha256 = "aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235",
+    go_sum = "//:go.sum",
+    go_url = "https://dl.google.com/go/go1.26.0.linux-amd64.tar.gz",
+    go_version = "1.26.0",
+    python_sha256 = "5c917c146e2ece56111666fde1299b65d6cbfba42fc6e795038c0cc763f82174",
+    python_url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-x86_64-unknown-linux-musl-install_only.tar.gz",
+)
 
 import_harness = use_repo_rule("//projects/factory/codex-code-mode:harness.bzl", "import_harness")
 
@@ -585,7 +601,7 @@ private_oci_layer(
 # projects/factory/deploy/values.yaml; harness_image_test checks it.
 oci.pull(
     name = "codex_harness",
-    digest = "sha256:e6e89c4783b16d21e8bea8875ff9ea65ac010ed082f0e9bb2eeea6f29d40f887",
+    digest = "sha256:407249f91ba0041dae48a4755c81fc5c93d9dc44ec23ee17c41dfa56ea1ca903",
     image = "ghcr.io/jomcgi-org/kagent/codex-harness",
     platforms = ["linux/amd64"],
 )
@@ -597,8 +613,8 @@ use_repo(oci, "codex_harness", "codex_harness_linux_amd64")
 # harness_image_test checks it.
 oci.pull(
     name = "claude_harness",
-    digest = "sha256:111d28bc8552469b028d91ecd2352c9d44811aba07be12b1e6868db7948f904e",
-    image = "ghcr.io/kagent-dev/kagent/claude-harness",
+    digest = "sha256:ab29129ca8bd3b91bc021d07e2a05bd2462a3773ff64e376f39c68d3020f6b0a",
+    image = "ghcr.io/jomcgi-org/kagent/claude-harness",
     platforms = ["linux/amd64"],
 )
 use_repo(oci, "claude_harness", "claude_harness_linux_amd64")
@@ -619,15 +635,16 @@ use_repo(oci, "hermes_agent", "hermes_agent_linux_amd64")
 # (kagent.controller.image in projects/factory/deploy/values.yaml): a scratch
 # image whose one layer holds only /usr/local/bin/kagent-hermes. The Hermes
 # harness image reuses that layer. Move it with the controller. It is at
-# fork commit 123b5c402250 (jomcgi-org/kagent#13 on #9 to #12):
-# runner-only changes after the controller's ce4e068bc4a0 (image parts,
-# HOME-939; a refused turn leaves the chain, HOME-909; a 402 turn reports
-# insufficient_credits, HOME-938; a compaction summary becomes the channel
-# handoff note, HOME-944; scanner, 429 and 5xx turns report their reason,
-# HOME-504), so the controller stays.
+# fork commit 296c73d91061 (jomcgi-org/kagent#15 on #9 to #14): image
+# parts, HOME-939; a refused turn leaves the chain, HOME-909; a 402 turn
+# reports insufficient_credits, HOME-938; a compaction summary becomes the
+# channel handoff note, HOME-944; scanner, 429 and 5xx turns report their
+# reason, HOME-504; answer text streams as it is written, HOME-909. #15
+# changes only the runner (go/harness), so the controller stays on #14
+# (trace relay) and #16 (Claude Code 2.1.329), without #15.
 oci.pull(
     name = "hermes_runner",
-    digest = "sha256:291ce571cd88d549c37031ee2063ba9b4ec774bca716bc98679e70d67289ef7f",
+    digest = "sha256:eded2b0c5af6a9dbc8794317a0cb0ce56e2a765941d0b0dfe4fd4e9eb80b9188",
     image = "ghcr.io/jomcgi-org/kagent/hermes-runner",
     platforms = ["linux/amd64"],
 )

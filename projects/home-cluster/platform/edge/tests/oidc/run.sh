@@ -11,9 +11,38 @@ for ns in "${namespaces[@]}"; do kubectl create namespace "$ns"; done
 kubectl apply -f "$projects/home-cluster/platform/priority/priority-class.yaml"
 helm template crds "$chart"/charts/gateway-crds-helm-*.tgz --set crds.gatewayAPI.enabled=true --set crds.envoyGateway.enabled=true | kubectl apply --server-side -f -
 # Exercise the production RoleBindings against the API server's authorizer.
+# jomcgi-site-dev holds only the preview uploader's named port-forward;
+# prometheus only the node session's read-only Prometheus proxy.
+kubectl create namespace jomcgi-site-dev
+kubectl create namespace prometheus
 kubectl apply -f "$projects/home-cluster/platform/kube-access/resources/sessions.yaml"
 bash "$projects/home-cluster/platform/kube-access/check-session-access.sh" \
 	--as=oidc-test-session --as-group=authentik:factory-kube-sessions
+node_session=(--as=system:serviceaccount:kube-system:factory-node1-sessions)
+for verb in get create; do
+	kubectl auth can-i "${node_session[@]}" -n jomcgi-site-dev "$verb" pods/site-preview-0 --subresource=portforward --quiet
+done
+for denied in "-n jomcgi-site-dev create pods/other --subresource=portforward" \
+	"-n jomcgi-site-prod create pods/site-preview-0 --subresource=portforward" \
+	"-n jomcgi-site-dev create pods/site-preview-0 --subresource=exec"; do
+	# shellcheck disable=SC2086
+	kubectl auth can-i "${node_session[@]}" $denied --quiet && exit 1
+done
+kubectl auth can-i --as=oidc-test-session --as-group=authentik:factory-kube-sessions \
+	-n jomcgi-site-dev create pods/site-preview-0 --subresource=portforward --quiet && exit 1
+kubectl auth can-i "${node_session[@]}" -n prometheus get services/prometheus:9090 --subresource=proxy --quiet
+# A proxied POST authorizes as create. Alertmanager accepts writes, so it
+# has no proxy grant.
+for denied in "create services/prometheus:9090 --subresource=proxy" \
+	"get services/alertmanager:9093 --subresource=proxy" \
+	"get services/alertmanager --subresource=proxy" \
+	"get services/alert-relay:8080 --subresource=proxy" \
+	"create pods/prometheus-0 --subresource=portforward"; do
+	# shellcheck disable=SC2086
+	kubectl auth can-i "${node_session[@]}" -n prometheus $denied --quiet && exit 1
+done
+kubectl auth can-i --as=oidc-test-session --as-group=authentik:factory-kube-sessions \
+	-n prometheus get services/prometheus:9090 --subresource=proxy --quiet && exit 1
 
 helm install edge "$chart"/charts/gateway-helm-*.tgz -n edge --skip-crds --wait \
 	--set crds.enabled=false --set deployment.priorityClassName=factory-platform \

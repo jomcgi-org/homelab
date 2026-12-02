@@ -115,7 +115,7 @@ def test_mirror(sync):
     )
     data = {
         "sast": [row(1), row(2, severity="low"), row(3, ref="refs/pull/7/merge")],
-        "sca": [row(4, exposure="reachable"), row(5, exposure="unreachable")],
+        "sca": [row(4, reachability="reachable"), row(5, reachability="unreachable")],
         "secrets": [
             {"repository": {"name": "example/other"}, "ref": "main"},
             {"repository": {"name": "jomcgi-org/homelab"}, "ref": "feature"},
@@ -330,6 +330,33 @@ def test_findings_continue_past_server_capped_pages(reject_large, with_paging):
     assert list(module["snapshot"](get, "org", 17)) == ["sast/1", "sast/2"]
 
 
+@pytest.mark.parametrize(
+    "reachability, qualifies",
+    [
+        ("reachable", True),
+        ("always reachable", True),
+        ("conditionally reachable", True),
+        ("ALWAYS_REACHABLE", True),
+        ("conditionally_reachable", True),
+        ("unreachable", False),
+        ("no reachability analysis", False),
+        ("version range declared", False),
+        ("", False),
+    ],
+)
+def test_sca_reachability_qualifies(reachability, qualifies):
+    def get(path):
+        if urlsplit(path).path == "/17/secrets":
+            return {"findings": []}
+        params = parse_qs(urlsplit(path).query)
+        if params["issue_type"] != ["sca"] or params["page"] != ["0"]:
+            return {"findings": []}
+        return {"findings": [row(4, reachability=reachability)]}
+
+    expected = ["sca/4"] if qualifies else []
+    assert list(module["snapshot"](get, "org", 17)) == expected
+
+
 def test_secrets_cursor_ends_on_nonempty_terminal_page():
     calls = []
 
@@ -489,3 +516,340 @@ def test_missing_and_unqualified_findings_close_their_issues(sync):
     assert columns[3] == 2 and columns[5] == 1 and columns[6] == 1
     assert counts["created"] == 1  # sast/1 has no owned issue yet
     assert sync(get, "org", board)["removed"] == 0
+
+
+def alert(number, ghsa="GHSA-2222-3333-4444", **values):
+    # Wire names from GET /repos/{owner}/{repo}/dependabot/alerts.
+    base = {
+        "number": number,
+        "state": "open",
+        "dependency": {
+            "package": {"ecosystem": "pip", "name": "Requests"},
+            "manifest_path": "requirements.txt",
+        },
+        "security_advisory": {
+            "ghsa_id": ghsa,
+            "severity": "high",
+            "identifiers": [
+                {"type": "GHSA", "value": ghsa},
+                {"type": "CVE", "value": "CVE-2026-0001"},
+            ],
+        },
+        "security_vulnerability": {"severity": "high"},
+    }
+    for name, value in values.items():
+        if name in ("ecosystem", "name"):
+            base["dependency"]["package"][name] = value
+        elif name == "manifest_path":
+            base["dependency"][name] = value
+        else:
+            base[name] = value
+    return base
+
+
+def sca_row(number, identifier="CVE-2026-0001", **values):
+    return row(
+        number,
+        **{
+            "reachability": "reachable",
+            "vulnerability_identifier": identifier,
+            "found_dependency": {"package": "requests", "ecosystem": "pypi"},
+            **values,
+        },
+    )
+
+
+def unrelated():
+    # A Supply Chain row on another package: it covers no alert here.
+    return sca_row(
+        9,
+        reachability="unreachable",
+        found_dependency={"package": "other", "ecosystem": "npm"},
+    )
+
+
+def semgrep_get(data):
+    def get(path):
+        query = parse_qs(urlsplit(path).query)
+        if query.get("page", ["0"]) != ["0"]:
+            return {"findings": []}
+        return {"findings": data[query.get("issue_type", ["secrets"])[0]]}
+
+    return get
+
+
+def github_api(alerts):
+    calls = []
+
+    def github(url):
+        calls.append(url)
+        assert url == (
+            "https://api.github.com/repos/jomcgi-org/homelab/dependabot/alerts"
+            "?state=open&per_page=100"
+        )
+        if isinstance(alerts, Exception):
+            raise alerts
+        return list(alerts), ""
+
+    github.calls = calls
+    return github
+
+
+def titles(board):
+    return [i.get("title") for i in board.issues[1:]]
+
+
+@pytest.fixture
+def mirror(tmp_path):
+    def run(data, board, github):
+        def api(path):
+            if path == "":
+                return {"deployments": [{"slug": "org", "id": 17}]}
+            return semgrep_get(data)(path)
+
+        return module["sync"](
+            api, "org", board, pytest.fail, tmp_path / "auth-failed", github
+        )
+
+    return run
+
+
+def human_board():
+    board = Board()
+    # Board gives issue 1 a human creator; the sync owns the rest.
+    board.issues.append({"id": 1, "description": "", "labelIds": []})
+    return board
+
+
+@pytest.mark.parametrize(
+    "semgrep_row",
+    [
+        sca_row(4),
+        # Any Semgrep verdict covers the alert, also unreachable or fixed.
+        sca_row(4, reachability="unreachable"),
+        sca_row(4, status="fixed"),
+        # A match on the GHSA ID alone is enough.
+        sca_row(4, identifier="ghsa-2222-3333-4444"),
+    ],
+)
+def test_semgrep_and_dependabot_pair_gives_one_issue(mirror, semgrep_row):
+    board = human_board()
+    data = {"sast": [], "sca": [semgrep_row], "secrets": []}
+    mirror(data, board, github_api([alert(1, manifest_path="other/uv.lock")]))
+    assert not [t for t in titles(board) if t.startswith("Semgrep dependabot/")]
+    if semgrep_row["status"] == "open" and semgrep_row["reachability"] == "reachable":
+        assert titles(board) == ["Semgrep sca/4"]
+
+
+def test_unmatched_high_alert_gives_one_issue_per_advisory(mirror):
+    board = human_board()
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
+    alerts = [
+        alert(1),
+        alert(2, manifest_path="tools/requirements.txt"),
+        alert(3, name="@scope/pkg", ecosystem="npm", manifest_path="package.json"),
+        # Medium and low alerts get no issue.
+        alert(
+            4, ghsa="GHSA-5555-6666-7777", security_vulnerability={"severity": "medium"}
+        ),
+        alert(
+            5, ghsa="GHSA-5555-6666-8888", security_vulnerability={"severity": "low"}
+        ),
+        alert(6, ghsa="GHSA-5555-6666-9999", state="dismissed"),
+    ]
+    github = github_api(alerts)
+    counts = mirror(data, board, github)
+    assert titles(board) == ["Semgrep dependabot/GHSA-2222-3333-4444"]
+    assert counts["created"] == 1
+    description = board.issues[1]["description"]
+    assert description.startswith(
+        "Semgrep finding ID: dependabot/GHSA-2222-3333-4444\n"
+    )
+    for text in ("requirements.txt", "tools/requirements.txt", "package.json"):
+        assert json.dumps(text) in description
+    assert "@" not in description and "\\u0040scope/pkg" in description
+    assert description.endswith("https://github.com/advisories/GHSA-2222-3333-4444")
+    # The next poll changes nothing.
+    assert mirror(data, board, github)["unchanged"] == 3
+
+
+def test_dependabot_issue_closes_when_fixed_or_covered(mirror):
+    board = human_board()
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
+    mirror(data, board, github_api([alert(1), alert(2, manifest_path="b.txt")]))
+    issue = board.issues[1]
+    assert issue["columnId"] == 1
+    # One alert of the group is fixed: the issue stays open.
+    mirror(data, board, github_api([alert(2, manifest_path="b.txt")]))
+    assert issue["columnId"] == 1
+    assert "requirements.txt" not in issue["description"]
+    # Every alert is fixed or dismissed: the open list is empty.
+    assert mirror(data, board, github_api([]))["removed"] == 1
+    assert issue["columnId"] == 2
+    # The alert reopens, then a Semgrep finding starts to cover it.
+    mirror(data, board, github_api([alert(1)]))
+    assert issue["columnId"] == 1
+    data["sca"] = [sca_row(4, reachability="unreachable")]
+    mirror(data, board, github_api([alert(1)]))
+    assert issue["columnId"] == 2
+    assert len(board.issues) == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TimeoutError(),
+        __import__("urllib.error").error.HTTPError("u", 403, "", {}, None),
+        ValueError("bad page"),
+    ],
+)
+def test_failed_github_fetch_closes_nothing(mirror, failure):
+    board = human_board()
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
+    mirror(data, board, github_api([alert(1)]))
+    issue = board.issues[1]
+    data["sast"] = [row(7)]
+    with pytest.raises(module["DependabotFailed"]):
+        mirror(data, board, github_api(failure))
+    # The Semgrep findings still sync; the Dependabot issue stays open.
+    assert titles(board) == ["Semgrep dependabot/GHSA-2222-3333-4444", "Semgrep sast/7"]
+    assert issue["columnId"] == 1
+
+
+def test_flag_off_never_fetches_or_closes_dependabot_issues(mirror):
+    board = human_board()
+    data = {"sast": [row(7)], "sca": [unrelated()], "secrets": []}
+    mirror(data, board, github_api([alert(1)]))
+    issue = board.issues[1]
+    assert mirror(data, board, None)["removed"] == 0
+    assert issue["columnId"] == 1
+
+
+def test_dependabot_follows_next_links_on_github_only():
+    pages = {
+        "https://api.github.com/repos/jomcgi-org/homelab/dependabot/alerts?state=open&per_page=100": (
+            [alert(1)],
+            '<https://api.github.com/repositories/1/dependabot/alerts?after=a>; rel="next"',
+        ),
+        "https://api.github.com/repositories/1/dependabot/alerts?after=a": (
+            [alert(2, manifest_path="b.txt")],
+            "",
+        ),
+    }
+    found = module["dependabot"](pages.__getitem__, set())
+    assert list(found) == ["dependabot/GHSA-2222-3333-4444"]
+    assert "b.txt" in found["dependabot/GHSA-2222-3333-4444"][2]
+    for link in (
+        '<https://example.com/alerts?after=a>; rel="next"',
+        '<https://api.github.com/repos/jomcgi-org/homelab/dependabot/alerts?state=open&per_page=100>; rel="next"',
+    ):
+        with pytest.raises(ValueError):
+            module["dependabot"](lambda url: ([], link), set())
+    with pytest.raises(ValueError):
+        module["dependabot"](
+            lambda url: ([alert(1, ghsa="GHSA-aaaa-bbbb-cccc")], ""), set()
+        )
+
+
+@pytest.mark.parametrize(
+    "dependabot, semgrep",
+    [
+        ("pip", "pypi"),
+        ("go", "gomod"),
+        ("rubygems", "gem"),
+        ("rust", "cargo"),
+        ("swift", "swiftpm"),
+        ("erlang", "hex"),
+        ("npm", "npm"),
+        ("maven", "maven"),
+        ("composer", "composer"),
+        ("nuget", "nuget"),
+        ("pub", "pub"),
+    ],
+)
+def test_ecosystem_names_match_semgrep(dependabot, semgrep):
+    assert module["ecosystem"](dependabot) == semgrep
+    assert module["ecosystem"](semgrep) == semgrep
+    covered = {(semgrep, "requests", "CVE-2026-0001")}
+    found = module["dependabot"](
+        lambda url: ([alert(1, ecosystem=dependabot)], ""), covered
+    )
+    # Covered: the group's issue is closed, or never filed.
+    assert found["dependabot/GHSA-2222-3333-4444"][0] is True
+
+
+def test_empty_supply_chain_answer_skips_dependabot(mirror):
+    board = human_board()
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
+    mirror(data, board, github_api([alert(1)]))
+    issue = board.issues[1]
+    # Supply Chain returns no rows: no alert counts as unmatched, and the
+    # Dependabot issue neither closes nor gets a twin.
+    data["sca"] = []
+    github = github_api([alert(1), alert(2, ghsa="GHSA-5555-6666-7777")])
+    assert mirror(data, board, github)["removed"] == 0
+    assert github.calls == []
+    assert issue["columnId"] == 1 and len(board.issues) == 2
+
+
+def test_pypi_names_match_after_pep_503_normalisation():
+    covered = {("pypi", "zope-interface", "CVE-2026-0001")}
+    for name in ("Zope.Interface", "zope__interface", "zope-_.interface"):
+        found = module["dependabot"](
+            lambda url: ([alert(1, ecosystem="pip", name=name)], ""), covered
+        )
+        assert found["dependabot/GHSA-2222-3333-4444"][0] is True
+    assert module["package"]("pypi", "Zope_.Interface") == "zope-interface"
+    # Other ecosystems keep their separators.
+    assert module["package"]("npm", "Lodash.Merge") == "lodash.merge"
+    advisories = set()
+    data = {
+        "sast": [],
+        "sca": [
+            sca_row(
+                4, found_dependency={"package": "Zope.Interface", "ecosystem": "pypi"}
+            )
+        ],
+        "secrets": [],
+    }
+    module["snapshot"](semgrep_get(data), "org", 17, advisories)
+    assert advisories == {("pypi", "zope-interface", "CVE-2026-0001")}
+
+
+def test_github_client_refuses_redirects():
+    import http.server
+    import threading
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                return
+            body = b"[]"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        github = module["github_client"]("example")
+        base = f"http://127.0.0.1:{server.server_port}"
+        assert github(base + "/ok") == ([], "")
+        with pytest.raises(module["HTTPError"]) as raised:
+            github(base + "/start")
+        assert raised.value.code == 302
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [path for path, _ in seen] == ["/ok", "/start"]
+    assert seen[0][1] == "Bearer example"

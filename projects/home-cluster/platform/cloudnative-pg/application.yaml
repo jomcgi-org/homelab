@@ -9,37 +9,32 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
-  # The shared operator values (projects/home-cluster/platform/cloudnative-pg/deploy),
-  # this cluster's overrides (values.yaml beside this file), plus this
-  # cluster's network policy for the namespace.
-  sources:
-    - repoURL: https://cloudnative-pg.github.io/charts
-      chart: cloudnative-pg
-      targetRevision: 0.29.0
-      helm:
-        releaseName: cnpg
-        valueFiles:
-          - $values/projects/home-cluster/platform/cloudnative-pg/deploy/values.yaml
-          - $values/projects/home-cluster/platform/cloudnative-pg/values.yaml
-        ignoreMissingValueFiles: false
-    - repoURL: https://github.com/jomcgi-org/homelab.git
-      targetRevision: HEAD
-      ref: values
-    - repoURL: https://github.com/jomcgi-org/homelab.git
-      targetRevision: HEAD
-      path: projects/home-cluster/platform/cloudnative-pg/resources
+  # The vendored CloudNativePG 0.29.0 render (README.md) and this cluster's
+  # network policy. The Application name is unchanged, so ArgoCD tracks the
+  # same objects and patches them in place: same UIDs, no delete or
+  # recreate.
+  source:
+    repoURL: https://github.com/jomcgi-org/homelab.git
+    targetRevision: HEAD
+    path: projects/home-cluster/platform/cloudnative-pg/resources
   destination:
     server: https://kubernetes.default.svc
     namespace: cnpg-system
   syncPolicy:
     automated:
-      prune: true
+      # Off for the switch from the upstream Helm repository (HOME-814): an
+      # object missing from the new source shows OutOfSync instead of being
+      # deleted. Turn it back on after the switch is verified.
+      prune: false
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
+      # Patch in place. Never add Replace=true or Force=true: they delete
+      # and recreate, and a recreated CRD deletes every database.
       - ServerSideApply=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

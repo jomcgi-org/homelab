@@ -10,10 +10,55 @@ from pathlib import Path
 from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 PROJECT = "/projects/INTSEC"
 REPO = "jomcgi-org/homelab"
+GITHUB = "https://api.github.com/"
+# GitHub advisory IDs use this alphabet only.
+GHSA = re.compile(r"GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}")
+# Dependabot ecosystem names that differ from the Semgrep Supply Chain names.
+ECOSYSTEMS = {
+    "erlang": "hex",
+    "go": "gomod",
+    "pip": "pypi",
+    "rubygems": "gem",
+    "rust": "cargo",
+    "swift": "swiftpm",
+}
+
+
+def ecosystem(name):
+    name = str(name or "").lower()
+    return ECOSYSTEMS.get(name, name)
+
+
+def package(ecosystem_name, name):
+    """The package part of the match key: PEP 503 names for pypi."""
+    name = str(name).lower()
+    return re.sub(r"[-_.]+", "-", name) if ecosystem_name == "pypi" else name
+
+
+class NoRedirect(HTTPRedirectHandler):
+    """Refuse redirects: urllib keeps the Authorization header across hosts."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def github_client(token):
+    opener = build_opener(NoRedirect)
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + token,
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    def github(url):
+        with opener.open(Request(url, headers=headers), timeout=30) as reply:
+            return json.load(reply), reply.headers.get("Link", "")
+
+    return github
 
 
 def request(url, headers, method="GET", body=None):
@@ -72,7 +117,17 @@ def secrets_pages(get, deployment_id):
         params["cursor"] = cursor
 
 
-def snapshot(get, deployment, deployment_id):
+# Joe 2026-12-02 (HOME-1161): Supply Chain fixes are automatic, so triage is
+# cheap; mirror every reachable kind.
+SCA_REACHABLE = ("reachable", "always reachable", "conditionally reachable")
+
+
+def snapshot(get, deployment, deployment_id, advisories=None):
+    """Return the findings by key.
+
+    With advisories, also add (ecosystem, package, advisory ID) for every
+    Supply Chain row on main, whatever its status or reachability.
+    """
     result = {}
     for product in ("sast", "sca", "secrets"):
         pages = (
@@ -99,6 +154,21 @@ def snapshot(get, deployment, deployment_id):
                 if finding_id in seen:
                     raise ValueError("overlapping Semgrep pages")
                 seen.add(finding_id)
+                dependency = row.get("found_dependency") or {}
+                if (
+                    advisories is not None
+                    and product == "sca"
+                    and dependency.get("package")
+                    and row.get("vulnerability_identifier")
+                ):
+                    name = ecosystem(dependency.get("ecosystem"))
+                    advisories.add(
+                        (
+                            name,
+                            package(name, dependency["package"]),
+                            str(row["vulnerability_identifier"]).strip().upper(),
+                        )
+                    )
                 status = row.get("status", "").lower()
                 if product == "secrets":
                     status = status.removeprefix("finding_status_")
@@ -121,10 +191,13 @@ def snapshot(get, deployment, deployment_id):
                     or (product == "sast" and severity in ("high", "critical"))
                     or (
                         product == "sca"
-                        and str(
-                            row.get("exposure", row.get("reachability", ""))
-                        ).lower()
-                        == "reachable"
+                        and " ".join(
+                            str(row.get("reachability", ""))
+                            .lower()
+                            .replace("_", " ")
+                            .split()
+                        )
+                        in SCA_REACHABLE
                     )
                 )
                 if not closed and not qualifies:
@@ -155,6 +228,83 @@ def snapshot(get, deployment, deployment_id):
                     f"Semgrep finding ID: {key}\n\nUntrusted finding data\n\n    {data}\n\n{link}",
                 )
     return result
+
+
+def dependabot_pages(github):
+    url = f"{GITHUB}repos/{REPO}/dependabot/alerts?state=open&per_page=100"
+    seen = set()
+    while url:
+        if url in seen or not url.startswith(GITHUB):
+            raise ValueError("unexpected Dependabot page link")
+        seen.add(url)
+        rows, link = github(url)
+        if not isinstance(rows, list):
+            raise ValueError("missing Dependabot page")
+        yield rows
+        found = re.search(r'<([^>]+)>;\s*rel="next"', link or "")
+        url = found and found[1]
+
+
+def dependabot(github, advisories):
+    """Group open Dependabot alerts by GHSA ID, one finding per advisory.
+
+    An alert that shares an ecosystem, package and advisory ID with any
+    Supply Chain row gets no issue: the Semgrep finding covers it. A group
+    with no open high or critical alert left closes its issue.
+    """
+    groups = {}
+    numbers = set()
+    for rows in dependabot_pages(github):
+        for alert in rows:
+            if int(alert["number"]) in numbers:
+                raise ValueError("overlapping Dependabot pages")
+            numbers.add(int(alert["number"]))
+            if alert["state"] != "open":
+                continue
+            advisory = alert["security_advisory"]
+            ghsa = advisory["ghsa_id"]
+            if not GHSA.fullmatch(ghsa):
+                raise ValueError("unexpected GHSA ID")
+            dependency = alert["dependency"]
+            found = dependency["package"]
+            ids = {ghsa.upper()} | {
+                str(i["value"]).strip().upper()
+                for i in advisory.get("identifiers") or []
+            }
+            kind = ecosystem(found["ecosystem"])
+            name = kind, package(kind, found["name"])
+            severity = str(
+                (alert.get("security_vulnerability") or {}).get("severity")
+                or advisory.get("severity")
+                or ""
+            ).lower()
+            group = groups.setdefault(ghsa, ([], []))
+            entry = {
+                "alert": int(alert["number"]),
+                "ecosystem": name[0],
+                "package": found["name"],
+                "manifest": dependency.get("manifest_path") or "(path unavailable)",
+                "severity": severity,
+            }
+            covered = any((*name, i) in advisories for i in ids)
+            qualifies = not covered and severity in ("high", "critical")
+            group[0 if qualifies else 1].append(entry)
+    result = {}
+    for ghsa, (open_alerts, other) in groups.items():
+        key = f"dependabot/{ghsa}"
+        listed = sorted(open_alerts or other, key=lambda e: e["alert"])
+        data = json.dumps(listed).replace("@", "\\u0040")
+        link = f"https://github.com/advisories/{ghsa}"
+        result[key] = (
+            not open_alerts,
+            {"repository": REPO, "link": link},
+            f"Semgrep finding ID: {key}\n\nUntrusted finding data\n\n    {data}\n\n{link}",
+        )
+    return result
+
+
+class DependabotFailed(Exception):
+    """The Dependabot fetch failed; the Semgrep findings were reconciled."""
 
 
 class AuthenticationFailed(Exception):
@@ -188,7 +338,7 @@ def drain(outbox, issues, alert, final=False):
         entry.unlink()
 
 
-def reconcile(findings, plan, alert, outbox):
+def reconcile(findings, plan, alert, outbox, complete=()):
     """Mirror findings, then notify each new secret once its issue exists.
 
     A new secret gets an outbox entry before its issue POST. The alert goes
@@ -197,6 +347,9 @@ def reconcile(findings, plan, alert, outbox):
     next poll, which sees the issue and skips a second POST. Pending alerts
     for existing issues go out before any issue write, so a write that keeps
     failing for another finding cannot hold them back.
+
+    complete names products whose fetch succeeded with no rows: their issues
+    still close in the missing pass.
     """
     deferred = []
     counts = dict(created=0, updated=0, unchanged=0, removed=0)
@@ -218,7 +371,8 @@ def reconcile(findings, plan, alert, outbox):
     archived = plan(PROJECT + "/issues/archived")
     for issue in board + archived:
         match = re.match(
-            r"Semgrep finding ID: ((?:sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+)\n",
+            r"Semgrep finding ID: ((?:sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+"
+            r"|dependabot/GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\n",
             issue["description"],
         )
         if label not in issue["labelIds"] or not match:
@@ -290,7 +444,8 @@ def reconcile(findings, plan, alert, outbox):
     # snapshot skips open findings that no longer qualify. Close the owned open
     # issues of those findings. A product with no rows in the snapshot is
     # skipped, so an empty API answer cannot close every issue of that product.
-    products = {key.split("/", 1)[0] for key in findings}
+    # Dependabot is complete only when its fetch succeeded.
+    products = {key.split("/", 1)[0] for key in findings} | set(complete)
     for key, issue in issues.items():
         if key in findings or key.split("/", 1)[0] not in products:
             continue
@@ -336,7 +491,8 @@ def send_alert(name, fields):
         pass
 
 
-def sync(get, deployment, plan, alert, auth_marker):
+def sync(get, deployment, plan, alert, auth_marker, github=None):
+    advisories = set()
     try:
         (org,) = [
             org
@@ -344,7 +500,7 @@ def sync(get, deployment, plan, alert, auth_marker):
             if not deployment or org["slug"] == deployment
         ]
         slug = quote(org["slug"], safe="")
-        findings = snapshot(get, slug, int(org["id"]))
+        findings = snapshot(get, slug, int(org["id"]), advisories)
     except HTTPError as error:
         if error.code not in (401, 403):
             raise
@@ -359,7 +515,26 @@ def sync(get, deployment, plan, alert, auth_marker):
         raise AuthenticationFailed(error.code) from None
     auth_marker.with_suffix(".pending").unlink(missing_ok=True)
     auth_marker.unlink(missing_ok=True)
-    counts = reconcile(findings, plan, alert, auth_marker.parent / "new-secrets")
+    # With github unset (the chart flag off), Dependabot is never fetched, so
+    # its issues are never written or closed. A failed fetch adds no rows and
+    # leaves Dependabot out of the missing pass, so it closes nothing.
+    # An empty Supply Chain answer would leave every alert unmatched: each
+    # one would get an issue that the next full answer closes. So Dependabot
+    # is skipped for that run (no create, reopen or close).
+    complete, failed = (), None
+    if github is not None and advisories:
+        try:
+            alerts = dependabot(github, advisories)
+        except Exception as error:
+            failed = error
+        else:
+            findings.update(alerts)
+            complete = ("dependabot",)
+    counts = reconcile(
+        findings, plan, alert, auth_marker.parent / "new-secrets", complete
+    )
+    if failed is not None:
+        raise DependabotFailed(type(failed).__name__) from failed
     return {"findings": len(findings), **counts}
 
 
@@ -369,6 +544,10 @@ if __name__ == "__main__":
 
     def semgrep(path):
         return request(base + path, headers)
+
+    github = None
+    if os.environ.get("DEPENDABOT_TOKEN"):
+        github = github_client(os.environ["DEPENDABOT_TOKEN"])
 
     def itsaplan(path, method="GET", body=None):
         return request(
@@ -385,8 +564,12 @@ if __name__ == "__main__":
             itsaplan,
             send_alert,
             Path("/state/auth-failed"),
+            github,
         )
     except AuthenticationFailed as error:
         print(f"semgrep-sync: authentication failed: {error}", file=sys.stderr)
+        sys.exit(1)
+    except DependabotFailed as error:
+        print(f"semgrep-sync: Dependabot fetch failed: {error}", file=sys.stderr)
         sys.exit(1)
     print("semgrep-sync: ok " + " ".join(f"{k}={v}" for k, v in counts.items()))

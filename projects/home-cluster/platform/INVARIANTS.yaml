@@ -139,7 +139,7 @@ invariants:
   test: //projects/home-cluster/platform/onepassword:admission_test
   state: unproven
 - id: HOME-544-1
-  statement: Factory actor pods cannot submit OTLP directly to the trace gateway.
+  statement: Factory actor pods cannot submit OTLP directly to the trace gateway; only the factory services and the kagent controller can.
   mechanism:
   - projects/home-cluster/platform/otel-collector/resources/network-policy.yaml
   test: //projects/home-cluster/platform/otel-collector:ingress_test

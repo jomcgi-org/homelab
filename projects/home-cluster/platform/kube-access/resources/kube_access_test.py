@@ -103,6 +103,10 @@ case "$1" in
         printf '%s\\n' pods secrets deployments.apps policyreports.wgpolicyk8s.io
         ;;
     auth)
+        if [[ "$2" == "whoami" ]]; then
+            echo oidc-test-session
+            exit 0
+        fi
         [[ "$2" == "can-i" ]] || exit 2
         case " $* " in
             *" policyreports.wgpolicyk8s.io "*)
@@ -406,6 +410,134 @@ def test_session_permissions():
 )
 @pytest.mark.parametrize("subject", [SESSIONS, NODE_SESSION["name"]])
 def test_session_core_requests(verb, resource, name, namespace, allowed, subject):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
+# The jomcgi-site preview uploader's named port-forward (HOME-877) is the node
+# session's alone.
+@pytest.mark.parametrize(
+    "subject,verb,resource,name,namespace,allowed",
+    [
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "get",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "get",
+            "pods",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "jomcgi-site-deploy-x",
+            "jomcgi-site-dev",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-prod",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/exec",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "get",
+            "secrets",
+            "site-preview-uploader",
+            "jomcgi-site-dev",
+            False,
+        ),
+        (
+            SESSIONS,
+            "create",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            False,
+        ),
+    ],
+)
+def test_site_preview_port_forward(subject, verb, resource, name, namespace, allowed):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
+# Read-only alert state through the API server's Prometheus service proxy,
+# for the node session alone. A proxied POST authorizes as create, so it
+# stays denied. Alertmanager accepts writes and gets no proxy.
+def test_alert_proxy_role():
+    (role,) = [
+        d
+        for d in by_kind("Role")
+        if d["metadata"] == {"name": "factory-sessions", "namespace": "prometheus"}
+    ]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["services/proxy"],
+            "resourceNames": ["prometheus", "prometheus:9090"],
+            "verbs": ["get"],
+        }
+    ]
+    (binding,) = [
+        d
+        for d in by_kind("RoleBinding")
+        if d["metadata"].get("namespace") == "prometheus"
+    ]
+    assert binding["subjects"] == [NODE_SESSION]
+
+
+@pytest.mark.parametrize(
+    "subject,verb,name,namespace,allowed",
+    [
+        (NODE_SESSION["name"], "get", "prometheus:9090", "prometheus", True),
+        (NODE_SESSION["name"], "get", "prometheus", "prometheus", True),
+        (NODE_SESSION["name"], "create", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "update", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "patch", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "delete", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "get", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "get", "alertmanager", "prometheus", False),
+        (NODE_SESSION["name"], "create", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "get", "alert-relay:8080", "prometheus", False),
+        (NODE_SESSION["name"], "get", "https:prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "get", "prometheus:9090", "factory", False),
+        (SESSIONS, "get", "prometheus:9090", "prometheus", False),
+    ],
+)
+def test_alert_proxy_requests(subject, verb, name, namespace, allowed):
+    assert _allows(subject, verb, "services/proxy", name, namespace) == allowed
+    assert not _allows(subject, verb, "pods/proxy", name, namespace)
+    assert not _allows(subject, "create", "pods/portforward", name, namespace)
+
+
+def _allows(subject, verb, resource, name, namespace):
     rules = []
     for binding in by_kind("RoleBinding") + by_kind("ClusterRoleBinding"):
         if binding["metadata"].get("namespace", namespace) != namespace:
@@ -419,15 +551,12 @@ def test_session_core_requests(verb, resource, name, namespace, allowed, subject
                 and role["metadata"].get("namespace", namespace) == namespace
             ):
                 rules.extend(role["rules"])
-    assert (
-        any(
-            {"", "*"}.intersection(rule["apiGroups"])
-            and {verb, "*"}.intersection(rule["verbs"])
-            and {resource, "*"}.intersection(rule["resources"])
-            and ("resourceNames" not in rule or name in rule["resourceNames"])
-            for rule in rules
-        )
-        == allowed
+    return any(
+        {"", "*"}.intersection(rule["apiGroups"])
+        and {verb, "*"}.intersection(rule["verbs"])
+        and {resource, "*"}.intersection(rule["resources"])
+        and ("resourceNames" not in rule or name in rule["resourceNames"])
+        for rule in rules
     )
 
 

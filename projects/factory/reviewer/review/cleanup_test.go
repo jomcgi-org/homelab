@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ type fakeCleaner struct {
 	endless   bool
 	lists     int
 	deleted   []string
+	forced    []string
 	deleteErr map[string]error
 	names     map[string]string
 }
@@ -60,6 +62,16 @@ func (c *fakeCleaner) DeleteSession(_ context.Context, id string) (*kagent.Sessi
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.deleted = append(c.deleted, id)
+	if err := c.deleteErr[id]; err != nil {
+		return nil, err
+	}
+	return &kagent.Session{ID: id, State: kagent.RuntimeDeleting}, nil
+}
+
+func (c *fakeCleaner) ForceDeleteSession(_ context.Context, id string) (*kagent.Session, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.forced = append(c.forced, id)
 	if err := c.deleteErr[id]; err != nil {
 		return nil, err
 	}
@@ -140,8 +152,8 @@ func sess(id, name string, age time.Duration) *kagent.Session {
 }
 
 // TestSweepDeletesSessionsNoReviewResumes keeps each open PR's newest
-// session and deletes the rest: closed PRs' sessions, superseded ones and
-// long-idle unnamed ones. It leaves new, busy, foreign and gone sessions.
+// session while it is active and deletes the rest: closed PRs' sessions,
+// superseded ones, long-idle unnamed ones and stale newest ones. It leaves new, busy, foreign and gone sessions.
 func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 	name := func(n int) string { return SessionName(testRepo, n) }
 	gone := sess("gone", name(8), 3*time.Hour)
@@ -171,6 +183,8 @@ func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 				sess("pr11-refused", name(11), 2*time.Hour),
 				sess("pr12-unreadable", name(12), 2*time.Hour),
 				sess("pr13-only", name(13), 2*time.Hour),
+				sess("pr14-stale", name(14), 3*time.Hour),
+				sess("pr15-new", name(15), 30*time.Minute),
 			},
 		},
 		deleteErr: map[string]error{"pr11-refused": errors.New("rpc error: code = FailedPrecondition desc = active turns")},
@@ -180,20 +194,23 @@ func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 			"unnamed-idle":   tasksAt(kagent.StateCompleted, sweepNow.Add(-13*time.Hour)),
 			"unnamed-recent": tasksAt(kagent.StateCompleted, sweepNow.Add(-15*time.Hour), kagent.StateCompleted, sweepNow.Add(-time.Hour)),
 			"pr10-busy":      tasksAt(kagent.StateCompleted, sweepNow.Add(-time.Hour), kagent.StateWorking, sweepNow.Add(-time.Minute)),
+			"pr7-new":        tasksAt(kagent.StateCompleted, sweepNow.Add(-10*time.Minute)),
+			"pr13-only":      tasksAt(kagent.StateCompleted, sweepNow.Add(-30*time.Minute)),
+			"pr14-stale":     tasksAt(kagent.StateCompleted, sweepNow.Add(-2*time.Hour)),
 		},
 		errs: map[string]error{"pr12-unreadable": errors.New("kagent: rpc -32603: internal error")},
 	}
 	e, m := sweepEngine(c, tasks)
-	open := map[int]bool{7: true, 13: true}
+	open := map[int]bool{7: true, 13: true, 14: true, 15: true}
 	e.sweep(context.Background(), &e.cfg.Bindings[0], open, e.log)
 
 	// pr11-refused is attempted and refused; every other kept session is
 	// never sent a delete.
-	want := []string{"pr11-refused", "pr7-old", "pr7-stuck", "pr8", "unnamed-idle"}
+	want := []string{"pr11-refused", "pr14-stale", "pr7-old", "pr7-stuck", "pr8", "unnamed-idle"}
 	if got := c.deletions(); !slices.Equal(got, want) {
 		t.Fatalf("deleted %v, want %v", got, want)
 	}
-	for reason, n := range map[string]float64{cleanupClosed: 1, cleanupSuperseded: 1, cleanupIdle: 1, cleanupRetry: 1} {
+	for reason, n := range map[string]float64{cleanupClosed: 1, cleanupSuperseded: 1, cleanupIdle: 1, cleanupStale: 1, cleanupRetry: 1} {
 		if got := testutil.ToFloat64(m.SessionsDeleted.WithLabelValues("homelab", reason)); got != n {
 			t.Errorf("deleted %s = %v, want %v", reason, got, n)
 		}
@@ -202,6 +219,84 @@ func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 		if got := testutil.ToFloat64(m.KagentErrors.WithLabelValues("homelab", call)); got != n {
 			t.Errorf("kagent %s errors = %v, want %v", call, got, n)
 		}
+	}
+}
+
+// TestSweepForceDeletesSessionsWithAStuckTask deletes with force a session
+// whose open tasks have not changed for stuckAfter, whatever made it a
+// candidate. A recent open task keeps the session, and a stuck session that
+// is not a candidate stays.
+func TestSweepForceDeletesSessionsWithAStuckTask(t *testing.T) {
+	name := func(n int) string { return SessionName(testRepo, n) }
+	c := &fakeCleaner{pages: [][]*kagent.Session{{
+		sess("pr20-stuck", name(20), 4*time.Hour),
+		sess("pr21-closed-stuck", name(21), 4*time.Hour),
+		sess("pr22-working", name(22), 3*time.Hour),
+		sess("pr23-closed-working", name(23), 3*time.Hour),
+		sess("pr24-young", name(24), 30*time.Minute),
+		sess("pr25-mixed", name(25), 4*time.Hour),
+		sess("pr26-no-time", name(26), 4*time.Hour),
+		sess("pr27-no-time-old", name(27), 3*24*time.Hour),
+		sess("pr28-no-time-new", name(28), 3*time.Hour),
+	}}}
+	tasks := &sweepTasks{pages: map[string]*kagent.TaskPage{
+		"pr20-stuck":          tasksAt(kagent.StateCompleted, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-2*time.Hour)),
+		"pr21-closed-stuck":   tasksAt(kagent.StateSubmitted, sweepNow.Add(-2*time.Hour)),
+		"pr22-working":        tasksAt(kagent.StateWorking, sweepNow.Add(-30*time.Minute)),
+		"pr23-closed-working": tasksAt(kagent.StateWorking, sweepNow.Add(-10*time.Minute)),
+		"pr24-young":          tasksAt(kagent.StateWorking, sweepNow.Add(-29*time.Minute)),
+		"pr25-mixed":          tasksAt(kagent.StateWorking, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-5*time.Minute)),
+		// An open task with no time counts as running, not stuck.
+		"pr26-no-time": {Tasks: []*kagent.Task{{ID: "t0", Status: kagent.TaskStatus{State: kagent.StateWorking}}}, TotalSize: 1, PageSize: 100},
+		// No time: the UUIDv7 task ID gives its creation, 2 days or 10
+		// minutes before the sweep.
+		"pr27-no-time-old": {Tasks: []*kagent.Task{{ID: uuidV7(sweepNow.Add(-48 * time.Hour)), Status: kagent.TaskStatus{State: kagent.StateWorking}}}, TotalSize: 1, PageSize: 100},
+		"pr28-no-time-new": {Tasks: []*kagent.Task{{ID: uuidV7(sweepNow.Add(-10 * time.Minute)), Status: kagent.TaskStatus{State: kagent.StateWorking}}}, TotalSize: 1, PageSize: 100},
+	}}
+	e, m := sweepEngine(c, tasks)
+	e.sweep(context.Background(), &e.cfg.Bindings[0], map[int]bool{20: true, 22: true, 24: true, 25: true, 26: true, 27: true, 28: true}, e.log)
+
+	if got, want := slices.Sorted(slices.Values(c.forced)), []string{"pr20-stuck", "pr21-closed-stuck", "pr27-no-time-old"}; !slices.Equal(got, want) {
+		t.Fatalf("force-deleted %v, want %v", got, want)
+	}
+	if len(c.deleted) != 0 {
+		t.Fatalf("deleted without force %v, want none", c.deleted)
+	}
+	if got := testutil.ToFloat64(m.SessionsDeleted.WithLabelValues("homelab", cleanupStuck)); got != 3 {
+		t.Fatalf("deleted stuck = %v, want 3", got)
+	}
+}
+
+// uuidV7 is a UUIDv7 with the creation time at.
+func uuidV7(at time.Time) string {
+	h := fmt.Sprintf("%012x7abc8def0123456789ab", at.UnixMilli())
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func TestTaskCreated(t *testing.T) {
+	at := sweepNow.Add(-36 * time.Hour)
+	for _, c := range []struct {
+		id   string
+		want time.Time
+	}{
+		{uuidV7(at), at},
+		{uuidV7(sweepNow.Add(time.Hour)), sweepNow},        // not after now
+		{"01a1e805-92ed-43f7-a74b-5eb4100480f3", sweepNow}, // version 4
+		{"t0", sweepNow},
+		{"", sweepNow},
+		{"zza1e805-92ed-73f7-a74b-5eb4100480f3", sweepNow},
+		{"01a1e805-92ed-73f7-c74b-5eb4100480f3", sweepNow}, // variant 110
+		{"01a1e80592ed-73f7-a74b-5eb4100480f3-", sweepNow}, // dashes moved
+		{"01a1e805-92ed-73f7-a74b-5eb4100480zz", sweepNow}, // not hex
+		{strings.ToUpper(uuidV7(at)), at},                  // upper case
+	} {
+		if got := taskCreated(c.id, sweepNow); !got.Equal(c.want) {
+			t.Errorf("taskCreated(%q) = %v, want %v", c.id, got, c.want)
+		}
+	}
+	// A task ID kagent issued on 2026-11-17.
+	if got, want := taskCreated("01a1e805-92ed-73f7-a74b-5eb4100480f3", sweepNow.Add(30*24*time.Hour)), time.UnixMilli(0x01a1e80592ed); !got.Equal(want) {
+		t.Errorf("taskCreated(kagent ID) = %v, want %v", got, want)
 	}
 }
 

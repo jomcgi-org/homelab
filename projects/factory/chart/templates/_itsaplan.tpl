@@ -36,6 +36,12 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "intsec-sync" -}}
 {{- fail "intsec-sync is reserved for Semgrep" -}}
 {{- end -}}
+{{- if eq (lower .username) "homelab-intsec" -}}
+{{- fail "homelab-intsec is reserved for the weekly INTSEC audit" -}}
+{{- end -}}
+{{- if eq (lower .username) "homelab-intsec-fix" -}}
+{{- fail "homelab-intsec-fix is reserved for the daily INTSEC triage" -}}
+{{- end -}}
 {{- if eq (lower .username) "factory-reviewer" -}}
 {{- fail "factory-reviewer is reserved for the chart's read-only reviewer identity" -}}
 {{- end -}}
@@ -50,8 +56,27 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if .Values.semgrepSync.enabled -}}
 {{- $agents = append $agents (dict "username" "intsec-sync" "name" "factory-semgrep-sync") -}}
 {{- end -}}
+{{- /* INTSEC only, with create and comment (files/itsaplan/bootstrap.py, INTSEC_AGENTS). */ -}}
+{{- if .Values.intsecAudit.enabled -}}
+{{- $audit := dict "username" (include "factory.intsecAuditAgentKey" .) "name" "Weekly INTSEC audit" -}}
+{{- if .Values.intsecTriage.enabled -}}
+{{- /* The triage's dismiss label: the one source for the bootstrap and the job. */ -}}
+{{- $_ := set $audit "labels" (list .Values.intsecTriage.dismissLabel) -}}
+{{- end -}}
+{{- $agents = append $agents $audit -}}
+{{- end -}}
+{{- /* HOME read and create only, for neutral fix tickets (bootstrap.py, FIX_AGENT). */ -}}
+{{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled -}}
+{{- $agents = append $agents (dict "username" (include "factory.intsecTriageFixAgentKey" .) "name" "Daily INTSEC triage") -}}
+{{- end -}}
 {{- toJson $agents -}}
 {{- end -}}
+
+{{/* The itsaplan agent of the weekly INTSEC audit (HOME-235). */}}
+{{- define "factory.intsecAuditAgentKey" -}}homelab-intsec{{- end }}
+
+{{/* The HOME itsaplan agent of the daily INTSEC triage (HOME-86). */}}
+{{- define "factory.intsecTriageFixAgentKey" -}}homelab-intsec-fix{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
 {{- define "factory.itsaplanKeep" -}}
@@ -159,4 +184,15 @@ volumeMounts:
     readOnly: true
   - name: state
     mountPath: /state
+{{- end }}
+
+{{/*
+"true" when the INTSEC sync reads Dependabot alerts: the flag is on and the
+GitHub App's id and installation id are set (dependabot-token.yaml).
+*/}}
+{{- define "factory.dependabotToken" -}}
+{{- $d := .Values.semgrepSync.dependabot }}
+{{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled $d.enabled (gt (int64 $d.appId) 0) (gt (int64 $d.installationId) 0) -}}
+true
+{{- end }}
 {{- end }}
