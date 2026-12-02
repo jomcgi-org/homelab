@@ -9,6 +9,8 @@
 #   KEEP_DAYS retention in days
 # The delete runs only after an upload succeeds, so the newest archive stays.
 set -eu
+data_dir=${DATA_DIR:-/data}
+tmp_dir=${TMPDIR:-/tmp}
 
 check() {
 	listing=$(tar -tzf "$1")
@@ -28,15 +30,15 @@ if [ "${1:-}" = restore ]; then
 		echo "no archive in garage:$BUCKET/$NAME/" >&2
 		exit 1
 	fi
-	rclone copyto "garage:$BUCKET/$NAME/$newest" /tmp/restore.tar.gz
-	check /tmp/restore.tar.gz
-	tar -xzf /tmp/restore.tar.gz -C /data
-	echo "restored $newest into /data"
+	rclone copyto "garage:$BUCKET/$NAME/$newest" "$tmp_dir/restore.tar.gz"
+	check "$tmp_dir/restore.tar.gz"
+	tar -xzf "$tmp_dir/restore.tar.gz" -C "$data_dir"
+	echo "restored $newest into $data_dir"
 	exit 0
 fi
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-archive="/tmp/$NAME-$stamp.tar.gz"
+archive="$tmp_dir/$NAME-$stamp.tar.gz"
 
 set -f
 excludes=""
@@ -44,7 +46,7 @@ for pattern in $EXCLUDES; do
 	excludes="$excludes --exclude $pattern"
 done
 # shellcheck disable=SC2086 # one word for each exclude option
-tar -czf "$archive" -C /data $excludes .
+tar -czf "$archive" -C "$data_dir" $excludes .
 set +f
 
 check "$archive"

@@ -25,7 +25,9 @@ py_test(
     name = "backup_test",
     srcs = ["backup_test.py"],
     data = [
+        "backup.sh",
         "backup.yaml",
+        "fake_rclone.sh",
         "home-assistant.yaml",
         "kustomization.yaml",
         "zigbee2mqtt.yaml",
