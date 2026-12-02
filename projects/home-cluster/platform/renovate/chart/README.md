@@ -1,7 +1,7 @@
 # Renovate
 
-BuildBuddy runs the daily scan at 12:00 UTC on the default branch. The factory
-Application retains the suspended weekly apko helper and its OnePasswordItem.
+The factory daily CronJob remains enabled through runner provisioning. The
+replacement BuildBuddy schedule targets 12:00 UTC on the mirror default branch.
 
 ## GitHub credential
 
@@ -18,7 +18,9 @@ alongside text fields `app-id` and `installation-id`, matching
 The weekly helper and external scan read the App key from Operator-generated
 Secret volumes. The external scan requires a separate BuildBuddy installation
 with a dedicated workflow executor. Connect it to a read-only mirror that
-receives only reviewed default-branch commits. Disable pull requests and
+has exactly one branch, `renovate-scan`, set as its default. Replicate only
+reviewed upstream main commits into that ref. A push to it matches no action
+in buildbuddy.yaml. Disable pull requests and
 restrict all ref writes to the default-branch replication service. Restrict
 ExecuteWorkflow and executor registration to the delivery operators. Shared
 homelab CI must have no access to the executor, its Docker socket, its mirror
@@ -37,6 +39,10 @@ socket only into that runner. Both action containers join the daemon pod's
 network namespace, so the same Cilium policy as the factory job controls DNS
 and HTTPS. Only the minting container mounts the App key. The scan receives
 the installation token and public author over stdin.
+
+Push a mirror update and confirm it starts no action. Verify that scheduled
+and manual dispatch select only `renovate`. Give the mirror no publishing
+credentials.
 
 Before cutover, confirm policy enforcement on the daemon pod, including a
 denied connection to an unlisted HTTPS destination and denial of port 80.
@@ -122,7 +128,10 @@ upstream redirect before proposing a narrower source addition.
 ## Verify one run
 
 After the action reaches the default branch and the isolated runner is ready,
-confirm Argo CD has pruned the daily CronJob and there is no scan in flight.
+confirm no factory scan is in flight and start the manual scan between factory
+runs, outside the 12:00 UTC trigger, with enough time for its 45-minute
+deadline. Enable RENOVATE_ISOLATED_RUNNER for the manual dispatch and
+disable it again before the daily trigger while the factory schedule exists.
 Use ExecuteWorkflow with action name `renovate`. Check the invocation and
 the resulting Python dependency PR for regenerated locks. Check that
 `PodsUnschedulable{namespace="renovate"}` is inactive.
@@ -141,7 +150,11 @@ gh api repos/jomcgi-org/homelab/pulls/<pr-number>/commits \
 Verify that each dependency PR has no auto-merge request and requires review
 and checks on its current head.
 
-Reverting restores the enabled daily CronJob on Argo CD sync. Decommission the
+Only after the delivery owner verifies an isolated scan and eligible Python PR,
+remove the daily CronJob and its scan-only templates in a separate reviewed
+change. Confirm Argo CD prunes the Job schedule and the namespace alert is
+inactive. Enable RENOVATE_ISOLATED_RUNNER for scheduled operation. To roll back, disable isolated dispatch and restore the factory
+CronJob through GitOps after any in-flight scan finishes. Decommission the
 external runner and its Operator item after any in-flight action finishes. Existing
 PRs survive rollback.
 

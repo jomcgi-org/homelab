@@ -1,3 +1,11 @@
+# Manual App runs on 2026-11-15 verified authentication, bot authorship and
+# signed commits (#8041). Set `suspend: true` to stop the scheduled writer.
+# Suspended from 2026-11-25 to 2026-11-29 while the 4 GiB request fit no node;
+# the nodes now have 48 to 64 GiB (HOME-953).
+suspend: false
+# Installation tokens last one hour, including init time and Job retries.
+activeDeadlineSeconds: 2700
+
 onepassword:
   itemPath: vaults/k8s-homelab/items/factory-renovate-gh-app
   secretName: factory-renovate-gh-app

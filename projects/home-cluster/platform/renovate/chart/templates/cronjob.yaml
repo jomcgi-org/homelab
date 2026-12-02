@@ -1,15 +1,19 @@
 {{- /* invariant: HOME-88-1 */ -}}
+{{- $jobs := dict "renovate" .Values }}
+{{- if (.Values.githubApp | default dict).enabled }}
+{{- $_ := set $jobs "renovate-apko-lock-maintenance" .Values.apkoLockMaintenance }}
+{{- end }}
+{{- range $name, $job := $jobs }}
+{{- with $ }}
 {{- $githubApp := .Values.githubApp | default dict }}
-{{- if $githubApp.enabled }}
-{{- $job := .Values.apkoLockMaintenance }}
-{{- if or (le (int $job.activeDeadlineSeconds) 0) (ge (int $job.activeDeadlineSeconds) 3600) }}
+{{- if and $githubApp.enabled (or (le (int $job.activeDeadlineSeconds) 0) (ge (int $job.activeDeadlineSeconds) 3600)) }}
 {{- fail "GitHub App Jobs require activeDeadlineSeconds between 1 and 3599" }}
 {{- end }}
 ---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: renovate-apko-lock-maintenance
+  name: {{ $name }}
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: renovate
@@ -44,6 +48,7 @@ spec:
             fsGroup: 12021
             seccompProfile:
               type: RuntimeDefault
+          {{- if $githubApp.enabled }}
           initContainers:
             - name: github-app-token
               image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
@@ -77,8 +82,12 @@ spec:
                   readOnly: true
                 - name: github-token
                   mountPath: /var/run/renovate-token
+          {{- end }}
           containers:
             - name: renovate
+              {{- if eq $name "renovate" }}
+              {{- include "renovate.container" . | nindent 14 }}
+              {{- else }}
               image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               args: ["/bin/bash", "/opt/renovate-apko/maintain.sh"]
@@ -103,7 +112,9 @@ spec:
                   readOnly: true
                 - name: workspace
                   mountPath: /tmp
+              {{- end }}
           volumes:
+            {{- if $githubApp.enabled }}
             - name: github-app
               secret:
                 secretName: {{ .Values.onepassword.secretName }}
@@ -119,10 +130,14 @@ spec:
               emptyDir:
                 medium: Memory
                 sizeLimit: 1Mi
+            {{- end }}
+            {{- if ne $name "renovate" }}
             - name: script
               configMap:
                 name: renovate-apko-lock-maintenance
+            {{- end }}
             - name: workspace
               emptyDir:
-                sizeLimit: {{ $job.workspaceSizeLimit }}
+                sizeLimit: {{ $job.workspaceSizeLimit | default .Values.workspace.sizeLimit }}
+{{- end }}
 {{- end }}
