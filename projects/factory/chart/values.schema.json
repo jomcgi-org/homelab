@@ -488,11 +488,12 @@
           }
         },
         "claude": {
-          "description": "Default-off OAuth relay, restricted to allowlisted Claude Code actors.",
+          "description": "Default-off Claude relay, restricted to allowlisted Claude Code actors.",
           "type": "object",
           "additionalProperties": false,
           "required": ["enabled", "itemPath", "modelAllowlist"],
           "properties": {
+            "apiKeyMode": { "type": "boolean" },
             "enabled": {
               "type": "boolean"
             },

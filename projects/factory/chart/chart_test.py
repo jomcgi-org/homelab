@@ -4396,3 +4396,38 @@ def test_the_agent_node_label_is_one_setting() -> None:
     )
     browser = _one(docs, "Deployment", "browser-mcp")
     assert "affinity" not in browser["spec"]["template"]["spec"]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_claude_api_key_projection(enabled: bool) -> None:
+    docs = _render(
+        [
+            "broker.claude.enabled=true",
+            f"broker.claude.apiKeyMode={str(enabled).lower()}",
+        ]
+    )
+    secret = "factory-anthropic-api"
+    broker = _in(docs, "Deployment", "factory", "factory-broker")
+    for doc in docs:
+        if secret not in yaml.safe_dump(doc):
+            continue
+        assert enabled
+        assert doc == broker or doc["kind"] in ("OnePasswordItem", "ConfigMap")
+    if enabled:
+        item = _in(docs, "OnePasswordItem", "factory", secret)
+        assert item["spec"]["itemPath"] == f"vaults/k8s-homelab/items/{secret}"
+        pod = broker["spec"]["template"]["spec"]
+        volume = next(
+            v for v in pod["volumes"] if v.get("secret", {}).get("secretName") == secret
+        )
+        assert volume["secret"]["items"] == [{"key": "api-key", "path": "api-key"}]
+        assert {
+            "name": volume["name"],
+            "mountPath": f"/etc/{secret}",
+            "readOnly": True,
+        } in pod["containers"][0]["volumeMounts"]
+        config = yaml.safe_load(
+            _in(docs, "ConfigMap", "factory", "factory-broker")["data"]["config.yaml"]
+        )
+        assert config["claude"]["apiKeyMode"] is True
+        assert config["claude"]["tokenFile"] == f"/etc/{secret}/api-key"
