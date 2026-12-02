@@ -305,6 +305,9 @@ func (e *Engine) sessionActivity(ctx context.Context, b *Binding, s *kagent.Sess
 			open = true
 			if now.Sub(at) < e.stuckAfter() {
 				running = true
+				// The sweep keeps this session: name the task that holds it.
+				l.InfoContext(ctx, "an open task keeps a review session", "context_id", s.ID, "session", s.Name,
+					"task", t.ID, "state", t.Status.State, "timestamp", t.Status.Timestamp, "session_state", s.State)
 			}
 		}
 	}
