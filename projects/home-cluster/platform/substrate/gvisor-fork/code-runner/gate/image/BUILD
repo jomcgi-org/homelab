@@ -20,7 +20,7 @@ apko_image(
     name = "image",
     # amd64 only: see the `arm64` arg in apko_image.bzl.
     arm64 = False,
-    config = "apko.yaml",
+    config = "//projects/home-cluster/platform/substrate/egress-scan/gate/image:apko.yaml",
     contents = "@egress_scan_engine_gate_lock//:contents",
     tars = [
         ":engine_gate_tar_amd64",
