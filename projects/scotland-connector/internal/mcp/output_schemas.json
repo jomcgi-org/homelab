@@ -748,7 +748,7 @@
           },
           "distance_km": {
             "type": "number",
-            "maximum": 1
+            "minimum": 0
           },
           "evidence": {
             "type": "object",
