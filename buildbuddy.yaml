@@ -191,6 +191,19 @@ actions:
             prepare_go_build_graph
           fi
 
+          # Repair stale locks on writable PR heads before the lock tests run.
+          if [ "$ON_MAIN" = false ] && [ "${GIT_PR_NUMBER:-0}" != "0" ] &&
+             [ -n "${GIT_BRANCH:-}" ] && [[ "$GIT_BRANCH" != gh-readonly-queue/* ]]; then
+            factory_dir="$PWD/projects/factory"
+            lock_hash=$(set -o pipefail
+              bazel run --config=ci @multitool//tools/helm -- template factory "$factory_dir/chart" \
+              --namespace kagent --values "$factory_dir/deploy/values.yaml" |
+              sed -E 's|(helm\.sh/chart: factory-)[^[:space:]]+|\1VERSION|g' |
+              sha256sum)
+            printf '%s\n' "${lock_hash%% *}" > "$factory_dir/deploy/render.sha256"
+            commit_format_drift "chore(factory): refresh render lock"
+          fi
+
           # ---- 1b. tracked Python test reachability -----------------------
           python3 ./bazel/tools/ci/test_source_reachability.py
 

@@ -341,11 +341,8 @@ def test_deploy_values_render_is_locked() -> None:
     got = hashlib.sha256(rendered.encode()).hexdigest()
     want = _RENDER_LOCK.read_text().strip()
     assert got == want, (
-        "the deploy values' render changed; if that is intended, write the new "
-        "hash to projects/factory/deploy/render.sha256: helm template factory "
-        "projects/factory/chart -n kagent -f projects/factory/deploy/values.yaml "
-        "| sed -E 's|(helm\\.sh/chart: factory-)[^[:space:]]+|\\1VERSION|' "
-        f"| sha256sum (got {got})"
+        f"deploy values render to {got}, expected {want}. "
+        "CI refreshes the lock on writable PR branches."
     )
 
 
