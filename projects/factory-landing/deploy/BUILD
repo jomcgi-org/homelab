@@ -29,3 +29,8 @@ filegroup(
     ],
     visibility = ["//projects:__pkg__"],
 )
+
+exports_files(
+    ["namespace.yaml"],
+    visibility = ["//bazel/helm/content_rules:__pkg__"],
+)

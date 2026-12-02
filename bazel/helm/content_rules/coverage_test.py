@@ -62,12 +62,16 @@ def test_restricted_application_namespaces_enforce():
         # Storyboard shares the factory platform namespace.
         if spec["destination"]["namespace"] == "factory":
             continue
-        labels = (
-            spec.get("syncPolicy", {})
-            .get("managedNamespaceMetadata", {})
-            .get("labels", {})
-        )
+        if spec["destination"]["namespace"] == "factory-landing":
+            with open(os.environ["LANDING_NAMESPACE"]) as f:
+                namespace = yaml.safe_load(f)
+            assert namespace["kind"] == "Namespace"
+            assert namespace["metadata"]["name"] == spec["destination"]["namespace"]
+            labels = namespace["metadata"]["labels"]
+        else:
+            policy = spec["syncPolicy"]
+            assert "CreateNamespace=true" in policy.get("syncOptions", []), path
+            labels = policy.get("managedNamespaceMetadata", {}).get("labels", {})
         prefix = "pod-security.kubernetes.io/"
-        if labels.get(prefix + "warn") == "restricted":
-            assert labels.get(prefix + "enforce") == "restricted", path
-            assert labels.get(prefix + "enforce-version") == "latest", path
+        assert labels.get(prefix + "enforce") == "restricted", path
+        assert labels.get(prefix + "enforce-version") == "latest", path

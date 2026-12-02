@@ -55,10 +55,14 @@ py_test(
 py_test(
     name = "coverage_test",
     srcs = ["coverage_test.py"],
-    data = ["//projects:factory_kustomization"] + APPLICATION_MANIFESTS,
+    data = [
+        "//projects:factory_kustomization",
+        "//projects/factory-landing/deploy:namespace.yaml",
+    ] + APPLICATION_MANIFESTS,
     env = {
         "APPLICATION_MANIFESTS": " ".join(["$(rootpath {})".format(m) for m in APPLICATION_MANIFESTS]),
         "APPLICATIONS": " ".join(APPLICATIONS),
+        "LANDING_NAMESPACE": "$(rootpath //projects/factory-landing/deploy:namespace.yaml)",
         "KUSTOMIZATION": "$(rootpath //projects:factory_kustomization)",
     },
     deps = [

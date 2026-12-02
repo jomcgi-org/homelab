@@ -15,6 +15,12 @@ spec:
     server: https://kubernetes.default.svc
     namespace: capacity-forecast
   syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/warn: restricted
+        pod-security.kubernetes.io/audit: restricted
     automated:
       prune: true
       selfHeal: true
