@@ -17,6 +17,17 @@ postgres:
           cnpg.io/cluster: kagent-pg
     port: 5432
 
+# The kagent controller sends relayed Codex harness spans to the trace
+# gateway (kagent.config.runtimeDefaults.traceRelay, HOME-862). Actor pods
+# get no route to it.
+networkPolicy:
+  otlp:
+    endpoints:
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: otel-collector
+          app.kubernetes.io/name: otel-collector
+    port: 4317
+
 # The credential broker (projects/factory/broker): relays the Codex harness's
 # model calls with its own grant, and mints tokens from the jomcgi-factory
 # GitHub App (installed on jomcgi-org/homelab only). Its 1Password item is an
@@ -81,9 +92,9 @@ kagent:
   controller:
     metrics:
       enabled: true
-    # kagent v1.0.1 built from jomcgi-org/kagent commit ce4e068bc4a0
-    # (branch jomcgi/codex-6.2, build run
-    # https://github.com/jomcgi-org/kagent/actions/runs/46127430919). Commit
+    # kagent v1.0.1 built from jomcgi-org/kagent commit 3f2b3d0a5dc5
+    # (jomcgi-org/kagent#14 on jomcgi/codex-6.2, build run
+    # https://github.com/jomcgi-org/kagent/actions/runs/46858964814). Commit
     # 2c2fc329a8d8 sets PinnedCodexVersion and the harness Dockerfile to Codex
     # 0.169.1, the first stable Codex whose bundled catalogue has
     # gpt-6.2-astra and gpt-6.2-sol (agents.*.model below). Upstream kagent
@@ -114,10 +125,15 @@ kagent:
     # Commit ce4e068bc4a0 (jomcgi-org/kagent#8) adds Harness
     # spec.hermes.memory: the runner syncs Hermes' MEMORY.md and USER.md
     # with the notes vault through that RemoteMCPServer (HOME-921).
+    # Commits after it to 123b5c402250 (#9 to #13) change only the Hermes
+    # runner and the shared image-part check. Commit 3f2b3d0a5dc5
+    # (jomcgi-org/kagent#14) adds runtimeDefaults.traceRelay (below): the
+    # Codex harness sends its spans to the controller, which re-exports an
+    # allowlisted copy (HOME-862).
     image:
       registry: ghcr.io
       repository: jomcgi-org/kagent/controller
-      tag: 1.0.1-jomcgi.ce4e068bc4a0@sha256:7c05bb74d95c5b80ad48abc139d5cce96bd3436fefb36db62c36840c8bf3a5c1
+      tag: 1.0.1-jomcgi.3f2b3d0a5dc5@sha256:6cc0db631eed27a8f6b190ed22a76aa5c1a7e60c266dcd0b5e7f707997d1687d
   # The UI peaked at 4Mi over two days (2026-11-16) against the chart's
   # 256Mi request.
   ui:
@@ -131,11 +147,22 @@ kagent:
     # 0.169.1 in place of 0.161.0. The controller starts only when `release`
     # equals its own version, so it names the fork build, not 1.0.1.
     harnessImages:
-      release: 1.0.1-jomcgi.ce4e068bc4a0
-      codex: ghcr.io/jomcgi-org/kagent/codex-harness@sha256:e6e89c4783b16d21e8bea8875ff9ea65ac010ed082f0e9bb2eeea6f29d40f887
+      release: 1.0.1-jomcgi.3f2b3d0a5dc5
+      codex: ghcr.io/jomcgi-org/kagent/codex-harness@sha256:407249f91ba0041dae48a4755c81fc5c93d9dc44ec23ee17c41dfa56ea1ca903
     runtimeDefaults:
       cpu: "4"
       memory: 8Gi
+      # Codex harnesses send their spans to the controller over their control
+      # plane route. The controller keeps allowlisted attributes, sets
+      # service.name, and exports them to the trace gateway (Joe, 2026-12-02,
+      # HOME-862). Runtime telemetry stays empty, so actors get no collector
+      # route. Set enabled to false to stop the relay.
+      traceRelay:
+        enabled: true
+        exporter:
+          endpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
+          protocol: grpc
+        serviceName: kagent-harness
     # kagent reviews the connector's ServiceAccount token under this
     # authority, which is part of its principal ID: changing it loses the
     # connector's sessions.
