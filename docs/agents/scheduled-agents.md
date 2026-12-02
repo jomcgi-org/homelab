@@ -298,9 +298,11 @@ their sequences rather than proposing a rewrite
 | Strict config | Unknown/duplicate keys, extra documents, invalid durations, overlapping identities and excessive permissions cannot become permissive defaults. Explicit empty lists keep their meaning. | Fuzz connector/reviewer/broker parsing and mutate valid fixtures. Require semantic reject/accept properties as well as no panic. |
 | GraphQL and A2A | Partial data with errors, missing objects, wrong IDs, unknown task states, truncation and incomplete pagination cannot grant merge permission or prove cessation. | Fuzz HTTP fake-server envelopes and call-site properties; retain minimized failures in CI. Weekly longer runs use new protocol versions and corpus seeds. |
 
-Reuse [TLC infrastructure](https://github.com/jomcgi-org/homelab/blob/hub-final/bazel/tla/tlc_test.sh) and
-[EmberVM specs](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/embervm/specs/BUILD). Tag `hub-final`
-keeps the specs. [oom-inference's verification](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/oom-inference/specs/README.md)
+The [connector specs](../../projects/factory/connector/specs/README.md)
+hold the first model, for the work item, run and attempt row, with its
+[Go replay](../../projects/factory/connector/dispatch/writer_replay_test.go)
+(HOME-1357). [`tlc_test`](../../bazel/tla/defs.bzl) runs TLC as a Bazel test.
+[oom-inference's verification](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/oom-inference/specs/README.md)
 already separates small CI models and larger runs with broken mutants.
 Choose TLA+ first; a Quint migration needs a demonstrated modelling or
 maintenance benefit. A deliberately broken writer, stale approval, omitted
@@ -318,8 +320,8 @@ Fingerprint `invariant:<subsystem>:<invariant-id>:<cause>`; two proposals
 with replayable seeds or an exact coverage gap. Success requires a reproducer
 and an accepted CI regression or model invariant. Stop the analyst after
 four runs with neither; retain CI. Prerequisites beyond #7935 are the
-models, fuzz/property harnesses, redacted state collector and isolated
-runner. Risks are abstract proofs mistaken for implementation proofs,
+remaining models, fuzz/property harnesses, redacted state collector and
+isolated runner. Risks are abstract proofs mistaken for implementation proofs,
 incomplete snapshots, untrusted corpus text and duplication of known issues.
 
 ### 5. Find upgrade and vulnerability work Renovate misses

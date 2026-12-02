@@ -94,6 +94,7 @@ go_test(
         "triage_queue_test.go",
         "usage_test.go",
         "workers_test.go",
+        "writer_replay_test.go",
     ],
     data = ["@postgres_test//:postgres"],
     embed = [":dispatch"],
