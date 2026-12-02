@@ -277,7 +277,7 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	if cmp.AheadBy == 0 {
 		e.m.PullRequests.WithLabelValues("no_commits").Inc()
-		followup, err := e.st.ActivationFollowup(ctx, wi.IssueID)
+		followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID)
 		if err != nil {
 			return nil, err
 		}
