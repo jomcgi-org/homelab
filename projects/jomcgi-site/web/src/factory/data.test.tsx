@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createLoader, entryOf, fillStats, retry } from "./data";
+import { concurrency, createLoader, entryOf, fillStats, retry } from "./data";
 import {
   fixtureFiles,
   fixtureManifest,
@@ -251,7 +251,7 @@ it("gives up after the last wait and reports the record as not loaded", async ()
   expect(fetch.mock.calls.filter(([url]) => url === busy)).toHaveLength(2);
 });
 
-it("never has more than six object reads in flight", async () => {
+it("never has more object reads in flight than the limit", async () => {
   const files = fixtureFiles();
   const manifest = fixtureManifest();
   const issues = Object.fromEntries(
@@ -279,6 +279,6 @@ it("never has more than six object reads in flight", async () => {
     "/factory",
   );
   expect(Object.keys(snapshot.issues)).toHaveLength(40);
-  expect(most).toBe(6);
+  expect(most).toBe(concurrency);
   vi.unstubAllGlobals();
 });
