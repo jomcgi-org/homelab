@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 PROJECT = "/projects/INTSEC"
 REPO = "jomcgi-org/homelab"
@@ -31,6 +31,34 @@ ECOSYSTEMS = {
 def ecosystem(name):
     name = str(name or "").lower()
     return ECOSYSTEMS.get(name, name)
+
+
+def package(ecosystem_name, name):
+    """The package part of the match key: PEP 503 names for pypi."""
+    name = str(name).lower()
+    return re.sub(r"[-_.]+", "-", name) if ecosystem_name == "pypi" else name
+
+
+class NoRedirect(HTTPRedirectHandler):
+    """Refuse redirects: urllib keeps the Authorization header across hosts."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def github_client(token):
+    opener = build_opener(NoRedirect)
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + token,
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    def github(url):
+        with opener.open(Request(url, headers=headers), timeout=30) as reply:
+            return json.load(reply), reply.headers.get("Link", "")
+
+    return github
 
 
 def request(url, headers, method="GET", body=None):
@@ -128,10 +156,11 @@ def snapshot(get, deployment, deployment_id, advisories=None):
                     and dependency.get("package")
                     and row.get("vulnerability_identifier")
                 ):
+                    name = ecosystem(dependency.get("ecosystem"))
                     advisories.add(
                         (
-                            ecosystem(dependency.get("ecosystem")),
-                            str(dependency["package"]).lower(),
+                            name,
+                            package(name, dependency["package"]),
                             str(row["vulnerability_identifier"]).strip().upper(),
                         )
                     )
@@ -229,12 +258,13 @@ def dependabot(github, advisories):
             if not GHSA.fullmatch(ghsa):
                 raise ValueError("unexpected GHSA ID")
             dependency = alert["dependency"]
-            package = dependency["package"]
+            found = dependency["package"]
             ids = {ghsa.upper()} | {
                 str(i["value"]).strip().upper()
                 for i in advisory.get("identifiers") or []
             }
-            name = ecosystem(package["ecosystem"]), str(package["name"]).lower()
+            kind = ecosystem(found["ecosystem"])
+            name = kind, package(kind, found["name"])
             severity = str(
                 (alert.get("security_vulnerability") or {}).get("severity")
                 or advisory.get("severity")
@@ -244,7 +274,7 @@ def dependabot(github, advisories):
             entry = {
                 "alert": int(alert["number"]),
                 "ecosystem": name[0],
-                "package": package["name"],
+                "package": found["name"],
                 "manifest": dependency.get("manifest_path") or "(path unavailable)",
                 "severity": severity,
             }
@@ -480,8 +510,11 @@ def sync(get, deployment, plan, alert, auth_marker, github=None):
     # With github unset (the chart flag off), Dependabot is never fetched, so
     # its issues are never written or closed. A failed fetch adds no rows and
     # leaves Dependabot out of the missing pass, so it closes nothing.
+    # An empty Supply Chain answer would leave every alert unmatched: each
+    # one would get an issue that the next full answer closes. So Dependabot
+    # is skipped for that run (no create, reopen or close).
     complete, failed = (), None
-    if github is not None:
+    if github is not None and advisories:
         try:
             alerts = dependabot(github, advisories)
         except Exception as error:
@@ -506,15 +539,7 @@ if __name__ == "__main__":
 
     github = None
     if os.environ.get("DEPENDABOT_TOKEN"):
-        github_headers = {
-            "Accept": "application/vnd.github+json",
-            "Authorization": "Bearer " + os.environ["DEPENDABOT_TOKEN"],
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-
-        def github(url):
-            with urlopen(Request(url, headers=github_headers), timeout=30) as reply:
-                return json.load(reply), reply.headers.get("Link", "")
+        github = github_client(os.environ["DEPENDABOT_TOKEN"])
 
     def itsaplan(path, method="GET", body=None):
         return request(

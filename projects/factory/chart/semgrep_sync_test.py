@@ -532,6 +532,15 @@ def sca_row(number, identifier="CVE-2026-0001", **values):
     )
 
 
+def unrelated():
+    # A Supply Chain row on another package: it covers no alert here.
+    return sca_row(
+        9,
+        reachability="unreachable",
+        found_dependency={"package": "other", "ecosystem": "npm"},
+    )
+
+
 def semgrep_get(data):
     def get(path):
         query = parse_qs(urlsplit(path).query)
@@ -607,7 +616,7 @@ def test_semgrep_and_dependabot_pair_gives_one_issue(mirror, semgrep_row):
 
 def test_unmatched_high_alert_gives_one_issue_per_advisory(mirror):
     board = human_board()
-    data = {"sast": [], "sca": [], "secrets": []}
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
     alerts = [
         alert(1),
         alert(2, manifest_path="tools/requirements.txt"),
@@ -639,7 +648,7 @@ def test_unmatched_high_alert_gives_one_issue_per_advisory(mirror):
 
 def test_dependabot_issue_closes_when_fixed_or_covered(mirror):
     board = human_board()
-    data = {"sast": [], "sca": [], "secrets": []}
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
     mirror(data, board, github_api([alert(1), alert(2, manifest_path="b.txt")]))
     issue = board.issues[1]
     assert issue["columnId"] == 1
@@ -669,7 +678,7 @@ def test_dependabot_issue_closes_when_fixed_or_covered(mirror):
 )
 def test_failed_github_fetch_closes_nothing(mirror, failure):
     board = human_board()
-    data = {"sast": [], "sca": [], "secrets": []}
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
     mirror(data, board, github_api([alert(1)]))
     issue = board.issues[1]
     data["sast"] = [row(7)]
@@ -682,7 +691,7 @@ def test_failed_github_fetch_closes_nothing(mirror, failure):
 
 def test_flag_off_never_fetches_or_closes_dependabot_issues(mirror):
     board = human_board()
-    data = {"sast": [row(7)], "sca": [], "secrets": []}
+    data = {"sast": [row(7)], "sca": [unrelated()], "secrets": []}
     mirror(data, board, github_api([alert(1)]))
     issue = board.issues[1]
     assert mirror(data, board, None)["removed"] == 0
@@ -740,3 +749,80 @@ def test_ecosystem_names_match_semgrep(dependabot, semgrep):
     )
     # Covered: the group's issue is closed, or never filed.
     assert found["dependabot/GHSA-2222-3333-4444"][0] is True
+
+
+def test_empty_supply_chain_answer_skips_dependabot(mirror):
+    board = human_board()
+    data = {"sast": [], "sca": [unrelated()], "secrets": []}
+    mirror(data, board, github_api([alert(1)]))
+    issue = board.issues[1]
+    # Supply Chain returns no rows: no alert counts as unmatched, and the
+    # Dependabot issue neither closes nor gets a twin.
+    data["sca"] = []
+    github = github_api([alert(1), alert(2, ghsa="GHSA-5555-6666-7777")])
+    assert mirror(data, board, github)["removed"] == 0
+    assert github.calls == []
+    assert issue["columnId"] == 1 and len(board.issues) == 2
+
+
+def test_pypi_names_match_after_pep_503_normalisation():
+    covered = {("pypi", "zope-interface", "CVE-2026-0001")}
+    for name in ("Zope.Interface", "zope__interface", "zope-_.interface"):
+        found = module["dependabot"](
+            lambda url: ([alert(1, ecosystem="pip", name=name)], ""), covered
+        )
+        assert found["dependabot/GHSA-2222-3333-4444"][0] is True
+    assert module["package"]("pypi", "Zope_.Interface") == "zope-interface"
+    # Other ecosystems keep their separators.
+    assert module["package"]("npm", "Lodash.Merge") == "lodash.merge"
+    advisories = set()
+    data = {
+        "sast": [],
+        "sca": [
+            sca_row(
+                4, found_dependency={"package": "Zope.Interface", "ecosystem": "pypi"}
+            )
+        ],
+        "secrets": [],
+    }
+    module["snapshot"](semgrep_get(data), "org", 17, advisories)
+    assert advisories == {("pypi", "zope-interface", "CVE-2026-0001")}
+
+
+def test_github_client_refuses_redirects():
+    import http.server
+    import threading
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                return
+            body = b"[]"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        github = module["github_client"]("example")
+        base = f"http://127.0.0.1:{server.server_port}"
+        assert github(base + "/ok") == ([], "")
+        with pytest.raises(module["HTTPError"]) as raised:
+            github(base + "/start")
+        assert raised.value.code == 302
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [path for path, _ in seen] == ["/ok", "/start"]
+    assert seen[0][1] == "Bearer example"
