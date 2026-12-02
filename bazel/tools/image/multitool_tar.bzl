@@ -16,8 +16,8 @@ _PLATFORMS = {
 
 def _tool_src(hub_name, tool_name, os, cpu):
     """Returns the label for a multitool per-platform binary."""
-    return "@{hub}.{tool}.{os}_{cpu}//tools/{tool}:{os}_{cpu}_executable".format(
-        hub = hub_name,
+    return "@@{hub}.{tool}.{os}_{cpu}//tools/{tool}:{os}_{cpu}_executable".format(
+        hub = Label("@%s//:BUILD.bazel" % hub_name).repo_name,
         tool = tool_name,
         os = os,
         cpu = cpu,

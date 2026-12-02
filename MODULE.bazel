@@ -14,7 +14,7 @@ bazel_lib.jq()
 use_repo(bazel_lib, "jq_linux_amd64", "jq_toolchains")
 
 bazel_dep(name = "buildifier_prebuilt", version = "8.2.0.2")
-bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "bazel_skylib_gazelle_plugin", version = "1.8.2")
 bazel_dep(name = "rules_multitool", version = "1.9.0")
 bazel_dep(name = "bazelrc-preset.bzl", version = "1.5.0")
@@ -64,7 +64,7 @@ single_version_override(
 
 bazel_dep(name = "rules_multirun", version = "0.13.0")
 bazel_dep(name = "tar.bzl", version = "0.6.0")
-bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.17")
 bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4")
 
@@ -318,55 +318,7 @@ use_repo(buildbuddy, "buildbuddy_toolchain")
 
 multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
 multitool.hub(lockfile = "//bazel/tools:tools.lock.json")
-use_repo(
-    multitool,
-    "multitool",
-    # Per-platform repos for tools packaged into the OCI tools image.
-    # These are internal repos created by rules_multitool for each tool+platform
-    # combination, needed by multitool_tar.bzl to package platform-specific binaries.
-    "multitool.argocd.linux_arm64",
-    "multitool.argocd.linux_x86_64",
-    "multitool.argocd.macos_arm64",
-    "multitool.bb.linux_arm64",
-    "multitool.bb.linux_x86_64",
-    "multitool.bb.macos_arm64",
-    "multitool.buildifier.linux_arm64",
-    "multitool.buildifier.linux_x86_64",
-    "multitool.buildifier.macos_arm64",
-    "multitool.buildozer.linux_arm64",
-    "multitool.buildozer.linux_x86_64",
-    "multitool.buildozer.macos_arm64",
-    "multitool.claude.linux_arm64",
-    "multitool.claude.linux_x86_64",
-    "multitool.claude.macos_arm64",
-    "multitool.crane.linux_arm64",
-    "multitool.crane.linux_x86_64",
-    "multitool.crane.macos_arm64",
-    "multitool.gh.linux_arm64",
-    "multitool.gh.linux_x86_64",
-    "multitool.gh.macos_arm64",
-    "multitool.gofumpt.linux_arm64",
-    "multitool.gofumpt.linux_x86_64",
-    "multitool.gofumpt.macos_arm64",
-    "multitool.helm.linux_arm64",
-    "multitool.helm.linux_x86_64",
-    "multitool.helm.macos_arm64",
-    "multitool.kind.linux_arm64",
-    "multitool.kind.linux_x86_64",
-    "multitool.kind.macos_arm64",
-    "multitool.op.linux_arm64",
-    "multitool.op.linux_x86_64",
-    "multitool.op.macos_arm64",
-    "multitool.ruff.linux_arm64",
-    "multitool.ruff.linux_x86_64",
-    "multitool.ruff.macos_arm64",
-    "multitool.shellcheck.linux_arm64",
-    "multitool.shellcheck.linux_x86_64",
-    "multitool.shellcheck.macos_arm64",
-    "multitool.shfmt.linux_arm64",
-    "multitool.shfmt.linux_x86_64",
-    "multitool.shfmt.macos_arm64",
-)
+use_repo(multitool, "multitool")
 
 #########################
 # Go
@@ -379,9 +331,6 @@ go_sdk.nogo(nogo = "//bazel/tools/lint:nogo")
 
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
-
-# The guest runs the same bzlmod repository mapping as //:gazelle.
-use_repo(go_deps, "bazel_gazelle_go_repository_config")
 
 # Fix for konnectivity-client proto generation issue
 # Use the upstream BUILD files instead of gazelle-generated ones
@@ -559,7 +508,7 @@ oci.pull(
     image = "ghcr.io/jomcgi-org/kagent/codex-harness",
     platforms = ["linux/amd64"],
 )
-use_repo(oci, "factory_codex_upstream_linux_amd64")
+use_repo(oci, "factory_codex_upstream", "factory_codex_upstream_linux_amd64")
 
 # The INTSEC audit image's tools (projects/factory/harness/claude, HOME-235):
 # Python, the Go release go.mod names, and a Go module proxy directory for
@@ -660,7 +609,7 @@ oci.pull(
     image = "ghcr.io/jomcgi-org/kagent/hermes-runner",
     platforms = ["linux/amd64"],
 )
-use_repo(oci, "hermes_runner_linux_amd64")
+use_repo(oci, "hermes_runner", "hermes_runner_linux_amd64")
 
 #########################
 # PostgreSQL test fixtures — extract PG16 + pgvector binaries from OCI
