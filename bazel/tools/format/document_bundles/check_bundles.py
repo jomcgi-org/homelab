@@ -249,10 +249,24 @@ def main():
         if p.suffix == ".md"
         and (p.parts[0] == config["scope"] or str(p) in config["templates"])
     }
+    errors = validate(config, files, docs)
+    include = "Includes: projects/home-cluster/platform/REVIEW.md"
+    application = re.compile(r"^kind:[ \t]+Application[ \t]*(?:#.*)?$", re.MULTILINE)
+    reviews = {
+        PurePosixPath(*p.parts[:2]) / "REVIEW.md"
+        for p in files
+        if len(p.parts) >= 3
+        and p.parts[0] == "projects"
+        and p.suffix in {".yaml", ".yml"}
+        and application.search(Path(p).read_text())
+    }
+    for review in reviews:
+        if include not in docs.get(review, "").splitlines():
+            errors[review].append(f"missing {include}")
     exemptions = Path("bazel/tools/format/document_bundles/exemptions.txt")
     errors = list(
         report(
-            validate(config, files, docs),
+            errors,
             set(filter(None, exemptions.read_text().splitlines())),
         )
     )
