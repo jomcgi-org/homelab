@@ -96,9 +96,8 @@ kagent:
   controller:
     metrics:
       enabled: true
-    # kagent v1.0.1 built from jomcgi-org/kagent commit 3f2b3d0a5dc5
-    # (jomcgi-org/kagent#14 on jomcgi/codex-6.2, build run
-    # https://github.com/jomcgi-org/kagent/actions/runs/46858964814). Commit
+    # kagent v1.0.1 built from jomcgi-org/kagent commit 8ca835bb6927
+    # (jomcgi-org/kagent#16 on 3f2b3d0a5dc5, jomcgi/codex-6.2). Commit
     # 2c2fc329a8d8 sets PinnedCodexVersion and the harness Dockerfile to Codex
     # 0.169.1, the first stable Codex whose bundled catalogue has
     # gpt-6.2-astra and gpt-6.2-sol (agents.*.model below). Upstream kagent
@@ -133,11 +132,19 @@ kagent:
     # runner and the shared image-part check. Commit 3f2b3d0a5dc5
     # (jomcgi-org/kagent#14) adds runtimeDefaults.traceRelay (below): the
     # Codex harness sends its spans to the controller, which re-exports an
-    # allowlisted copy (HOME-862).
+    # allowlisted copy (HOME-862); build run
+    # https://github.com/jomcgi-org/kagent/actions/runs/46858964814. Commit
+    # 8ca835bb6927 (jomcgi-org/kagent#16, build run
+    # https://github.com/jomcgi-org/kagent/actions/runs/46940469147) sets
+    # PinnedClaudeVersion and the Claude harness Dockerfile to Claude
+    # Code 2.1.329: 2.1.285 cannot call claude-mythos-5-2 (HOME-235). The
+    # controller writes that pin into each Claude actor's config (strict), so
+    # every Claude Harness image must hold 2.1.329 (harnessImages.claude and
+    # discord.explorer.harnessImage below).
     image:
       registry: ghcr.io
       repository: jomcgi-org/kagent/controller
-      tag: 1.0.1-jomcgi.3f2b3d0a5dc5@sha256:6cc0db631eed27a8f6b190ed22a76aa5c1a7e60c266dcd0b5e7f707997d1687d
+      tag: 1.0.1-jomcgi.8ca835bb6927@sha256:cc4672f40131b8441b01db346e5f62fd6e341f028a80ac8752a37aeacdd2ecd8
   # The UI peaked at 4Mi over two days (2026-11-16) against the chart's
   # 256Mi request.
   ui:
@@ -147,12 +154,14 @@ kagent:
   # Every agent runtime's limits, the codex agent's size (kagent 1.0.1 sets
   # one for all Agents).
   config:
-    # The Codex harness from the same fork build as the controller: Codex
-    # 0.169.1 in place of 0.161.0. The controller starts only when `release`
-    # equals its own version, so it names the fork build, not 1.0.1.
+    # The Codex harness from fork build 3f2b3d0a5dc5: Codex 0.169.1 in place
+    # of 0.161.0. The Claude harness from the controller's fork build: Claude
+    # Code 2.1.329 in place of 2.1.285. The controller starts only when
+    # `release` equals its own version, so it names the fork build, not 1.0.1.
     harnessImages:
-      release: 1.0.1-jomcgi.3f2b3d0a5dc5
+      release: 1.0.1-jomcgi.8ca835bb6927
       codex: ghcr.io/jomcgi-org/kagent/codex-harness@sha256:407249f91ba0041dae48a4755c81fc5c93d9dc44ec23ee17c41dfa56ea1ca903
+      claude: ghcr.io/jomcgi-org/kagent/claude-harness@sha256:ab29129ca8bd3b91bc021d07e2a05bd2462a3773ff64e376f39c68d3020f6b0a
     runtimeDefaults:
       cpu: "4"
       memory: 8Gi
@@ -728,9 +737,10 @@ discord:
   # continues research with fenced explore blocks.
   explorer:
     enabled: true
-    # The Claude harness image from projects/factory/harness/claude (2026-11-25
-    # build).
-    harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:ff770f2257b0ec50539e758043833b795d9caed5402d2e1bf4a3a35d15535009 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+    # kagent's Claude harness (kagent.config.harnessImages.claude): Claude
+    # Code 2.1.329, which the controller's strict pin requires. The research
+    # needs git only, not the private audit image's tools.
+    harnessImage: ghcr.io/jomcgi-org/kagent/claude-harness@sha256:ab29129ca8bd3b91bc021d07e2a05bd2462a3773ff64e376f39c68d3020f6b0a # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # The homelab server's Hermes agent (HOME-907): a persistent session that
   # suspends when idle. It answers Joe's tags in every server, in its one
   # session, in place of Bosun (Joe, 2026-11-27, HOME-909). Bosun's Agent
