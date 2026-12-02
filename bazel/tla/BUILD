@@ -28,3 +28,10 @@ sh_test(
     args = ["$(rootpath :tlc.sh)"],
     data = [":tlc.sh"],
 )
+
+bzl_library(
+    name = "defs",
+    srcs = ["defs.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["@rules_shell//shell:sh_test"],
+)
