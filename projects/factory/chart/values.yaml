@@ -1616,11 +1616,12 @@ connector:
   # Loop timings as Go durations over the connector's defaults: poll (5s),
   # heartbeat (60s, at most 2m), reissueInterval (15s), dispatchWindow (4m, at
   # least 240s), acquireRetry (5s), reviewPoll (60s), quotaStall (10m). The
-  # liveness lease (HOME-141): taskLease (5m) for a send to show a kagent
-  # task, progressLease (20m) for a running turn to show a task event or an
-  # open tool call, toolLease (60m, HOME-159) for an open tool call to show a
-  # task event, and forceDelete (10m) for kagent to confirm a cancellation
-  # before the connector deletes the session with force.
+  # liveness lease (HOME-141): taskLease (5m, at least dispatchWindow) for a
+  # send to show a kagent task, progressLease (20m) for a running turn to
+  # show a task event or an open tool call, toolLease (60m, HOME-159) for an
+  # open tool call to show a task event, and forceDelete (10m) for kagent to
+  # confirm a cancellation before the connector deletes the session with
+  # force.
   intervals: {}
   # URL templates in PR bodies and Done comments: {issue}, {issueId}, {run},
   # {namespace}, {agent} and {session} are replaced. An empty issue link is

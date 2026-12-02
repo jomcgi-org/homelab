@@ -40,6 +40,8 @@ type env struct {
 	e        *dispatch.Engine
 
 	plan dispatch.Itsaplan // Optional client override, retained across writer restarts.
+	// stall, when set, is the transport of the writer replay's engines.
+	stall *stallingTasks
 
 	accounting *sql.DB
 }

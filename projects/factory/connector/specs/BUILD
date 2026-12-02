@@ -41,6 +41,7 @@ tlc_test(
         ("expiry_without_scan", "ClosedMeansStopped"),
         ("no_cancel_fence", "OneActiveWriter"),
         ("rerender_retry", "RetransmitSameBytes"),
+        ("late_send", "OneActiveWriter"),
     ]
 ]
 

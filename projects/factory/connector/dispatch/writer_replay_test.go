@@ -1,8 +1,10 @@
 package dispatch_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,11 +99,52 @@ var editIssue = replayStep{"EditIssue", func(v *env) {
 }}
 
 // takeover releases the writer lock and starts a new process, which takes
-// the next epoch. The old process is fenced from then on.
+// the next epoch. The old process is fenced from then on and never sends
+// again; stallSend models a process that is still inside a send.
 func takeover(holder string) replayStep {
 	return replayStep{"Takeover(" + holder + ")", func(v *env) {
 		v.e.Release()
-		v.e = v.engine(holder)
+		v.e = v.engineWithTasks(holder, v.stall)
+	}}
+}
+
+// stallingTasks is the replay's transport. Its next Send stalls after
+// MarkIssued commits and before the request leaves the process (GC, a
+// paused pod, a slow token read). Like a real transport it honours the
+// request's deadline: a stall longer than the time left sends nothing.
+// A send that leaves is parked by kagent: its reply times out and kagent
+// can save it later, inside its reservation.
+type stallingTasks struct {
+	*fakeKagent
+	clk   *clock
+	mu    sync.Mutex
+	stall time.Duration
+}
+
+func (s *stallingTasks) Send(ctx context.Context, agent kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+	s.mu.Lock()
+	d := s.stall
+	s.stall = 0
+	s.mu.Unlock()
+	if d == 0 {
+		return s.fakeKagent.Send(ctx, agent, msg)
+	}
+	s.clk.Advance(d)
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < d {
+		return nil, fmt.Errorf("kagent: send: %w", context.DeadlineExceeded)
+	}
+	s.fakeKagent.mu.Lock()
+	s.fakeKagent.lateAccept = true
+	s.fakeKagent.mu.Unlock()
+	return s.fakeKagent.Send(ctx, agent, msg)
+}
+
+// stallSend makes the next send stall d between MarkIssued and the wire.
+func stallSend(d time.Duration) replayStep {
+	return replayStep{fmt.Sprintf("Stall(+%s)", d), func(v *env) {
+		v.stall.mu.Lock()
+		defer v.stall.mu.Unlock()
+		v.stall.stall = d
 	}}
 }
 
@@ -153,10 +196,36 @@ func TestWriterModelReplay(t *testing.T) {
 			editIssue, takeover("connector-b"), tickAfter(16 * time.Second),
 		},
 		executions: 1, sends: 2,
+	}, {
+		// Broken protocol late_send: the first send stalls 100 s after its
+		// commit. Without a send deadline it reaches kagent at sent_at +
+		// 100 s and kagent can save it until sent_at + 220 s. The
+		// reassignment closes run 1 as not_started at sent_at + 210 s
+		// (DispatchWindow), and the late save would start a second writer.
+		// With the deadline the stalled call sends nothing.
+		name: "send stalled past its deadline after the commit",
+		steps: seq(
+			claimRun(1, "coder"), stallSend(100*time.Second), tickAfter(0),
+			claimRun(2, "coder-b"), tickAfter(5*time.Second), tickAfter(105*time.Second),
+			deliver, ticks(3, 30*time.Second),
+		),
+		executions: 1, sends: 1,
+	}, {
+		// A stall shorter than the send deadline still sends, and the
+		// parked message is adopted when kagent saves it.
+		name: "send stalled inside its deadline",
+		steps: seq(
+			claimRun(1, "coder"), stallSend(40*time.Second), tickAfter(0),
+			tickAfter(16*time.Second), deliver, ticks(2, 16*time.Second),
+		),
+		executions: 1, sends: 1,
 	}}
 	for _, tr := range traces {
 		t.Run(tr.name, func(t *testing.T) {
 			v := newEnv(t)
+			v.stall = &stallingTasks{fakeKagent: v.kg, clk: v.clk}
+			v.e.Release()
+			v.e = v.engineWithTasks("connector-a", v.stall)
 			for i, s := range tr.steps {
 				s.do(v)
 				if err := v.writerInvariants(); err != nil {
@@ -261,4 +330,30 @@ func (v *env) writerInvariants() error {
 
 func closedAttempt(state string) bool {
 	return state == store.AttemptCompleted || state == store.AttemptFailed || state == store.AttemptCanceled
+}
+
+// sent_at is the clock at the MarkIssued commit, not at the start of issue:
+// a slow provenance read must not shorten the dispatch window.
+func TestWriterSentAtIsTheIssueCommit(t *testing.T) {
+	v := provenanceEnv(t)
+	stalled := false
+	v.kg.onPromptRead = func() {
+		if !stalled {
+			stalled = true
+			v.clk.Advance(100 * time.Second)
+		}
+	}
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	start := v.clk.Now()
+	v.tick(v.e)
+	if !stalled || len(v.kg.Sends()) != 1 {
+		t.Fatalf("stalled = %v, sends = %d; want one send after the stall", stalled, len(v.kg.Sends()))
+	}
+	var sentAt time.Time
+	if err := v.st.DB.QueryRow(`SELECT sent_at FROM delivery_attempt`).Scan(&sentAt); err != nil {
+		t.Fatal(err)
+	}
+	if want := start.Add(100 * time.Second); !sentAt.Equal(want) {
+		t.Fatalf("sent_at = %s, want %s (the clock at MarkIssued)", sentAt, want)
+	}
 }

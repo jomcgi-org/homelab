@@ -25,7 +25,7 @@ CONSTANTS
     Bug         \* "none" or one deliberately broken protocol (README.md)
 
 Bugs == {"none", "close_on_timeout", "expiry_without_scan",
-         "rerender_retry", "no_cancel_fence"}
+         "rerender_retry", "no_cancel_fence", "late_send"}
 
 ASSUME Bug \in Bugs
 ASSUME MaxSeq \in Nat \ {0} /\ MaxAttempts \in Nat \ {0} /\ MaxEpoch \in Nat \ {0} /\ MaxText \in Nat \ {0}
@@ -49,11 +49,11 @@ VARIABLES
     replies,    \* replies in flight to the process that sent
     task,       \* task[a]: kagent task holding a's message
     taskSess,   \* taskSess[a]: that task's session
-    leaseOver,  \* leaseOver[a]: TaskLease elapsed since a's last issue
+    windowOver, \* windowOver[a]: DispatchWindow elapsed since a's sent_at
     sentLog     \* history: every <<attempt, bytes>> put on the wire
 
 vars == <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text, net,
-          replies, task, taskSess, leaseOver, sentLog>>
+          replies, task, taskSess, windowOver, sentLog>>
 
 NoAttempt == [state |-> "none", wep |-> 0, sess |-> NoSession, bytes |-> 0,
               refused |-> FALSE]
@@ -73,7 +73,7 @@ TypeOK ==
     /\ text \in 1 .. MaxText
     /\ task \in [Attempts -> {"none", "working", "done"}]
     /\ taskSess \in [Attempts -> Sessions \cup {NoSession}]
-    /\ leaseOver \in [Attempts -> BOOLEAN]
+    /\ windowOver \in [Attempts -> BOOLEAN]
 
 Init ==
     /\ epoch = 1
@@ -88,7 +88,7 @@ Init ==
     /\ replies = {}
     /\ task = [a \in Attempts |-> "none"]
     /\ taskSess = [a \in Attempts |-> NoSession]
-    /\ leaseOver = [a \in Attempts |-> FALSE]
+    /\ windowOver = [a \in Attempts |-> FALSE]
     /\ sentLog = {}
 
 -----------------------------------------------------------------------------
@@ -113,10 +113,10 @@ Stopped(a) ==
     \/ att[a].state = "sending"                           \* every call definitively refused
     \/ att[a].state = "accepted" /\ task[a] = "done"      \* terminal task observed
     \/ /\ att[a].state = "ambiguous"                      \* stepCancellation not_started:
-       /\ leaseOver[a]                                    \*   past TaskLease and a complete
-       /\ task[a] = "none"                                \*   scan finds no task
+       /\ windowOver[a]                                   \*   past DispatchWindow and a
+       /\ task[a] = "none"                                \*   complete scan finds no task
     \/ Bug = "expiry_without_scan"
-          /\ att[a].state = "ambiguous" /\ leaseOver[a]
+          /\ att[a].state = "ambiguous" /\ windowOver[a]
     \/ Bug = "close_on_timeout" /\ att[a].state = "ambiguous"
 
 \* A closed attempt stops recording a session; a finished turn keeps it.
@@ -143,7 +143,7 @@ Claim(e, r) ==
        ELSE /\ runState' = [runState EXCEPT ![r] = "dispatched"]
             /\ UNCHANGED wiEpoch
     /\ UNCHANGED <<epoch, alive, sendQ, wiSession, att, text, net, replies,
-                   task, taskSess, leaseOver, sentLog>>
+                   task, taskSess, windowOver, sentLog>>
 
 \* recordNext: record the next attempt, message ID and bytes before any send.
 \* It continues in the recorded session, or opens a new one.
@@ -158,10 +158,12 @@ RecordNext(e, r) ==
                                      sess |-> wiSession, bytes |-> text,
                                      refused |-> FALSE]]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, text,
-                   net, replies, task, taskSess, leaseOver, sentLog>>
+                   net, replies, task, taskSess, windowOver, sentLog>>
 
 \* store.MarkIssued: sending -> ambiguous under the epoch, the work item
-\* epoch and no pending cancellation, committed before the call.
+\* epoch and no pending cancellation, committed before the call. sent_at
+\* is the clock just before this commit; the send deadline and
+\* DispatchWindow both count from it.
 Issue(e, a) ==
     /\ Fenced(e)
     /\ att[a].state = "sending"
@@ -169,13 +171,14 @@ Issue(e, a) ==
     /\ att[a].wep = wiEpoch
     /\ Bug = "no_cancel_fence" \/ ~Canceling
     /\ att' = [att EXCEPT ![a].state = "ambiguous"]
-    /\ leaseOver' = [leaseOver EXCEPT ![a] = FALSE]
+    /\ windowOver' = [windowOver EXCEPT ![a] = FALSE]
     /\ sendQ' = [sendQ EXCEPT ![e] = @ \cup {a}]
     /\ UNCHANGED <<epoch, alive, wiEpoch, wiSession, runState, text, net,
                    replies, task, taskSess, sentLog>>
 
 \* tasks.Send after the commit. Not fenced: a process that lost the lock
-\* can still be inside this call.
+\* can still be inside this call. It can also stall (GC, a paused pod)
+\* for any time before the request leaves; SendDeadline bounds that.
 Wire(e, a) ==
     /\ alive[e]
     /\ a \in sendQ[e]
@@ -185,12 +188,15 @@ Wire(e, a) ==
           /\ sentLog' = sentLog \cup {<<a, bytes>>}
     /\ sendQ' = [sendQ EXCEPT ![e] = @ \ {a}]
     /\ UNCHANGED <<epoch, alive, wiEpoch, wiSession, runState, att, text,
-                   replies, task, taskSess, leaseOver>>
+                   replies, task, taskSess, windowOver>>
 
-\* The sender reads kagent's answer: attach on acceptance (attach), back to
-\* sending on a definitive refusal (MarkNotAccepted).
+\* The sender reads kagent's answer: attach on acceptance (attach, in a
+\* fenced Writer.Tx), back to sending on a definitive refusal
+\* (MarkNotAccepted). MarkNotAccepted is not fenced: a process that lost
+\* the lock still records kagent's refusal of its own message.
 HandleReply(e, rep) ==
-    /\ Fenced(e)
+    /\ alive[e]
+    /\ rep.ok => Fenced(e)
     /\ rep \in replies
     /\ rep.to = e
     /\ replies' = replies \ {rep}
@@ -201,7 +207,7 @@ HandleReply(e, rep) ==
        ELSE /\ att' = [att EXCEPT ![rep.id].state = "sending", ![rep.id].refused = TRUE]
             /\ UNCHANGED wiSession
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, runState, text, net, task,
-                   taskSess, leaseOver, sentLog>>
+                   taskSess, windowOver, sentLog>>
 
 \* unresolved: a read-only lookup by message ID adopts the original task.
 Reconcile(e, a) ==
@@ -211,10 +217,11 @@ Reconcile(e, a) ==
     /\ att' = [att EXCEPT ![a].state = "accepted", ![a].sess = taskSess[a]]
     /\ wiSession' = IF att[a].wep = wiEpoch THEN taskSess[a] ELSE wiSession
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, runState, text, net, replies,
-                   task, taskSess, leaseOver, sentLog>>
+                   task, taskSess, windowOver, sentLog>>
 
 \* The run's open attempt ends: a finished turn, a refusal budget spent, or
-\* a send the lease proves never started. The run may record another.
+\* a send that DispatchWindow and a task scan prove never started. The run
+\* may record another.
 CloseAttempt(e, a) ==
     /\ Fenced(e)
     /\ runState[a[1]] = "dispatched"
@@ -223,7 +230,7 @@ CloseAttempt(e, a) ==
     /\ att' = [att EXCEPT ![a].state = "closed"]
     /\ wiSession' = SessionAfterClose(a)
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, runState, text, net, replies,
-                   task, taskSess, leaseOver, sentLog>>
+                   task, taskSess, windowOver, sentLog>>
 
 \* confirmCancel: the superseded run closes once its attempt has stopped.
 ConfirmCancel(e, r) ==
@@ -234,7 +241,7 @@ ConfirmCancel(e, r) ==
                  IF a \in OpenOf(r) THEN [att[a] EXCEPT !.state = "closed"] ELSE att[a]]
     /\ runState' = [runState EXCEPT ![r] = "closed"]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, text, net, replies,
-                   task, taskSess, leaseOver, sentLog>>
+                   task, taskSess, windowOver, sentLog>>
 
 \* A waiting run continues once no cancellation is pending.
 Resume(e, r) ==
@@ -243,7 +250,7 @@ Resume(e, r) ==
     /\ ~Canceling
     /\ runState' = [runState EXCEPT ![r] = "dispatched"]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, att, text, net,
-                   replies, task, taskSess, leaseOver, sentLog>>
+                   replies, task, taskSess, windowOver, sentLog>>
 
 -----------------------------------------------------------------------------
 (* Environment: kagent, the network, time, restarts and itsaplan edits. *)
@@ -280,33 +287,49 @@ Deliver(m) ==
           /\ replies' = replies \cup {[id |-> m.id, ok |-> FALSE, sess |-> m.sess, to |-> m.to]}
           /\ UNCHANGED <<task, taskSess>>
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   text, leaseOver, sentLog>>
+                   text, windowOver, sentLog>>
 
 \* The turn ends, on its own or after CancelTask or a forced delete.
 Finish(a) ==
     /\ task[a] = "working"
     /\ task' = [task EXCEPT ![a] = "done"]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   text, net, replies, taskSess, leaseOver, sentLog>>
+                   text, net, replies, taskSess, windowOver, sentLog>>
 
 \* A reply times out or the connection resets.
 LoseReply(rep) ==
     /\ rep \in replies
     /\ replies' = replies \ {rep}
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   text, net, task, taskSess, leaseOver, sentLog>>
+                   text, net, task, taskSess, windowOver, sentLog>>
 
-\* Timing assumption T1: TaskLease (5 min) exceeds the send timeout (90 s)
-\* plus kagent's dispatch reservation (2 min). When it elapses after an
-\* issue, every copy of that send is a saved task or is never saved.
-LeaseElapse(a) ==
+Queued(a) == \E e \in Epochs : a \in sendQ[e]
+
+\* The send deadline (sent_at + CoderSendTimeout) passes. Every call for a
+\* that has not reached kagent fails as ambiguous and sends nothing, in
+\* every process: the deadline is a fixed time on the request's context.
+\* Bug late_send has no such deadline, so a stalled call can still send.
+SendDeadline(a) ==
+    /\ Bug # "late_send"
     /\ att[a].state = "ambiguous"
-    /\ ~leaseOver[a]
-    /\ leaseOver' = [leaseOver EXCEPT ![a] = TRUE]
-    /\ net' = {m \in net : m.id # a}
+    /\ Queued(a)
     /\ sendQ' = [e \in Epochs |-> sendQ[e] \ {a}]
     /\ UNCHANGED <<epoch, alive, wiEpoch, wiSession, runState, att, text,
-                   replies, task, taskSess, sentLog>>
+                   net, replies, task, taskSess, windowOver, sentLog>>
+
+\* Timing assumption T1: DispatchWindow after sent_at, every copy of a
+\* that reached kagent before the send deadline has had its dispatch
+\* reservation end: it is a saved task or is never saved. The window is
+\* longer than the send timeout, so no call is still queued (except in
+\* bug late_send).
+WindowElapse(a) ==
+    /\ att[a].state = "ambiguous"
+    /\ ~windowOver[a]
+    /\ Bug = "late_send" \/ ~Queued(a)
+    /\ windowOver' = [windowOver EXCEPT ![a] = TRUE]
+    /\ net' = {m \in net : m.id # a}
+    /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
+                   text, replies, task, taskSess, sentLog>>
 
 \* A new connector process takes the advisory lock. The old process can
 \* keep running until it observes the lost lock.
@@ -315,7 +338,7 @@ Takeover ==
     /\ epoch' = epoch + 1
     /\ alive' = [alive EXCEPT ![epoch + 1] = TRUE]
     /\ UNCHANGED <<sendQ, wiEpoch, wiSession, runState, att, text, net,
-                   replies, task, taskSess, leaseOver, sentLog>>
+                   replies, task, taskSess, windowOver, sentLog>>
 
 \* A process exits and loses its memory.
 Crash(e) ==
@@ -323,14 +346,14 @@ Crash(e) ==
     /\ alive' = [alive EXCEPT ![e] = FALSE]
     /\ sendQ' = [sendQ EXCEPT ![e] = {}]
     /\ UNCHANGED <<epoch, wiEpoch, wiSession, runState, att, text, net,
-                   replies, task, taskSess, leaseOver, sentLog>>
+                   replies, task, taskSess, windowOver, sentLog>>
 
 \* Someone edits the issue in itsaplan.
 EditIssue ==
     /\ text < MaxText
     /\ text' = text + 1
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   net, replies, task, taskSess, leaseOver, sentLog>>
+                   net, replies, task, taskSess, windowOver, sentLog>>
 
 Next ==
     \/ \E e \in Epochs :
@@ -339,7 +362,7 @@ Next ==
           \/ \E rep \in replies : HandleReply(e, rep)
           \/ Crash(e)
     \/ \E m \in net : Deliver(m)
-    \/ \E a \in Attempts : Finish(a) \/ LeaseElapse(a)
+    \/ \E a \in Attempts : Finish(a) \/ SendDeadline(a) \/ WindowElapse(a)
     \/ \E rep \in replies : LoseReply(rep)
     \/ Takeover
     \/ EditIssue

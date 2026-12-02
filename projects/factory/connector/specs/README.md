@@ -27,9 +27,15 @@ to this protocol updates the model and the replay traces in the same PR.
 ```
 
 - **Writer epochs.** Each takeover of the advisory lock increments `epoch`.
-  Every connector action commits in a transaction fenced on its process's
-  epoch (`Writer.Tx`). The network send after `MarkIssued` is not fenced: a
-  process that lost the lock can still be inside the call (`Wire`).
+  The actions that decide (`Claim`, `RecordNext`, `Issue`, `Reconcile`,
+  `CloseAttempt`, `ConfirmCancel`, `Resume` and an accepted reply) commit in
+  a transaction fenced on the process's epoch (`Writer.Tx`). Three writes
+  are not fenced. `MarkNotAccepted` and `MarkPlacementWait` record kagent's
+  refusal of the process's own message; the model lets a process that lost
+  the lock apply a refusal (`HandleReply`). `CountCancelRequest` only counts
+  a `CancelTask` call and is not modelled. The network send after
+  `MarkIssued` is not fenced either: a process that lost the lock can still
+  be inside the call (`Wire`).
 - **Runs and reassignment.** A claim while another run is busy advances the
   work item epoch, marks the busy run `canceling` and makes the new run wait.
   `MarkIssued` refuses a send while any cancellation is pending.
@@ -39,7 +45,11 @@ to this protocol updates the model and the replay traces in the same PR.
 - **kagent.** A message in flight can be saved later, refused (busy session
   or no capacity) or never saved. A message ID that kagent holds returns the
   same task. A session runs one non-quiescent task. Replies can be lost.
-- **Time.** `LeaseElapse` is the one timing step (assumption T1).
+- **Time.** Two timing steps count from an attempt's `sent_at`
+  (assumption T1). `SendDeadline` drops every call for the attempt that
+  has not left its process, in every process. `WindowElapse` ends kagent's
+  reservation of every copy that reached it, and the not_started proof
+  depends on it. A call can stall for any time between `Issue` and `Wire`.
 
 ### Invariants
 
@@ -62,9 +72,13 @@ superseded run closed.
 | `Bug` | Breakage | Caught by |
 |---|---|---|
 | `close_on_timeout` | A lost or timed-out reply closes the attempt and permits a replacement | `ClosedMeansStopped` |
-| `expiry_without_scan` | The lease closes an ambiguous attempt without the task scan | `ClosedMeansStopped` |
+| `expiry_without_scan` | The dispatch window closes an ambiguous attempt without the task scan | `ClosedMeansStopped` |
 | `no_cancel_fence` | A reassigned run dispatches and sends while the cancellation is pending | `OneActiveWriter` |
 | `rerender_retry` | A retransmission after a refusal renders the current issue text | `RetransmitSameBytes` |
+| `late_send` | A call that stalls after `MarkIssued` has no send deadline. It reaches kagent after `WindowElapse`, the attempt closes as not_started, and the late copy starts a second task. | `OneActiveWriter` |
+
+The `late_send` config leaves out `ClosedMeansStopped`. That invariant
+fails first, at the close, on a shorter trace.
 
 ### Assumptions
 
@@ -73,7 +87,9 @@ not a pass.
 
 | ID | Assumption | Where the code relies on it |
 |---|---|---|
-| T1 | `TaskLease` (5 min) exceeds the send timeout (90 s) plus kagent's dispatch reservation (2 min). When it elapses after an issue, every copy is a saved task or is never saved. | `notStartedWithin`, `stepCancellation` |
+| T1 | `sent_at` is the clock just before the `MarkIssued` commit. No copy of a send reaches kagent later than `sent_at` + `kagent.CoderSendTimeout` (90 s): the send's context has that deadline. `DispatchWindow` (at least 90 s + 2 min reservation + 30 s skew = 240 s) after `sent_at`, every copy is a saved task or is never saved. | `issue` (send deadline), `stepCancellation` and `issue` (`DispatchWindow`), `config.MinDispatchWindow` |
+| T2 | `TaskLease` is at least `DispatchWindow`, so a `lease_expired` cancellation never decides inside the window. `config.Parse` rejects other values. `stepCancellation` also waits for `DispatchWindow` itself. | `checkLeases`, `stepCancellation` |
+| K3 | kagent starts its two-minute dispatch reservation no later than the connector's send deadline. A request that the router parks starts its reservation before the client stops waiting. This repo cannot check it: the reservation start is inside kagent and its router. [HOME-1393](https://factory-plan.jomcgi.dev/factory/issue/HOME-1393) proposes a server-side not-after time in the message metadata. | T1 |
 | K1 | kagent saves at most one task per message ID and one non-quiescent task per session. | `kagent.Send` contract |
 | K2 | A terminal task, or a session that kagent reports deleted, has stopped executing. Substrate's NodeGone path does not fully prove this ([ARCHITECTURE.md](../ARCHITECTURE.md#task-reconciliation)). | `confirmCancel`, `forceDelete` |
 | D1 | `Writer.Tx` checks the epoch and commits the write atomically on the lock's connection. | `store.Writer` |
@@ -89,20 +105,22 @@ them.
 ### Results
 
 TLC 2.19 (`tla2tools.jar` 1.7.4), Temurin 21, symmetry over runs and
-sessions, a shared 4-core host, 2026-12-02. Every config has two epochs, two runs, two
-sessions and two attempts a run.
+sessions, 4 workers on a shared host, 2026-12-02. Every config has two
+epochs, two runs, two sessions and two attempts a run.
 
 | Config | Bound | Expect | Distinct states | Wall time |
 |---|---|---|---|---|
-| `work_item_writer.cfg` (CI) | 3 attempts, no edits | pass | 524,202, depth 43 | 15 s |
-| `work_item_writer_edits.cfg` (CI) | 2 attempts, 1 edit | pass | 196,612, depth 33 | 13 s |
-| `work_item_writer_witness.cfg` (CI) | 3 attempts | witness reached | 870 | 4 s |
-| `work_item_writer_bug_*.cfg` (CI) | 2 or 3 attempts | named violation | 130 to 5,383 | 2 to 4 s each |
+| `work_item_writer.cfg` (CI) | 3 attempts, no edits | pass | 526,876, depth 43 | 22 s |
+| `work_item_writer_edits.cfg` (CI) | 2 attempts, 1 edit | pass | 197,398, depth 33 | 16 s |
+| `work_item_writer_witness.cfg` (CI) | 3 attempts | witness reached | 865 | 2 s |
+| `work_item_writer_bug_*.cfg` (CI) | 2 or 3 attempts | named violation | 61 to 2,908 | 2 to 3 s each |
 | `work_item_writer_large.cfg` (scheduled) | 4 attempts, 1 edit | pass | 26,554,692, depth 56 | 20 min, 1.7 GB RSS |
 
-The large bound used 4 workers on shared cores and finished just inside its
-20-minute limit. The scheduled runner needs more workers or a smaller bound.
-If it stops early, the driver reports INCOMPLETE.
+The large bound row is from the model before the send deadline (HOME-1392).
+The deadline change added 0.5% states to the CI bounds. The large bound used
+4 workers on shared cores and finished just inside its 20-minute limit. The
+scheduled runner needs more workers or a smaller bound. If it stops early,
+the driver reports INCOMPLETE.
 
 ## Running
 
@@ -123,6 +141,9 @@ or disk is INCOMPLETE and fails. TLC output is in the test's
 2. Map each action to a step in `writer_replay_test.go`. One `Tick` covers
    all enabled connector actions. Environment actions (`Deliver`,
    `LoseReply`, `Finish`, `Takeover`, `EditIssue`) have their own steps.
+   `Stall` advances the fake clock between `MarkIssued` and the wire, as a
+   live process that stalls inside `Wire`. `Takeover` stops the old
+   process, so it never sends again.
 3. Add the trace to `TestWriterModelReplay` with the executions and sends it
    must end with. The harness checks the model's invariants after each step.
 
@@ -138,4 +159,5 @@ or disk is INCOMPLETE and fails. TLC output is in the test's
 | `ConfirmCancel` | `Engine.stepCancellation`, `Engine.confirmCancelTx` |
 | `Resume` | `Engine.resumeWaiting` |
 | `Takeover`, `Crash` | `Engine.Acquire`, `Engine.Release` |
-| `LeaseElapse` | `Engine.checkLeases`, `notStartedWithin` |
+| `SendDeadline` | the send context deadline in `Engine.issue` |
+| `WindowElapse` | the `DispatchWindow` checks in `Engine.issue` and `Engine.stepCancellation`, `notStartedWithin` |
