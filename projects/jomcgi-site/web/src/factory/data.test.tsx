@@ -1,11 +1,19 @@
-import { expect, it } from "vitest";
-import { createLoader, fillStats } from "./data";
+import { afterEach, expect, it, vi } from "vitest";
+import { createLoader, entryOf, fillStats, retry } from "./data";
 import {
   fixtureFiles,
   fixtureManifest,
+  indexedFiles,
   mockFiles,
   replaceObject,
 } from "./test-fixtures";
+
+const delays = retry.delays;
+afterEach(() => {
+  retry.delays = delays;
+});
+const objectReads = (fetch: ReturnType<typeof mockFiles>) =>
+  fetch.mock.calls.map(([url]) => url.replace("/data/factory/", ""));
 
 it("fills repeated, zero and fractional stats and uses a dash for unknown keys", () => {
   expect(
@@ -92,4 +100,185 @@ it("rejects invalid manifests without following their object paths", async () =>
     "Manifest not available",
   );
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("lists the issues from the story's index and reads an issue only for its page", async () => {
+  const fetch = mockFiles(await indexedFiles());
+  const manifest = fixtureManifest();
+  const issuePaths = new Set<string>(Object.values(manifest.issues));
+  const issueReads = () =>
+    objectReads(fetch).filter((path) => issuePaths.has(path));
+  const load = createLoader();
+  const signal = new AbortController().signal;
+  const overview = await load(signal, "/factory");
+  // The manifest, the story and the two goals.
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(overview.index.map(({ issueKey }) => issueKey)).toEqual([
+    "DEMO-101",
+    "DEMO-102",
+    "DEMO-103",
+    "DEMO-104",
+    "DEMO-105",
+  ]);
+  expect(overview.index[3]).toMatchObject({
+    title: "Open a saved reading list",
+    state: "Shipped",
+  });
+  expect(overview.index[3]!.mergedAt).toBeDefined();
+  expect(overview.issues).toEqual({});
+  const work = await load(signal, "/factory/work", overview);
+  expect(work.issues).toEqual({});
+  expect(issueReads()).toEqual([]);
+  // An issue's page reads that issue and the sessions in its history.
+  const page = await load(signal, "/factory/issues/DEMO-104", overview);
+  expect(Object.keys(page.issues)).toEqual(["DEMO-104"]);
+  expect(Object.keys(page.sessions).sort()).toEqual([
+    "demo-build",
+    "demo-correction",
+  ]);
+  expect(issueReads()).toEqual([manifest.issues["DEMO-104"]]);
+  // A transcript's page reads its session, then that session's issue.
+  const transcript = await createLoader()(
+    signal,
+    "/factory/sessions/demo-correction",
+  );
+  expect(Object.keys(transcript.sessions)).toEqual(["demo-correction"]);
+  expect(Object.keys(transcript.issues)).toEqual(["DEMO-104"]);
+  // An issue the manifest does not publish is not read.
+  const absent = await load(signal, "/factory/issues/DEMO-999", overview);
+  expect(absent.issues).toEqual({});
+});
+
+it("reads every issue when the story has no index or its index does not match", async () => {
+  const manifest = fixtureManifest();
+  const count = async (files: Map<string, string>) => {
+    const fetch = mockFiles(files);
+    const snapshot = await createLoader()(
+      new AbortController().signal,
+      "/factory",
+    );
+    const paths = new Set<string>(Object.values(manifest.issues));
+    return {
+      snapshot,
+      reads: objectReads(fetch).filter((path) => paths.has(path)).length,
+    };
+  };
+  const plain = await count(fixtureFiles());
+  expect(plain.reads).toBe(5);
+  expect(plain.snapshot.index).toHaveLength(5);
+  expect(plain.snapshot.index[3]).toEqual(
+    entryOf(plain.snapshot.issues["DEMO-104"]!),
+  );
+  // An index that leaves an issue out, names one twice or names one the
+  // manifest does not publish cannot stand for the records.
+  for (const change of [
+    (entries: unknown[]) => entries.slice(1),
+    (entries: unknown[]) => [...entries.slice(1), entries[1]],
+    (entries: unknown[]) => [
+      ...entries.slice(1),
+      { ...(entries[0] as object), issueKey: "DEMO-999" },
+    ],
+  ]) {
+    const { reads, snapshot } = await count(await indexedFiles(change));
+    expect(reads).toBe(5);
+    expect(Object.keys(snapshot.issues)).toHaveLength(5);
+  }
+});
+
+it("keeps the key and project of an issue whose record did not load", async () => {
+  const files = fixtureFiles();
+  const manifest = fixtureManifest();
+  // The story's lists name DEMO-101; nothing but the goal names DEMO-105.
+  files.delete(`/data/factory/${manifest.issues["DEMO-101"]!}`);
+  files.delete(`/data/factory/${manifest.issues["DEMO-105"]!}`);
+  mockFiles(files);
+  const snapshot = await createLoader()(
+    new AbortController().signal,
+    "/factory",
+  );
+  expect(snapshot.issues["DEMO-105"]).toBeNull();
+  expect(snapshot.index.find((entry) => entry.issueKey === "DEMO-105")).toEqual(
+    { issueKey: "DEMO-105", goalId: "reading-list" },
+  );
+  expect(
+    snapshot.index.find((entry) => entry.issueKey === "DEMO-101"),
+  ).toMatchObject({ title: "Keep a reader's place", state: "Working" });
+});
+
+it("tries a read again when the host is busy, and not when the object is missing", async () => {
+  retry.delays = [1, 1];
+  const fetch = mockFiles();
+  const respond = fetch.getMockImplementation()!;
+  const manifest = fixtureManifest();
+  const busy = `/data/factory/${manifest.issues["DEMO-104"]!}`;
+  const dropped = `/data/factory/${manifest.issues["DEMO-102"]!}`;
+  const gone = `/data/factory/${manifest.issues["DEMO-103"]!}`;
+  const seen = new Map<string, number>();
+  fetch.mockImplementation(async (url) => {
+    const attempt = (seen.get(url) ?? 0) + 1;
+    seen.set(url, attempt);
+    if (url === busy && attempt === 1)
+      return new Response("Slow down", { status: 429 });
+    if (url === dropped && attempt < 3) throw new TypeError("network");
+    if (url === gone) return new Response("Not found", { status: 404 });
+    return respond(url);
+  });
+  const snapshot = await createLoader()(
+    new AbortController().signal,
+    "/factory",
+  );
+  expect(snapshot.issues["DEMO-104"]?.state).toBe("Shipped");
+  expect(seen.get(busy)).toBe(2);
+  expect(snapshot.issues["DEMO-102"]?.state).toBe("In review");
+  expect(seen.get(dropped)).toBe(3);
+  expect(snapshot.issues["DEMO-103"]).toBeNull();
+  expect(seen.get(gone)).toBe(1);
+});
+
+it("gives up after the last wait and reports the record as not loaded", async () => {
+  retry.delays = [1];
+  const fetch = mockFiles();
+  const respond = fetch.getMockImplementation()!;
+  const busy = `/data/factory/${fixtureManifest().issues["DEMO-104"]!}`;
+  fetch.mockImplementation(async (url) =>
+    url === busy ? new Response("Slow down", { status: 429 }) : respond(url),
+  );
+  const snapshot = await createLoader()(
+    new AbortController().signal,
+    "/factory",
+  );
+  expect(snapshot.issues["DEMO-104"]).toBeNull();
+  expect(fetch.mock.calls.filter(([url]) => url === busy)).toHaveLength(2);
+});
+
+it("never has more than six object reads in flight", async () => {
+  const files = fixtureFiles();
+  const manifest = fixtureManifest();
+  const issues = Object.fromEntries(
+    Array.from({ length: 40 }, (_, index) => [
+      `DEMO-${200 + index}`,
+      `objects/${index.toString(16).padStart(64, "0")}.json`,
+    ]),
+  );
+  files.set(
+    "/data/factory/manifest.json",
+    JSON.stringify({ ...manifest, issues }),
+  );
+  const fetch = mockFiles(files);
+  const respond = fetch.getMockImplementation()!;
+  let flying = 0;
+  let most = 0;
+  fetch.mockImplementation(async (url) => {
+    most = Math.max(most, ++flying);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    flying--;
+    return respond(url);
+  });
+  const snapshot = await createLoader()(
+    new AbortController().signal,
+    "/factory",
+  );
+  expect(Object.keys(snapshot.issues)).toHaveLength(40);
+  expect(most).toBe(6);
+  vi.unstubAllGlobals();
 });
