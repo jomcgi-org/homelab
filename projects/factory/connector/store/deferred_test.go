@@ -386,7 +386,10 @@ func TestDeferredUpgradeRollbackStopAndReupgrade(t *testing.T) {
 
 func removeDeferredStopMigration(f *recoveryFixture) {
 	f.t.Helper()
-	_, err := f.st.DB.Exec(`DROP TRIGGER deferred_work_fence ON work_item;
+	// Apply makes the reader's embargo policies again (HOME-1163).
+	_, err := migrations.DropReaderPolicies(f.ctx, f.st.DB)
+	f.must(err)
+	_, err = f.st.DB.Exec(`DROP TRIGGER deferred_work_fence ON work_item;
 		DROP TRIGGER deferred_run_fence ON run;
 		DROP TRIGGER deferred_request_fence ON outbox;
 		DROP FUNCTION deferred_work_fence(); DROP FUNCTION deferred_run_fence(); DROP FUNCTION deferred_request_fence();

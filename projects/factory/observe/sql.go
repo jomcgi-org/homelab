@@ -220,11 +220,14 @@ func (f *FactorySQL) db(atespace, database string) (conn, error) {
 //     relation owned by a role other than the database owner, which the
 //     provision cannot secure;
 //   - no privilege but SELECT on an allowed relation;
+//   - no superuser or BYPASSRLS attribute, either of which skips row
+//     security;
 //   - SELECT on an allowed embargo-policy table only while that table has
 //     its effective embargo policy (factory_reader_policy_effective: row
 //     security on, and a RESTRICTIVE policy for SELECT or ALL that binds
 //     only the login and carries the reviewed rule's qual).
 const FactoryReaderReady = `public.factory_reader_policy_effective('public.work_item'::regclass, session_user)
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = session_user AND (rolsuper OR rolbypassrls))
  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
  LEFT JOIN public.factory_reader_relations() AS l
    ON n.nspname = 'public' AND l.relname = c.relname AND l.rule <> 'withheld'

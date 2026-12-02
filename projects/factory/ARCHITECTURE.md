@@ -229,13 +229,15 @@ factory-observe's `factory_schema` and `factory_sql` tools, as the
 `factory_reader` login (HOME-1163). The login reads a reviewed allowlist of
 16 tables under row policies that hide unpublished security work. Every view,
 the transcripts, the outbox and the other relations whose links no row rule
-checks are withheld. Three owner-run predicates decide the delivery chain:
-`factory_reader_work_item_visible`, `factory_reader_run_visible` and
-`factory_reader_attempt_visible`. Every policy that follows a work item, run
-or attempt column calls the matching predicate on it
+checks are withheld. One owner-run rule, `factory_reader_work_item_visible`,
+decides the delivery chain, and three sets built from it once per statement
+(`factory_reader_visible_work_items`, `_runs` and `_attempts`) are the only
+predicates the policies use. Every policy that follows a work item, run or
+attempt column tests it against the matching set
 (`TestEveryLinkUsesTheVisibilityPredicate`). factory-observe refuses calls
 while a readable table lacks its effective restrictive SELECT policy
-(`factory_reader_policy_effective`).
+(`factory_reader_policy_effective`), or while the login can skip row
+security. The policy check guards against drift, not against the owner.
 [Server agents](discord/server-agents.md) has the full rule.
 
 Joe's decisions:
