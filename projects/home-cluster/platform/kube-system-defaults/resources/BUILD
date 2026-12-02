@@ -4,8 +4,5 @@ py_test(
     name = "coredns_test",
     srcs = ["coredns_test.py"],
     data = glob(["*.yaml"]),
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
+    deps = ["@pip//pyyaml"],
 )
