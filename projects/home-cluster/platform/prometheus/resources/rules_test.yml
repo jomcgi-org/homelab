@@ -1055,7 +1055,7 @@ tests:
               severity: warning
               name: software-factory
             exp_annotations:
-              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
@@ -1065,7 +1065,7 @@ tests:
               severity: warning
               name: substrate
             exp_annotations:
-              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="substrate"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
@@ -1078,7 +1078,7 @@ tests:
               severity: warning
               name: software-factory
             exp_annotations:
-              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
@@ -1088,7 +1088,7 @@ tests:
               severity: warning
               name: substrate
             exp_annotations:
-              action: "Open the app in Argo CD, read the failing resource in the sync result, fix it, then press Sync (or land any commit)."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="substrate"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"

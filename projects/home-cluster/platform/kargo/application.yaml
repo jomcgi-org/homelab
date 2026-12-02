@@ -40,8 +40,8 @@ spec:
       - ServerSideApply=true
     # Waves order the applies but do not wait for cert-manager to be ready,
     # because this ArgoCD has no Application health check. The webhook
-    # Certificate fails until cert-manager's CRDs and webhook serve, so the
-    # retries cover about 17 minutes rather than the usual 2.5.
+    # Certificate fails until cert-manager's CRDs and webhook serve; the
+    # retries continue until it does.
     retry:
       limit: -1
       refresh: true

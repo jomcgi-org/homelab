@@ -1463,8 +1463,10 @@ when the retries do not succeed within 1 h (HOME-950). kube-state-metrics
 reads each Application's sync status, health and operation phase
 (`prometheus/resources/kube-state-metrics-argocd.yaml`). Open
 `https://factory-argocd.jomcgi.dev/applications/argocd/<name>` and read the
-last sync result. Find the failing or Degraded resource, fix its cause, then
-press Sync on the app or land any commit. OutOfSync after a Succeeded sync is
+last sync result. Find the failing or Degraded resource and fix its cause.
+Land the fix on main, and the next retry applies it. A fix outside git needs
+Terminate on the running operation, then Sync, because Argo CD refuses a Sync
+while the retries run. OutOfSync after a Succeeded sync is
 drift and does not fire the alert; fix the manifest. A one-time Job (a gate
 run) whose result is read from its log carries
 `argocd.argoproj.io/ignore-healthcheck: "true"`, so its failure does not make
