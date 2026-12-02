@@ -2,6 +2,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The test needs installer and unit files as runfiles.
 # gazelle:exclude install_t3_socket_test.py
+# gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_ksm_off_test.py
 # gazelle:exclude pod_security_test.py
@@ -54,6 +55,20 @@ py_test(
         "install-node.sh",
         "k3s-config.yaml",
         "pod-security.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "node_config_test",
+    srcs = ["node_config_test.py"],
+    data = [
+        "install-node.sh",
+        "k3s-config.yaml",
+        "registries.yaml",
     ],
     deps = [
         "@pip//pytest",
