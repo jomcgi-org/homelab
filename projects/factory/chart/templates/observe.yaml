@@ -16,8 +16,11 @@ is set; it uses connector.buildbuddy's host and 1Password item, and only
 this pod and the connector mount the key.
 
 Callers are the actors of the routed server agents and of the gloves-off
-agent (toolsFrom), as for bosun-history, and the coders of repositories
-with ciLog set, which may call ci_log only (CI_LOG_ATESPACES). Substrate's egress gateway injects
+agent (toolsFrom), as for bosun-history; the coders of repositories with
+ciLog set, which may call ci_log only (CI_LOG_ATESPACES); and the factory's
+coder, reviewer and planner bindings (HOME-1163), which may call only
+factory_schema and factory_sql, with factory_reader (factory-reader-db,
+FACTORY_AGENT_ATESPACES). Substrate's egress gateway injects
 an actor JWT with audience factory-observe; the service verifies it against
 the issuer's keys and admits only those atespaces.
 
@@ -34,11 +37,22 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- $ns := $d.bridge.namespace }}
 {{- $name := "factory-observe" }}
 {{- $atespaces := include "factory.discordToolAtespaces" . | fromJsonArray }}
+{{- /* The factory's coder, reviewer and planner agents get only factory_sql (HOME-1163). */}}
+{{- $factoryAgents := include "factory.factoryAgentAtespaces" . | fromJsonArray }}
+{{- /* They are admitted only with that limit, never through ACTOR_JWT_ATESPACES. */}}
+{{- range $a := $factoryAgents }}
+{{- if or (has $a $atespaces) (has $a (include "factory.discordGlovesAtespaces" $ | fromJsonArray)) }}
+{{- fail (printf "factory agent atespace %s is also a Discord agent's: each atespace has one factory_sql login" $a) }}
+{{- end }}
+{{- end }}
 {{- $namespaces := concat ($o.namespaces | default (list)) (list $o.argocdNamespace) | uniq | sortAlpha }}
 {{- /* A planner namespace exists only when the planner is on. */}}
 {{- if not .Values.planner.enabled }}
 {{- range $n := $namespaces }}{{- if hasSuffix "-planner" $n }}{{- $namespaces = without $namespaces $n }}{{- end }}{{- end }}
 {{- end }}
+{{- /* So do the operator's and the explorer's: a RoleBinding needs its namespace. */}}
+{{- if not $d.operator.enabled }}{{- $namespaces = without $namespaces $d.operator.namespace }}{{- end }}
+{{- if not $d.explorer.enabled }}{{- $namespaces = without $namespaces $d.explorer.namespace }}{{- end }}
 {{- /* The gloves-off agent's text must never reach the normal agent (HOME-938). */}}
 {{- range $glove := include "factory.discordGlovesAtespaces" . | fromJsonArray }}
 {{- if has $glove $namespaces }}
@@ -74,7 +88,7 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if $atespaces }}
+{{- if or $atespaces $factoryAgents }}
 {{- if $bb }}
 ---
 # BuildBuddy's API key for ci_log; the same item the connector mounts.
@@ -263,6 +277,13 @@ spec:
               value: {{ join "," $sql.databases | quote }}
             - name: GLOVES_OFF_ATESPACES
               value: {{ join "," (include "factory.discordGlovesAtespaces" . | fromJsonArray) | quote }}
+            # The factory's coder, reviewer and planner agents (HOME-1163):
+            # only factory_schema and factory_sql, with factory_reader,
+            # read from its mounted Secret as above.
+            - name: FACTORY_AGENT_ATESPACES
+              value: {{ join "," $factoryAgents | quote }}
+            - name: FACTORY_SQL_FACTORY_DATABASE_URL_FILE
+              value: /var/run/secrets/factory-sql/factory/DATABASE_URL
             {{- if $bb }}
             - name: BUILDBUDDY_API_URL
               value: {{ printf "https://%s" $bb.host | quote }}
@@ -294,6 +315,9 @@ spec:
             - name: factory-sql-gloves-off
               mountPath: /var/run/secrets/factory-sql/gloves-off
               readOnly: true
+            - name: factory-sql-factory
+              mountPath: /var/run/secrets/factory-sql/factory
+              readOnly: true
             {{- if $bb }}
             - name: buildbuddy
               mountPath: /var/run/secrets/factory-buildbuddy
@@ -312,6 +336,13 @@ spec:
         - name: factory-sql-gloves-off
           secret:
             secretName: bosun-gloves-reader-db
+            optional: true
+            items:
+              - key: DATABASE_URL
+                path: DATABASE_URL
+        - name: factory-sql-factory
+          secret:
+            secretName: factory-reader-db
             optional: true
             items:
               - key: DATABASE_URL

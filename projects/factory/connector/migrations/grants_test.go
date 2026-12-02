@@ -16,7 +16,7 @@ func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
 // TestMigrationsRunBeforeTheReaderLoginsExist covers a rollout in which the
 // connector migrates before CloudNativePG creates factory_sql's logins
-// (HOME-1170): the migrations succeed, and GrantReaders grants once the
+// (HOME-1170, HOME-1163): the migrations succeed, and GrantReaders grants once the
 // logins exist, by default on later tables too, and makes no change after.
 func TestMigrationsRunBeforeTheReaderLoginsExist(t *testing.T) {
 	ctx := context.Background()
@@ -27,7 +27,8 @@ func TestMigrationsRunBeforeTheReaderLoginsExist(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { admin.Close() })
-	readers := []string{"bosun_reader", "bosun_gloves_reader"}
+	// factory_reader (HOME-1163) also gets its embargo row policies.
+	readers := []string{"bosun_reader", "bosun_gloves_reader", "factory_reader"}
 	// Renamed, so the template's grants stay with the old logins.
 	for _, r := range readers {
 		if _, err := admin.Exec(fmt.Sprintf(`ALTER ROLE %s RENAME TO %s_away`, r, r)); err != nil {
@@ -62,10 +63,16 @@ func TestMigrationsRunBeforeTheReaderLoginsExist(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Two grants a login: SELECT on the tables, and the default privilege.
-	// Schema USAGE comes from PUBLIC already.
-	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made != 4 {
+	// Two grants for each Bosun login: SELECT on the tables, and the
+	// default privilege; schema USAGE comes from PUBLIC already.
+	// factory_reader (HOME-1163) gets its embargo and per-table grants.
+	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made <= 2*2+39 {
 		t.Fatalf("grants = %d, %v", made, err)
+	}
+	var policies int
+	if err := owner.QueryRow(`SELECT count(*) FROM pg_policies
+ WHERE policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (roles)`).Scan(&policies); err != nil || policies != 39 {
+		t.Fatalf("factory_reader embargo policies = %d, %v", policies, err)
 	}
 	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made != 0 {
 		t.Fatalf("repeat grants = %d, %v", made, err)

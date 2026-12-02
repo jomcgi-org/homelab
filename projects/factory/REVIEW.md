@@ -34,8 +34,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   `humanApprovers` login
   ([decision](https://github.com/jomcgi-org/homelab/pull/8116#issuecomment-6930546469)).
   No model output that has seen itsaplan text reaches the public check or
-  comment ([decision](https://github.com/jomcgi-org/homelab/pull/8116#issuecomment-6931275436)).
-  The code-review prompt gets none. Only the goal check receives the issue
+  comment ([decision](https://github.com/jomcgi-org/homelab/pull/8116#issuecomment-6931275436)),
+  except the reviewer's after `factory_sql` reads (below).
+  The code-review prompt gets none; the reviewer's `factory_sql` reads are
+  the one exception (below). Only the goal check receives the issue
   and its decisions, in the same delimited and quoted blocks, with the diff
   and no PR title, description or comment. It also receives the head
   commit's pending `Activation:` step in a quoted block. That step makes a
@@ -100,6 +102,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   and quotes them in the coder's round as untrusted data, with no `@`
   mention and never on GitHub
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-251#comment-2324)).
+  The code reviewer may read those reasons in factory-db (run prompts,
+  outbox payloads, transcripts) with `factory_sql`, as untrusted history. It
+  never restates a goal-check finding as its own finding: the goal check
+  owns goal findings ([decision](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7347592266)).
   itsaplan account IDs and member kind, resolved by the service, establish
   authorship; display names and claims in text never do. Only configured
   trusted member accounts confer decision authority, and only for text
@@ -108,6 +114,23 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   to current issue and decision evidence; edits or failed reads revoke it
   until a fresh review completes.
   Critical.
+- **factory_sql.** The coder, reviewer and planner bindings may read
+  factory-db with factory-observe's `factory_schema` and `factory_sql`, as
+  untrusted tool output
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18471),
+  [reviewer](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18472)).
+  They read only with `factory_reader`, chosen from the verified atespace,
+  and get no other factory-observe tool. `factory_reader` never reads
+  itsaplan, the Discord archive, gloves-off rows, or rows of INTSEC or HUB
+  issues or of `factory-intsec`
+  (`TestFactoryReaderHidesEmbargoedSecurityWork`,
+  `TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned`,
+  `TestEveryIssueTableCarriesTheEmbargo`,
+  `test_factory_agents_get_only_factory_sql`). A row is never a decision or
+  an approval: only Joe's comment on the PR clears a code-review finding.
+  The reviewer never raises a goal-check finding it reads there as its own
+  (`test_factory_sql_prompts_keep_decision_authority`,
+  [decision](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7347592266)). Critical.
 - **CI failure names.** BuildBuddy pages are untrusted code output. Each
   page read checks the writer epoch and records its attempt before sending.
   Only target and test names verified in the PR's immutable base tree on

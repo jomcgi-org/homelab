@@ -62,6 +62,10 @@ type FactoryDB struct {
 	Host    string
 	// ReadTimeout bounds each read; zero is DefaultSQLReadTimeout.
 	ReadTimeout time.Duration
+	// Ready, when set, is a SQL boolean that each call checks first, on the
+	// connection it reads from (the replica). False refuses the call, so a
+	// login never reads before its row security is in place there.
+	Ready string
 
 	mu  sync.Mutex
 	dbs map[string]*sql.DB
@@ -157,45 +161,75 @@ func (f *FactoryDB) Close() {
 	}
 }
 
-// FactorySQL holds the two factory_sql logins. The caller's verified
-// atespace picks one, never a tool argument: GlovesOff atespaces read with
-// the gloves-off login, every other caller with Normal, which row security
-// keeps from gloves-off rows (HOME-938).
+// FactorySQL holds the factory_sql logins. The caller's verified atespace
+// picks one, never a tool argument: GlovesOff atespaces read with the
+// gloves-off login, Factory atespaces (the factory's coder, reviewer and
+// planner agents, HOME-1163) with factory_reader, and every other caller
+// with Normal. Row security keeps Normal and Factory from gloves-off rows
+// (HOME-938), and Factory from embargoed security work.
 type FactorySQL struct {
 	Normal    *FactoryDB
 	GlovesOff *FactoryDB
+	Factory   *FactoryDB
 	// GlovesOffAtespaces are the gloves-off agent's atespaces.
 	GlovesOffAtespaces []string
+	// FactoryAtespaces are the factory agents' atespaces (Reader's list).
+	FactoryAtespaces []string
 	// Databases are the databases a call may name.
 	Databases []string
 	// Timeout bounds each statement; zero is DefaultSQLTimeout.
 	Timeout time.Duration
 }
 
-func (f *FactorySQL) db(atespace, database string) (*sql.DB, error) {
-	if contains(RefusedDatabases, database) {
-		return nil, &ParamError{"database", database + " is not readable with factory_sql"}
-	}
-	if !contains(f.Databases, database) {
-		return nil, &ParamError{"database", "must be one of " + strings.Join(f.Databases, ", ")}
-	}
-	login := f.Normal
-	if contains(f.GlovesOffAtespaces, atespace) {
-		login = f.GlovesOff
-		if login == nil {
-			return nil, &ParamError{"tool", "factory_sql has no gloves-off login on this server"}
-		}
-	}
-	return login.open(database)
+// conn is one call's connection pool and the login's readiness check.
+type conn struct {
+	db    *sql.DB
+	ready string
 }
 
+func (f *FactorySQL) db(atespace, database string) (conn, error) {
+	if contains(RefusedDatabases, database) {
+		return conn{}, &ParamError{"database", database + " is not readable with factory_sql"}
+	}
+	if !contains(f.Databases, database) {
+		return conn{}, &ParamError{"database", "must be one of " + strings.Join(f.Databases, ", ")}
+	}
+	login := f.Normal
+	switch {
+	case contains(f.GlovesOffAtespaces, atespace):
+		login = f.GlovesOff
+		if login == nil {
+			return conn{}, &ParamError{"tool", "factory_sql has no gloves-off login on this server"}
+		}
+	case contains(f.FactoryAtespaces, atespace):
+		login = f.Factory
+		if login == nil {
+			return conn{}, &ParamError{"tool", "factory_sql has no factory agent login on this server"}
+		}
+	}
+	db, err := login.open(database)
+	return conn{db: db, ready: login.Ready}, err
+}
+
+// FactoryReaderReady is factory_reader's readiness check (HOME-1163): the
+// connector's factory_reader_provision has made the login's embargo row
+// policies, in the same transaction as its grants, and the connection's
+// server has replayed them.
+const FactoryReaderReady = `EXISTS (SELECT 1 FROM pg_catalog.pg_policies
+ WHERE schemaname = 'public' AND tablename = 'work_item'
+ AND policyname = session_user || '_embargo' AND session_user = ANY (roles))`
+
+// ErrNotReady refuses a call whose login's row security is not in place
+// on the connection yet.
+var ErrNotReady = &SQLError{Message: "factory_sql is not ready on this database: its row security is not in place yet"}
+
 // readOnly runs fn in a READ ONLY transaction with a statement timeout.
-func (f *FactorySQL) readOnly(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+func (f *FactorySQL) readOnly(ctx context.Context, c conn, fn func(*sql.Tx) error) error {
 	timeout := f.Timeout
 	if timeout <= 0 {
 		timeout = DefaultSQLTimeout
 	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
@@ -207,6 +241,15 @@ func (f *FactorySQL) readOnly(ctx context.Context, db *sql.DB, fn func(*sql.Tx) 
 	// time zone database, which some PostgreSQL builds lack.
 	if _, err := tx.ExecContext(ctx, "SET LOCAL TIME ZONE INTERVAL '+00:00' HOUR TO MINUTE"); err != nil {
 		return err
+	}
+	if c.ready != "" {
+		var ok bool
+		if err := tx.QueryRowContext(ctx, "SELECT "+c.ready).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotReady
+		}
 	}
 	return fn(tx)
 }
@@ -250,7 +293,7 @@ func (e *SQLError) Error() string { return e.Message }
 // reaches this process whole. The wrapper takes a bind parameter, so
 // lib/pq uses the extended protocol, which runs exactly one statement.
 func (f *FactorySQL) SQL(ctx context.Context, atespace string, a SQLArgs) (SQLResult, error) {
-	db, err := f.db(atespace, a.Database)
+	c, err := f.db(atespace, a.Database)
 	if err != nil {
 		return SQLResult{}, err
 	}
@@ -276,7 +319,7 @@ func (f *FactorySQL) SQL(ctx context.Context, atespace string, a SQLArgs) (SQLRe
 		return SQLResult{}, &ParamError{"query", "must not call repeat, lpad or rpad: they can build strings of up to 1 GB"}
 	}
 	out := SQLResult{Database: a.Database, Columns: []string{}, Rows: [][]any{}}
-	err = f.readOnly(ctx, db, func(tx *sql.Tx) error {
+	err = f.readOnly(ctx, c, func(tx *sql.Tx) error {
 		from := " FROM (\n" + q + "\n) AS factory_sql LIMIT $1"
 		// The first pass reads only the column names.
 		rows, err := tx.QueryContext(ctx, "SELECT *"+from, 0)
@@ -423,7 +466,7 @@ type SchemaResult struct {
 // Schema reads the live catalog of one database: only relations the
 // caller's login may SELECT, outside pg_catalog and information_schema.
 func (f *FactorySQL) Schema(ctx context.Context, atespace string, a SchemaArgs) (SchemaResult, error) {
-	db, err := f.db(atespace, a.Database)
+	c, err := f.db(atespace, a.Database)
 	if err != nil {
 		return SchemaResult{}, err
 	}
@@ -431,7 +474,7 @@ func (f *FactorySQL) Schema(ctx context.Context, atespace string, a SchemaArgs) 
 		return SchemaResult{}, &ParamError{"table", "a PostgreSQL name is at most 63 bytes"}
 	}
 	out := SchemaResult{Database: a.Database}
-	err = f.readOnly(ctx, db, func(tx *sql.Tx) error {
+	err = f.readOnly(ctx, c, func(tx *sql.Tx) error {
 		if a.Table == "" {
 			rows, err := tx.QueryContext(ctx, `SELECT n.nspname, c.relname,
  CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE 'table' END,

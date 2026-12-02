@@ -61,23 +61,22 @@ func run(log *slog.Logger) error {
 	defer stop()
 
 	atespaces := list("ACTOR_JWT_ATESPACES")
-	if len(atespaces) == 0 {
+	// Coder atespaces may use ci_log (HOME-566), and the factory's coder,
+	// reviewer and planner atespaces factory_schema and factory_sql
+	// (HOME-1163), and no other tool. They are admitted only with that
+	// limit, never through ACTOR_JWT_ATESPACES.
+	factoryAtespaces := list("FACTORY_AGENT_ATESPACES")
+	limits := observe.AtespaceLimits(list("CI_LOG_ATESPACES"), factoryAtespaces)
+	admitted := append([]string(nil), atespaces...)
+	for a := range limits {
+		if contains(atespaces, a) {
+			return errorString("CI_LOG_ATESPACES and FACTORY_AGENT_ATESPACES must not repeat an ACTOR_JWT_ATESPACES entry")
+		}
+		admitted = append(admitted, a)
+	}
+	if len(admitted) == 0 {
 		// An empty list would admit every atespace's actors.
 		return errorString("ACTOR_JWT_ATESPACES is required")
-	}
-	// Coder atespaces may use ci_log and no other tool.
-	limits := map[string][]string{}
-	for _, a := range list("CI_LOG_ATESPACES") {
-		for _, full := range atespaces {
-			if a == full {
-				return errorString("CI_LOG_ATESPACES must not repeat an ACTOR_JWT_ATESPACES entry")
-			}
-		}
-		limits[a] = []string{"ci_log"}
-	}
-	admitted := atespaces
-	for a := range limits {
-		admitted = append(admitted, a)
 	}
 	namespaces := list("OBSERVE_NAMESPACES")
 	if len(namespaces) == 0 {
@@ -120,6 +119,14 @@ func run(log *slog.Logger) error {
 		Namespaces: observe.NewNamespaces(namespaces),
 		ArgoCDNS:   argocd,
 	}
+	// Factory agents (HOME-1163) read with factory_reader. An atespace is
+	// never both a factory agent's and the gloves-off agent's.
+	reader.FactoryAtespaces = factoryAtespaces
+	for _, a := range list("GLOVES_OFF_ATESPACES") {
+		if contains(reader.FactoryAtespaces, a) {
+			return errorString("FACTORY_AGENT_ATESPACES must not list the gloves-off atespace " + a)
+		}
+	}
 	// triage is on when its SELECT-only login is set (HOME-386).
 	if dsn := os.Getenv("TRIAGE_DATABASE_URL"); dsn != "" {
 		db, err := sql.Open("postgres", dsn)
@@ -148,12 +155,20 @@ func run(log *slog.Logger) error {
 		reader.SQL = &observe.FactorySQL{
 			Normal:             &observe.FactoryDB{URLFile: urlFile, Host: host},
 			GlovesOffAtespaces: list("GLOVES_OFF_ATESPACES"),
+			FactoryAtespaces:   reader.FactoryAtespaces,
 			Databases:          databases,
 		}
 		defer reader.SQL.Normal.Close()
 		if g := os.Getenv("FACTORY_SQL_GLOVES_OFF_DATABASE_URL_FILE"); g != "" {
 			reader.SQL.GlovesOff = &observe.FactoryDB{URLFile: g, Host: host}
 			defer reader.SQL.GlovesOff.Close()
+		}
+		// The factory's coder, reviewer and planner agents read with
+		// factory_reader (HOME-1163).
+		if f := os.Getenv("FACTORY_SQL_FACTORY_DATABASE_URL_FILE"); f != "" {
+			// Each call first checks that the replica holds the embargo.
+			reader.SQL.Factory = &observe.FactoryDB{URLFile: f, Host: host, Ready: observe.FactoryReaderReady}
+			defer reader.SQL.Factory.Close()
 		}
 	}
 	// ci_log is on when a BuildBuddy key is mounted (HOME-566).
@@ -180,7 +195,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "ci_log_atespaces", list("CI_LOG_ATESPACES"), "prometheus", promURL, "triage", reader.DB != nil, "factory_sql", reader.SQL != nil, "factory_sql_gloves_off", reader.SQL != nil && reader.SQL.GlovesOff != nil, "ci_log", reader.CI != nil)
+	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "ci_log_atespaces", list("CI_LOG_ATESPACES"), "factory_atespaces", reader.FactoryAtespaces, "prometheus", promURL, "triage", reader.DB != nil, "factory_sql", reader.SQL != nil, "factory_sql_gloves_off", reader.SQL != nil && reader.SQL.GlovesOff != nil, "factory_sql_factory_agents", reader.SQL != nil && reader.SQL.Factory != nil, "ci_log", reader.CI != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}

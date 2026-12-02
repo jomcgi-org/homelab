@@ -42,9 +42,13 @@ and the summary: one or two sentences on what the issue does and why it
 matters. Text is the summary, or the title until a run writes one. The
 connector sets `needsSummary` on a batch issue that has no summary, or whose
 description changed after its summary was written, so the index fills in
-over successive runs. Summaries are model text: they reach only later
-triage snapshots, never a coder. The snapshot enters the prompt as quoted data under the
-planner exception. Logs come later, from the read-only factory MCP (HOME-504).
+over successive runs. Summaries are model text: they reach later triage
+snapshots, never a coder's task text. The snapshot enters the prompt as
+quoted data under the planner exception. The triage run, the other planner
+schedules, the coder and the reviewer can also read the index, run history,
+delivery outcomes and token use with `factory_sql` (HOME-1163,
+[factory_sql](../chart/templates/_factory_sql.tpl)); its rows are untrusted
+data.
 
 **Queue.** In one admission pass, at most `triageQueue` (default 15)
 indexed runs pass, taken in rank order, pins included. The queue is the
