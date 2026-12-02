@@ -842,3 +842,59 @@ func TestPlannerResultRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestTriageDeliverySnapshot(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.gh = newFakeGitHub()
+	v.cfg.Bindings[0].Review = dispatch.ReviewPolicy{MaxReviewRounds: 2, MaxRebaseRounds: 3, MaxRecuts: 1}
+	v.e = v.engine("delivery-snapshot")
+	v.tick(v.e)
+	// One more capped item than the snapshot limit. The third item has
+	// spent its grant and re-cut, and the fourth PR is held.
+	_, err := v.st.DB.Exec(`WITH work AS (
+ INSERT INTO work_item(binding_name,issue_id,issue_key,branch,agent_key,kagent_namespace,kagent_agent,state,review_rounds,rebase_rounds,granted_rounds,recuts)
+ SELECT 'homelab',i,'HOME-'||i,'factory/HOME-'||i,'coder','factory','coder','review',CASE WHEN i=5 THEN 0 ELSE 3 END,3,(i=3)::int,(i=3)::int
+ FROM generate_series(1,21) i ORDER BY i RETURNING id,issue_id)
+ INSERT INTO pull_request(work_item_id,number,node_id,head_sha,state,held_since)
+ SELECT id,issue_id,'pr'||issue_id,'head','open',CASE WHEN issue_id=4 THEN now() END FROM work`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.st.DB.Exec(`INSERT INTO run(id,agent_key,issue_key,trigger,prompt,system_prompt,attempt,state,created_at)
+ VALUES (800,'coder','HOME-2','recut','','',1,'closed',$1),
+ (801,'coder','HOME-1','recut','','',1,'closed',$2)`, v.cfg.Now().Add(-6*24*time.Hour), v.cfg.Now().Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := v.e.TriageSnapshot(v.ctx, "delivery-eligibility", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct {
+		Delivery []struct {
+			Issue string
+			Ops   []string
+		}
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Delivery) != 20 {
+		t.Fatalf("delivery rows = %d", len(snapshot.Delivery))
+	}
+	for i, item := range snapshot.Delivery {
+		want := "grant_round,recut"
+		switch i + 1 {
+		case 2:
+			want = "grant_round"
+		case 3, 4:
+			want = ""
+		case 5:
+			want = "recut"
+		}
+		if item.Key != fmt.Sprintf("HOME-%d", i+1) || item.Ops == nil || strings.Join(item.Ops, ",") != want {
+			t.Fatalf("delivery row %d = %+v, want ops %q", i, item, want)
+		}
+	}
+}

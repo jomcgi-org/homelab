@@ -29,7 +29,7 @@ description cut to 2 KiB and `needsSummary`. For the batch only, the snapshot ad
 connector's work items, runs, attempts, rounds, stops and holds, and the
 newest `factory review` and `pr-checks` conclusion on each owned PR.
 `OpenIssues` gives the open board size. `Delivery` lists work items,
-whatever the batch, as `{key, reason, hours}`: up to 20 at the review-round
+whatever the batch, as `{key, reason, hours, ops}`: up to 20 at the review-round
 or rebase bound (`round_cap`, `rebase_cap`), then up to 15 stalled under it
 for more than an hour (`idle_round`: the latest round closed and the PR is
 still at that round's head; `refused_sends`: kagent refused every send of
@@ -37,10 +37,11 @@ the open run). The work items, runs, attempts and PR checks cover them too.
 No op restarts an idle round under the bound, so the job files a factory
 proposal for a stalled work item, or re-cuts a PR that lost its review
 history.
+Each row lists operations eligible on stored state. The connector rechecks live conditions at apply time.
 
 **Index.** `Index` lists every open HOME issue in short form, so a run can
 weigh the whole board (about 15k tokens for 350 issues). Each row is
-`[key, priority, status, size, blockedBy, rank, text]`. The `triage_index`
+`[key, priority, status, size, blockedBy, rank, text, humanOwned]`. The `triage_index`
 table in factory-db holds the rows; itsaplan stays the record. Each snapshot
 refreshes key, priority, status (the column), open blockers and the
 description hash from the board. A triage run writes size (S, M or L), rank

@@ -693,10 +693,20 @@ type triageSnapshot struct {
 	Delivery []triageDelivery
 }
 
+// Older stored snapshots identify a delivery item by its key alone.
+func (item *triageDelivery) UnmarshalJSON(raw []byte) error {
+	if len(raw) > 0 && raw[0] == '"' {
+		return json.Unmarshal(raw, &item.Key)
+	}
+	type fields triageDelivery
+	return json.Unmarshal(raw, (*fields)(item))
+}
+
 // triageDelivery is one Delivery row. Reason is round_cap or rebase_cap
 // for a work item at its bound, or a store.Stalled* reason. Hours is how
 // long a stalled work item has waited.
 type triageDelivery struct {
+ Ops []string `json:"ops"`
 	Key    string  `json:"key"`
 	Reason string  `json:"reason"`
 	Hours  float64 `json:"hours,omitempty"`
@@ -902,6 +912,14 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	if err != nil {
 		return s, err
 	}
+	human, agents := triageOwners(project)
+	owned := map[string]bool{}
+	for _, issue := range issues {
+		owned[issue.Identifier] = triageHumanOwned(issue, human, agents)
+	}
+	for i := range index {
+		index[i].HumanOwned = owned[index[i].Key]
+	}
 	s.Index = index
 	if s.JoeDecisions, err = e.latestJoeDecisions(ctx); err != nil {
 		return s, err
@@ -925,23 +943,35 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	}
 	// Work items at the review-round or rebase bound, whatever the batch, so
 	// the model can choose grant_round or recut for them (HOME-566).
-	drows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,
- CASE WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' ELSE 'rebase_cap' END
- FROM work_item WHERE binding_name='homelab' AND state='review'
- AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2) ORDER BY updated_at LIMIT $3`,
-		b.Review.MaxReviewRounds, b.Review.MaxRebaseRounds, triageDeliveryRows)
+	drows, err := e.st.DB.QueryContext(ctx, `SELECT w.issue_key,
+ CASE WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' ELSE 'rebase_cap' END,
+ EXISTS (SELECT FROM pull_request p WHERE p.work_item_id=w.id AND p.state='open' AND p.held_since IS NULL AND p.merge_queue_state IS NULL)
+ AND NOT EXISTS (SELECT FROM recovery_hold h WHERE h.work_item_id=w.id AND h.state IN ('pending','attested')),
+ review_rounds >= $1 AND granted_rounds=0,
+ recuts < $4 AND NOT EXISTS (SELECT FROM run r WHERE r.issue_key=w.issue_key AND r.trigger='recut' AND r.created_at > $5)
+ FROM work_item w WHERE binding_name='homelab' AND state='review'
+ AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2) ORDER BY updated_at, w.id LIMIT $3`,
+		b.Review.MaxReviewRounds, b.Review.MaxRebaseRounds, triageDeliveryRows, b.Review.MaxRecuts, e.cfg.Now().Add(-triageRecutWindow))
 	if err != nil {
 		return s, err
 	}
 	listed := map[string]bool{}
 	for drows.Next() {
-		var d triageDelivery
-		if err := drows.Scan(&d.Key, &d.Reason); err != nil {
+		var item triageDelivery
+		var available, grant, recut bool
+		if err := drows.Scan(&item.Key, &item.Reason, &available, &grant, &recut); err != nil {
 			drows.Close()
 			return s, err
 		}
-		s.Delivery = append(s.Delivery, d)
-		listed[d.Key] = true
+		item.Ops = []string{}
+		if available && grant {
+			item.Ops = append(item.Ops, "grant_round")
+		}
+		if available && recut {
+			item.Ops = append(item.Ops, "recut")
+		}
+		s.Delivery = append(s.Delivery, item)
+		listed[item.Key] = true
 	}
 	drows.Close()
 	if err := drows.Err(); err != nil {
@@ -960,7 +990,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		if listed[r.Issue] {
 			continue
 		}
-		s.Delivery = append(s.Delivery, triageDelivery{Key: r.Issue, Reason: r.Reason, Hours: r.Hours})
+		s.Delivery = append(s.Delivery, triageDelivery{Key: r.Issue, Reason: r.Reason, Hours: r.Hours, Ops: []string{}})
 		listed[r.Issue] = true
 	}
 	for _, d := range s.Delivery {
