@@ -685,3 +685,35 @@ func TestInvariantFileSizeLimit(t *testing.T) {
 		t.Fatalf("1 MiB plus one byte: %v", err)
 	}
 }
+
+// TestPromptAsksForEveryInstanceOfAClass sends the finding-class
+// instruction on every review and the row-security checklist only when a
+// changed file holds SQL (HOME-1308).
+func TestPromptAsksForEveryInstanceOfAClass(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		files     []github.PullRequestFile
+		checklist bool
+	}{
+		{"go only", []github.PullRequestFile{{Path: "projects/factory/observe/sql.go", Status: "modified"}}, false},
+		{"sql file", []github.PullRequestFile{{Path: "a.go", Status: "modified"}, {Path: "db/x_rows.SQL", Status: "added"}}, true},
+		{"migrations dir", []github.PullRequestFile{{Path: "projects/factory/connector/migrations/embed.go", Status: "modified"}}, true},
+		{"removed sql", []github.PullRequestFile{{Path: "old.sql", Status: "removed"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Prompt(PromptInput{
+				Repo: testRepo, Number: 7, Base: "main", SHA: shaA, Title: "t",
+				Files: tc.files, Rules: &Rules{Base: "main", Commit: "base-1"},
+			})
+			if !strings.Contains(p, "## Finding classes\n") || !strings.Contains(p, `"Other instances:"`) {
+				t.Fatalf("prompt has no finding-class instruction:\n%s", p)
+			}
+			if got := strings.Contains(p, "## Row security and grants\n"); got != tc.checklist {
+				t.Fatalf("row-security checklist sent = %v, want %v", got, tc.checklist)
+			}
+			if strings.Index(p, "## Finding classes") > strings.Index(p, "## Report") {
+				t.Fatalf("finding-class instruction comes after the report format")
+			}
+		})
+	}
+}
