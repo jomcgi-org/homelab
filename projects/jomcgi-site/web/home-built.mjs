@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { hub, latestPosts, posts } from "./site-inputs.mjs";
-import { robots, llms, webmanifest } from "./machine-readable.mjs";
+import { atom, robots, llms, webmanifest } from "./machine-readable.mjs";
 import { PUBLIC_BASE } from "./hub/src/lib/public/seo.js";
 
 export function checkHome(dist) {
@@ -96,6 +96,7 @@ export function checkHome(dist) {
   for (const [file, expected] of Object.entries({
     "robots.txt": robots(),
     "llms.txt": llms(posts),
+    "blog/atom.xml": atom(posts),
     "manifest.webmanifest": JSON.stringify(webmanifest()),
   }))
     assert.equal(read(file).toString(), expected, file);

@@ -10,7 +10,7 @@ import { build, createServer } from "vite";
 
 import { personLdScript } from "./hub/src/lib/public/seo.js";
 import { hub, posts } from "./site-inputs.mjs";
-import { robots, llms, webmanifest } from "./machine-readable.mjs";
+import { atom, robots, llms, webmanifest } from "./machine-readable.mjs";
 
 await build();
 // Vite's SSR loader returns source asset URLs. Resolve them against the client
@@ -26,9 +26,11 @@ function assetUrls(html) {
     },
   );
 }
+await mkdir("dist/blog", { recursive: true });
 for (const [name, content] of Object.entries({
   "robots.txt": robots(),
   "llms.txt": llms(posts),
+  "blog/atom.xml": atom(posts),
   "manifest.webmanifest": JSON.stringify(webmanifest()),
 })) {
   await writeFile(join("dist", name), content);

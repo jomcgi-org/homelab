@@ -13,6 +13,7 @@ import type { PostSummary } from "./blog-types";
 const manifest: (PostSummary & { content: string })[] = JSON.parse(
   readFileSync("hub/src/lib/public/posts/posts-manifest.json", "utf8"),
 );
+import { atom } from "../machine-readable.mjs";
 import { BlogPage } from "./blog-page";
 import { BlogPost } from "./blog-post";
 import { RETIRED_PROJECTS } from "./blog-shared";
@@ -67,6 +68,11 @@ describe("blog content contract", () => {
         readFileSync(`${path}.html`, "utf8"),
         "text/html",
       );
+      expect(
+        doc.head
+          .querySelector('link[rel="alternate"][type="application/atom+xml"]')
+          ?.getAttribute("href"),
+      ).toBe("/blog/atom.xml");
       const title = `${post.title} · jomcgi.dev`;
       expect(doc.title.replace(/\s+/g, " ").trim()).toBe(title);
       expect(
@@ -268,4 +274,39 @@ describe("retired projects", () => {
   it("keeps the home page and the post notice on the same retired tags", () => {
     expect(Object.keys(RETIRED_PROJECTS)).toEqual(retiredTags);
   });
+});
+
+it("publishes summaries in date order and excludes unpublished posts", () => {
+  const extra = {
+    ...manifest[0],
+    slug: "xml",
+    title: "A & B",
+    summary: "<example>",
+    date: "2030-01-01",
+  };
+  const published = [...manifest, extra];
+  const feed = atom([
+    ...published,
+    { ...extra, slug: "draft", published: false },
+  ]);
+  const doc = new DOMParser().parseFromString(feed, "application/xml");
+  expect(doc.querySelector("parsererror")).toBeNull();
+  const entries = [...doc.querySelectorAll("entry")];
+  expect(entries).toHaveLength(published.length);
+  published
+    .sort(
+      (a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug),
+    )
+    .forEach((post, i) => {
+      const entry = entries[i];
+      const url = `https://jomcgi.dev/blog/${post.slug}`;
+      expect(entry.querySelector("id")?.textContent).toBe(url);
+      expect(entry.querySelector("link")?.getAttribute("href")).toBe(url);
+      expect(entry.querySelector("updated")?.textContent).toBe(
+        new Date(post.date).toISOString(),
+      );
+      expect(entry.querySelector("title")?.textContent).toBe(post.title);
+      expect(entry.querySelector("summary")?.textContent).toBe(post.summary);
+      expect(entry.querySelector("content")).toBeNull();
+    });
 });
