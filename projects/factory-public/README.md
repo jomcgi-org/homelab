@@ -202,7 +202,7 @@ printed, and no object was created or deleted.
 | 2. Write and delete in `factory-public` | A multipart upload started and was aborted (a write that stores no object): allowed. DeleteObject on a key that does not exist: 204 (allowed). |
 | 2. Other buckets (`stars`, `monolith-trips`, `monolith-public`) | ListObjects, the multipart write and DeleteObject: all `AccessDenied`. |
 | 3. Destination listing | ListObjects on `factory-public`: allowed, 0 objects. |
-| 4. One writer | `projects/monolith/chart/values.yaml` sets `TRIPS_EXPORT_PUBLIC_ENABLED: "false"`; R2 has no `trips/` objects. |
+| 4. One writer | `hub-final:projects/monolith/chart/values.yaml` sets `TRIPS_EXPORT_PUBLIC_ENABLED: "false"`; R2 has no `trips/` objects. |
 
 No credential the factory may use can read the token's permission policy.
 Joe accepted the checks above as enough evidence of the write scope and

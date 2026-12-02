@@ -1,4 +1,4 @@
-"""Reject references to the retired ADR tree.
+"""Check inline repository paths and reject references to the retired ADR tree.
 
 ADR files were removed on 2026-09-06 under #4667. Decision rationale now lives
 in each domain's ``ARCHITECTURE.md``. This checker guards that references to a
@@ -48,6 +48,7 @@ def strip_code_fences(text: str) -> str:
     for line in text.splitlines():
         if _FENCE_RE.match(line):
             in_fence = not in_fence
+            out.append("")
             continue
         out.append("" if in_fence else line)
     return "\n".join(out)
@@ -173,11 +174,39 @@ def tracked_files(repo_root: pathlib.Path) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def check_inline_paths(
+    rel_path: str, text: str, roots: set[str], repo_root: pathlib.Path
+) -> list[str]:
+    if (
+        not rel_path.endswith(".md")
+        or rel_path == "docs/archive.md"
+        or rel_path.startswith(
+            ("docs/audits/", "docs/posts/", ".factory/goal-evidence/")
+        )
+    ):
+        return []
+    violations = []
+    for number, line in enumerate(strip_code_fences(text).splitlines(), 1):
+        for span in re.finditer(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", line):
+            path = re.sub(r":\d+(?:-\d+)?$", "", span[2])
+            if "/" not in path or path.split("/", 1)[0] not in roots:
+                continue
+            if not re.fullmatch(r"[\w./+@-]+", path) or "..." in path:
+                continue
+            if not (repo_root / path).exists():
+                violations.append(
+                    f"{rel_path}:{number}: missing repository path: {path}"
+                )
+    return violations
+
+
 def check(repo_root: pathlib.Path) -> list[str]:
     """Return human-readable violation lines; empty means every reference resolves."""
 
     violations: list[str] = []
-    for rel_path in tracked_files(repo_root):
+    files = tracked_files(repo_root)
+    roots = {path.split("/", 1)[0] for path in files if "/" in path}
+    for rel_path in files:
         if not should_scan(rel_path):
             continue
         try:
@@ -185,15 +214,16 @@ def check(repo_root: pathlib.Path) -> list[str]:
         except (OSError, UnicodeDecodeError):
             continue
         violations.extend(check_file(rel_path, text))
+        violations.extend(check_inline_paths(rel_path, text, roots, repo_root))
     return violations
 
 
 def main() -> int:
     violations = check(pathlib.Path.cwd())
     if not violations:
-        print("ADR references intact")
+        print("Document references intact")
         return 0
-    print("ADR link check failed:", file=sys.stderr)
+    print("Document reference check failed:", file=sys.stderr)
     for v in violations:
         print(f"  - {v}", file=sys.stderr)
     return 1

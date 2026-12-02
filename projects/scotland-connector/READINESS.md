@@ -160,10 +160,10 @@ outside this audit. Mixed outcomes name the separate checks.
 
 ## Public pages and claims
 
-Public source was read after `projects/monolith/AGENTS.md`, its README tier
-boundary and `docs/runbooks/public-tier-checklist.md`. This audit changes no
+Public source was read after `hub-final:projects/monolith/AGENTS.md`, its README tier
+boundary and `hub-final:docs/runbooks/public-tier-checklist.md`. This audit changes no
 route, grant, caching policy or deployment. References in this section are
-relative to `projects/monolith/` unless stated otherwise.
+relative to `hub-final:projects/monolith/` unless stated otherwise.
 
 - **Marketplace and naming: PASS (source metadata and cache configuration).**
   `frontend/src/routes/public/scotland/scotland-data.js:15`
@@ -250,14 +250,14 @@ relative to `projects/monolith/` unless stated otherwise.
   Protocol `_meta` is read for negotiation (`mcp.go:228`); location/user/
   conversation hints are not consumed by tool dispatch. Gateway configuration
   does not override default access logging
-  (`projects/platform/cloudflare-gateway/templates/gateway-envoyproxy.yaml:8`
+  (`hub-final:projects/platform/cloudflare-gateway/templates/gateway-envoyproxy.yaml:8`
   at tag `hub-final`).
   Envoy Gateway **v1.8.3** default fields include address, user agent and full
   request path, with no body field: https://raw.githubusercontent.com/envoyproxy/gateway/v1.8.3/internal/xds/translator/accesslog.go
   (retrieved 2026-11-09; SHA-256
   `a06df2485770b5a678758290bf8298d5ad77ae8813016175d8226f1e61f457cf`).
   The repository collector's opt-in namespaces exclude this gateway and
-  connector (`projects/home-cluster/platform/otel-collector/chart/values-gke.yaml:85`;
+  connector (`hub-final:projects/platform/otel-collector/values-gke.yaml:85`;
   `templates/logs-configmap.yaml:29`). **UNVERIFIED (actual logging, onward
   copies and retention).** That does not prove absence of GKE or
   Cloudflare logging, copies, backups or a retention duration. No bounded
@@ -370,7 +370,7 @@ public wording, ZIP import and scans, review materials, provider rights,
 support ownership and production behavior.
 Its `needs-human` hold requires explicit publisher authorization. The retained
 checklist includes live docs/privacy/terms/support/marketplace responses and
-edge caching, running logging and retention, live `tools/list` and bounded
+edge caching, running logging and retention, live MCP tool discovery and bounded
 plan/check requests, both client installations, exact publisher accounts and
 namespace, naming and implied affiliation, duplicate-submission checks, and
 review/listing outcomes.

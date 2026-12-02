@@ -180,7 +180,7 @@ sortable tables hydrate on intent or a linked `?m=` selection.
 `/app/llm-leaderboard` and its descendants redirect with 301 responses.
 The deploy image serves `web:build` through an assets-only Worker.
 
-`projects/model-bench` (deleted; tag `hub-final` keeps it) wrote the frozen snapshot at
+`hub-final:projects/model-bench` (deleted; tag `hub-final` keeps it) wrote the frozen snapshot at
 `web/hub/src/lib/public/llm-leaderboard/leaderboard.json`.
 The site imports it and the hub model through `web:hub_site_inputs`.
 
@@ -481,7 +481,7 @@ flowchart LR
   states. The browser makes no request off the loopback host.
 - **Pages.** The default set is `/`, `/blog`, `/factory`, and one goal, issue
   and session under `/factory`. Arguments replace it with site paths.
-- **Output.** One directory, `OUT`: `projects/jomcgi-site/preview/out`
+- **Output.** One directory, `OUT`: `out` under `projects/jomcgi-site/preview/`
   (git ignores it), or `--out DIR`. Each run clears it first, so output
   never accumulates. Each worktree has its own. It
   holds one PNG per page, width and scheme (`factory-phone-dark.png`),
