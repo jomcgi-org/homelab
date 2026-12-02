@@ -25,7 +25,8 @@ func TestRedactSecretShapes(t *testing.T) {
 		"AKIA" + "IOSFODNN7EXAMPLE",
 		"-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA " + "PRIVATE KEY-----",
 		"-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
-		"postgres://user:hunter2pass@factory-db:5432/x",
+		// Split so that Semgrep Secrets does not report the fake password.
+		"postgres://user:" + "hunter2pass@factory-db:5432/x",
 		"password=correct-horse-battery",
 		`"api_key": "k3y-value-here"`,
 		"xoxb-123456789012-abcdefghij",

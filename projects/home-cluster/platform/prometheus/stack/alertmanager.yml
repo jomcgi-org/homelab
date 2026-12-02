@@ -16,12 +16,18 @@ route:
       group_wait: 0s
     - matchers: ['alertname="AlertRelayDown"']
       receiver: discord
-    # Each suspend timeout is its own alert (label timeouts) and its own
-    # message. The alert ends an hour later whether or not someone freed
-    # the session, so its end sends nothing.
+    # One alert for each controller pod; the summary gives the timeout
+    # count. The alert ends an hour after the last timeout whether or not
+    # someone freed the session, so its end sends nothing.
     - matchers: ['alertname="KagentSuspendTimedOut"']
       receiver: relay-no-resolved
       group_by: ["..."]
+    # A grant out of quota stays so until its window resets, which can be
+    # days during a planned burn (2026-11-25: 74 h). The first message gives
+    # the reset time; a repeat adds nothing. 120h is Alertmanager's
+    # notification log retention, the longest interval it keeps.
+    - matchers: ['alertname=~"FactoryCodexQuota(Low|Exhausted)"']
+      repeat_interval: 120h
 
 inhibit_rules:
   - source_matchers: ['alertname="FactoryCodexQuotaExhausted"']
@@ -30,6 +36,14 @@ inhibit_rules:
   - source_matchers: ['alertname="FactoryCodexGrantNotReady"']
     target_matchers: ['alertname=~"FactoryCodexQuota(Low|Exhausted)"']
     equal: [grant]
+  # Each node disk alert names a later stage of the same problem; only the
+  # most severe one sends.
+  - source_matchers: ['alertname="NodeDiskPressure"']
+    target_matchers: ['alertname=~"NodeDisk(Critical|Filling)"']
+    equal: [node]
+  - source_matchers: ['alertname="NodeDiskCritical"']
+    target_matchers: ['alertname="NodeDiskFilling"']
+    equal: [node]
 
 receivers:
   - name: discord

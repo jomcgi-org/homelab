@@ -93,6 +93,54 @@ tests:
               summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
               description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
 
+  # node-1 drops under both thresholds for 10 min and rises again. Both
+  # alerts stay on through the dip, then end 15 min after the last drop.
+  - interval: 1m
+    input_series:
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+        values: "80x20 60x10 80x20 60x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+        values: "100x80"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: NodeDiskCritical
+        exp_alerts: &node1_critical
+          - exp_labels:
+              severity: critical
+              node: node-1
+            exp_annotations:
+              action: "Free space on the node now, before the kubelet taints it."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              threshold: "0.78"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
+              summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
+              description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 32m
+        alertname: NodeDiskCritical
+        exp_alerts: *node1_critical
+      - eval_time: 25m
+        alertname: NodeDiskFilling
+        exp_alerts: &node1_filling
+          - exp_labels:
+              severity: warning
+              node: node-1
+            exp_annotations:
+              action: "Remove build and test leftovers from the node; the runbook lists them."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              threshold: "0.72"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
+              summary: "node-1's root filesystem is 84.21% full by df (threshold 72%)"
+              description: 'The disk-pressure taint was observed at about 80% by df, and then no new pod starts on the node. Image garbage collection starts at 85% and the kubelet evicts pods at 90% (the same file). Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 32m
+        alertname: NodeDiskFilling
+        exp_alerts: *node1_filling
+      - eval_time: 64m
+        alertname: NodeDiskCritical
+        exp_alerts: *node1_critical
+      - eval_time: 70m
+        alertname: NodeDiskCritical
+        exp_alerts: []
+
   # The disk-pressure condition or taint fires after 2 min, once per node. A
   # node with the condition false and no taint, and a taint with another
   # key, do not fire. A node with the taint but no condition series (an
@@ -203,8 +251,6 @@ tests:
           - exp_labels:
               severity: critical
               pod: kagent-controller-a
-              timeouts: "1"
-              started: "-86400"
             exp_annotations:
               action: "Recover the locked session using the suspend-timeout runbook."
               graph: "kagent:suspend_timeouts:sum{pod=\"kagent-controller-a\"}"
@@ -219,8 +265,8 @@ tests:
         alertname: KagentSuspendTimedOut
         exp_alerts: []
 
-  # A second timeout while the first one fires is a new alert, so
-  # Alertmanager sends it.
+  # A second timeout while the first one fires keeps the same alert, so
+  # Alertmanager sends no second message. The summary gives the new count.
   - interval: 1m
     input_series:
       - series: 'up{job="kagent-controller", pod="kagent-controller-a"}'
@@ -239,8 +285,6 @@ tests:
           - exp_labels:
               severity: critical
               pod: kagent-controller-a
-              timeouts: "2"
-              started: "-86400"
             exp_annotations:
               action: "Recover the locked session using the suspend-timeout runbook."
               graph: "kagent:suspend_timeouts:sum{pod=\"kagent-controller-a\"}"
@@ -293,8 +337,6 @@ tests:
           - exp_labels:
               severity: critical
               pod: kagent-controller-a
-              timeouts: "1"
-              started: "6060"
             exp_annotations:
               action: "Recover the locked session using the suspend-timeout runbook."
               graph: "kagent:suspend_timeouts:sum{pod=\"kagent-controller-a\"}"
@@ -304,9 +346,8 @@ tests:
               description: *suspend_description
 
   # A timeout fires, then the controller restarts and its first scrape
-  # already shows a timeout, with the same count. It is a new alert, with
-  # the new start time, and the old one ends. It fires for the new
-  # process's first hour.
+  # already shows a timeout, with the same count. The same alert continues
+  # through the new process's first hour.
   - interval: 1m
     input_series:
       - series: 'up{job="kagent-controller", pod="kagent-controller-a"}'
@@ -325,8 +366,6 @@ tests:
           - exp_labels:
               severity: critical
               pod: kagent-controller-a
-              timeouts: "1"
-              started: "6050"
             exp_annotations:
               action: "Recover the locked session using the suspend-timeout runbook."
               graph: "kagent:suspend_timeouts:sum{pod=\"kagent-controller-a\"}"
@@ -1139,6 +1178,9 @@ tests:
               runbook: "https://factory-runbooks.jomcgi.dev/AlertRelayDown"
               summary: "Alert relay has 0 available replicas (minimum 1)"
 
+  # Job 10 fails, job 20 starts and fails 8 min later. The run of failures
+  # is one alert, keyed by namespace, and the summary names the newest Job.
+  # The alert ends 30 min after the last failed Job leaves.
   - interval: 1m
     input_series:
       - series: 'kube_job_failed{namespace="factory",job_name="factory-semgrep-sync-10",condition="true"}'
@@ -1146,7 +1188,9 @@ tests:
       - series: 'kube_job_status_start_time{namespace="factory",job_name="factory-semgrep-sync-10"}'
         values: "10x3"
       - series: 'kube_job_status_start_time{namespace="factory",job_name="factory-semgrep-sync-20"}'
-        values: "_ _ 20x1"
+        values: "_ _ 20x18"
+      - series: 'kube_job_failed{namespace="factory",job_name="factory-semgrep-sync-20",condition="true"}'
+        values: "_x10 1x10"
     alert_rule_test:
       - eval_time: 1m
         alertname: SemgrepSyncFailed
@@ -1154,15 +1198,32 @@ tests:
           - exp_labels:
               severity: warning
               namespace: factory
-              job_name: factory-semgrep-sync-10
-              condition: "true"
-            exp_annotations:
+            exp_annotations: &semgrep_sync_annotations
               action: "Inspect the failed sync Job's logs."
-              graph: 'kube_job_failed{namespace="factory",job_name="factory-semgrep-sync-10",condition="true"}'
+              graph: 'kube_job_failed{namespace="factory",job_name=~"factory-semgrep-sync-[0-9]+",condition="true"}'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed"
               summary: "Latest Semgrep to INTSEC sync factory/factory-semgrep-sync-10 failed (failure flag 1, threshold 1)"
-      - eval_time: 3m
+      - eval_time: 5m
+        alertname: SemgrepSyncFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: factory
+            exp_annotations: *semgrep_sync_annotations
+      - eval_time: 12m
+        alertname: SemgrepSyncFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: factory
+            exp_annotations:
+              action: "Inspect the failed sync Job's logs."
+              graph: 'kube_job_failed{namespace="factory",job_name=~"factory-semgrep-sync-[0-9]+",condition="true"}'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed"
+              summary: "Latest Semgrep to INTSEC sync factory/factory-semgrep-sync-20 failed (failure flag 1, threshold 1)"
+      - eval_time: 60m
         alertname: SemgrepSyncFailed
         exp_alerts: []
 
@@ -1208,8 +1269,8 @@ tests:
         exp_alerts: []
 
   # The send wait works while every send is "ready" or "waiting". A "timeout"
-  # or an "unknown" in the last 15 min fires the alert, and it clears 15 min
-  # after the last one.
+  # or an "unknown" in the last 15 min fires the alert. It stays on for 15
+  # min more, so it clears 30 min after the last one.
   - interval: 1m
     input_series:
       - series: 'factory_connector_worker_waits_total{job="factory-connector",outcome="ready"}'
@@ -1234,7 +1295,19 @@ tests:
               threshold: "0"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
               summary: "The connector's worker wait ended as timeout 1 time(s) in the last 15 min"
-      - eval_time: 40m
+      - eval_time: 35m
+        alertname: FactoryWorkerWaitNotHolding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              outcome: timeout
+            exp_annotations:
+              action: "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events)."
+              graph: 'sum(increase(factory_connector_worker_waits_total{job="factory-connector",outcome="timeout"}[15m]))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+              summary: "The connector's worker wait ended as timeout 1 time(s) in the last 15 min"
+      - eval_time: 45m
         alertname: FactoryWorkerWaitNotHolding
         exp_alerts: []
 
@@ -1941,14 +2014,16 @@ tests:
         alertname: GarageS3ServerErrors
         exp_alerts: []
 
+  # The breaker opens, closes for 10 min and opens again: the alert stays
+  # on through the close. It ends 15 min after the last close.
   - interval: 1m
     input_series:
       - series: 'factory_connector_planner_breaker_open{job="factory-connector",schedule="daily"}'
-        values: "1 0"
+        values: "1 0x10 1 0x20"
     alert_rule_test:
       - eval_time: 0m
         alertname: FactoryPlannerBreakerOpen
-        exp_alerts:
+        exp_alerts: &breaker_daily
           - exp_labels:
               schedule: daily
               severity: warning
@@ -1958,7 +2033,13 @@ tests:
               threshold: "1"
               graph: 'max(factory_connector_planner_breaker_open{schedule="daily"})'
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/connector/planner.md"
-      - eval_time: 1m
+      - eval_time: 6m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: *breaker_daily
+      - eval_time: 26m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: *breaker_daily
+      - eval_time: 28m
         alertname: FactoryPlannerBreakerOpen
         exp_alerts: []
 

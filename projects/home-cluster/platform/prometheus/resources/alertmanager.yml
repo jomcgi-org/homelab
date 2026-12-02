@@ -11,9 +11,9 @@ route:
     - matchers: ['alertname=~"Semgrep(NewSecret|AuthenticationFailed)"']
       receiver: discord-no-resolved
       group_by: ["..."]
-    # Each suspend timeout is its own alert (label timeouts) and its own
-    # message. The alert ends an hour later whether or not someone freed
-    # the session, so its end sends nothing.
+    # One alert for each controller pod; the summary gives the timeout
+    # count. The alert ends an hour after the last timeout whether or not
+    # someone freed the session, so its end sends nothing.
     - matchers: ['alertname="KagentSuspendTimedOut"']
       receiver: discord-no-resolved
       group_by: ["..."]
