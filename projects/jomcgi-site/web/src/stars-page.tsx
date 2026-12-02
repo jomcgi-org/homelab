@@ -553,8 +553,11 @@ export function StarsPage() {
         / <a href="https://openfreemap.org/">OpenFreeMap</a>. Weather:{" "}
         <a href="https://www.met.no/en">MET Norway</a> (
         <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).
-        Climatology: <a href="https://climate.copernicus.eu/">Copernicus</a>,
-        ERA5 reanalysis seasonal baseline.
+        Climatology:{" "}
+        <a href="https://climate.copernicus.eu/">
+          Copernicus CERRA regional reanalysis
+        </a>
+        . Generated using Copernicus Climate Change Service information.
         <span
           id="stars-os-credit"
           dangerouslySetInnerHTML={{ __html: showsPlace ? OS_CREDIT : "" }}
