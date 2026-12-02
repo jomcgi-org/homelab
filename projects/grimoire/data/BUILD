@@ -1,5 +1,10 @@
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+exports_files(
+    ["application.yaml"],
+    visibility = ["//bazel/helm/content_rules:__pkg__"],
+)
+
 py_test(
     name = "provisioning_test",
     srcs = ["provisioning_test.py"],
