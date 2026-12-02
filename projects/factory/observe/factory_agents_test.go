@@ -121,6 +121,8 @@ INSERT INTO deferred_fence (issue_id) VALUES (99);
 INSERT INTO triage_digest (day, changes, issue_id) VALUES ('2026-12-20', 99, 99);
 INSERT INTO outbox (kind, dedupe_key, payload)
  VALUES ('deferred_start', 'deferred/99', '{"Binding": "intsec", "ProjectKey": "INTSEC", "IssueID": 99, "Title": "EMBARGOED"}');
+-- A grant block of the security agent, whose scope names its namespace.
+INSERT INTO grant_block (scope, class, reason) VALUES ('kagent:factory-intsec/audit', 'credential', 'EMBARGOED');
 
 `
 
@@ -239,9 +241,9 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 			t.Errorf("%s reads %d security agent calls: %v", name, n, err)
 		}
 	}
-	// Planner run text, planner errors and the HOME storyboard views are
-	// withheld whole.
-	for _, rel := range []string{"planner_run", "planner_tracker_attempt", "triage_run", "storyboard_messages"} {
+	// Relations the allowlist withholds: planner text and errors, the HOME
+	// storyboard views, grant blocks and GitHub facts.
+	for _, rel := range []string{"planner_run", "planner_tracker_attempt", "triage_run", "storyboard_messages", "grant_block", "github_fact"} {
 		var n int
 		if err := factory.QueryRow(`SELECT count(*) FROM ` + rel).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("factory_reader reads %s: %d, %v", rel, n, err)
@@ -486,10 +488,31 @@ REVOKE SELECT ON public.merge_lesson FROM factory_reader`, other)); err != nil {
 	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.Is(err, ErrNotReady) {
 		t.Errorf("reader with another role's grant: %v", err)
 	}
-	if _, err := admin.Exec(fmt.Sprintf(`SET ROLE %q; REVOKE SELECT ON public.foreign_issue FROM factory_reader; RESET ROLE`, other)); err != nil {
+	// A column-only grant from its owner refuses calls too.
+	if _, err := admin.Exec(fmt.Sprintf(`SET ROLE %q; REVOKE SELECT ON public.foreign_issue FROM factory_reader;
+GRANT SELECT (issue_key) ON public.foreign_issue TO factory_reader; RESET ROLE`, other)); err != nil {
+		t.Fatal(err)
+	}
+	provision()
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("reader with another role's column grant: %v", err)
+	}
+	if _, err := admin.Exec(fmt.Sprintf(`SET ROLE %q; REVOKE SELECT (issue_key) ON public.foreign_issue FROM factory_reader; RESET ROLE`, other)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); err != nil {
-		t.Errorf("reader after the grant is gone: %v", err)
+		t.Errorf("reader after the grants are gone: %v", err)
+	}
+	// A column grant on a withheld relation the connector owns refuses calls
+	// until the provision revokes it.
+	if _, err := owner.Exec(`GRANT SELECT (scope) ON public.grant_block TO factory_reader`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("reader with a column grant on a withheld table: %v", err)
+	}
+	provision()
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); err != nil {
+		t.Errorf("reader after the provision revokes the column grant: %v", err)
 	}
 }

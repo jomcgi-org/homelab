@@ -3,36 +3,12 @@ package migrations_test
 import (
 	"context"
 	"database/sql"
-	"sort"
 	"strings"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 	"github.com/jomcgi/homelab/projects/factory/connector/migrations"
 )
-
-// issueColumns name an issue, or a row that hangs from one: a table with any
-// of them can hold an embargoed row (HOME-1163).
-var issueColumns = []string{
-	"issue_key", "issue_id", "work_item_id", "work_id", "run_id", "round_run_id",
-	"pull_request_id", "attempt_id", "delivery_attempt_id", "target_attempt_id",
-	"call_id", "gate_id", "binding_name", "target", "namespace", "kagent_namespace", "atespace",
-}
-
-// notEmbargoed are the tables with such a column that factory_reader reads
-// with no embargo policy, and why none of their rows is embargoed work.
-// Every other such table without a policy is unreadable to it.
-var notEmbargoed = map[string]string{
-	"planner_schedule": "schedule config: its namespace is the planner's",
-}
-
-// unfilteredViews are the owner-run views with no embargo filter that
-// factory_reader may read, and why they show no embargoed row. Every other
-// unfiltered view is unreadable to it; the HOME storyboard views stay so
-// until #9106 filters them.
-var unfilteredViews = map[string]string{
-	"arm_delivery_results": "aggregates pr_delivery_results, which filters",
-}
 
 func names(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	t.Helper()
@@ -52,54 +28,49 @@ func names(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	return out
 }
 
-// TestEveryIssueTableCarriesTheEmbargo is the catalog guard for
-// factory_reader (HOME-1163): every table with an issue column carries its
-// embargo policy, and every owner-run view it reads filters for it, unless
-// the lists above say why not. A new table or view fails here until
-// factory_reader_provision covers it or the list names it; until then the
-// provision withholds it from the login.
-func TestEveryIssueTableCarriesTheEmbargo(t *testing.T) {
+// TestEveryRelationIsClassified is the catalog guard for factory_reader
+// (HOME-1163). Every factory_connector relation is in the reviewed
+// allowlist factory_reader_relations, and every entry exists; each one
+// listed under a row policy or a filtering view meets that rule; and the
+// login holds a privilege on exactly the allowed relations and no default
+// privilege. A new table or view fails here until someone classifies it;
+// until then the provision withholds it.
+func TestEveryRelationIsClassified(t *testing.T) {
 	db, err := sql.Open("postgres", pgtest.NewDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	uncovered := names(t, db, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-   AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0
-               AND NOT a.attisdropped AND a.attname = ANY ($1))
-   AND NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname
-                   AND p.policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (p.roles))
-   AND has_table_privilege('factory_reader', c.oid, 'SELECT')
- ORDER BY 1`, "{"+strings.Join(issueColumns, ",")+"}")
-	var listed []string
-	for name := range notEmbargoed {
-		listed = append(listed, name)
-	}
-	sort.Strings(listed)
-	if strings.Join(uncovered, ",") != strings.Join(listed, ",") {
-		t.Errorf("tables factory_reader reads with an issue column and no embargo = %v, want only %v", uncovered, listed)
-	}
-	unfiltered := names(t, db, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm')
-   AND NOT public.factory_reader_view_filters(c.oid)
-   AND has_table_privilege('factory_reader', c.oid, 'SELECT') ORDER BY 1`)
-	listed = listed[:0]
-	for name := range unfilteredViews {
-		listed = append(listed, name)
-	}
-	sort.Strings(listed)
-	if strings.Join(unfiltered, ",") != strings.Join(listed, ",") {
-		t.Errorf("views factory_reader reads without the embargo filter = %v, want only %v", unfiltered, listed)
-	}
-	// Each filtered view is a security_barrier view, so no caller predicate
-	// runs before its filter.
-	open := names(t, db, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = 'public' AND c.relkind = 'v'
-   AND position('factory_reader_embargo_applies' IN pg_get_viewdef(c.oid)) > 0
-   AND NOT coalesce('security_barrier=true' = ANY (c.reloptions), false) ORDER BY 1`)
-	if len(open) != 0 {
-		t.Errorf("filtered views without security_barrier: %v", open)
+	for _, c := range []struct{ what, query string }{
+		{"relations not in factory_reader_relations", `SELECT c.relname FROM pg_class c
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+   AND c.relname NOT IN (SELECT relname FROM public.factory_reader_relations()) ORDER BY 1`},
+		{"factory_reader_relations entries with no relation", `SELECT l.relname FROM public.factory_reader_relations() AS l
+ WHERE to_regclass('public.' || quote_ident(l.relname)) IS NULL ORDER BY 1`},
+		{"embargo policy entries without factory_reader's policy", `SELECT l.relname FROM public.factory_reader_relations() AS l
+ WHERE l.rule = 'embargo policy' AND NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public'
+   AND p.tablename = l.relname AND p.policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (p.roles))
+ ORDER BY 1`},
+		{"filtered view entries that do not filter", `SELECT l.relname FROM public.factory_reader_relations() AS l
+ WHERE l.rule = 'filtered view' AND NOT public.factory_reader_view_filters(('public.' || quote_ident(l.relname))::regclass)
+ ORDER BY 1`},
+		{"relations factory_reader may use outside the allowlist", `SELECT c.relname FROM pg_class c
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ LEFT JOIN public.factory_reader_relations() AS l ON l.relname = c.relname
+ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+   AND (l.rule IS NULL OR l.rule = 'withheld')
+   AND (has_any_column_privilege('factory_reader', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        OR has_table_privilege('factory_reader', c.oid, 'DELETE, TRUNCATE, TRIGGER')) ORDER BY 1`},
+		{"allowlisted relations factory_reader cannot read", `SELECT l.relname FROM public.factory_reader_relations() AS l
+ WHERE l.rule <> 'withheld'
+   AND NOT has_table_privilege('factory_reader', ('public.' || quote_ident(l.relname))::regclass, 'SELECT') ORDER BY 1`},
+		{"default privileges for factory_reader", `SELECT d.defaclobjtype::text FROM pg_default_acl d, aclexplode(d.defaclacl) a
+ WHERE a.grantee = 'factory_reader'::regrole`},
+	} {
+		if got := names(t, db, c.query); len(got) != 0 {
+			t.Errorf("%s: %v", c.what, got)
+		}
 	}
 }
 
