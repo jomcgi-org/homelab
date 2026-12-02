@@ -1576,6 +1576,7 @@ connector:
       cooldown: 168h
       perRun: 1
       cron: "0 */3 * * *"
+      applyActions: [set_priority]
       actions: [delegate, set_priority, move, cancel, split, grant_round, recut, index, rank]
       prompt: >-
         Triage the HOME board using projects/factory/connector/triage.md.

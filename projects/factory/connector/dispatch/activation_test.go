@@ -73,6 +73,9 @@ func (f *fakeItsaplan) UpdateIssue(_ context.Context, id int64, patch itsaplan.I
 	if is == nil {
 		return itsaplan.ErrNotFound
 	}
+	if patch.Position != nil {
+		is.Position = *patch.Position
+	}
 	if patch.StartDate != nil {
 		is.StartDate = *patch.StartDate
 	}

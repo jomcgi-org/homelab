@@ -996,6 +996,11 @@
                 "pattern": "^[a-z0-9._/-]+:[a-z0-9._/-]+$",
                 "maxLength": 252
               },
+              "applyActions": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "enum": ["set_priority", "move"] }
+              },
               "actions": {
                 "type": "array",
                 "uniqueItems": true,

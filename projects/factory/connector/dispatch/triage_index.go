@@ -157,7 +157,7 @@ func nullable(s string) any {
 // pending for applyTriage, grant_round and recut for applyTriageDelivery;
 // every other op stays observed (HOME-564, HOME-566). It
 // returns the actions it dropped.
-func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
+func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, apply []string, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
 	dropped, ordered, ranked := 0, 0, false
 	delivery := map[string]int{}
 	// Joe's latest decision per issue and field, as the model saw it.
@@ -249,8 +249,9 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 			if delivery[a.Op] > limit {
 				result = "refused"
 			}
-		case a.Op == "set_priority" || a.Op == "move":
+		case (a.Op == "set_priority" || a.Op == "move") && slices.Contains(apply, a.Op):
 			ordered++
+			result = "pending"
 			if a.Op == "set_priority" {
 				var args struct {
 					Priority  *string
@@ -290,7 +291,10 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 	return dropped, nil
 }
 
-type pendingPriority struct {
+type pendingBoardAction struct {
+	Op           string
+	Position     float64
+	Column       int64
 	ID, IssueID  int64
 	Target       string
 	Want, Before string
@@ -307,7 +311,7 @@ type pendingPriority struct {
 // whose priority a person changed since the snapshot is stale, and one that
 // already has the new priority is done, so a lost response never writes twice.
 func (e *Engine) applyTriage(ctx context.Context) error {
-	var pending []pendingPriority
+	var pending []pendingBoardAction
 	// Record this attempt before any call, and refuse an action past the
 	// bound, so a failing read or write retries a bounded number of times.
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
@@ -315,9 +319,9 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE triage_action SET result='refused' WHERE result='pending' AND attempts>=$1`, triageApplyTries); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op='set_priority' ORDER BY id LIMIT $1)
+		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op IN ('set_priority','move') ORDER BY id LIMIT $1)
  UPDATE triage_action a SET attempts=a.attempts+1 FROM due WHERE a.id=due.id
- RETURNING a.id,a.target,a.args->>'priority',coalesce(a.state_before->>'priority',''),coalesce(a.state_before->>'updatedAt',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
+ RETURNING a.id,a.target,a.op,coalesce((a.args->>'position')::double precision,0),coalesce((a.state_before->>'column')::bigint,0),coalesce(a.args->>'priority',''),coalesce(a.state_before->>'priority',''),coalesce(a.state_before->>'updatedAt',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
  coalesce((SELECT j.id IS DISTINCT FROM a.overrides AND j.new_value IS DISTINCT FROM a.args->>'priority' FROM joe_decision j
   WHERE j.issue_key=a.target AND j.field='priority' AND j.state='done' ORDER BY j.id DESC LIMIT 1),false)`, triagePriorityLimit)
 		if err != nil {
@@ -325,9 +329,9 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var p pendingPriority
+			var p pendingBoardAction
 			var id sql.NullInt64
-			if err := rows.Scan(&p.ID, &p.Target, &p.Want, &p.Before, &p.UpdatedAt, &id, &p.AgainstJoe); err != nil {
+			if err := rows.Scan(&p.ID, &p.Target, &p.Op, &p.Position, &p.Column, &p.Want, &p.Before, &p.UpdatedAt, &id, &p.AgainstJoe); err != nil {
 				return err
 			}
 			p.IssueID, p.IssueIDKnown = id.Int64, id.Valid
@@ -353,7 +357,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 	human, agents := triageOwners(project)
 	var errs []error
 	for _, p := range pending {
-		result, err := e.applyPriority(ctx, p, closed, human, agents)
+		result, err := e.applyBoardAction(ctx, p, closed, human, agents)
 		if err != nil {
 			if fatal(err) {
 				return err
@@ -370,13 +374,13 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
-		e.log.InfoContext(ctx, "triage priority action", "id", p.ID, "target", p.Target, "result", result)
+		e.log.InfoContext(ctx, "triage board action", "op", p.Op, "id", p.ID, "target", p.Target, "result", result)
 	}
 	return errors.Join(errs...)
 }
 
-func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, human map[int64]bool, agents map[string]bool) (string, error) {
-	if !p.IssueIDKnown || p.AgainstJoe {
+func (e *Engine) applyBoardAction(ctx context.Context, p pendingBoardAction, closed, human map[int64]bool, agents map[string]bool) (string, error) {
+	if !p.IssueIDKnown || (p.Op == "set_priority" && p.AgainstJoe) {
 		return "refused", nil
 	}
 	if err := e.guard(ctx); err != nil {
@@ -397,7 +401,20 @@ func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, h
 		live = *is.Priority
 	}
 	switch {
-	case is.Identifier != p.Target || closed[is.ColumnID] || is.ArchivedAt != nil || triageHumanOwned(*is, human, agents) || live == "urgent":
+	case is.Identifier != p.Target || closed[is.ColumnID] || is.ArchivedAt != nil || triageHumanOwned(*is, human, agents):
+		return "refused", nil
+	case p.Op == "move":
+		if is.ColumnID != p.Column || p.Column == 0 {
+			return "refused", nil
+		}
+		if err := e.guard(ctx); err != nil {
+			return "", err
+		}
+		if err := e.its.UpdateIssue(ctx, p.IssueID, itsaplan.IssueUpdate{Position: &p.Position}); err != nil {
+			return "", err
+		}
+		return "done", nil
+	case live == "urgent":
 		return "refused", nil
 	case live == p.Want:
 		return "done", nil

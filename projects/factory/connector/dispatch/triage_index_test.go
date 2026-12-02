@@ -24,6 +24,7 @@ func priority(p string) *string { return &p }
 func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{"set_priority"}
 	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "index", "rank", "delegate"}
 	v.e = v.engine("triage-index")
 	var sent []dispatch.TriageDigest
@@ -209,11 +210,58 @@ func TestTriageDigestDiscordMessagesAreBounded(t *testing.T) {
 	}
 }
 
+func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"move"}
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{"move"}
+	v.e = v.engine("triage-move")
+	for id := int64(1); id <= 2; id++ {
+		v.its.issues[id] = &itsaplan.Issue{ID: id, Identifier: fmt.Sprintf("HOME-%d", id), Title: "Move", ColumnID: 1, Position: 5}
+	}
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.its.issues[2].ColumnID = 2
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"move","target":"HOME-1","args":{"position":12},"reason":"r"},{"op":"move","target":"HOME-2","args":{"position":12},"reason":"r"}],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	for id, want := range map[int64]string{1: "done", 2: "refused"} {
+		var result string
+		var before float64
+		if err := v.st.DB.QueryRow(`SELECT result,(state_before->>'position')::double precision FROM triage_action WHERE target=$1`, fmt.Sprintf("HOME-%d", id)).Scan(&result, &before); err != nil || result != want || before != 5 {
+			t.Fatalf("%d: %s before %v: %v", id, result, before, err)
+		}
+	}
+	if v.its.issues[1].Position != 12 || v.its.issues[2].Position != 5 {
+		t.Fatal("wrong move positions")
+	}
+}
+
+func TestTriagePriorityObservedWithoutApplyAction(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
+	v.e = v.engine("triage-observe-priority")
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, Priority: priority("low")}
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"r"}],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	var result string
+	if err := v.st.DB.QueryRow(`SELECT result FROM triage_action WHERE op='set_priority'`).Scan(&result); err != nil || result != "observed" || v.its.priorityWrites != 0 {
+		t.Fatalf("result %s, writes %d: %v", result, v.its.priorityWrites, err)
+	}
+}
+
 // TestTriagePriorityRetriesAreBounded leaves a failing priority change
 // pending for a bounded number of attempts, then refuses it.
 func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{"set_priority"}
 	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
 	v.e = v.engine("triage-retry")
 	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "First", ColumnID: 1, Priority: priority("low")}

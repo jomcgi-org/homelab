@@ -45,12 +45,13 @@ func (c *Client) CreateAssessment(ctx context.Context, parent, work int64) (*Iss
 }
 
 type IssueUpdate struct {
-	StartDate      *string `json:"startDate,omitempty"`
-	LabelIDs       []int64 `json:"labelIds,omitempty"`
-	Description    *string `json:"description,omitempty"`
-	DelegateUserID *string `json:"delegateUserId,omitempty"`
-	AssigneeUserID *string `json:"assigneeUserId,omitempty"`
-	ColumnID       *int64  `json:"columnId,omitempty"`
+	Position       *float64 `json:"position,omitempty"`
+	StartDate      *string  `json:"startDate,omitempty"`
+	LabelIDs       []int64  `json:"labelIds,omitempty"`
+	Description    *string  `json:"description,omitempty"`
+	DelegateUserID *string  `json:"delegateUserId,omitempty"`
+	AssigneeUserID *string  `json:"assigneeUserId,omitempty"`
+	ColumnID       *int64   `json:"columnId,omitempty"`
 	// Priority is urgent, high, medium or low. Triage sets it (HOME-386).
 	Priority *string `json:"priority,omitempty"`
 }

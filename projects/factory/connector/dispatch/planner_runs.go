@@ -810,6 +810,15 @@ func (e *Engine) scheduleActions(name string) []string {
 	return nil
 }
 
+func (e *Engine) scheduleApplyActions(name string) []string {
+	for _, s := range e.cfg.PlannerSchedules {
+		if s.Name == name {
+			return s.ApplyActions
+		}
+	}
+	return nil
+}
+
 func (e *Engine) scheduleInputs(name string) []string {
 	for _, s := range e.cfg.PlannerSchedules {
 		if s.Name == name {
