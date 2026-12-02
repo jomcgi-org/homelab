@@ -1199,11 +1199,28 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 	// Holds apply to the whole head, not just the event that carries one.
 	// Recheck them on every poll, including after an ejection returned the
 	// item to review. Leave events unseen so they can act once the hold clears.
-	if p.held(d.Labels) != "" || reviewerHumanHold(p, d.HeadSHA, checks) {
+	if p.held(d.Labels) != "" {
 		return false, nil
 	}
 	var cands []candidate
-	conflicting := d.Mergeable == "CONFLICTING"
+	if reviewerHumanHold(p, d.HeadSHA, checks) {
+		if d.Mergeable != "CONFLICTING" {
+			return false, nil
+		}
+		recent, err := e.st.RecentRebase(ctx, pr.ID)
+		if err != nil || recent {
+			return false, err
+		}
+		cands = append(cands, candidate{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)})
+	} else {
+		cands = reviewCandidates(wi, b, pr, d, checks, statuses)
+	}
+	return e.applyReviewEvents(ctx, wi, b, pr, d, cands)
+}
+
+func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) []candidate {
+	var cands []candidate
+	p := &b.Review
 	activation, activationOK := github.ActivationTrailer(d.HeadMessage)
 	if !activationOK {
 		cands = append(cands, candidate{
@@ -1227,7 +1244,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 		})
 	}
 	// A missing contract spends the review budget even if a rebase is also needed.
-	if conflicting && activationOK {
+	if d.Mergeable == "CONFLICTING" && activationOK {
 		cands = append(cands, candidate{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)})
 	}
 	for _, rv := range d.Reviews {
@@ -1292,6 +1309,11 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 			ciURL:   st.URL,
 		})
 	}
+	return cands
+}
+
+func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, cands []candidate) (bool, error) {
+	p := &b.Review
 	ids := make([]string, 0, len(cands))
 	for _, c := range cands {
 		ids = append(ids, c.ev.NodeID)
@@ -1391,7 +1413,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 			kind, number = "Split", wi.SplitRounds+1
 		}
 		prompt = roundPrompt(p, wi, pr, d, acting, kind, number)
-		if conflicting && !rebase {
+		if d.Mergeable == "CONFLICTING" && !rebase {
 			// A consumed conflict cannot start another rebase, but independent
 			// feedback can still spend a review round on this head. Keep the
 			// conflict in that round's instructions without counting it again.
