@@ -279,9 +279,8 @@ func TestTaskCreated(t *testing.T) {
 		want time.Time
 	}{
 		{uuidV7(at), at},
-		{"01a1e805-92ed-73f7-a74b-5eb4100480f3", time.UnixMilli(0x01a1e80592ed)}, // a kagent task ID
-		{uuidV7(sweepNow.Add(time.Hour)), sweepNow},                              // not after now
-		{"01a1e805-92ed-43f7-a74b-5eb4100480f3", sweepNow},                       // version 4
+		{uuidV7(sweepNow.Add(time.Hour)), sweepNow},        // not after now
+		{"01a1e805-92ed-43f7-a74b-5eb4100480f3", sweepNow}, // version 4
 		{"t0", sweepNow},
 		{"", sweepNow},
 		{"zza1e805-92ed-73f7-a74b-5eb4100480f3", sweepNow},
@@ -289,6 +288,10 @@ func TestTaskCreated(t *testing.T) {
 		if got := taskCreated(c.id, sweepNow); !got.Equal(c.want) {
 			t.Errorf("taskCreated(%q) = %v, want %v", c.id, got, c.want)
 		}
+	}
+	// A task ID kagent issued on 2026-11-17.
+	if got, want := taskCreated("01a1e805-92ed-73f7-a74b-5eb4100480f3", sweepNow.Add(30*24*time.Hour)), time.UnixMilli(0x01a1e80592ed); !got.Equal(want) {
+		t.Errorf("taskCreated(kagent ID) = %v, want %v", got, want)
 	}
 }
 
