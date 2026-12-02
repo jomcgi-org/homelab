@@ -234,6 +234,7 @@ func TestSweepForceDeletesSessionsWithAStuckTask(t *testing.T) {
 		sess("pr23-closed-working", name(23), 3*time.Hour),
 		sess("pr24-young", name(24), 30*time.Minute),
 		sess("pr25-mixed", name(25), 4*time.Hour),
+		sess("pr26-no-time", name(26), 4*time.Hour),
 	}}}
 	tasks := &sweepTasks{pages: map[string]*kagent.TaskPage{
 		"pr20-stuck":          tasksAt(kagent.StateCompleted, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-2*time.Hour)),
@@ -242,9 +243,11 @@ func TestSweepForceDeletesSessionsWithAStuckTask(t *testing.T) {
 		"pr23-closed-working": tasksAt(kagent.StateWorking, sweepNow.Add(-10*time.Minute)),
 		"pr24-young":          tasksAt(kagent.StateWorking, sweepNow.Add(-29*time.Minute)),
 		"pr25-mixed":          tasksAt(kagent.StateWorking, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-5*time.Minute)),
+		// An open task with no time counts as running, not stuck.
+		"pr26-no-time": {Tasks: []*kagent.Task{{ID: "t0", Status: kagent.TaskStatus{State: kagent.StateWorking}}}, TotalSize: 1, PageSize: 100},
 	}}
 	e, m := sweepEngine(c, tasks)
-	e.sweep(context.Background(), &e.cfg.Bindings[0], map[int]bool{20: true, 22: true, 24: true, 25: true}, e.log)
+	e.sweep(context.Background(), &e.cfg.Bindings[0], map[int]bool{20: true, 22: true, 24: true, 25: true, 26: true}, e.log)
 
 	if got, want := slices.Sorted(slices.Values(c.forced)), []string{"pr20-stuck", "pr21-closed-stuck"}; !slices.Equal(got, want) {
 		t.Fatalf("force-deleted %v, want %v", got, want)
