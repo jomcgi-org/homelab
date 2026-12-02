@@ -93,13 +93,13 @@ tests:
               summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
               description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
 
-  # node-1 drops under both thresholds for 10 min and rises again. Both
+  # fixture-a drops under both thresholds for 10 min and rises again. Both
   # alerts stay on through the dip, then end 15 min after the last drop.
   - interval: 1m
     input_series:
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="overlay_0-72"}'
         values: "80x20 60x10 80x20 60x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="overlay_0-72"}'
         values: "100x80"
     alert_rule_test:
       - eval_time: 25m
@@ -107,13 +107,13 @@ tests:
         exp_alerts: &node1_critical
           - exp_labels:
               severity: critical
-              node: node-1
+              node: fixture-a
             exp_annotations:
               action: "Free space on the node now, before the kubelet taints it."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"}) / 0.95"
               threshold: "0.78"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
-              summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
+              summary: "fixture-a's root filesystem is 84.21% full by df (threshold 78%)"
               description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 32m
         alertname: NodeDiskCritical
@@ -123,13 +123,13 @@ tests:
         exp_alerts: &node1_filling
           - exp_labels:
               severity: warning
-              node: node-1
+              node: fixture-a
             exp_annotations:
               action: "Remove build and test leftovers from the node; the runbook lists them."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"}) / 0.95"
               threshold: "0.72"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
-              summary: "node-1's root filesystem is 84.21% full by df (threshold 72%)"
+              summary: "fixture-a's root filesystem is 84.21% full by df (threshold 72%)"
               description: 'The disk-pressure taint was observed at about 80% by df, and then no new pod starts on the node. Image garbage collection starts at 85% and the kubelet evicts pods at 90% (the same file). Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 32m
         alertname: NodeDiskFilling
