@@ -27,10 +27,6 @@ configMapGenerator:
     namespace: prometheus
     files:
       - argocd.yaml=kube-state-metrics-argocd.yaml
-  - name: alertmanager-config
-    namespace: prometheus
-    files:
-      - alertmanager.yml
   - name: health-exporter
     namespace: prometheus
     files:
