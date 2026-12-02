@@ -49,7 +49,9 @@ func TestBusyWorkersCountsPodsThatHostAnActor(t *testing.T) {
 		actorIn(coder.Namespace, coder.Name, "homelab-codex-e", 4), // SUSPENDED: no worker
 		actorIn(coder.Namespace, coder.Name, "homelab-codex-f", 5), // CRASHED
 		actorIn(coder.Namespace, coder.Name, "homelab-codex-g", 6), // DELETING
-		actorIn("", "", "", 4), // SUSPENDED, no assignment: fine
+		actorIn("", "", "", 4),              // SUSPENDED, no assignment: fine
+		actorIn("", "", "", stateResuming),  // awaits assignment
+		actorIn("", "", "", stateReverting), // reverting a CRASHED actor
 		actorIn(review.Namespace, review.Name, "homelab-reviewer-a", stateRunning),
 	})
 	if err != nil {
@@ -123,6 +125,7 @@ func TestCensusReadsTheActorTable(t *testing.T) {
 		actorIn(coder.Namespace, coder.Name, "b", stateSuspending),
 		actorIn(coder.Namespace, coder.Name, "c", 4),
 		actorIn("", "", "", stateResuming),
+		actorIn("", "", "", stateReverting),
 	} {
 		if _, err := db.Exec(`INSERT INTO actors VALUES ($1, $2)`, "session-"+string(rune('a'+i)), row); err != nil {
 			t.Fatal(err)
