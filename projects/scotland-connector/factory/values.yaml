@@ -9,6 +9,10 @@ config:
   publicBaseURL: https://scotland-mcp.jomcgi.dev
   forecastBucket: factory-public
   forecastManifestKey: stars-forecast/latest.json
+  # The Hikes roadworks job publishes this key through the factory-public
+  # mirror (HOME-1123).
+  roadworksBucket: factory-public
+  roadworksKey: roadworks/latest.json
   hikesManifestBucket: factory-public
   hikesManifestKey: hikes/latest.json
 route:

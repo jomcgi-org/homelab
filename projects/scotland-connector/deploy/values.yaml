@@ -10,7 +10,10 @@ autoscaling:
 config:
   warningsEnabled: false
   ukvEnabled: false
-  roadworksEnabled: false
+  # Planned SRWR road notes (HOME-1123). The factory copy reads the snapshot
+  # that the Hikes roadworks job publishes (factory/values.yaml). Rollback is
+  # this flag.
+  roadworksEnabled: true
   roadworksKey: roadworks.json
   # Cloudflare R2 account endpoint of the buckets the connector reads.
   r2Endpoint: https://7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com

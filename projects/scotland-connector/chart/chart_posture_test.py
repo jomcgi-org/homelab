@@ -528,10 +528,11 @@ def test_warnings_bucket_override() -> None:
     )
 
 
-def test_roadworks_consumer_is_explicitly_disabled():
+def test_roadworks_consumer_flag():
+    # Deployed values turn the reader on (HOME-1123); the flag still rolls back.
     for overrides, expected in (
-        ([], "false"),
-        (["config.roadworksEnabled=true"], "true"),
+        ([], "true"),
+        (["config.roadworksEnabled=false"], "false"),
     ):
         deployment = _one(_render(overrides), "Deployment")
         container = deployment["spec"]["template"]["spec"]["containers"][0]
@@ -539,6 +540,13 @@ def test_roadworks_consumer_is_explicitly_disabled():
         assert env["ROADWORKS_ENABLED"] == expected
         assert env["ROADWORKS_KEY"] == "roadworks.json"
         assert "ROADWORKS_BUCKET" not in env
+    # HOME-1123: the factory copy reads the Hikes roadworks snapshot.
+    deployment = _one(_render(values=[_DEPLOY_VALUES, _FACTORY_VALUES]), "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["ROADWORKS_ENABLED"] == "true"
+    assert env["ROADWORKS_BUCKET"] == "factory-public"
+    assert env["ROADWORKS_KEY"] == "roadworks/latest.json"
 
 
 def test_optional_snapshot_buckets_render_only_when_set():
