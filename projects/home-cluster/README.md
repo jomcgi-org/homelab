@@ -1421,8 +1421,8 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
 
 | Alert | Fires when |
 | --- | --- |
-| `NodeDiskFilling` | A node's root filesystem is more than 72% full by `df` for 10 min (warning). The disk-pressure taint was observed at about 80%, image garbage collection starts at 85% and the kubelet evicts pods at 90%. It stays on for 15 min after usage drops. `NodeDiskCritical` and `NodeDiskPressure` on the same node suppress its message |
-| `NodeDiskCritical` | A node's root filesystem is more than 78% full by `df` for 5 min (critical). It stays on for 15 min after usage drops. `NodeDiskPressure` on the same node suppresses its message |
+| `NodeDiskFilling` | A node's root filesystem is more than 72% full by `df` for 10 min (warning). The disk-pressure taint was observed at about 80%, image garbage collection starts at 85% and the kubelet evicts pods at 90%. It stays on for 15 min after usage drops. While `NodeDiskCritical` or `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
+| `NodeDiskCritical` | A node's root filesystem is more than 78% full by `df` for 5 min (critical). It stays on for 15 min after usage drops. While `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
 | `NodeDiskPressure` | A node has the `DiskPressure` condition or the `node.kubernetes.io/disk-pressure` taint for 2 min (critical). No new pod starts there |
 | `PodsUnschedulable` | At least one pod has been unschedulable (the state of a `FailedScheduling` event) for 20 min |
 | `CNPGBackupRetentionExceeded` | Oldest recoverable point exceeds 3 days for kagent-pg or 16 days for factory-db or authentik-pg for 1 hour |
@@ -1435,7 +1435,7 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
 | `FactoryCodexGrantNotReady` | A Codex grant is in a state other than `ready` (`login_required`, `refresh_blocked`, `error` or `missing`) for 10 min, also across a move between those states. The message names the current state |
 | `FactoryCodexQuotaReadingStale` | The broker's newest Codex quota reading is more than 2 h old, or there is no reading at all, for 15 min, so the quota alerts could not fire |
 | `FactoryWorkerWaitNotHolding` | The connector's send wait recorded a `timeout` or `unknown` in the last 15 min: a send went with no free worker, or with no fresh capacity row. A pool at zero can then fail the send with "no worker has room". Check the reaper and the pool's HPA ([verify steps](../factory/ARCHITECTURE.md#worker-pool-autoscaling)). It stays on for 15 min more, so bursts with short gaps are one alert |
-| `SemgrepSyncFailed` | The newest Semgrep to INTSEC sync Job in its namespace has failed. A run of failed Jobs is one alert; it ends 30 min after the last failed Job |
+| `SemgrepSyncFailed` | The newest Semgrep to INTSEC sync Job in its namespace has failed. A run of failed Jobs is one alert; it ends 45 min after the last failed Job |
 | `EgressScanDetectorFailing` | The egress scanner detector had a call with no verdict (timeout, budget, oversize, error or panic) in the last 5 min (warning). With enforce mode and failure mode deny, each one denied a request. See the [scanner alerts](platform/substrate/egress-scan/README.md#alerts) |
 | `EgressScanBlockSpike` | The scanner found 5 or more credential block findings for one route in the last 5 min (warning). It counts in observe mode too |
 | `EgressScanScrapeDown` | Fewer than 2 egress scanner pods (the chart replica count) answer the scrape for 5 min (warning) |
@@ -1496,7 +1496,7 @@ implies another, add an inhibit rule in `platform/prometheus/stack/alertmanager.
 #### SemgrepSyncFailed
 
 With the factory kubeconfig, run `kubectl -n <namespace> logs job/<job_name>`
-using the namespace and Job name in the alert summary. The alert clears 30 min
+using the namespace and Job name in the alert summary. The alert clears 45 min
 after a newer sync Job replaces the failed one, unless that Job also fails.
 
 #### AlertRelayDown
