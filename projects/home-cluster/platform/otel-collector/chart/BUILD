@@ -39,6 +39,7 @@ argocd_app(
 py_test(
     name = "collector_optin_test",
     srcs = ["collector_optin_test.py"],
+    args = ["$(rootpath collector_optin_test.py)"],
     data = [
         "Chart.yaml",
         "values.yaml",
