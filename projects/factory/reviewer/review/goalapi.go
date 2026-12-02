@@ -3,12 +3,8 @@ package review
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -53,22 +49,24 @@ var (
 // digest. Its verdicts are the check's own, so a later or unused reply for
 // the head never answers. An error means the audit could not be read.
 func (s *FileGoalAudit) reasons(repo string, pr int, head, issue string, selected *GoalCheck) (GoalReasons, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return selectedReasons(s, repo, pr, head, issue, selected)
+}
+
+// goalRecords reads one saved goal audit record. Every goal audit store
+// implements it, so the API reads the same record from any store.
+type goalRecords interface {
+	record(repo string, pr int, head, issue, digest, id string) (GoalAuditRecord, bool, error)
+}
+
+func selectedReasons(s goalRecords, repo string, pr int, head, issue string, selected *GoalCheck) (GoalReasons, bool, error) {
 	if selected == nil || !auditHash.MatchString(selected.AuditID) || selected.Digest == "" {
 		return GoalReasons{}, false, nil
 	}
-	b, err := os.ReadFile(filepath.Join(s.dir, selected.AuditID+".json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		if _, dirErr := os.Stat(s.dir); dirErr == nil {
-			return GoalReasons{}, false, nil // Pruned.
-		}
-	}
+	best, ok, err := s.record(repo, pr, head, issue, selected.Digest, selected.AuditID)
 	if err != nil {
-		return GoalReasons{}, false, errors.New("goal audit unreadable")
+		return GoalReasons{}, false, err
 	}
-	var best GoalAuditRecord
-	if json.Unmarshal(b, &best) != nil || best.Repository != repo || best.PullRequest != pr || best.Head != head ||
+	if !ok || best.Repository != repo || best.PullRequest != pr || best.Head != head ||
 		best.Issue != issue || best.Digest != selected.Digest || auditID(best.MessageID, best.TaskID) != selected.AuditID {
 		return GoalReasons{}, false, nil
 	}

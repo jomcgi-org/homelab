@@ -106,14 +106,19 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	audit, err := review.OpenGoalAudit(review.GoalAuditDirectory)
+	audit, err := openGoalAudit(log)
 	if err != nil {
-		return errors.New("goal audit storage unavailable")
-	}
-	if err := audit.Prune(time.Now()); err != nil {
-		return errors.New("goal audit retention failed")
+		return err
 	}
 	go audit.Run(ctx, func() { log.Error("goal audit retention failed") })
+	if m, ok := audit.(*review.MirrorGoalAudit); ok {
+		// The volume-to-bucket copy (HOME-1164). Counts only, never content.
+		go m.RunCopy(ctx,
+			func(c review.GoalAuditCopy) { log.Info(c.String()) },
+			func(c review.GoalAuditCopy, err error) {
+				log.Error("goal audit copy failed", "error", err, "summary", c.String())
+			})
+	}
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
@@ -265,4 +270,56 @@ func run(log *slog.Logger) error {
 	log.Info("reviewer started", "bindings", names, "check", cfg.CheckName, "app_id", cfg.AppID, "comment_author", cfg.CommentAuthor,
 		"concurrency", cfg.Concurrency, "poll", time.Duration(cfg.Intervals.Poll).String())
 	return eng.Run(ctx, time.Duration(cfg.Intervals.Poll))
+}
+
+// goalAuditStore is every goal audit store's surface the reviewer uses.
+type goalAuditStore interface {
+	review.GoalAudit
+	review.GoalHistory
+	review.GoalTasks
+	Prune(time.Time) error
+	Run(context.Context, func())
+}
+
+// goalAuditKeyDir is where the goal audit bucket's key Secret is mounted.
+func goalAuditKeyDir() string {
+	if dir := os.Getenv("FACTORY_REVIEWER_GOAL_AUDIT_KEY_DIR"); dir != "" {
+		return dir
+	}
+	return "/var/run/secrets/goal-audit-s3"
+}
+
+// openGoalAudit opens the store FACTORY_REVIEWER_GOAL_AUDIT names (HOME-1164):
+// local (the volume, the default), mirror (the volume, with each write also
+// made to the bucket) or bucket. Only the volume can stop the reviewer from
+// starting; the bucket is never contacted at startup.
+func openGoalAudit(log *slog.Logger) (goalAuditStore, error) {
+	mode := os.Getenv("FACTORY_REVIEWER_GOAL_AUDIT")
+	if mode == "bucket" {
+		audit := review.OpenBucketGoalAudit(goalAuditKeyDir())
+		go func() {
+			if err := audit.Prune(time.Now()); err != nil {
+				log.Error("goal audit retention failed")
+			}
+		}()
+		return audit, nil
+	}
+	if mode != "" && mode != "local" && mode != "mirror" {
+		return nil, errors.New("FACTORY_REVIEWER_GOAL_AUDIT must be local, mirror or bucket")
+	}
+	local, err := review.OpenGoalAudit(review.GoalAuditDirectory)
+	if err != nil {
+		return nil, errors.New("goal audit storage unavailable")
+	}
+	var audit goalAuditStore = local
+	if mode == "mirror" {
+		audit = &review.MirrorGoalAudit{
+			Local: local, Bucket: review.OpenBucketGoalAudit(goalAuditKeyDir()),
+			OnError: func() { log.Error("goal audit bucket mirror failed") },
+		}
+	}
+	if err := local.Prune(time.Now()); err != nil {
+		return nil, errors.New("goal audit retention failed")
+	}
+	return audit, nil
 }
