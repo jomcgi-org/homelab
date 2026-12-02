@@ -1,13 +1,18 @@
 package dispatch_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
@@ -27,6 +32,26 @@ func (g *fakeGitHub) reviewerFindings(sha string, findings ...string) {
 			g.checks[sha][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(raw) + github.ReviewStateSuffix
 		}
 	}
+}
+
+// PullRequestCommits lists the PR branch's pushed heads, oldest first.
+func (g *fakeGitHub) PullRequestCommits(_ context.Context, _ string, number int, head string) ([]github.PullRequestCommit, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.byNumber(number)
+	if p == nil || g.branches[p.pr.HeadRef] == nil {
+		return nil, errors.New("fake: no PR branch")
+	}
+	var out []github.PullRequestCommit
+	for _, sha := range g.branches[p.pr.HeadRef].history {
+		var c github.PullRequestCommit
+		c.SHA = sha
+		out = append(out, c)
+	}
+	if len(out) == 0 || out[len(out)-1].SHA != head {
+		return nil, errors.New("fake: PR commits do not end at head")
+	}
+	return out, nil
 }
 
 // triageDeliveryAction queues one pending triage action, as recordTriageActions
@@ -206,5 +231,42 @@ func TestTriageRecutNeedsACause(t *testing.T) {
 	}
 	if w := v.work(101); w.Recuts != 0 || w.State != store.WorkReview {
 		t.Fatalf("work item = %+v", w)
+	}
+}
+
+// TestTriageRecutOnCIAtCapNeverReviewed covers a capped PR whose checks failed
+// on every head, so the reviewer, which waits for green checks, never
+// reviewed it: no finding is known, and the re-cut goes ahead.
+func TestTriageRecutOnCIAtCapNeverReviewed(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.MaxRecuts = 2
+	v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks,
+		dispatch.Check{Name: "pr-checks", StatusCreator: "buildbuddy"})
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	for i := 1; i <= 2; i++ {
+		head := fmt.Sprintf("sha-%d", i)
+		v.gh.status(head, "pr-checks", "buildbuddy", "failure")
+		v.poll()
+		v.gh.push("factory/HL-7", fmt.Sprintf("sha-%d", i+1), "fix: ci")
+		v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+		v.clk.Advance(5 * time.Second)
+		v.tick(v.e)
+	}
+	v.gh.status("sha-3", "pr-checks", "buildbuddy", "failure")
+	v.poll()
+	if w := v.work(101); w.ReviewRounds != 2 || w.State != store.WorkReview {
+		t.Fatalf("work item at the cap = %+v", w)
+	}
+	id := v.triageDeliveryAction("recut")
+	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.triageResult(id); got != "done" {
+		t.Fatalf("re-cut of a never-reviewed PR = %s", got)
+	}
+	if w := v.work(101); w.Recuts != 1 {
+		t.Fatalf("work item after the re-cut = %+v", w)
 	}
 }
