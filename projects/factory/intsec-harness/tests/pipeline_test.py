@@ -269,6 +269,39 @@ def test_grader_test_cannot_leave_the_snapshot(tmp_path):
     assert not ok and "overwrites" in why
 
 
+def test_pure_renames_are_not_listed_and_the_cap_counts_the_rest(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    body = "".join(f"line {i} of a file long enough to compare\n" for i in range(40))
+    for name in ("moved", "edited", "kept"):
+        (repo / "svc").mkdir(exist_ok=True)
+        (repo / "svc" / f"{name}.go").write_text(f"// {name}\n" + body)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    (repo / "svc" / "new").mkdir()
+    _git(repo, "mv", "svc/moved.go", "svc/new/moved.go")
+    _git(repo, "mv", "svc/edited.go", "svc/new/edited.go")
+    with open(repo / "svc" / "new" / "edited.go", "a") as f:
+        f.write("// one edit\n")
+    with open(repo / "svc" / "kept.go", "a") as f:
+        f.write("// one edit\n")
+    (repo / "svc" / "added.go").write_text("package svc\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "move")
+    scope = pipeline.resolve_scope(str(repo), "main~1..main", "svc")
+    # The pure rename changes no content; the edited rename lists its new path.
+    assert sorted(scope.changed_files) == [
+        "svc/added.go",
+        "svc/kept.go",
+        "svc/new/edited.go",
+    ]
+    assert scope.skipped_files == 0
+    capped = pipeline.resolve_scope(str(repo), "main~1..main", "svc", max_files=2)
+    assert capped.changed_files == scope.changed_files[:2]
+    assert capped.skipped_files == 1
+
+
 def test_bad_scope_is_rejected(tmp_path):
     repo = _fixture_repo(tmp_path, "planted")
     for bad_range, sub in [

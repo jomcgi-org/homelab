@@ -39,6 +39,13 @@ py_test(
 )
 
 py_test(
+    name = "audit_sh_test",
+    srcs = ["tests/audit_sh_test.py"],
+    data = ["audit.sh"],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
     name = "weekly_test",
     srcs = ["tests/weekly_test.py"],
     deps = [

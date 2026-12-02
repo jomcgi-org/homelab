@@ -28,6 +28,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="write the JSON array here instead of stdout")
     p.add_argument("--model", default=os.environ.get("INTSEC_MODEL"))
     p.add_argument("--find-runs", type=int, default=1)
+    p.add_argument(
+        "--max-files",
+        type=int,
+        default=0,
+        help="audit at most this many changed files; 0 means all",
+    )
     p.add_argument("--known", help="file with one known fingerprint per line")
     p.add_argument("--transcript-dir", help="write agent transcripts here")
     p.add_argument(
@@ -45,7 +51,13 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> int:
     args = _parser().parse_args(argv)
-    scope = pipeline.resolve_scope(args.repo, args.git_range, args.subsystem)
+    scope = pipeline.resolve_scope(
+        args.repo, args.git_range, args.subsystem, args.max_files
+    )
+    if scope.skipped_files:
+        pipeline.log(
+            f"{scope.skipped_files} changed file(s) over --max-files are not audited"
+        )
     if backend is None:
         if not args.model:
             print(

@@ -125,9 +125,12 @@ var problems = map[string]string{
 	"module-cache": "the image's Go module proxy does not cover go.sum",
 }
 
-func CursorComment(c Cursor, subsystem string, verified, filed, skipped int, toolchain []string) string {
+func CursorComment(c Cursor, subsystem string, verified, filed, skipped, skippedFiles int, toolchain []string) string {
 	body := fmt.Sprintf("%shead=%s next=%d\n\nAudited main to %s and the subsystem `%s`: %d verified, %d new, %d not filed (over the size budget or the run's limit).\n",
 		cursorMarker, c.Head, c.Next, c.Head, subsystem, verified, filed, skipped)
+	if skippedFiles > 0 {
+		body += fmt.Sprintf("\n**Partial diff audit:** %d changed files were over the per-pass cap, and no agent read them.\n", skippedFiles)
+	}
 	if len(toolchain) > 0 {
 		texts := make([]string, len(toolchain))
 		for i, p := range toolchain {
@@ -271,6 +274,9 @@ type Envelope struct {
 	// Dropped counts the records the harness left out to stay under its
 	// size budget, lowest severity first.
 	Dropped int `json:"dropped"`
+	// SkippedFiles counts the changed files over a diff pass's cap, which
+	// no agent read. Older envelopes leave it out: zero.
+	SkippedFiles int `json:"skipped_files"`
 	// ToolchainOK is false when audit.sh found the image's tools stale;
 	// ToolchainProblems names each problem.
 	ToolchainOK       *bool    `json:"toolchain_ok"`
@@ -311,8 +317,8 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	}
 	env := raw.Envelope
 	switch {
-	case env.Dropped < 0:
-		return nil, errors.New("envelope dropped count is negative")
+	case env.Dropped < 0 || env.SkippedFiles < 0:
+		return nil, errors.New("envelope dropped or skipped count is negative")
 	case env.ToolchainOK == nil || *env.ToolchainOK != (len(env.ToolchainProblems) == 0):
 		return nil, errors.New("envelope toolchain state is missing or inconsistent")
 	case env.Version != envelopeVersion:

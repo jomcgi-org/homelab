@@ -78,10 +78,60 @@ class Scope:
     head: str
     subsystem: str
     changed_files: list[str] = field(default_factory=list)
+    # Changed files over max_files that the find agent does not see.
+    skipped_files: int = 0
 
 
-def resolve_scope(repo: str, git_range: str, subsystem: str) -> Scope:
-    """Resolve ``BASE..HEAD`` and list the changed files under ``subsystem``."""
+# Rename detection stops above git's default limit and then lists a moved
+# file as added. A layout move renames thousands of files at once.
+RENAME_LIMIT = 10_000
+
+
+def changed_files(repo: str, base: str, head: str, path: str) -> list[str]:
+    """The files under ``path`` that ``base..head`` adds or edits.
+
+    A pure rename (similarity 100%) changes no content, so it is left out.
+    A rename or copy with edits lists its new path.
+    """
+    out = _git(
+        repo,
+        "diff",
+        "--name-status",
+        "-z",
+        "-M",
+        f"-l{RENAME_LIMIT}",
+        "--diff-filter=d",
+        base,
+        head,
+        "--",
+        path,
+    )
+    fields = out.split("\0")
+    files = []
+    i = 0
+    while i < len(fields) - 1:
+        status = fields[i]
+        if status[:1] in ("R", "C"):
+            new = fields[i + 2]
+            i += 3
+            if status == "R100":
+                continue
+        else:
+            new = fields[i + 1]
+            i += 2
+        files.append(new)
+    return files
+
+
+def resolve_scope(
+    repo: str, git_range: str, subsystem: str, max_files: int = 0
+) -> Scope:
+    """Resolve ``BASE..HEAD`` and list the changed files under ``subsystem``.
+
+    With ``max_files`` set, the list keeps the first ``max_files`` paths in
+    path order and counts the rest as skipped: a 400-turn find agent cannot
+    read thousands of files.
+    """
     if "..." in git_range or git_range.count("..") != 1:
         raise ValueError(f"range must be BASE..HEAD, got {git_range!r}")
     base_ref, head_ref = git_range.split("..")
@@ -95,10 +145,12 @@ def resolve_scope(repo: str, git_range: str, subsystem: str) -> Scope:
         check=True,
         capture_output=True,
     )
-    changed = _git(
-        repo, "diff", "--name-only", "--diff-filter=d", base, head, "--", str(sub)
-    ).split()
-    return Scope(repo, base, head, str(sub), changed)
+    changed = changed_files(repo, base, head, str(sub))
+    skipped = 0
+    if max_files > 0 and len(changed) > max_files:
+        skipped = len(changed) - max_files
+        changed = changed[:max_files]
+    return Scope(repo, base, head, str(sub), changed, skipped)
 
 
 def snapshot(repo: str, commit: str, dest: str) -> str:

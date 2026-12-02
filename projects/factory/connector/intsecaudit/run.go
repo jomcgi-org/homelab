@@ -160,14 +160,15 @@ func (j *Job) Run(ctx context.Context) error {
 		}
 	}
 	next := Cursor{Head: env.Head, Next: (cursor.Next + 1) % len(j.Config.Rotation)}
-	if err := j.Tracker.Comment(ctx, parent, CursorComment(next, subsystem, len(env.Records)+env.Dropped, len(fresh), skipped+env.Dropped, env.ToolchainProblems)); err != nil {
+	if err := j.Tracker.Comment(ctx, parent, CursorComment(next, subsystem, len(env.Records)+env.Dropped, len(fresh), skipped+env.Dropped, env.SkippedFiles, env.ToolchainProblems)); err != nil {
 		return fmt.Errorf("record the cursor: %w", err)
 	}
 	if len(env.ToolchainProblems) > 0 {
 		j.Log.WarnContext(ctx, "intsec-audit image is stale", "problems", env.ToolchainProblems)
 	}
 	j.Log.InfoContext(ctx, "intsec-audit run done", "subsystem", subsystem, "head", env.Head,
-		"verified", len(env.Records)+env.Dropped, "filed", len(fresh), "skipped", skipped, "dropped", env.Dropped)
+		"verified", len(env.Records)+env.Dropped, "filed", len(fresh), "skipped", skipped, "dropped", env.Dropped,
+		"skippedFiles", env.SkippedFiles)
 	return nil
 }
 

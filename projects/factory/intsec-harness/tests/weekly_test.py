@@ -62,7 +62,12 @@ class FakeCLI:
         args = dict(zip(argv[::2], argv[1::2]))
         known = Path(args["--known"]).read_text().split()
         self.calls.append(
-            {"range": args["--range"], "subsystem": args["--subsystem"], "known": known}
+            {
+                "range": args["--range"],
+                "subsystem": args["--subsystem"],
+                "known": known,
+                "max_files": args.get("--max-files"),
+            }
         )
         if args["--subsystem"] == self.fail_on:
             return 1
@@ -139,6 +144,34 @@ def test_diff_passes_cover_changed_roots_then_the_subsystem(repo, monkeypatch, c
         "intsec:projects/a/a.go:injection",
         "intsec:projects/a/a.go:authz",
     ]
+
+
+def test_diff_passes_are_capped_and_count_skipped_files(repo, monkeypatch, capsys):
+    base = _git(repo, "rev-parse", "HEAD")
+    _commit(repo, "projects/a/b.go", "package a\n")
+    _commit(repo, "projects/a/c.go", "package a\n")
+    monkeypatch.setattr(weekly, "DIFF_MAX_FILES", 1)
+    fake = FakeCLI()
+    monkeypatch.setattr(weekly.cli, "main", fake)
+    rc = weekly.main(
+        [
+            "--repo",
+            str(repo),
+            "--base",
+            base,
+            "--subsystem",
+            "projects/a",
+            "--diff-root",
+            "projects",
+        ]
+    )
+    assert rc == 0
+    # The diff pass is capped; the subsystem pass reads the whole subsystem.
+    assert [(c["subsystem"], c["max_files"]) for c in fake.calls] == [
+        ("projects", "1"),
+        ("projects/a", None),
+    ]
+    assert _result(capsys)["skipped_files"] == 1
 
 
 def test_no_new_commits_runs_only_the_subsystem(repo, monkeypatch, capsys):

@@ -13,9 +13,13 @@
 # quotes that line in its failure comment (connector/intsecaudit).
 set -euo pipefail
 
-# reason prints the failure line: one line of printable text, clipped.
+# oneline makes text one line of printable characters.
+oneline() {
+	printf '%s' "$*" | tr -d '\000-\010\013-\037\177' | tr '\n\t' '  '
+}
+# reason prints the failure line.
 reason() {
-	printf 'INTSEC-REASON audit.sh: %s\n' "$(printf '%s' "$*" | tr -d '\000-\010\013-\037\177' | tr '\n\t' '  ' | cut -c1-400)"
+	printf 'INTSEC-REASON audit.sh: %s\n' "$(oneline "$*")"
 }
 trap 'rc=$?; reason "line $LINENO failed (exit $rc)"' ERR
 
@@ -32,15 +36,18 @@ known="$5"
 shift 5
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-for tool in /opt/python/bin/python3 /usr/local/go/bin/go; do
+# The image's tool paths. Tests point them at stubs.
+python_bin="${INTSEC_PYTHON_BIN:-/opt/python/bin}"
+goroot="${INTSEC_GOROOT:-/usr/local/go}"
+for tool in "$python_bin/python3" "$goroot/bin/go"; do
 	if [[ ! -x "$tool" ]]; then
 		echo "audit.sh: $tool is missing: use the Claude+mandoline harness image" >&2
 		reason "$tool is missing"
 		exit 1
 	fi
 done
-export PATH="/opt/python/bin:/usr/local/go/bin:$PATH"
-export GOROOT=/usr/local/go
+export PATH="$python_bin:$goroot/bin:$PATH"
+export GOROOT="$goroot"
 export GOPATH="$HOME/.cache/intsec-go"
 export GOMODCACHE="$GOPATH/pkg/mod"
 export GOTOOLCHAIN=local
@@ -83,9 +90,14 @@ rc=0
 python3 -m intsec_harness.weekly "${args[@]}" 2>"$errlog" || rc=$?
 cat "$errlog" >&2
 if [[ $rc -ne 0 ]]; then
-	# The last lines that are not progress logs: the harness's error, or a
-	# traceback's end.
-	last="$(grep -v -e '^\[intsec\]' -e '^[[:space:]]*$' "$errlog" | tail -n 3 || true)"
+	# The harness's own error line, else the last lines that are not
+	# progress logs (a traceback's end). The end of a long line holds the
+	# cause, so the reason keeps its last 400 bytes.
+	last="$(grep -e '^intsec-harness:' "$errlog" | tail -n 1 || true)"
+	if [[ -z $last ]]; then
+		last="$(grep -v -e '^\[intsec\]' -e '^[[:space:]]*$' "$errlog" | tail -n 3 || true)"
+	fi
+	last="$(oneline "$last" | tail -c 400)"
 	rm -f "$errlog"
 	trap - ERR
 	reason "the harness exited $rc: ${last:-no error text}"

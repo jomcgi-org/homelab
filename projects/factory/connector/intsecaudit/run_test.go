@@ -177,9 +177,9 @@ func TestNextRunStartsFromTheCursorAndRotates(t *testing.T) {
 		issues:  []itsaplan.Issue{{ID: 7, Description: ParentDescription()}},
 		comments: map[int64][]itsaplan.FeedItem{7: {
 			// Newest first. Another user's cursor is ignored.
-			{Kind: "comment", IssueID: 7, ActorUserID: "joe", Body: CursorComment(Cursor{Head: head, Next: 0}, "x", 0, 0, 0, nil)},
+			{Kind: "comment", IssueID: 7, ActorUserID: "joe", Body: CursorComment(Cursor{Head: head, Next: 0}, "x", 0, 0, 0, 0, nil)},
 			{Kind: "comment", IssueID: 7, ActorUserID: me, Body: FailedComment("x", "y")},
-			{Kind: "comment", IssueID: 7, ActorUserID: me, Body: CursorComment(Cursor{Head: base, Next: 1}, "x", 0, 0, 0, nil)},
+			{Kind: "comment", IssueID: 7, ActorUserID: me, Body: CursorComment(Cursor{Head: base, Next: 1}, "x", 0, 0, 0, 0, nil)},
 		}},
 	}
 	k := &fakeKagent{}

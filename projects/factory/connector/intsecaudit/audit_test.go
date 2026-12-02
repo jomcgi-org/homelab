@@ -207,7 +207,7 @@ func TestFingerprintIsOpaque(t *testing.T) {
 }
 
 func TestCursorRoundTrip(t *testing.T) {
-	body := CursorComment(Cursor{Head: head, Next: 3}, "projects/x", 2, 1, 0, nil)
+	body := CursorComment(Cursor{Head: head, Next: 3}, "projects/x", 2, 1, 0, 0, nil)
 	c, ok := ParseCursor(body)
 	if !ok || c.Head != head || c.Next != 3 {
 		t.Fatalf("cursor %+v %v", c, ok)
@@ -254,14 +254,14 @@ func TestStaleToolchainIsNamedInTheRunComment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := CursorComment(Cursor{Head: head}, "x", 0, 0, 0, env.ToolchainProblems)
+	body := CursorComment(Cursor{Head: head}, "x", 0, 0, 0, 0, env.ToolchainProblems)
 	if !strings.Contains(body, "Stale audit image") || !strings.Contains(body, "does not cover go.sum") {
 		t.Errorf("comment:\n%s", body)
 	}
 	if _, ok := ParseCursor(body); !ok {
 		t.Error("the warning broke the cursor line")
 	}
-	if strings.Contains(CursorComment(Cursor{Head: head}, "x", 0, 0, 0, nil), "Stale") {
+	if strings.Contains(CursorComment(Cursor{Head: head}, "x", 0, 0, 0, 0, nil), "Stale") {
 		t.Error("a clean run named a stale image")
 	}
 	for name, bad := range map[string]string{
@@ -272,5 +272,24 @@ func TestStaleToolchainIsNamedInTheRunComment(t *testing.T) {
 		if _, err := ParseResult(withCheck(bad), "projects/factory/broker", base); err == nil {
 			t.Errorf("%s: parsed", name)
 		}
+	}
+}
+
+func TestSkippedFilesAreNamedInTheRunComment(t *testing.T) {
+	line := `{"version":1,"base":"` + base + `","head":"` + head + `","dropped":0,"skipped_files":12,"subsystem":"projects/factory/broker","toolchain_ok":true,"toolchain_problems":[],"records":[]}`
+	env, err := ParseResult(withCheck(line), "projects/factory/broker", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := CursorComment(Cursor{Head: head}, "x", 0, 0, 0, env.SkippedFiles, nil)
+	if !strings.Contains(body, "Partial diff audit:** 12 changed files") {
+		t.Errorf("comment:\n%s", body)
+	}
+	if strings.Contains(CursorComment(Cursor{Head: head}, "x", 0, 0, 0, 0, nil), "Partial") {
+		t.Error("a full run named skipped files")
+	}
+	bad := strings.Replace(line, `"skipped_files":12`, `"skipped_files":-1`, 1)
+	if _, err := ParseResult(withCheck(bad), "projects/factory/broker", base); err == nil {
+		t.Error("a negative skipped count parsed")
 	}
 }
