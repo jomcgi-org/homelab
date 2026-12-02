@@ -145,7 +145,7 @@ var DecisionTools = []map[string]any{
 	decisionTool("defer_issue", "Defer a HOME issue until a later UTC date: no coding run starts before it.",
 		map[string]any{"until": map[string]any{"type": "string", "format": "date", "description": "YYYY-MM-DD, after today (UTC)."}}),
 	decisionTool("cancel_issue", "Cancel a HOME issue: it moves to Canceled.", nil),
-	decisionTool("add_note", "Add Joe's decision note to a HOME issue, for the triage planner and the tracker.",
+	decisionTool("add_note", "Add a note to a HOME issue. Copy the note verbatim from Joe's message.",
 		map[string]any{"note": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxNote}}),
 	{
 		"name":        "decision_status",

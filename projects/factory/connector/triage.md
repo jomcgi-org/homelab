@@ -73,7 +73,8 @@ writes as `joesessions`: the field (priority, start date or the Canceled
 column; a pin and a note change no field), then a comment with a fixed
 heading, the old and new value and Joe's quoted words. A note's proposal
 holds the exact note text ("add note to HOME-5: '...'?"); the comment
-quotes that confirmed text, and the connector never reads the source
+quotes that confirmed text only if it occurs verbatim in Joe's source
+message. After verification the connector never reads the source
 message again. Bosun's summary stays in the row. Each step is recorded, so a retry after a partial
 write posts the comment once. Errors back off per row, and only failed
 writes count toward the five attempts. `JoeDecisions` in the snapshot lists

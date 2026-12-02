@@ -242,6 +242,8 @@ func (e *Engine) verifyJoeDecision(ctx context.Context, d *joeDecision) (string,
 		case p.Text != archive.ProposalText(d.ID, d.Key, d.Field, d.Value) || p.GuildID != d.Guild || p.ChannelID != d.Channel ||
 			p.SourceID != d.Message:
 			return "refused", "The confirmed proposal does not match this decision.", nil
+		case p.PostedAt.IsZero() || p.ConfirmedAt.Before(p.PostedAt) || !p.ConfirmedAt.Before(p.PostedAt.Add(archive.ProposalWindow)):
+			return "refused", "The confirmation is outside the proposal window.", nil
 		case p.ConfirmedBy != d.Author:
 			return "refused", "The ✅ on the proposal is not Joe's.", nil
 		}
@@ -260,8 +262,12 @@ func (e *Engine) verifyJoeDecision(ctx context.Context, d *joeDecision) (string,
 			if err := e.leaseJoeLookup(ctx, d); err != nil {
 				return "", "", err
 			}
-			if state, reason, _, err := e.checkJoeMessage(ctx, d); state != "" || err != nil {
+			state, reason, words, err := e.checkJoeMessage(ctx, d)
+			if state != "" || err != nil {
 				return state, reason, err
+			}
+			if !strings.Contains(words, d.Value) {
+				return "refused", "The confirmed note is not a quote from Joe’s message.", nil
 			}
 			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(ctx, `UPDATE joe_decision SET joe_words=new_value,verified_at=$2 WHERE id=$1 AND state='pending'`, d.ID, e.cfg.Now())
