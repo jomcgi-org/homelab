@@ -46,7 +46,7 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 	`a rank that moves a pin adds "overrides":[{"decision":<decision id>,"answer":"<answer to his rationale>"}]. ` +
 	`At most 10 set_priority and move actions in total. grant_round and recut target an issue key from Delivery. ` +
 	`Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
-	`Each proposal is exactly {"title":"","body":"","fingerprint":"<namespace>:<a>:<b>","fix":"agent|human","priority":"low|medium|high","evidence":["https://..."]}. ` +
+	`Each proposal is exactly {"title":"","body":"","fingerprint":"<namespace>:<a>:<b>","fix":"agent|human","priority":"low|medium|high|urgent","evidence":["https://..."]}. ` +
 	`Keep the whole message under 60 KiB.`
 
 // Parse rejects malformed envelopes and counts invalid individual proposals.
