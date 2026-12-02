@@ -145,6 +145,20 @@ func runPass(t *testing.T, s *Syncer) {
 	}
 }
 
+func TestPassLogsASummary(t *testing.T) {
+	s, src, _, _, _ := setup(t)
+	var buf strings.Builder
+	s.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	src.firing = []Alert{disk}
+	src.history[Key(disk.Labels)] = 30 * time.Hour
+	runPass(t, s)
+	for _, want := range []string{`msg="alert tickets pass"`, "firing=1", "qualifying=1", "writes=2", "errors=0", "longest=NodeDiskFilling", "longest_hours=30"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %s:\n%s", want, buf.String())
+		}
+	}
+}
+
 func TestShortAlertFilesNothing(t *testing.T) {
 	s, src, plan, c, _ := setup(t)
 	a := disk
