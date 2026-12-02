@@ -10,3 +10,12 @@ exports_files(
     ],
     visibility = ["//projects/home-cluster/platform/external-secrets:__subpackages__"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

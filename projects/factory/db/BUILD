@@ -16,3 +16,14 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "application-discord.yaml",
+        "application-factory.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

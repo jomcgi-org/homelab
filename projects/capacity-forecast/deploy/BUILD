@@ -22,3 +22,12 @@ argocd_app(
         "//projects/capacity-forecast/chart:image_values",
     ],  # keep
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

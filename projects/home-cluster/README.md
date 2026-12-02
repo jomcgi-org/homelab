@@ -2091,3 +2091,12 @@ checks stay on GitHub, and disabling does not cancel a running kagent task.
 If a later ruleset requires the check, new heads stay blocked until review
 is restored. Preserve that gate. Never scale the Deployment above one
 replica: two instances review every head twice.
+
+## Removing a child Application
+
+Remove the child's entry from `platform/kustomization.yaml`, merge the change,
+and wait for the factory Application to sync that revision. The child stays
+in Argo CD because it has `Prune=false,Delete=false`. Review its managed
+resources before manually deleting it with `kubectl -n argocd delete application <name>`.
+Its resources finalizer cascades deletion to managed resources, except those
+protected by `Delete=false`, including the two Home Assistant volume claims.

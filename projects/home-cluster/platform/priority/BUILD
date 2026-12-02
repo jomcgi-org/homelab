@@ -21,3 +21,9 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = ["priority-class.yaml"],
+    visibility = ["//projects:__pkg__"],
+)

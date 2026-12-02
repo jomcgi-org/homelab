@@ -29,3 +29,12 @@ helm_admissibility_render(
 )
 
 exports_files(["application.yaml"])
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

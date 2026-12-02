@@ -33,3 +33,12 @@ py_test(
     data = ["resources/network-policy.yaml"],
     deps = ["@pip//pyyaml"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

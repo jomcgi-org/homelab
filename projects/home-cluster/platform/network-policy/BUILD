@@ -33,3 +33,12 @@ exports_files(
     ["dns_preflight.py"],
     visibility = ["//projects/shared/helm/factory-library:__pkg__"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

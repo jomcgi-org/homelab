@@ -56,3 +56,13 @@ py_test(
     },
     deps = ["@pip//pytest"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "application-agents.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

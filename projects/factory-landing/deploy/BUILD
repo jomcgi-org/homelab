@@ -19,3 +19,13 @@ argocd_app(
         "//projects/factory-landing/chart:image_values",
     ],  # keep
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+        "namespace.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

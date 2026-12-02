@@ -34,3 +34,12 @@ argocd_app(
         "//projects/scotland-connector/factory:values.yaml",
     ],  # keep
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

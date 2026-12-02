@@ -31,3 +31,13 @@ sh_test(
         "manual",
     ],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "admission.yaml",
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

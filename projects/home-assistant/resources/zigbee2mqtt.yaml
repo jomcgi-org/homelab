@@ -9,6 +9,8 @@ automountServiceAccountToken: false
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   name: zigbee2mqtt-data
 spec:
   accessModes: [ReadWriteOnce]

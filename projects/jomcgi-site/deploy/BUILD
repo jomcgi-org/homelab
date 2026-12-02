@@ -44,3 +44,14 @@ argocd_app(
         ":prod_values",
     ],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "application-prod.yaml",
+        "kustomization.yaml",
+        "namespace-policy-prod.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

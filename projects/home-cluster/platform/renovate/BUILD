@@ -31,3 +31,12 @@ exports_files(
     ["application.yaml"],
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)

@@ -5,3 +5,12 @@ exports_files(
     ["values.yaml"],
     visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
 )
+
+filegroup(
+    name = "factory_render_inputs",
+    srcs = [
+        "application.yaml",
+        "kustomization.yaml",
+    ],
+    visibility = ["//projects:__pkg__"],
+)
