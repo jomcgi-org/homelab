@@ -1720,17 +1720,18 @@ reviewer:
     enabled: false
     port: 8091
   # Where the goal check keeps its private replies and task indexes for 14
-  # days (HOME-1164). local: the factory-reviewer-goal-audit volume, which
+  # days (HOME-1164, HOME-1165). local: the factory-reviewer-goal-audit volume, which
   # pins the reviewer to that volume's node. mirror: the volume stays the
   # source, every write is also made to the Garage bucket
   # factory-reviewer-goal-audit, and the reviewer copies the volume to the
   # bucket in the background (at start, then hourly) and logs the counts.
-  # The bucket name is fixed: garage-init's expiry (garage_init.py
+  # bucket: the bucket alone; the reviewer mounts no volume and runs on any
+  # node. The bucket name is fixed: garage-init's expiry (garage_init.py
   # LIFECYCLE) names it. A Garage claim (garage-init fills its key Secret)
   # gives the key; an empty key fails goal checks as unavailable and never
   # stops the reviewer.
   goalAudit:
-    storage: mirror
+    storage: bucket
   resources:
     requests:
       cpu: 20m

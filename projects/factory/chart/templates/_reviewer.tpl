@@ -13,8 +13,8 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{/* "true" when the goal audit uses the Garage bucket (HOME-1164). */}}
 {{- define "factory.reviewerGoalBucket" -}}
 {{- $s := .Values.reviewer.goalAudit.storage -}}
-{{- if not (has $s (list "local" "mirror")) -}}
-{{- fail "reviewer.goalAudit.storage must be local or mirror" -}}
+{{- if not (has $s (list "local" "mirror" "bucket")) -}}
+{{- fail "reviewer.goalAudit.storage must be local, mirror or bucket" -}}
 {{- end -}}
 {{- if ne $s "local" }}true{{ end -}}
 {{- end }}
