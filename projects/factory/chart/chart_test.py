@@ -3661,7 +3661,15 @@ def test_observe_reads_ci_logs_only_when_asked() -> None:
     off = _render(_OBSERVE + ["observe.enabled=true"])
     assert not [d for d in off if d["metadata"]["name"] == "factory-observe-buildbuddy"]
     with pytest.raises(RuntimeError, match="observe.buildbuddy.enabled needs"):
-        _render(_OBSERVE + ["observe.enabled=true", "observe.buildbuddy.enabled=true"])
+        # The deploy values set the host; clear it.
+        _render(
+            _OBSERVE
+            + [
+                "observe.enabled=true",
+                "observe.buildbuddy.enabled=true",
+                "connector.buildbuddy.host=",
+            ]
+        )
     docs = _render(
         _OBSERVE
         + [
