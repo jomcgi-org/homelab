@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Editor changes and deletes the bot's own messages. A Replier that is one
@@ -29,6 +30,24 @@ const (
 // none. A bridge that dies mid-turn leaves the marker, so restart catch-up
 // knows the message was never answered (IsLiveReply).
 const liveMarker = "-# writing…"
+
+// processStart is when this bridge started. Restart catch-up deletes only
+// unfinished live messages from before it: a newer one is a turn running
+// now.
+var processStart = time.Now()
+
+// liveVersion is one version of a live message: text clipped so that the
+// marker, and the gloves-off footer for a non-zero end, always fit.
+func liveVersion(text string, end time.Time) string {
+	room := maxReplyChars - utf8.RuneCountInString(liveMarker) - 2
+	if !end.IsZero() {
+		room -= utf8.RuneCountInString(unsafeFooter(end)) + 2
+	}
+	if runes := []rune(text); len(runes) > room {
+		text = string(runes[:room-1]) + "…"
+	}
+	return withFooter(text+"\n\n"+liveMarker, end)
+}
 
 // IsLiveReply reports whether text is an unfinished live message.
 func IsLiveReply(text string) bool {
@@ -182,7 +201,7 @@ func (p *livePreview) run() {
 		if text == "" || text == shown {
 			continue
 		}
-		reply := NewReply(withFooter(text+"\n\n"+liveMarker, p.footer), p.replyTo)
+		reply := NewReply(liveVersion(text, p.footer), p.replyTo)
 		if id == "" {
 			// The typing indicator stops once text shows.
 			stopTyping(p.ctx)
