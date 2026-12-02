@@ -272,6 +272,7 @@ func run(log *slog.Logger) error {
 		Quota:              &github.BrokerQuota{URL: cfg.BrokerURL, Bearer: fileToken(cfg.BrokerTokenFile)},
 		Itsaplan:           issues,
 		MACSecret:          evidenceSecret,
+		GoalCheckMode:      cfg.GoalCheckMode,
 		GoalAudit:          audit,
 		GoalTasks:          audit,
 		GoalSessions:       sessions,

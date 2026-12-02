@@ -1488,6 +1488,13 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
     assert not any(d["kind"] == "CiliumNetworkPolicy" for d in off)
 
 
+def test_goal_gate_mode_reaches_reviewer_config() -> None:
+    for mode in ("off", "observe", "enforce"):
+        docs = _render([f"reviewer.goalCheckMode={mode}"])
+        config = _in(docs, "ConfigMap", "factory", "factory-reviewer")
+        assert yaml.safe_load(config["data"]["config.yaml"])["goalCheckMode"] == mode
+
+
 def test_goal_reasons_reach_the_connector_alone() -> None:
     # Off by default: no listener, Service, ingress or connector setting.
     off = _render()

@@ -1819,6 +1819,8 @@ reviewer:
   ruleIds: []
   # /healthz and /metrics; no scraper ingress is granted.
   metricsPort: 9090
+  # off skips dispatch, observe records would-block findings, enforce applies them.
+  goalCheckMode: enforce
   # The goal check's private reasons for a head, served on their own port
   # to the connector alone (HOME-251). The connector posts them on the issue
   # and quotes them in the next revision round. Needs connector.enabled,

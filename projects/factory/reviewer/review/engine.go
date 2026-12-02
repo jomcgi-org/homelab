@@ -278,7 +278,8 @@ type Config struct {
 	// until kagent's idle TTL.
 	Cleaner SessionCleaner
 	// Quota pauses dispatch while the shared Codex grant is exhausted.
-	Quota Quota
+	Quota         Quota
+	GoalCheckMode string
 	// GoalAudit persists private goal replies before their sessions are deleted.
 	// Without it a goal check is unavailable.
 	GoalAudit GoalAudit
@@ -3781,6 +3782,9 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// second model call.
 		commits := e.commitMessages(ctx, b, pr, "", l)
 		key := goalKey(in.issues)
+		if e.cfg.GoalCheckMode == "off" {
+			key = ""
+		}
 		if key == "" {
 			in.goal = nil // The State keeps no answer for another issue.
 		} else {
@@ -3847,6 +3851,22 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		capped := e.reviewCap(ctx, b, pr, l)
 		if capped == capApplied {
 			a.AtCap()
+		}
+		if b.ItsaplanProject != "" && (e.cfg.GoalCheckMode == "observe" || e.cfg.GoalCheckMode == "off") {
+			goalIDs := regexp.MustCompile(`^` + regexp.QuoteMeta(b.ItsaplanProject) + `-[1-9][0-9]*:goal(:|$)`)
+			a.Blocking = slices.DeleteFunc(a.Blocking, func(f Blocked) bool {
+				if !goalIDs.MatchString(f.ID) {
+					return false
+				}
+				if e.cfg.GoalCheckMode == "observe" {
+					l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", f.ID)
+					e.m.WouldBlock.WithLabelValues("goal").Inc()
+				}
+				return true
+			})
+			if len(a.Blocking) == 0 {
+				a.Conclusion = ConclusionSuccess
+			}
 		}
 		for _, f := range a.Deferred {
 			if f.Lowered != "" {

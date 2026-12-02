@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -1161,5 +1162,37 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 	const reason = "Criterion 1: Searched LICENSE; missing retry guidance."
 	if !g.explainsUnclear(reason) || g.unclearEvidence != reason+"\n" {
 		t.Fatal("lost the explanation for a root-level extensionless file")
+	}
+}
+
+func TestGoalGateModes(t *testing.T) {
+	for _, mode := range []string{"observe", "enforce", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			h, _ := issueHarness(t)
+			h.cfg.GoalCheckMode = mode
+			h.k.goal = goalReply(`{"criteria":[],"overall":"not_met"}`)
+			e, ctx, _ := h.start()
+			task := runReview(t, h, e, ctx, 7, shaA)
+			h.k.finish(task, kagent.StateCompleted, report(t, passing))
+			e.Wait()
+			want := ConclusionSuccess
+			if mode == "enforce" {
+				want = ConclusionFailure
+			}
+			if got := h.gh.check(shaA).Conclusion; got != want {
+				t.Fatalf("conclusion = %s, want %s", got, want)
+			}
+			count := testutil.ToFloat64(h.m.WouldBlock.WithLabelValues("goal"))
+			wantCount := 0.0
+			if mode == "observe" {
+				wantCount = 1
+			}
+			if count != wantCount || float64(strings.Count(h.log.String(), "gate would block")) != wantCount {
+				t.Fatalf("observations = %v, logs = %s", count, h.log.String())
+			}
+			if mode == "off" && len(goalTexts(h)) != 0 {
+				t.Fatal("dispatched a disabled goal check")
+			}
+		})
 	}
 }
