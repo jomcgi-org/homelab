@@ -29,13 +29,19 @@ func (s *Store) MarkSynced(ctx context.Context, q Querier, workID, attemptID int
 
 // DeliveryWork lists work items whose PR the connector follows: in review or
 // in the merge queue, merged ones with a turn it has not looked at, and
-// stopped ones whose PR is open, to dequeue it and observe a merge.
+// stopped ones whose PR is open, to dequeue it and observe a merge. It also
+// lists items stranded in review with a synced turn and no PR, to stop them.
 func (s *Store) DeliveryWork(ctx context.Context, due time.Time) ([]*WorkItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+workCols+` FROM work_item w
 		WHERE (state IN ('review', 'merging') AND
 			(turn_attempt_id IS DISTINCT FROM synced_attempt_id OR EXISTS (
 				SELECT 1 FROM pull_request p WHERE p.work_item_id = w.id
 				AND (p.polled_at IS NULL OR p.polled_at <= $1))))
+			OR (state = 'review' AND turn_attempt_id IS NOT DISTINCT FROM synced_attempt_id
+				AND NOT EXISTS (SELECT 1 FROM pull_request p WHERE p.work_item_id = w.id)
+				AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'activation'
+					AND o.payload->>'followupId' = w.issue_id::text
+					AND o.delivered_at IS NULL AND o.abandoned_at IS NULL))
 			OR (state = 'done' AND turn_attempt_id IS DISTINCT FROM synced_attempt_id)
 			OR (state = 'stopped' AND pr_create_check_at <= $1)
 			OR (state = 'stopped' AND EXISTS (
