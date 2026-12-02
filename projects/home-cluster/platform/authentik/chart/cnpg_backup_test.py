@@ -85,6 +85,11 @@ def test_factory_two_instances_and_garage_backups():
         "method": "barmanObjectStore",
         "cluster": {"name": "authentik-pg"},
     }
+    prune = docs["Backup", "authentik-pg-home1172-prune"]
+    assert prune["spec"] == {
+        "method": "barmanObjectStore",
+        "cluster": {"name": "authentik-pg"},
+    }
     assert not any(kind == "OnePasswordItem" for kind, _ in docs)
 
 
@@ -92,6 +97,7 @@ def test_backups_can_be_disabled():
     docs = documents(render("factory", CHART, "cnpg.backup.enabled=false"))
     assert "backup" not in docs["Cluster", "authentik-pg"]["spec"]
     assert ("ScheduledBackup", "authentik-pg-daily") not in docs
+    assert ("Backup", "authentik-pg-home1172-prune") not in docs
 
 
 def test_s3_requires_an_endpoint():
