@@ -69,6 +69,8 @@ spec:
             - name: http
               containerPort: 8888
           env:
+            - name: HINDSIGHT_API_WORKER_ID
+              value: hindsight-discord
             # invariant: PLAT-14
             - name: HINDSIGHT_API_LLM_VISION
               value: "true"
