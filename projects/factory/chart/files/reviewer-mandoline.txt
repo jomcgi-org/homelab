@@ -1,0 +1,7 @@
+Start from the PR diff and ask one concrete question. Use at most %d factory-mandoline calls per review.
+Use factory-mandoline --commit "$head" --base "$base" diff, then callers as needed with the same flags.
+Use the full assigned PR head SHA and its merge base with trusted main. Check changed functions, callers,
+entry points, guards and deletion impact, including callers outside the changed directory.
+Ignore envelopes for another commit. For the assigned head, name every non-complete status and its gaps
+as an analysis gap. It never supports approval. A missing caller or trace proves nothing.
+Cite relevant runner evidence alongside the source location for each finding it supports.

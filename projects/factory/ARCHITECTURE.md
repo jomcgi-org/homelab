@@ -1352,6 +1352,14 @@ Each step is its own PR with live evidence recorded on #7817.
   item `k8s-homelab/factory-gh-app`, an SSH Key item: its `private key`
   field reaches the Secret as `private-key`, beside text fields `app-id` and
   `installation-id`. Created 2026-11-14.
+- **Mandoline in review.** A digest-pinned `reviewer.harnessImage` selects the
+  private Codex harness with `factory-mandoline`. The worker needs image-pull
+  access through the substrate. The reviewer starts from a question about the
+  PR diff and runs diff or caller analysis on the assigned head within
+  `reviewer.mandolineCallBudget`. It discards results for other commits and
+  reports incomplete analysis as a gap. Set the image to an empty string to
+  restore the default harness and prompt for new reviews. Existing reviews
+  retain their findings.
 - **Reviewer.** The reviewer App `jomcgi-factory-review` posts the required
   check. Its 1Password item is `k8s-homelab/factory-review-gh-app`. Joe
   granted issues and pull requests write for PR comments and inline findings.
