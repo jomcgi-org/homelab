@@ -1,7 +1,7 @@
 # health-exporter: reads the public factory health file
 # (https://factory-data.jomcgi.dev/health.json, projects/factory-public
 # README "Factory health") on each scrape and exports its status, age and
-# component states for the FactoryHealth alerts in rules.yml (HOME-415). It
+# component states for the FactoryHealth alerts in rules/factory-health.yml (HOME-415). It
 # reads the public URL only: no cluster or Cloudflare API call.
 apiVersion: v1
 kind: ServiceAccount

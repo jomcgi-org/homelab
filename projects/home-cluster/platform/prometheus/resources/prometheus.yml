@@ -9,10 +9,11 @@ global:
   scrape_timeout: 10s
   evaluation_interval: 30s
 
-# Alert rules (rules.yml, same ConfigMap) and the Alertmanager that sends them
-# to Discord (alertmanager.yaml).
+# Alert rules and the Alertmanager that sends them to Discord
+# (alertmanager.yaml). rules/ has one file for each rule group; prometheus.yaml
+# mounts them from their own ConfigMap.
 rule_files:
-  - /etc/prometheus/rules.yml
+  - /etc/prometheus-rules/*.yml
 alerting:
   alertmanagers:
     - static_configs:

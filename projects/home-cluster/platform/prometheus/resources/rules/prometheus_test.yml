@@ -1,0 +1,31 @@
+# promtool unit tests for prometheus.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - prometheus.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A rule group that fails one evaluation a minute warns after 10 min. A
+  # group whose failure counter stays flat does not.
+  - interval: 1m
+    input_series:
+      - series: 'prometheus_rule_evaluation_failures_total{job="prometheus", rule_group="/etc/prometheus/rules.yml;nodes"}'
+        values: "0+1x30"
+      - series: 'prometheus_rule_evaluation_failures_total{job="prometheus", rule_group="/etc/prometheus/rules.yml;relay"}'
+        values: "5x30"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PrometheusRuleEvaluationFailures
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PrometheusRuleEvaluationFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              rule_group: /etc/prometheus/rules.yml;nodes
+            exp_annotations:
+              summary: "/etc/prometheus/rules.yml;nodes failed 10 rule evaluations in 10 min"
+              action: "Read the Prometheus log for the failing rule. A too-many-samples error means the rule exceeds --query.max-samples."
+              graph: 'sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job="prometheus",rule_group="/etc/prometheus/rules.yml;nodes"}[10m]))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/prometheus.yaml"

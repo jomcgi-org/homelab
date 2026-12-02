@@ -364,7 +364,7 @@ invariants:
   statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
   mechanism:
   - projects/factory/connector/dispatch/admission.go
-  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-119-1

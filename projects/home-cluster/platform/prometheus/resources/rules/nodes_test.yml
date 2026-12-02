@@ -1,0 +1,284 @@
+# promtool unit tests for nodes.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - nodes.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A root filesystem over 72% by df for 10 min is a warning, and over 78%
+  # for 5 min is also critical. df reads cAdvisor's ratio divided by 0.95.
+  # node-1 (84.2%) fires both. node-3 (75.8%) fires the warning only. node-2
+  # (68.4%) and the other devices (/boot, a loop device, and another mount
+  # that is over the threshold) fire neither.
+  - interval: 1m
+    input_series:
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+        values: "80x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+        values: "100x30"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-79"}'
+        values: "80x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-79"}'
+        values: "100x30"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="overlay_0-59"}'
+        values: "65x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="overlay_0-59"}'
+        values: "100x30"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="/dev/nvme0n1p2"}'
+        values: "90x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="/dev/nvme0n1p2"}'
+        values: "100x30"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-3", device="overlay_0-41"}'
+        values: "72x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-3", device="overlay_0-41"}'
+        values: "100x30"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="/dev/loop0"}'
+        values: "100x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="/dev/loop0"}'
+        values: "100x30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeDiskCritical
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: NodeDiskFilling
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NodeDiskCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: node-1
+            exp_annotations:
+              action: "Free space on the node now, before the kubelet taints it."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              threshold: "0.78"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
+              summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
+              description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 20m
+        alertname: NodeDiskFilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: node-1
+            exp_annotations:
+              action: "Remove build and test leftovers from the node; the runbook lists them."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              threshold: "0.72"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
+              summary: "node-1's root filesystem is 84.21% full by df (threshold 72%)"
+              description: 'The disk-pressure taint was observed at about 80% by df, and then no new pod starts on the node. Image garbage collection starts at 85% and the kubelet evicts pods at 90% (the same file). Runbook: projects/home-cluster/README.md, "Alerts".'
+          - exp_labels:
+              severity: warning
+              node: node-3
+            exp_annotations:
+              action: "Remove build and test leftovers from the node; the runbook lists them."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-3\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-3\"}) / 0.95"
+              threshold: "0.72"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
+              summary: "node-3's root filesystem is 75.79% full by df (threshold 72%)"
+              description: 'The disk-pressure taint was observed at about 80% by df, and then no new pod starts on the node. Image garbage collection starts at 85% and the kubelet evicts pods at 90% (the same file). Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 20m
+        alertname: NodeDiskCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: node-1
+            exp_annotations:
+              action: "Free space on the node now, before the kubelet taints it."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              threshold: "0.78"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
+              summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
+              description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  # fixture-a drops under both thresholds for 10 min and rises again. Both
+  # alerts stay on through the dip, then end 15 min after the last drop.
+  - interval: 1m
+    input_series:
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="overlay_0-72"}'
+        values: "80x20 60x10 80x20 60x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="overlay_0-72"}'
+        values: "100x80"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: NodeDiskCritical
+        exp_alerts: &node1_critical
+          - exp_labels:
+              severity: critical
+              node: fixture-a
+            exp_annotations:
+              action: "Free space on the node now, before the kubelet taints it."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"}) / 0.95"
+              threshold: "0.78"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
+              summary: "fixture-a's root filesystem is 84.21% full by df (threshold 78%)"
+              description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 32m
+        alertname: NodeDiskCritical
+        exp_alerts: *node1_critical
+      - eval_time: 25m
+        alertname: NodeDiskFilling
+        exp_alerts: &node1_filling
+          - exp_labels:
+              severity: warning
+              node: fixture-a
+            exp_annotations:
+              action: "Remove build and test leftovers from the node; the runbook lists them."
+              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"}) / 0.95"
+              threshold: "0.72"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
+              summary: "fixture-a's root filesystem is 84.21% full by df (threshold 72%)"
+              description: 'The disk-pressure taint was observed at about 80% by df, and then no new pod starts on the node. Image garbage collection starts at 85% and the kubelet evicts pods at 90% (the same file). Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 32m
+        alertname: NodeDiskFilling
+        exp_alerts: *node1_filling
+      - eval_time: 64m
+        alertname: NodeDiskCritical
+        exp_alerts: *node1_critical
+      - eval_time: 70m
+        alertname: NodeDiskCritical
+        exp_alerts: []
+
+  # The disk-pressure condition or taint fires after 2 min, once per node. A
+  # node with the condition false and no taint, and a taint with another
+  # key, do not fire. A node with the taint but no condition series (an
+  # outage of the condition metric) still fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{job="kube-state-metrics", node="node-1", condition="DiskPressure", status="true"}'
+        values: "0 0 1x10"
+      - series: 'kube_node_status_condition{job="kube-state-metrics", node="node-1", condition="DiskPressure", status="false"}'
+        values: "1 1 0x10"
+      - series: 'kube_node_spec_taint{job="kube-state-metrics", node="node-1", key="node.kubernetes.io/disk-pressure", value="", effect="NoSchedule"}'
+        values: "_ _ _ 1x9"
+      - series: 'kube_node_status_condition{job="kube-state-metrics", node="node-2", condition="DiskPressure", status="true"}'
+        values: "0x12"
+      - series: 'kube_node_status_condition{job="kube-state-metrics", node="node-2", condition="MemoryPressure", status="true"}'
+        values: "1x12"
+      - series: 'kube_node_spec_taint{job="kube-state-metrics", node="node-2", key="node.kubernetes.io/unschedulable", value="", effect="NoSchedule"}'
+        values: "1x12"
+      - series: 'kube_node_spec_taint{job="kube-state-metrics", node="node-3", key="node.kubernetes.io/disk-pressure", value="", effect="NoSchedule"}'
+        values: "1x12"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NodeDiskPressure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: node-3
+            exp_annotations:
+              action: "Free space on the node; the taint clears a few minutes later."
+              graph: 'max(kube_node_status_condition{job="kube-state-metrics",condition="DiskPressure",status="true",node="node-3"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskPressure"
+              summary: "node-3 has the disk-pressure condition or taint (flag 1, threshold 1)"
+              description: 'No new pod starts on the node. Pods that need a volume or a worker slot there stay Pending. Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 6m
+        alertname: NodeDiskPressure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: node-1
+            exp_annotations:
+              action: "Free space on the node; the taint clears a few minutes later."
+              graph: 'max(kube_node_status_condition{job="kube-state-metrics",condition="DiskPressure",status="true",node="node-1"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskPressure"
+              summary: "node-1 has the disk-pressure condition or taint (flag 1, threshold 1)"
+              description: 'No new pod starts on the node. Pods that need a volume or a worker slot there stay Pending. Runbook: projects/home-cluster/README.md, "Alerts".'
+          - exp_labels:
+              severity: critical
+              node: node-3
+            exp_annotations:
+              action: "Free space on the node; the taint clears a few minutes later."
+              graph: 'max(kube_node_status_condition{job="kube-state-metrics",condition="DiskPressure",status="true",node="node-3"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskPressure"
+              summary: "node-3 has the disk-pressure condition or taint (flag 1, threshold 1)"
+              description: 'No new pod starts on the node. Pods that need a volume or a worker slot there stay Pending. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  # Pods that stay unschedulable for 20 min fire one alert for the cluster,
+  # with the count. A pod that fits again, or that was never unschedulable,
+  # does not count.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_status_unschedulable{job="kube-state-metrics", namespace="factory", pod="worker-a"}'
+        values: "1x40"
+      - series: 'kube_pod_status_unschedulable{job="kube-state-metrics", namespace="prometheus", pod="prometheus-0"}'
+        values: "1x40"
+      - series: 'kube_pod_status_unschedulable{job="kube-state-metrics", namespace="factory", pod="worker-b"}'
+        values: "1x5 0x35"
+      - series: 'kube_pod_status_unschedulable{job="kube-state-metrics", namespace="factory", pod="worker-c"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: PodsUnschedulable
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: PodsUnschedulable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Find the pods and the event that says why they do not fit."
+              graph: 'count by (namespace) (kube_pod_status_unschedulable{job="kube-state-metrics"} == 1)'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/PodsUnschedulable"
+              summary: "2 pods have been unschedulable for 20 min (threshold 0)"
+              description: 'The usual causes are a node with disk pressure or too few CPU, memory or volume resources. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  - interval: 1m
+    input_series:
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
+        values: "85 86 80"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
+        values: "15 14 20"
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
+        values: "85 85 85"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
+        values: "15 15 15"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: AteFilesystemFilling
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: AteFilesystemFilling
+        exp_alerts:
+          - exp_labels: {node: fixture-a, mount: /var/lib/ate, severity: warning}
+            exp_annotations:
+              summary: "fixture-a /var/lib/ate is 86% full"
+              action: "Inspect ATE disk usage on the affected node."
+              graph: 'node:ate_filesystem_usage:ratio{node="fixture-a"}'
+              threshold: "0.85"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/nodes/cap-ate.sh"
+      - eval_time: 2m
+        alertname: AteFilesystemFilling
+        exp_alerts: []
+
+  # garage-1 returns 6 S3 5xx a minute (0.1/s) for 20 min, then recovers.
+  # garage-0 returns only 403s. The alert fires after 10 min of 5xx.
+  - interval: 1m
+    input_series:
+      - series: 'api_s3_error_counter{job="garage", pod="garage-1", node="fixture-a", api_endpoint="GetObject", status_code="500"}'
+        values: "0+6x20 120x20"
+      - series: 'api_s3_error_counter{job="garage", pod="garage-0", node="fixture-b", api_endpoint="HeadObject", status_code="403"}'
+        values: "0+60x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GarageS3ServerErrors
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: GarageS3ServerErrors
+        exp_alerts:
+          - exp_labels: {pod: garage-1, node: fixture-a, severity: warning}
+            exp_annotations:
+              summary: "garage-1 on fixture-a returns 100m S3 5xx/s"
+              action: "Read the pod's log for DB errors. If it shows MDB_BAD_DBI, delete the pod so it restarts."
+              graph: 'sum by (pod) (rate(api_s3_error_counter{job="garage", status_code=~"5..", pod="garage-1"}[5m]))'
+              threshold: "0.05"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/garage/resources/garage.yaml"
+      - eval_time: 35m
+        alertname: GarageS3ServerErrors
+        exp_alerts: []

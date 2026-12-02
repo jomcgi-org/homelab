@@ -144,7 +144,7 @@ only, not this.
 
 ## Alerts
 
-Four warning alerts in `prometheus/resources/rules.yml` read these metrics.
+Four warning alerts in `prometheus/resources/rules/egress-scan.yml` read these metrics.
 Each clears within 5 min of the last event.
 
 | Alert | Fires when | First step |

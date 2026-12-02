@@ -111,13 +111,13 @@ invariants:
   statement: The egress IP change alert counts and names addresses observed in the last hour,
     including after the exporter goes stale.
   mechanism:
-  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/cloudflare.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: PLAT-19
   statement: The CNPG retention alert fires after one hour above three days of backup age for kagent-pg or sixteen days for factory-db and authentik-pg.
   mechanism:
-  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-295-1

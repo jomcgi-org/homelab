@@ -1,0 +1,71 @@
+groups:
+  - name: capacity-shadow
+    interval: 5m
+    rules:
+      # Track the largest worker pod, including its sidecars. Replica names
+      # change on rollout, so all policy series use namespace and workload.
+      - record: capacity:workload_pod_memory_working_set_bytes:max
+        expr: |
+          max by (namespace) (
+            sum by (namespace, pod) (
+              max by (namespace, pod, container) (
+                container_memory_working_set_bytes{
+                  job="kubelet-resource", namespace="factory-r-homelab-review",
+                  pod=~"homelab-reviewer-.*", container!=""
+                }
+              )
+            )
+          )
+        labels:
+          workload: homelab-reviewer
+      - record: capacity:workload_pod_memory_budget_bytes
+        expr: |
+          quantile_over_time(0.9, capacity:workload_pod_memory_working_set_bytes:max[24h])
+          and on (namespace, workload)
+          (count_over_time(capacity:workload_pod_memory_working_set_bytes:max[24h]) >= 72)
+          and on (namespace, workload)
+          capacity:workload_pod_memory_working_set_bytes:max
+        labels:
+          policy: baseline
+      - record: capacity:workload_pod_memory_budget_bytes
+        expr: |
+          clamp_min(predict_linear(capacity:workload_pod_memory_working_set_bytes:max[2h], 1800), 0)
+          and on (namespace, workload)
+          (count_over_time(capacity:workload_pod_memory_working_set_bytes:max[2h]) >= 18)
+          and on (namespace, workload)
+          capacity:workload_pod_memory_working_set_bytes:max
+        labels:
+          policy: forecast
+      # Align the budget with the observation it was issued for. Require an
+      # exact timestamp so Prometheus lookback cannot fill a missed run.
+      - record: capacity:workload_pod_memory_due_budget_bytes
+        expr: |
+          capacity:workload_pod_memory_budget_bytes offset 30m
+          and on (namespace, workload, policy)
+          (timestamp(capacity:workload_pod_memory_budget_bytes offset 30m) == time() - 1800)
+      # The worker publishes shortly after its five-minute input boundary.
+      # Check two scrape times three minutes apart. If the later one has
+      # advanced to the next batch, the earlier one still covers this slot.
+      # Keep a budget only when its paired target matches the observed slot.
+      - record: capacity:workload_pod_memory_due_budget_bytes
+        expr: |
+          max by (namespace, workload, policy) (
+            capacity_forecast_memory_budget_bytes{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 28m
+            and
+            (capacity_forecast_target_timestamp_seconds{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 28m
+              == time() - (time() % 300))
+            or
+            capacity_forecast_memory_budget_bytes{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 31m
+            and
+            (capacity_forecast_target_timestamp_seconds{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 31m
+              == time() - (time() % 300))
+          )
+        labels:
+          policy: timestral
+      - record: capacity:workload_pod_memory_budget_exceeded
+        expr: |
+          (
+            capacity:workload_pod_memory_due_budget_bytes
+            - on (namespace, workload) group_left
+            capacity:workload_pod_memory_working_set_bytes:max
+          ) < bool 0

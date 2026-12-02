@@ -1,0 +1,41 @@
+groups:
+  - name: kagent
+    rules:
+      # The suspend timeouts that the kagent controller process has counted,
+      # or 0 while its target is up and it has counted none. The counter
+      # itself first appears at 1, in a new pod or after a container
+      # restart; the 0 before it makes that first timeout a step. While the
+      # target is down this is absent, so a scrape gap is no step.
+      - record: kagent:suspend_timeouts:sum
+        expr: |
+          sum by (pod) (rpc_client_call_duration_seconds_count{job="kagent-controller", rpc_method="substrate.ateapi.v1.Control/SuspendActor", rpc_response_status_code="DEADLINE_EXCEEDED"})
+          or
+          0 * group by (pod) (up{job="kagent-controller"} == 1)
+      # The deployed controller allows 120 seconds for SuspendActor. A suspend
+      # past it can leave the Actor SUSPENDING and hold its worker slot.
+      # The alert fires for an hour after the count rises, or while a
+      # controller process younger than an hour has counted a timeout: its
+      # first scrape can already show one. Its only label is the pod, so one
+      # incident is one alert and one message. The summary gives the count.
+      # On 2026-12-01 one incident sent 7 messages, because the count and
+      # the process start time were labels (HOME-1173).
+      - alert: KagentSuspendTimedOut
+        expr: |
+          kagent:suspend_timeouts:sum > 0
+            and on (pod)
+          (
+            increase(kagent:suspend_timeouts:sum[1h]) > 0
+            or
+            time() - process_start_time_seconds{job="kagent-controller"} < 3600
+          )
+        labels:
+          severity: critical
+        annotations:
+          action: "Recover the locked session using the suspend-timeout runbook."
+          graph: "kagent:suspend_timeouts:sum{pod={{ printf \"%q\" $labels.pod }}}"
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+          summary: "A kagent session suspend passed the 120-second deadline ({{ $value }} since the controller started)"
+          description: >-
+            The session can stay locked while the reaper waits five minutes.
+            If the lock persists, use the suspend-timeout runbook.
