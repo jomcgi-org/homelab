@@ -19,6 +19,13 @@ patches:
       - op: add
         path: /metadata/annotations/argocd.argoproj.io~1sync-options
         value: Prune=false,Delete=false
+  - target:
+      kind: Deployment
+      name: cnpg-cloudnative-pg
+    patch: |-
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: factory-platform
 
 # Prepend the factory query to the upstream monitoring queries.
 replacements:

@@ -4,6 +4,7 @@
 # limit, at about three times each peak.
 connect:
   connect:
+    priorityClassName: factory-platform
     # Each container's tag, pinned by digest (HOME-287). The vendored chart
     # patch (connect.patch) gives api and sync their own version.
     api:
