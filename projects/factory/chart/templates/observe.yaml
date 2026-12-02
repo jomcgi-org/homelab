@@ -248,20 +248,14 @@ spec:
                   name: factory-observe-db
                   key: DATABASE_URL
                   optional: true
-            # factory_schema and factory_sql (HOME-1170). Optional, as for
-            # triage: without bosun-reader-db both tools are left out.
-            - name: FACTORY_SQL_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: bosun-reader-db
-                  key: DATABASE_URL
-                  optional: true
-            - name: FACTORY_SQL_GLOVES_OFF_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: bosun-gloves-reader-db
-                  key: DATABASE_URL
-                  optional: true
+            # factory_schema and factory_sql (HOME-1170) read each login's
+            # connection string from its mounted Secret when they open a
+            # connection. factory-db-setup may fill the Secrets after this pod
+            # starts, and the kubelet updates the files without a restart.
+            - name: FACTORY_SQL_DATABASE_URL_FILE
+              value: /var/run/secrets/factory-sql/normal/DATABASE_URL
+            - name: FACTORY_SQL_GLOVES_OFF_DATABASE_URL_FILE
+              value: /var/run/secrets/factory-sql/gloves-off/DATABASE_URL
             - name: FACTORY_SQL_HOST
               value: {{ $sql.host | quote }}
             - name: FACTORY_SQL_DATABASES
@@ -293,12 +287,28 @@ spec:
             - name: substrate-servicedns
               mountPath: /run/substrate-servicedns
               readOnly: true
+            - name: factory-sql-normal
+              mountPath: /var/run/secrets/factory-sql/normal
+              readOnly: true
+            - name: factory-sql-gloves-off
+              mountPath: /var/run/secrets/factory-sql/gloves-off
+              readOnly: true
             {{- if $bb }}
             - name: buildbuddy
               mountPath: /var/run/secrets/factory-buildbuddy
               readOnly: true
             {{- end }}
       volumes:
+        # Optional, and not subPath mounts, so the pod starts before
+        # factory-db-setup fills them and later sees their contents.
+        - name: factory-sql-normal
+          secret:
+            secretName: bosun-reader-db
+            optional: true
+        - name: factory-sql-gloves-off
+          secret:
+            secretName: bosun-gloves-reader-db
+            optional: true
         {{- if $bb }}
         # Optional so the pod starts before the operator syncs the item;
         # until then ci_log fails with a backend error.

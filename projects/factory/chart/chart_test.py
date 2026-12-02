@@ -3640,11 +3640,7 @@ def test_observe_reads_only_allowlisted_kinds_through_the_gateway() -> None:
                 }
             },
         }
-        for name, secret in (
-            ("TRIAGE_DATABASE_URL", "factory-observe-db"),
-            ("FACTORY_SQL_DATABASE_URL", "bosun-reader-db"),
-            ("FACTORY_SQL_GLOVES_OFF_DATABASE_URL", "bosun-gloves-reader-db"),
-        )
+        for name, secret in (("TRIAGE_DATABASE_URL", "factory-observe-db"),)
     ]
 
     role = _one(docs, "ClusterRole", "factory-observe")
@@ -3805,22 +3801,30 @@ def test_observe_reads_ci_logs_only_when_asked() -> None:
 
 def test_observe_runs_factory_sql_with_the_callers_login() -> None:
     # HOME-1170: the normal and gloves-off logins come from their own
-    # Secrets; the server picks one from the caller's atespace, and the
-    # gloves-off atespace is the one it gives the unfiltered login.
+    # Secrets, mounted as optional volumes so a Secret filled after the pod
+    # starts still reaches it; the server picks one from the caller's
+    # atespace, and the gloves-off atespace is the one it gives the
+    # unfiltered login.
     docs = _render(_UNSAFE_TOOLS + ["observe.enabled=true"])
-    (container,) = _in(docs, "Deployment", "factory-discord", "factory-observe")[
-        "spec"
-    ]["template"]["spec"]["containers"]
+    pod = _in(docs, "Deployment", "factory-discord", "factory-observe")["spec"][
+        "template"
+    ]["spec"]
+    (container,) = pod["containers"]
     env = {e["name"]: e for e in container["env"]}
-    for name, secret in (
-        ("FACTORY_SQL_DATABASE_URL", "bosun-reader-db"),
-        ("FACTORY_SQL_GLOVES_OFF_DATABASE_URL", "bosun-gloves-reader-db"),
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    mounts = {m["name"]: m for m in container["volumeMounts"]}
+    for name, volume, secret in (
+        ("FACTORY_SQL_DATABASE_URL_FILE", "factory-sql-normal", "bosun-reader-db"),
+        (
+            "FACTORY_SQL_GLOVES_OFF_DATABASE_URL_FILE",
+            "factory-sql-gloves-off",
+            "bosun-gloves-reader-db",
+        ),
     ):
-        assert env[name]["valueFrom"]["secretKeyRef"] == {
-            "name": secret,
-            "key": "DATABASE_URL",
-            "optional": True,
-        }
+        assert volumes[volume]["secret"] == {"secretName": secret, "optional": True}
+        mount = mounts[volume]
+        assert "subPath" not in mount
+        assert env[name]["value"] == mount["mountPath"] + "/DATABASE_URL"
     assert env["GLOVES_OFF_ATESPACES"]["value"] == "discord-unsafe"
     assert env["FACTORY_SQL_HOST"]["value"] == "factory-db-ro.factory-db.svc"
     databases = env["FACTORY_SQL_DATABASES"]["value"].split(",")

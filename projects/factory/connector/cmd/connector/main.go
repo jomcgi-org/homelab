@@ -210,9 +210,12 @@ func run(log *slog.Logger) error {
 	}
 	// factory_sql's logins (HOME-1170) may appear after this start, when
 	// CloudNativePG creates them: grant to them now and every 5 minutes. A
-	// failure is logged and never stops the connector.
+	// failure is logged and never stops the connector, and a grant that waits
+	// on a catalog lock gives up after 30 s.
 	grantReaders := func() {
-		if made, err := migrations.GrantReaders(ctx, st.DB); err != nil {
+		gctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if made, err := migrations.GrantReaders(gctx, st.DB); err != nil {
 			log.Warn("factory_sql reader grants failed", "err", err)
 		} else if made > 0 {
 			log.Info("factory_sql reader grants made", "grants", made)

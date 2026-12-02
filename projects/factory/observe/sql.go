@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -53,6 +54,10 @@ const DefaultSQLReadTimeout = 20 * time.Second
 // host, such as the replicas' read-only service.
 type FactoryDB struct {
 	BaseURL string
+	// URLFile, when set, holds the connection string in place of BaseURL.
+	// It is read on each open, so a Secret filled after start-up still
+	// takes effect.
+	URLFile string
 	Host    string
 	// ReadTimeout bounds each read; zero is DefaultSQLReadTimeout.
 	ReadTimeout time.Duration
@@ -67,7 +72,14 @@ func (f *FactoryDB) open(database string) (*sql.DB, error) {
 	if db, ok := f.dbs[database]; ok {
 		return db, nil
 	}
-	u, err := url.Parse(f.BaseURL)
+	base := f.BaseURL
+	if f.URLFile != "" {
+		b, err := os.ReadFile(f.URLFile)
+		if base = strings.TrimSpace(string(b)); err != nil || base == "" {
+			return nil, &ParamError{"tool", "factory_sql's database login is not ready yet; try again in a few minutes"}
+		}
+	}
+	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" {
 		return nil, fmt.Errorf("factory_sql connection string is not a postgres URL")
 	}
@@ -217,6 +229,11 @@ type SQLResult struct {
 // sqlStart is a query's first keyword, after comments and space.
 var sqlStart = regexp.MustCompile(`(?is)^(?:\s+|--[^\n]*\n|/\*.*?\*/)*(select|with)\b`)
 
+// sqlAllocators are functions that build a string as long as an integer
+// argument, so one call can allocate up to 1 GB in the replica's backend,
+// whose pod has a 1 GiB memory limit. factory_sql refuses them by name.
+var sqlAllocators = regexp.MustCompile(`(?i)(^|[^a-z0-9_$])"?(repeat|lpad|rpad)"?\s*\(`)
+
 // SQLError is a query PostgreSQL refused; the model may read its message.
 type SQLError struct{ Message string }
 
@@ -249,6 +266,9 @@ func (f *FactorySQL) SQL(ctx context.Context, atespace string, a SQLArgs) (SQLRe
 	}
 	if strings.Contains(q, ";") {
 		return SQLResult{}, &ParamError{"query", "must be one statement: no semicolons"}
+	}
+	if sqlAllocators.MatchString(q) {
+		return SQLResult{}, &ParamError{"query", "must not call repeat, lpad or rpad: they can build strings of up to 1 GB"}
 	}
 	out := SQLResult{Database: a.Database, Columns: []string{}, Rows: [][]any{}}
 	err = f.readOnly(ctx, db, func(tx *sql.Tx) error {
