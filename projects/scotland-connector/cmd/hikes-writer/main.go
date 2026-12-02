@@ -367,8 +367,14 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "ukv" {
+		if err := ukv(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) != 2 {
-		log.Fatal("expected bootstrap, catalogue, refresh or prune")
+		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks or ukv")
 	}
 	if err := run(os.Args[1]); err != nil {
 		log.Fatal(err)

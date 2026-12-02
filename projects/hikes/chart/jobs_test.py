@@ -47,7 +47,7 @@ def assert_no_r2(result, documents):
     } == {"ghcr-imagepull-secret": "vaults/k8s-homelab/items/ghcr-read-permissions"}
     assert sorted(
         d["metadata"]["name"] for d in documents if d["kind"] == "Secret"
-    ) == ["hikes-hikes-s3", "hikes-roadworks-s3"]
+    ) == ["hikes-hikes-s3", "hikes-roadworks-s3", "hikes-ukv-summits-s3"]
     for policy in (d for d in documents if d["kind"] == "CiliumNetworkPolicy"):
         for rule in policy["spec"].get("egress", []):
             assert "toCIDR" not in rule and "toEntities" not in rule
@@ -74,6 +74,7 @@ def test_writer_schedules_and_credentials():
     assert claims == {
         "hikes-hikes-s3": ("hikes", "readwrite"),
         "hikes-roadworks-s3": ("roadworks", "readwrite"),
+        "hikes-ukv-summits-s3": ("ukv-summits", "readwrite"),
     }
     assert_no_r2(result, documents)
     crons = {d["metadata"]["name"]: d for d in documents if d["kind"] == "CronJob"}
@@ -83,6 +84,7 @@ def test_writer_schedules_and_credentials():
         "hikes-refresh": False,
         "hikes-prune": False,
         "hikes-roadworks": False,
+        "hikes-ukv": False,
     }
     assert all(
         d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "1"
@@ -200,6 +202,39 @@ def test_roadworks_collects_the_nightly_export():
     assert fqdns == {"downloads.srwr.scot", "srwrexport.blob.core.windows.net"}
     _, off = render("roadworks.enabled=false")
     assert all(d["metadata"]["name"] != "hikes-roadworks" for d in off)
+
+
+def test_ukv_samples_walk_starts_from_the_hikes_generation():
+    _, documents = render()
+    cron = next(
+        d
+        for d in documents
+        if d["kind"] == "CronJob" and d["metadata"]["name"] == "hikes-ukv"
+    )
+    assert cron["spec"]["schedule"] == "50 * * * *"
+    pod = pod_of(cron)
+    container = pod["containers"][0]
+    assert container["args"] == ["ukv"]
+    # It writes ukv-summits and reads the walk generation from hikes.
+    refs = {e["name"]: e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"]}
+    assert refs["BUCKET"] == "hikes-ukv-summits-s3"
+    assert refs["AWS_ACCESS_KEY_ID"] == "hikes-ukv-summits-s3"
+    assert refs["WALKS_BUCKET"] == "hikes-hikes-s3"
+    assert refs["WALKS_AWS_ACCESS_KEY_ID"] == "hikes-hikes-s3"
+    assert all(v["name"] != "writer-lock" for v in pod["volumes"])
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == "hikes-ukv"
+    )
+    fqdns = {
+        name["matchName"]
+        for rule in policy["spec"]["egress"]
+        for name in rule.get("toFQDNs", [])
+    }
+    assert fqdns == {"met-office-atmospheric-model-data.s3.amazonaws.com"}
+    _, off = render("ukv.enabled=false")
+    assert all(d["metadata"]["name"] != "hikes-ukv" for d in off)
 
 
 def egress_fqdns(documents, name):
