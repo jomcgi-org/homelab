@@ -5,5 +5,5 @@ type: application
 version: 0.67.37
 dependencies:
   - name: factory-library
-    version: "0.1.0"
+    version: "0.1.1"
     repository: "file://../../shared/helm/factory-library/chart"
