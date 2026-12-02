@@ -107,6 +107,8 @@ def _helm(
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
     ]
     if enable:
         args += [

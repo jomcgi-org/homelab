@@ -67,6 +67,10 @@ broker:
     modelAllowlist:
       actor/discord-explorer/session-*:
         - claude-opus-5-5
+      # The weekly INTSEC audit (intsecAudit, HOME-235): Mythos for this
+      # actor only; the chart refuses any other entry that lists it.
+      actor/factory-intsec/session-*:
+        - claude-mythos-5-2
 
 kagent:
   # The pinned chart reads these Git values before the replacement chart ships.
@@ -85,7 +89,7 @@ kagent:
   # Agents and the controller's watch: kagent's own namespace plus each
   # repository binding's.
   rbac:
-    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe]
+    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe, factory-intsec]
   # The controller's metrics for Prometheus
   # (projects/home-cluster/platform/prometheus): HTTPS on 8443, admitting a token
   # whose subject may GET /metrics.
@@ -848,6 +852,16 @@ runbookRevert:
 # Joe approved the Codex admin login route on 2026-11-29 (HOME-828).
 edge:
   codexAdminRouteEnabled: true
+
+# The weekly INTSEC audit (HOME-235, chart templates/intsec-audit.yaml):
+# Mondays 04:17 UTC, Mythos through the broker, egress to github.com only,
+# findings to INTSEC as homelab-intsec. The image is the Claude+mandoline
+# harness from #9120's merge (2fe51febf8), which holds Python, Go 1.26.0 and
+# the Go module proxy for go.sum. Rebuild and bump it when go.sum changes:
+# the run comment flags a stale image.
+intsecAudit:
+  enabled: true
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:3f70a04637aea861b7a1ef9b1a4a6c97942b466cc984008c1f4370c44023b0e9 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The scheduled planner (HOME-40): one read-only Agent in
 # factory-r-homelab-planner, started by itsaplan cron runs, on kagent's Codex
