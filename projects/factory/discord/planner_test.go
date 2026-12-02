@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 )
 
@@ -44,10 +45,14 @@ func TestPrivatePlannerRoute(t *testing.T) {
 	}))
 	defer srv.Close()
 	rest := &REST{Base: srv.URL, Token: key}
-	if _, err := NewPlannerAdapter(rest, "", "20"); err == nil {
+	dir := t.TempDir()
+	if _, err := NewPlannerAdapter(rest, "10", "20", filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("accepted missing state directory")
+	}
+	if _, err := NewPlannerAdapter(rest, "", "20", dir); err == nil {
 		t.Fatal("accepted empty destination")
 	}
-	a, err := NewPlannerAdapter(rest, "10", "20")
+	a, err := NewPlannerAdapter(rest, "10", "20", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +60,18 @@ func TestPrivatePlannerRoute(t *testing.T) {
 		return a.Post(context.Background(), "run", []string{"item"}, []string{"question?"})
 	}
 	for range 2 {
+		a, err = NewPlannerAdapter(rest, "10", "20", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if id, err := post(); id != "42" || err != nil {
 			t.Fatalf("post = %q, %v", id, err)
 		}
+	}
+	// A gateway reply can arrive after restart before the planner posts again.
+	a, err = NewPlannerAdapter(rest, "10", "20", dir)
+	if err != nil {
+		t.Fatal(err)
 	}
 	m := Message{ID: "70", Author: User{ID: "20"}, ChannelID: "42", Content: "continue"}
 	for range 2 {
