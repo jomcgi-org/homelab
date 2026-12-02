@@ -1,10 +1,28 @@
 # Factory credentials
 
-External Secrets Operator (ESO) runs in `external-secrets`. Its upstream chart
-is pinned to `2.15.0`, including CRDs, the `GithubAccessToken` and `Webhook`
-generators, and the Kubernetes provider. The Application follows 1Password at
-wave 1. Its local chart installs `factory-credentials` at wave -2 and the
-admission guards and Cilium policies at wave -1, before ESO's deployments.
+External Secrets Operator (ESO) runs in `external-secrets`. The Application
+applies a vendored render of the upstream `2.15.0` chart from `resources/`,
+including CRDs, the `GithubAccessToken` and `Webhook` generators, and the
+Kubernetes provider. The Application follows 1Password at wave 1. Its local
+chart installs `factory-credentials` at wave -2 and the admission guards and
+Cilium policies at wave -1, before ESO's deployments.
+
+## Vendored render
+
+`render.sh` checks the release archive, renders it with `values.yaml` and
+checks the render digest. `tests/crd-objects.awk` writes the CRDs to
+`resources/upstream/crds.yaml`, and `tests/operator-objects.awk` writes the
+other objects to `resources/upstream/operator.yaml`.
+`//projects/home-cluster/platform/external-secrets/tests:render_test`
+compares both files byte for byte with the pinned archive.
+
+A deleted CRD deletes every object of its kind. `resources/kustomization.yaml`
+annotates every CRD with `argocd.argoproj.io/sync-options:
+Prune=false,Delete=false`, so ArgoCD never prunes them and never deletes them
+with the Application. The Application uses server-side apply. Never add
+`Replace=true` or `Force=true`: both delete and recreate an object. To
+upgrade, change the archive in `render.sh` and `MODULE.bazel`, write both
+files again, and check the CRD diff for removed versions or fields.
 
 This chart installs no root Secrets, generators, ExternalSecrets, consumer
 grants or workloads in `factory-credentials`. Each consumer's chart adds them
@@ -56,8 +74,6 @@ Cilium allows ESO egress only to the API server (TCP 443/6443) and webhook
 ingress only from the API server (TCP 10250). The cluster baseline supplies
 DNS to CoreDNS. This chart gives no internet egress; each consumer's chart
 adds the egress its generator needs, to the controller only.
-Argo CD's repo-server separately allows HTTPS to `charts.external-secrets.io`
-to fetch the upstream chart, alongside its existing GitHub release asset access.
 
 ## Add the next consumers
 
@@ -95,22 +111,18 @@ helm template external-secrets projects/home-cluster/platform/external-secrets/c
   --namespace external-secrets
 HELM_BIN="$(command -v helm)" python3 -m pytest -q \
   projects/home-cluster/platform/external-secrets/chart/external_secrets_test.py
-helm template external-secrets external-secrets \
-  --repo https://charts.external-secrets.io --version 2.15.0 \
-  --namespace external-secrets \
-  -f projects/home-cluster/platform/external-secrets/values.yaml
+projects/home-cluster/platform/external-secrets/render.sh >/dev/null
 ```
 
-The render test has a Bazel target at
+The guard render test has a Bazel target at
 `//projects/home-cluster/platform/external-secrets/chart:external_secrets_test`.
-It also verifies that Argo CD can reach the chart repository through its
-network policy.
+It also checks the Application sources and the CRD annotation.
 
 `//projects/home-cluster/platform/external-secrets/admission:admission_test` runs the
 rendered guards against a private Kubernetes 1.37 API server and etcd using
 envtest. Bazel pins the control-plane binaries and the released ESO chart by
-checksum. The test verifies the chart version matches the Application and
-installs its real CRD schemas, with the deployment's values. It never starts
+checksum. The test verifies the vendored render comes from that chart version
+and installs its real CRD schemas, with the deployment's values. It never starts
 ESO controllers or uses a kubeconfig or real credentials.
 
 The test first verifies every fixture is schema-valid without the guards,
