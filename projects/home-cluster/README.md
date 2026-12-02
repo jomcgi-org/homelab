@@ -497,19 +497,22 @@ accepts writes such as silences. No port-forward or exec is granted in
 namespace `prometheus`
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
 
-The Prometheus network policy admits the `kube-apiserver` entity on 9090. The
-API server runs on each node's host network, and Cilium cannot tell it from
-other host processes. So every node host process, the node session included,
-can reach Prometheus on 9090 directly, without RBAC. This is acceptable only
-because Prometheus has no write endpoint: the args in
+The Prometheus network policy admits the `kube-apiserver`, `host` and
+`remote-node` entities on 9090. The API server runs on each node's host
+network, so its proxied request arrives as `host` or `remote-node`. Every
+node host process, the node session included, can therefore reach Prometheus
+on 9090 directly, without RBAC
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18692)).
+This is read-only only because Prometheus has no write endpoint: the args in
 `platform/prometheus/resources/prometheus.yaml` have no admin API, lifecycle,
-remote-write receiver or OTLP receiver flag.
-`read_only_surface_test.py` fails if one is added, if the 9090 rule selects
-other pods, or if another ingress rule in that policy file admits a host,
-API server, CIDR or node peer. Alertmanager's policy admits no such peer.
-As on every pod, Cilium's default allow-localhost still lets host processes
-on Alertmanager's own node reach it; its affinity prefers a node other than
-the session host.
+remote-write receiver, OTLP receiver or feature flag.
+`--query.max-samples=20000000` bounds the memory one query can take.
+`read_only_surface_test.py` fails if a write flag is added, if the sample
+limit is removed or raised, if the 9090 rule selects other pods, or if
+another ingress rule in that policy file admits a host, API server, CIDR or
+node peer. Alertmanager's policy admits no such peer. As on every pod,
+Cilium's default allow-localhost still lets host processes on Alertmanager's
+own node reach it; its affinity prefers a node other than the session host.
 
 ```sh
 export KUBECONFIG=~/.kube/factory-sessions.yaml

@@ -50,18 +50,21 @@ spec:
               protocol: TCP
     # The API server's service proxy, for the node session's read-only alert
     # checks (projects/home-cluster/platform/kube-access/resources/sessions.yaml).
-    # The API server runs on every node's host network, and Cilium cannot
-    # tell its traffic from other host processes there. So every node host
-    # process can reach 9090 directly, without RBAC. This is acceptable only
-    # because Prometheus has no write endpoint: prometheus.yaml passes no
-    # --web.enable-admin-api, --web.enable-lifecycle,
-    # --web.enable-remote-write-receiver or --web.enable-otlp-receiver flag,
-    # and read_only_surface_test.py fails if one is added. Alertmanager
-    # accepts writes, so its policy admits no host or API server peer. As on
-    # every pod, Cilium's default allow-localhost still lets host processes on
-    # Alertmanager's own node reach it; its affinity prefers a node other than
-    # the session host.
-    - fromEntities: [kube-apiserver]
+    # The API server runs on every node's host network. A proxied request from
+    # another node arrives as remote-node, and one from the same node as host,
+    # so kube-apiserver alone does not match it. This rule therefore admits
+    # every node host process to 9090 directly, without RBAC
+    # ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18692)).
+    # That is read-only only because Prometheus has no write endpoint:
+    # prometheus.yaml passes no --web.enable-admin-api, --web.enable-lifecycle,
+    # --web.enable-remote-write-receiver, --web.enable-otlp-receiver or
+    # --enable-feature flag, and read_only_surface_test.py fails if one is
+    # added. --query.max-samples bounds the memory one query can take.
+    # Alertmanager accepts writes, so its policy admits no host or API server
+    # peer. As on every pod, Cilium's default allow-localhost still lets host
+    # processes on Alertmanager's own node reach it; its affinity prefers a
+    # node other than the session host.
+    - fromEntities: [kube-apiserver, host, remote-node]
       toPorts:
         - ports:
             - port: "9090"

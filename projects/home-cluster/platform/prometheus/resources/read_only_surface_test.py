@@ -1,9 +1,10 @@
-"""Prometheus stays read-only, so the API server proxy rule may admit hosts.
+"""Prometheus stays read-only, so its 9090 rule may admit node hosts.
 
-network-policy.yaml admits the kube-apiserver entity to Prometheus on 9090.
-Cilium cannot tell the API server from other node host processes, so they
-can reach 9090 too. That is safe only while Prometheus has no write
-endpoint, and while no other policy here admits a host-like peer: in
+network-policy.yaml admits the kube-apiserver, host and remote-node entities
+to Prometheus on 9090, so the API server's proxied reads arrive from any
+node. Every node host process can therefore reach 9090 directly. That is
+safe only while Prometheus has no write endpoint, its sample limit bounds
+one query's memory, and no other policy here admits a host-like peer: in
 particular Alertmanager, which accepts writes.
 """
 
@@ -33,9 +34,11 @@ HOST_PEERS = {
 }
 # Peers that select by address or node, not by pod identity.
 ADDRESS_PEERS = {"fromCIDR", "fromCIDRSet", "fromNodes"}
+# About 320 MB of samples for one query, against about 600 MiB of headroom.
+MAX_SAMPLES = 20_000_000
 POLICY_KINDS = {"CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy"}
 PROXY_RULE = {
-    "fromEntities": ["kube-apiserver"],
+    "fromEntities": ["kube-apiserver", "host", "remote-node"],
     "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
 }
 
@@ -58,6 +61,10 @@ def test_prometheus_has_no_write_endpoint():
     (container,) = pod["containers"]
     for arg in container.get("command", []) + container["args"]:
         assert not arg.startswith(WRITE_FLAGS), arg
+    limits = [a for a in container["args"] if a.startswith("--query.max-samples=")]
+    assert limits, "a host-reachable Prometheus needs a sample limit"
+    (limit,) = limits
+    assert 0 < int(limit.split("=", 1)[1]) <= MAX_SAMPLES, limit
 
 
 def test_only_the_prometheus_pod_admits_host_peers():
