@@ -1,6 +1,9 @@
 """Check the volume backups: scoped Garage key, both policy ends, the mounts."""
 
 import importlib.util
+import os
+import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -220,3 +223,108 @@ def test_volume_survives_argocd_prune_and_delete(manifest, name):
         claim["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
         == "Prune=false,Delete=false"
     )
+
+
+@pytest.fixture
+def volume(tmp_path):
+    data = tmp_path / "data"
+    remote = tmp_path / "store/bucket/ha"
+    data.mkdir()
+    remote.mkdir(parents=True)
+    (data / "config").write_text("test config")
+    fake = tmp_path / "rclone"
+    fake.write_bytes((HERE / "fake_rclone.sh").read_bytes())
+    fake.chmod(0o755)
+    calls = tmp_path / "calls"
+    calls.touch()
+
+    def run(mode, fail=""):
+        return subprocess.run(
+            ["sh", HERE / "backup.sh", mode],
+            env={
+                **os.environ,
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "TMPDIR": str(tmp_path),
+                "DATA_DIR": str(data),
+                "STORE": str(tmp_path / "store"),
+                "CALLS": str(calls),
+                "FAIL": fail,
+                "BUCKET": "bucket",
+                "NAME": "ha",
+                "REQUIRED": "config",
+                "EXCLUDES": "",
+                "KEEP_DAYS": "17",
+            },
+            capture_output=True,
+            text=True,
+        )
+
+    return data, remote, calls, run
+
+
+def test_upload_then_prune(volume):
+    _, remote, calls, run = volume
+    old = remote / "old.tar.gz"
+    old.touch()
+    os.utime(old, (1, 1))
+    result = run("backup")
+    assert result.returncode == 0, result.stderr
+    (archive,) = remote.iterdir()
+    with tarfile.open(archive) as uploaded:
+        assert uploaded.extractfile("./config").read() == b"test config"
+    writes = [
+        s
+        for s in calls.read_text().splitlines()
+        if s.startswith(("copyto ", "delete "))
+    ]
+    assert len(writes) == 2
+    assert writes[0].endswith(f" garage:bucket/ha/{archive.name}")
+    assert writes[1] == "delete --min-age 17d garage:bucket/ha/"
+
+
+def test_missing_required_path(volume):
+    data, _, calls, run = volume
+    (data / "config").unlink()
+    result = run("backup")
+    assert result.returncode != 0
+    assert "has no config" in result.stderr
+    assert calls.read_text() == ""
+
+
+def test_failed_upload_preserves_archives(volume):
+    _, remote, calls, run = volume
+    old = remote / "old.tar.gz"
+    old.write_bytes(b"old")
+    os.utime(old, (1, 1))
+    assert run("backup", "upload").returncode != 0
+    assert [line.split()[0] for line in calls.read_text().splitlines()] == ["copyto"]
+    assert old.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_restore_checks_newest_before_extraction(volume, valid):
+    data, remote, _, run = volume
+    config = data / "config"
+    for name in ("20260101", "20260102"):
+        config.write_text(name)
+        member = "unexpected" if name == "20260102" and not valid else "config"
+        with tarfile.open(remote / f"ha-{name}.tar.gz", "w:gz") as archive:
+            archive.add(config, arcname=f"./{member}")
+    config.unlink()
+    result = run("restore")
+    if valid:
+        assert result.returncode == 0, result.stderr
+        assert config.read_text() == "20260102"
+    else:
+        assert result.returncode != 0
+        assert "has no config" in result.stderr
+        assert list(data.iterdir()) == []
+
+
+@pytest.mark.parametrize("fail", ["", "listing"])
+def test_restore_listing_failure(volume, fail):
+    _, remote, calls, run = volume
+    if fail:
+        (remote / "partial-result.tar.gz").touch()
+    assert run("restore", fail).returncode != 0
+    assert calls.read_text().splitlines() == ["lsf --files-only garage:bucket/ha/"]
