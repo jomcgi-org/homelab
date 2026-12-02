@@ -61,7 +61,8 @@ spec:
       # The SandboxConfig is applied with the CRD that defines it.
       - SkipDryRunOnMissingResource=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

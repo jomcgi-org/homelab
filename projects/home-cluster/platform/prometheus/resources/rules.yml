@@ -422,10 +422,11 @@ groups:
           runbook: "https://factory-runbooks.jomcgi.dev/AlertRelayDown"
           summary: "Alert relay has {{ $value }} available replicas (minimum 1)"
 
-  # Argo CD retries a failed automated sync retry.limit times, then never
-  # auto-syncs the same revision again. On 2026-11-28 software-factory's sync
-  # ran from 14:22Z, failed at 15:25Z and stayed undeployed for about 23 h
-  # (HOME-950). Joe chose an alert over higher retry limits.
+  # On 2026-11-28 software-factory's sync failed after 5 retries and stayed
+  # undeployed for about 23 h (HOME-950). Every Application now retries
+  # without limit and refreshes to the latest revision on each retry (Joe,
+  # 2026-12-02). Retries show as a Running operation, so this alert still
+  # fires when they do not succeed within 1 h.
   #
   # Stuck means, for 1 h: the operation is Running or Terminating (a sync that
   # hangs, or its retries), or it Failed or Errored and the app is not Synced,

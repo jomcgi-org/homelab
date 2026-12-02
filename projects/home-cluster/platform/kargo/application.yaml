@@ -43,7 +43,8 @@ spec:
     # Certificate fails until cert-manager's CRDs and webhook serve, so the
     # retries cover about 17 minutes rather than the usual 2.5.
     retry:
-      limit: 10
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

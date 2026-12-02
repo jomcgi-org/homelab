@@ -41,7 +41,8 @@ spec:
       - CreateNamespace=true
       - RespectIgnoreDifferences=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2
