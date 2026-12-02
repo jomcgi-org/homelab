@@ -184,8 +184,10 @@ type world struct {
 // forged marker, one closed sync issue and one already triaged sync issue.
 func newWorld() *world {
 	issue := func(id int64, key string, column int64) itsaplan.Issue {
-		return itsaplan.Issue{ID: id, Identifier: fmt.Sprintf("INTSEC-%d", id), ColumnID: column, LabelIDs: []int64{5},
-			Description: syncDescription(key, sastData)}
+		return itsaplan.Issue{
+			ID: id, Identifier: fmt.Sprintf("INTSEC-%d", id), ColumnID: column, LabelIDs: []int64{5},
+			Description: syncDescription(key, sastData),
+		}
 	}
 	tr := &fakeTracker{
 		issues: []itsaplan.Issue{
