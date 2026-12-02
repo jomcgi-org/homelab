@@ -46,8 +46,9 @@ flowchart TD
   schedule without caps shares 4 a day, 6 a week and 2 delegated a day with
   the other schedules without caps. A schedule that sets `maxPerDay`,
   `maxPerWeek` and `maxDelegatedPerDay` counts only its own proposals against
-  them. `delivery-metrics` sets 20, 140 and 20: five proposals for each of
-  its four daily runs. A run returns at most `perRun` proposals, 1 to 5.
+  them. Each delegating schedule on the cluster sets its own caps, at most its
+  daily runs times `perRun`: `delivery-metrics` sets 40, 280 and 40 for
+  eight runs of five. A run returns at most `perRun` proposals, 1 to 5.
 - **Priority.** A planner sets priority by impact tier: `urgent` for an
   exploitable security vulnerability or credential exposure, `high` for a
   factory process fix that makes all other work better, `medium` or `low`
@@ -87,8 +88,8 @@ exception". A single planner slot keeps a runaway schedule from taking coding
 capacity.
 
 After four consecutive low-yield completions, admission stops until a useful
-outcome clears the breaker or an operator resets it. At the 6-hour cadence of
-`delivery-metrics`, that is one day of runs with no issue that reached Done.
+outcome clears the breaker or an operator resets it. At the eight daily runs
+of `delivery-metrics`, that is about 12 hours with no issue that reached Done.
 When FactoryPlannerBreakerOpen fires, inspect the schedule's recent runs.
 To clear its score immediately, connect to the connector database as an
 operator with schedule write access and run the following with the affected

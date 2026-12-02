@@ -418,7 +418,11 @@ connector:
   # (#7935, decision 6891325789) run with fixed prompts. On 2026-12-02 Joe
   # raised the pilot cadence: prompt caching serves about 92% of input, so the
   # same quota buys more runs. delivery-health runs on even hours, the drift
-  # pilots and delivery-metrics on odd hours.
+  # pilots and delivery-metrics on odd hours, one schedule in each hour.
+  # Each delegating schedule sets its own caps, at most its runs a day times
+  # perRun, so it is not stopped by the shared caps (4 a day, 6 a week,
+  # 2 delegated a day). On 2026-12-01 and 12-02 the shared delegated cap
+  # dropped 11 of the 15 pilot proposals (HOME-1299).
   plannerSchedules:
     # set_priority, index and rank apply; other ops are observed (HOME-564, HOME-386).
     - name: triage
@@ -459,6 +463,11 @@ connector:
       minInterval: 1h50m
       cooldown: 168h
       perRun: 2
+      # 12 runs a day; the low-yield breaker admits about 4 a day until an
+      # issue reaches Done. Observed: 1.25 proposals a completed run.
+      maxPerDay: 12
+      maxPerWeek: 84
+      maxDelegatedPerDay: 12
       cron: "35 */2 * * *"
       prompt: >-
         Find a factory delivery stage that fails again and again: CI, the
@@ -481,6 +490,9 @@ connector:
       minInterval: 11h
       cooldown: 168h
       perRun: 1
+      maxPerDay: 2
+      maxPerWeek: 14
+      maxDelegatedPerDay: 2
       cron: "35 3,15 * * *"
       prompt: >-
         Compare the factory's trust rules with the code and config on main.
@@ -505,6 +517,9 @@ connector:
       minInterval: 11h
       cooldown: 720h
       perRun: 2
+      maxPerDay: 4
+      maxPerWeek: 28
+      maxDelegatedPerDay: 4
       cron: "35 9,21 * * *"
       prompt: >-
         Find a documentation claim that the code or config on main
@@ -520,23 +535,20 @@ connector:
         the affected documentation and link the source that supports the change.
     # The delivery metrics agent. The connector appends a bounded snapshot
     # of its delivery metrics as quoted data (connector/planner.md,
-    # "Inputs"). It runs every 6 hours in free odd hours, at minute 35 as the
-    # other pilots do.
+    # "Inputs"). It runs in the 8 odd hours the drift pilots leave free, at
+    # minute 35 as the other pilots do: every 2 or 4 hours.
     - name: delivery-metrics
       namespace: homelab:metrics
       ceiling: delegate
-      # Under the shortest cron gap (19:35 to 22:35), as for triage. The 22:35
-      # run is a one-off early run on 2026-12-02 (HOME-1184); remove it and
-      # restore 5h50m after it runs.
-      minInterval: 2h50m
+      # Under the shortest (2 h) cron gap, as for triage.
+      minInterval: 1h50m
       cooldown: 72h
       perRun: 5
-      # Its own caps (5 a run, 4 runs a day), so the shared caps of the other
-      # schedules (4 a day, 6 a week, 2 delegated a day) do not stop it.
-      maxPerDay: 20
-      maxPerWeek: 140
-      maxDelegatedPerDay: 20
-      cron: "35 1,7,13,19,22 * * *"
+      # Its own caps: 5 a run, 8 runs a day.
+      maxPerDay: 40
+      maxPerWeek: 280
+      maxDelegatedPerDay: 40
+      cron: "35 1,5,7,11,13,17,19,23 * * *"
       inputs: [delivery-metrics]
       prompt: >-
         Find up to five repository changes that most improve the
