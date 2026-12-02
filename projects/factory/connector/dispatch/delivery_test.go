@@ -102,6 +102,8 @@ type fakeBranch struct {
 	head    string
 	subject string
 	message string
+	// history lists every pushed head, oldest first.
+	history []string
 }
 
 type fakePR struct {
@@ -136,6 +138,7 @@ func (g *fakeGitHub) push(branch, sha, subject string) {
 		g.branches[branch] = b
 	}
 	b.ahead++
+	b.history = append(b.history, sha)
 	b.head, b.subject = sha, subject
 	b.message = subject + "\n\nActivation: none"
 }
