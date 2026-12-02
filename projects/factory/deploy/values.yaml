@@ -350,7 +350,10 @@ connector:
   # triage starts on the hour and every other schedule at minute 35, each in
   # an hour of its own. Joe chose to use the Codex quota after its 2026-12-02
   # reset (2026-12-01): triage runs hourly, and the three pilots he approved
-  # (#7935, decision 6891325789) run with fixed prompts.
+  # (#7935, decision 6891325789) run with fixed prompts. On 2026-12-02 Joe
+  # raised the pilot cadence: prompt caching serves about 92% of input, so the
+  # same quota buys more runs. delivery-health runs on even hours, the drift
+  # pilots on odd hours.
   plannerSchedules:
     # set_priority, index and rank apply; other ops are observed (HOME-564, HOME-386).
     - name: triage
@@ -383,11 +386,11 @@ connector:
     - name: delivery-health
       namespace: homelab:delivery
       ceiling: delegate
-      # Under the 6 h cron period, as for triage.
-      minInterval: 5h30m
+      # Under the 2 h cron period, as for triage.
+      minInterval: 1h50m
       cooldown: 168h
       perRun: 2
-      cron: "35 */6 * * *"
+      cron: "35 */2 * * *"
       prompt: >-
         Find a factory delivery stage that fails again and again: CI, the
         factory review, the merge queue, the chart write-back or the rollout.
@@ -405,11 +408,11 @@ connector:
     - name: trust-drift
       namespace: homelab:trust
       ceiling: delegate
-      # Under the 24 h cron period, as for triage.
-      minInterval: 23h
+      # Under the 12 h cron period, as for triage.
+      minInterval: 11h
       cooldown: 168h
       perRun: 1
-      cron: "35 3 * * *"
+      cron: "35 3,15 * * *"
       prompt: >-
         Compare the factory's trust rules with the code and config on main.
         The rules are in AGENTS.md, REVIEW.md, projects/factory/REVIEW.md,
@@ -429,11 +432,11 @@ connector:
     - name: documentation-drift
       namespace: homelab:docs
       ceiling: delegate
-      # Under the 24 h cron period, as for triage.
-      minInterval: 23h
+      # Under the 12 h cron period, as for triage.
+      minInterval: 11h
       cooldown: 720h
       perRun: 2
-      cron: "35 9 * * *"
+      cron: "35 9,21 * * *"
       prompt: >-
         Find a documentation claim that the code or config on main
         contradicts. Read README.md, ARCHITECTURE.md and AGENTS.md files and
