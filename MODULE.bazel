@@ -619,15 +619,16 @@ use_repo(oci, "hermes_agent", "hermes_agent_linux_amd64")
 # (kagent.controller.image in projects/factory/deploy/values.yaml): a scratch
 # image whose one layer holds only /usr/local/bin/kagent-hermes. The Hermes
 # harness image reuses that layer. Move it with the controller. It is at
-# fork commit 123b5c402250 (jomcgi-org/kagent#13 on #9 to #12): image
+# fork commit 296c73d91061 (jomcgi-org/kagent#15 on #9 to #14): image
 # parts, HOME-939; a refused turn leaves the chain, HOME-909; a 402 turn
 # reports insufficient_credits, HOME-938; a compaction summary becomes the
 # channel handoff note, HOME-944; scanner, 429 and 5xx turns report their
-# reason, HOME-504. The controller's 3f2b3d0a5dc5 (#14, trace relay) is on
-# top of it and does not change the runner.
+# reason, HOME-504; answer text streams as it is written, HOME-909. #15
+# changes only the runner (go/harness), so the controller stays at
+# 3f2b3d0a5dc5 (#14, trace relay).
 oci.pull(
     name = "hermes_runner",
-    digest = "sha256:291ce571cd88d549c37031ee2063ba9b4ec774bca716bc98679e70d67289ef7f",
+    digest = "sha256:eded2b0c5af6a9dbc8794317a0cb0ce56e2a765941d0b0dfe4fd4e9eb80b9188",
     image = "ghcr.io/jomcgi-org/kagent/hermes-runner",
     platforms = ["linux/amd64"],
 )
