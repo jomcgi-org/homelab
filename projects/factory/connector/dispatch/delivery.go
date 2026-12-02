@@ -273,36 +273,36 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	if cmp.AheadBy == 0 {
 		e.m.PullRequests.WithLabelValues("no_commits").Inc()
-		return nil, e.st.Tx(ctx, func(tx *sql.Tx) error {
-			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/no-commits/%d/%d", wi.ID, a.ID), 0, "",
-				commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-					"The factory's turn on %s finished without commits on %s ahead of %s, so there is no pull request yet.",
-					wi.IssueKey, wi.Branch, b.BaseBranch)}); err != nil {
-				return err
-			}
-			return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
-		})
+		return nil, e.stopWithoutPR(ctx, wi, a.ID, fmt.Sprintf(
+			"its turn finished without commits on %s ahead of %s, so no pull request opened",
+			wi.Branch, b.BaseBranch))
 	}
 	if wi.RecutPR != 0 && cmp.HeadSHA == wi.RecutHead {
 		// A re-cut that pushed nothing new must not reopen delivery on the
 		// head the capped review rejected.
 		e.m.PullRequests.WithLabelValues("no_commits").Inc()
-		return nil, e.st.Tx(ctx, func(tx *sql.Tx) error {
-			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recut-no-change/%d/%d", wi.ID, a.ID), 0, "",
-				commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-					"The factory's re-cut of %s finished without a new commit on %s: its tip is still %s, the head the "+
-						"capped review of PR #%d rejected, so no new pull request opens.",
-					wi.IssueKey, wi.Branch, short(wi.RecutHead), wi.RecutPR)}); err != nil {
-				return err
-			}
-			return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
-		})
+		return nil, e.stopWithoutPR(ctx, wi, a.ID, fmt.Sprintf(
+			"its re-cut finished without a new commit on %s: the tip is still %s, the head the "+
+				"capped review of PR #%d rejected, so no new pull request opened",
+			wi.Branch, short(wi.RecutHead), wi.RecutPR))
 	}
 	got, err := e.findOrOpenPR(ctx, repo, wi, b, cmp, body)
 	if err != nil || got == nil {
 		return nil, err
 	}
 	return e.settlePR(ctx, wi, b, a, r, got)
+}
+
+// stopWithoutPR stops a work item whose turn gave no PR to review. A new
+// run on the issue resumes it. Leaving it in review would strand it: with no
+// PR and its turn synced, delivery never selects it again.
+func (e *Engine) stopWithoutPR(ctx context.Context, wi *store.WorkItem, attemptID int64, reason string) error {
+	stopped, err := e.st.StopWithoutPR(ctx, wi.ID, attemptID, reason)
+	if err == nil && stopped {
+		wi.State, wi.StoppedReason = store.WorkStopped, reason
+		e.log.InfoContext(ctx, "delivery stopped", "work_item", wi.ID, "reason", reason)
+	}
+	return err
 }
 
 // settlePR records the PR a turn was synced to. A PR against another base
