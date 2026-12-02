@@ -1919,9 +1919,9 @@ tests:
   # garage-0 returns only 403s. The alert fires after 10 min of 5xx.
   - interval: 1m
     input_series:
-      - series: 'api_s3_error_counter{job="garage", pod="garage-1", node="node-1", api_endpoint="GetObject", status_code="500"}'
+      - series: 'api_s3_error_counter{job="garage", pod="garage-1", node="fixture-a", api_endpoint="GetObject", status_code="500"}'
         values: "0+6x20 120x20"
-      - series: 'api_s3_error_counter{job="garage", pod="garage-0", node="node-2", api_endpoint="HeadObject", status_code="403"}'
+      - series: 'api_s3_error_counter{job="garage", pod="garage-0", node="fixture-b", api_endpoint="HeadObject", status_code="403"}'
         values: "0+60x40"
     alert_rule_test:
       - eval_time: 10m
@@ -1930,9 +1930,9 @@ tests:
       - eval_time: 18m
         alertname: GarageS3ServerErrors
         exp_alerts:
-          - exp_labels: {pod: garage-1, node: node-1, severity: warning}
+          - exp_labels: {pod: garage-1, node: fixture-a, severity: warning}
             exp_annotations:
-              summary: "garage-1 on node-1 returns 100m S3 5xx/s"
+              summary: "garage-1 on fixture-a returns 100m S3 5xx/s"
               action: "Read the pod's log for DB errors. If it shows MDB_BAD_DBI, delete the pod so it restarts."
               graph: 'sum by (pod) (rate(api_s3_error_counter{job="garage", status_code=~"5..", pod="garage-1"}[5m]))'
               threshold: "0.05"
