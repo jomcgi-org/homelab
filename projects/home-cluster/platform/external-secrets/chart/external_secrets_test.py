@@ -2,9 +2,7 @@
 
 import os
 from pathlib import Path
-import re
 import subprocess
-from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -145,66 +143,57 @@ def test_tokens_require_explicit_scope_and_roles_only_named_get(docs):
     )
 
 
-def test_application_pins_upstream_and_installs_guards():
+def test_application_applies_the_vendored_render_and_guards():
     root = Path(__file__).resolve().parent.parent
     application = yaml.safe_load(
         Path(os.environ.get("ESO_APPLICATION", root / "application.yaml")).read_text()
     )
     sources = application["spec"]["sources"]
-    upstream = next(
-        source for source in sources if source.get("chart") == "external-secrets"
-    )
-    assert upstream["repoURL"] == "https://charts.external-secrets.io"
-    assert re.fullmatch(r"\d+\.\d+\.\d+", upstream["targetRevision"])
-    assert upstream["helm"]["releaseName"] == "external-secrets"
-    assert upstream["helm"]["valueFiles"] == [
-        "$values/projects/home-cluster/platform/external-secrets/values.yaml"
-    ]
-    assert upstream["helm"]["ignoreMissingValueFiles"] is False
-    assert any(source.get("ref") == "values" for source in sources)
-    assert any(
-        source.get("path") == "projects/home-cluster/platform/external-secrets/chart"
-        for source in sources
-    )
+    # No upstream Helm repository: ArgoCD applies the vendored render.
+    assert all("chart" not in source for source in sources)
+    assert {source["repoURL"] for source in sources} == {
+        "https://github.com/jomcgi-org/homelab.git"
+    }
+    assert {source["path"] for source in sources} == {
+        "projects/home-cluster/platform/external-secrets/resources",
+        "projects/home-cluster/platform/external-secrets/chart",
+    }
+    assert application["metadata"]["name"] == "external-secrets"
     assert application["spec"]["destination"]["namespace"] == "external-secrets"
     assert application["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "1"
-    assert "ServerSideApply=true" in application["spec"]["syncPolicy"]["syncOptions"]
+    options = application["spec"]["syncPolicy"]["syncOptions"]
+    assert "ServerSideApply=true" in options
+    assert not any(o.startswith(("Replace=", "Force=")) for o in options)
 
 
-def test_argocd_can_fetch_the_upstream_chart():
+def test_vendored_crds_are_never_pruned_or_deleted():
     root = Path(__file__).resolve().parent.parent
-    application = yaml.safe_load(
-        Path(os.environ.get("ESO_APPLICATION", root / "application.yaml")).read_text()
-    )
-    upstream = next(
-        source
-        for source in application["spec"]["sources"]
-        if source.get("chart") == "external-secrets"
-    )
-    host = urlsplit(upstream["repoURL"]).hostname
-    policy_path = Path(
-        os.environ.get(
-            "ESO_ARGOCD_NETWORK_POLICY",
-            root.parent / "network-policy/resources/argocd.yaml",
-        )
-    )
-    policy = next(
-        doc
-        for doc in yaml.safe_load_all(policy_path.read_text())
-        if doc and doc["metadata"]["name"] == "repo-server-sources"
-    )
-    assert policy["metadata"]["namespace"] == "argocd"
-    assert policy["spec"]["endpointSelector"]["matchLabels"] == {
-        "app.kubernetes.io/name": "argocd-repo-server"
+    kustomization = yaml.safe_load((root / "resources/kustomization.yaml").read_text())
+    assert kustomization["resources"] == [
+        "upstream/crds.yaml",
+        "upstream/operator.yaml",
+    ]
+    [patch] = kustomization["patches"]
+    assert patch["target"] == {
+        "group": "apiextensions.k8s.io",
+        "kind": "CustomResourceDefinition",
     }
-    assert any(
-        {"matchName": host} in rule.get("toFQDNs", [])
-        and any(
-            {"port": "443", "protocol": "TCP"} in ports.get("ports", [])
-            for ports in rule.get("toPorts", [])
+    assert yaml.safe_load(patch["patch"]) == [
+        {
+            "op": "add",
+            "path": "/metadata/annotations/argocd.argoproj.io~1sync-options",
+            "value": "Prune=false,Delete=false",
+        }
+    ]
+    crds = [
+        doc
+        for doc in yaml.safe_load_all(
+            (root / "resources/upstream/crds.yaml").read_text()
         )
-        for rule in policy["spec"]["egress"]
-    )
+        if doc
+    ]
+    assert len(crds) == 25
+    assert all(doc["kind"] == "CustomResourceDefinition" for doc in crds)
 
 
 def test_upstream_values_disable_unused_controllers_and_budget_every_component():

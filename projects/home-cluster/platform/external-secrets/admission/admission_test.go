@@ -130,21 +130,18 @@ func expectedDenial(err error, tc admissionCase) bool {
 
 func TestCredentialAdmission(t *testing.T) {
 	// A pin mismatch must fail before testing a different schema from deployment.
+	// ArgoCD applies the vendored render, so every rendered object must name
+	// the pinned test chart's version.
 	chart := readDocuments(t, "ESO_UPSTREAM")[0]
-	application := readDocuments(t, "ESO_APPLICATION")[0]
-	sources, _, err := unstructured.NestedSlice(application.Object, "spec", "sources")
-	if err != nil {
-		t.Fatal(err)
+	wantChart := fmt.Sprintf("external-secrets-%v", chart.Object["version"])
+	rendered := readDocuments(t, "ESO_RENDER")
+	if len(rendered) == 0 {
+		t.Fatal("the vendored render is empty")
 	}
-	matched := false
-	for _, raw := range sources {
-		source := raw.(map[string]interface{})
-		if source["chart"] == "external-secrets" {
-			matched = source["targetRevision"] == chart.Object["version"]
+	for _, doc := range rendered {
+		if got := doc.GetLabels()["helm.sh/chart"]; got != wantChart {
+			t.Fatalf("%s %s is from chart %q, want %q", doc.GetKind(), doc.GetName(), got, wantChart)
 		}
-	}
-	if !matched {
-		t.Fatal("the pinned test chart must match the Application targetRevision")
 	}
 
 	// Install only the seven CRDs exercised here, with their released schemas.

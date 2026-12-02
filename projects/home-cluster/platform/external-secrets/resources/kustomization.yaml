@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The External Secrets 2.15.0 render (README.md), split by tests/*.awk.
+resources:
+  - upstream/crds.yaml
+  - upstream/operator.yaml
+
+# Deleting a CRD deletes every object of its kind, so ArgoCD never prunes or
+# deletes these CRDs. Remove one by hand after its objects are gone.
+patches:
+  - target:
+      group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    patch: |-
+      - op: add
+        path: /metadata/annotations/argocd.argoproj.io~1sync-options
+        value: Prune=false,Delete=false
