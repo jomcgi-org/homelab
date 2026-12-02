@@ -303,6 +303,60 @@ type PullRequestFile struct {
 // MaxFilePages bounds a PR file listing: GitHub lists at most 3000 files.
 const MaxFilePages = 30
 
+// PullRequestSizeFiles reads budget inputs with the head and base of each page.
+func (c *Client) PullRequestSizeFiles(ctx context.Context, repo string, pr PullRequest) ([]PullRequestFile, error) {
+	const query = `query PullRequestSizeFiles($owner:String!, $name:String!, $number:Int!, $after:String) {
+      repository(owner:$owner,name:$name) { pullRequest(number:$number) {
+        headRefOid baseRefOid files(first:100,after:$after) {
+          nodes { filename:path status:changeType additions deletions }
+          pageInfo { hasNextPage endCursor }
+        }
+      } }
+    }`
+	owner, name, _ := strings.Cut(repo, "/")
+	vars := map[string]any{"owner": owner, "name": name, "number": pr.Number}
+	var files []PullRequestFile
+	for range MaxFilePages {
+		var out struct {
+			Repository struct {
+				PullRequest struct {
+					HeadRefOid, BaseRefOid string
+					Files                  *struct {
+						Nodes    []PullRequestFile
+						PageInfo struct {
+							HasNextPage bool
+							EndCursor   string
+						}
+					}
+				}
+			}
+		}
+		if err := c.graphql(ctx, repo, query, vars, &out); err != nil {
+			return nil, err
+		}
+		page := out.Repository.PullRequest
+		if page.HeadRefOid != pr.HeadSHA || page.BaseRefOid != pr.BaseSHA || page.Files == nil {
+			return nil, errors.New("PR files unavailable for polled revision")
+		}
+		for _, file := range page.Files.Nodes {
+			file.Status = strings.ToLower(file.Status)
+			if file.Status == "deleted" {
+				file.Status = "removed"
+			}
+			files = append(files, file)
+		}
+		if !page.Files.PageInfo.HasNextPage || len(files) >= MaxListed*MaxFilePages {
+			return files, nil
+		}
+		cursor := page.Files.PageInfo.EndCursor
+		if cursor == "" || vars["after"] == cursor {
+			return nil, errors.New("PR file cursor did not advance")
+		}
+		vars["after"] = cursor
+	}
+	return nil, errors.New("PR file listing incomplete")
+}
+
 // PullRequestFiles lists the files a PR changes, page by page, up to the
 // 3000 GitHub lists.
 func (c *Client) PullRequestFiles(ctx context.Context, repo string, number int) ([]PullRequestFile, error) {

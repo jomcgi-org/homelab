@@ -658,7 +658,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if pr != nil && base == f.baseHead {
 			// The base tip against a PR head: the PR branched from it.
-			f.get(w, r, map[string]any{"status": "ahead", "files": pr.Files, "merge_base_commit": map[string]string{"sha": f.baseHead}})
+			f.get(w, r, map[string]any{"status": "ahead", "files": pr.Files[:min(len(pr.Files), github.MaxCompareFiles)], "merge_base_commit": map[string]string{"sha": f.baseHead}})
 			return
 		}
 		if pr == nil || !slices.Contains(pr.Heads, base) {
@@ -874,6 +874,22 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case strings.Contains(req.Query, "query PullRequestSizeFiles"):
+		kind = "size_files"
+		pr := f.prs[number]
+		cursor, _ := req.Variables["after"].(string)
+		start, _ := strconv.Atoi(cursor)
+		end := min(start+100, len(pr.Files))
+		nodes := slices.Clone(pr.Files[start:end])
+		for i := range nodes {
+			if nodes[i].Status == "removed" {
+				nodes[i].Status = "deleted"
+			}
+			nodes[i].Status = strings.ToUpper(nodes[i].Status)
+		}
+		reply(map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
+			"headRefOid": pr.Head, "baseRefOid": f.baseHead, "files": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": end < len(pr.Files), "endCursor": strconv.Itoa(end)}},
+		}}})
 	case strings.Contains(req.Query, "query PullRequestBodyProof"):
 		kind = "body_proof"
 		pr := f.prs[number]
