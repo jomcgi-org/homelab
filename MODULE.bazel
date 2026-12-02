@@ -613,8 +613,8 @@ use_repo(oci, "codex_harness", "codex_harness_linux_amd64")
 # harness_image_test checks it.
 oci.pull(
     name = "claude_harness",
-    digest = "sha256:111d28bc8552469b028d91ecd2352c9d44811aba07be12b1e6868db7948f904e",
-    image = "ghcr.io/kagent-dev/kagent/claude-harness",
+    digest = "sha256:ab29129ca8bd3b91bc021d07e2a05bd2462a3773ff64e376f39c68d3020f6b0a",
+    image = "ghcr.io/jomcgi-org/kagent/claude-harness",
     platforms = ["linux/amd64"],
 )
 use_repo(oci, "claude_harness", "claude_harness_linux_amd64")
@@ -640,8 +640,8 @@ use_repo(oci, "hermes_agent", "hermes_agent_linux_amd64")
 # reports insufficient_credits, HOME-938; a compaction summary becomes the
 # channel handoff note, HOME-944; scanner, 429 and 5xx turns report their
 # reason, HOME-504; answer text streams as it is written, HOME-909. #15
-# changes only the runner (go/harness), so the controller stays at
-# 3f2b3d0a5dc5 (#14, trace relay).
+# changes only the runner (go/harness), so the controller stays on #14
+# (trace relay) and #16 (Claude Code 2.1.329), without #15.
 oci.pull(
     name = "hermes_runner",
     digest = "sha256:eded2b0c5af6a9dbc8794317a0cb0ce56e2a765941d0b0dfe4fd4e9eb80b9188",
