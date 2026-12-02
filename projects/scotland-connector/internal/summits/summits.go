@@ -164,7 +164,7 @@ func (d *Snapshot) Assess(walkID string, lat, lon float64, start, end, now time.
 	if len(out.Points) > 0 {
 		out.Status = "sampled"
 		if !d.Fixture {
-			out.Note = "UKV walk-start model samples only; summit conditions unavailable until DoBIH coverage. No elevation correction."
+			out.Note = "Model samples at the walk start only. No summit forecast."
 		}
 	}
 	return out, strings.Join(hazards, "; ")
