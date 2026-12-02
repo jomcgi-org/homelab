@@ -1833,12 +1833,18 @@ semgrepSync:
   # Set the slug when the token can read multiple Semgrep deployments.
   deployment: ""
   # Mirror open Dependabot alerts too, one issue per advisory, deduplicated
-  # against Supply Chain findings (HOME-1161). Turn on only after the sync's
-  # 1Password item has field github-token: a fine-grained token on
-  # jomcgi-org/homelab with only Dependabot alerts read. Off: no fetch, no
-  # api.github.com egress, and no Dependabot issue is written or closed.
+  # against Supply Chain findings (HOME-1161). The token is an installation
+  # token of the GitHub App factory-dependabot-sync (only Dependabot alerts
+  # read, on homelab), minted by External Secrets Operator in
+  # factory-credentials from 1Password item factory-dependabot-sync (field
+  # private-key). Turn on only after that item exists. Off, or with either id
+  # unset: no minting, no fetch, no api.github.com egress, and no Dependabot
+  # issue is written or closed.
   dependabot:
     enabled: false
+    # The App's numeric id and its installation id on jomcgi-org. No default.
+    appId: ""
+    installationId: ""
 
 runbookRevert:
   enabled: false

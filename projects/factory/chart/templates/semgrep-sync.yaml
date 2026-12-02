@@ -1,6 +1,6 @@
 {{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled }}
 {{- $ns := .Values.itsaplan.namespace }}
-{{- $dependabot := .Values.semgrepSync.dependabot.enabled }}
+{{- $dependabot := include "factory.dependabotToken" . }}
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
@@ -81,11 +81,11 @@ spec:
                   valueFrom:
                     secretKeyRef: {name: factory-semgrep-sync, key: token}
                 {{- if $dependabot }}
-                # A read-only GitHub token (Dependabot alerts read) in field
-                # github-token of the same 1Password item.
+                # A GitHub App installation token with only Dependabot alerts
+                # read on homelab, minted by ESO (dependabot-token.yaml).
                 - name: DEPENDABOT_TOKEN
                   valueFrom:
-                    secretKeyRef: {name: factory-semgrep-sync, key: github-token}
+                    secretKeyRef: {name: factory-dependabot-sync-token, key: token}
                 {{- end }}
               volumeMounts:
                 - {name: state, mountPath: /state}

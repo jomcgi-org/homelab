@@ -6,9 +6,10 @@ generators, and the Kubernetes provider. The Application follows 1Password at
 wave 1. Its local chart installs `factory-credentials` at wave -2 and the
 admission guards and Cilium policies at wave -1, before ESO's deployments.
 
-This slice installs no root Secrets, generators, ExternalSecrets, consumer
-grants or workloads in `factory-credentials`. The factory broker continues
-minting GitHub tokens as described in
+This chart installs no root Secrets, generators, ExternalSecrets, consumer
+grants or workloads in `factory-credentials`. Each consumer's chart adds them
+(see "Add the next consumers"). The factory broker continues minting GitHub
+tokens as described in
 [its architecture](../../../factory/ARCHITECTURE.md#credential-broker).
 
 ## Keep roots apart from consumers
@@ -53,7 +54,8 @@ The built-in view/edit/admin roles receive no aggregated ESO permissions.
 
 Cilium allows ESO egress only to the API server (TCP 443/6443) and webhook
 ingress only from the API server (TCP 10250). The cluster baseline supplies
-DNS to CoreDNS. There is no internet egress allowance in this slice.
+DNS to CoreDNS. This chart gives no internet egress; each consumer's chart
+adds the egress its generator needs, to the controller only.
 Argo CD's repo-server separately allows HTTPS to `charts.external-secrets.io`
 to fetch the upstream chart, alongside its existing GitHub release asset access.
 
@@ -69,6 +71,10 @@ Slice 3 follows the same pattern for GitHub App private keys and
 GithubAccessToken generators, each with explicit repositories and permissions.
 It adds `api.github.com:443` egress to the controller and switches each
 consumer from the broker after its copied Secret refreshes successfully.
+Its first consumer is the factory INTSEC sync's Dependabot read
+([`dependabot-token.yaml`](../../../factory/chart/templates/dependabot-token.yaml),
+HOME-1161), off until `semgrepSync.dependabot` sets the App's ids. Slice 2
+is not built yet.
 Set refresh intervals below credential expiry and preserve any target Secret
 names, keys and labels required by the consumer. Those slices own the broker
 cutover and removal of its old root-secret mounts.

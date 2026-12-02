@@ -1,0 +1,181 @@
+{{- /*
+The INTSEC sync's Dependabot token (HOME-1161), slice 3 of the factory
+credentials design (projects/home-cluster/platform/external-secrets/README.md).
+ESO mints a GitHub App installation token in factory-credentials, beside the
+App's private key. The sync's namespace copies only the minted Secret, through
+a SecretStore whose identity can get that one Secret.
+
+  factory-credentials:
+    OnePasswordItem -> Secret factory-dependabot-sync (private-key)
+    GithubAccessToken + ExternalSecret (mint) -> Secret ...-token (token)
+                                                   ^ Role: get, this name only
+  factory (sync namespace):                        |
+    SecretStore (as ServiceAccount ...-reader) ----+
+    ExternalSecret (copy) -> Secret ...-token -> CronJob env DEPENDABOT_TOKEN
+
+A token expires 1 h after minting. Mint every 20 min and copy every 5 min, so
+a sync Job starts with at least 35 min left, more than its 30 min deadline.
+*/}}
+{{- if include "factory.dependabotToken" . }}
+{{- $ns := .Values.itsaplan.namespace }}
+{{- $d := .Values.semgrepSync.dependabot }}
+{{- $name := "factory-dependabot-sync" }}
+{{- $token := "factory-dependabot-sync-token" }}
+{{- $reader := "factory-dependabot-sync-reader" }}
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $name }}
+  namespace: factory-credentials
+spec:
+  itemPath: {{ printf "vaults/%s/items/%s" "k8s-homelab" $name }}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: {{ $name }}
+  namespace: factory-credentials
+spec:
+  appID: {{ int64 $d.appId | toString | quote }}
+  installID: {{ int64 $d.installationId | toString | quote }}
+  repositories: [homelab]
+  permissions:
+    vulnerability_alerts: read
+  auth:
+    privateKey:
+      secretRef:
+        name: {{ $name }}
+        key: private-key
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $token }}
+  namespace: factory-credentials
+spec:
+  refreshInterval: 20m
+  target:
+    name: {{ $token }}
+    creationPolicy: Owner
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: GithubAccessToken
+          name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $reader }}
+  namespace: factory-credentials
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $token }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $reader }}
+  namespace: factory-credentials
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $reader }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $reader }}
+    namespace: {{ $ns }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $reader }}
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+---
+# ESO has no global ServiceAccount token creation; it may request a token
+# only for the reader.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $reader }}-token
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [{{ $reader }}]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $reader }}-token
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $reader }}-token
+subjects:
+  - kind: ServiceAccount
+    name: external-secrets
+    namespace: external-secrets
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: factory-credentials
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: {{ $reader }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $token }}
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 5m
+  secretStoreRef:
+    kind: SecretStore
+    name: {{ $name }}
+  target:
+    name: {{ $token }}
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: {{ $token }}
+        property: token
+{{- if .Values.networkPolicy.cilium }}
+---
+# Only the ESO controller calls GitHub, to mint the token.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: external-secrets-github
+  namespace: external-secrets
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: external-secrets
+      app.kubernetes.io/name: external-secrets
+  egress:
+    - toFQDNs:
+        - matchName: api.github.com
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+{{- end }}
+{{- end }}
