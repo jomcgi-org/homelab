@@ -1,9 +1,16 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
 # targets, and a BUILD file there would take them out of :chart.
 # gazelle:exclude files
+
+py_library(
+    name = "render_helper",
+    srcs = ["render_helper.py"],
+    deps = ["@pip//pyyaml"],
+)
 
 filegroup(
     name = "deferred_adapter",
@@ -125,6 +132,7 @@ py_test(
         "SUBSTRATE_NETWORK_POLICY": "$(rootpath //projects/home-cluster/platform/substrate/resources:network-policy.yaml)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -153,6 +161,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -201,6 +210,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -227,6 +237,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -259,6 +270,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -285,6 +297,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -311,6 +324,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -382,7 +396,10 @@ py_test(
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        ":render_helper",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(

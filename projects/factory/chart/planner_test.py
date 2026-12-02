@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+
+from projects.factory.chart.render_helper import render as render_chart
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
@@ -109,10 +110,7 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
     for override in sets:
         key, value = override.split("=", 1)
         args += ["--set-json" if value[:1] in '[{"' else "--set", override]
-    result = subprocess.run(args, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    return render_chart(args)
 
 
 def _in(docs: list[dict], kind: str, ns: str | None, name: str) -> dict[str, Any]:
