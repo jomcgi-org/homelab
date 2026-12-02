@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"sort"
@@ -92,15 +93,29 @@ func dataset[T any](ctx context.Context, b bucket, name string, meta map[string]
 	return key, b.PutReader(ctx, b.name, key, io.LimitReader(file, size), size, digest, "public, max-age=31536000, immutable")
 }
 
-// enrichPlaces reads a local WGS84 Open Names extract. Limit labels to
-// one grid spacing and break equidistant ties by name.
-func enrichPlaces(path string, rows []result, meta map[string]any) error {
-	if path == "" {
-		return nil
+// loadPlaces returns the WGS84 Open Names extract: the local file
+// OS_OPEN_NAMES_FILE, or the state object that the places job writes when
+// OS_OPEN_NAMES_STATE is true. A missing state object means no labels yet.
+func loadPlaces(ctx context.Context, state bucket) ([]byte, error) {
+	if path := os.Getenv("OS_OPEN_NAMES_FILE"); path != "" {
+		return os.ReadFile(path)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
+	if os.Getenv("OS_OPEN_NAMES_STATE") != "true" {
+		return nil, nil
+	}
+	obj, err := state.Get(ctx, state.name, placesKey, "", 64<<20)
+	if errors.Is(err, r2.ErrNotFound) {
+		log.Printf("no %s yet; publishing without nearby places", placesKey)
+		return nil, nil
+	}
+	return obj.Body, err
+}
+
+// enrichPlaces joins a WGS84 Open Names extract. Limit labels to one grid
+// spacing and break equidistant ties by name.
+func enrichPlaces(data []byte, rows []result, meta map[string]any) error {
+	if data == nil {
+		return nil
 	}
 	var places []struct {
 		Name string   `json:"name"`
@@ -119,6 +134,10 @@ func enrichPlaces(path string, rows []result, meta map[string]any) error {
 		best := 5.0
 		name := ""
 		for _, p := range places {
+			// 0.05 degrees of latitude is more than 5 km.
+			if math.Abs(row.Lat-*p.Lat) > 0.05 {
+				continue
+			}
 			km := stars.DistanceKm(row.Lat, row.Lon, *p.Lat, *p.Lon)
 			if km < best || (km == best && (name == "" || p.Name < name)) {
 				best, name = km, p.Name
@@ -288,6 +307,9 @@ func run(ctx context.Context, mode string) error {
 		return nil
 	}
 
+	if mode == "places" {
+		return importPlaces(ctx, state, &http.Client{Timeout: 15 * time.Minute}, os.Getenv("OS_OPEN_NAMES_LISTING"))
+	}
 	if mode != "refresh" {
 		return fmt.Errorf("unknown mode %q", mode)
 	}
@@ -407,7 +429,11 @@ func run(ctx context.Context, mode string) error {
 	}
 	files := map[string]string{}
 	payload := map[string]any{"total_sites": len(sites), "count": len(sites), "darkness": darkness, "fetched_at": latest}
-	if err := enrichPlaces(os.Getenv("OS_OPEN_NAMES_FILE"), sites, payload); err != nil {
+	placeData, err := loadPlaces(ctx, state)
+	if err != nil {
+		return err
+	}
+	if err := enrichPlaces(placeData, sites, payload); err != nil {
 		return err
 	}
 	files["sites"], err = dataset(ctx, public, "sites", payload, sites)
@@ -431,7 +457,7 @@ func run(ctx context.Context, mode string) error {
 
 func main() {
 	if len(os.Args) != 2 {
-		log.Fatal("expected grid, climatology, inputs, or refresh")
+		log.Fatal("expected grid, climatology, inputs, places, or refresh")
 	}
 	if err := run(context.Background(), os.Args[1]); err != nil {
 		log.Fatal(err)

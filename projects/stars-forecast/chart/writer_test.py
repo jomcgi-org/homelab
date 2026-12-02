@@ -77,37 +77,68 @@ def test_writer_without_mirror():
         assert "factory-r2-public-mirror" not in rendered
 
 
-def test_refresh_mounts_provisioned_extract():
-    rendered = subprocess.check_output(
-        [
-            os.environ["HELM_BIN"],
-            "template",
-            "stars-forecast",
-            str(Path(__file__).parent),
-            "--set",
-            "image.digest=sha256:" + "a" * 64,
-            "--set",
-            "openNamesConfigMap=scottish-settlements",
-        ]
+def render(*values):
+    cmd = [
+        os.environ["HELM_BIN"],
+        "template",
+        "stars-forecast",
+        str(Path(__file__).parent),
+        "--namespace",
+        "stars-forecast",
+        "--set",
+        "image.digest=sha256:" + "a" * 64,
+    ]
+    for value in values:
+        cmd += ["--set", value]
+    return [d for d in yaml.safe_load_all(subprocess.check_output(cmd)) if d]
+
+
+def cronjob(docs, name):
+    return next(
+        d for d in docs if d["kind"] == "CronJob" and d["metadata"]["name"] == name
     )
-    refresh = next(
-        doc
-        for doc in yaml.safe_load_all(rendered)
-        if doc and doc["kind"] == "CronJob" and doc["metadata"]["name"] == "refresh"
+
+
+def test_places_job_imports_open_names():
+    docs = render()
+    places = cronjob(docs, "places")
+    assert places["spec"]["schedule"] == "25 */6 * * *"
+    assert places["spec"]["concurrencyPolicy"] == "Forbid"
+    container = places["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][
+        0
+    ]
+    assert container["args"] == ["places"]
+    env = {e["name"]: e for e in container["env"]}
+    assert (
+        env["OS_OPEN_NAMES_LISTING"]["value"]
+        == "https://api.os.uk/downloads/v1/products/OpenNames/downloads"
     )
-    pod = refresh["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-    volume = next(v for v in pod["volumes"] if v["name"] == "open-names")
-    assert volume["configMap"] == {
-        "name": "scottish-settlements",
-        "items": [{"key": "places.json", "path": "places.json"}],
+    # Only the private state bucket: no R2 and no public bucket credential.
+    assert {
+        e["valueFrom"]["secretKeyRef"]["name"]
+        for e in container["env"]
+        if "valueFrom" in e
+    } == {"stars-forecast-stars-state-s3"}
+    policy = next(
+        d
+        for d in docs
+        if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == "places"
+    )
+    fqdns = {
+        f["matchName"]
+        for rule in policy["spec"]["egress"]
+        for f in rule.get("toFQDNs", [])
     }
-    writer = pod["containers"][0]
-    assert {
-        "name": "open-names",
-        "mountPath": "/etc/open-names",
-        "readOnly": True,
-    } in writer["volumeMounts"]
-    assert {
-        "name": "OS_OPEN_NAMES_FILE",
-        "value": "/etc/open-names/places.json",
-    } in writer["env"]
+    assert fqdns == {
+        "api.os.uk",
+        "omseprd1stdstordownload.blob.core.windows.net",
+    }
+    refresh = cronjob(docs, "refresh")
+    writer = refresh["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+    assert {"name": "OS_OPEN_NAMES_STATE", "value": "true"} in writer["env"]
+
+
+def test_open_names_off_removes_the_job_and_the_read():
+    docs = render("openNames.enabled=false")
+    assert not [d for d in docs if d["metadata"].get("name") == "places"]
+    assert "OS_OPEN_NAMES" not in yaml.safe_dump_all(docs)

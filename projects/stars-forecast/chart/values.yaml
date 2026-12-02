@@ -1,7 +1,11 @@
 # On since HOME-478. False removes the refresh CronJob and the inputs hook.
 refreshEnabled: true
-# Set to a provisioned ConfigMap containing the licensed extract under places.json.
-openNamesConfigMap: ""
+# OS Open Names nearby-place labels on Stars sites (HOME-1072). Joe accepted
+# the Open Government Licence v3.0 terms with the OS attribution (HOME-1109).
+# True renders the places CronJob and makes refresh read its extract from
+# Garage stars-state.
+openNames:
+  enabled: true
 image:
   repository: ghcr.io/jomcgi/homelab/projects/stars-forecast
   digest: ''
@@ -146,6 +150,65 @@ workloads:
       egress:
       - peer: stars-source
         fqdn: 7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com
+        port: 443
+  # Every six hours it reads the OS Downloads listing for OS Open Names. When
+  # the GB CSV archive's MD5 differs from the last import, it downloads the
+  # archive (about 100 MB), checks its size and MD5, and writes the Scottish
+  # populated places in WGS84 to open-names/places.json in stars-state. The
+  # next refresh labels each site with the nearest place within 5 km.
+  # templates/jobs.yaml renders it only with openNames.enabled.
+  places:
+    kind: CronJob
+    schedule: 25 */6 * * *
+    backoffLimit: 0
+    writablePaths:
+      - {name: spool, mountPath: /tmp, sizeLimit: 256Mi}
+    command:
+    - /opt/app
+    args:
+    - places
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    env:
+    - name: OS_OPEN_NAMES_LISTING
+      value: https://api.os.uk/downloads/v1/products/OpenNames/downloads
+    - name: STATE_AWS_ENDPOINT_URL
+      valueFrom:
+        secretKeyRef:
+          name: stars-forecast-stars-state-s3
+          key: AWS_ENDPOINT_URL
+    - name: STATE_AWS_REGION
+      valueFrom:
+        secretKeyRef:
+          name: stars-forecast-stars-state-s3
+          key: AWS_REGION
+    - name: STATE_AWS_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: stars-forecast-stars-state-s3
+          key: AWS_ACCESS_KEY_ID
+    - name: STATE_AWS_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: stars-forecast-stars-state-s3
+          key: AWS_SECRET_ACCESS_KEY
+    - name: STATE_BUCKET
+      valueFrom:
+        secretKeyRef:
+          name: stars-forecast-stars-state-s3
+          key: BUCKET
+    network:
+      egress:
+      - peer: os-downloads
+        fqdn: api.os.uk
+        port: 443
+      # The listing's download URL redirects to this Azure Blob host.
+      - peer: os-downloads-blob
+        fqdn: omseprd1stdstordownload.blob.core.windows.net
         port: 443
   # Argo CD runs this Sync hook on every sync, before the wave-1 refresh
   # CronJob. It imports grid and climatology, so a CERRA backfill reaches

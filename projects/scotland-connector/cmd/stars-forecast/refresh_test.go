@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -143,14 +141,10 @@ func TestOpenNamesMaterialization(t *testing.T) {
 		return b
 	}
 	before := snapshot()
-	if err := enrichPlaces("", rows, meta); err != nil || !bytes.Equal(before, snapshot()) || bytes.Contains(before, []byte("nearby_place")) {
+	if err := enrichPlaces(nil, rows, meta); err != nil || !bytes.Equal(before, snapshot()) || bytes.Contains(before, []byte("nearby_place")) {
 		t.Fatal("disabled enrichment changed snapshot", err)
 	}
-	path := filepath.Join(t.TempDir(), "places.json")
-	if err := os.WriteFile(path, []byte(`[{"name":"Valley","lat":57.02,"lon":-4},{"name":"Hill","lat":57,"lon":-4.01}]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := enrichPlaces(path, rows, meta); err != nil {
+	if err := enrichPlaces([]byte(`[{"name":"Valley","lat":57.02,"lon":-4},{"name":"Hill","lat":57,"lon":-4.01}]`), rows, meta); err != nil {
 		t.Fatal(err)
 	}
 	if rows[0].NearbyPlace != "Hill" || rows[1].NearbyPlace != "" || !strings.Contains(meta["nearby_place_source"].(string), "Open Government Licence") {
