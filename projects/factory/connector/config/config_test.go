@@ -331,7 +331,7 @@ func TestParsePlannerSchedules(t *testing.T) {
 		schedule + schedule,
 		strings.Replace(schedule, "homelab:factory", "homelab", 1),
 		strings.Replace(schedule, "3h", "0s", 1),
-		strings.Replace(schedule, "perRun: 2", "perRun: 5", 1),
+		strings.Replace(schedule, "perRun: 2", "perRun: 6", 1),
 		schedule + "    privilege: admin\n",
 	} {
 		if _, err := Parse([]byte(sample + key + input)); err == nil {

@@ -437,7 +437,11 @@ connector:
         Board gives full text for this run's batch only. Weigh the whole index: return
         one rank action on target HOME whose args.order lists at most the 100 most
         valuable open keys, best first, and a set_priority action for each priority
-        that is wrong (these apply). For each Board issue with needsSummary, return an
+        that is wrong (these apply). Rank by impact tier first, then by pay-off
+        within a tier: 1. an exploitable security vulnerability or credential
+        exposure; 2. a factory process fix that makes all other work faster,
+        cheaper or more reliable (review rounds, CI, admission, merge time,
+        agent tools or prompts); 3. everything else. Give tier 2 priority high. For each Board issue with needsSummary, return an
         index action with a one or two sentence summary of what it does and why it
         matters, and a size of S, M or L. Use issue keys for action targets and
         integer PR numbers for cards. Give every action a one-line reason. Return at
@@ -524,16 +528,16 @@ connector:
       # Under the 6 h cron period, as for triage.
       minInterval: 5h50m
       cooldown: 72h
-      perRun: 2
-      # Its own caps (2 a run, 4 runs a day), so the shared caps of the other
+      perRun: 5
+      # Its own caps (5 a run, 4 runs a day), so the shared caps of the other
       # schedules (4 a day, 6 a week, 2 delegated a day) do not stop it.
-      maxPerDay: 8
-      maxPerWeek: 56
-      maxDelegatedPerDay: 8
+      maxPerDay: 20
+      maxPerWeek: 140
+      maxDelegatedPerDay: 20
       cron: "35 1,7,13,19 * * *"
       inputs: [delivery-metrics]
       prompt: >-
-        Find the one or two repository changes that most improve the
+        Find up to five repository changes that most improve the
         factory's delivery metrics: issue to merge time, review rounds per
         PR, first-pass review rate, tokens per merged item, change failure
         rate and time to deliver. The delivery-metrics input below compares

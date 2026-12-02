@@ -956,7 +956,7 @@
               "ceiling": { "type": "string" },
               "minInterval": { "type": "string", "minLength": 1 },
               "cooldown": { "type": "string", "minLength": 1 },
-              "perRun": { "type": "integer", "minimum": 1, "maximum": 4 },
+              "perRun": { "type": "integer", "minimum": 1, "maximum": 5 },
               "batchSize": { "type": "integer", "minimum": 0, "maximum": 100 },
               "maxPerDay": { "type": "integer", "minimum": 1 },
               "maxPerWeek": { "type": "integer", "minimum": 1 },
