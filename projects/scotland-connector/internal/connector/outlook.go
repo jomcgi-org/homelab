@@ -112,6 +112,9 @@ func (s *Service) Outlook(p LightParams) (*Envelope, error) {
 		}
 	}
 	meta := s.meta(ds, nil, now, []Source{sourceCERRA, astronomySource("solar and lunar altitude")})
+	if res.SiteID != "" {
+		meta.Sources = append(meta.Sources, sourceFalchi)
+	}
 	return &Envelope{Data: res, Meta: meta, ETag: etag("outlook-v2", meta.DataVersion, meta.AsOf, canonical(q)), Results: len(res.Months)}, nil
 }
 

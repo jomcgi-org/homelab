@@ -1026,3 +1026,33 @@ func TestWinterNoteOnPlannedAndCheckedWalks(t *testing.T) {
 		})
 	}
 }
+
+func TestAtlasCredit(t *testing.T) {
+	svc := fixture.Service(true)
+	lat, lon := f(57.3), f(-3.7)
+	p := connector.LightParams{Lat: lat, Lon: lon}
+	for name, call := range map[string]func() (*connector.Envelope, error){
+		"plan": func() (*connector.Envelope, error) { return svc.Plan(connector.PlanParams{Lat: lat, Lon: lon}) },
+		"check": func() (*connector.Envelope, error) {
+			return svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "stargaze", Date: "2026-10-19", Lat: lat, Lon: lon}}})
+		},
+		"light":   func() (*connector.Envelope, error) { return svc.Light(p) },
+		"outlook": func() (*connector.Envelope, error) { return svc.Outlook(p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, err := call()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, src := range env.Meta.Sources {
+				if src.URL == "https://doi.org/10.5880/GFZ.1.4.2016.001" &&
+					src.Name == "World Atlas of Artificial Night Sky Brightness" &&
+					src.Attribution == "Falchi et al. (2016)" && src.License == "CC BY-NC 4.0" &&
+					strings.Contains(src.Use, "non-commercial") {
+					return
+				}
+			}
+			t.Fatalf("missing atlas credit in %+v", env.Meta.Sources)
+		})
+	}
+}
