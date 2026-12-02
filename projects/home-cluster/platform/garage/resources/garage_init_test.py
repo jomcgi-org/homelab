@@ -677,3 +677,24 @@ def test_the_sweep_stops_at_its_time_budget(monkeypatch):
         "b", 14, ["records/"], "GK", "s", now=now, deadline=INIT.SWEEP_BUDGET
     )
     assert not complete and len(calls) <= INIT.SWEEP_BUDGET // 10 + 1
+
+
+def test_first_layout_needs_every_node(monkeypatch):
+    calls = []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append(endpoint)
+        if endpoint == "GetClusterLayout":
+            return {"roles": [], "version": 0}
+        return {}
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    two = [{"id": f"n{i}", "hostname": f"h{i}"} for i in range(2)]
+    with pytest.raises(SystemExit):
+        INIT.ensure_layout(two)
+    assert calls == ["GetClusterLayout"]
+
+    calls.clear()
+    three = two + [{"id": "n2", "hostname": "h2"}]
+    INIT.ensure_layout(three)
+    assert calls == ["GetClusterLayout", "UpdateClusterLayout", "ApplyClusterLayout"]
