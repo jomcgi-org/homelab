@@ -235,6 +235,8 @@ func TestSweepForceDeletesSessionsWithAStuckTask(t *testing.T) {
 		sess("pr24-young", name(24), 30*time.Minute),
 		sess("pr25-mixed", name(25), 4*time.Hour),
 		sess("pr26-no-time", name(26), 4*time.Hour),
+		sess("pr27-no-time-old", name(27), 3*24*time.Hour),
+		sess("pr28-no-time-new", name(28), 3*time.Hour),
 	}}}
 	tasks := &sweepTasks{pages: map[string]*kagent.TaskPage{
 		"pr20-stuck":          tasksAt(kagent.StateCompleted, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-2*time.Hour)),
@@ -245,18 +247,48 @@ func TestSweepForceDeletesSessionsWithAStuckTask(t *testing.T) {
 		"pr25-mixed":          tasksAt(kagent.StateWorking, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-5*time.Minute)),
 		// An open task with no time counts as running, not stuck.
 		"pr26-no-time": {Tasks: []*kagent.Task{{ID: "t0", Status: kagent.TaskStatus{State: kagent.StateWorking}}}, TotalSize: 1, PageSize: 100},
+		// No time: the UUIDv7 task ID gives its creation, 2 days or 10
+		// minutes before the sweep.
+		"pr27-no-time-old": {Tasks: []*kagent.Task{{ID: uuidV7(sweepNow.Add(-48 * time.Hour)), Status: kagent.TaskStatus{State: kagent.StateWorking}}}, TotalSize: 1, PageSize: 100},
+		"pr28-no-time-new": {Tasks: []*kagent.Task{{ID: uuidV7(sweepNow.Add(-10 * time.Minute)), Status: kagent.TaskStatus{State: kagent.StateWorking}}}, TotalSize: 1, PageSize: 100},
 	}}
 	e, m := sweepEngine(c, tasks)
-	e.sweep(context.Background(), &e.cfg.Bindings[0], map[int]bool{20: true, 22: true, 24: true, 25: true, 26: true}, e.log)
+	e.sweep(context.Background(), &e.cfg.Bindings[0], map[int]bool{20: true, 22: true, 24: true, 25: true, 26: true, 27: true, 28: true}, e.log)
 
-	if got, want := slices.Sorted(slices.Values(c.forced)), []string{"pr20-stuck", "pr21-closed-stuck"}; !slices.Equal(got, want) {
+	if got, want := slices.Sorted(slices.Values(c.forced)), []string{"pr20-stuck", "pr21-closed-stuck", "pr27-no-time-old"}; !slices.Equal(got, want) {
 		t.Fatalf("force-deleted %v, want %v", got, want)
 	}
 	if len(c.deleted) != 0 {
 		t.Fatalf("deleted without force %v, want none", c.deleted)
 	}
-	if got := testutil.ToFloat64(m.SessionsDeleted.WithLabelValues("homelab", cleanupStuck)); got != 2 {
-		t.Fatalf("deleted stuck = %v, want 2", got)
+	if got := testutil.ToFloat64(m.SessionsDeleted.WithLabelValues("homelab", cleanupStuck)); got != 3 {
+		t.Fatalf("deleted stuck = %v, want 3", got)
+	}
+}
+
+// uuidV7 is a UUIDv7 with the creation time at.
+func uuidV7(at time.Time) string {
+	h := fmt.Sprintf("%012x7abc8def0123456789ab", at.UnixMilli())
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func TestTaskCreated(t *testing.T) {
+	at := sweepNow.Add(-36 * time.Hour)
+	for _, c := range []struct {
+		id   string
+		want time.Time
+	}{
+		{uuidV7(at), at},
+		{"01a1e805-92ed-73f7-a74b-5eb4100480f3", time.UnixMilli(0x01a1e80592ed)}, // a kagent task ID
+		{uuidV7(sweepNow.Add(time.Hour)), sweepNow},                              // not after now
+		{"01a1e805-92ed-43f7-a74b-5eb4100480f3", sweepNow},                       // version 4
+		{"t0", sweepNow},
+		{"", sweepNow},
+		{"zza1e805-92ed-73f7-a74b-5eb4100480f3", sweepNow},
+	} {
+		if got := taskCreated(c.id, sweepNow); !got.Equal(c.want) {
+			t.Errorf("taskCreated(%q) = %v, want %v", c.id, got, c.want)
+		}
 	}
 }
 
