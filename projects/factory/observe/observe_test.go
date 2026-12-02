@@ -348,8 +348,8 @@ func TestHandlerAuthAndTools(t *testing.T) {
 			t.Errorf("%s is not read-only", m["name"])
 		}
 	}
-	// Without a database the triage tool, last, is left out.
-	if want := ToolNames[:len(ToolNames)-1]; strings.Join(names, ",") != strings.Join(want, ",") {
+	// Without a database or a BuildBuddy key, triage and ci_log, last, are left out.
+	if want := ToolNames[:len(ToolNames)-2]; strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)

@@ -3654,6 +3654,41 @@ def test_observe_reads_only_allowlisted_kinds_through_the_gateway() -> None:
     ]
 
 
+def test_observe_reads_ci_logs_only_when_asked() -> None:
+    # HOME-566: ci_log uses connector.buildbuddy's host and item. Off by
+    # default; on, the key is the pod's only new Secret and the host its
+    # only new egress.
+    off = _render(_OBSERVE + ["observe.enabled=true"])
+    assert not [d for d in off if d["metadata"]["name"] == "factory-observe-buildbuddy"]
+    with pytest.raises(RuntimeError, match="observe.buildbuddy.enabled needs"):
+        _render(_OBSERVE + ["observe.enabled=true", "observe.buildbuddy.enabled=true"])
+    docs = _render(
+        _OBSERVE
+        + [
+            "observe.enabled=true",
+            "observe.buildbuddy.enabled=true",
+            "connector.buildbuddy.host=example.buildbuddy.io",
+        ]
+    )
+    chart = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
+    item = _in(docs, "OnePasswordItem", "factory-discord", "factory-observe-buildbuddy")
+    assert item["spec"]["itemPath"] == chart["connector"]["buildbuddy"]["itemPath"]
+    pod = _in(docs, "Deployment", "factory-discord", "factory-observe")["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert env["BUILDBUDDY_API_URL"] == "https://example.buildbuddy.io"
+    assert env["BUILDBUDDY_API_KEY_FILE"] == "/var/run/secrets/factory-buildbuddy/api-key"
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "buildbuddy"]
+    assert volume["secret"] == {
+        "secretName": "factory-observe-buildbuddy",
+        "optional": True,
+        "items": [{"key": chart["connector"]["buildbuddy"]["key"], "path": "api-key"}],
+    }
+    policy = _in(docs, "CiliumNetworkPolicy", "factory-discord", "factory-observe")
+    fqdns = [r["toFQDNs"] for r in policy["spec"]["egress"] if "toFQDNs" in r]
+    assert fqdns == [[{"matchName": "example.buildbuddy.io"}]]
+
+
 def test_observe_refuses_the_gloves_off_namespace() -> None:
     # Gloves-off text must never reach the normal agent (HOME-938).
     with pytest.raises(RuntimeError, match="gloves-off agent's namespace"):

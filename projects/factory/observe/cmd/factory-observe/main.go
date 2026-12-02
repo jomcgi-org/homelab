@@ -1,8 +1,8 @@
 // Command factory-observe serves read-only MCP tools on the factory cluster
 // (projects/factory/observe, HOME-504): PromQL and alerts from Prometheus,
 // pod logs, Argo CD and Kargo rollout status, and allowlisted Kubernetes
-// objects, and the triage planner's ranking and action audit in
-// factory_connector. Callers are agents whose actor JWT Substrate's egress gateway
+// objects, the triage planner's ranking and action audit in
+// factory_connector, and filtered BuildBuddy CI logs. Callers are agents whose actor JWT Substrate's egress gateway
 // injects.
 package main
 
@@ -107,6 +107,14 @@ func run(log *slog.Logger) error {
 		db.SetConnMaxIdleTime(5 * time.Minute)
 		reader.TriageDB = db
 	}
+	// ci_log is on when a BuildBuddy key is mounted (HOME-566).
+	if keyFile := os.Getenv("BUILDBUDDY_API_KEY_FILE"); keyFile != "" {
+		apiURL := os.Getenv("BUILDBUDDY_API_URL")
+		if !strings.HasPrefix(apiURL, "https://") {
+			return errorString("BUILDBUDDY_API_URL must be an https URL")
+		}
+		reader.CI = &observe.CI{APIURL: apiURL, KeyFile: keyFile, Client: &http.Client{Timeout: 30 * time.Second}}
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -123,7 +131,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "prometheus", promURL, "triage", reader.TriageDB != nil)
+	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "prometheus", promURL, "triage", reader.TriageDB != nil, "ci_log", reader.CI != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}
