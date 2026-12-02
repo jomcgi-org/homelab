@@ -10,6 +10,8 @@ scale a workload to and from zero from an Object or External metric
 
 **State.** The chart renders an HPA only for a pool with
 `agents.<name>.autoscaling.enabled`. The coder pool (`homelab-codex`) has it on.
+It moves to `factory-agents` in stages (HOME-1388). Until then the reaper,
+the runbook revert and Argo CD accept both names.
 All parts are on main:
 
 | Part | PR | Adds |

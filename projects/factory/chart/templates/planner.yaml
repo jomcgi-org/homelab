@@ -9,7 +9,7 @@ MCP server, no itsaplan key and no coding binding's session.
 */}}
 {{- $r := include "factory.plannerRepository" . | fromJson }}
 {{- $binding := deepCopy $r }}
-{{- range $k := list "toolchain" "codexCodeMode" "harnessImage" "memory" "mcpServers" "guardedPush" "workloadImage" }}
+{{- range $k := list "toolchain" "codexCodeMode" "harnessImage" "memory" "mcpServers" "guardedPush" "workloadImage" "pool" }}
 {{- $_ := unset $binding $k }}
 {{- end }}
 {{- $_ := set $binding "namespace" (include "factory.plannerNamespace" .) }}

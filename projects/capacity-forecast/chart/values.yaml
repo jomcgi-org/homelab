@@ -10,14 +10,16 @@ profiles:
     target: >-
       max by (namespace) (sum by (namespace, pod) (max by (namespace, pod, container)
       (container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod=~"homelab-reviewer-.*",container!=""})))
+  # The coder pool moves from homelab-codex to factory-agents (HOME-1388):
+  # the target reads both pools' pods under the old workload name.
   - namespace: factory-r-homelab
     workload: homelab-codex
     min_samples: 6
     target: >-
-      max by (pod) (pod_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab",pod=~"homelab-codex-.*"})
+      max by (pod) (pod_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab",pod=~"(homelab-codex|factory-agents)-.*"})
     past_covariates:
       - >-
-        max by (pod) (rate(pod_cpu_usage_seconds_total{job="kubelet-resource",namespace="factory-r-homelab",pod=~"homelab-codex-.*"}[5m]))
+        max by (pod) (rate(pod_cpu_usage_seconds_total{job="kubelet-resource",namespace="factory-r-homelab",pod=~"(homelab-codex|factory-agents)-.*"}[5m]))
   - namespace: hindsight
     workload: hindsight
     target: >-

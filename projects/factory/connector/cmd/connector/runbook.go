@@ -126,7 +126,7 @@ type revertBackend struct {
 	}
 }
 
-var workerName = regexp.MustCompile(`^homelab-(codex|reviewer)-[0-9a-f]{8,10}-[a-z0-9]{5}$`)
+var workerName = regexp.MustCompile(`^(homelab-codex|factory-agents|homelab-reviewer)-[0-9a-f]{8,10}-[a-z0-9]{5}$`)
 
 func lockedClaimQuery() string {
 	// Require a recent sample and a distinct observation at least 60s older.
@@ -311,7 +311,7 @@ func (b revertBackend) advance(ctx context.Context, owner string, credential *ka
 		if session.Creator != principal || session.ID != t.Session {
 			return finish("creator mismatch")
 		}
-		if !workerName.MatchString(t.Pod) || t.UID == "" || !(owner == "factory-connector" && t.Namespace == "factory-r-homelab" && strings.HasPrefix(t.Pod, "homelab-codex-") || owner == "factory-reviewer" && t.Namespace == "factory-r-homelab-review" && strings.HasPrefix(t.Pod, "homelab-reviewer-")) {
+		if !workerName.MatchString(t.Pod) || t.UID == "" || !(owner == "factory-connector" && t.Namespace == "factory-r-homelab" && reaper.CoderWorkerPod(t.Pod) || owner == "factory-reviewer" && t.Namespace == "factory-r-homelab-review" && strings.HasPrefix(t.Pod, "homelab-reviewer-")) {
 			return finish("invalid worker assignment")
 		}
 		if op.Phase == "confirmed" {
