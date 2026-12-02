@@ -52,6 +52,7 @@ After the rollout:
 
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
+4. Check the monthly `hikes-catalogue` Job log for `catalogue summary: pages=N skipped=N name=N URL=N coordinates=N distance=N ascent=N time=N`. A route can lack several fields. A failed route fetch counts as one skip. The Job exits non-zero before publication when more than half the unique route pages are skipped. Exactly half is allowed.
 
 ## Warning regions (HOME-1081)
 

@@ -79,6 +79,12 @@ func coordinate(v float64) string {
 	return s
 }
 
+type missingFields []string
+
+func (fields missingFields) Error() string {
+	return "incomplete walk: missing " + strings.Join(fields, ", ")
+}
+
 func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 	doc, err := html.Parse(r)
 	if err != nil {
@@ -196,8 +202,27 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 		}
 	}
 	if level == 3 {
-		if !haveCoords || !haveDistance || !haveAscent || w.Duration <= 0 || w.Name == "" || w.URL == "" {
-			return nil, w, fmt.Errorf("incomplete walk")
+		var missing missingFields
+		if w.Name == "" {
+			missing = append(missing, "name")
+		}
+		if w.URL == "" {
+			missing = append(missing, "URL")
+		}
+		if !haveCoords {
+			missing = append(missing, "coordinates")
+		}
+		if !haveDistance {
+			missing = append(missing, "distance")
+		}
+		if !haveAscent {
+			missing = append(missing, "ascent")
+		}
+		if w.Duration <= 0 {
+			missing = append(missing, "time")
+		}
+		if len(missing) > 0 {
+			return nil, w, missing
 		}
 		w.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(coordinate(w.Lat)+","+coordinate(w.Lon))).String()
 	}
@@ -205,9 +230,14 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 }
 
 func catalogue() ([]walk, error) {
+	return crawlCatalogue(fetch, 500*time.Millisecond)
+}
+
+func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay time.Duration) ([]walk, error) {
 	byID := map[string]walk{}
 	urls := []string{"https://www.walkhighlands.co.uk/"}
-	count := 0
+	count, skipped := 0, 0
+	missing := map[string]int{}
 	for level := 0; level <= 3; level++ {
 		seen := map[string]bool{}
 		var next []string
@@ -220,7 +250,7 @@ func catalogue() ([]walk, error) {
 			if err != nil {
 				return nil, err
 			}
-			err = fetch(address, func(r io.Reader) error {
+			err = fetchPage(address, func(r io.Reader) error {
 				links, w, err := page(r, base, level)
 				if err != nil {
 					return err
@@ -233,11 +263,23 @@ func catalogue() ([]walk, error) {
 				return nil
 			})
 			if err != nil {
+				if level == 3 {
+					skipped++
+					if fields, ok := err.(missingFields); ok {
+						for _, field := range fields {
+							missing[field]++
+						}
+					}
+				}
 				log.Printf("catalogue %s: %v", address, err)
 			}
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(delay)
 		}
 		urls = next
+	}
+	log.Printf("catalogue summary: pages=%d skipped=%d name=%d URL=%d coordinates=%d distance=%d ascent=%d time=%d", count+skipped, skipped, missing["name"], missing["URL"], missing["coordinates"], missing["distance"], missing["ascent"], missing["time"])
+	if skipped > count {
+		return nil, fmt.Errorf("skipped more than half of route pages (%d of %d)", skipped, count+skipped)
 	}
 	if count == 0 {
 		return nil, fmt.Errorf("no publishable routes fetched")
