@@ -731,7 +731,7 @@
     {
       "type": "stat",
       "title": "Fullest root disk",
-      "description": "Root filesystem use on the fullest node. Above 85% the kubelet starts to evict pods.",
+      "description": "Root filesystem use on the fullest node. Image garbage collection starts at 70%, and the kubelet evicts pods above 90%.",
       "targets": [
         {
           "datasource": {
