@@ -40,6 +40,10 @@ go_test(
     embed = [":hikes-writer_lib"],
     deps = [
         "//projects/scotland-connector/internal/fixture",
+        "//projects/scotland-connector/internal/summits",
         "//projects/scotland-connector/internal/walks",
+        "@com_github_batchatco_go_native_netcdf//netcdf",
+        "@com_github_batchatco_go_native_netcdf//netcdf/api",
+        "@com_github_batchatco_go_native_netcdf//netcdf/util",
     ],
 )
