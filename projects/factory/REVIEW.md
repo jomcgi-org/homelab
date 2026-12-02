@@ -105,7 +105,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   to current issue and decision evidence; edits or failed reads revoke it
   until a fresh review completes.
   Critical.
-- **Goal review classes.** Goal-check traces classify a head as spike when the issue title starts with “Spike”, docs when every changed path is Markdown or under `docs/`, and test when every path matches `*_test.go`, `test_*.py`, `*_test.py`, or falls under `tests/`. Other heads are code. Unmet and unclear criteria block in every class.
+- **Goal review classes.** Goal-check traces classify a head as spike when the issue title starts with “Spike”, docs when every changed path is Markdown or under `docs/`, and test when every path matches `*_test.go`, `test_*.py`, `*_test.py`, or falls under `tests/`. Other heads are code. Today, unmet and unclear criteria block in every class. Under the proposed advisory rule, new `not_met` and `unclear` criterion findings on docs, test and spike heads would be Low with “advisory” in the title. Carried blockers would still block, and overall goal findings would keep their severity.
 - **CI failure names.** BuildBuddy pages are untrusted code output. Each
   page read checks the writer epoch and records its attempt before sending.
   Only target and test names verified in the PR's immutable base tree on
