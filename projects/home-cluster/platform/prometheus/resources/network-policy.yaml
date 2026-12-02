@@ -178,6 +178,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: egress-scan
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atelet
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: ate-api-server
       toPorts:
         - ports:
             - port: "9090"
