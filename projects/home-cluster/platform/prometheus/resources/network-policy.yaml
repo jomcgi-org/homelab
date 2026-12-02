@@ -53,13 +53,14 @@ spec:
     # The API server runs on every node's host network. A proxied request from
     # another node arrives as remote-node, and one from the same node as host,
     # so kube-apiserver alone does not match it. This rule therefore admits
-    # every node host process to 9090 directly, without RBAC
+    # every node host process, hostNetwork pods included, to 9090 directly,
+    # without RBAC
     # ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18692)).
     # That is read-only only because Prometheus has no write endpoint:
     # prometheus.yaml passes no --web.enable-admin-api, --web.enable-lifecycle,
     # --web.enable-remote-write-receiver, --web.enable-otlp-receiver or
     # --enable-feature flag, and read_only_surface_test.py fails if one is
-    # added. --query.max-samples bounds the memory one query can take.
+    # added. The query and remote-read sample limits bound one request.
     # Alertmanager accepts writes, so its policy admits no host or API server
     # peer. As on every pod, Cilium's default allow-localhost still lets host
     # processes on Alertmanager's own node reach it; its affinity prefers a

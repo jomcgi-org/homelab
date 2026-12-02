@@ -740,3 +740,20 @@ groups:
           threshold: '{{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }}'
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cnpgbackupretentionexceeded"
           summary: '{{ $labels.cluster }} first recoverability point is {{ printf "%.2f" $value }} days old (threshold {{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }} days)'
+
+  # --query.max-samples (prometheus.yaml) also bounds rule evaluation. A rule
+  # over the limit, or any other evaluation error, stops that rule's alerts
+  # without a sign, so alert on the failure counter.
+  - name: prometheus
+    rules:
+      - alert: PrometheusRuleEvaluationFailures
+        expr: sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job="prometheus"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.rule_group }} failed {{ $value | humanize }} rule evaluations in 10 min'
+          action: "Read the Prometheus log for the failing rule. A too-many-samples error means the rule exceeds --query.max-samples."
+          graph: 'sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job="prometheus",rule_group={{ printf "%q" $labels.rule_group }}}[10m]))'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/prometheus.yaml"
