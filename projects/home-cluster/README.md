@@ -1862,13 +1862,14 @@ FIRST=$(claims); sleep 150
 SESSIONS=$(comm -12 <(echo "$FIRST") <(claims) | cut -d' ' -f1 | sort -u)
 KUBECONFIG=~/.kube/factory.yaml kubectl -n kagent port-forward svc/kagent-controller 18083:8083 &
 for SESSION in $SESSIONS; do
-  # 2. Its worker pod: homelab-codex-* for a coder, homelab-reviewer-* for a reviewer.
+  # 2. Its worker pod: homelab-codex-* or factory-agents-* for a coder (HOME-1388),
+  #    homelab-reviewer-* for a reviewer.
   POD=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n ate-system exec postgres-0 -c postgres -- \
     psql -U postgres -d atepg -At -c "select substring(encode(proto, 'escape')
-      from 'homelab-[a-z]+-[0-9a-f]{8,10}-[a-z0-9]{5}') from substrate.actors where name = 'session-$SESSION'")
+      from '(?:homelab|factory)-[a-z]+-[0-9a-f]{8,10}-[a-z0-9]{5}') from substrate.actors where name = 'session-$SESSION'")
   # The worker namespace and the session's creator, who reverts it.
   case "$POD" in
-    homelab-codex-*) NS=factory-r-homelab SA=factory-connector ;;
+    homelab-codex-*|factory-agents-*) NS=factory-r-homelab SA=factory-connector ;;
     homelab-reviewer-*) NS=factory-r-homelab-review SA=factory-reviewer ;;
     *) echo "$SESSION: no worker pod found"; continue ;;
   esac

@@ -1403,6 +1403,12 @@
           "agent": {
             "type": "string",
             "minLength": 1
+          },
+          "pool": {
+            "description": "The coding binding's kagent Agent and WorkerPool name. Omit for <name>-<agent>.",
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "maxLength": 40
           }
         }
       }

@@ -69,6 +69,7 @@ go_test(
     embed = [":connector_lib"],
     env = {"PROMTOOL": "$(rootpath @promtool_3_15_1_linux_amd64//:binary)"},
     deps = [
+        "//projects/factory/connector/internal/reaper",
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/metrics",
         "//projects/factory/connector/store",

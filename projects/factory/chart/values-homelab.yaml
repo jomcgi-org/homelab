@@ -296,6 +296,8 @@ repositories:
     baseBranch: main
     namespace: factory-r-homelab
     agent: codex
+    # No `pool`: the Agent and WorkerPool keep the name homelab-codex. Stage 2
+    # of HOME-1388 sets `pool: factory-agents` and drains the old pool.
     # Bootstrap instructions and public download origins for local checks
     # (#7916, ARCHITECTURE.md "Sandbox checks"). The review binding has none.
     toolchain: homelab

@@ -170,15 +170,20 @@ func TestActionPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pool := range []struct{ owner, namespace, prefix string }{
-		{"factory-connector", "factory-r-homelab", "homelab-codex-"},
-		{"factory-reviewer", "factory-r-homelab-review", "homelab-reviewer-"},
+	// The coder pool moves from homelab-codex to factory-agents (HOME-1388):
+	// both names stay valid until the old pool is gone.
+	for _, pool := range []struct {
+		owner, namespace string
+		prefixes         []string
+	}{
+		{"factory-connector", "factory-r-homelab", []string{"homelab-codex-", "factory-agents-"}},
+		{"factory-reviewer", "factory-r-homelab-review", []string{"homelab-reviewer-"}},
 	} {
-		t.Run(pool.owner, func(t *testing.T) { testWorkerScope(t, client, user, pool.owner, pool.namespace, pool.prefix) })
+		t.Run(pool.owner, func(t *testing.T) { testWorkerScope(t, client, user, pool.owner, pool.namespace, pool.prefixes) })
 	}
 }
 
-func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns, prefix string) {
+func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns string, prefixes []string) {
 	ctx := t.Context()
 	_, err := client.CoreV1().ServiceAccounts(ns).Create(ctx, &v1.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "default"}}, meta.CreateOptions{})
 	if err != nil {
@@ -188,7 +193,12 @@ func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns,
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"unrelated", prefix + "12345678-abcde"} {
+	names := []string{"unrelated"}
+	for _, prefix := range prefixes {
+		names = append(names, prefix+"12345678-abcde")
+	}
+	for _, name := range names {
+		prefix := strings.TrimSuffix(name, "12345678-abcde")
 		pod, err := client.CoreV1().Pods(ns).Create(ctx, &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: v1.PodSpec{Containers: []v1.Container{{Name: "worker", Image: "pause"}}}}, meta.CreateOptions{})
 		if err != nil {
 			t.Fatal(err)

@@ -81,8 +81,8 @@ http://{{ include "factory.brokerName" . }}.{{ .Values.broker.namespace }}.svc.{
 {{- define "factory.brokerGrantSecret" -}}factory-broker-grant-{{ .Values.broker.grant }}{{- end }}
 {{- define "factory.brokerQuotaConfigMap" -}}factory-broker-quota{{- end }}
 
-{{/* The kagent Agent (and its WorkerPool) of a repository binding: <name>-<agent>. */}}
-{{- define "factory.bindingAgentName" -}}{{ .name }}-{{ .agent }}{{- end }}
+{{/* The kagent Agent (and its WorkerPool) of a repository binding: its pool, or <name>-<agent>. */}}
+{{- define "factory.bindingAgentName" -}}{{ .pool | default (printf "%s-%s" .name .agent) }}{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
 {{- define "factory.keep" -}}

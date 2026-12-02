@@ -444,6 +444,8 @@ agents:
 # namespace must also be in kagent.rbac.namespaces and in Substrate's
 # credentialProvider.namespacePolicies. Each entry: name, owner, repo,
 # baseBranch, namespace, agent (a key of `agents`).
+# Optional pool: the coding binding's Agent and WorkerPool name, default
+# <name>-<agent>. The review and planner bindings ignore it.
 # Optional toolchain: homelab adds the Alpine bootstrap instructions and its
 # public download origins to this coding binding. Enable in deploy values
 # only after CI publishes a chart version that supports this field.
