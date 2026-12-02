@@ -297,6 +297,7 @@ func openGoalAudit(log *slog.Logger) (goalAuditStore, error) {
 	mode := os.Getenv("FACTORY_REVIEWER_GOAL_AUDIT")
 	if mode == "bucket" {
 		audit := review.OpenBucketGoalAudit(goalAuditKeyDir())
+		audit.Primary = true // A rollback to mirror then only fills the bucket.
 		go func() {
 			if err := audit.Prune(time.Now()); err != nil {
 				log.Error("goal audit retention failed")

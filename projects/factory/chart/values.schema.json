@@ -811,7 +811,7 @@
           "additionalProperties": false,
           "required": ["storage"],
           "properties": {
-            "storage": { "enum": ["local", "mirror"] }
+            "storage": { "enum": ["local", "mirror", "bucket"] }
           }
         },
         "goalReasons": {

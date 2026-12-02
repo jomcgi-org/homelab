@@ -666,3 +666,53 @@ func TestCopySkipsFilesPastRetention(t *testing.T) {
 		t.Fatalf("copy = %+v, %v, %d objects; an expired file must not reach the bucket", c, err, len(objects.objects))
 	}
 }
+
+func TestRollbackToMirrorKeepsTheBucketsNewerIndexes(t *testing.T) {
+	dir := t.TempDir()
+	local, err := OpenGoalAudit(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().UTC().Truncate(time.Second)
+	old := GoalTask{Key: "old", MessageID: "m", CreatedAt: created}
+	if err := local.SaveGoalTask(old); err != nil {
+		t.Fatal(err)
+	}
+	objects := newMemObjects(time.Now)
+	// The volume is copied, then the reviewer runs on the bucket alone.
+	if c, err := (&MirrorGoalAudit{Local: local, Bucket: newBucketGoalAudit(objects)}).Copy(); err != nil || c.FillOnly {
+		t.Fatalf("copy = %+v, %v", c, err)
+	}
+	primary := newBucketGoalAudit(objects)
+	primary.Primary = true
+	updated := old
+	updated.TaskID = "own-task"
+	fresh := GoalTask{Key: "fresh", MessageID: "m2", CreatedAt: created.Add(time.Hour)}
+	for _, task := range []GoalTask{updated, fresh} {
+		if err := primary.SaveGoalTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Retention never removes the marker.
+	if err := primary.Prune(created.Add(2 * goalAuditRetention)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := objects.objects[primaryKey]; !ok {
+		t.Fatal("retention removed the bucket-only marker")
+	}
+	for _, task := range []GoalTask{updated, fresh} {
+		if err := primary.SaveGoalTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A rollback to mirror copies the stale volume again.
+	c, err := (&MirrorGoalAudit{Local: local, Bucket: newBucketGoalAudit(objects)}).Copy()
+	if err != nil || !c.FillOnly || c.StaleTasks != 0 || !c.Complete() {
+		t.Fatalf("rollback copy = %+v, %v", c, err)
+	}
+	for _, want := range []GoalTask{updated, fresh} {
+		if got, err := primary.LoadGoalTask(want.Key); err != nil || got == nil || *got != want {
+			t.Fatalf("rollback copy changed %s: %+v, %v", want.Key, got, err)
+		}
+	}
+}
