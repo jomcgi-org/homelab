@@ -289,7 +289,7 @@ cp "${CI%/*}/ratchets.sh" "${CI%/*}/runner-resources.env" "$FAKE_ROOT/bazel/tool
 # PR must reach it before the first Bazel graph query.
 index_prepare="$(awk '
     $0 == "          # Regenerate image indexes before any Bazel query analyzes them." { in_prepare = 1 }
-    in_prepare && $0 ~ /# ---- 1b\. tracked Python test reachability/ { exit }
+    in_prepare && $0 == "          if [ \"$ON_MAIN\" = false ]; then" { exit }
     in_prepare { sub(/^          /, ""); print }
 ' "$BUILD_BUDDY")"
 index_prepare_ln=$(grep -nF './bazel/images/generate-push-all.sh' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
@@ -322,8 +322,6 @@ for scenario in pr main queue bot push unnamed; do
 		unnamed) GIT_BRANCH= ;;
 		esac
 		git() { printf '%s\n' "$TEST_INDEX_AUTHOR"; }
-		# Graph generation is exercised separately with a real fixture below.
-		prepare_go_build_graph() { :; }
 		eval "$index_prepare"
 		if [[ "$scenario" == pr ]]; then
 			[[ -f generated ]]
@@ -904,6 +902,9 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	mkdir -p "$workflow_root/projects/service/chart" "$workflow_root/projects/service/deploy"
 	printf 'version: 1.0.0\n' >"$workflow_root/projects/service/chart/Chart.yaml"
 	printf 'targetRevision: 1.0.0\n' >"$workflow_root/projects/service/deploy/application.yaml"
+	# The workflow's Bazel stub emits an empty Helm render.
+	mkdir -p "$workflow_root/projects/factory/deploy"
+	printf '' | sha256sum | cut -d' ' -f1 >"$workflow_root/projects/factory/deploy/render.sha256"
 	printf 'source\n' >"$workflow_root/source.py"
 	# The destination must be new for Git's default rename detection to hide
 	# source.py behind the allowed destination. This case catches that regression.
