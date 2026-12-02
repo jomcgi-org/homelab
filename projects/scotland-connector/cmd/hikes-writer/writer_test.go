@@ -6,9 +6,13 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -239,5 +243,69 @@ func TestDoBIHDownload(t *testing.T) {
 	}
 	if _, err := dobihCSV(srv.Client(), srv.URL, digest, "18.7"); err == nil {
 		t.Fatal("an archive without the version's CSV passed")
+	}
+}
+
+const routeFixture = `<link rel="canonical" href="/route"><h1 class="wtitle">Peak</h1>
+<a href="https://www.google.com/maps/search/55,-3/">Map</a><dl id="col">
+<dt>Distance</dt><dd>5 km</dd><dt>Ascent</dt><dd>0 m</dd><dt>Time</dt><dd>2 hours</dd></dl>`
+
+func TestMissingRouteFields(t *testing.T) {
+	for field, marker := range map[string]string{
+		"name": "Peak", "URL": "/route", "coordinates": "55,-3",
+		"distance": "5 km", "ascent": "0 m", "time": "2 hours",
+	} {
+		_, _, err := page(strings.NewReader(strings.Replace(routeFixture, marker, "", 1)), nil, 3)
+		if err == nil || err.Error() != "incomplete walk: missing "+field {
+			t.Errorf("missing %s: got %v", field, err)
+		}
+	}
+}
+
+func TestCatalogueSkipLimit(t *testing.T) {
+	if value := os.Getenv("TEST_CATALOGUE_SKIPS"); value != "" {
+		skips, err := strconv.Atoi(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fetchPage := func(address string, consume func(io.Reader) error) error {
+			var body string
+			switch address {
+			case "https://www.walkhighlands.co.uk/":
+				body = `<div id="choosearea" class="cell"><a href="/area">Area</a></div>`
+			case "https://www.walkhighlands.co.uk/area":
+				body = `<div id="arealist" class="cell"><a href="/list">List</a></div>`
+			case "https://www.walkhighlands.co.uk/list":
+				body = `<table class="walktable table1">`
+				for i := 0; i < 4; i++ {
+					body += fmt.Sprintf(`<tr><td><a href="/route%d">Route</a></td></tr>`, i)
+				}
+				body += "</table>"
+			default:
+				index, err := strconv.Atoi(strings.TrimPrefix(address, "https://www.walkhighlands.co.uk/route"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if index >= skips {
+					body = routeFixture
+				} else if index == 0 {
+					body = `<h1 class="wtitle">Peak</h1>`
+				}
+			}
+			return consume(strings.NewReader(body))
+		}
+		if _, err := crawlCatalogue(fetchPage, 0); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	for _, skips := range []int{1, 2, 3} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCatalogueSkipLimit$")
+		cmd.Env = append(os.Environ(), fmt.Sprintf("TEST_CATALOGUE_SKIPS=%d", skips))
+		out, err := cmd.CombinedOutput()
+		want := fmt.Sprintf("catalogue summary: pages=4 skipped=%d name=%d URL=%[1]d coordinates=%[1]d distance=%[1]d ascent=%[1]d time=%[1]d", skips, skips-1)
+		if strings.Count(string(out), want+"\n") != 1 || (err != nil) != (skips > 2) {
+			t.Errorf("%d skips: exit %v, logs:\n%s", skips, err, out)
+		}
 	}
 }
