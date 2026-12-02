@@ -1,6 +1,6 @@
 """Python binary entry points for Gazelle-generated targets."""
 
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", _py_venv_binary = "py_venv_binary")
+load("@aspect_rules_py//py/unstable:defs.bzl", _py_venv_binary = "py_venv_binary")
 
 def py_venv_binary(name, main = None, **kwargs):
     """Builds a venv binary, defaulting its entry point to its sole source."""
