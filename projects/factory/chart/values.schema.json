@@ -806,6 +806,18 @@
         "metricsPort": {
           "$ref": "#/definitions/port"
         },
+        "goalAudit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["storage", "bucket"],
+          "properties": {
+            "storage": { "enum": ["local", "mirror", "bucket"] },
+            "bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+            }
+          }
+        },
         "goalReasons": {
           "type": "object",
           "additionalProperties": false,

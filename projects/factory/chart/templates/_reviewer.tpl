@@ -10,6 +10,17 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewerName" . }}
 {{- end }}
 
+{{/* "true" when the goal audit uses the Garage bucket (HOME-1160). */}}
+{{- define "factory.reviewerGoalBucket" -}}
+{{- $s := .Values.reviewer.goalAudit.storage -}}
+{{- if not (has $s (list "local" "mirror" "bucket")) -}}
+{{- fail "reviewer.goalAudit.storage must be local, mirror or bucket" -}}
+{{- end -}}
+{{- if ne $s "local" }}true{{ end -}}
+{{- end }}
+
+{{- define "factory.reviewerGoalSecret" -}}{{ include "factory.reviewerName" . }}-goal-audit-s3{{- end }}
+
 {{- define "factory.reviewerImage" -}}
 {{- $i := .Values.reviewer.image -}}
 {{- if $i.digest -}}{{ $i.repository }}@{{ $i.digest }}{{- else -}}{{ $i.repository }}:{{ $i.tag }}{{- end -}}
