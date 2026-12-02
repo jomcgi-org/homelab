@@ -14,14 +14,17 @@ flowchart LR
   health["health CronJob (HOME-260)"] -- "write health.json" --> hgarage[("Garage factory-health")]
   garage -- "rclone, every minute" --> r2[("R2 factory-public")]
   hgarage -- "copy health.json only" --> r2
+  warnings["scotland-connector warnings CronJob (HOME-1089)"] -- "write warnings.json" --> wgarage[("Garage weather-warnings")]
+  wgarage -- "copy warnings.json only" --> r2
   sources[("Garage stars-forecast and hikes")] -- "read-only, one mirror each, every 10 minutes, under its prefix" --> r2
   r2 --> cdn["factory-data.jomcgi.dev"]
 ```
 
 ## Values
 
-The chart has two `buckets:` entries in `chart/values.yaml`: `factory-public`
-with its mirror, and `factory-health` for the health publisher. The mirror
+The chart has three `buckets:` entries in `chart/values.yaml`: `factory-public`
+with its mirror, `factory-health` for the health publisher, and
+`weather-warnings`, which this release only reads. The mirror
 also lists the Garage buckets `stars-forecast` and `hikes` in
 `public.sources`. They render:
 
@@ -39,7 +42,7 @@ also lists the Garage buckets `stars-forecast` and `hikes` in
   its R2 Secret.
 
 Each root run copies every object except `manifest.json`, `health.json`,
-`stars-forecast/` and `hikes/` with
+`warnings.json`, `stars-forecast/` and `hikes/` with
 `Cache-Control: public, max-age=31536000, immutable`. Then it uploads the
 `manifest.json` that it saved before the copy, with
 `Cache-Control: public, max-age=60`. Only then does it delete the R2 objects
@@ -96,6 +99,13 @@ key out of the `factory-public` sync, and copies it to
 `Cache-Control: public, max-age=60`. The file is at most about 4 minutes old:
 2 minutes between writes, 1 minute between mirror runs and 60 s of cache.
 The mirrors stay the only writers to R2.
+
+`warnings.json` follows the same path. The scotland-connector warnings job
+writes Met Office regional warnings to Garage `weather-warnings` every minute
+with a write-only key from its own claim. The mirror copies the object to
+`https://factory-data.jomcgi.dev/warnings.json`, and the Scotland connector
+reads that R2 object. Joe approved public collection and publication of the
+warning text and links, with attribution, on 2026-12-02 (HOME-1089).
 
 The Worker check reads
 `/accounts/<account>/workers/scripts/jomcgi-site/deployments` with a

@@ -5,6 +5,7 @@ digest."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -420,16 +421,48 @@ def test_warning_collection_requires_opt_in() -> None:
         _render(
             ["config.r2Endpoint=https://example.invalid"], [_CHART_DIR / "values.yaml"]
         ),
-        _render(values=[_DEPLOY_VALUES, _FACTORY_VALUES]),
+        _render(values=[_DEPLOY_VALUES]),
     ):
         assert all(
-            doc["kind"] not in {"CronJob", "CiliumNetworkPolicy"} for doc in docs
+            doc["kind"] not in {"CronJob", "CiliumNetworkPolicy", "ConfigMap"}
+            for doc in docs
         )
-    job = _one(_render(["warningsProducer.enabled=true"]), "CronJob")
+
+
+def _warnings_job(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    (job,) = [d for d in docs if d["kind"] == "CronJob"]
+    return job
+
+
+@pytest.mark.parametrize(
+    "docs",
+    [
+        pytest.param(lambda: _render(["warningsProducer.enabled=true"]), id="chart"),
+        pytest.param(
+            lambda: _render(values=[_DEPLOY_VALUES, _FACTORY_VALUES]), id="factory"
+        ),
+    ],
+)
+def test_warning_producer_publishes_to_its_garage_claim(docs) -> None:
+    docs = docs()
+    job = _warnings_job(docs)
     pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
-    assert pod["containers"][0]["command"] == ["/usr/local/bin/warnings-producer"]
-    policy = _one(_render(["warningsProducer.enabled=true"]), "CiliumNetworkPolicy")
+    (container,) = pod["containers"]
+    assert container["command"] == ["/usr/local/bin/warnings-producer"]
+    assert container["args"] == ["--collect", "--publish"]
+    env = {e["name"]: e for e in container["env"]}
+    assert env["WARNINGS_KEY"]["value"] == "warnings.json"
+    secret = "scotland-connector-warnings-s3"
+    for key in (
+        "AWS_ENDPOINT_URL",
+        "AWS_REGION",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "BUCKET",
+    ):
+        assert env[key]["valueFrom"]["secretKeyRef"] == {"name": secret, "key": key}
+    policy = _one(docs, "CiliumNetworkPolicy")
     labels = job["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
     assert (
         policy["spec"]["endpointSelector"]["matchLabels"]
@@ -440,8 +473,56 @@ def test_warning_collection_requires_opt_in() -> None:
         {
             "toFQDNs": [{"matchName": "www.metoffice.gov.uk"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        },
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "garage",
+                        "app.kubernetes.io/name": "garage",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "3900", "protocol": "TCP"}]}],
+        },
+    ]
+    # The factory library's claim shape: garage-init grants only a claim whose
+    # name is the SHA-256 of "<namespace>/<secret>".
+    claim = _one(docs, "ConfigMap")
+    namespace = job["metadata"]["namespace"]
+    digest = hashlib.sha256(f"{namespace}/{secret}".encode()).hexdigest()
+    assert claim["metadata"]["name"] == f"garage-claim-{digest}"
+    assert claim["metadata"]["namespace"] == "garage"
+    assert claim["data"] == {
+        "namespace": namespace,
+        "secretName": secret,
+        "bucket": "weather-warnings",
+        "access": "write",
+    }
+    key = [d for d in docs if d["kind"] == "Secret" and d["metadata"]["name"] == secret]
+    assert len(key) == 1 and "data" not in key[0]
+    role = [d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == secret]
+    assert role[0]["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": [secret],
+            "verbs": ["get", "update"],
         }
     ]
+
+
+def test_warnings_bucket_override() -> None:
+    def env(overrides: list[str]) -> dict[str, Any]:
+        deployment = _one(_render(overrides), "Deployment")
+        container = deployment["spec"]["template"]["spec"]["containers"][0]
+        return {item["name"]: item.get("value") for item in container["env"]}
+
+    assert "STARS_WARNINGS_BUCKET" not in env([])
+    assert (
+        env(["config.warningsBucket=factory-public"])["STARS_WARNINGS_BUCKET"]
+        == "factory-public"
+    )
 
 
 def test_roadworks_consumer_is_explicitly_disabled():
