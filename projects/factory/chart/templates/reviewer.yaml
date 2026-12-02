@@ -41,7 +41,9 @@ data:
   config.yaml: |
     {{- $configYAML | nindent 4 }}
 ---
-# Private goal replies, retained for 14 days by the reviewer service.
+# Private goal replies, retained for 14 days by the reviewer service. With
+# reviewer.goalAudit.storage bucket no reviewer mounts it: it stays, bound,
+# for the copy Job and a rollback until a later change retires it.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -52,6 +54,11 @@ metadata:
   annotations:
     # Create with its consumer for WaitForFirstConsumer storage classes.
     argocd.argoproj.io/sync-wave: "1"
+    {{- if eq $c.goalAudit.storage "bucket" }}
+    # Its only consumer is the copy Job. A claim no pod mounts stays
+    # Pending on a fresh install and must not hold a sync (HOME-1152).
+    argocd.argoproj.io/ignore-healthcheck: "true"
+    {{- end }}
     {{- include "factory.keep" . | nindent 4 }}
 spec:
   accessModes: [ReadWriteOnce]
@@ -216,8 +223,10 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
+            {{- if ne $c.goalAudit.storage "bucket" }}
             - name: goal-audit
               mountPath: /var/lib/factory-reviewer
+            {{- end }}
             {{- if include "factory.reviewerGoalBucket" . }}
             - name: goal-audit-s3
               mountPath: /var/run/secrets/goal-audit-s3
@@ -247,9 +256,11 @@ spec:
         {{- if .Values.runbookRevert.enabled }}
         {{- include "runbook.ownerVolumes" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
         {{- end }}
+        {{- if ne $c.goalAudit.storage "bucket" }}
         - name: goal-audit
           persistentVolumeClaim:
             claimName: {{ $name }}-goal-audit
+        {{- end }}
         {{- if include "factory.reviewerGoalBucket" . }}
         # Optional: the pod starts before garage-init fills the key, and
         # kubelet projects the key files when it does (no restart).

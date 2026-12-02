@@ -312,7 +312,7 @@ def test_one_kept_identity_and_private_image() -> None:
             "name": "FACTORY_TASK_PIN_ACTOR_ISSUER",
             "value": "https://idp.ate-system.svc",
         },
-        {"name": "FACTORY_REVIEWER_GOAL_AUDIT", "value": "mirror"},
+        {"name": "FACTORY_REVIEWER_GOAL_AUDIT", "value": "bucket"},
     ]
     for probe in ("readinessProbe", "livenessProbe"):
         assert container[probe]["httpGet"] == {"path": "/healthz", "port": "metrics"}
@@ -358,11 +358,17 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
         claim["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
         == deploy["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
     )
+    # HOME-1160: the bucket store mounts no volume, so the reviewer runs
+    # on any node. The local and mirror stores still mount it.
+    assert "goal-audit" not in volumes and "goal-audit" not in mounts
+    mirror = _render(["reviewer.goalAudit.storage=mirror"])
+    mirror_volumes = {v["name"]: v for v in _pod(mirror, "factory-reviewer")["volumes"]}
+    mirror_mounts = {m["name"]: m for m in _reviewer(mirror)["volumeMounts"]}
     assert (
-        volumes["goal-audit"]["persistentVolumeClaim"]["claimName"]
+        mirror_volumes["goal-audit"]["persistentVolumeClaim"]["claimName"]
         == claim["metadata"]["name"]
     )
-    assert mounts["goal-audit"] == {
+    assert mirror_mounts["goal-audit"] == {
         "name": "goal-audit",
         "mountPath": "/var/lib/factory-reviewer",
     }
@@ -378,7 +384,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
             continue
         if workload["metadata"]["name"] == "factory-reviewer":
             continue
-        if workload["metadata"]["name"] == "factory-reviewer-goal-audit-copy-1":
+        if workload["metadata"]["name"] == "factory-reviewer-goal-audit-copy-2":
             continue  # The one-shot copy to the bucket (HOME-1160).
         if workload["kind"] == "CronJob":
             if workload["metadata"]["name"] == "factory-reviewer-goal-audit":
@@ -612,15 +618,23 @@ def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
     }
     container = _reviewer(docs)
     env = {e["name"]: e.get("value") for e in container["env"]}
-    assert env["FACTORY_REVIEWER_GOAL_AUDIT"] == "mirror"
+    assert env["FACTORY_REVIEWER_GOAL_AUDIT"] == "bucket"
     assert {
         "name": "goal-audit-s3",
         "mountPath": "/var/run/secrets/goal-audit-s3",
         "readOnly": True,
     } in container["volumeMounts"]
+    # Nothing ties the reviewer to a node: no claim, affinity or selector.
     assert "affinity" not in pod and "nodeSelector" not in pod
+    assert not any("persistentVolumeClaim" in v for v in pod["volumes"])
+    # The kept claim's only consumer is the copy Job, so its health must
+    # not hold a sync on a fresh install, where it stays Pending.
+    old_claim = _in(
+        docs, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit"
+    )["metadata"]["annotations"]
+    assert old_claim["argocd.argoproj.io/ignore-healthcheck"] == "true"
 
-    job = _in(docs, "Job", "factory", "factory-reviewer-goal-audit-copy-1")
+    job = _in(docs, "Job", "factory", "factory-reviewer-goal-audit-copy-2")
     annotations = job["metadata"]["annotations"]
     # A failed or slow copy never holds a sync or marks the app unhealthy.
     assert annotations["argocd.argoproj.io/ignore-healthcheck"] == "true"
@@ -628,6 +642,10 @@ def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
     # A finished Job stays, so ArgoCD does not recreate and rerun it.
     assert "ttlSecondsAfterFinished" not in job["spec"]
     assert job["spec"]["activeDeadlineSeconds"] == 3600
+    assert (
+        annotations["argocd.argoproj.io/sync-wave"]
+        == old_claim["argocd.argoproj.io/sync-wave"]
+    )
     template = job["spec"]["template"]
     jpod = template["spec"]
     (copy,) = jpod["containers"]
@@ -651,13 +669,13 @@ def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
         {"k8s:io.kubernetes.pod.namespace": "factory", **jlabels}
     )
     policy = _in(
-        docs, "CiliumNetworkPolicy", "factory", "factory-reviewer-goal-audit-copy-1"
+        docs, "CiliumNetworkPolicy", "factory", "factory-reviewer-goal-audit-copy-2"
     )["spec"]
     assert policy["endpointSelector"]["matchLabels"].items() <= jlabels.items()
     assert policy["egress"] == [_GARAGE_EGRESS]
     assert "ingress" not in policy
 
-    # local keeps the volume alone; bucket drops the copy Job.
+    # local keeps the volume alone; mirror reads it and keeps its health.
     assert not any(
         d["metadata"]["name"].startswith(
             ("garage-claim-", secret, "factory-reviewer-goal-audit-copy")
@@ -674,10 +692,15 @@ def test_goal_audit_moves_to_a_bucket_without_blocking_a_sync() -> None:
             "egress"
         ]
     )
-    bucket = _render(["reviewer.goalAudit.storage=bucket"])
-    assert not any(
-        d["kind"] == "Job" and "copy" in d["metadata"]["name"] for d in bucket
+    mirror = _render(["reviewer.goalAudit.storage=mirror"])
+    mirror_claim = _in(
+        mirror, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit"
     )
+    assert (
+        "argocd.argoproj.io/ignore-healthcheck"
+        not in mirror_claim["metadata"]["annotations"]
+    )
+    assert _in(mirror, "Job", "factory", "factory-reviewer-goal-audit-copy-2")
     with pytest.raises(RuntimeError):
         _render(["reviewer.goalAudit.storage=nfs"])
 

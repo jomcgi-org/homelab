@@ -1001,8 +1001,10 @@ from first receipt. `reviewer.goalAudit.storage` selects the store
   one-shot Job `factory-reviewer-goal-audit-copy-1` mounts the volume
   read-only, copies what the bucket lacks, and logs the counts. Its health
   is ignored, so it never holds a sync.
-- `bucket`: the bucket alone, through a Garage claim. The reviewer has no
-  volume and runs on any node. It prunes the bucket every hour.
+- `bucket` (the chart default): the bucket alone, through a Garage claim.
+  The reviewer has no volume and runs on any node. It prunes the bucket
+  every hour. The copy Job `factory-reviewer-goal-audit-copy-2` makes one
+  last pass from the kept volume after the switch.
 
 Object keys and retention are in `reviewer/review/audit_bucket.go`. A
 missing bucket key fails goal checks as unavailable and never stops the

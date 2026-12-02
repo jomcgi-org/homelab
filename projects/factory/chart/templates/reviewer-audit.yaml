@@ -95,8 +95,10 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress: []
   egress: []
-{{- if eq $c.goalAudit.storage "mirror" }}
-{{- $copy := printf "%s-copy-1" $name }}
+{{- if ne $c.goalAudit.storage "local" }}
+{{- /* -2 reruns the copy once after the switch to bucket: it picks up any
+write the mirror missed before the reviewer left the volume. */}}
+{{- $copy := printf "%s-copy-2" $name }}
 ---
 # The one-shot copy of the goal audit volume to the bucket (HOME-1160). It
 # mounts the RWO volume read-only, so it runs on the volume's node beside the
@@ -114,7 +116,8 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    # With the claim, so it is the claim's consumer on a fresh install.
+    argocd.argoproj.io/sync-wave: "1"
     argocd.argoproj.io/ignore-healthcheck: "true"
     # A Job's pod template is immutable; a new image replaces the Job.
     argocd.argoproj.io/sync-options: Replace=true,Force=true

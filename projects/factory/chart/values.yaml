@@ -1720,11 +1720,12 @@ reviewer:
   # pins the reviewer to that volume's node. mirror: the volume stays the
   # source, every write is also made to the Garage bucket, and a one-shot
   # Job copies the volume to the bucket and checks the counts. bucket: the
-  # bucket alone. A Garage claim (garage-init fills its key Secret) gives
+  # bucket alone; the reviewer mounts no volume and runs on any node, and
+  # the copy Job makes a last pass from the kept volume. A Garage claim (garage-init fills its key Secret) gives
   # the key; an empty key fails goal checks as unavailable and never stops
   # the reviewer.
   goalAudit:
-    storage: mirror
+    storage: bucket
     bucket: factory-reviewer-goal-audit
   resources:
     requests:
