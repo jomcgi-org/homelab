@@ -918,6 +918,11 @@
               "issueTitle",
               "instructions"
             ],
+            "dependencies": {
+              "maxPerDay": ["maxPerWeek", "maxDelegatedPerDay"],
+              "maxPerWeek": ["maxPerDay", "maxDelegatedPerDay"],
+              "maxDelegatedPerDay": ["maxPerDay", "maxPerWeek"]
+            },
             "properties": {
               "name": { "type": "string", "minLength": 1 },
               "namespace": {
@@ -953,6 +958,9 @@
               "cooldown": { "type": "string", "minLength": 1 },
               "perRun": { "type": "integer", "minimum": 1, "maximum": 4 },
               "batchSize": { "type": "integer", "minimum": 0, "maximum": 100 },
+              "maxPerDay": { "type": "integer", "minimum": 1 },
+              "maxPerWeek": { "type": "integer", "minimum": 1 },
+              "maxDelegatedPerDay": { "type": "integer", "minimum": 1 },
               "issueTitle": { "type": "string", "minLength": 1 },
               "instructions": { "type": "string", "minLength": 1 },
               "cron": {

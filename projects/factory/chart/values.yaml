@@ -1537,6 +1537,8 @@ connector:
   # trigger and never runs; setting only one fails the render.
   # Optional `inputs: [delivery-metrics]` appends the connector's delivery
   # metrics snapshot to the task as quoted data (connector/planner.md).
+  # Optional maxPerDay, maxPerWeek and maxDelegatedPerDay, set together, give
+  # an entry its own proposal caps in place of the shared ones.
   plannerSchedules:
     - name: triage
       namespace: homelab:factory
