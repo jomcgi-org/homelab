@@ -43,20 +43,15 @@ spec:
               - matchName: github.com
               - matchPattern: "*.githubusercontent.com"
               - matchName: helm.cilium.io
-              - matchName: cloudnative-pg.github.io
-              - matchName: charts.external-secrets.io
               - matchName: prometheus-community.github.io
               - matchName: ghcr.io
     - toFQDNs:
-        # This repository, and GitHub release assets (the CloudNativePG
-        # chart archive downloads redirect there).
+        # This repository and GitHub release assets.
         - matchName: github.com
         - matchPattern: "*.githubusercontent.com"
         # The Helm chart repositories in use. Add a source in the change that
         # first syncs from it.
         - matchName: helm.cilium.io
-        - matchName: cloudnative-pg.github.io
-        - matchName: charts.external-secrets.io
         - matchName: prometheus-community.github.io
         # This repository's published OCI charts; blobs come from
         # pkg-containers.githubusercontent.com, matched above.
