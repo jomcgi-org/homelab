@@ -20,6 +20,20 @@ groups:
           graph: 'node:ate_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
           threshold: "0.85"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/nodes/cap-ate.sh"
+      # A Garage node can keep its TCP probes green while its metadata DB
+      # fails every request (2026-12-02: LMDB MDB_BAD_DBI on garage-1 gave
+      # 500s for 2.5 h until the process crashed). Alert on its S3 5xx rate.
+      - alert: GarageS3ServerErrors
+        expr: sum by (pod, node) (rate(api_s3_error_counter{job="garage", status_code=~"5.."}[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.pod }} on {{ $labels.node }} returns {{ $value | humanize }} S3 5xx/s'
+          action: "Read the pod's log for DB errors. If it shows MDB_BAD_DBI, delete the pod so it restarts."
+          graph: 'sum by (pod) (rate(api_s3_error_counter{job="garage", status_code=~"5..", pod={{ printf "%q" $labels.pod }}}[5m]))'
+          threshold: "0.05"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/garage/resources/garage.yaml"
       # cAdvisor reports each container's writable layer (device overlay_*)
       # with the usage of the filesystem under it: the one that holds
       # containerd's images and layers. k3s keeps containerd, the kubelet
