@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -1170,6 +1171,11 @@ func failedConclusion(c string) bool {
 	return false
 }
 
+// failureKey excludes check-run IDs and links that change on every rerun.
+func failureKey(details ...string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q", details))))
+}
+
 type candidate struct {
 	ci      bool // A required GitHub check or status other than the reviewer.
 	ev      store.ReviewEvent
@@ -1282,7 +1288,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 		cands = append(cands, candidate{
 			ev: store.ReviewEvent{
 				NodeID: c.NodeID, CommitSHA: c.HeadSHA, Author: "app/" + strconv.FormatInt(c.AppID, 10),
-				Kind: store.EventCheckFailed, Source: c.Name,
+				Kind: store.EventCheckFailed, Source: c.Name, FailureKey: failureKey(c.Conclusion, c.Title, c.Summary),
 			},
 			ci:      p.ReviewerCheck == nil || c.Name != p.ReviewerCheck.Name,
 			trusted: trusted,
@@ -1308,7 +1314,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 		}
 		cands = append(cands, candidate{
 			ev: store.ReviewEvent{
-				NodeID: st.NodeID, CommitSHA: st.SHA, Author: st.Creator, Kind: store.EventStatusFailed, Source: st.Context,
+				NodeID: st.NodeID, CommitSHA: st.SHA, Author: st.Creator, Kind: store.EventStatusFailed, Source: st.Context, FailureKey: failureKey(st.State, st.Description, st.URL),
 			},
 			ci:      p.ReviewerCheck == nil || st.Context != p.ReviewerCheck.Name,
 			trusted: trusted,
@@ -1333,11 +1339,6 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	selected := make(map[[2]string]bool) // All acting candidates share the current head.
 	var record, acting, sameSource []*candidate
 	var rebase, noProgress bool
-	reviewerName := ""
-	if p.ReviewerCheck != nil {
-		reviewerName = p.ReviewerCheck.Name
-	}
-	var checkedTree bool
 	for i := range cands {
 		c := &cands[i]
 		if seen[c.ev.NodeID] {
@@ -1356,14 +1357,15 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 				return false, err
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
-			if c.ci && !checkedTree && d.HeadTree != "" {
-				noProgress, err = e.st.RepeatedCIFailure(ctx, wi.ID, pr.ID, d.HeadTree, reviewerName)
+			var repeated bool
+			if c.ci && d.HeadTree != "" {
+				repeated, err = e.st.RepeatedCIFailure(ctx, wi.ID, d.HeadTree, c.ev)
 				if err != nil {
 					return false, err
 				}
-				checkedTree = true
 			}
-			if c.ci && noProgress {
+			if repeated {
+				noProgress = true
 				c.ev.Disposition = store.EventNoProgress
 			} else if done {
 				c.ev.Disposition = store.EventDuplicate
@@ -1446,7 +1448,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 		if noProgress {
 			_, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/no-progress/%d/%s", pr.ID, d.HeadTree), 0, "",
-				commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf("Required CI failed again on unchanged tree %s for PR #%d. Further CI-fix rounds on this tree are paused.", short(d.HeadTree), pr.Number)})
+				commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf("Required CI failed again on unchanged tree %s for PR #%d. Duplicate feedback for this failure was suppressed.", short(d.HeadTree), pr.Number)})
 			if err != nil {
 				return err
 			}

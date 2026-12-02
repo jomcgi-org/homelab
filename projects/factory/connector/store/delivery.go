@@ -248,6 +248,7 @@ type ReviewEvent struct {
 	CommitSHA     string
 	Author        string
 	Kind          string
+	FailureKey    string
 	// Source is the reviewer login or the check or status name.
 	Source      string
 	Disposition string
@@ -313,12 +314,12 @@ func (s *Store) ActedOn(ctx context.Context, prID int64, commit, kind, source st
 // RecordEvent records a new event or resolves a previously round-limited event.
 func (s *Store) RecordEvent(ctx context.Context, q Querier, ev ReviewEvent) (changed bool, err error) {
 	res, err := q.ExecContext(ctx, `
-		INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, source, disposition, round_run_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, 0))
+		INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, source, disposition, round_run_id, failure_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, 0), $9)
 		ON CONFLICT (github_node_id) DO UPDATE SET
 			disposition = excluded.disposition, round_run_id = excluded.round_run_id
 		WHERE review_event.disposition = 'round_limit' AND excluded.disposition <> 'round_limit'`,
-		ev.PullRequestID, ev.NodeID, ev.CommitSHA, ev.Author, ev.Kind, ev.Source, ev.Disposition, ev.RoundRunID)
+		ev.PullRequestID, ev.NodeID, ev.CommitSHA, ev.Author, ev.Kind, ev.Source, ev.Disposition, ev.RoundRunID, ev.FailureKey)
 	if err != nil {
 		return false, err
 	}
@@ -543,16 +544,16 @@ func (s *Store) RouteReviewRound(ctx context.Context, q Querier, id int64, contr
 }
 
 // RepeatedCIFailure reports whether the previous round saw this tree and a
-// required CI failure has already started a round on it for this PR.
-func (s *Store) RepeatedCIFailure(ctx context.Context, workID, prID int64, tree, reviewer string) (bool, error) {
+// matching CI failure has already started a round on it for this PR.
+func (s *Store) RepeatedCIFailure(ctx context.Context, workID int64, tree string, ev ReviewEvent) (bool, error) {
 	var repeated bool
 	err := s.DB.QueryRowContext(ctx, `
  SELECT coalesce((SELECT round_head_tree = $3 FROM run
      WHERE work_item_id=$1 AND trigger IN ('review','split','rebase','recut')
      ORDER BY created_at DESC,id ASC LIMIT 1), false)
  AND EXISTS (SELECT FROM review_event ev JOIN run r ON r.id=ev.round_run_id
-     WHERE ev.pull_request_id=$2 AND r.round_head_tree=$3 AND ev.kind IN ('check_failed','status_failed')
-       AND ev.author <> 'factory-connector' AND ev.source <> $4)`, workID, prID, tree, reviewer).Scan(&repeated)
+     WHERE ev.pull_request_id=$2 AND r.round_head_tree=$3 AND ev.kind=$4 AND ev.source=$5 AND ev.author=$6
+       AND ev.disposition='acted' AND ev.failure_key=$7)`, workID, ev.PullRequestID, tree, ev.Kind, ev.Source, ev.Author, ev.FailureKey).Scan(&repeated)
 	return repeated, err
 }
 

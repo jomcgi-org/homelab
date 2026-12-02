@@ -5031,6 +5031,8 @@ func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
 func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.MaxReviewRounds = 4
+	policy := &v.cfg.Bindings[0].Review
+	policy.RequiredChecks = append(policy.RequiredChecks, dispatch.Check{Name: "lint", AppID: 100})
 	v.delivered()
 	pr := v.gh.byNumber(1)
 	pr.tree = "tree-a"
@@ -5080,5 +5082,18 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	v.poll()
 	if len(v.rounds()) != 3 {
 		t.Fatal("reviewer check on unchanged tree did not start its own round")
+	}
+
+	v.gh.push("factory/HL-7", "sha-5", "fix: edit message")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-5", "lint", 100, "failure")
+	v.gh.check("sha-5", "test", 100, "failure")
+	v.gh.summarize("sha-5", "test", "invalid commit message")
+	v.poll()
+	rounds := v.rounds()
+	if len(rounds) != 4 || !strings.Contains(rounds[3].Prompt, "invalid commit message") || !strings.Contains(rounds[3].Prompt, `Check "lint"`) {
+		t.Fatalf("new failures on unchanged tree: %v", rounds)
 	}
 }
