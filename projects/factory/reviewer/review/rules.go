@@ -171,6 +171,9 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 		case !tree.Has(p):
 			return false, nil
 		case reads >= MaxRuleFiles:
+			if len(chain) > 0 {
+				r.Notes = append(r.Notes, fmt.Sprintf("%s was skipped at the %d-file limit.", p, MaxRuleFiles))
+			}
 			r.Unchecked++
 			return true, nil
 		}
@@ -189,7 +192,7 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 		loaded[p] = true
 		incs := includes(string(b))
 		if len(incs) > maxIncludesEach {
-			r.Notes = append(r.Notes, fmt.Sprintf("%s includes %d files; only the first %d were read.", p, len(incs), maxIncludesEach))
+			r.Notes = append(r.Notes, fmt.Sprintf("%s includes %d files; only the first %d were read. Skipped: %q.", p, len(incs), maxIncludesEach, incs[maxIncludesEach:]))
 			incs = incs[:maxIncludesEach]
 		}
 		for _, inc := range incs {
