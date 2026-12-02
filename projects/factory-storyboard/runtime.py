@@ -32,6 +32,8 @@ STATES = {
     "stopped": "Stopped",
 }
 
+TRACKER_CLOSED = {"completed": "Shipped", "canceled": "Stopped"}
+
 
 def timestamp(value):
     if isinstance(value, str):
@@ -130,10 +132,19 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
             sources += [pr["title"] or "" for pr in prs]
             sources += [review_findings(v["title"], v["summary"]) for v in verdicts]
     texts = public_texts(sources, users, scan)
+    # A closed tracker issue settles a work item the connector still holds
+    # open, such as an activation follow-up that needs no PR.
+    closed = {
+        c["id"]: TRACKER_CLOSED[c["stateType"]]
+        for c in project.get("columns", [])
+        if c.get("stateType") in TRACKER_CLOSED
+    }
     rows, issues, sessions, summaries = [], {}, {}, []
     for index, (item, row, messages, prs, verdicts) in enumerate(eligible):
         issue_key = row["issue_key"]
         state = STATES[row["state"]]
+        if state not in ("Shipped", "Stopped"):
+            state = closed.get(item.get("columnId"), state)
         start = offsets[index]
         title, description = texts[start : start + 2]
         if title is None or description is None:

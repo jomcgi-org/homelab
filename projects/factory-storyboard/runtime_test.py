@@ -198,6 +198,36 @@ def test_normal_session_publishes_by_default(monkeypatch):
     validate(docs)
 
 
+def test_closed_tracker_column_settles_an_open_work_item(monkeypatch):
+    # An activation follow-up stays in review at the connector with no PR.
+    # Its tracker column decides once the issue is Done or Canceled.
+    Store(monkeypatch, [(i, f"s{i}", "t", FINISHED, "Observed") for i in (4, 5, 6)])
+    project = dict(
+        PROJECT,
+        columns=[
+            dict(id=3, stateType="started"),
+            dict(id=4, stateType="completed"),
+            dict(id=5, stateType="canceled"),
+        ],
+    )
+    items = board((4, 1, []), (5, 1, []), (6, 1, []))
+    for item, column in zip(items, (4, 5, 3)):
+        item["columnId"] = column
+    docs = runtime.documents(None, "HOME", project, items, no_secrets)
+    _, _, issues, sessions = docs
+    assert {k: v["state"] for k, v in issues.items()} == {
+        "HOME-4": "Shipped",
+        "HOME-5": "Stopped",
+        "HOME-6": "In review",
+    }
+    assert sorted(s["state"] for s in sessions.values()) == [
+        "In review",
+        "Shipped",
+        "Stopped",
+    ]
+    validate(docs)
+
+
 def test_secret_scan_withholds_matching_turns_and_issue_text(monkeypatch, caplog):
     Store(
         monkeypatch,
