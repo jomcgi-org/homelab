@@ -20,6 +20,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -28,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import prompts
-from .agent import Backend, parse_test_file, parse_xml_tag
+from .agent import AgentError, Backend, parse_test_file, parse_xml_tag
 
 TEST_TIMEOUT_S = 600
 _ENV_KEEP = {
@@ -138,15 +139,15 @@ def _validate(raw: dict, scope: Scope) -> dict | None:
 def parse_candidates(text: str, scope: Scope) -> list[dict]:
     block = parse_xml_tag(text, "findings")
     if block is None:
-        log("find agent emitted no <findings> tag")
-        return []
+        raise AgentError("find agent emitted no <findings> tag")
     try:
         items = json.loads(block)
     except json.JSONDecodeError as e:
-        log(f"find agent emitted bad JSON: {e}")
-        return []
+        raise AgentError(f"find agent emitted bad JSON: {e}") from e
+    if not isinstance(items, list):
+        raise AgentError("find agent <findings> is not a JSON array")
     out = []
-    for raw in items if isinstance(items, list) else []:
+    for raw in items:
         cand = _validate(raw, scope) if isinstance(raw, dict) else None
         if cand is None:
             log("dropped a candidate that breaks the record contract")
@@ -168,36 +169,65 @@ def _test_env(home: str) -> dict[str, str]:
     return env
 
 
+def _run(command: str, cwd: str, env: dict[str, str]) -> tuple[int | None, str]:
+    """Run ``command`` in its own process group. rc is None on a timeout."""
+    proc = subprocess.Popen(
+        ["bash", "-c", command],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, _ = proc.communicate(timeout=TEST_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, _ = proc.communicate()
+        return None, out[-4000:]
+    return proc.returncode, out[-4000:]
+
+
 def rerun_test(
     scope: Scope, test_path: str, content: str, command: str, work: str
 ) -> tuple[bool, str]:
-    """Run the grader's test in a pristine snapshot. Returns (passed, output)."""
+    """Run the grader's test in pristine snapshots. Returns (passed, output).
+
+    The test must exit 0 with the test file present, and the same command
+    must fail without it. The second run is the negative control: it stops a
+    command such as `true` from passing.
+    """
     rel = PurePosixPath(test_path)
     if rel.is_absolute() or ".." in rel.parts or not rel.parts:
         return False, f"test path {test_path!r} is outside the snapshot"
-    snap = snapshot(scope.repo, scope.head, tempfile.mkdtemp(dir=work, prefix="rerun-"))
-    target = Path(snap, *rel.parts)
-    if target.exists():
-        return False, f"test path {test_path!r} overwrites a file at {scope.head}"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content)
-    home = tempfile.mkdtemp(dir=work, prefix="home-")
-    try:
-        proc = subprocess.run(
-            ["bash", "-c", command],
-            cwd=snap,
-            env=_test_env(home),
-            capture_output=True,
-            text=True,
-            timeout=TEST_TIMEOUT_S,
-            check=False,
+    for with_test in (True, False):
+        snap = snapshot(
+            scope.repo, scope.head, tempfile.mkdtemp(dir=work, prefix="rerun-")
         )
-    except subprocess.TimeoutExpired:
-        return False, f"test timed out after {TEST_TIMEOUT_S}s"
-    finally:
-        shutil.rmtree(snap, ignore_errors=True)
-    output = (proc.stdout + proc.stderr)[-4000:]
-    return proc.returncode == 0, output
+        home = tempfile.mkdtemp(dir=work, prefix="home-")
+        try:
+            target = Path(snap, *rel.parts)
+            if target.exists():
+                return (
+                    False,
+                    f"test path {test_path!r} overwrites a file at {scope.head}",
+                )
+            if with_test:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+            rc, output = _run(command, snap, _test_env(home))
+        finally:
+            shutil.rmtree(snap, ignore_errors=True)
+            shutil.rmtree(home, ignore_errors=True)
+        if rc is None:
+            return False, f"test timed out after {TEST_TIMEOUT_S}s"
+        if with_test and rc != 0:
+            return False, output
+        if not with_test and rc == 0:
+            return False, "the command passes without the test file"
+    return True, output
 
 
 def verify(cand: dict, scope: Scope, backend: Backend, work: str) -> dict | None:
@@ -210,7 +240,10 @@ def verify(cand: dict, scope: Scope, backend: Backend, work: str) -> dict | None
         text = backend("grade", prompt, snap, "verdict")
     finally:
         shutil.rmtree(snap, ignore_errors=True)
-    verdict = (parse_xml_tag(text, "verdict") or "").upper()
+    verdict = parse_xml_tag(text, "verdict")
+    if verdict is None:
+        raise AgentError(f"{cand['fingerprint']}: grader emitted no <verdict> tag")
+    verdict = verdict.upper()
     test = parse_test_file(text)
     command = parse_xml_tag(text, "test_command")
     if not verdict.startswith("PASS") or not test or not command:
@@ -218,7 +251,7 @@ def verify(cand: dict, scope: Scope, backend: Backend, work: str) -> dict | None
         return None
     passed, output = rerun_test(scope, test[0], test[1], command, work)
     if not passed:
-        log(f"{cand['fingerprint']}: reproducing test failed in a fresh snapshot")
+        log(f"{cand['fingerprint']}: reproducing test did not verify")
         log(output[-1000:])
         return None
     log(f"{cand['fingerprint']}: verified")

@@ -7,6 +7,7 @@ commit into a cache and loads the chosen plugins with `--plugin-dir`.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -36,8 +37,16 @@ def fetch(dest: str | None = None, commit: str = SKILLS_COMMIT) -> Path:
         have = subprocess.run(
             [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=False
         ).stdout.strip()
-        if have == commit:
+        dirty = subprocess.run(
+            [*git, "status", "--porcelain", "--ignored"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if have == commit and not dirty:
             return root
+        # A changed or wrong checkout is not the pinned skills: fetch again.
+        shutil.rmtree(root)
     root.mkdir(parents=True, exist_ok=True)
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run(

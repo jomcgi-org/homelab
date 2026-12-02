@@ -19,13 +19,24 @@ flowchart LR
 Each snapshot is a `git archive` of the head commit in a temporary directory.
 No agent writes to the repository, and records hold no test code. A candidate
 becomes a record only when the grader says PASS and the harness run of the
-grader's test exits 0.
+grader's test exits 0. As a negative control, the same command must fail in
+a copy without the test file.
 
 ## Run
 
 The harness runs inside the private Claude+mandoline Harness image
 (`projects/factory/harness/claude`). That pod is the gVisor sandbox. Set
-`INTSEC_SANDBOX=1` there, so the agents run with `bypassPermissions`.
+`INTSEC_SANDBOX=1` there, so the agents run with `bypassPermissions`. Any
+other value keeps the auto permission mode.
+
+`--repo` must be a throwaway clone. The agents run with
+`bypassPermissions` and Bash, so they can write outside their snapshot,
+including to that clone. The agents get an allowlisted environment: the model
+credential and endpoint, proxy and CA settings, `PATH`, `HOME` and the Go
+toolchain variables.
+
+If an agent call fails, or an agent output has no `<findings>` or `<verdict>`
+tag, the CLI exits 1 and writes no records. An empty array means a clean run.
 
 ```bash
 python3 -m intsec_harness --repo . --range BASE..HEAD \
