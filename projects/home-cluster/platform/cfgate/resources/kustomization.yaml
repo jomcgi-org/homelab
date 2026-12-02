@@ -20,8 +20,8 @@ images:
   # cfgate-system. Built by .github/workflows/cfgate-factory-image.yml.
   - name: ghcr.io/cfgate/cfgate
     newName: ghcr.io/jomcgi-org/homelab/cfgate-factory
-    newTag: TAG_PLACEHOLDER
-    digest: DIGEST_PLACEHOLDER
+    newTag: 0.2.0-alpha.11-factory-3e02904da1b9
+    digest: sha256:b86cfc6ce2747d27718adcffa5095a68c6113ab48c4867d5a5230139847831a3
 
 patches:
   # The tunnel Gateway and Cloudflare credentials both live in cfgate-system.
