@@ -36,6 +36,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "intsec-sync" -}}
 {{- fail "intsec-sync is reserved for Semgrep" -}}
 {{- end -}}
+{{- if eq (lower .username) "homelab-intsec" -}}
+{{- fail "homelab-intsec is reserved for the weekly INTSEC audit" -}}
+{{- end -}}
 {{- if eq (lower .username) "factory-reviewer" -}}
 {{- fail "factory-reviewer is reserved for the chart's read-only reviewer identity" -}}
 {{- end -}}
@@ -50,8 +53,15 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if .Values.semgrepSync.enabled -}}
 {{- $agents = append $agents (dict "username" "intsec-sync" "name" "factory-semgrep-sync") -}}
 {{- end -}}
+{{- /* INTSEC only, with create and comment (files/itsaplan/bootstrap.py, INTSEC_AGENTS). */ -}}
+{{- if .Values.intsecAudit.enabled -}}
+{{- $agents = append $agents (dict "username" (include "factory.intsecAuditAgentKey" .) "name" "Weekly INTSEC audit") -}}
+{{- end -}}
 {{- toJson $agents -}}
 {{- end -}}
+
+{{/* The itsaplan agent of the weekly INTSEC audit (HOME-235). */}}
+{{- define "factory.intsecAuditAgentKey" -}}homelab-intsec{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
 {{- define "factory.itsaplanKeep" -}}

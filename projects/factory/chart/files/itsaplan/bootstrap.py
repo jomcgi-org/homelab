@@ -689,6 +689,17 @@ def ensure_coordinator_permissions(session, team_id, agent, key):
     )
 
 
+# The agents granted INTSEC only, never the bootstrap project: their role,
+# its work_items actions and the label they file with. The Semgrep sync
+# creates through its own route, so it reads only. The weekly audit job
+# (HOME-235) creates issues and comments; itsaplan checks work_items edit
+# for a comment.
+INTSEC_AGENTS = {
+    "intsec-sync": ("INTSEC sync", ("read",), "semgrep"),
+    "homelab-intsec": ("INTSEC audit", ("read", "create", "edit"), "intsec"),
+}
+
+
 def ensure_agents(session, team_id, project_id):
     """Create or repair every configured agent; return them by username."""
     ready = {}
@@ -702,23 +713,32 @@ def ensure_agents(session, team_id, project_id):
         a["username"] == "intsec-sync" for a in CONFIG["agents"]
     ):
         ensure_scoped_role(session, team_id, "INTSEC sync", ("read",))
+    # A disabled audit job keeps its agent, so drop its role to read.
+    if "homelab-intsec" in existing and not any(
+        a["username"] == "homelab-intsec" for a in CONFIG["agents"]
+    ):
+        ensure_scoped_role(
+            session, team_id, INTSEC_AGENTS["homelab-intsec"][0], ("read",)
+        )
     for want in CONFIG["agents"]:
         username = want["username"]
         read_only = want.get("readOnly") is True
-        sync = username == "intsec-sync"
+        intsec = INTSEC_AGENTS.get(username)
+        sync = intsec is not None
         if read_only and (sync or username == coordinator):
             raise SystemExit(f"{username} cannot be a readOnly agent")
         restricted = read_only or sync
         target_key = "INTSEC" if sync else CONFIG["project"]["key"]
         target_id = project_id
         if sync:
+            role_name, actions, label = intsec
             setup = session.call("GET", "/projects/INTSEC")
             target_id = setup["project"]["id"]
             if setup["project"]["teamId"] != team_id:
                 raise SystemExit("INTSEC belongs to another team")
-            if not any(label["name"] == "semgrep" for label in setup["labels"]):
-                session.call("POST", "/projects/INTSEC/labels", {"name": "semgrep"})
-            role_id = ensure_scoped_role(session, team_id, "INTSEC sync", ("read",))
+            if not any(entry["name"] == label for entry in setup["labels"]):
+                session.call("POST", "/projects/INTSEC/labels", {"name": label})
+            role_id = ensure_scoped_role(session, team_id, role_name, actions)
         elif read_only:
             role_id = ensure_scoped_role(session, team_id, READ_ONLY_ROLE, ("read",))
         name = os.environ["AGENT_SECRET_PREFIX"] + username

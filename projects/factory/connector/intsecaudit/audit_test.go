@@ -1,0 +1,178 @@
+package intsecaudit
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+const (
+	base = "1111111111111111111111111111111111111111"
+	head = "2222222222222222222222222222222222222222"
+)
+
+func testConfig() Config {
+	return Config{
+		AgentNamespace: "factory-intsec",
+		AgentName:      "intsec-audit",
+		AgentKey:       "homelab-intsec",
+		Project:        "INTSEC",
+		Label:          "intsec",
+		Repository:     "https://github.com/jomcgi-org/homelab",
+		Branch:         "main",
+		Model:          "claude-mythos-5-2",
+		DiffRoots:      []string{"projects", ".github"},
+		Rotation:       []string{"projects/factory/broker", "projects/factory/connector"},
+		RunTimeout:     "8h",
+		MaxNewIssues:   2,
+	}
+}
+
+func record(fp, severity string) map[string]any {
+	return map[string]any{
+		"fingerprint": fp, "title": "Ping @joe now", "severity": severity,
+		"confidence": "high", "bug_class": "authz", "location": "projects/a.go:12",
+		"commit": head, "range": base + ".." + head, "subsystem": "projects/factory/broker",
+		"trace":        []string{"a.go:12 - x"},
+		"verification": map[string]any{"test_command": "go test ./x"},
+	}
+}
+
+func resultLine(t *testing.T, records ...map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"version": 1, "base": base, "head": head,
+		"subsystem": "projects/factory/broker", "records": records,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resultPrefix + string(b)
+}
+
+func TestConfigRejectsShellText(t *testing.T) {
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.Rotation = []string{"projects; curl x"} },
+		func(c *Config) { c.DiffRoots = []string{"-rf"} },
+		func(c *Config) { c.Model = "m'odel" },
+		func(c *Config) { c.Repository = "https://example.com/a/b" },
+		func(c *Config) { c.Rotation = []string{"../etc"} },
+		func(c *Config) { c.Rotation = nil },
+	} {
+		c := testConfig()
+		mutate(&c)
+		if _, err := c.Validate(); err == nil {
+			t.Errorf("config %+v validated", c)
+		}
+	}
+	c := testConfig()
+	if _, err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseResultChecksTheEnvelope(t *testing.T) {
+	line := resultLine(t, record("intsec:projects/a.go:authz", "high"))
+	env, err := ParseResult("Done.\n"+line+"\n", "projects/factory/broker", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.Head != head || len(env.Records) != 1 || env.Records[0].Fingerprint != "intsec:projects/a.go:authz" {
+		t.Fatalf("envelope %+v", env)
+	}
+	for name, answer := range map[string]string{
+		"failed":          "INTSEC-FAILED",
+		"none":            "the audit found nothing",
+		"two":             line + "\n" + line,
+		"other subsystem": line,
+		"bad record":      resultLine(t, record("intsec:a b:authz", "high")),
+		"bad severity":    resultLine(t, record("intsec:projects/a.go:authz", "severe")),
+		"trailing":        line + " {}",
+	} {
+		want := "projects/factory/broker"
+		if name == "other subsystem" {
+			want = "projects/factory/connector"
+		}
+		if _, err := ParseResult(answer, want, base); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+	if _, err := ParseResult(line, "projects/factory/broker", head); err == nil {
+		t.Error("a base other than the cursor parsed")
+	}
+}
+
+func TestFindingQuotesModelText(t *testing.T) {
+	r := record("intsec:projects/a.go:authz", "critical")
+	r["impact"] = "line one\n```\n## Not a heading @joesessions"
+	env, err := ParseResult(resultLine(t, r), "projects/factory/broker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := NewFinding(env.Records[0])
+	if f.Priority != "urgent" || f.Title != "INTSEC critical authz: projects/a.go" {
+		t.Fatalf("finding %+v", f)
+	}
+	if strings.Contains(f.Description, "@") {
+		t.Errorf("description holds a literal @:\n%s", f.Description)
+	}
+	lines := strings.Split(strings.TrimRight(f.Description, "\n"), "\n")
+	for _, l := range lines[4:] {
+		if !strings.HasPrefix(l, "    ") {
+			t.Errorf("model text left the indented block: %q", l)
+		}
+	}
+	if fp, ok := FindingFingerprint(f.Description); !ok || fp != "intsec:projects/a.go:authz" {
+		t.Errorf("marker round trip: %q %v", fp, ok)
+	}
+}
+
+func TestFingerprintIsOpaque(t *testing.T) {
+	// A new part, such as a function name, needs no change here.
+	for _, fp := range []string{"intsec:a/b.go:authz", "intsec:a/b.go:Serve:authz"} {
+		if !ValidFingerprint(fp) {
+			t.Errorf("%q rejected", fp)
+		}
+	}
+	for _, fp := range []string{"", "a/b.go:authz", "intsec:a b:authz", "intsec:a\n:authz"} {
+		if ValidFingerprint(fp) {
+			t.Errorf("%q accepted", fp)
+		}
+	}
+	if _, ok := FindingFingerprint("Semgrep finding ID: x\n" + findingMarker + `"intsec:a:b"`); ok {
+		t.Error("a marker after the first line counted")
+	}
+}
+
+func TestCursorRoundTrip(t *testing.T) {
+	body := CursorComment(Cursor{Head: head, Next: 3}, "projects/x", 2, 1, 0)
+	c, ok := ParseCursor(body)
+	if !ok || c.Head != head || c.Next != 3 {
+		t.Fatalf("cursor %+v %v", c, ok)
+	}
+	for _, bad := range []string{"", "note\n" + body, cursorMarker + "head=abc next=1", cursorMarker + "head=" + head + " next=-1"} {
+		if _, ok := ParseCursor(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
+
+func TestPromptHoldsOnlyCheckedValues(t *testing.T) {
+	c := testConfig()
+	p := c.Prompt("projects/factory/broker", "", []string{"intsec:a.go:authz", "intsec:x$(id):authz", "not-a-fingerprint"})
+	for _, want := range []string{
+		"git clone --quiet --single-branch --branch main https://github.com/jomcgi-org/homelab repo",
+		`audit.sh "$work/repo" claude-mythos-5-2 projects/factory/broker - "$work/known.txt" projects .github`,
+		"intsec:a.go:authz\nINTSEC_KNOWN",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "$(id)") || strings.Contains(p, "not-a-fingerprint") {
+		t.Errorf("prompt holds an unchecked fingerprint:\n%s", p)
+	}
+	if got := c.Subsystem(3); got != "projects/factory/connector" {
+		t.Errorf("rotation index 3 is %q", got)
+	}
+}

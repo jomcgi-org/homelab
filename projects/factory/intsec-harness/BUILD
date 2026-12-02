@@ -37,3 +37,12 @@ py_test(
         "@pip//pytest",
     ],
 )
+
+py_test(
+    name = "weekly_test",
+    srcs = ["tests/weekly_test.py"],
+    deps = [
+        ":intsec_harness",
+        "@pip//pytest",
+    ],
+)

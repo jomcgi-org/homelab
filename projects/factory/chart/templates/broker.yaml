@@ -38,6 +38,10 @@ gets no planner binding.
 {{- if .Values.discord.explorer.enabled }}
 {{- $atespaces = append $atespaces .Values.discord.explorer.namespace }}
 {{- end }}
+{{- /* The weekly INTSEC audit (intsecAudit) runs Claude Code through the relay. */}}
+{{- if .Values.intsecAudit.enabled }}
+{{- $atespaces = append $atespaces .Values.intsecAudit.namespace }}
+{{- end }}
 {{- /* The connector's own ServiceAccount fetches connector tokens. */}}
 {{- $connectorSubjects := $b.connectorSubjects }}
 {{- if .Values.connector.enabled }}

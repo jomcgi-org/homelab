@@ -1,0 +1,304 @@
+"""The weekly INTSEC audit binding (HOME-235): its Agent, schedule and egress.
+
+Off by default. These tests render the deploy values with the audit turned
+on and check that the chart gives it its own Agent on the private Claude
+image, Mythos through the broker relay for this actor only, a weekly job,
+egress to the broker and the named public downloads only, and an itsaplan
+key for INTSEC alone, outside the storyboard and the reviewer.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+_CHART = Path(__file__).resolve().parent
+_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
+_NS = "factory-intsec"
+_IMAGE = "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:" + "a" * 64
+_SUBJECT = f"actor/{_NS}/session-*"
+_SOURCES = [
+    "https://github.com",
+    "https://dl-cdn.alpinelinux.org",
+    "https://dl.google.com",
+    "https://proxy.golang.org",
+]
+
+
+def _watched() -> list[str]:
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    return deploy["kagent"]["rbac"]["namespaces"] + [_NS]
+
+
+def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
+    args = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "factory",
+        str(_CHART),
+        "-n",
+        "kagent",
+        "-f",
+        str(_DEPLOY),
+    ]
+    if enabled:
+        deploy = yaml.safe_load(_DEPLOY.read_text())
+        models = dict(deploy["broker"]["claude"]["modelAllowlist"])
+        models[_SUBJECT] = ["claude-mythos-5-2"]
+        if allowlist is not None:
+            models = allowlist
+        args += [
+            "--set",
+            "intsecAudit.enabled=true",
+            "--set",
+            f"intsecAudit.harnessImage={_IMAGE}",
+            "--set-json",
+            f"kagent.rbac.namespaces={json.dumps(_watched())}",
+            "--set-json",
+            f"broker.claude.modelAllowlist={json.dumps(models)}",
+        ]
+    for s in sets:
+        args += ["--set", s]
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+def _render(*sets: str, **kw) -> list[dict[str, Any]]:
+    out = _helm(*sets, **kw)
+    assert out.returncode == 0, out.stderr
+    return [d for d in yaml.safe_load_all(out.stdout) if d]
+
+
+def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
+    found = [
+        d
+        for d in docs
+        if d["kind"] == kind
+        and d["metadata"]["name"] == name
+        and (namespace is None or d["metadata"].get("namespace") == namespace)
+    ]
+    assert len(found) == 1, (kind, name, namespace, len(found))
+    return found[0]
+
+
+def _fails(*sets: str, match: str, **kw) -> None:
+    out = _helm(*sets, **kw)
+    assert out.returncode != 0
+    assert match in out.stderr, out.stderr
+
+
+def test_off_by_default_renders_nothing():
+    docs = _render(enabled=False)
+    text = yaml.safe_dump_all(docs)
+    assert _NS not in text
+    assert "factory-intsec-audit" not in text
+    assert "factory-itsaplan-agent-homelab-intsec" not in text
+    scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts", "factory")
+    config = json.loads(scripts["data"]["config.json"])
+    assert "homelab-intsec" not in [a["username"] for a in config["agents"]]
+
+
+def test_binding_runs_claude_on_the_private_image_through_the_broker():
+    docs = _render()
+    agent = _one(docs, "Agent", "intsec-audit", _NS)
+    assert agent["spec"]["harnessRef"] == {"name": "claude"}
+    assert agent["spec"]["template"]["inline"]["modelConfig"] == {
+        "name": "intsec-audit"
+    }
+    # No MCP servers and no tools beyond the harness.
+    assert "tools" not in agent["spec"]["template"]["inline"]
+    harness = _one(docs, "Harness", "claude", _NS)["spec"]
+    assert harness["workload"] == {"image": _IMAGE}
+    env = {e["name"]: e["value"] for e in harness["env"]}
+    assert env["INTSEC_SANDBOX"] == "1"
+    assert env["GIT_CONFIG_KEY_0"] == "credential.helper"
+    assert env["GIT_CONFIG_VALUE_0"] == ""
+    model = _one(docs, "ModelConfig", "intsec-audit", _NS)["spec"]
+    assert model["provider"] == "Anthropic"
+    assert model["model"] == "claude-mythos-5-2"
+    assert model["anthropic"]["baseUrl"].startswith(
+        "http://factory-broker.factory.svc."
+    )
+    assert model["actorJwt"] == {"audiences": ["factory-broker"]}
+    broker = _one(docs, "ConfigMap", "factory-broker", "factory")
+    config = yaml.safe_load(broker["data"]["config.yaml"])
+    assert _NS in config["actorJwt"]["allowedAtespaces"]
+    assert config["claude"]["modelAllowlist"][_SUBJECT] == ["claude-mythos-5-2"]
+
+
+def test_egress_is_the_broker_and_named_public_reads_only():
+    docs = _render()
+    agent = _one(docs, "Agent", "intsec-audit", _NS)
+    assert agent["spec"]["egressPolicyRefs"] == [{"name": "intsec-audit-sources"}]
+    policies = [d for d in docs if d["kind"] == "EgressPolicy"]
+    ours = [p for p in policies if p["metadata"]["namespace"] == _NS]
+    assert [p["metadata"]["name"] for p in ours] == ["intsec-audit-sources"]
+    # No credential on any origin.
+    assert ours[0]["spec"]["destinations"] == [{"origin": o} for o in _SOURCES]
+    # Actor traffic leaves only through Substrate's egress gateway, which
+    # admits only the relay (actor JWT) and these origins.
+    cnp = _one(docs, "CiliumNetworkPolicy", "substrate-workers", _NS)["spec"]
+    assert cnp["egress"] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
+        }
+    ]
+    # Nothing in the namespace holds a Secret or a credential injection.
+    assert not [
+        d
+        for d in docs
+        if d["metadata"].get("namespace") == _NS
+        and d["kind"] in ("Secret", "OnePasswordItem", "RemoteMCPServer")
+    ]
+
+
+def test_the_job_runs_weekly_with_only_the_intsec_key():
+    docs = _render()
+    cron = _one(docs, "CronJob", "factory-intsec-audit", "factory")["spec"]
+    assert cron["schedule"] == "17 4 * * 1"
+    assert cron["concurrencyPolicy"] == "Forbid"
+    job = cron["jobTemplate"]["spec"]
+    assert job["backoffLimit"] == 0
+    assert job["activeDeadlineSeconds"] == 28800 + 1800
+    pod = job["template"]["spec"]
+    assert pod["serviceAccountName"] == "factory-intsec-audit"
+    assert pod["automountServiceAccountToken"] is False
+    (container,) = pod["containers"]
+    assert container["args"] == ["intsec-audit"]
+    assert container["image"].startswith(
+        "ghcr.io/jomcgi/homelab/projects/factory/connector"
+    )
+    secrets = [v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v]
+    assert secrets == ["factory-itsaplan-agent-homelab-intsec"]
+    (token,) = [v for v in pod["volumes"] if v["name"] == "kagent-token"]
+    assert token["projected"]["sources"][0]["serviceAccountToken"]["audience"] == (
+        "kagent-invocation"
+    )
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-intsec-audit", "factory")["data"][
+            "config.json"
+        ]
+    )
+    assert config["agentNamespace"] == _NS and config["agentName"] == "intsec-audit"
+    assert config["agentKey"] == "homelab-intsec"
+    assert config["project"] == "INTSEC" and config["label"] == "intsec"
+    assert config["model"] == "claude-mythos-5-2"
+    assert config["runTimeout"] == "28800s"
+    # One subsystem per run, in a fixed order over the threat model's
+    # trust-boundary controls.
+    assert config["rotation"][:5] == [
+        "projects/home-cluster/platform/edge",
+        "projects/home-cluster/platform/edge-admission",
+        "projects/factory/reviewer",
+        "projects/factory/connector",
+        "projects/factory/broker",
+    ]
+    assert len(config["rotation"]) == len(set(config["rotation"])) == 11
+    # The job reaches only the itsaplan api and the kagent controller, and
+    # each admits it.
+    cnp = _one(docs, "CiliumNetworkPolicy", "factory-intsec-audit", "factory")["spec"]
+    assert [list(r) for r in cnp["egress"]] == [
+        ["toEndpoints", "toPorts"],
+        ["toEndpoints", "toPorts"],
+    ]
+    assert "ingress" not in cnp
+    selector = {"app.kubernetes.io/name": "factory-intsec-audit"}
+    controller = _one(docs, "CiliumNetworkPolicy", "kagent-controller", "kagent")
+    assert {
+        "k8s:io.kubernetes.pod.namespace": "factory",
+        **selector,
+    } in [p["matchLabels"] for p in controller["spec"]["ingress"][0]["fromEndpoints"]]
+    api = _one(docs, "CiliumNetworkPolicy", "factory-itsaplan-api", "factory")
+    assert selector in [
+        p["matchLabels"] for p in api["spec"]["ingress"][0]["fromEndpoints"]
+    ]
+
+
+def test_itsaplan_agent_is_intsec_only_and_outside_the_storyboard_and_reviewer():
+    docs = _render()
+    scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts", "factory")
+    config = json.loads(scripts["data"]["config.json"])
+    (agent,) = [a for a in config["agents"] if a["username"] == "homelab-intsec"]
+    assert not agent.get("triggerOnAssign") and not agent.get("triggerOnMention")
+    assert config["project"]["key"] == "HOME"
+    # The connector gets no key for it, so no coding run or HOME write uses it.
+    connector = _one(docs, "ConfigMap", "factory-connector", "factory")
+    assert "homelab-intsec" not in json.dumps(connector["data"])
+    assert _NS not in json.dumps(connector["data"])
+    # Only the audit job mounts its key.
+    holders = [
+        d
+        for d in docs
+        if "factory-itsaplan-agent-homelab-intsec" in json.dumps(d)
+        and d["kind"] not in ("Secret", "Role")
+    ]
+    assert [(d["kind"], d["metadata"]["name"]) for d in holders] == [
+        ("CronJob", "factory-intsec-audit")
+    ]
+    # The reviewer reviews no session of this binding, and the storyboard
+    # reads HOME only with its own read-only key.
+    reviewer = [d for d in docs if "reviewer" in d["metadata"]["name"]]
+    assert _NS not in json.dumps(reviewer)
+    assert "storyboard" not in json.dumps(
+        [d for d in docs if d["metadata"].get("namespace") == _NS]
+    )
+
+
+def test_mythos_is_allowlisted_for_the_audit_actor_only():
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    base = dict(deploy["broker"]["claude"]["modelAllowlist"])
+    _fails(match=f"add {_SUBJECT}", allowlist=base)
+    _fails(
+        match="must list only claude-mythos-5-2",
+        allowlist={**base, _SUBJECT: ["claude-mythos-5-2", "claude-opus-5-5"]},
+    )
+    _fails(
+        match="for the audit actor only",
+        allowlist={
+            **base,
+            _SUBJECT: ["claude-mythos-5-2"],
+            "actor/discord-explorer/session-*": [
+                "claude-opus-5-5",
+                "claude-mythos-5-2",
+            ],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "sets, match",
+    [
+        (["intsecAudit.harnessImage=ghcr.io/x/claude:latest"], "digest-pinned"),
+        (["intsecAudit.project=HOME"], "private project only"),
+        (["intsecAudit.namespace=discord-explorer"], "audit Agent's alone"),
+        (["intsecAudit.resources.cpu=2"], "runtimeDefaults"),
+        (
+            ["broker.claude.enabled=false", "discord.explorer.enabled=false"],
+            "intsecAudit needs broker.enabled and broker.claude.enabled",
+        ),
+    ],
+)
+def test_render_refuses_unsafe_values(sets, match):
+    _fails(*sets, match=match)
+
+
+def test_reserved_agent_name():
+    _fails(
+        "itsaplan.bootstrap.agents[0].username=homelab-intsec",
+        "itsaplan.bootstrap.agents[0].name=x",
+        match="reserved for the weekly INTSEC audit",
+        enabled=False,
+    )

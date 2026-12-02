@@ -1,0 +1,430 @@
+{{- /*
+The weekly INTSEC audit (HOME-235, intsec-harness/README.md "Weekly audit").
+A CronJob runs `connector intsec-audit` as its own ServiceAccount: it starts
+one fresh session of the audit Agent below, reads the session's result line
+and files each new verified finding in INTSEC as itsaplan agent
+homelab-intsec. The Agent runs the INTSEC harness on the private
+Claude+mandoline image. Its model calls go through the broker's Claude
+relay with an actor JWT, and the broker admits `model` for this atespace
+only. It holds no credential and no itsaplan or GitHub token.
+*/}}
+{{- $a := .Values.intsecAudit }}
+{{- if $a.enabled }}
+{{- $ns := $a.namespace }}
+{{- $jobNs := .Values.broker.namespace }}
+{{- $worker := printf "%s-worker" $a.name }}
+{{- $jobName := "factory-intsec-audit" }}
+{{- $runtime := .Values.kagent.config.runtimeDefaults }}
+{{- if not (and .Values.broker.enabled .Values.broker.claude.enabled) }}
+{{- fail "intsecAudit needs broker.enabled and broker.claude.enabled: the audit's model calls go to the broker's Claude relay" }}
+{{- end }}
+{{- if not .Values.itsaplan.enabled }}
+{{- fail "intsecAudit needs itsaplan.enabled: the bootstrap writes the homelab-intsec key" }}
+{{- end }}
+{{- if ne .Values.itsaplan.namespace $jobNs }}
+{{- fail "intsecAudit: itsaplan.namespace must equal broker.namespace, where the job reads its key" }}
+{{- end }}
+{{- if eq $a.project .Values.itsaplan.bootstrap.project.key }}
+{{- fail (printf "intsecAudit.project must not be %s: findings go to the private project only" $a.project) }}
+{{- end }}
+{{- if not (has $ns .Values.kagent.rbac.namespaces) }}
+{{- fail (printf "intsecAudit: add namespace %s to kagent.rbac.namespaces so the controller watches it" $ns) }}
+{{- end }}
+{{- $taken := list (include "factory.kagentNamespace" .) .Values.broker.namespace "factory-review-broker" .Values.discord.agent.namespace .Values.discord.bridge.namespace .Values.discord.operator.namespace .Values.discord.explorer.namespace }}
+{{- if .Values.planner.enabled }}
+{{- $taken = append $taken (include "factory.plannerNamespace" .) }}
+{{- end }}
+{{- range .Values.repositories }}
+{{- $taken = concat $taken (list .namespace (include "factory.reviewerNamespace" (dict "root" $ "binding" .))) }}
+{{- end }}
+{{- range $server, $s := .Values.discord.serverAgents }}
+{{- $taken = append $taken ($s.namespace | default (printf "discord-%s" $s.guild)) }}
+{{- end }}
+{{- if has $ns $taken }}
+{{- fail (printf "intsecAudit.namespace %s must be the audit Agent's alone" $ns) }}
+{{- end }}
+{{- if or (ne (toString $a.resources.cpu) (toString $runtime.cpu)) (ne (toString $a.resources.memory) (toString $runtime.memory)) }}
+{{- fail (printf "intsecAudit: resources must equal kagent.config.runtimeDefaults (cpu %v, memory %v), which kagent applies to every runtime" $runtime.cpu $runtime.memory) }}
+{{- end }}
+{{- if not (regexMatch "/harness/claude@sha256:[0-9a-f]{64}$" ($a.harnessImage | default "")) }}
+{{- fail "intsecAudit.harnessImage: set the digest-pinned Claude+mandoline image (projects/factory/harness/claude)" }}
+{{- end }}
+{{- /* Mythos for this actor only: its own exact entry, and no other entry lists the model. */}}
+{{- $subject := printf "actor/%s/session-*" $ns }}
+{{- range $key, $models := (.Values.broker.claude.modelAllowlist | default dict) }}
+{{- if eq $key $subject }}
+{{- if ne (toJson $models) (toJson (list $a.model)) }}
+{{- fail (printf "intsecAudit: broker.claude.modelAllowlist %s must list only %s" $subject $a.model) }}
+{{- end }}
+{{- else if has $a.model $models }}
+{{- fail (printf "intsecAudit: %s is for the audit actor only; remove it from broker.claude.modelAllowlist %s" $a.model $key) }}
+{{- end }}
+{{- end }}
+{{- if not (hasKey (.Values.broker.claude.modelAllowlist | default dict) $subject) }}
+{{- fail (printf "intsecAudit: add %s with %s to broker.claude.modelAllowlist" $subject $a.model) }}
+{{- end }}
+{{- if ge (int $a.bashTimeoutMs) (mul (int $a.runTimeoutSeconds) 1000) }}
+{{- fail "intsecAudit.bashTimeoutMs must be under runTimeoutSeconds" }}
+{{- end }}
+---
+# Kept: deleting it would take the WorkerPool and the session snapshots.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    # Substrate's worker egress policy selects worker pods only in namespaces
+    # with this label (projects/home-cluster/platform/substrate).
+    factory.jomcgi.dev/substrate-workers: "true"
+    # gVisor workers need SYS_ADMIN and no seccomp profile, which the cluster
+    # default (projects/home-cluster/nodes/pod-security.yaml) forbids.
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" . | nindent 4 }}
+---
+# Worker pods run as this account, with no API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# One worker: the job runs one session at a time.
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    kagent.dev/worker-pool-name: {{ $a.name }}
+    kagent.dev/worker-pool-namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1
+  workerImage: {{ .Values.workers.image | quote }}
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: {{ .Values.workers.sandboxConfig }}
+  template:
+    serviceAccountName: {{ $worker }}
+    resources:
+      {{- toYaml $a.worker.resources | nindent 6 }}
+---
+# The broker's Claude relay (HOME-232). kagent binds the base URL's x-api-key
+# header to an actor JWT for audience factory-broker; Claude Code holds only
+# a placeholder ANTHROPIC_API_KEY. The harness's own `claude -p` agents
+# inherit the same endpoint and placeholder.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  provider: Anthropic
+  model: {{ $a.model | quote }}
+  anthropic:
+    baseUrl: {{ include "factory.brokerClaudeRelayURL" . | quote }}
+  actorJwt:
+    audiences: [factory-broker]
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  claude: {}
+  workload:
+    image: {{ $a.harnessImage | quote }}
+  env:
+    # The pod is the gVisor sandbox, so the harness's agents may run with
+    # bypassPermissions (intsec-harness/README.md, "Run").
+    - name: INTSEC_SANDBOX
+      value: "1"
+    # The audit is one long command in the foreground.
+    - name: BASH_DEFAULT_TIMEOUT_MS
+      value: {{ $a.bashTimeoutMs | int | toString | quote }}
+    - name: BASH_MAX_TIMEOUT_MS
+      value: {{ $a.bashTimeoutMs | int | toString | quote }}
+    # No credential helper or prompt: git has no credential to send, so it
+    # reads only the public repository.
+    - name: GIT_TERMINAL_PROMPT
+      value: "0"
+    - name: GIT_CONFIG_COUNT
+      value: "1"
+    - name: GIT_CONFIG_KEY_0
+      value: credential.helper
+    - name: GIT_CONFIG_VALUE_0
+      value: ""
+  substrate:
+    workerPoolRef:
+      name: {{ $a.name }}
+    snapshotPolicy:
+      location: {{ printf "%s%s/" .Values.workers.snapshotLocationPrefix $ns | quote }}
+---
+# Public reads with no credential: the repository (github.com), Python from
+# the image's signed Alpine repository (dl-cdn.alpinelinux.org), the Go
+# toolchain that go.mod names (dl.google.com) and the Go modules
+# (proxy.golang.org, checked against go.sum). intsec-harness/audit.sh uses
+# each one.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: intsec-audit-sources
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  destinations:
+    - origin: https://github.com
+    - origin: https://dl-cdn.alpinelinux.org
+    - origin: https://dl.google.com
+    - origin: https://proxy.golang.org
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  template:
+    inline:
+      description: "The weekly INTSEC audit of the homelab repository (HOME-235)"
+      modelConfig:
+        name: {{ $a.name }}
+      systemPrompt: {{ $a.systemPrompt | quote }}
+  harnessRef:
+    name: claude
+  egressPolicyRefs:
+    - name: intsec-audit-sources
+{{- if .Values.networkPolicy.cilium }}
+---
+# Worker pods: kagent's A2A calls reach the actor only through Substrate's
+# router, and actor traffic leaves only through its egress gateway, which
+# admits only the relay and the EgressPolicy origins for this actor.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+{{- end }}
+---
+# The job's identity to kagent. Kept: a kagent principal includes the
+# ServiceAccount's UID, so a recreated account loses its sessions.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" . | nindent 4 }}
+# It calls no Kubernetes API; kagent gets an audience-bound token.
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+data:
+  # connector/intsecaudit.Config.
+  config.json: |
+    {{- dict
+      "agentNamespace" $ns
+      "agentName" $a.name
+      "agentKey" (include "factory.intsecAuditAgentKey" .)
+      "project" $a.project
+      "label" $a.label
+      "repository" $a.repository
+      "branch" $a.branch
+      "model" $a.model
+      "diffRoots" $a.diffRoots
+      "rotation" $a.rotation
+      "runTimeout" (printf "%ds" (int $a.runTimeoutSeconds))
+      "maxNewIssues" (int $a.maxNewIssues)
+    | toPrettyJson | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  schedule: {{ $a.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      # No retry: a failed run keeps the cursor, so the next run audits the
+      # same commits. A stopped pod deletes its session first.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ add (int $a.runTimeoutSeconds) 1800 }}
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ $jobName }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+        spec:
+          serviceAccountName: {{ $jobName }}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          {{- include "factory.imagePullSecrets" . | nindent 10 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: audit
+              image: {{ include "factory.connectorImage" . | quote }}
+              args: ["intsec-audit"]
+              env:
+                - name: INTSEC_AUDIT_CONFIG
+                  value: /etc/intsec-audit/config.json
+                - name: INTSEC_AUDIT_RUN
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+                - name: ITSAPLAN_URL
+                  value: {{ include "factory.itsaplanInternalURL" . | quote }}
+                - name: ITSAPLAN_KEY_FILE
+                  value: /var/run/secrets/itsaplan/apiKey
+                - name: KAGENT_URL
+                  value: {{ printf "http://%s" (include "factory.kagentControllerAddress" .) | quote }}
+                - name: KAGENT_GRPC_TARGET
+                  value: {{ include "factory.kagentControllerAddress" . | quote }}
+                - name: KAGENT_TOKEN_FILE
+                  value: /var/run/secrets/kagent/token
+              resources:
+                {{- toYaml $a.job.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/intsec-audit
+                  readOnly: true
+                - name: itsaplan
+                  mountPath: /var/run/secrets/itsaplan
+                  readOnly: true
+                - name: kagent-token
+                  mountPath: /var/run/secrets/kagent
+                  readOnly: true
+          volumes:
+            - name: config
+              configMap:
+                name: {{ $jobName }}
+            # Only the homelab-intsec key: INTSEC, no other project.
+            - name: itsaplan
+              secret:
+                secretName: {{ include "factory.itsaplanAgentSecret" (include "factory.intsecAuditAgentKey" .) }}
+                items:
+                  - key: apiKey
+                    path: apiKey
+            - name: kagent-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: kagent-invocation
+                      expirationSeconds: 3600
+                      path: token
+{{- if .Values.networkPolicy.cilium }}
+---
+# The job reaches only the itsaplan api and the kagent controller.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $jobName }}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            {{- include "factory.itsaplanSelector" (dict "root" . "component" "api") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ include "factory.kagentNamespace" . }}
+            {{- include "factory.kagentSelector" (dict "root" . "component" "controller") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.kagent.controller.service.ports.targetPort | default 8083 | quote }}
+              protocol: TCP
+{{- end }}
+{{- end }}
