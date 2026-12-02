@@ -4,7 +4,10 @@ load(":go_sdk.bzl", "go_sdk")
 
 # The INTSEC audit harness (HOME-233), forked from
 # anthropics/defending-code-reference-harness. See NOTICE.
+# The package BUILD file owns every target, so gazelle skips the subdirectories.
 # gazelle:exclude testdata
+# gazelle:exclude tests
+# gazelle:exclude intsec_harness
 # gazelle:ignore
 
 py_library(
