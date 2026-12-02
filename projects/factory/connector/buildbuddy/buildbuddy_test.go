@@ -270,3 +270,35 @@ func TestFailuresNeverFollowsRedirectWithKey(t *testing.T) {
 		t.Fatalf("redirect reached %v, err %v", reached, err)
 	}
 }
+
+func TestTargetOnlySummaryReadsTestLog(t *testing.T) {
+	const id = "4d2f36f8-72a8-4c37-b831-4a100c9ff2a7"
+	const uri = "bytestream://cache.example/blobs/abc/123"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/GetLog":
+			fmt.Fprint(w, `{"log":{"contents":"//p:image FAILED in 1s"}}`)
+		case "/api/v1/GetAction":
+			var req struct{ Selector map[string]string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Selector["invocation_id"] != id || req.Selector["target_label"] != "//p:image" {
+				t.Error("incorrect action selector")
+			}
+			fmt.Fprintf(w, `{"action":[{"file":[{"name":"test.log","uri":%q}]}]}`, uri)
+		case "/api/v1/GetFile":
+			var req struct{ URI string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URI != uri {
+				t.Error("incorrect artifact selector")
+			}
+			fmt.Fprint(w, "FAILED p/image_test.py::test_image[parameter] - assertion detail")
+		default:
+			t.Errorf("unexpected endpoint %q", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c := Client{APIURL: srv.URL, KeyFile: keyFile(t, "key"), HTTP: srv.Client()}
+	var fences []int
+	got, err := c.Failures(context.Background(), id, func(page int) error { fences = append(fences, page); return nil })
+	if err != nil || !reflect.DeepEqual(got.Tests, []string{"p/image_test.py::test_image"}) || !reflect.DeepEqual(fences, []int{0, 1, 2}) {
+		t.Fatalf("failures %v, error %v, fences %v", got, err, fences)
+	}
+}
