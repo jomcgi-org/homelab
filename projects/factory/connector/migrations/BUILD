@@ -88,8 +88,6 @@ go_library(
         "HOME-1170_gloves_off_rows.sql",
         "HOME-1176_planner_decay_pilots.sql",
         "HOME-1171_alert_tickets.sql",
-        "HOME-40_planner_input_snapshot.sql",
-        "HOME-40_planner_schedule_caps.sql",
         "HOME-40_planner_inputs_and_caps.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
