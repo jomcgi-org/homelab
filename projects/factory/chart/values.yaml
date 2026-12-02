@@ -1535,6 +1535,8 @@ connector:
   # and `prompt` (the fixed task the connector sends to the planner) gets an
   # itsaplan cron schedule named planner-<name>. An entry with neither has no
   # trigger and never runs; setting only one fails the render.
+  # Optional `inputs: [delivery-metrics]` appends the connector's delivery
+  # metrics snapshot to the task as quoted data (connector/planner.md).
   plannerSchedules:
     - name: triage
       namespace: homelab:factory

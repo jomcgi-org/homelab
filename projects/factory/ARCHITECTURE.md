@@ -733,6 +733,10 @@ When set, the chart renders:
 - the connector's `planner` config (agent key, key file, Agent, run timeout),
   and the planner's key file beside the agents' in the connector's key volume.
 
+A schedule's `inputs` adds data that the connector reads from its own
+database, as quoted evidence ([Inputs](connector/planner.md)). The planner
+Agent itself still reads only the repository.
+
 ```mermaid
 flowchart LR
   B[bootstrap Job] -->|cron schedule planner-job| I[itsaplan]

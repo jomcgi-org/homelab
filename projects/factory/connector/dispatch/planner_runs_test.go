@@ -637,6 +637,46 @@ func TestTriageAnswerKeepsItsFormatAndLength(t *testing.T) {
 	}
 }
 
+// TestPlannerDeliveryMetricsInput: a schedule with the delivery-metrics
+// input gets the store snapshot as one quoted evidence block after the
+// reviewed prompt, and the run keeps it. Proposals still file as usual.
+func TestPlannerDeliveryMetricsInput(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Inputs = []string{planner.InputDeliveryMetrics}
+	v.e = v.engine("metrics")
+	v.cron(900, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	if len(sends) != 1 {
+		t.Fatalf("sends = %d", len(sends))
+	}
+	text := sends[0].msg.Parts[0].Text
+	open := strings.Index(text, "\n"+planner.EvidenceOpen+"\n> {")
+	if !strings.HasPrefix(text, "Check the fixture evidence.") || !strings.Contains(text, "at most 2") ||
+		open < 0 || !strings.HasSuffix(text, "}\n"+planner.EvidenceClose) || !strings.Contains(text, planner.InputPreamble) {
+		t.Fatalf("planner message = %q", text)
+	}
+	// One quoted line: nothing in the snapshot starts a line or closes the block.
+	block := text[open+len(planner.EvidenceOpen)+2 : len(text)-len(planner.EvidenceClose)-1]
+	if strings.Count(block, "\n") != 0 || strings.Count(text, planner.EvidenceClose) != 1 {
+		t.Fatalf("evidence block = %q", block)
+	}
+	var stored []byte
+	if err := v.st.DB.QueryRow(`SELECT input_snapshot FROM planner_run WHERE itsaplan_run_id=900`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &data); err != nil || len(data) != 1 || !strings.Contains(string(data[planner.InputDeliveryMetrics]), `"captured_at"`) {
+		t.Fatalf("stored input = %s: %v", stored, err)
+	}
+	v.endPlannerTask(kagent.StateCompleted, "["+plannerProposal(plannerNS+":review:rounds", "agent")+"]")
+	v.tick(v.e)
+	if v.its.activationCreates != 1 {
+		t.Fatalf("issues = %d", v.its.activationCreates)
+	}
+}
+
 func TestPlannerWithoutActionsDropsTriageOutput(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.cron(900, planner.RunPromptPrefix+"smoke")

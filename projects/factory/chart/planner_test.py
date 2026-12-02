@@ -469,3 +469,21 @@ def test_reviewed_triage_schedule() -> None:
         "index",
         "rank",
     ]
+
+
+def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    (metrics,) = [
+        s
+        for s in deploy["connector"]["plannerSchedules"]
+        if s["name"] == "delivery-metrics"
+    ]
+    docs = _helm("connector.plannerSchedules=" + json.dumps([metrics]))
+    (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
+    assert schedule["inputs"] == ["delivery-metrics"]
+    assert schedule["ceiling"] == "delegate"
+    assert schedule["cron"] == "35 1,7,13,19 * * *"
+    # The schema admits only inputs the connector builds.
+    unknown = {**metrics, "inputs": ["board"]}
+    with pytest.raises(RuntimeError, match="inputs"):
+        _helm("connector.plannerSchedules=" + json.dumps([unknown]))

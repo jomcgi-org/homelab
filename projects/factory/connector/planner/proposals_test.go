@@ -179,6 +179,27 @@ func TestScheduleBatchSize(t *testing.T) {
 	}
 }
 
+func TestScheduleInputs(t *testing.T) {
+	s := Schedule{
+		Name: "delivery-metrics", Namespace: "homelab:metrics", MinInterval: time.Hour, Cooldown: time.Hour,
+		PerRun: 2, IssueTitle: "t", Instructions: "i", Inputs: []string{InputDeliveryMetrics},
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatalf("delivery-metrics input: %v", err)
+	}
+	for name, bad := range map[string]Schedule{
+		"unknown":   {Inputs: []string{"board"}},
+		"duplicate": {Inputs: []string{InputDeliveryMetrics, InputDeliveryMetrics}},
+		"actions":   {Inputs: []string{InputDeliveryMetrics}, Actions: []string{"delegate"}},
+	} {
+		c := s
+		c.Inputs, c.Actions = bad.Inputs, bad.Actions
+		if c.Validate() == nil {
+			t.Errorf("%s inputs passed validation", name)
+		}
+	}
+}
+
 func TestObserveIndexAndRankArgs(t *testing.T) {
 	allow := []string{"index", "rank"}
 	targets := map[string]json.RawMessage{"HOME-1": []byte("{}"), "HOME": []byte("{}")}
