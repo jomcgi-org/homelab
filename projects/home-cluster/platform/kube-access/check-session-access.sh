@@ -65,12 +65,11 @@ for subresource in exec attach proxy; do
 	expect_denied -n factory get pods/other --subresource="$subresource"
 done
 expect_denied -n factory get services/other --subresource=proxy
-# The node session reads alert state through two named service proxies,
-# with get only: a proxied POST authorizes as create.
+# The node session reads alert state through the named Prometheus service
+# proxy, with get only: a proxied POST authorizes as create.
 if [[ $(kubectl "$@" auth whoami -o jsonpath='{.status.userInfo.username}') == system:serviceaccount:kube-system:factory-node1-sessions ]]; then
-	for name in alertmanager:9093 prometheus:9090; do
-		"${session[@]}" -n prometheus get "services/$name" --subresource=proxy --quiet
-	done
-	expect_denied -n prometheus create services/alertmanager:9093 --subresource=proxy
+	"${session[@]}" -n prometheus get services/prometheus:9090 --subresource=proxy --quiet
+	expect_denied -n prometheus create services/prometheus:9090 --subresource=proxy
+	expect_denied -n prometheus get services/alertmanager:9093 --subresource=proxy
 	expect_denied -n prometheus get services/alert-relay:8080 --subresource=proxy
 fi

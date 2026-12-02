@@ -60,6 +60,21 @@ py_test(
     deps = ["@pip//pytest"],
 )
 
+# The API server proxy rule on 9090 admits node host processes too; it is
+# safe only while Prometheus has no write endpoint.
+py_test(
+    name = "read_only_surface_test",
+    srcs = ["read_only_surface_test.py"],
+    data = [
+        "network-policy.yaml",
+        "prometheus.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 filegroup(
     name = "kustomize_base",
     srcs = glob(

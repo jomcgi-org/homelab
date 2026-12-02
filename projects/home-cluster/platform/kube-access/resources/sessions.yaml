@@ -174,13 +174,13 @@ subjects:
     name: factory-node1-sessions
     namespace: kube-system
 ---
-# Read-only alert state for the node session
+# Read-only alert state for the node session, from Prometheus only
 # ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
 # The API server maps the proxied HTTP method to the verb: GET and HEAD to
-# get, POST to create, PUT to update, PATCH to patch, DELETE to delete. With
-# get alone, a POST to Alertmanager's /api/v2/silences is forbidden. The
+# get, POST to create, PUT to update, PATCH to patch, DELETE to delete. The
 # names are the path segment the API server checks, with and without the
-# port. Prometheus runs without its admin and lifecycle endpoints.
+# port. Alertmanager is left out: it accepts writes, such as silences, and
+# its network policy admits no API server proxy.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -189,7 +189,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [services/proxy]
-    resourceNames: [alertmanager, "alertmanager:9093", prometheus, "prometheus:9090"]
+    resourceNames: [prometheus, "prometheus:9090"]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
