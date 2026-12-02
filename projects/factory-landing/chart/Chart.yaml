@@ -2,7 +2,7 @@ apiVersion: v2
 name: factory-landing
 description: Static Astryx operator tools landing page
 type: application
-version: 0.86.3
+version: 0.87.2
 appVersion: "1.0.0"
 dependencies:
   - name: factory-library
