@@ -16,3 +16,20 @@ py_test(
         "@pip//pytest",
     ],
 )
+
+py_library(
+    name = "compare",
+    srcs = ["compare.py"],
+    imports = ["."],
+    deps = [":reader"],
+)
+
+py_test(
+    name = "compare_test",
+    srcs = ["compare_test.py"],
+    deps = [
+        ":compare",
+        ":reader",
+        "@pip//pytest",
+    ],
+)
