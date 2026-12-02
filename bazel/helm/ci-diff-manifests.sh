@@ -16,7 +16,11 @@ main() {
 
 	# ── Configuration ──────────────────────────────────────────────────
 	COMMENT_MARKER="<!-- helm-manifest-diff -->"
+	# GitHub rejects a comment over 65536 characters. Each app's diff is cut
+	# at MAX_APP_DIFF_CHARS, and apps after MAX_BODY_CHARS are only named.
 	MAX_APP_DIFF_CHARS=10000
+	MAX_BODY_CHARS=50000
+	OMITTED=""
 	MAIN_REF="origin/main"
 	TMPDIR_BASE=$(mktemp -d)
 	MAIN_RENDER_DIR="$TMPDIR_BASE/main"
@@ -536,11 +540,14 @@ Application was removed or failed to render on the PR branch.
 			CHANGED_COUNT=$((CHANGED_COUNT + 1))
 			echo "  CHANGED: $release_name"
 			printf '%s\n' "$local_diff"
-			# A GitHub comment holds at most 65536 characters. The log above
-			# keeps the full diff.
+			# The log above keeps the full diff.
 			if [ "${#local_diff}" -gt "$MAX_APP_DIFF_CHARS" ]; then
 				local_diff="${local_diff:0:$MAX_APP_DIFF_CHARS}
 ... (truncated: the pr-checks log has the full diff)"
+			fi
+			if [ "${#DIFF_BODY}" -gt "$MAX_BODY_CHARS" ]; then
+				OMITTED="${OMITTED:+$OMITTED, }${release_name}"
+				continue
 			fi
 			DIFF_BODY+="<details>
 <summary><code>${release_name}</code></summary>
@@ -571,7 +578,14 @@ No manifest changes detected across $TOTAL_COUNT application(s)."
 **$CHANGED_COUNT** of **$TOTAL_COUNT** application(s) have manifest changes.
 
 ${DIFF_BODY}"
+		if [ -n "$OMITTED" ]; then
+			COMMENT+="Not shown (comment size limit; the pr-checks log has them): ${OMITTED}
+"
+		fi
 	fi
+	# Name the rendered head: a failed later run leaves this comment in place.
+	COMMENT+="
+<sub>Rendered at $(git rev-parse --short HEAD) against $(git rev-parse --short "$MAIN_REF").</sub>"
 
 	# Post or update PR comment. BUILDBUDDY_PULL_REQUEST_NUMBER is unset in this
 	# action's env (the other reason the comment never posted), so fall back to
