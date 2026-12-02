@@ -3687,11 +3687,15 @@ def test_observe_reads_ci_logs_only_when_asked() -> None:
     chart = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
     item = _in(docs, "OnePasswordItem", "factory-discord", "factory-observe-buildbuddy")
     assert item["spec"]["itemPath"] == chart["connector"]["buildbuddy"]["itemPath"]
-    pod = _in(docs, "Deployment", "factory-discord", "factory-observe")["spec"]["template"]["spec"]
+    pod = _in(docs, "Deployment", "factory-discord", "factory-observe")["spec"][
+        "template"
+    ]["spec"]
     (container,) = pod["containers"]
     env = {e["name"]: e.get("value") for e in container["env"]}
     assert env["BUILDBUDDY_API_URL"] == "https://example.buildbuddy.io"
-    assert env["BUILDBUDDY_API_KEY_FILE"] == "/var/run/secrets/factory-buildbuddy/api-key"
+    assert (
+        env["BUILDBUDDY_API_KEY_FILE"] == "/var/run/secrets/factory-buildbuddy/api-key"
+    )
     (volume,) = [v for v in pod["volumes"] if v["name"] == "buildbuddy"]
     assert volume["secret"] == {
         "secretName": "factory-observe-buildbuddy",
