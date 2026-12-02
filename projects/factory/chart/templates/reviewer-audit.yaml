@@ -1,6 +1,6 @@
 {{- if .Values.reviewer.enabled }}
 {{- $c := .Values.reviewer }}
-{{- $name := printf "%s-goal-audit-shared" (include "factory.reviewerName" .) }}
+{{- $name := printf "%s-goal-audit" (include "factory.reviewerName" .) }}
 # Keep retention running when a rollback removes audit support from the
 # reviewer Deployment. The packaged chart pins this image by digest.
 apiVersion: batch/v1
@@ -41,6 +41,17 @@ spec:
             fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
+          # Prefer the consumer's node for RWO disks. After rollback, the
+          # volume's own topology still places the job without that consumer.
+          affinity:
+            podAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    topologyKey: kubernetes.io/hostname
+                    labelSelector:
+                      matchLabels:
+                        {{- include "factory.reviewerSelector" . | nindent 24 }}
           containers:
             - name: prune
               image: {{ include "factory.reviewerImage" . | quote }}
