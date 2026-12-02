@@ -59,6 +59,12 @@ func (s *warningScreen) annotate(m *Meta) {
 	if s == nil {
 		return
 	}
+	for _, result := range s.cache {
+		if result.verdict == verdict.Go {
+			m.Notes = append(m.Notes, warnings.CoverageNote)
+			break
+		}
+	}
 	m.Sources = append(m.Sources, sourceWarnings, sourceBoundaryLine)
 	version := "unavailable"
 	if s.snapshot != nil {

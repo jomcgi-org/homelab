@@ -43,6 +43,9 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 			if !e.NoStore {
 				t.Fatal("cached warning response")
 			}
+			if severity == "" {
+				assertCoverageNote(t, e)
+			}
 			p := e.Data.(connector.PlanResult)
 			walkCount := 0
 			for _, d := range p.Days {
@@ -68,6 +71,9 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if severity == "" {
+				assertCoverageNote(t, e)
+			}
 			for _, r := range e.Data.(connector.CheckResult).Items {
 				if r.Error != "" {
 					t.Fatal(r.Error)
@@ -86,6 +92,9 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 			e, err = svc.Light(fixture.LightParams())
 			if err != nil {
 				t.Fatal(err)
+			}
+			if severity == "" {
+				assertCoverageNote(t, e)
 			}
 			for _, n := range e.Data.(connector.LightResult).Nights {
 				if n.Night < from {
@@ -110,10 +119,21 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 	}
 }
 
+func assertCoverageNote(t *testing.T, e *connector.Envelope) {
+	t.Helper()
+	body, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(body), warnings.CoverageNote) != 1 || !strings.Contains(strings.Join(e.Meta.Notes, "\n"), warnings.CoverageNote) {
+		t.Fatal("expected one coverage note in metadata")
+	}
+}
+
 func assertWarningVerdict(t *testing.T, severity string, v verdict.Verdict, why string) {
 	t.Helper()
-	if !strings.Contains(why, warnings.CoverageNote) {
-		t.Fatal("missing region limit", why)
+	if strings.Contains(why, warnings.CoverageNote) {
+		t.Fatal("repeated coverage note", why)
 	}
 	if severity == "Yellow" && v == verdict.Go {
 		t.Fatal("yellow go", why)
@@ -143,6 +163,11 @@ func TestWarningAgeUsesRequestClockWithinHour(t *testing.T) {
 	}
 	if b.Data.(connector.CheckResult).Items[0].Verdict != verdict.Unknown {
 		t.Fatal("source age used top of hour")
+	}
+	for _, item := range b.Data.(connector.CheckResult).Items {
+		if !strings.Contains(item.Why, "Met Office warnings unknown: missing, stale or unresolved regional coverage.") {
+			t.Fatal(item.Why)
+		}
 	}
 	// Warning integration must leave the astronomical windows and cloud support alone.
 	light, _ := svc.Light(fixture.LightParams())

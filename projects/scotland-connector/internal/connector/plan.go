@@ -509,8 +509,8 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		}
 	}
 	meta := s.meta(sky, wk, now, sources)
-	screen.annotate(&meta)
 	meta.Notes = []string{"Verdicts are go, marginal, no or unknown. Reasons use UK local time. Hourly weather is unknown beyond hourly_until. Individual walks and sites can lose coverage earlier."}
+	screen.annotate(&meta)
 	if wk != nil {
 		if note := roadworksNote(s.RoadworksData != nil, roads, now); note != "" {
 			meta.Notes = append(meta.Notes, note)

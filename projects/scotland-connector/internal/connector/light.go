@@ -541,13 +541,13 @@ func (s *Service) Light(p LightParams) (*Envelope, error) {
 		sources = append(sources, sourceMET, sourceCERRA, sourceOSM, sourceNaturalEarth, sourceFalchi)
 	}
 	meta := s.meta(ds, nil, now, sources)
-	screen.annotate(&meta)
 	meta.Notes = []string{
 		"UTC RFC3339 events span each Europe/London date. Null means no crossing. Local-noon moon phase: 0 new, .25 first quarter, .5 full, .75 last quarter.",
 		"Rise/set centre altitude: -0.833 degrees. Twilight: -6/-12/-18; golden: -4 to +6; blue: -6 to -4. Milky Way: core above 0, sun below -12. Terrain, twilight and moonlight can limit visibility.",
 		"Cloud uses hourly samples at a nearby site with sun below -10. Unsupported intervals are unknown. Night suitability is assessed separately. Forecasts end at the earlier site/dataset 48-hour horizon. Missing or truncated samples establish neither cloud nor clear sky.",
 		"Hourly brackets include altitude extrema. Crossings resolve to one second; truncated series and simplified horizons limit physical accuracy.",
 	}
+	screen.annotate(&meta)
 	// Exact freshness boundaries can fall inside an as-of hour. Include that
 	// state so within-hour expiry never revalidates a changed cloud answer.
 	freshness := "unknown"
