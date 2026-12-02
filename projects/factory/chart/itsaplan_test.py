@@ -180,6 +180,7 @@ def test_rebuilt_web_has_pull_credentials(broker_enabled: bool) -> None:
             "connector.enabled=false",
             "reviewer.enabled=false",
             "repositories=null",
+            "pushGuard.enabled=false",
         ]
     docs = _render(overrides)
     web = _one(docs, "Deployment", "factory-itsaplan-web")
