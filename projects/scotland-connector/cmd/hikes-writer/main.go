@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -165,12 +166,21 @@ func run(mode string) error {
 	if mode == "bootstrap" {
 		// Argo CD runs this hook on every sync. After the first generation
 		// it stops here, without the lock, so a sync never waits on a writer.
-		_, err := c.Get(ctx, bucket, "latest.json", "", 4096)
+		// With hills on, a generation without a hill index runs the
+		// catalogue once more, so the summit names and the index arrive
+		// without a wait for the monthly schedule.
+		obj, err := c.Get(ctx, bucket, "latest.json", "", 4096)
 		if err == nil {
-			log.Print("bootstrap: a generation exists")
-			return nil
-		}
-		if !errors.Is(err, r2.ErrNotFound) {
+			var m manifest
+			if err := json.Unmarshal(obj.Body, &m); err != nil {
+				return err
+			}
+			if m.Hills != "" || os.Getenv("HIKES_HILLS_ENABLED") != "true" {
+				log.Print("bootstrap: a generation exists")
+				return nil
+			}
+			log.Print("bootstrap: the generation has no hill index; running the catalogue")
+		} else if !errors.Is(err, r2.ErrNotFound) {
 			return err
 		}
 	}
@@ -227,19 +237,19 @@ func run(mode string) error {
 	switch mode {
 	case "catalogue", "bootstrap":
 		merge(&data, updates)
+		previous := m.Hills
 		m.Hills = ""
 		if os.Getenv("HIKES_HILLS_ENABLED") == "true" {
-			file, err := os.Open(os.Getenv("HIKES_DOBIH_CSV_PATH"))
-			if err != nil {
-				return err
-			}
-			defer file.Close()
-			body, err := hillIndex(file, os.Getenv("HIKES_DOBIH_VERSION"))
-			if err != nil {
-				return err
-			}
-			m.Hills = fmt.Sprintf("hills-%x.json", sha256.Sum256(body))
-			if err := c.Put(ctx, bucket, m.Hills, body, "public, max-age=31536000, immutable"); err != nil {
+			key, err := publishHills(ctx, c, bucket)
+			switch {
+			case err == nil:
+				m.Hills = key
+			case previous != "":
+				// A failed download keeps the last index, so a new DoBIH
+				// release cannot stop the route metadata update.
+				log.Printf("hills: %v; keeping %s", err, previous)
+				m.Hills = previous
+			default:
 				return err
 			}
 		}
@@ -302,6 +312,22 @@ func run(mode string) error {
 	return c.Put(ctx, bucket, "latest.json", index, "public, max-age=60")
 }
 
+// publishHills downloads DoBIH, writes the content-named hill index and
+// returns its key.
+func publishHills(ctx context.Context, c *r2.Client, bucket string) (string, error) {
+	version := os.Getenv("HIKES_DOBIH_VERSION")
+	csv, err := dobihCSV(client, os.Getenv("HIKES_DOBIH_URL"), os.Getenv("HIKES_DOBIH_SHA256"), version)
+	if err != nil {
+		return "", err
+	}
+	body, err := hillIndex(bytes.NewReader(csv), version)
+	if err != nil {
+		return "", err
+	}
+	key := fmt.Sprintf("hills-%x.json", sha256.Sum256(body))
+	return key, c.Put(ctx, bucket, key, body, "public, max-age=31536000, immutable")
+}
+
 func encode(out io.Writer, data snapshot, now time.Time) error {
 	sort.Slice(data.Walks, func(i, j int) bool { return data.Walks[i].ID < data.Walks[j].ID })
 	buf := bufio.NewWriter(out)
@@ -341,8 +367,14 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "ukv" {
+		if err := ukv(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) != 2 {
-		log.Fatal("expected bootstrap, catalogue, refresh or prune")
+		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks or ukv")
 	}
 	if err := run(os.Args[1]); err != nil {
 		log.Fatal(err)

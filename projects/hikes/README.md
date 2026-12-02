@@ -8,10 +8,12 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 
 | Job | Runs | Does |
 | --- | --- | --- |
-| `hikes-bootstrap` | Argo CD Sync hook, wave 0, on every sync | If Garage has no `latest.json`, seeds from the hub snapshot, runs the catalogue and publishes one generation. Otherwise it stops. |
-| `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata by walk ID. |
+| `hikes-bootstrap` | Argo CD Sync hook, wave 0, on every sync | If Garage has no `latest.json`, seeds from the hub snapshot, runs the catalogue and publishes one generation. If hills are on and `latest.json` names no hill index, runs the catalogue over the current generation. Otherwise it stops. |
+| `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata and summit names by walk ID, and publishes the hill index. |
 | `hikes-refresh` | `40 1-23/2 * * *`, wave 1 | Replaces each walk's daylight hours from met.no. |
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
+| `hikes-roadworks` | `15 3,15 * * *`, wave 1 | Publishes the nightly SRWR export to Garage `roadworks` (HOME-1123). |
+| `hikes-ukv` | `50 * * * *`, wave 1 | Publishes UKV samples at each walk start to Garage `ukv-summits` (HOME-1118). |
 
 ## Activation (HOME-477)
 
@@ -51,6 +53,47 @@ After the rollout:
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
 
+## Hill index (HOME-1113)
+
+The writer publishes the DoBIH v18.6 Scottish hill index for the Scotland
+connector's `hill_class` and `hill_name` filters (HOME-1070). Joe accepted the
+CC BY 4.0 terms with attribution
+([HOME-1113](https://factory-plan.jomcgi.dev/factory/issue/HOME-1113)).
+
+1. With `hills.enabled: true`, the catalogue and the bootstrap hook download
+   `hills.url`, the public DoBIH CSV archive. Their network policies allow
+   that host on 443.
+2. The writer checks the archive's SHA-256 against `hills.sha256` and reads
+   `DoBIH_v18_6.csv` from it.
+3. It keeps the hills of Scottish classes Munro, Munro Top, Corbett, Graham
+   and Donald, writes `hills-<sha256>.json` (schema version 1, with the DoBIH
+   name, attribution, source URL, license URL and modifications), and names
+   that key as `hills` in `latest.json`.
+4. The catalogue records each walk's `summit_names` from its WalkHighlands
+   page. A walk without a summit list keeps the names it had.
+5. Refresh and prune keep `hills` and `summit_names`. A failed download in a
+   later catalogue keeps the last index.
+
+The first sync after the rollout runs the catalogue in the bootstrap hook,
+because the generation has no index yet. A new DoBIH release changes the
+archive digest, so the check fails until a reviewed change updates
+`hills.url`, `hills.sha256` and `hills.version`. The connector accepts only
+version 18.6 today.
+
+Live check after the rollout:
+
+```bash
+base=https://factory-data.jomcgi.dev/hikes
+m=$(curl -sS "$base/latest.json")
+curl -sS "$base/$(jq -r .hills <<<"$m")" | jq '{schema_version, source, hills: (.hills | length)}'
+curl -sS "$base/$(jq -r .walks <<<"$m")" | jq '[.walks[] | select(.summit_names != null)] | length'
+```
+
+Expect schema version 1, 1019 hills and a nonzero count of walks with
+summit names. Run the second command again after the next refresh: the
+`hills` key stays and the count does not drop. Then the connector's
+`config.hillsEnabled` can turn on.
+
 ## Readers
 
 The site and the Scotland connector read the factory generation (HOME-521). Both read the manifest, resolve its walk key under `hikes/` and check the snapshot's SHA-256 against the key.
@@ -77,10 +120,47 @@ The hub is retired (HOME-262), so its Hikes schedules no longer run.
 
 The readers then keep the last generation in R2, and the hikes page shows it as stale. To put the connector back on a direct key, clear `config.hikesManifestBucket` and `config.hikesManifestKey`.
 
-The offline roadworks replay uses the nightly SRWR disruptions export, credited
+## Roadworks
+
+The `hikes-roadworks` job reads the nightly SRWR disruptions export, credited
 to the Scottish Road Works Commissioner under the [Open Government Licence
 v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
-Run the Hikes image with argument `roadworks`, a read-only
-`/input/CurrentActivities.csv`, and RFC 3339 export and replay clocks in
-`SRWR_SOURCE_MODIFIED_AT` and `SRWR_COLLECTED_AT`. The result is
-`/tmp/roadworks.json`. The chart omits the schedule by default.
+The export needs no credential. `downloads.srwr.scot` redirects to a signed
+blob URL on `srwrexport.blob.core.windows.net`; the job logs neither URL.
+The blob's `Last-Modified` time is the source clock and the job's start is the
+collection clock. The job writes the schema-v1 snapshot as `latest.json` in
+Garage bucket `roadworks`. It takes no writer lock: no other job writes that
+bucket. The `factory-public` release mirrors it to
+`https://factory-data.jomcgi.dev/roadworks/latest.json`.
+
+SRWR publishes the export at about 01:20 UTC. The 15:15 run is a retry: the
+connector drops road notes when the source clock is 36 hours old. To stop the
+job, set `roadworks.enabled: false`. R2 keeps the last snapshot.
+
+## UKV samples
+
+The `hikes-ukv` job reads the Met Office UK deterministic 2 km (UKV) open data
+on AWS, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The data needs no credential. The job uses the newest 3-hourly run of the
+past 12 hours whose T+54 files are all present. It stops if it already
+published that run, so it downloads about 270 MB once for each run.
+
+```mermaid
+flowchart LR
+  hikes[("Garage hikes, latest generation")] -- "walk starts" --> job["hikes-ukv"]
+  s3[("UKV NetCDF files, one per field and hour")] --> job
+  job -- "latest.json, schema 1" --> garage[("Garage ukv-summits")]
+  garage -- "factory-public source mirror" --> r2[("R2 factory-public/ukv-summits/")]
+```
+
+For each walk start, the job takes the nearest cell of the standard grid
+(Lambert azimuthal equal-area). It samples each hour from the current hour to
+T+54: wind and gust at 10 m (km/h), cloud base where cover is 2.5 oktas or
+more (metres above ground) and freezing level. The provider gives the freezing
+level above ground; the job adds the cell's model orography to give metres
+above mean sea level. A missing file or a provider fill value gives `null`.
+The job checks the result with the connector's own parser before it writes
+`latest.json`. Points are walk starts only: no summit coverage is claimed.
+
+To stop the job, set `ukv.enabled: false`. R2 keeps the last snapshot, and the
+connector marks it stale after 12 hours.

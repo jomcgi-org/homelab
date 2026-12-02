@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tarfile
@@ -222,6 +223,12 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# The fixtures run isolated interpreters from the same toolchain as pytest.
+_PYTHON_RUNTIME_ENV = {
+    key: os.environ[key] for key in ("LD_LIBRARY_PATH",) if key in os.environ
+}
+
+
 def _stage(tmp_path: Path, files=None, extra=(), pin_wrong=False, existing=()):
     files = files or _FILES
     archive = tmp_path / "build.tar.gz"
@@ -246,7 +253,11 @@ def _stage(tmp_path: Path, files=None, extra=(), pin_wrong=False, existing=()):
         config.write_text(json.dumps(cfg))
         return subprocess.run(
             [sys.executable, "-I", str(_STAGE)],
-            env={"ASSETS_CONFIG": str(config), "WORK_DIR": str(work)},
+            env={
+                **_PYTHON_RUNTIME_ENV,
+                "ASSETS_CONFIG": str(config),
+                "WORK_DIR": str(work),
+            },
             capture_output=True,
             text=True,
         )
@@ -318,7 +329,11 @@ def test_stage_script_refuses_a_changed_member(tmp_path: Path) -> None:
     (tmp_path / "assets.json").write_text(json.dumps(cfg))
     done = subprocess.run(
         [sys.executable, "-I", str(_STAGE)],
-        env={"ASSETS_CONFIG": str(tmp_path / "assets.json"), "WORK_DIR": str(work)},
+        env={
+            **_PYTHON_RUNTIME_ENV,
+            "ASSETS_CONFIG": str(tmp_path / "assets.json"),
+            "WORK_DIR": str(work),
+        },
         capture_output=True,
         text=True,
     )
@@ -363,7 +378,11 @@ def test_stage_script_refuses_an_extra_or_missing_member(
     )
     done = subprocess.run(
         [sys.executable, "-I", str(_STAGE)],
-        env={"ASSETS_CONFIG": str(config), "WORK_DIR": str(work)},
+        env={
+            **_PYTHON_RUNTIME_ENV,
+            "ASSETS_CONFIG": str(config),
+            "WORK_DIR": str(work),
+        },
         capture_output=True,
         text=True,
     )
@@ -379,7 +398,11 @@ def test_stage_script_refuses_a_build_archive_with_the_wrong_hash(
     config.write_text(json.dumps(cfg))
     done = subprocess.run(
         [sys.executable, "-I", str(_STAGE)],
-        env={"ASSETS_CONFIG": str(config), "WORK_DIR": str(work)},
+        env={
+            **_PYTHON_RUNTIME_ENV,
+            "ASSETS_CONFIG": str(config),
+            "WORK_DIR": str(work),
+        },
         capture_output=True,
         text=True,
     )
@@ -893,13 +916,13 @@ if verb == ["get", "workers"]:
     state = env("FAKE_WORKER_STATE", "WORKER_STATE_ACTIVE")
     out({"workers": [
         {"workerPool": "other", "status": {"state": "WORKER_STATE_ACTIVE"}},
-        {"workerPool": "gvisor-fork", "status": {"state": state, "seeds": seed_rows()}}]})
+        {"workerPool": os.environ.get("FAKE_POOL", "gvisor-fork"), "status": {"state": state, "seeds": seed_rows()}}]})
 if verb == ["create", "atespace"]:
     st["atespaces"].append(a[2]); out({})
 if verb == ["create", "actor-template"]:
     text = open(a[3]).read()
     bad = ("API_TOKEN" in text or "singleUse: false" in text
-           or "FORK_EGRESS_GATEWAY" in text)
+           or ("FORK_EGRESS_GATEWAY" in text and not env("FAKE_GATEWAY_SUPPORTED")))
     # apivalidation/fork.go: a template with fork_config must disable golden
     # snapshots. The real API refused the first conformance run for this.
     golden = ("GOLDEN_SNAPSHOT_MODE_DISABLED" in text
@@ -1015,6 +1038,7 @@ def _conformance(tmp_path: Path, template=None, **env):
     run = subprocess.run(
         [sys.executable, "-I", str(_CONFORMANCE)],
         env={
+            **_PYTHON_RUNTIME_ENV,
             "ATE_BIN": str(fake),
             "FAKE_STATE": str(state),
             "TEMPLATE_FILE": str(path),
@@ -1064,6 +1088,29 @@ def test_conformance_passes_all_eight_checks(tmp_path: Path) -> None:
     # Every call carries --preview: the API refuses fork actors without it.
     assert all(c.startswith("preview ") for c in state["calls"])
     # Both atespaces went, so no actor or template was left to refuse it.
+    assert _nothing_left(state)
+
+
+def test_code_runner_fork_conformance(tmp_path: Path) -> None:
+    source = (_HERE / "code-runner/template.yaml.in").read_text()
+    template = source.replace("IMAGE_REF", "example.invalid/runner@sha256:" + "a" * 64)
+    assert _fork_template_errors(yaml.safe_load(template)) == []
+    assert yaml.safe_load(template)["workerSelector"]["matchLabels"] == {
+        "workload": "code-runner-conformance"
+    }
+    run, state = _conformance(
+        tmp_path,
+        template,
+        POOL="code-runner-conformance",
+        FAKE_POOL="code-runner-conformance",
+        FORKS="4",
+        TEMPLATE="code-runner",
+        ATESPACE="code-runner-conformance",
+        OTHER_ATESPACE="code-runner-conformance-other",
+        FAKE_GATEWAY_SUPPORTED="1",
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "event=summary result=ok" in run.stdout
     assert _nothing_left(state)
 
 
@@ -1500,6 +1547,7 @@ def _latency(tmp_path: Path, template=None, router_status=200, **env):
         run = subprocess.run(
             [sys.executable, "-I", str(_LATENCY)],
             env={
+                **_PYTHON_RUNTIME_ENV,
                 "ATE_BIN": str(fake),
                 "FAKE_STATE": str(state),
                 "TEMPLATE_FILE": str(path),
@@ -1772,6 +1820,35 @@ def test_x5_child_posts_to_resolved_addresses_with_service_hosts(monkeypatch) ->
         ]
 
 
+def test_x5_child_exits_only_after_the_router_reads_the_answer(monkeypatch) -> None:
+    # Run -4 lost od-3's answer: the child exited straight after the write,
+    # before the router read the body. The child must say Connection: close
+    # and exit only after the client closes its side.
+    spec = importlib.util.spec_from_file_location("probe", _X5 / "probe.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    checks = {"allowed": {"status": 401}, "denied": {"status": 403}, "dns": {}}
+    monkeypatch.setattr(probe, "run_checks", lambda: checks)
+    exited = threading.Event()
+    monkeypatch.setattr(probe.os, "_exit", lambda code: exited.set())
+    with http.server.HTTPServer(("127.0.0.1", 0), probe.Handler) as server:
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        # A raw socket, so the test, not http.client, decides when to close.
+        conn = socket.create_connection(("127.0.0.1", server.server_port), timeout=10)
+        conn.sendall(b"POST /run HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
+        raw = b""
+        while chunk := conn.recv(4096):  # ends at the child's FIN
+            raw += chunk
+        assert not exited.wait(0.2), "the child exited before the client closed"
+        conn.close()
+        assert exited.wait(probe.LINGER)
+        thread.join()
+    head, _, body = raw.partition(b"\r\n\r\n")
+    assert b"\r\nConnection: close" in head
+    assert json.loads(body) == checks
+
+
 def test_x5_verdict() -> None:
     verdict = _x5_module().verdict
     good = {
@@ -1791,7 +1868,7 @@ def test_x5_verdict() -> None:
 def test_x5_job_runs_once_as_ate_client_with_the_fork_cli() -> None:
     docs = list(yaml.safe_load_all((_X5 / "job.yaml").read_text()))
     (job,) = [d for d in docs if d["kind"] == "Job"]
-    assert job["metadata"]["name"] == "gvisor-fork-x5-4"
+    assert job["metadata"]["name"] == "gvisor-fork-x5-5"
     assert job["spec"]["suspend"] is False and job["spec"]["backoffLimit"] == 0
     pod = job["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "ate-client"

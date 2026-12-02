@@ -6,6 +6,14 @@ buckets:
   # chart holds no R2 credential.
   - name: hikes
     access: readwrite
+  # The roadworks job writes latest.json here. The factory-public release
+  # mirrors it to R2 factory-public/roadworks/ (HOME-1123).
+  - name: roadworks
+    access: readwrite
+  # The ukv job writes latest.json here. The factory-public release mirrors
+  # it to R2 factory-public/ukv-summits/ (HOME-1118).
+  - name: ukv-summits
+    access: readwrite
 # Off since HOME-477. True suspends every CronJob and removes the bootstrap
 # hook.
 suspendWriters: false
@@ -29,15 +37,26 @@ jobs:
   # hours).
   refresh: "40 1-23/2 * * *"
   prune: "10 * * * *"
-# Offline replay only. Input and export clocks must be supplied before use.
+# Nightly SRWR export to Garage bucket roadworks (HOME-1123). SRWR publishes
+# the export at about 01:20 UTC. The second run is a retry: the connector
+# drops road notes when the export is 36 hours old.
 roadworks:
-  enabled: false
-  schedule: "15 3 * * *"
-  # Supply these together for each verified export. The claim must keep that
-  # export's CurrentActivities.csv at its root for the lifetime of the job.
-  exportClaim: ""
-  sourceModifiedAt: ""
-  collectedAt: ""
-# Set to a pre-provisioned claim containing the verified, redistribution-cleared
-# DoBIH v18.6 file at dobih.csv to enable hill publication.
-dobihClaim: ""
+  enabled: true
+  schedule: "15 3,15 * * *"
+# UKV fields sampled at each walk start (HOME-1118), from the Met Office open
+# data on AWS (CC BY-SA 4.0, no credential). The job skips a run it already
+# published, so it downloads about 270 MB once for each 3-hourly run.
+ukv:
+  enabled: true
+  schedule: "50 * * * *"
+# The DoBIH v18.6 hill index (HOME-1070). Joe accepted its CC BY 4.0 terms
+# with the attribution in the index (HOME-1113). The catalogue and the
+# bootstrap hook download the public CSV archive, check its SHA-256 and
+# publish hills-<sha256>.json beside the walks. They also record each walk's
+# summit names. A new DoBIH release at the same URL fails the check, and the
+# writer keeps the last index until a reviewed change updates the digest.
+hills:
+  enabled: true
+  url: https://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip
+  sha256: 8d1c5379c080a32a058705f619aeec0b39d3942e352ad321662804aad76f5e58
+  version: "18.6"

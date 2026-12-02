@@ -12,7 +12,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: scotland-connector
-      targetRevision: 0.111.4
+      targetRevision: 0.115.1
       helm:
         releaseName: scotland-connector
         valueFiles:
@@ -47,6 +47,12 @@ spec:
         factor: 2
         maxDuration: 3m
   ignoreDifferences:
+    # garage-init fills the warnings producer's Garage key (HOME-1089).
+    - kind: Secret
+      name: scotland-connector-warnings-s3
+      namespace: scotland-connector
+      jsonPointers:
+        - /data
     - group: apps
       kind: Deployment
       name: scotland-connector

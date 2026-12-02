@@ -1,0 +1,36 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ate-system
+resources:
+  - job.yaml
+configMapGenerator:
+  - name: code-runner-conformance
+    files:
+      - template.yaml
+      - conformance.py
+patches:
+  - target:
+      kind: Job
+    patch: |
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: code-runner-conformance
+      spec:
+        template:
+          spec:
+            containers:
+              - name: conformance
+                env:
+                  - name: POOL
+                    value: code-runner-conformance
+                  - name: TEMPLATE
+                    value: code-runner
+                  - name: ATESPACE
+                    value: code-runner-conformance
+                  - name: OTHER_ATESPACE
+                    value: code-runner-conformance-other
+            volumes:
+              - name: config
+                configMap:
+                  name: code-runner-conformance

@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: hikes
-    targetRevision: 0.57.4
+    targetRevision: 0.61.1
     helm:
       releaseName: hikes
   destination:
@@ -21,6 +21,8 @@ spec:
   ignoreDifferences:
     - {kind: Secret, name: hikes-hikes-s3, jsonPointers: [/data]}
     - {kind: Secret, name: hikes-hikes-mirror-s3, jsonPointers: [/data]}
+    - {kind: Secret, name: hikes-roadworks-s3, jsonPointers: [/data]}
+    - {kind: Secret, name: hikes-ukv-summits-s3, jsonPointers: [/data]}
   syncPolicy:
     managedNamespaceMetadata:
       labels:

@@ -1837,5 +1837,8 @@ githubReceiver:
     tag: latest
     digest: ""
   repositoryIds: []
-  # Signing fields only. Keep the review App private key in the review broker.
-  reviewSigningItemPath: ""
+  # The review App's signing-only 1Password item, in the image pull secret's
+  # vault (the PR content scan refuses new vault item paths). It holds
+  # app-id, installation-id and webhook-secret only. Keep the review App
+  # private key in the review broker.
+  reviewSigningItem: ""

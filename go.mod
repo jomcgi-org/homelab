@@ -5,6 +5,7 @@ go 1.26.0
 tool google.golang.org/grpc/cmd/protoc-gen-go-grpc
 
 require (
+	github.com/batchatco/go-native-netcdf v0.0.0-20260314195334-c3bf89299976
 	github.com/bazelbuild/bazel-gazelle v0.52.2
 	github.com/bazelbuild/buildtools v0.0.0-20250930140053-2eb4fccefb52
 	github.com/betterleaks/betterleaks/v2 v2.0.0-rc.11
@@ -44,6 +45,7 @@ require (
 	github.com/alecthomas/kong v1.16.1 // indirect
 	github.com/andybalholm/brotli v1.2.7 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
+	github.com/batchatco/go-thrower v0.0.0-20200827035905-5cb7337f6be6 // indirect
 	github.com/betterleaks/go-re2 v1.11.0-betterleaks.3 // indirect
 	github.com/bodgit/plumbing v1.3.0 // indirect
 	github.com/bodgit/sevenzip v1.6.2 // indirect

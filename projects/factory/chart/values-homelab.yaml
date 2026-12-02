@@ -290,6 +290,11 @@ itsaplan:
           k8s:io.kubernetes.pod.namespace: garage
           app.kubernetes.io/name: garage
 
+# The daily per-arm outcome snapshot for jomcgi.dev/llm-leaderboard
+# (HOME-248). It opens a reviewed PR and never lists a Mandoline arm.
+leaderboard:
+  enabled: true
+
 # The connector (projects/factory/connector) as factory/factory-connector,
 # for the homelab binding.
 connector:

@@ -11,6 +11,9 @@ buckets:
       # cache (HOME-260). The sync leaves it out.
       copyKeys:
         - {bucket: factory-health, key: health.json}
+        # Met Office warnings that the scotland-connector warnings job writes
+        # (HOME-1089); the Scotland connector reads this R2 copy.
+        - {bucket: weather-warnings, key: warnings.json}
       # Garage buckets of other charts. This release mirrors each one under
       # its own prefix of R2 factory-public, with a read-only key, and the
       # root sync excludes each prefix (HOME-492). No other namespace holds
@@ -34,10 +37,28 @@ buckets:
           # every few hours, and each run costs R2 Class A operations.
           schedule: "3-59/10 * * * *"
           suspend: false
+        # https://factory-data.jomcgi.dev/roadworks/latest.json
+        # The nightly SRWR snapshot (HOME-1123). It changes twice a day.
+        - bucket: roadworks
+          r2Prefix: roadworks
+          manifestName: latest.json
+          schedule: "25 * * * *"
+          suspend: false
+        # https://factory-data.jomcgi.dev/ukv-summits/latest.json
+        # UKV samples at walk starts (HOME-1118). A new run every 3 hours.
+        - bucket: ukv-summits
+          r2Prefix: ukv-summits
+          manifestName: latest.json
+          schedule: "7-59/15 * * * *"
+          suspend: false
   # The health publisher's own bucket: its write key covers nothing in
   # factory-public (HOME-260).
   - name: factory-health
     access: write
+  # Written by the scotland-connector warnings job with its own write-only
+  # key. This release only reads it, for public.copyKeys (HOME-1089).
+  - name: weather-warnings
+    access: read
 
 workloads:
   # Factory health as static data (HOME-260): the public reader never calls

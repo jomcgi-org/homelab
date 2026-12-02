@@ -4,10 +4,16 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # The staging script runs in a container, not under Bazel; the test reads it
 # through the glob below.
 # gazelle:exclude assets
+# gazelle:exclude code-runner
 # gazelle:exclude conformance
 # gazelle:exclude latency
 # gazelle:exclude x5
 # gazelle:exclude xgates
+
+exports_files([
+    "conformance-job.yaml",
+    "conformance/conformance.py",
+])
 
 # The files ../resources renders through its "../gvisor-fork" resource.
 filegroup(
@@ -34,6 +40,7 @@ py_test(
         "latency/*",
         "x5/*",
     ]) + [
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:template.yaml.in",
         "@multitool//tools/kustomize",
     ],
     env = {

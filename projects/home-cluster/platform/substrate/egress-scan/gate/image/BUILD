@@ -40,3 +40,11 @@ filegroup(
     srcs = [":image.digest"],
     visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
 )
+
+exports_files(
+    [
+        "apko.yaml",
+        "apko.lock.json",
+    ],
+    visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/image:__pkg__"],
+)

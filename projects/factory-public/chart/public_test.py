@@ -16,6 +16,8 @@ MIRRORS = [
     "factory-public-factory-public-mirror",
     "factory-public-stars-forecast-mirror",
     "factory-public-hikes-mirror",
+    "factory-public-roadworks-mirror",
+    "factory-public-ukv-summits-mirror",
 ]
 
 
@@ -52,8 +54,10 @@ def test_public_consumer():
     assert [b["name"] for b in config["buckets"]] == [
         "factory-public",
         "factory-health",
+        "weather-warnings",
     ]
     assert "public" not in config["buckets"][1]
+    assert config["buckets"][2] == {"name": "weather-warnings", "access": "read"}
     result = subprocess.run(
         [
             os.environ["HELM_BIN"],
@@ -124,6 +128,20 @@ def test_public_consumer():
             "factory-health",
             "read",
         ),
+        # The scotland-connector job writes weather-warnings; this release
+        # and its mirror only read it (HOME-1089).
+        (
+            "factory-public",
+            "factory-public-weather-warnings-s3",
+            "weather-warnings",
+            "read",
+        ),
+        (
+            "factory-public",
+            "factory-public-factory-public-mirror-weather-warnings-s3",
+            "weather-warnings",
+            "read",
+        ),
         # The source mirrors read the writers' buckets and write none (HOME-492).
         (
             "factory-public",
@@ -135,6 +153,18 @@ def test_public_consumer():
             "factory-public",
             "factory-public-hikes-mirror-s3",
             "hikes",
+            "read",
+        ),
+        (
+            "factory-public",
+            "factory-public-roadworks-mirror-s3",
+            "roadworks",
+            "read",
+        ),
+        (
+            "factory-public",
+            "factory-public-ukv-summits-mirror-s3",
+            "ukv-summits",
             "read",
         ),
     }
@@ -304,6 +334,8 @@ def test_mirror_publishes_only_health_json_from_the_health_bucket():
     # The sources own these prefixes; the root sync keeps them.
     assert "  --exclude '/stars-forecast/**' \\\n" in script
     assert "  --exclude '/hikes/**' \\\n" in script
+    assert "  --exclude '/roadworks/**' \\\n" in script
+    assert "  --exclude '/ukv-summits/**' \\\n" in script
     health = (
         'run cat "SRC0:factory-health/health.json" > "$scratch/health.json"\n'
         '  if ! unchanged "R2:$R2_BUCKET/health.json" "$scratch/health.json"; then\n'
@@ -312,6 +344,15 @@ def test_mirror_publishes_only_health_json_from_the_health_bucket():
         "  fi"
     )
     assert health in script
+    warnings = (
+        'run cat "SRC1:weather-warnings/warnings.json" > "$scratch/warnings.json"\n'
+        '  if ! unchanged "R2:$R2_BUCKET/warnings.json" "$scratch/warnings.json"; then\n'
+        '    run copyto "$scratch/warnings.json" "R2:$R2_BUCKET/warnings.json" \\\n'
+        '      --ignore-times --header-upload "Cache-Control: public, max-age=60"\n'
+        "  fi"
+    )
+    assert "--exclude /warnings.json" in script
+    assert warnings in script
     # Garage listings around the saved manifest, payloads without deletes,
     # the saved manifest and health.json, then the deletes.
     assert (
@@ -332,6 +373,8 @@ def test_sources_mirror_writer_buckets_under_their_prefixes():
     schedules = {
         "stars-forecast": "*/10 * * * *",
         "hikes": "3-59/10 * * * *",
+        "roadworks": "25 * * * *",
+        "ukv-summits": "7-59/15 * * * *",
     }
     for prefix, schedule in schedules.items():
         name = f"factory-public-{prefix}-mirror"

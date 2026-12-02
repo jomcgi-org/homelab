@@ -891,6 +891,12 @@ def test_broker_policy() -> None:
                 },
                 {
                     "matchLabels": {
+                        ns: "factory",
+                        "app.kubernetes.io/name": "factory-leaderboard",
+                    }
+                },
+                {
+                    "matchLabels": {
                         ns: "edge",
                         "gateway.envoyproxy.io/owning-gateway-name": "edge",
                         "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
@@ -3757,11 +3763,20 @@ def test_github_receiver_projects_only_signing_fields():
     docs = _render(
         [
             "githubReceiver.enabled=true",
-            "githubReceiver.reviewSigningItemPath=example",
+            "githubReceiver.reviewSigningItem=example",
             "string:githubReceiver.repositoryIds[0]=123",
             f"githubReceiver.image.digest={digest}",
         ]
     )
+    item = next(
+        doc
+        for doc in docs
+        if doc["kind"] == "OnePasswordItem"
+        and doc["metadata"]["name"] == "factory-review-webhook"
+    )
+    defaults = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
+    vault = defaults["imagePullSecret"]["itemPath"].rsplit("/", 1)[0]
+    assert item["spec"] == {"itemPath": vault + "/example"}
     deployment = next(
         doc
         for doc in docs
@@ -3779,6 +3794,23 @@ def test_github_receiver_projects_only_signing_fields():
             "installation-id",
             "app-id",
         }
+
+
+def test_github_receiver_prints_repository_ids_as_integers(tmp_path: Path):
+    # A values file gives Helm a bare number as a float64, which join would
+    # print as 8.47803371e+08 and the receiver would refuse.
+    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    values["githubReceiver"] = {
+        "enabled": True,
+        "reviewSigningItem": "example",
+        "repositoryIds": [847803371, "123"],
+        "image": {"digest": "sha256:" + "1" * 64},
+    }
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump(values))
+    deployment = _one(_render(values=path), "Deployment", "factory-github-receiver")
+    env = deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert {"name": "REPOSITORY_IDS", "value": "847803371,123"} in env
 
 
 def test_homelab_only_route_binds_recall_to_gateway_secret() -> None:

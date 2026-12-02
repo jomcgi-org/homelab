@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: factory-public
-    targetRevision: 0.66.53
+    targetRevision: 0.70.1
     helm:
       releaseName: factory-public
   destination:
@@ -33,10 +33,22 @@ spec:
       name: factory-public-factory-public-mirror-factory-health-s3
       jsonPointers: [/data]
     - kind: Secret
+      name: factory-public-weather-warnings-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      name: factory-public-factory-public-mirror-weather-warnings-s3
+      jsonPointers: [/data]
+    - kind: Secret
       name: factory-public-stars-forecast-mirror-s3
       jsonPointers: [/data]
     - kind: Secret
       name: factory-public-hikes-mirror-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      name: factory-public-roadworks-mirror-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      name: factory-public-ukv-summits-mirror-s3
       jsonPointers: [/data]
   syncPolicy:
     managedNamespaceMetadata:

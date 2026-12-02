@@ -20,5 +20,12 @@ networkPolicy:
       gateway.envoyproxy.io/owning-gateway-name: edge
       gateway.envoyproxy.io/owning-gateway-namespace: edge
 
+# Met Office regional warnings (HOME-1089). Joe approved live collection and
+# publication of the warning text and links, with attribution, on
+# 2026-12-02. The job writes Garage bucket weather-warnings; factory-public
+# copies warnings.json to R2 every minute. Every minute here keeps the
+# reader's copy younger than its five-minute limit: job, then mirror (up to
+# about 50 s), then the reader's 60 s poll.
 warningsProducer:
-  enabled: false
+  enabled: true
+  schedule: "* * * * *"

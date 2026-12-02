@@ -45,9 +45,9 @@ def assert_no_r2(result, documents):
         for d in documents
         if d["kind"] == "OnePasswordItem"
     } == {"ghcr-imagepull-secret": "vaults/k8s-homelab/items/ghcr-read-permissions"}
-    assert [d["metadata"]["name"] for d in documents if d["kind"] == "Secret"] == [
-        "hikes-hikes-s3"
-    ]
+    assert sorted(
+        d["metadata"]["name"] for d in documents if d["kind"] == "Secret"
+    ) == ["hikes-hikes-s3", "hikes-roadworks-s3", "hikes-ukv-summits-s3"]
     for policy in (d for d in documents if d["kind"] == "CiliumNetworkPolicy"):
         for rule in policy["spec"].get("egress", []):
             assert "toCIDR" not in rule and "toEntities" not in rule
@@ -71,7 +71,11 @@ def test_writer_schedules_and_credentials():
     }
     # The factory-public release mirrors the bucket (HOME-492). This
     # namespace holds no R2 credential and runs no mirror.
-    assert claims == {"hikes-hikes-s3": ("hikes", "readwrite")}
+    assert claims == {
+        "hikes-hikes-s3": ("hikes", "readwrite"),
+        "hikes-roadworks-s3": ("roadworks", "readwrite"),
+        "hikes-ukv-summits-s3": ("ukv-summits", "readwrite"),
+    }
     assert_no_r2(result, documents)
     crons = {d["metadata"]["name"]: d for d in documents if d["kind"] == "CronJob"}
     # HOME-477 turned the writers on. They sync in wave 1, after the bootstrap.
@@ -79,6 +83,8 @@ def test_writer_schedules_and_credentials():
         "hikes-catalogue": False,
         "hikes-refresh": False,
         "hikes-prune": False,
+        "hikes-roadworks": False,
+        "hikes-ukv": False,
     }
     assert all(
         d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "1"
@@ -95,9 +101,11 @@ def test_writer_schedules_and_credentials():
             m["mountPath"] == "/var/lock/hikes" for m in container["volumeMounts"]
         )
         assert container["args"] == [mode]
-        assert {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"]} == {
-            "hikes-hikes-s3"
-        }
+        assert {
+            e["valueFrom"]["secretKeyRef"]["name"]
+            for e in container["env"]
+            if "valueFrom" in e
+        } == {"hikes-hikes-s3"}
 
 
 def test_bootstrap_seeds_before_the_writers():
@@ -140,7 +148,11 @@ def test_bootstrap_seeds_before_the_writers():
         for rule in policy["spec"]["egress"]
         for f in rule.get("toFQDNs", [])
     }
-    assert fqdns == {"www.walkhighlands.co.uk": ["443"], "jomcgi.dev": ["443"]}
+    assert fqdns == {
+        "www.walkhighlands.co.uk": ["443"],
+        "jomcgi.dev": ["443"],
+        "www.hill-bagging.co.uk": ["443"],
+    }
 
 
 def test_suspension_removes_the_bootstrap():
@@ -160,59 +172,124 @@ def test_seed_url_must_be_https():
     raise AssertionError("an http seed URL rendered")
 
 
-def test_roadworks_replay_is_opt_in():
-    _, default = render()
-    assert all(d["metadata"]["name"] != "hikes-roadworks" for d in default)
-    _, enabled = render(
-        "roadworks.enabled=true",
-        "roadworks.exportClaim=srwr-test",
-        "roadworks.sourceModifiedAt=2026-10-01T01:00:00Z",
-        "roadworks.collectedAt=2026-10-01T02:00:00Z",
-    )
+def test_roadworks_collects_the_nightly_export():
+    _, documents = render()
     cron = next(
         d
-        for d in enabled
+        for d in documents
         if d["kind"] == "CronJob" and d["metadata"]["name"] == "hikes-roadworks"
     )
-    container = pod_of(cron)["containers"][0]
+    assert cron["spec"]["schedule"] == "15 3,15 * * *"
+    pod = pod_of(cron)
+    container = pod["containers"][0]
     assert container["args"] == ["roadworks"]
-    assert {entry["name"]: entry["value"] for entry in container["env"]} == {
-        "SRWR_SOURCE_MODIFIED_AT": "2026-10-01T01:00:00Z",
-        "SRWR_COLLECTED_AT": "2026-10-01T02:00:00Z",
+    # Only the roadworks bucket key; no hikes key and no writer lock.
+    assert {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"]} == {
+        "hikes-roadworks-s3"
     }
-    volumes = {v["name"]: v for v in pod_of(cron)["volumes"]}
-    assert volumes["export"]["persistentVolumeClaim"] == {
-        "claimName": "srwr-test",
-        "readOnly": True,
+    assert all(v["name"] != "writer-lock" for v in pod["volumes"])
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "CiliumNetworkPolicy"
+        and "hikes-roadworks" in d["metadata"]["name"]
+    )
+    fqdns = {
+        name["matchName"]
+        for rule in policy["spec"]["egress"]
+        for name in rule.get("toFQDNs", [])
     }
-    assert {
-        "name": "export",
-        "mountPath": "/input/CurrentActivities.csv",
-        "subPath": "CurrentActivities.csv",
-        "readOnly": True,
-    } in container["volumeMounts"]
-    assert volumes["tmp"]["emptyDir"]["sizeLimit"] == "8Mi"
+    assert fqdns == {"downloads.srwr.scot", "srwrexport.blob.core.windows.net"}
+    _, off = render("roadworks.enabled=false")
+    assert all(d["metadata"]["name"] != "hikes-roadworks" for d in off)
 
 
-def test_hill_input_is_opt_in_and_catalogue_only():
-    assert "HIKES_HILLS_ENABLED" not in render()[0]
-    _, documents = render("dobihClaim=hills-v18-6")
+def test_ukv_samples_walk_starts_from_the_hikes_generation():
+    _, documents = render()
+    cron = next(
+        d
+        for d in documents
+        if d["kind"] == "CronJob" and d["metadata"]["name"] == "hikes-ukv"
+    )
+    assert cron["spec"]["schedule"] == "50 * * * *"
+    pod = pod_of(cron)
+    container = pod["containers"][0]
+    assert container["args"] == ["ukv"]
+    # It writes ukv-summits and reads the walk generation from hikes.
+    refs = {e["name"]: e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"]}
+    assert refs["BUCKET"] == "hikes-ukv-summits-s3"
+    assert refs["AWS_ACCESS_KEY_ID"] == "hikes-ukv-summits-s3"
+    assert refs["WALKS_BUCKET"] == "hikes-hikes-s3"
+    assert refs["WALKS_AWS_ACCESS_KEY_ID"] == "hikes-hikes-s3"
+    assert all(v["name"] != "writer-lock" for v in pod["volumes"])
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == "hikes-ukv"
+    )
+    fqdns = {
+        name["matchName"]
+        for rule in policy["spec"]["egress"]
+        for name in rule.get("toFQDNs", [])
+    }
+    assert fqdns == {"met-office-atmospheric-model-data.s3.amazonaws.com"}
+    _, off = render("ukv.enabled=false")
+    assert all(d["metadata"]["name"] != "hikes-ukv" for d in off)
+
+
+def egress_fqdns(documents, name):
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == name
+    )
+    return {
+        f["matchName"]
+        for rule in policy["spec"]["egress"]
+        for f in rule.get("toFQDNs", [])
+    }
+
+
+def test_hill_download_reaches_catalogue_and_bootstrap_only():
+    result, documents = render()
+    assert "/input/dobih.csv" not in result
+    hill_jobs = set()
     for doc in documents:
         if doc["kind"] not in {"Job", "CronJob"}:
             continue
-        pod = pod_of(doc)
-        container = pod["containers"][0]
+        name = doc["metadata"]["name"]
+        container = pod_of(doc)["containers"][0]
         env = {e["name"]: e.get("value") for e in container["env"]}
-        if doc["metadata"]["name"] != "hikes-catalogue":
-            assert "HIKES_HILLS_ENABLED" not in env
+        fqdns = egress_fqdns(documents, name)
+        if "HIKES_HILLS_ENABLED" not in env:
+            assert "www.hill-bagging.co.uk" not in fqdns
             continue
+        hill_jobs.add(name)
         assert env["HIKES_HILLS_ENABLED"] == "true"
         assert env["HIKES_DOBIH_VERSION"] == "18.6"
-        mount = next(m for m in container["volumeMounts"] if m["name"] == "dobih")
-        assert mount["mountPath"] == env["HIKES_DOBIH_CSV_PATH"]
-        assert mount["readOnly"] and mount["subPath"] == "dobih.csv"
-        volume = next(v for v in pod["volumes"] if v["name"] == "dobih")
-        assert volume["persistentVolumeClaim"] == {
-            "claimName": "hills-v18-6",
-            "readOnly": True,
-        }
+        assert (
+            env["HIKES_DOBIH_URL"]
+            == "https://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip"
+        )
+        assert len(env["HIKES_DOBIH_SHA256"]) == 64
+        assert "www.hill-bagging.co.uk" in fqdns
+    assert hill_jobs == {"hikes-catalogue", "hikes-bootstrap"}
+    assert_no_r2(result, documents)
+
+
+def test_hills_off_removes_the_download():
+    result, documents = render("hills.enabled=false")
+    assert "HIKES_HILLS_ENABLED" not in result
+    assert "hill-bagging" not in result
+
+
+def test_hill_source_must_be_https_and_pinned():
+    for value in (
+        "hills.url=http://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip",
+        "hills.sha256=abc",
+    ):
+        try:
+            render(value)
+        except subprocess.CalledProcessError:
+            continue
+        raise AssertionError(f"{value} rendered")

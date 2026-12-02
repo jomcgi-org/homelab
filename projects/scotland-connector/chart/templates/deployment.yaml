@@ -58,6 +58,10 @@ spec:
               value: {{ .Values.config.warningsEnabled | quote }}
             - name: STARS_WARNINGS_KEY
               value: {{ .Values.config.warningsKey | quote }}
+            {{- with .Values.config.warningsBucket }}
+            - name: STARS_WARNINGS_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
             - name: LISTEN_ADDR
               value: ":{{ .Values.service.targetPort }}"
             - name: ADMIN_ADDR
@@ -100,6 +104,10 @@ spec:
               value: {{ .Values.config.roadworksEnabled | quote }}
             - name: ROADWORKS_KEY
               value: {{ .Values.config.roadworksKey | quote }}
+            {{- with .Values.config.roadworksBucket }}
+            - name: ROADWORKS_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
             - name: HILLS_ENABLED
               value: {{ .Values.config.hillsEnabled | quote }}
             - name: STARS_HILLS_KEY
@@ -108,6 +116,10 @@ spec:
               value: {{ .Values.config.ukvEnabled | quote }}
             - name: UKV_SUMMITS_KEY
               value: {{ .Values.config.summitsKey | quote }}
+            {{- with .Values.config.summitsBucket }}
+            - name: UKV_SUMMITS_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
             - name: STARS_AURORA_KEY
               value: {{ .Values.config.auroraKey | quote }}
             - name: REFRESH_INTERVAL

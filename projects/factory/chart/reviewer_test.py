@@ -682,7 +682,7 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     with pytest.raises(RuntimeError, match="require guardedPush"):
         _render(["repositories[0].harnessImage=" + image])
     with pytest.raises(RuntimeError, match="require the private receiver"):
-        _render(["repositories[0].guardedPush=true"])
+        _render(["repositories[0].guardedPush=true", "pushGuard.enabled=false"])
     index = "a" * 64
     docs = _render(
         _TWO_REPOSITORIES
@@ -716,6 +716,23 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
         and item["metadata"]["name"] == "factory-push-guard"
     )
     assert deployment["spec"]["strategy"] == {"type": "Recreate"}
+    # The receiver and its claim sync last, so a missing index holds no
+    # other wave.
+    claim = _in(
+        docs, "PersistentVolumeClaim", "factory-r-homelab", "factory-push-guard"
+    )
+    waves = [
+        int(
+            (item["metadata"].get("annotations") or {}).get(
+                "argocd.argoproj.io/sync-wave", 0
+            )
+        )
+        for item in docs
+    ]
+    for item in (deployment, claim):
+        assert item["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == str(
+            max(waves)
+        )
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
@@ -984,7 +1001,11 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
     off = _render(
-        ["networkPolicy.cilium=false", "connector.triageDigestWebhook.enabled=false"]
+        [
+            "networkPolicy.cilium=false",
+            "connector.triageDigestWebhook.enabled=false",
+            "pushGuard.enabled=false",
+        ]
     )
     assert not any(d["kind"] == "CiliumNetworkPolicy" for d in off)
 
@@ -1158,6 +1179,7 @@ def test_long_default_namespace_requires_an_explicit_review_namespace() -> None:
         f"repositories[0].namespace={coding_namespace}",
         "repositories[0].agent=codex",
         f"kagent.rbac.namespaces={{kagent,{coding_namespace},short-review}}",
+        "pushGuard.enabled=false",
     ]
     with pytest.raises(RuntimeError, match="at most 63 characters"):
         _render(overrides)
