@@ -18,7 +18,7 @@ bzl_library(
     name = "defs",
     srcs = ["defs.bzl"],
     visibility = ["//visibility:public"],
-    deps = ["@aspect_rules_py//py/private/py_venv:defs"],
+    deps = ["@aspect_rules_py//py/unstable:defs"],
 )
 
 py_library(
