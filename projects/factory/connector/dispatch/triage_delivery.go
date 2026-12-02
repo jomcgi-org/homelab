@@ -160,10 +160,8 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 		return e.grantRound(ctx, wi, b, pr)
 	case "recut":
 		// The incomplete-state notice counts only on the current head.
-		// A PR the reviewer never reviewed has no known finding to drop. A
-		// rebase force-push can hide a reviewed commit, so that needs none.
-		unreviewed := never && wi.RebaseRounds == 0
-		return e.triageRecut(ctx, wi, b, pr, d, review, ok || unreviewed, others, onHead && incomplete)
+		// A PR the reviewer never reviewed has no known finding to drop.
+		return e.triageRecut(ctx, wi, b, pr, d, review, ok || never, others, onHead && incomplete)
 	}
 	return "refused", "unknown_op", nil
 }
@@ -274,19 +272,23 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 	return "done", cause, e.dispatchReviewRound(ctx, wi, round)
 }
 
-// PRCommits lists a PR's commits, oldest first, ending at head.
-type PRCommits interface {
-	PullRequestCommits(ctx context.Context, repo string, number int, head string) ([]github.PullRequestCommit, error)
+// PRHeads lists every head a PR has had, oldest first, from its timeline:
+// each pushed commit and both sides of each force push. A head is Checked
+// when it may carry a completed run of the filter's check.
+type PRHeads interface {
+	PullRequestHeads(ctx context.Context, repo string, number int, f github.CheckRunFilter) (*github.HeadHistory, error)
 }
 
-// priorReviewCommits bounds the earlier commits priorReview reads checks for.
-const priorReviewCommits = 12
+// priorReviewHeads bounds the earlier heads priorReview reads checks for.
+const priorReviewHeads = 12
 
 // priorReview returns the trusted reviewer check on the newest earlier head
-// of the PR: first a head with a recorded verdict, then the PR's commits,
-// newest first. never is true only when the PR's whole commit list was read
-// and no commit has a completed trusted review: the reviewer, which waits for
-// green checks, has never reviewed this PR, so no finding is known.
+// of the PR: first a head with a recorded verdict, then the PR's heads,
+// newest first. A rebase force-push removes old commits from the PR, but
+// the timeline keeps them. never is true only when the whole timeline was
+// read and no head may carry a completed trusted review: the reviewer,
+// which waits for green checks, has never reviewed this PR, so no finding
+// is known.
 func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequest, head string) (review *github.CheckRun, never bool, err error) {
 	var heads []string
 	// A re-cut keeps the pull_request row, so number limits the read to
@@ -309,19 +311,32 @@ func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequ
 		return nil, false, err
 	}
 	complete := false
-	if lister, ok := e.gh.(PRCommits); ok {
+	if lister, ok := e.gh.(PRHeads); ok && b.Review.ReviewerCheck != nil {
 		if err := e.guard(ctx); err != nil {
 			return nil, false, err
 		}
-		commits, err := lister.PullRequestCommits(ctx, b.repo(), pr.Number, head)
+		f := github.CheckRunFilter{Name: b.Review.ReviewerCheck.Name, AppID: b.Review.ReviewerCheck.AppID}
+		hist, err := lister.PullRequestHeads(ctx, b.repo(), pr.Number, f)
 		if err != nil {
 			return nil, false, err
 		}
-		complete = len(commits) <= priorReviewCommits+1
-		for i := len(commits) - 1; i >= 0 && len(heads) <= priorReviewCommits; i-- {
-			if commits[i].SHA != head {
-				heads = append(heads, commits[i].SHA)
+		complete = !hist.Truncated
+		seen := map[string]bool{head: true}
+		for _, h := range heads {
+			seen[h] = true
+		}
+		for i := len(hist.Heads) - 1; i >= 0; i-- {
+			h := hist.Heads[i]
+			if !h.Checked || seen[h.SHA] {
+				continue
 			}
+			seen[h.SHA] = true
+			if len(heads) > priorReviewHeads {
+				// A checked head that is not read may hold a finding.
+				complete = false
+				break
+			}
+			heads = append(heads, h.SHA)
 		}
 	}
 	for _, h := range heads {
@@ -336,7 +351,8 @@ func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequ
 			return r, false, nil
 		}
 	}
-	return nil, complete, nil
+	// A checked head with no completed review found is not proof of none.
+	return nil, complete && len(heads) == 0, nil
 }
 
 // newestReview is the trusted reviewer check with the highest ID on head.

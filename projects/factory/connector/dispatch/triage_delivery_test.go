@@ -34,24 +34,27 @@ func (g *fakeGitHub) reviewerFindings(sha string, findings ...string) {
 	}
 }
 
-// PullRequestCommits lists the PR branch's pushed heads, oldest first.
-func (g *fakeGitHub) PullRequestCommits(_ context.Context, _ string, number int, head string) ([]github.PullRequestCommit, error) {
+// PullRequestHeads lists the PR branch's pushed heads, oldest first, as
+// GitHub's timeline keeps them after a force push. A head is Checked when it
+// has a completed, uncancelled run of the filter's check.
+func (g *fakeGitHub) PullRequestHeads(_ context.Context, _ string, number int, f github.CheckRunFilter) (*github.HeadHistory, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p := g.byNumber(number)
 	if p == nil || g.branches[p.pr.HeadRef] == nil {
 		return nil, errors.New("fake: no PR branch")
 	}
-	var out []github.PullRequestCommit
+	h := &github.HeadHistory{}
 	for _, sha := range g.branches[p.pr.HeadRef].history {
-		var c github.PullRequestCommit
-		c.SHA = sha
-		out = append(out, c)
+		head := github.Head{SHA: sha}
+		for _, c := range g.checks[sha] {
+			if c.Name == f.Name && c.AppID == f.AppID && c.Status == "completed" && c.Conclusion != "cancelled" {
+				head.Checked = true
+			}
+		}
+		h.Heads = append(h.Heads, head)
 	}
-	if len(out) == 0 || out[len(out)-1].SHA != head {
-		return nil, errors.New("fake: PR commits do not end at head")
-	}
-	return out, nil
+	return h, nil
 }
 
 // triageDeliveryAction queues one pending triage action, as recordTriageActions
@@ -150,8 +153,13 @@ func TestTriageGrantRoundRefusesCriticalOrGate(t *testing.T) {
 // so the newest earlier review decides: no blocking finding re-cuts, a high
 // finding refuses. A work item out of review is refused afterwards.
 func TestTriageRecutOnCIAtCap(t *testing.T) {
-	for _, earlier := range []string{"clean", "high"} {
-		t.Run(earlier, func(t *testing.T) {
+	for _, tc := range []struct{ earlier, source string }{
+		{"clean", "verdict"}, {"high", "verdict"},
+		// After a rebase, only the PR timeline names the reviewed heads.
+		{"clean", "timeline"}, {"high", "timeline"},
+	} {
+		earlier := tc.earlier
+		t.Run(earlier+"/"+tc.source, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.cfg.Bindings[0].Review.MaxRecuts = 2
 			v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks,
@@ -167,8 +175,16 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 					v.gh.reviewerState(sha, false, "high")
 				}
 			}
+			if tc.source == "timeline" {
+				if _, err := v.st.DB.Exec(`UPDATE work_item SET rebase_rounds=1 WHERE id=101`); err != nil {
+					t.Fatal(err)
+				}
+			}
 			// The connector records a verdict when it polls a reviewed head.
 			for i, sha := range []string{"sha-1", "sha-2"} {
+				if tc.source != "verdict" {
+					break
+				}
 				if _, err := v.st.DB.Exec(`INSERT INTO review_verdict(pull_request_id,head_sha,number,conclusion,title,summary,completed_at)
  SELECT id,$1,number,'failure','t','s',now()+make_interval(secs=>$2) FROM pull_request WHERE number=1
  ON CONFLICT (pull_request_id,head_sha) DO UPDATE SET completed_at=excluded.completed_at`, sha, i); err != nil {
@@ -234,9 +250,9 @@ func TestTriageRecutNeedsACause(t *testing.T) {
 	}
 }
 
-// TestTriageRecutOnCIAtCapNeverReviewed covers a capped PR whose checks failed
-// on every head, so the reviewer, which waits for green checks, never
-// reviewed it: no finding is known, and the re-cut goes ahead.
+// TestTriageRecutOnCIAtCapNeverReviewed covers a capped, rebased PR whose
+// checks failed on every head, so the reviewer, which waits for green
+// checks, never reviewed it: no finding is known, and the re-cut goes ahead.
 func TestTriageRecutOnCIAtCapNeverReviewed(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.MaxRecuts = 2
@@ -258,6 +274,10 @@ func TestTriageRecutOnCIAtCapNeverReviewed(t *testing.T) {
 	v.poll()
 	if w := v.work(101); w.ReviewRounds != 2 || w.State != store.WorkReview {
 		t.Fatalf("work item at the cap = %+v", w)
+	}
+	// A rebase force-push is no cause to refuse: the timeline lists every head.
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET rebase_rounds=2 WHERE id=101`); err != nil {
+		t.Fatal(err)
 	}
 	id := v.triageDeliveryAction("recut")
 	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
