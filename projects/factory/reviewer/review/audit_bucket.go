@@ -38,7 +38,12 @@ const goalAuditOpTimeout = 10 * time.Second
 type BucketGoalAudit struct {
 	store objectStore
 	now   func() time.Time
-	mu    sync.Mutex
+	// Primary is set when the bucket is the only store. Before its first
+	// write it records primaryKey, so a later mirror copy knows the bucket
+	// may be newer than the volume.
+	Primary bool
+	marked  bool
+	mu      sync.Mutex
 	// created caches object created times, so each sweep reads an object's
 	// metadata once.
 	created map[string]time.Time
@@ -53,6 +58,38 @@ func OpenBucketGoalAudit(dir string) *BucketGoalAudit {
 
 func newBucketGoalAudit(store objectStore) *BucketGoalAudit {
 	return &BucketGoalAudit{store: store, now: time.Now, created: map[string]time.Time{}}
+}
+
+// primaryKey marks a bucket the bucket store has written as the only
+// store. Retention never removes it.
+const primaryKey = "state/bucket-primary"
+
+// markPrimary records primaryKey once, before the first bucket-only write.
+func (s *BucketGoalAudit) markPrimary(ctx context.Context) error {
+	if !s.Primary {
+		return nil
+	}
+	s.mu.Lock()
+	done := s.marked
+	s.mu.Unlock()
+	if done {
+		return nil
+	}
+	if _, err := s.putIfAbsent(ctx, primaryKey, []byte("{}\n"), s.now()); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.marked = true
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *BucketGoalAudit) primarySeen(ctx context.Context) (bool, error) {
+	_, err := s.store.Head(ctx, primaryKey)
+	if errors.Is(err, errObjectNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func goalLookup(repo string, pr int, head, issue, digest string) string {
@@ -124,6 +161,9 @@ func (s *BucketGoalAudit) Save(r GoalAuditRecord) error {
 	}
 	ctx, cancel := opContext()
 	defer cancel()
+	if err := s.markPrimary(ctx); err != nil {
+		return err
+	}
 	_, err = s.putIfAbsent(ctx, recordKey(r, auditID(r.MessageID, r.TaskID)), body, r.CreatedAt)
 	return err
 }
@@ -193,6 +233,9 @@ func (s *BucketGoalAudit) SaveGoalTask(r GoalTask) error {
 	}
 	ctx, cancel := opContext()
 	defer cancel()
+	if err := s.markPrimary(ctx); err != nil {
+		return err
+	}
 	k := taskKey(r.Key)
 	if err := s.store.Put(ctx, k, body, r.CreatedAt); err != nil {
 		return err
@@ -206,6 +249,9 @@ func (s *BucketGoalAudit) SaveGoalTask(r GoalTask) error {
 func (s *BucketGoalAudit) DeleteGoalTask(key string) error {
 	ctx, cancel := opContext()
 	defer cancel()
+	if err := s.markPrimary(ctx); err != nil {
+		return err
+	}
 	k := taskKey(key)
 	if err := s.store.Delete(ctx, k); err != nil {
 		return err
@@ -231,6 +277,9 @@ func (s *BucketGoalAudit) Prune(now time.Time) error {
 	var firstErr error
 	for _, o := range objects {
 		listed[o.Key] = true
+		if strings.HasPrefix(o.Key, "state/") {
+			continue
+		}
 		expired := !o.LastModified.After(cutoff)
 		if !expired {
 			s.mu.Lock()
@@ -410,8 +459,9 @@ type GoalAuditCopy struct {
 	Copied                        int // Objects this run wrote.
 	BucketRecords, BucketTasks    int // Of those files, objects now in the bucket.
 	BucketInvalid, TemporarySkips int
-	StaleTasks                    int // Bucket task indexes the volume no longer has, deleted.
-	Expired                       int // Files past retention, not copied.
+	StaleTasks                    int  // Bucket task indexes the volume no longer has, deleted.
+	Expired                       int  // Files past retention, not copied.
+	FillOnly                      bool // The bucket store ran alone: only absent objects were added.
 }
 
 // Complete is true when the bucket holds every file of the directory.
@@ -420,8 +470,8 @@ func (c GoalAuditCopy) Complete() bool {
 }
 
 func (c GoalAuditCopy) String() string {
-	return fmt.Sprintf("goal audit copy: volume records=%d tasks=%d invalid=%d; bucket records=%d tasks=%d invalid=%d; copied=%d; stale tasks deleted=%d; skipped temporary=%d; skipped expired=%d",
-		c.Records, c.Tasks, c.Invalid, c.BucketRecords, c.BucketTasks, c.BucketInvalid, c.Copied, c.StaleTasks, c.TemporarySkips, c.Expired)
+	return fmt.Sprintf("goal audit copy: volume records=%d tasks=%d invalid=%d; bucket records=%d tasks=%d invalid=%d; copied=%d; stale tasks deleted=%d; skipped temporary=%d; skipped expired=%d; fill only=%t",
+		c.Records, c.Tasks, c.Invalid, c.BucketRecords, c.BucketTasks, c.BucketInvalid, c.Copied, c.StaleTasks, c.TemporarySkips, c.Expired, c.FillOnly)
 }
 
 // CopyGoalAudit copies every record and task index in dir to the bucket
@@ -487,6 +537,16 @@ func copyGoalAudit(dir string, s *BucketGoalAudit, lock sync.Locker) (GoalAuditC
 		cancel()
 		return false, err
 	}
+	// After the reviewer ran on the bucket alone, a rollback to mirror finds
+	// the bucket newer than the volume: the copy then only adds what the
+	// bucket lacks, and never rewrites or deletes a bucket task index.
+	ctx, cancel := opContext()
+	fillOnly, err := s.primarySeen(ctx)
+	cancel()
+	if err != nil {
+		return c, fmt.Errorf("goal audit bucket check failed: %w", err)
+	}
+	c.FillOnly = fillOnly
 	type copied struct {
 		key  string
 		kind *int
@@ -526,7 +586,7 @@ func copyGoalAudit(dir string, s *BucketGoalAudit, lock sync.Locker) (GoalAuditC
 		default:
 			key, kind, bucketKind = "invalid/"+name, &c.Invalid, &c.BucketInvalid
 		}
-		syncTask := kind == &c.Tasks
+		syncTask := kind == &c.Tasks && !fillOnly
 		deleted := false
 		for attempt := 0; ; attempt++ {
 			ctx, cancel := opContext()
@@ -544,7 +604,7 @@ func copyGoalAudit(dir string, s *BucketGoalAudit, lock sync.Locker) (GoalAuditC
 				c.Copied++
 			}
 			if !syncTask {
-				break // Records never change.
+				break // Records never change; fill-only keeps the bucket's index.
 			}
 			// The mirror may have rewritten or deleted the index while this
 			// copy wrote it. Read it again.
@@ -579,7 +639,7 @@ func copyGoalAudit(dir string, s *BucketGoalAudit, lock sync.Locker) (GoalAuditC
 		*kind++
 		keys = append(keys, copied{key: key, kind: bucketKind})
 	}
-	{
+	if !fillOnly {
 		// A task index the volume no longer has was deleted or pruned there; a
 		// failed mirror delete must not leave it to be recovered from the bucket.
 		ctx, cancel := opContext()
