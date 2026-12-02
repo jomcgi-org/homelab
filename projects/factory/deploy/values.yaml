@@ -253,9 +253,9 @@ repositories:
     # (#7916, ARCHITECTURE.md "Sandbox checks"). The review binding has none.
     toolchain: homelab
     # Code mode experiment (HOME-506, token-usage.md "Code mode experiment"):
-    # the direct arm on the published codex-code-mode trial image. Every coder
-    # run uses that image, with web search off, until the key is removed.
-    codexCodeMode: false
+    # the code mode arm on the published codex-code-mode trial image. Every
+    # coder run uses that image, with web search off, until the key is removed.
+    codexCodeMode: true
     # Long-term memory in bank `homelab` (projects/hindsight,
     # HOME-130). The hindsight-agents Job copies the MCP token into
     # hindsight-mcp, and the egress gateway injects it.
