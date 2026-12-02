@@ -571,20 +571,18 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	// intent and consent to store every message. It never holds a
 	// gloves-off turn: a gloves-off session keeps its own turns.
 	var since []ChannelLine
-	if ingesting {
-		ok := false
-		if b.History != nil {
-			var hideReference bool
-			since, ok, hideReference = b.sinceLastTurn(ctx, m, fresh)
-			if hideReference && !gloves {
-				m.Referenced = nil
-			}
+	ok := false
+	if b.History != nil && (ingesting || (!gloves && m.Referenced != nil)) {
+		var hideReference bool
+		since, ok, hideReference = b.sinceLastTurn(ctx, m, fresh, ingesting)
+		if hideReference && !gloves {
+			m.Referenced = nil
 		}
-		if !ok {
-			// The lines the ingestor still holds are better than none.
-			for _, line := range b.Ingest.Recent(m.GuildID, m.ChannelID, m.ID, maxFirstLines, maxSinceChars) {
-				since = append(since, ChannelLine{Text: line})
-			}
+	}
+	if ingesting && !ok {
+		// The lines the ingestor still holds are better than none.
+		for _, line := range b.Ingest.Recent(m.GuildID, m.ChannelID, m.ID, maxFirstLines, maxSinceChars) {
+			since = append(since, ChannelLine{Text: line})
 		}
 	}
 	if r := m.Referenced; r != nil && !gloves && b.blockedID(r.ID) {
