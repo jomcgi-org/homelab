@@ -19,8 +19,10 @@ invariants:
   state: unproven
 - id: CLUS-4
   statement: The API server writes an audit log.
-  mechanism: []
-  state: designed
+  mechanism:
+  - projects/home-cluster/nodes/k3s-config.yaml
+  - projects/home-cluster/nodes/audit-policy.yaml
+  state: unproven
 - id: CLUS-5
   statement: A copy of each backup exists outside the cluster.
   mechanism: []
