@@ -444,6 +444,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
                 ]["template"]["inline"]["systemPrompt"],
             },
             "authorApproved": True,
+            "deferAtReviewCap": True,
             "reviewAuthors": ["jomcgi", "jomcgi-factory[bot]"],
             "reviewAfterChecks": True,
             "generatedPaths": [
@@ -1379,14 +1380,12 @@ def test_reviewer_trace_endpoint_configures_export_and_gateway_egress() -> None:
 def test_review_cap_deferral_reaches_both_services() -> None:
     # HOME-756: one connector binding flag turns on deferral at the review
     # cap in the connector (the marker) and in the reviewer (the verdict).
-    # It stays off in the deploy values until merge-time filing is live.
     docs = _render()
-    connector = _config(docs, "factory-connector")["bindings"][0]
-    assert "deferAtReviewCap" not in connector
-    assert "deferAtReviewCap" not in _config(docs, "factory-reviewer")["bindings"][0]
-    on = _render(["connector.bindings.homelab.deferAtReviewCap=true"])
-    assert _config(on, "factory-connector")["bindings"][0]["deferAtReviewCap"] is True
-    assert _config(on, "factory-reviewer")["bindings"][0]["deferAtReviewCap"] is True
+    for component in ("factory-connector", "factory-reviewer"):
+        binding = next(
+            b for b in _config(docs, component)["bindings"] if b["repo"] == "homelab"
+        )
+        assert binding["deferAtReviewCap"] is True
     # The re-cut off switch passes the schema and reaches the connector.
     off = _render(["connector.bindings.homelab.maxRecuts=0"])
     assert _config(off, "factory-connector")["bindings"][0]["maxRecuts"] == 0
