@@ -22,19 +22,20 @@ type Metrics struct {
 	HeldRuns            prometheus.Gauge
 	OldestHold          prometheus.Gauge
 
-	PullRequests      *prometheus.CounterVec // outcome
-	ReviewEvents      *prometheus.CounterVec // kind, disposition
-	ReviewRounds      prometheus.Counter
-	RebaseRounds      *prometheus.CounterVec // outcome
-	SplitRounds       *prometheus.CounterVec // outcome
-	IdleRounds        prometheus.Counter
-	MergeQueue        *prometheus.CounterVec // outcome
-	CILogReads        *prometheus.CounterVec // outcome
-	GoalReasonReads   *prometheus.CounterVec // outcome
-	SessionRecoveries *prometheus.CounterVec // kind
-	SessionsDeleted   *prometheus.CounterVec // reason
-	StuckTurns        *prometheus.CounterVec // step
-	WorkerWaits       *prometheus.CounterVec // outcome
+	PullRequests          *prometheus.CounterVec // outcome
+	ReviewEvents          *prometheus.CounterVec // kind, disposition
+	ReviewRounds          prometheus.Counter
+	RebaseRounds          *prometheus.CounterVec // outcome
+	SplitRounds           *prometheus.CounterVec // outcome
+	IdleRounds            prometheus.Counter
+	MergeQueue            *prometheus.CounterVec // outcome
+	CILogReads            *prometheus.CounterVec // outcome
+	GoalReasonReads       *prometheus.CounterVec // outcome
+	SessionRecoveries     *prometheus.CounterVec // kind
+	SessionDeletesRefused prometheus.Gauge
+	SessionsDeleted       *prometheus.CounterVec // reason
+	StuckTurns            *prometheus.CounterVec // step
+	WorkerWaits           *prometheus.CounterVec // outcome
 
 	CredentialRefusals *prometheus.CounterVec // role, kind
 
@@ -170,6 +171,7 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_session_recoveries_total",
 			Help: "kagent session recoveries by kind (revert, replace).",
 		}, []string{"kind"}),
+		SessionDeletesRefused: prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_session_deletes_refused", Help: "Sessions whose deletion has been refused for over one hour."}),
 		SessionsDeleted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_sessions_deleted_total",
 			Help: "kagent sessions the connector deleted by reason: its work item is done, stopped or waited in review, or it was replaced.",
@@ -224,7 +226,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
-			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
+			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
 			m.HeldRuns, m.OldestHold)
 	}
 	return m

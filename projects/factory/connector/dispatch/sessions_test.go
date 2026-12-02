@@ -3,6 +3,7 @@ package dispatch_test
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -271,5 +272,69 @@ func TestSweepKeepsASessionWithAnOpenAttempt(t *testing.T) {
 	}
 	if w := v.work(101); w.SessionID != session {
 		t.Fatalf("work item session = %q, want %s kept", w.SessionID, session)
+	}
+}
+
+func TestSessionRefusalBackoffAndBudget(t *testing.T) {
+	v := newDeliveryEnv(t)
+	seed := v.delivered()
+	// Eleven finished sessions share the sweep's ten-delete budget.
+	for i := 1; i <= 11; i++ {
+		id := fmt.Sprintf("old-%02d", i)
+		_, err := v.st.DB.Exec(`INSERT INTO delivery_attempt
+			(run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id, kagent_namespace, kagent_agent, context_id, state, writer_epoch, finished_at)
+			SELECT run_id, seq + $2, run_attempt, work_item_epoch, decision_id, kind, $1, kagent_namespace, kagent_agent, $1, 'completed', writer_epoch, now() - interval '2 hours'
+			FROM delivery_attempt WHERE context_id = $3 LIMIT 1`, id, i, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.kg.mu.Lock()
+		session := *v.kg.sessions[seed]
+		session.ID = id
+		v.kg.sessions[id] = &session
+		v.kg.contexts[id] = v.kg.contexts[seed]
+		if i <= 10 {
+			v.kg.deleteErr = append(v.kg.deleteErr, kagent.ErrSessionUnrecoverable)
+		}
+		v.kg.mu.Unlock()
+	}
+	v.sweep()
+	if n, _, _ := v.deletion("old-11"); n != 0 {
+		t.Fatalf("eleventh delete used budget: %d", n)
+	}
+	v.sweep()
+	if d := v.kg.Deleted(); !slices.Equal(d, []string{"old-11"}) {
+		t.Fatalf("cooldowns consumed budget: deleted %v", d)
+	}
+	if got := testutil.ToFloat64(v.m.SessionDeletesRefused); got != 0 {
+		t.Fatalf("fresh refusals = %v", got)
+	}
+	for _, minutes := range []int{10, 20, 40, 80, 160, 320, 360, 360} {
+		var delay int
+		var scheduled bool
+		err := v.st.DB.QueryRow(`SELECT extract(epoch FROM retry_delay)::int / 60, retry_at > now() FROM session_deletion WHERE context_id = 'old-01'`).Scan(&delay, &scheduled)
+		if err != nil || delay != minutes || !scheduled {
+			t.Fatalf("retry delay = %d, scheduled = %v, err = %v; want %d minutes", delay, scheduled, err, minutes)
+		}
+		if _, err := v.st.DB.Exec(`UPDATE session_deletion SET refused_since = now() - interval '2 hours', retry_at = now() WHERE context_id = 'old-01'`); err != nil {
+			t.Fatal(err)
+		}
+		v.kg.mu.Lock()
+		v.kg.deleteErr = append(v.kg.deleteErr, kagent.ErrSessionUnrecoverable)
+		v.kg.mu.Unlock()
+		v.sweep()
+		if got := testutil.ToFloat64(v.m.SessionDeletesRefused); got != 1 {
+			t.Fatalf("aged refusals = %v", got)
+		}
+	}
+	if got := testutil.ToFloat64(v.m.TickErrors.WithLabelValues("sessions")); got != 0 {
+		t.Fatalf("refusal caused %v tick errors", got)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE session_deletion SET retry_at = now() WHERE context_id = 'old-01'`); err != nil {
+		t.Fatal(err)
+	}
+	v.sweep()
+	if got := testutil.ToFloat64(v.m.SessionDeletesRefused); got != 0 {
+		t.Fatalf("refusals after success = %v", got)
 	}
 }
