@@ -496,8 +496,12 @@ groups:
       # The breaker closes and opens again within minutes while a planner
       # schedule keeps failing (2026-12-02: 6 alerts in 11 h for one
       # schedule). A close shorter than 15 min keeps the same alert.
+      # With rolling decay (HOME-993) a pilot's breaker closes by itself
+      # within a day, so the alert fires only for a breaker open for 24 h.
+      # Joe's decision: https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623
       - alert: FactoryPlannerBreakerOpen
         expr: max by (schedule) (factory_connector_planner_breaker_open{job="factory-connector"}) == 1
+        for: 24h
         keep_firing_for: 15m
         labels:
           severity: warning
