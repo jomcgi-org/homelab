@@ -67,7 +67,7 @@ type HistorySticker struct {
 // do not end the lines: it keeps the newest maxSeedLines, Bosun's own as
 // "Bosun (you)" lines, so the session gets the channel's recent thread. It
 // stops at Bosun's newest ReplyBlocked message or gloves-off offer.
-func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines []ChannelLine, ok bool, hideReference bool) {
+func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeContext bool) (lines []ChannelLine, ok bool, hideReference bool) {
 	msgs, err := b.History.MessagesBefore(ctx, m.ChannelID, m.ID)
 	if err != nil {
 		b.Log.WarnContext(ctx, "channel history unavailable", "channel", m.ChannelID, "error", err)
@@ -92,6 +92,12 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed bool) (lines
 		if ref := blockedReplyRef(h, bot); ref != "" {
 			unsafe[ref] = true
 		}
+	}
+	if !includeContext {
+		// This lookup verifies only the embedded quote on a normal reply.
+		id := m.Referenced.ID
+		b.resolveOlderQuotes(ctx, m.ChannelID, bot, msgs, map[string]bool{id: true}, unsafe)
+		return nil, true, unsafe[id]
 	}
 	for _, h := range msgs { // Newest first.
 		if h.ChannelID != "" && h.ChannelID != m.ChannelID {
