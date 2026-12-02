@@ -99,6 +99,11 @@ def _render(
             "planner.enabled=false",
             "--set",
             "broker.claude.enabled=false",
+            # The deploy values run the GitHub event receiver (HOME-1125),
+            # which needs the broker's App and Cilium; the receiver tests
+            # turn it on.
+            "--set",
+            "githubReceiver.enabled=false",
         ]
     if trial:
         argv += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
@@ -3802,7 +3807,8 @@ def test_github_receiver_prints_repository_ids_as_integers(tmp_path: Path):
     }
     path = tmp_path / "values.yaml"
     path.write_text(yaml.safe_dump(values))
-    deployment = _one(_render(values=path), "Deployment", "factory-github-receiver")
+    docs = _render(["githubReceiver.enabled=true"], values=path)
+    deployment = _one(docs, "Deployment", "factory-github-receiver")
     env = deployment["spec"]["template"]["spec"]["containers"][0]["env"]
     assert {"name": "REPOSITORY_IDS", "value": "847803371,123"} in env
 

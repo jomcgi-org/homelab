@@ -88,6 +88,10 @@ def _helm(
         "discord.serverAgents.unsafe.enabled=false",
         "--set",
         "discord.unsafe.enabled=false",
+        # The deploy values run the GitHub event receiver (HOME-1125), which
+        # needs the broker's App and Cilium; chart_test.py covers it.
+        "--set",
+        "githubReceiver.enabled=false",
         # Goal reasons need the connector, which many renders turn off; the
         # tests that cover them opt in with an override.
         "--set",

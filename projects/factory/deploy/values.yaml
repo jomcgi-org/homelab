@@ -735,6 +735,16 @@ runbookRevert:
 edge:
   codexAdminRouteEnabled: true
 
+# The private GitHub event receiver (HOME-1094, activated by HOME-1125):
+# stores signed App deliveries for jomcgi-org/homelab in factory-db. No
+# route reaches it; the connector and the reviewer stay on polling.
+githubReceiver:
+  enabled: true
+  # In the image pull secret's vault: app-id, installation-id and
+  # webhook-secret of the review App, and no private key.
+  reviewSigningItem: factory-review-webhook
+  repositoryIds: ["847803371"]
+
 # The scheduled planner (HOME-40): one read-only Agent in
 # factory-r-homelab-planner, started by itsaplan cron runs, on kagent's Codex
 # harness image (agents.planner).

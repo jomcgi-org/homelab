@@ -92,6 +92,10 @@ def _render(
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
+        # The deploy values run the GitHub event receiver (HOME-1125), which
+        # needs the broker's App and Cilium; chart_test.py covers it.
+        "--set",
+        "githubReceiver.enabled=false",
     ]
     if trial:
         args += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]

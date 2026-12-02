@@ -94,6 +94,10 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
+        # The deploy values run the GitHub event receiver (HOME-1125), which
+        # needs the broker's App and Cilium; chart_test.py covers it.
+        "--set",
+        "githubReceiver.enabled=false",
     ]
     for override in overrides or []:
         argv += ["--set", override]
