@@ -1212,7 +1212,9 @@ AUDIT_CASES = [
     (
         "spoof-dry-run-segment",
         "change",
-        _audit(ARGOCD, "create", "clusterrolebindings", query="?fieldManager=x?dryRun=All"),
+        _audit(
+            ARGOCD, "create", "clusterrolebindings", query="?fieldManager=x?dryRun=All"
+        ),
     ),
     (
         "spoof-dry-run-delete",
@@ -1227,7 +1229,11 @@ AUDIT_CASES = [
     # Endpoints written by any other identity, and self reviews, stay
     # exported.
     ("endpoints-other-writer", "change", _audit(KAGENT, "update", "endpointslices")),
-    ("access-review-self", "change", _audit(KAGENT, "create", "selfsubjectrulesreviews")),
+    (
+        "access-review-self",
+        "change",
+        _audit(KAGENT, "create", "selfsubjectrulesreviews"),
+    ),
 ]
 
 
