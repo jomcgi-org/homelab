@@ -892,7 +892,7 @@ this table when the work ships or the issue closes without it.
 
 | Direction                                         | Tracks | State       |
 | ------------------------------------------------- | ------ | ----------- |
-| Planned SRWR road notes near walk starts | #7529 | repository staged off; activation and live acceptance pending |
+| Planned SRWR road notes near walk starts | #7529 | on (HOME-1123), live acceptance pending |
 | Meter export to Honeycomb, unit price table       | #7245  | not started |
 | Uncapped connector snapshot from the materializer | #7246  | staged off, live acceptance pending |
 | Egress NetworkPolicy enabled                      | #7248  | staged off  |
@@ -934,4 +934,7 @@ allowing a repeatedly failing poll to renew old claims. A 36-hour source-clock
 limit provides that bound. Straight-line proximity is useful with the walk
 start points already available; routing needs a separate graph and acceptance.
 
-`ROADWORKS_ENABLED` defaults false and is explicitly false in deployed values.
+`ROADWORKS_ENABLED` defaults false. Deployed values set it true (HOME-1123).
+The factory copy reads `roadworks/latest.json` from R2 `factory-public`,
+which the Hikes `hikes-roadworks` job publishes through the factory-public
+mirror.
