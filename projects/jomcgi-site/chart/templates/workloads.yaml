@@ -19,11 +19,14 @@ earlier sync could stay live while site-check is off (routes off below). */}}
 {{- end }}
 {{- $deploy := index .Values.workloads "jomcgi-site-deploy" }}
 {{- range $deploy.env }}
-{{- if has .name (list "STAGE" "MODE" "RELEASE") }}
+{{- if has .name (list "STAGE" "MODE" "RELEASE" "DEV_VERSION_DEPLOY") }}
 {{- fail (printf "the deploy Job's %s comes from the chart; do not set it in env" .name) }}
 {{- end }}
 {{- end }}
 {{- $base := deepCopy $deploy.env }}
+{{- if .Values.previewUploader.enabled }}
+{{- $base = append $base (dict "name" "DEV_VERSION_DEPLOY" "value" "true") }}
+{{- end }}
 {{- $label := printf "chart %s image %s" .Chart.Version (trunc 12 (trimPrefix "sha256:" .Values.image.digest)) }}
 {{- $release := list (dict "name" "STAGE" "value" .Values.stage) (dict "name" "RELEASE" "value" $label) }}
 {{- $_ := set $deploy "env" (concat $base $release (list (dict "name" "MODE" "value" "sync"))) }}

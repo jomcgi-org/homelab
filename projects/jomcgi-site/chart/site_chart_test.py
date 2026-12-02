@@ -402,3 +402,14 @@ def test_preview_uploader_is_opt_in_and_dev_only():
     prod = render("--set", "previewUploader.enabled=true,stage=prod,edge.enabled=true")
     assert prod.returncode != 0
     assert "preview uploader requires dev" in prod.stderr
+
+
+def test_dev_sync_and_refresh_preserve_preview_withdrawal():
+    rendered = docs(
+        render("--set", "previewUploader.enabled=true,refresh.enabled=true")
+    )
+    sync = rendered["Job/jomcgi-site-deploy"]["spec"]
+    refresh = rendered["CronJob/jomcgi-site-refresh"]["spec"]["jobTemplate"]["spec"]
+    for workload in [sync, refresh]:
+        env = workload["template"]["spec"]["containers"][0]["env"]
+        assert {"name": "DEV_VERSION_DEPLOY", "value": "true"} in env

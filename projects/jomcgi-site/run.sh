@@ -113,6 +113,19 @@ step() {
 # runs from the site copy.
 deploy() {
 	cd "$SITE_DIR"
+	if [[ "$STAGE" == dev && ${DEV_VERSION_DEPLOY:-false} == true ]]; then
+		# Version commands leave trigger and subdomain settings under operator
+		# control, including a withdrawal concurrent with this deploy.
+		local output version
+		output="$(NO_COLOR=1 step "$WRANGLER_BIN" versions upload --env dev --message "jomcgi-site $RELEASE")" || return $?
+		version="$(sed -nE 's/^Worker Version ID: ([0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12})$/\1/p' <<<"$output")"
+		[[ -n "$version" && "$version" != *$'\n'* ]] || {
+			echo "Missing unique uploaded version ID" >&2
+			return 1
+		}
+		step "$WRANGLER_BIN" versions deploy "$version@100%" --env dev --yes --message "jomcgi-site $RELEASE"
+		return
+	fi
 	step "$WRANGLER_BIN" deploy --config "$SITE_DIR/wrangler.jsonc" \
 		--env "$STAGE" --message "jomcgi-site $RELEASE"
 }
