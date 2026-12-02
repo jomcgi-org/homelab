@@ -80,6 +80,7 @@ go_test(
         "manual_goal_feedback_test.go",
         "planner_runs_test.go",
         "planner_test.go",
+        "pr_description_test.go",
         "provenance_test.go",
         "reconciliation_test.go",
         "reconciliation_wire_test.go",

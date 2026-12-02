@@ -79,6 +79,7 @@ go_library(
         "HOME-1074_storyboard_review_rounds.sql",
         "HOME-1075_runtime_ended.sql",
         "HOME-1094_github_events.sql",
+        "HOME-114_pr_description.sql",
         "HOME-136_review_sessions.sql",
         "HOME-141_refused_send_revert.sql",
         "HOME-963_note_quote.sql",
