@@ -226,6 +226,22 @@ def test_joe_decisions_check_the_archive() -> None:
     ]
     assert ("GET", "^/proposals$") in bridge_rules
     assert ("POST", "^/proposals/[0-9]+/posted$") in bridge_rules
+    # Cilium enforces both ends: the bridge's egress must allow the same
+    # routes, or its L7 proxy answers 403 before bosun-requests sees them.
+    assert _bridge_egress_to_requests(on) == sorted(bridge_rules)
+    assert all("proposals" not in path for _, path in _bridge_egress_to_requests(off))
+
+
+def _bridge_egress_to_requests(docs: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    policy = _in(docs, "CiliumNetworkPolicy", "factory-discord", "discord-bridge")
+    return sorted(
+        (h["method"], h["path"])
+        for r in policy["spec"]["egress"]
+        if r.get("toEndpoints")
+        and r["toEndpoints"][0]["matchLabels"].get("app.kubernetes.io/name")
+        == "bosun-requests"
+        for h in r["toPorts"][0]["rules"]["http"]
+    )
 
 
 def test_deploy_values_link_the_itsaplan_run() -> None:
