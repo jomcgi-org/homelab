@@ -48,24 +48,22 @@ inline style elements or attributes, so no inline hashes or
 ## Transferring connector status ownership (HOME-363)
 
 Both Applications automatically sync the chart pins from CI writeback.
-During the transfer, factory-landing has automated pruning disabled. If it
-syncs first, the live Service and ingress grant survive removal from its
-desired manifests. The factory sync adopts both in place. If factory syncs
-first, the new landing chart relinquishes the objects when its pin advances.
-Avoid a manual pruning sync during the handoff.
+The factory chart owns the connector status Service and ingress policy. It sets
+`Prune=false` on each. Landing enables automated pruning so lowering its chart
+pin also removes resources dropped by that revision, including its disruption
+budget.
 
-After software-factory syncs the new factory chart, inspect the live objects:
+Before rolling out automated pruning to a cluster undergoing the transfer,
+sync software-factory at the chart pin that adopts both objects. Inspect them
+in place:
 
 ```sh
 kubectl -n factory get service/factory-connector-status \
   ciliumnetworkpolicy/factory-landing-status -o yaml
 ```
 
-On **both** objects, verify that the Argo CD tracking ID names software-factory
-and that the sync options include Prune=false. Verify the signed-in landing page
-loads /api/status. After both Applications reconcile at their new pins and the checks
-pass, restore `automated.prune: true` in the landing Application so Argo CD
-can resume cleaning up obsolete landing resources.
+Verify both Argo CD tracking IDs name software-factory and both sync options
+include `Prune=false`. Check that the signed-in landing page loads /api/status.
 
 For rollback, pause software-factory auto-sync first. Restore and sync the
 previous landing chart that renders both objects. Verify factory-landing owns

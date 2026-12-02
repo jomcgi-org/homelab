@@ -30,8 +30,8 @@ spec:
         pod-security.kubernetes.io/warn: restricted
         pod-security.kubernetes.io/audit: restricted
     automated:
-      # HOME-363: retain the live Service and policy until software-factory adopts them.
-      prune: false
+      # The factory chart protects the two HOME-363 objects with Prune=false.
+      prune: true
       selfHeal: true
     syncOptions:
       - ServerSideApply=true
