@@ -74,3 +74,40 @@ export function llms(posts) {
 export function webmanifest() {
   return manifest("jomcgi.dev", "jomcgi");
 }
+
+function xml(value) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function atom(posts) {
+  const published = posts
+    .filter((post) => post.published !== false)
+    .sort(
+      (a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug),
+    );
+  const blog = PUBLIC_BASE + "/blog";
+  const entries = published.map(({ slug, date, title, summary }) => {
+    const url = blog + "/" + encodeURIComponent(slug);
+    return `  <entry>
+    <id>${url}</id>
+    <title>${xml(title)}</title>
+    <link href="${url}" />
+    <updated>${new Date(date).toISOString()}</updated>
+    <summary>${xml(summary)}</summary>
+  </entry>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Joe McGinley’s Blog</title>
+  <author><name>Joe McGinley</name></author>
+  <id>${blog}/atom.xml</id>
+  <link rel="self" href="${blog}/atom.xml" />
+  <link href="${blog}" />
+  <updated>${new Date(published[0]?.date ?? 0).toISOString()}</updated>
+${entries.join("\n")}
+</feed>
+`;
+}
