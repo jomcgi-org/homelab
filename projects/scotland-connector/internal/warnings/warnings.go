@@ -279,7 +279,6 @@ func Apply(s *Snapshot, region string, now, from, until time.Time, v verdict.Ver
 	} else if level == 1 && v == verdict.Go {
 		v = verdict.Marginal
 	}
-	why += " " + CoverageNote
 	size := 0
 	for _, w := range words {
 		size += len(w) + 1

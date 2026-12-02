@@ -460,8 +460,8 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 		}
 	}
 	meta := s.meta(sky, wk, now, sources)
-	screen.annotate(&meta)
 	meta.Notes = []string{noteVerdicts}
+	screen.annotate(&meta)
 	if wk != nil {
 		if note := roadworksNote(s.RoadworksData != nil, roads, now); note != "" {
 			meta.Notes = append(meta.Notes, note)
