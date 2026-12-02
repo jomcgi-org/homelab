@@ -84,7 +84,6 @@ def test_writer_schedules_and_credentials():
         "hikes-refresh": False,
         "hikes-prune": False,
         "hikes-roadworks": False,
-        "hikes-ukv": False,
     }
     assert all(
         d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "1"
@@ -205,7 +204,7 @@ def test_roadworks_collects_the_nightly_export():
 
 
 def test_ukv_samples_walk_starts_from_the_hikes_generation():
-    _, documents = render()
+    _, documents = render("ukv.enabled=true")
     cron = next(
         d
         for d in documents
@@ -233,7 +232,7 @@ def test_ukv_samples_walk_starts_from_the_hikes_generation():
         for name in rule.get("toFQDNs", [])
     }
     assert fqdns == {"met-office-atmospheric-model-data.s3.amazonaws.com"}
-    _, off = render("ukv.enabled=false")
+    _, off = render()
     assert all(d["metadata"]["name"] != "hikes-ukv" for d in off)
 
 

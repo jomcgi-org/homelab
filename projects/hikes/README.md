@@ -179,5 +179,15 @@ above mean sea level. A missing file or a provider fill value gives `null`.
 The job checks the result with the connector's own parser before it writes
 `latest.json`. Points are walk starts only: no summit coverage is claimed.
 
-To stop the job, set `ukv.enabled: false`. R2 keeps the last snapshot, and the
+The default and deploy values disable this job. R2 keeps the last snapshot, and the
 connector marks it stale after 12 hours.
+
+### Offline UKV sampling
+
+Run `python3 projects/hikes/ukv/sampler.py extract.json` to write
+`summits.json` locally. Supply a decoded UK deterministic 2 km grid and
+walk-start points in the input object's `grid` object and `points` array
+as illustrated in `ukv/sampler_test.py`. Use a model run from the past
+12 hours. The sampler records both requested and selected cell coordinates.
+Removing the offline sampler leaves any locally written
+output in its destination directory.

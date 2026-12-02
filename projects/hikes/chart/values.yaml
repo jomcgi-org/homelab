@@ -47,7 +47,7 @@ roadworks:
 # data on AWS (CC BY-SA 4.0, no credential). The job skips a run it already
 # published, so it downloads about 270 MB once for each 3-hourly run.
 ukv:
-  enabled: true
+  enabled: false
   schedule: "50 * * * *"
 # The DoBIH v18.6 hill index (HOME-1070). Joe accepted its CC BY 4.0 terms
 # with the attribution in the index (HOME-1113). The catalogue and the

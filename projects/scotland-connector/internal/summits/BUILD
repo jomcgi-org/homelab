@@ -4,6 +4,7 @@ filegroup(
     name = "snapshot_fixture",
     srcs = ["testdata/summits.json"],
     visibility = [
+        "//projects/hikes/ukv:__pkg__",
         "//projects/monolith:__pkg__",
         "//projects/scotland-connector:__subpackages__",
     ],

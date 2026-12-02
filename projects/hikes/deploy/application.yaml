@@ -15,6 +15,9 @@ spec:
     targetRevision: 0.62.2
     helm:
       releaseName: hikes
+      valuesObject:
+        ukv:
+          enabled: false
   destination:
     server: https://kubernetes.default.svc
     namespace: hikes
