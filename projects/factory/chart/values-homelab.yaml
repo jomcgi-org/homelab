@@ -260,6 +260,19 @@ repositories:
       secret: hindsight-mcp
       tools: [recall, retain]
 
+# The private Git push receiver for the homelab coder (HOME-651, HOME-804;
+# projects/factory/push-guard/README.md). The digest is the image CI
+# published from main. indexSHA256 pins a synthetic index, made privately
+# from random reference files; the index itself is never in Git. The
+# receiver starts only after the operator puts `<indexSHA256>.json` in
+# indices/ on its volume. Coders push through it only after
+# repositories[].guardedPush is set, in a later change.
+pushGuard:
+  enabled: true
+  image:
+    digest: sha256:1155e9fa1b5919b5be5fd09f8058d032a1f8814adca81ffeba5712594cffa3a7
+  indexSHA256: 6a2432d6823dced0028c52b43aac6d8b314c556f9c31007c669ce091d77c5d65
+
 # itsaplan at factory-plan.jomcgi.dev, behind the edge's Authentik sign-in.
 # Its database is factory-db (projects/factory/db), whose
 # setup Job writes factory/factory-itsaplan-db; its S3 key is
