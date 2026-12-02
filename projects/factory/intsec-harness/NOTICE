@@ -1,0 +1,30 @@
+intsec-harness
+Copyright 2026 Anthropic PBC
+
+This directory contains a modified fork of defending-code-reference-harness:
+  https://github.com/anthropics/defending-code-reference-harness
+  commit d3bea6b5793b5f3d59a75ebe69a58efa88383145 (2026-08-06)
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The upstream repository has no NOTICE file. This file records the origin and
+the changes, as section 4(b) of the license requires.
+
+Files from upstream:
+  intsec_harness/untrusted.py   harness/prompts/untrusted.py, unchanged.
+
+Files derived from upstream, modified in 2026 for the homelab repository:
+  intsec_harness/agent.py       from harness/agent.py: the Claude Code
+                                headless CLI wrapper and tag parsing. It runs
+                                the CLI in the local sandbox (no docker exec)
+                                and puts it behind an injectable backend.
+  intsec_harness/prompts.py     from harness/prompts/{system,find,grade}_prompt.py:
+                                rewritten for Go, Python, TypeScript, Helm and
+                                Kubernetes bug classes.
+  intsec_harness/pipeline.py    from harness/{find,grade}.py: the ASAN
+                                detector is replaced. A finding passes only
+                                when a separate grader agent writes a
+                                reproducing test and the harness runs it again
+                                in a fresh copy of the tree.
+
+All other files are new. The harness loads trailofbits/skills
+(CC-BY-SA-4.0) at a pinned commit at run time. It does not include a copy.
