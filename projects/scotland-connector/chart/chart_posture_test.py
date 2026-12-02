@@ -39,19 +39,19 @@ _CLIENT_IP_PATTERN = (
 _ROUTE_ON = ["route.enabled=true", "route.hostname=connector.example.test"]
 
 
-def test_warnings_reader_starts_disabled() -> None:
-    for values in (
-        [_CHART_DIR / "values.yaml"],
-        [_DEPLOY_VALUES],
-        [_DEPLOY_VALUES, _FACTORY_VALUES],
+def test_warnings_reader_is_off_by_default_and_on_in_the_factory() -> None:
+    for values, enabled, bucket in (
+        ([_CHART_DIR / "values.yaml"], "false", None),
+        ([_DEPLOY_VALUES, _FACTORY_VALUES], "true", "factory-public"),
     ):
         deployment = _one(
             _render(["config.r2Endpoint=https://r2.example.test"], values), "Deployment"
         )
         container = deployment["spec"]["template"]["spec"]["containers"][0]
         env = {item["name"]: item.get("value") for item in container["env"]}
-        assert env["WARNINGS_ENABLED"] == "false"
+        assert env["WARNINGS_ENABLED"] == enabled
         assert env["STARS_WARNINGS_KEY"] == "warnings.json"
+        assert env.get("STARS_WARNINGS_BUCKET") == bucket
 
 
 @pytest.mark.parametrize("deployed", [False, True])

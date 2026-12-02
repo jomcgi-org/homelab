@@ -17,6 +17,9 @@ config:
   ukvEnabled: true
   summitsBucket: factory-public
   summitsKey: ukv-summits/latest.json
+  # The factory-public mirror's copy of the warnings job's snapshot
+  # (HOME-1089), read with the shared read-only R2 token.
+  warningsBucket: factory-public
 route:
   enabled: false
 networkPolicy:
