@@ -98,7 +98,9 @@ a change in Settings → System → Network is lost at the next restart.
 ## Backup and restore
 
 Two CronJobs copy each volume to the Garage bucket `home-assistant-backups`
-(`resources/backup.yaml`). Garage keeps a copy on each of the three nodes.
+(`resources/backup.yaml`). Garage keeps two copies of each object across three nodes.
+With [write quorum 1](../home-cluster/README.md#replication-and-consistency),
+writes can continue with one node down.
 
 | CronJob | Volume | UTC | Object |
 | --- | --- | --- | --- |
