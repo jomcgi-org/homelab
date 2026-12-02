@@ -2,3 +2,5 @@
 -c runtime.txt
 pytest
 pyproj==3.7.2
+grpcio
+protobuf
