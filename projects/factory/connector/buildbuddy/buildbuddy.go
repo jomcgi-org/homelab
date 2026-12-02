@@ -180,6 +180,9 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 	reads := 0
 	var fenceErr error
 	read := func(method string, req any) ([]byte, error) {
+		if fenceErr != nil {
+			return nil, fenceErr
+		}
 		if reads >= MaxPages {
 			return nil, &Error{Class: "too_large"}
 		}
@@ -274,8 +277,15 @@ func addTestResults(id string, f *Failures, read func(string, any) ([]byte, erro
 							continue
 						}
 						data := file.Contents
-						if len(data) == 0 && strings.HasPrefix(file.URI, "bytestream://") {
+						if len(data) == 0 {
+							uri, err := url.Parse(file.URI)
+							if err != nil || uri.Scheme != "bytestream" || uri.Host != "remote.buildbuddy.io" || uri.User != nil {
+								continue
+							}
 							data, err = read("GetFile", map[string]string{"uri": file.URI})
+							if Class(err) == "status_404" {
+								continue
+							}
 							if err != nil {
 								return
 							}
