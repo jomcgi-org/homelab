@@ -279,9 +279,9 @@ sequenceDiagram
    The PR must be open, not a draft, on a branch in `jomcgi-org/homelab`,
    with base `main`.
 2. Sign in as `joesessions` ([API access](#api-access)). Get the issue ID
-   from `GET /projects/HOME/issues/board`.
-3. Post an original comment with `POST /issues/<id>/comments`. Use the full
-   head SHA, on one line, and do not edit it:
+   from `GET /projects/HOME/issues/<N>`.
+3. Post a comment with `POST /issues/<id>/comments`. Put the full head SHA
+   on one line:
 
    ```text
    Request goal feedback for jomcgi-org/homelab#9098@<full head SHA>
@@ -290,21 +290,28 @@ sequenceDiagram
 4. Read the reply with
    `GET /issues/<id>/feed?filter=comments&order=desc&limit=20`. It starts
    with "The reviewer's goal check gave these reasons for PR #N". Each
-   120 s poll visits 4 open maintainer PRs in turn, so with 12 open PRs
-   the reply comes in about 6 minutes.
+   120 s poll visits 4 open maintainer PRs in turn. With 12 open PRs, the
+   connector finds the request in up to 6 minutes, then sends the reply.
 
 The connector checks the maintainer, the current head, the completed review
 check and the issue before it replies, and again before it posts. Each
-request gets one reply. A new head needs a new request. No reply comes when
-the head moved, the review did not complete, or the goal check gave no
-reasons.
+request gets one reply. A new head needs a new request. Do not edit the
+request: the connector reads only unedited comments. No reply comes in these
+cases:
 
-The reply is private. Use it to change the diff or the issue. Do not copy
-its text to GitHub (PR text, comments, commits), to an issue title or
-description (the storyboard publishes those), or to a factory agent's task.
-The storyboard does not publish issue comments. itsaplan sign-in admits only
-`factory-operators` and authentik admins, with a second factor, and
-dispatched agents have no itsaplan access.
+- The head moved, or the review check is incomplete, cancelled or overflowed.
+- The goal check gave no reasons.
+- The request is not in the issue's newest 100 comments.
+- An account other than `joe` or `joesessions` posted the request.
+
+The reply is private. Use it to change the diff or the issue. Keep its text
+off GitHub: PR text, comments and commits. Keep it out of issue titles and
+descriptions, because the storyboard publishes those. Keep it out of factory
+agent tasks. The storyboard does not publish issue comments. Web sign-in to
+itsaplan admits only `factory-operators` and authentik admins, with a second
+factor. Dispatched agents have no itsaplan access. The connector also keeps
+the reply in its `outbox` table, which the `factory_sql` readers can read
+([HOME-1366](https://factory-plan.jomcgi.dev/factory/issue/HOME-1366)).
 
 ## Human handoff
 
