@@ -125,6 +125,10 @@ groups:
         labels:
           severity: warning
         annotations:
+          action: "Inspect controller and worker logs for the slow checkpoint. Check whether the session completed suspension."
+          graph: 'increase(kagent:slow_suspend_count{pod={{ printf "%q" $labels.pod }}}[5m])'
+          threshold: "SuspendActor duration > 60 seconds"
+          runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
           summary: "A session suspend on {{ $labels.pod }} exceeded 60 seconds"
       # The suspend timeouts that the kagent controller process has counted,
       # or 0 while its target is up and it has counted none. The counter
