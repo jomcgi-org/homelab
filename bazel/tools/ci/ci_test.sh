@@ -974,6 +974,15 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 		printf '#!/usr/bin/env bash\nprintf "tool %%s\\n" "$0" >> "$TRACE"\n' >"$workflow_root/$tool"
 		chmod +x "$workflow_root/$tool"
 	done
+	# The title check also runs as an early guard with a frozen range.
+	cat >"$workflow_root/bazel/tools/git/check-commit-msg-ascii.sh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $# == 3 && "$1" == --all ]]; then
+	echo "guard commit titles" >>"$TRACE"
+else
+	echo "tool $0" >>"$TRACE"
+fi
+EOF
 	mkdir -p "$workflow_root/bazel/tools/ci"
 	# The login stub drains the piped token, so printf cannot race it under
 	# pipefail. It traces "login", which the fast-path checks do not match.
