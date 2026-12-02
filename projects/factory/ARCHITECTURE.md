@@ -990,102 +990,11 @@ apply. HOME-416 covers plain lists only, and HOME-436 owns unusual Markdown
 and full CommonMark parsing
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-416#comment-4353)).
 
-The reviewer stores private goal replies on the `factory-reviewer-goal-audit-shared`
+The reviewer stores private goal replies on the `factory-reviewer-goal-audit`
 PVC for 14 days from first receipt. After rollback, keep the PVC, the hourly
 cleanup CronJob and its NetworkPolicy. To retire them, wait until the last
 audit write is at least 14 days old, then confirm that a cleanup run has
 completed successfully before deleting all three resources.
-
-**Before merge**, the landing owner must pause reconciliation of the
-`software-factory` Application, confirm its parent preserves the pause and
-confirm that no sync is active. Hold the merge until all three are true.
-CI can advance the chart pin immediately after merge.
-
-**After merge**, the delivery owner keeps reconciliation paused through
-storage provisioning, claim binding and verified migration.
-Provision a private filesystem mountable from every factory node and writable
-by UID/GID 65532. Reserve a classless ReadWriteMany PV named
-`factory-reviewer-goal-audit-shared` (at least 1Gi, Retain reclaim policy)
-with its claimRef set to the identically named PVC in namespace `factory`.
-
-For a dedicated private NFS export, fill in the delivery environment's
-server and export path and apply this PV before creating the claim:
-
-```yaml
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: factory-reviewer-goal-audit-shared
-spec:
-  capacity:
-    storage: 1Gi
-  accessModes: [ReadWriteMany]
-  persistentVolumeReclaimPolicy: Retain
-  storageClassName: ""
-  claimRef:
-    namespace: factory
-    name: factory-reviewer-goal-audit-shared
-  nfs:
-    server: <private-nfs-server>
-    path: <dedicated-export-path>
-```
-
-While reconciliation is paused, render the new chart with the deployment
-values. Apply only the destination PVC and verify it binds to the reserved PV
-before stopping the reviewer. From the repository root, with yq v4:
-
-```sh
-helm template factory projects/factory/chart -n kagent -f projects/factory/deploy/values.yaml |
-  yq 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "factory-reviewer-goal-audit-shared")' |
-  kubectl apply -f -
-kubectl -n factory wait --for=jsonpath='{.status.phase}'=Bound pvc/factory-reviewer-goal-audit-shared --timeout=5m
-```
-
-For upgrades, stop the reviewer, suspend the old cleanup CronJob and wait
-for its active jobs to finish. On the node with access to the old claim,
-mount it read-only and mount the shared claim writable. Mirror the audit
-contents, including hidden files, numeric ownership, permissions and
-timestamps. Verify matching relative file lists and checksums before
-unmounting both claims and resuming sync. Resume the old cleanup job to
-expire its retained copy. Move the reviewer to another factory node and
-verify readiness and audit reads and writes there.
-
-For the mirror, mount the confirmed source claim at `/source` and the
-dedicated destination claim at `/destination`. Run with rsync in a private
-migration pod. Set its pod securityContext to `runAsNonRoot: true`,
-`runAsUser: 65532` and `runAsGroup: 65532`. Use the same identity for
-rollback. On root-squashed NFS, prepare the dedicated export directory
-server-side with a private `goal-audit` directory owned by this identity.
-Use the existing `goal-audit` directory on the retained claim for rollback.
-Continue only when this block succeeds. The dry run compares
-file contents by checksum and detects extra destination paths.
-
-```sh
-set -eu
-test "$(id -u)" = 65532
-test "$(id -g)" = 65532
-mountpoint -q /source
-mountpoint -q /destination
-test -d /source/goal-audit
-test -d /destination/goal-audit
-find /source/goal-audit -type f -exec cat {} + >/dev/null
-probe=$(mktemp -d /destination/goal-audit/.migration-check.XXXXXXXX)
-printf x > "$probe/write"
-rm "$probe/write"
-rmdir "$probe"
-rsync -a --numeric-ids --delete /source/goal-audit/ /destination/goal-audit/
-changes=$(rsync -acni --numeric-ids --delete /source/goal-audit/ /destination/goal-audit/)
-test -z "$changes"
-```
-
-Before reverting, pause reconciliation, stop the reviewer, suspend both
-cleanup jobs and wait for active jobs to finish. Mount the shared claim
-read-only as the source and the old claim as the destination. Confirm the
-mounts and mirror the audit directory back, removing destination-only files
-including stale goal-task indexes. Verify identical relative file lists and
-checksums before unmounting and syncing the revert. Resume cleanup on both
-claims. The shared PVC, cleanup job and isolation policy survive pruning and
-follow the retirement rule above.
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's
