@@ -235,9 +235,9 @@ metadata:
 spec:
   itemPath: {{ $b.githubApp.itemPath | quote }}
 {{- end }}
-{{- if $b.claude.enabled }}
+{{- if and $b.claude.enabled (not $b.claude.apiKeyMode) }}
 ---
-# The Claude relay credential, never injectable into an actor.
+# The Claude OAuth credential, never injectable into an actor.
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
@@ -248,7 +248,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
-  itemPath: {{ ternary "vaults/k8s-homelab/items/factory-anthropic-api" $b.claude.itemPath $b.claude.apiKeyMode | quote }}
+  itemPath: {{ $b.claude.itemPath | quote }}
 {{- end }}
 ---
 # TokenReview for the admin and connector endpoints.
