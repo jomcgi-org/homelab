@@ -48,7 +48,17 @@ const (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	prune := flag.Bool("prune-goal-audit", false, "remove expired private goal replies, then exit")
+	copyAudit := flag.Bool("copy-goal-audit", false, "copy the goal audit volume to the goal audit bucket, check the counts, then exit")
 	flag.Parse()
+	if *copyAudit {
+		// The one-shot migration Job (HOME-1160). It prints counts only.
+		c, err := review.CopyGoalAudit(review.GoalAuditDirectory, review.OpenBucketGoalAudit(goalAuditKeyDir()), os.Stdout)
+		if err != nil {
+			log.Error("goal audit copy failed", "error", err, "records", c.Records, "tasks", c.Tasks, "copied", c.Copied)
+			os.Exit(1)
+		}
+		return
+	}
 	if *prune {
 		// The retained cleanup job needs only its volume, even after a
 		// rollback removes the service's audit support and configuration.
@@ -106,12 +116,9 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	audit, err := review.OpenGoalAudit(review.GoalAuditDirectory)
+	audit, err := openGoalAudit(log)
 	if err != nil {
-		return errors.New("goal audit storage unavailable")
-	}
-	if err := audit.Prune(time.Now()); err != nil {
-		return errors.New("goal audit retention failed")
+		return err
 	}
 	go audit.Run(ctx, func() { log.Error("goal audit retention failed") })
 
@@ -265,4 +272,56 @@ func run(log *slog.Logger) error {
 	log.Info("reviewer started", "bindings", names, "check", cfg.CheckName, "app_id", cfg.AppID, "comment_author", cfg.CommentAuthor,
 		"concurrency", cfg.Concurrency, "poll", time.Duration(cfg.Intervals.Poll).String())
 	return eng.Run(ctx, time.Duration(cfg.Intervals.Poll))
+}
+
+// goalAuditStore is every goal audit store's surface the reviewer uses.
+type goalAuditStore interface {
+	review.GoalAudit
+	review.GoalHistory
+	review.GoalTasks
+	Prune(time.Time) error
+	Run(context.Context, func())
+}
+
+// goalAuditKeyDir is where the goal audit bucket's key Secret is mounted.
+func goalAuditKeyDir() string {
+	if dir := os.Getenv("FACTORY_REVIEWER_GOAL_AUDIT_KEY_DIR"); dir != "" {
+		return dir
+	}
+	return "/var/run/secrets/goal-audit-s3"
+}
+
+// openGoalAudit opens the store FACTORY_REVIEWER_GOAL_AUDIT names (HOME-1160):
+// local (the volume, the default), mirror (the volume, with each write also
+// made to the bucket) or bucket. Only the volume can stop the reviewer from
+// starting; the bucket is never contacted at startup.
+func openGoalAudit(log *slog.Logger) (goalAuditStore, error) {
+	mode := os.Getenv("FACTORY_REVIEWER_GOAL_AUDIT")
+	if mode == "bucket" {
+		audit := review.OpenBucketGoalAudit(goalAuditKeyDir())
+		go func() {
+			if err := audit.Prune(time.Now()); err != nil {
+				log.Error("goal audit retention failed")
+			}
+		}()
+		return audit, nil
+	}
+	if mode != "" && mode != "local" && mode != "mirror" {
+		return nil, errors.New("FACTORY_REVIEWER_GOAL_AUDIT must be local, mirror or bucket")
+	}
+	local, err := review.OpenGoalAudit(review.GoalAuditDirectory)
+	if err != nil {
+		return nil, errors.New("goal audit storage unavailable")
+	}
+	var audit goalAuditStore = local
+	if mode == "mirror" {
+		audit = &review.MirrorGoalAudit{
+			Local: local, Bucket: review.OpenBucketGoalAudit(goalAuditKeyDir()),
+			OnError: func() { log.Error("goal audit bucket mirror failed") },
+		}
+	}
+	if err := local.Prune(time.Now()); err != nil {
+		return nil, errors.New("goal audit retention failed")
+	}
+	return audit, nil
 }

@@ -107,6 +107,17 @@ spec:
             - port: "3000"
               protocol: TCP
     {{- end }}
+    {{- if include "factory.reviewerGoalBucket" . }}
+    # The goal audit bucket (HOME-1160): Garage's S3 API.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+    {{- end }}
     - toFQDNs:
         - matchName: api.github.com
         {{- if and .Values.reviewer.semgrep .Values.reviewer.semgrepTriageEnabled }}

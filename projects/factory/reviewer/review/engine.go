@@ -1181,7 +1181,7 @@ func (e *Engine) reviewCheck(ctx context.Context, b *Binding, sha string) (*gith
 // audit record the check names, so no later or unused reply answers. The
 // reply is durable before the check publishes its AuditID.
 func (e *Engine) Reasons(ctx context.Context, repo string, number int, head string) (GoalReasons, bool, error) {
-	audit, ok := e.cfg.GoalAudit.(*FileGoalAudit)
+	audit, ok := e.cfg.GoalAudit.(goalRecords)
 	if !ok {
 		return GoalReasons{}, false, errors.New("goal audit unavailable")
 	}
@@ -1224,7 +1224,7 @@ func (e *Engine) Reasons(ctx context.Context, repo string, number int, head stri
 			if goalKey(fresh) == "" || goalKey(fresh) != st.GoalKey || issueDigest(fresh) != st.IssueDigest {
 				return GoalReasons{}, false, nil // The issue changed; the next check answers.
 			}
-			return audit.reasons(repo, number, head, st.GoalKey, st.Goal)
+			return selectedReasons(audit, repo, number, head, st.GoalKey, st.Goal)
 		}
 	}
 	return GoalReasons{}, false, nil

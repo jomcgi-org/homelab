@@ -59,6 +59,70 @@ spec:
     requests:
       storage: 1Gi
 ---
+{{- if include "factory.reviewerGoalBucket" . }}
+{{- $secret := include "factory.reviewerGoalSecret" . }}
+# The goal audit bucket's key (HOME-1160), in the factory library's claim
+# shape (projects/shared/helm/factory-library/chart/templates/_buckets.tpl):
+# garage-init creates the bucket and fills the Secret, and only ArgoCD may
+# write the claim. Nothing here waits: the pod mounts the Secret optional.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-claim-{{ printf "%s/%s" $ns $secret | sha256sum }}
+  namespace: garage
+  labels:
+    factory.jomcgi.dev/garage-claim: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  namespace: {{ $ns | quote }}
+  secretName: {{ $secret | quote }}
+  bucket: {{ $c.goalAudit.bucket | quote }}
+  access: "readwrite"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  labels:
+    factory.jomcgi.dev/garage-bucket: {{ $c.goalAudit.bucket | quote }}
+    factory.jomcgi.dev/garage-access: "readwrite"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" . | nindent 4 }}
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $secret | quote }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $secret }}
+subjects:
+  - kind: ServiceAccount
+    name: garage-init
+    namespace: garage
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -81,6 +145,10 @@ spec:
       labels:
         {{- include "factory.reviewerSelector" . | nindent 8 }}
         app.kubernetes.io/part-of: factory
+        {{- if include "factory.reviewerGoalBucket" . }}
+        # Garage's ingress policy admits only labelled clients.
+        factory.jomcgi.dev/garage-client: "true"
+        {{- end }}
       annotations:
         checksum/config: {{ $configYAML | sha256sum }}
     spec:
@@ -119,6 +187,8 @@ spec:
               value: /etc/factory-reviewer/config.yaml
             - name: FACTORY_TASK_PIN_ACTOR_ISSUER
               value: {{ .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+            - name: FACTORY_REVIEWER_GOAL_AUDIT
+              value: {{ $c.goalAudit.storage | quote }}
           ports:
             - name: metrics
               containerPort: {{ $c.metricsPort }}
@@ -148,6 +218,11 @@ spec:
           volumeMounts:
             - name: goal-audit
               mountPath: /var/lib/factory-reviewer
+            {{- if include "factory.reviewerGoalBucket" . }}
+            - name: goal-audit-s3
+              mountPath: /var/run/secrets/goal-audit-s3
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/factory-reviewer
               readOnly: true
@@ -175,6 +250,15 @@ spec:
         - name: goal-audit
           persistentVolumeClaim:
             claimName: {{ $name }}-goal-audit
+        {{- if include "factory.reviewerGoalBucket" . }}
+        # Optional: the pod starts before garage-init fills the key, and
+        # kubelet projects the key files when it does (no restart).
+        - name: goal-audit-s3
+          secret:
+            secretName: {{ include "factory.reviewerGoalSecret" . }}
+            optional: true
+            defaultMode: 0440
+        {{- end }}
         {{- if .Values.itsaplan.enabled }}
         - name: itsaplan-key
           secret:

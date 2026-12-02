@@ -1715,6 +1715,17 @@ reviewer:
   goalReasons:
     enabled: false
     port: 8091
+  # Where the goal check keeps its private replies and task indexes for 14
+  # days (HOME-1160). local: the factory-reviewer-goal-audit volume, which
+  # pins the reviewer to that volume's node. mirror: the volume stays the
+  # source, every write is also made to the Garage bucket, and a one-shot
+  # Job copies the volume to the bucket and checks the counts. bucket: the
+  # bucket alone. A Garage claim (garage-init fills its key Secret) gives
+  # the key; an empty key fails goal checks as unavailable and never stops
+  # the reviewer.
+  goalAudit:
+    storage: mirror
+    bucket: factory-reviewer-goal-audit
   resources:
     requests:
       cpu: 20m
