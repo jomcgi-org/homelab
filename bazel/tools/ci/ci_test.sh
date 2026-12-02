@@ -283,6 +283,24 @@ mkdir -p "$FAKE_ROOT" "$STUB_BIN"
 mkdir -p "$FAKE_ROOT/bazel/tools/ci"
 cp "$LOCAL_AFFECTED_TEST" "$FAKE_ROOT/bazel/tools/ci/local-affected-test.sh"
 cp "${CI%/*}/ratchets.sh" "${CI%/*}/runner-resources.env" "$FAKE_ROOT/bazel/tools/ci/"
+mkdir -p "$FAKE_ROOT/bazel/tools/git"
+cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
+(
+	cd "$FAKE_ROOT"
+	git init -q
+	git config user.name fixture
+	git config user.email fixture@example.invalid
+	git commit -q --allow-empty -m base
+	git update-ref refs/remotes/origin/main HEAD
+	git commit -q --allow-empty -m "it’s ready…"
+	git commit -q --allow-empty -m follow-up
+	status=0
+	"$CI" ratchet >"$TMP/title-check" 2>&1 || status=$?
+	[[ "$status" == 1 ]]
+	grep -F "U+2019 (RIGHT SINGLE QUOTATION MARK)" "$TMP/title-check" | grep -F "use ' instead"
+	grep -F "U+2026 (HORIZONTAL ELLIPSIS)" "$TMP/title-check" | grep -F "use ... instead"
+	grep -F "Reword commit $(git rev-parse HEAD~1 | cut -c1-8)" "$TMP/title-check"
+)
 
 # Execute the workflow's pre-query image-index preparation against a fake
 # generator. The read-only heads must never regenerate indexes, and a normal

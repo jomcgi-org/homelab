@@ -96,6 +96,7 @@ sh_test(
         "//:buildbuddy.yaml",
         "//:docs/templates/bundles.yaml",
         "//bazel/tools/format/document_bundles:check_bundles.py",
+        "//bazel/tools/git:check-commit-msg-ascii.sh",
     ],
 )
 

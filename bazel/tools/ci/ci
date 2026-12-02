@@ -5,7 +5,7 @@
 #   1. lint     format only files changed vs origin/main
 #   2. regen    selective generators, Helm dependency sync and migration checks
 #               (complete guest validation also runs the image's pinned Gazelle)
-#   3. ratchet  chart versions, source patterns
+#   3. ratchet  commit titles, chart versions, source patterns
 #   4. test     bb remote (Linux) affected Bazel tests with the pr-checks flags
 #
 # Usage:
@@ -300,14 +300,14 @@ cmd_regen() {
 	log "regen: done"
 }
 
-# ---------- pure-Python PR guards ----------
+# ---------- PR guards ----------
 cmd_ratchet() {
 	local merge_base
 	if ! merge_base="$(git merge-base "$BASE_REF" HEAD)"; then
 		err "ratchet: cannot find the merge base of $BASE_REF and HEAD"
 		return 1
 	fi
-	log "ratchet: checking chart versions and source patterns"
+	log "ratchet: checking commit titles, chart versions and source patterns"
 	./bazel/tools/ci/ratchets.sh "$merge_base" HEAD
 }
 
