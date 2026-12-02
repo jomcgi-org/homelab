@@ -55,10 +55,12 @@ func TestEveryRelationIsClassified(t *testing.T) {
 		{"filtered view entries that do not filter", `SELECT l.relname FROM public.factory_reader_relations() AS l
  WHERE l.rule = 'filtered view' AND NOT public.factory_reader_view_filters(('public.' || quote_ident(l.relname))::regclass)
  ORDER BY 1`},
-		{"relations factory_reader may use outside the allowlist", `SELECT c.relname FROM pg_class c
+		{"relations factory_reader may use outside the allowlist, in any non-system schema", `SELECT n.nspname || '.' || c.relname FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
- LEFT JOIN public.factory_reader_relations() AS l ON l.relname = c.relname
- WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+ LEFT JOIN public.factory_reader_relations() AS l ON n.nspname = 'public' AND l.relname = c.relname
+ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+   AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
+   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
    AND (l.rule IS NULL OR l.rule = 'withheld')
    AND (has_any_column_privilege('factory_reader', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
         OR has_table_privilege('factory_reader', c.oid, 'DELETE, TRUNCATE, TRIGGER')) ORDER BY 1`},
@@ -75,8 +77,9 @@ func TestEveryRelationIsClassified(t *testing.T) {
 }
 
 // TestALaterMigrationLeavesNothingUnfiltered covers a later migration that
-// replaces a wrapped view with its unfiltered text and adds a table with an
-// issue column and a view over it (HOME-1163). applyOne runs
+// replaces a wrapped view with its unfiltered text, adds a table with an
+// issue column and a view over it, and grants factory_reader a table in a
+// schema of its own (HOME-1163). applyOne runs
 // ProvisionReaders in the migration's transaction, so at commit the view
 // filters again and factory_reader cannot read the new table or view.
 func TestALaterMigrationLeavesNothingUnfiltered(t *testing.T) {
@@ -110,7 +113,13 @@ WHERE r.agent = 'homelab'
    OR session_user IN ('factory_connector', 'factory_bosun_requests', 'bosun_gloves_reader');
 CREATE TABLE later_issue (issue_key text);
 INSERT INTO later_issue VALUES ('INTSEC-9');
-CREATE VIEW later_view AS SELECT title FROM bosun_request`); err != nil {
+CREATE VIEW later_view AS SELECT title FROM bosun_request;
+CREATE SCHEMA later_private;
+CREATE TABLE later_private.secret (issue_key text);
+INSERT INTO later_private.secret VALUES ('INTSEC-9');
+GRANT USAGE ON SCHEMA later_private TO factory_reader;
+GRANT SELECT ON later_private.secret TO factory_reader;
+GRANT SELECT (issue_key) ON later_private.secret TO factory_reader`); err != nil {
 		t.Fatal(err)
 	}
 	if made, err := migrations.ProvisionReaders(ctx, tx); err != nil || made == 0 {
@@ -127,7 +136,8 @@ CREATE VIEW later_view AS SELECT title FROM bosun_request`); err != nil {
 	if got := names(t, reader, `SELECT title FROM bosun_request_status ORDER BY id`); strings.Join(got, ",") != "visible" {
 		t.Errorf("factory_reader reads bosun_request_status = %v", got)
 	}
-	for _, rel := range []string{"later_issue", "later_view"} {
+	// A table in another schema loses even the grants the migration gave.
+	for _, rel := range []string{"later_issue", "later_view", "later_private.secret"} {
 		var n int
 		if err := reader.QueryRow(`SELECT count(*) FROM ` + rel).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("factory_reader reads %s: %d, %v", rel, n, err)

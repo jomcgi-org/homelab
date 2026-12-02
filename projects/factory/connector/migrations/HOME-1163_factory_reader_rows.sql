@@ -146,7 +146,6 @@ CREATE FUNCTION public.factory_reader_relations() RETURNS TABLE (relname name, r
         -- security_barrier views that filter for the embargo.
         ('accepted_actor_call', 'filtered view'), ('bosun_request_status', 'filtered view'),
         ('pr_delivery_results', 'filtered view'), ('storyboard_delivery', 'filtered view'),
-        ('storyboard_task_messages', 'filtered view'), ('storyboard_tasks', 'filtered view'),
         ('triage_override', 'filtered view'),
         -- Reviewed: schedule config from the chart, and counts and rates
         -- over the filtered pr_delivery_results.
@@ -160,6 +159,9 @@ CREATE FUNCTION public.factory_reader_relations() RETURNS TABLE (relname name, r
         ('grant_block', 'withheld'),
         -- Free planner text and errors.
         ('planner_run', 'withheld'), ('planner_tracker_attempt', 'withheld'), ('triage_run', 'withheld'),
+        -- Approved storyboard messages of any project, joined past their
+        -- work item's and attempt's embargo; no agent needs them.
+        ('storyboard_task_messages', 'withheld'), ('storyboard_tasks', 'withheld'),
         -- HOME storyboard views, until #9106 filters them.
         ('storyboard_messages', 'withheld'), ('storyboard_prose_messages', 'withheld'),
         ('storyboard_pull_requests', 'withheld'), ('storyboard_reviews', 'withheld'),
@@ -309,17 +311,21 @@ BEGIN
         EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', reader);
         made := made + 1;
     END IF;
-    -- Exactly the allowlist: SELECT on each relation that
+    -- Exactly the allowlist: SELECT on each public relation that
     -- factory_reader_relations lists with a rule other than withheld, once
     -- its rule holds (the embargo policy exists, or the view filters), and
-    -- no privilege at all, table or column, on any other relation. A table
-    -- or view a later migration adds is unlisted, so it stays unreadable
-    -- until someone classifies it (TestEveryRelationIsClassified).
-    FOR obj IN SELECT c.oid, c.relname, c.relkind, c.relowner = current_user::regrole AS owned, l.rule
+    -- no privilege at all, table or column, on any other relation in any
+    -- non-system schema. A table or view a later migration adds is
+    -- unlisted, so it stays unreadable until someone classifies it
+    -- (TestEveryRelationIsClassified).
+    FOR obj IN SELECT c.oid, n.nspname, c.relname, c.relkind, c.relowner = current_user::regrole AS owned, l.rule
                FROM pg_class c
                JOIN pg_namespace n ON n.oid = c.relnamespace
-               LEFT JOIN public.factory_reader_relations() AS l ON l.relname = c.relname
-               WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+               LEFT JOIN public.factory_reader_relations() AS l
+                 ON n.nspname = 'public' AND l.relname = c.relname
+               WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                 AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
+                 AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     LOOP
         -- A relation of another role: never granted. A privilege its owner
         -- granted cannot be revoked here; factory-observe then refuses calls.
@@ -327,11 +333,11 @@ BEGIN
             IF has_any_column_privilege(reader, obj.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
                OR has_table_privilege(reader, obj.oid, 'DELETE, TRUNCATE, TRIGGER') THEN
                 BEGIN
-                    EXECUTE format('REVOKE ALL ON public.%I FROM %I', obj.relname, reader);
+                    EXECUTE format('REVOKE ALL ON %I.%I FROM %I', obj.nspname, obj.relname, reader);
                 EXCEPTION WHEN insufficient_privilege THEN
                     NULL;
                 END;
-                RAISE WARNING 'factory_reader: cannot secure %, owned by another role; withheld where the grant allows', obj.relname;
+                RAISE WARNING 'factory_reader: cannot secure %.%, owned by another role; withheld where the grant allows', obj.nspname, obj.relname;
             END IF;
             CONTINUE;
         END IF;
@@ -346,27 +352,34 @@ BEGIN
             -- SELECT only; never another privilege.
             IF has_table_privilege(reader, obj.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
                OR has_any_column_privilege(reader, obj.oid, 'INSERT, UPDATE, REFERENCES') THEN
-                EXECUTE format('REVOKE ALL ON public.%I FROM %I', obj.relname, reader);
+                EXECUTE format('REVOKE ALL ON %I.%I FROM %I', obj.nspname, obj.relname, reader);
                 made := made + 1;
             END IF;
             IF NOT has_table_privilege(reader, obj.oid, 'SELECT') THEN
-                EXECUTE format('GRANT SELECT ON public.%I TO %I', obj.relname, reader);
+                EXECUTE format('GRANT SELECT ON %I.%I TO %I', obj.nspname, obj.relname, reader);
                 made := made + 1;
             END IF;
         ELSIF has_any_column_privilege(reader, obj.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
               OR has_table_privilege(reader, obj.oid, 'DELETE, TRUNCATE, TRIGGER') THEN
             -- A table-level REVOKE ALL also clears column grants.
-            EXECUTE format('REVOKE ALL ON public.%I FROM %I', obj.relname, reader);
+            EXECUTE format('REVOKE ALL ON %I.%I FROM %I', obj.nspname, obj.relname, reader);
             made := made + 1;
         END IF;
     END LOOP;
-    -- No default privilege for the login: a later table gets no grant.
-    IF EXISTS (SELECT FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace
-               WHERE n.nspname = 'public' AND d.defaclrole = current_user::text::regrole
-               AND EXISTS (SELECT FROM aclexplode(d.defaclacl) a WHERE a.grantee = reader::text::regrole)) THEN
-        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I', reader);
+    -- No default privilege for the login, in any schema or globally: a
+    -- later table gets no grant.
+    FOR obj IN SELECT DISTINCT n.nspname FROM pg_default_acl d
+               LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+               WHERE d.defaclrole = current_user::text::regrole AND d.defaclobjtype = 'r'
+                 AND EXISTS (SELECT FROM aclexplode(d.defaclacl) a WHERE a.grantee = reader::text::regrole)
+    LOOP
+        IF obj.nspname IS NULL THEN
+            EXECUTE format('ALTER DEFAULT PRIVILEGES REVOKE ALL ON TABLES FROM %I', reader);
+        ELSE
+            EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I REVOKE ALL ON TABLES FROM %I', obj.nspname, reader);
+        END IF;
         made := made + 1;
-    END IF;
+    END LOOP;
     RETURN made;
 END
 $fn$;
@@ -428,9 +441,3 @@ WHERE NOT (SELECT public.factory_reader_embargo_applies())
                 AND NOT public.factory_reader_embargoed_namespace(w.kagent_namespace)
                 AND upper(b.itsaplan_project) NOT IN ('INTSEC', 'HUB')
                 AND NOT public.factory_reader_embargoed_namespace(b.kagent_namespace));
-
--- Approved storyboard messages of any project.
-SELECT public.factory_reader_wrap_view('storyboard_tasks',
-    'upper(v.itsaplan_project) NOT IN (''INTSEC'', ''HUB'') AND NOT public.factory_reader_embargoed_namespace(v.kagent_namespace)');
-SELECT public.factory_reader_wrap_view('storyboard_task_messages',
-    'upper(v.itsaplan_project) NOT IN (''INTSEC'', ''HUB'')');
