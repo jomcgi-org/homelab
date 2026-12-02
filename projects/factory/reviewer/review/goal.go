@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -64,7 +66,8 @@ type goalAnswer struct {
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
 type GoalCheck struct {
-	Acknowledged map[string]string `json:"acknowledged,omitempty"`
+	AdvisoryCriteria bool              `json:"advisory_criteria,omitempty"`
+	Acknowledged     map[string]string `json:"acknowledged,omitempty"`
 	// AuditID names the private reply this check used (auditID). It is a
 	// hash, so the public State can keep it.
 	AuditID         string         `json:"audit_id,omitempty"`
@@ -242,6 +245,27 @@ func (g *GoalCheck) explainsUnclear(reply string) bool {
 	return true
 }
 
+func advisoryGoalCriteria(issue *IssueEvidence, files []github.PullRequestFile) bool {
+	if issue != nil && issue.Trusted && strings.HasPrefix(issue.Title, "Spike") {
+		return true
+	}
+	docs, tests := len(files) > 0, len(files) > 0
+	for _, file := range files {
+		paths := []string{file.Path}
+		if file.PreviousPath != "" {
+			paths = append(paths, file.PreviousPath)
+		}
+		for _, name := range paths {
+			base := path.Base(name)
+			ext := strings.ToLower(path.Ext(base))
+			docs = docs && (ext == ".md" || ext == ".markdown" || strings.Contains("/"+name, "/docs/"))
+			tests = tests && (strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, "_test.py") ||
+				(strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")) || strings.Contains("/"+name, "/tests/"))
+		}
+	}
+	return docs || tests
+}
+
 // goalFindings renders a goal check. Each word is the service's: the issue
 // key, a criterion number and fixed text. A nil check is unavailable.
 func goalFindings(key string, g *GoalCheck) []Finding {
@@ -253,7 +277,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	}
 	var out []Finding
 	// title is the title's start; subject names what the goal check judged.
-	add := func(id, title, subject, verdict string) {
+	add := func(id, title, subject, verdict string, advisory bool) {
 		f := Finding{ID: id, Verdict: verdict}
 		switch verdict {
 		case goalOwned:
@@ -276,6 +300,10 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		default:
 			return
 		}
+		if advisory && os.Getenv("FACTORY_ADVISORY_GOAL_CRITERIA") == "true" && (verdict == goalNotMet || verdict == goalUnclear) {
+			f.Severity = SeverityLow
+			f.Title += " (advisory)"
+		}
 		out = append(out, f)
 	}
 	if g.Overall == goalNotMet {
@@ -284,11 +312,11 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 			Detail: "The goal check found that the PR does not address the stated problem of " + key + ".",
 		})
 	} else {
-		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall)
+		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall, false)
 	}
 	for _, c := range g.Criteria {
 		n := strconv.Itoa(c.Criterion)
-		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict)
+		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict, g.AdvisoryCriteria)
 	}
 	return out
 }
@@ -539,6 +567,9 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 	ctx, span := otel.Tracer("factory-reviewer").Start(ctx, "goal check", reviewAttributes(pr, round))
 	ctx = withUsage(ctx, span)
 	defer func() {
+		if answer != nil && in.issues != nil && in.issues.Issue != nil {
+			answer.AdvisoryCriteria = advisoryGoalCriteria(in.issues.Issue, in.files)
+		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {
 			span.SetAttributes(attribute.String("review.verdict", "unavailable"))

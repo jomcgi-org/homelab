@@ -386,6 +386,7 @@ func judge8260(checkout map[string]string) func(string) string {
 // criterion 1), and a revision whose claim the checkout contradicts keeps
 // the finding open (criterion 2).
 func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
+	t.Setenv("FACTORY_ADVISORY_GOAL_CRITERIA", "")
 	const original = "25ef1eb37693d9bc418a17c12946f881d241d0e6"
 	const path = ".factory/goal-evidence/HOME-351.md"
 	const evidence = `1. projects/home-cluster/platform/authentik/chart/BUILD loads py_test from //bazel/tools/pytest:defs.bzl for factory_group_binding_test.
@@ -427,7 +428,7 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 				}
 				return state
 			}
-			if g := run(original); g.Goal.Overall != goalNotMet || len(g.Blocking) != 4 {
+			if g := run(original); !g.Goal.AdvisoryCriteria || g.Goal.Overall != goalNotMet || len(g.Blocking) != 4 {
 				t.Fatalf("initial verdict = %+v", g)
 			}
 			h.gh.push(7, tc.revision)
@@ -1197,5 +1198,78 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 	const reason = "Criterion 1: Searched LICENSE; missing retry guidance."
 	if !g.explainsUnclear(reason) || g.unclearEvidence != reason+"\n" {
 		t.Fatal("lost the explanation for a root-level extensionless file")
+	}
+}
+
+func TestAdvisoryGoalCriteria(t *testing.T) {
+	t.Setenv("FACTORY_ADVISORY_GOAL_CRITERIA", "true")
+	for _, tc := range []struct {
+		name, title string
+		paths       []string
+		advisory    bool
+	}{
+		{"docs", "", []string{"README.md", "pkg/docs/example.go"}, true},
+		{"tests", "", []string{"pkg/a_test.go", "pkg/test_a.py", "a_test.py", "pkg/tests/fixture.json"}, true},
+		{"spike", "Spike prototype", []string{"main.go"}, true},
+		{"mixed", "", []string{"README.md", "main.go"}, false},
+		{"docs and tests", "", []string{"README.md", "a_test.go"}, false},
+		{"empty", "", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var files []github.PullRequestFile
+			for _, p := range tc.paths {
+				files = append(files, github.PullRequestFile{Path: p})
+			}
+			g := &GoalCheck{AdvisoryCriteria: advisoryGoalCriteria(&IssueEvidence{Title: tc.title, Trusted: true}, files), Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalUnclear}}}
+			findings := goalFindings("HOME-1", g)
+			if len(findings) != 3 || findings[0].Severity != SeverityHigh {
+				t.Fatalf("findings = %+v", findings)
+			}
+			for _, f := range findings[1:] {
+				want := SeverityMedium
+				if tc.advisory {
+					want = SeverityLow
+				}
+				if f.Severity != want || strings.Contains(f.Title, "advisory") != tc.advisory {
+					t.Fatalf("finding = %+v", f)
+				}
+				prior := f
+				prior.Severity = SeverityMedium
+				a := Assess(&Report{Findings: []Finding{f}}, []Finding{prior})
+				if len(a.Blocking) != 1 || a.Blocking[0].Severity != SeverityMedium || strings.Contains(a.Blocking[0].Title, "advisory") {
+					t.Fatalf("assessment = %+v", a)
+				}
+			}
+		})
+	}
+}
+
+func TestSpikeTitleEditRequiresTrustedProvenance(t *testing.T) {
+	files := []github.PullRequestFile{{Path: "main.go"}}
+	issue := &IssueEvidence{Title: "Implement change", Trusted: true}
+	if advisoryGoalCriteria(issue, files) {
+		t.Fatal("ordinary code head was advisory")
+	}
+	issue.Title, issue.Trusted = "Spike prototype", false
+	if advisoryGoalCriteria(issue, files) {
+		t.Fatal("untrusted edit made code head advisory")
+	}
+	issue.Trusted = true
+	if !advisoryGoalCriteria(issue, files) {
+		t.Fatal("verified Spike title was ignored")
+	}
+}
+
+func TestAdvisoryCriteriaDisabled(t *testing.T) {
+	t.Setenv("FACTORY_ADVISORY_GOAL_CRITERIA", "")
+	g := &GoalCheck{AdvisoryCriteria: true, Overall: goalMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalUnclear}}}
+	findings := goalFindings("HOME-1", g)
+	if len(findings) != 2 {
+		t.Fatalf("findings = %+v", findings)
+	}
+	for _, f := range findings {
+		if f.Severity != SeverityMedium || strings.Contains(f.Title, "advisory") {
+			t.Fatalf("finding = %+v", f)
+		}
 	}
 }

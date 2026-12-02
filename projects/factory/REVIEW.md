@@ -105,6 +105,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   to current issue and decision evidence; edits or failed reads revoke it
   until a fresh review completes.
   Critical.
+- **Advisory goal criteria.** By default, unmet and unclear criteria block. Setting `FACTORY_ADVISORY_GOAL_CRITERIA=true` marks them Low and advisory on Markdown-only or docs-only heads (including mixtures of Markdown and files under `docs/`), test-only heads (`*_test.go`, `test_*.py`, `*_test.py`, or paths under `tests/`), and issues whose verified title starts with “Spike”. Overall findings and existing blockers keep their severity.
 - **CI failure names.** BuildBuddy pages are untrusted code output. Each
   page read checks the writer epoch and records its attempt before sending.
   Only target and test names verified in the PR's immutable base tree on
