@@ -214,10 +214,15 @@ func (f *FactorySQL) db(atespace, database string) (conn, error) {
 // FactoryReaderReady is factory_reader's readiness check (HOME-1163): the
 // connector's factory_reader_provision has made the login's embargo row
 // policies, in the same transaction as its grants, and the connection's
-// server has replayed them.
+// server has replayed them; and the login reads no relation that another
+// role than the database owner owns, which the provision cannot secure.
 const FactoryReaderReady = `EXISTS (SELECT 1 FROM pg_catalog.pg_policies
  WHERE schemaname = 'public' AND tablename = 'work_item'
- AND policyname = session_user || '_embargo' AND session_user = ANY (roles))`
+ AND policyname = session_user || '_embargo' AND session_user = ANY (roles))
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+ AND c.relowner <> (SELECT datdba FROM pg_catalog.pg_database WHERE datname = current_database())
+ AND has_table_privilege(c.oid, 'SELECT'))`
 
 // ErrNotReady refuses a call whose login's row security is not in place
 // on the connection yet.

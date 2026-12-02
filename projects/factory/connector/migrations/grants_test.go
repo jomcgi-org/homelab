@@ -66,12 +66,12 @@ func TestMigrationsRunBeforeTheReaderLoginsExist(t *testing.T) {
 	// Two grants for each Bosun login: SELECT on the tables, and the
 	// default privilege; schema USAGE comes from PUBLIC already.
 	// factory_reader (HOME-1163) gets its embargo and per-table grants.
-	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made <= 2*2+39 {
+	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made <= 2*2+40 {
 		t.Fatalf("grants = %d, %v", made, err)
 	}
 	var policies int
 	if err := owner.QueryRow(`SELECT count(*) FROM pg_policies
- WHERE policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (roles)`).Scan(&policies); err != nil || policies != 39 {
+ WHERE policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (roles)`).Scan(&policies); err != nil || policies != 40 {
 		t.Fatalf("factory_reader embargo policies = %d, %v", policies, err)
 	}
 	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made != 0 {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/connector/migrations"
 )
 
 const coderAtespace = "factory-r-homelab"
@@ -108,6 +109,18 @@ INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, deliver
 INSERT INTO outbox (kind, dedupe_key, payload)
  VALUES ('deferred_start', 'deferred/1', '{"Binding": "homelab", "ProjectKey": "HOME", "IssueID": 1}'),
   ('deferred_start', 'deferred/7', '{"Binding": "intsec", "ProjectKey": "INTSEC", "IssueID": 7, "Title": "EMBARGOED"}');
+-- Alert tickets: a HOME issue, an INTSEC issue and the security agent's
+-- namespace in the labels.
+INSERT INTO alert_ticket (fingerprint, alertname, labels, last_firing_at, issue_id, issue_key)
+ VALUES ('fh', 'visible', '{"namespace": "factory-r-homelab"}', now(), 1, 'HOME-1'),
+  ('fi', 'EMBARGOED', '{}', now(), 7, 'INTSEC-7'),
+  ('fn', 'EMBARGOED', '{"namespace": "factory-intsec"}', now(), NULL, NULL);
+-- A deferred start of INTSEC-99, which has no work item or triage row
+-- yet: its fence, digest and outbox row stay hidden too.
+INSERT INTO deferred_fence (issue_id) VALUES (99);
+INSERT INTO triage_digest (day, changes, issue_id) VALUES ('2026-12-20', 99, 99);
+INSERT INTO outbox (kind, dedupe_key, payload)
+ VALUES ('deferred_start', 'deferred/99', '{"Binding": "intsec", "ProjectKey": "INTSEC", "IssueID": 99, "Title": "EMBARGOED"}');
 
 `
 
@@ -205,6 +218,7 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		`SELECT dedupe_key FROM outbox`,
 		// The HOME accepted attempt only.
 		`SELECT context_id FROM accepted_actor_call`,
+		`SELECT alertname FROM alert_ticket`,
 	} {
 		got := titles(t, f, coderAtespace, db, q)
 		if len(got) != 1 || strings.Contains(got[0], "EMBARGOED") {
@@ -223,6 +237,14 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		}
 		if err := conn.QueryRow(`SELECT count(*) FROM codex_call WHERE atespace = 'factory-intsec'`).Scan(&n); err != nil || n != 1 {
 			t.Errorf("%s reads %d security agent calls: %v", name, n, err)
+		}
+	}
+	// Planner run text, planner errors and the HOME storyboard views are
+	// withheld whole.
+	for _, rel := range []string{"planner_run", "planner_tracker_attempt", "triage_run", "storyboard_messages"} {
+		var n int
+		if err := factory.QueryRow(`SELECT count(*) FROM ` + rel).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("factory_reader reads %s: %d, %v", rel, n, err)
 		}
 	}
 	// After ANALYZE, the catalog shows factory_reader no sampled value: it
@@ -287,10 +309,10 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 	if _, err := normal.Exec(`SELECT public.factory_reader_provision($1)`, role); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("bosun_reader ran the provision: %v", err)
 	}
-	// The first call makes the 39 embargo policies and the grants; a repeat
+	// The first call makes the 40 embargo policies and the grants; a repeat
 	// makes none.
 	var made int
-	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 39 {
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 40 {
 		t.Fatalf("provision made %d: %v", made, err)
 	}
 	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made != 0 {
@@ -342,9 +364,10 @@ func TestFactoryAgentsReadWithFactoryReader(t *testing.T) {
 	if strings.Join(got, ",") != "factory_reader" {
 		t.Errorf("factory agent login = %v", got)
 	}
-	// The gloves-off request and the embargoed issues' requests stay hidden.
+	// The gloves-off request, a request not filed yet and the embargoed
+	// issues' requests stay hidden.
 	for _, q := range []string{`SELECT title FROM bosun_request ORDER BY id`, `SELECT title FROM bosun_request_status ORDER BY id`} {
-		if got := titles(t, f, coderAtespace, db, q); strings.Join(got, ",") != "Normal request,visible" {
+		if got := titles(t, f, coderAtespace, db, q); strings.Join(got, ",") != "visible" {
 			t.Errorf("factory agent %s = %v", q, got)
 		}
 	}
@@ -406,5 +429,67 @@ func TestFactoryAgentsGetOnlyTheSQLTools(t *testing.T) {
 		if b, _ := json.Marshal(got); !strings.Contains(string(b), "Unknown tool: "+name) {
 			t.Errorf("factory agent %s = %s", name, b)
 		}
+	}
+}
+
+// TestReaderRefusesWhileAnotherRoleOwnsAReadableTable covers a relation
+// that the connector does not own (HOME-1163): the provision never fails on
+// it, never grants it and tries to revoke a SELECT on it, and factory_sql
+// answers not ready while the login can still read it.
+func TestReaderRefusesWhileAnotherRoleOwnsAReadableTable(t *testing.T) {
+	f, owner, db := factoryAgentSQL(t)
+	super := &FactoryDB{BaseURL: strings.Replace(f.Normal.BaseURL, "bosun_reader@", "test@", 1)}
+	t.Cleanup(super.Close)
+	admin, err := super.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := "other_owner_" + db
+	if _, err := admin.Exec(fmt.Sprintf(`CREATE ROLE %[1]q NOLOGIN;
+CREATE TABLE public.foreign_issue (issue_key text);
+INSERT INTO public.foreign_issue VALUES ('INTSEC-9');
+ALTER TABLE public.foreign_issue OWNER TO %[1]q;
+ALTER TABLE public.merge_lesson OWNER TO %[1]q;
+-- The new owner becomes the grantor of the reader's SELECT; the test
+-- starts from a table the reader cannot read.
+REVOKE SELECT ON public.merge_lesson FROM factory_reader`, other)); err != nil {
+		t.Fatal(err)
+	}
+	provision := func() {
+		t.Helper()
+		var made int
+		if err := owner.QueryRow(`SELECT public.factory_reader_provision('factory_reader')`).Scan(&made); err != nil {
+			t.Fatalf("provision with another role's tables: %v", err)
+		}
+	}
+	provision()
+	if unowned, err := migrations.Unowned(context.Background(), owner); err != nil || strings.Join(unowned, ",") != "foreign_issue,merge_lesson" {
+		t.Errorf("unowned = %v, %v", unowned, err)
+	}
+	reader, err := f.Factory.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := reader.QueryRow(`SELECT count(*) FROM foreign_issue`).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("factory_reader reads another role's table: %d, %v", n, err)
+	}
+	if got := titles(t, f, coderAtespace, db, `SELECT issue_key FROM work_item`); strings.Join(got, ",") != "HOME-1" {
+		t.Errorf("ready reader reads work_item = %v", got)
+	}
+	// Its owner's grant: the connector cannot revoke it, so factory_sql
+	// refuses every call until it is gone.
+	if _, err := admin.Exec(fmt.Sprintf(`SET ROLE %q; GRANT SELECT ON public.foreign_issue TO factory_reader; RESET ROLE`, other)); err != nil {
+		t.Fatal(err)
+	}
+	provision()
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("reader with another role's grant: %v", err)
+	}
+	if _, err := admin.Exec(fmt.Sprintf(`SET ROLE %q; REVOKE SELECT ON public.foreign_issue FROM factory_reader; RESET ROLE`, other)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); err != nil {
+		t.Errorf("reader after the grant is gone: %v", err)
 	}
 }
