@@ -51,9 +51,10 @@ def test_receiver_cutover(tmp_path):
         "projects/home-cluster/platform/prometheus/stack",
     }
     kustomize = os.environ["KUSTOMIZE_BIN"]
-    assert (
-        alertmanager_config(render(kustomize, "build", base))["route"]["receiver"]
-        == "discord"
+    assert not any(
+        doc["kind"] == "ConfigMap"
+        and doc["metadata"]["name"].startswith("alertmanager-config-")
+        for doc in render(kustomize, "build", base)
     )
     desired = render(kustomize, "build", stack)
     # ATE already admits hostPath for its node agent (nodes/pod-security.yaml).
