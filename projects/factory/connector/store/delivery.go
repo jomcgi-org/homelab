@@ -229,6 +229,7 @@ const (
 	EventStaleHead  = "stale_head"
 	EventUntrusted  = "untrusted"
 	EventDuplicate  = "duplicate"
+	EventNoProgress = "no_progress"
 	EventRoundLimit = "round_limit"
 )
 
@@ -541,21 +542,35 @@ func (s *Store) RouteReviewRound(ctx context.Context, q Querier, id int64, contr
 	return err
 }
 
+// RepeatedCIFailure reports whether the previous round saw this tree and a
+// required CI failure has already started a round on it for this PR.
+func (s *Store) RepeatedCIFailure(ctx context.Context, workID, prID int64, tree, reviewer string) (bool, error) {
+	var repeated bool
+	err := s.DB.QueryRowContext(ctx, `
+ SELECT coalesce((SELECT round_head_tree = $3 FROM run
+     WHERE work_item_id=$1 AND trigger IN ('review','split','rebase','recut')
+     ORDER BY created_at DESC,id ASC LIMIT 1), false)
+ AND EXISTS (SELECT FROM review_event ev JOIN run r ON r.id=ev.round_run_id
+     WHERE ev.pull_request_id=$2 AND r.round_head_tree=$3 AND ev.kind IN ('check_failed','status_failed')
+       AND ev.author <> 'factory-connector' AND ev.source <> $4)`, workID, prID, tree, reviewer).Scan(&repeated)
+	return repeated, err
+}
+
 // StartRound records a review round: a connector run in the work item's
 // session, counted against its bound. The run waits until the work item and
 // its agent key's concurrency let dispatch send it.
-func (s *Store) StartRound(ctx context.Context, q Querier, w *WorkItem, prompt, head string) (*Run, error) {
-	return s.startRound(ctx, q, w, prompt, head, "review")
+func (s *Store) StartRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	return s.startRound(ctx, q, w, prompt, head, tree, "review")
 }
 
 // StartRebaseRound uses the separate rebase budget, preserving review rounds.
-func (s *Store) StartRebaseRound(ctx context.Context, q Querier, w *WorkItem, prompt, head string) (*Run, error) {
-	return s.startRound(ctx, q, w, prompt, head, "rebase")
+func (s *Store) StartRebaseRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	return s.startRound(ctx, q, w, prompt, head, tree, "rebase")
 }
 
 // StartSplitRound uses the separate split budget, preserving review rounds.
-func (s *Store) StartSplitRound(ctx context.Context, q Querier, w *WorkItem, prompt, head string) (*Run, error) {
-	return s.startRound(ctx, q, w, prompt, head, "split")
+func (s *Store) StartSplitRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	return s.startRound(ctx, q, w, prompt, head, tree, "split")
 }
 
 // startRound gives each round a fresh engineering retry budget. The budget
@@ -563,7 +578,7 @@ func (s *Store) StartSplitRound(ctx context.Context, q Querier, w *WorkItem, pro
 // the work item's life: before this, two failures in early rounds left every
 // later round with no retry, and a broker 503 or a lost session then idled
 // the PR until a person posted a review to start a new round (2026-12-01).
-func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
+func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET review_rounds = review_rounds + CASE WHEN $2 = 'review' THEN 1 ELSE 0 END,
 			rebase_rounds = rebase_rounds + CASE WHEN $2 = 'rebase' THEN 1 ELSE 0 END,
@@ -605,9 +620,9 @@ func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prom
 func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
 	return scanRun(q.QueryRowContext(ctx, `
 		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt,
-			attempt, state, seen_visible, provenance_required, round_head_sha)
-		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, $7, $5, '', 1, 'waiting', true, true, nullif($6, ''))
-		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, trigger))
+			attempt, state, seen_visible, provenance_required, round_head_sha, round_head_tree)
+		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, $7, $5, '', 1, 'waiting', true, true, nullif($6, ''), nullif($8, ''))
+		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, trigger, tree))
 }
 
 // invariant: HOME-756-3
@@ -616,7 +631,7 @@ func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trig
 // transaction: the close of the capped PR at head is journaled, the PR row
 // stops being the work item's, all round counters return to zero and the
 // session is cleared, so the re-cut run opens a fresh session.
-func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *PullRequest, prompt, head string) (*Run, error) {
+func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *PullRequest, prompt, head, tree string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET session_id = NULL, review_rounds = 0, rebase_rounds = 0, split_rounds = 0,
 			ci_fix_rounds = 0, engineering_retries = 0, recuts = recuts + 1, recut_pr = $2, recut_head = $3,
@@ -636,9 +651,9 @@ func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *Pull
 	}
 	return scanRun(q.QueryRowContext(ctx, `
 		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt,
-			attempt, state, seen_visible, provenance_required, round_head_sha)
-		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, 'recut', $5, '', 1, 'waiting', true, true, nullif($6, ''))
-		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head))
+			attempt, state, seen_visible, provenance_required, round_head_sha, round_head_tree)
+		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, 'recut', $5, '', 1, 'waiting', true, true, nullif($6, ''), nullif($7, ''))
+		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, tree))
 }
 
 // JournalCapClose records that the connector closes the capped PR at head

@@ -112,6 +112,7 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
+	tree      string
 	pr        github.PullRequest
 	body      string
 	reviews   []github.Review
@@ -464,7 +465,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 	if p.lagSHA != "" {
 		d := &github.PullRequestDetail{
 			PullRequest: p.pr, Reviews: p.reviews, Threads: p.threads,
-			HeadMessage: g.branches[p.pr.HeadRef].message,
+			HeadTree: p.tree, HeadMessage: g.branches[p.pr.HeadRef].message,
 		}
 		p.queue, p.pr.State, p.pr.Merged, p.mergeSHA, p.lagSHA = "", "closed", true, p.lagSHA, ""
 		return d, nil
@@ -479,7 +480,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 		}
 	}
 	return &github.PullRequestDetail{
-		HeadMessage: g.branches[p.pr.HeadRef].message,
+		HeadTree: p.tree, HeadMessage: g.branches[p.pr.HeadRef].message,
 		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
@@ -5024,5 +5025,60 @@ func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
 	if !strings.Contains(text, "names no failing target") ||
 		!strings.Contains(text, "If your tools include ci_log, call it with invocation "+invocation) {
 		t.Fatalf("empty failures = %s, want the ci_log hint", text)
+	}
+}
+
+func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 4
+	v.delivered()
+	pr := v.gh.byNumber(1)
+	pr.tree = "tree-a"
+	v.gh.check("sha-1", "test", 100, "failure")
+	v.poll()
+	if len(v.rounds()) != 1 {
+		t.Fatal("first failure did not start a round")
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: retry")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-2", "test", 100, "failure")
+	v.poll()
+	v.poll()
+	events := v.events()
+	if len(v.rounds()) != 1 || events[len(events)-1].Disposition != "no_progress" {
+		t.Fatalf("unchanged tree: rounds=%v events=%v", v.rounds(), events)
+	}
+	var comments int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE dedupe_key LIKE 'comment/no-progress/%'`).Scan(&comments); err != nil || comments != 1 {
+		t.Fatalf("comments=%d err=%v", comments, err)
+	}
+	v.cfg.Bindings[0].ItsaplanProject = "HOME"
+	raw, err := v.e.TriageSnapshot(v.ctx, "tree-snapshot", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct{ Delivery []string }
+	if err := json.Unmarshal(raw, &snapshot); err != nil || !slices.Contains(snapshot.Delivery, "HL-7") {
+		t.Fatalf("delivery=%v err=%v", snapshot.Delivery, err)
+	}
+	v.cfg.Bindings[0].ItsaplanProject = "HL"
+	pr.tree = "tree-b"
+	v.gh.push("factory/HL-7", "sha-3", "fix: change files")
+	v.gh.check("sha-3", "test", 100, "failure")
+	v.poll()
+	if len(v.rounds()) != 2 {
+		t.Fatal("changed tree did not start a round")
+	}
+	v.gh.push("factory/HL-7", "sha-4", "fix: respond to review")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-4", "test", 100, "failure")
+	v.gh.check("sha-4", "semgrep-review", 200, "failure")
+	v.poll()
+	if len(v.rounds()) != 3 {
+		t.Fatal("reviewer check on unchanged tree did not start its own round")
 	}
 }

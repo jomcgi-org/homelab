@@ -1171,6 +1171,7 @@ func failedConclusion(c string) bool {
 }
 
 type candidate struct {
+	ci      bool // A required GitHub check or status other than the reviewer.
 	ev      store.ReviewEvent
 	trusted bool
 	text    string
@@ -1283,6 +1284,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 				NodeID: c.NodeID, CommitSHA: c.HeadSHA, Author: "app/" + strconv.FormatInt(c.AppID, 10),
 				Kind: store.EventCheckFailed, Source: c.Name,
 			},
+			ci:      p.ReviewerCheck == nil || c.Name != p.ReviewerCheck.Name,
 			trusted: trusted,
 			text: fmt.Sprintf("Check %q concluded %s (%s): %s\n\n%s", c.Name, c.Conclusion, c.URL, c.Title,
 				clip(c.Summary, maxCheckFeedback)),
@@ -1308,6 +1310,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 			ev: store.ReviewEvent{
 				NodeID: st.NodeID, CommitSHA: st.SHA, Author: st.Creator, Kind: store.EventStatusFailed, Source: st.Context,
 			},
+			ci:      p.ReviewerCheck == nil || st.Context != p.ReviewerCheck.Name,
 			trusted: trusted,
 			text:    fmt.Sprintf("Status %q is %s (https://github.com/%s/commit/%s/checks).", st.Context, st.State, b.repo(), d.HeadSHA),
 			ciURL:   st.URL,
@@ -1329,7 +1332,12 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	}
 	selected := make(map[[2]string]bool) // All acting candidates share the current head.
 	var record, acting, sameSource []*candidate
-	var rebase bool
+	var rebase, noProgress bool
+	reviewerName := ""
+	if p.ReviewerCheck != nil {
+		reviewerName = p.ReviewerCheck.Name
+	}
+	var checkedTree bool
 	for i := range cands {
 		c := &cands[i]
 		if seen[c.ev.NodeID] {
@@ -1348,7 +1356,16 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 				return false, err
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
-			if done {
+			if c.ci && !checkedTree && d.HeadTree != "" {
+				noProgress, err = e.st.RepeatedCIFailure(ctx, wi.ID, pr.ID, d.HeadTree, reviewerName)
+				if err != nil {
+					return false, err
+				}
+				checkedTree = true
+			}
+			if c.ci && noProgress {
+				c.ev.Disposition = store.EventNoProgress
+			} else if done {
 				c.ev.Disposition = store.EventDuplicate
 			} else if selected[key] {
 				sameSource = append(sameSource, c)
@@ -1427,6 +1444,13 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	var round *store.Run
 	var rebaseLimited, splitLimited bool
 	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
+		if noProgress {
+			_, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/no-progress/%d/%s", pr.ID, d.HeadTree), 0, "",
+				commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf("Required CI failed again on unchanged tree %s for PR #%d. Further CI-fix rounds on this tree are paused.", short(d.HeadTree), pr.Number)})
+			if err != nil {
+				return err
+			}
+		}
 		if prompt != "" {
 			var err error
 			switch {
@@ -1525,7 +1549,7 @@ func conflictFeedback(base string) string {
 func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,
 	pr *store.PullRequest, d *github.PullRequestDetail, prompt string,
 ) (*store.Run, error) {
-	round, err := e.st.StartRebaseRound(ctx, tx, wi, prompt, d.HeadSHA)
+	round, err := e.st.StartRebaseRound(ctx, tx, wi, prompt, d.HeadSHA, d.HeadTree)
 	if err != nil {
 		return nil, err
 	}
@@ -1539,7 +1563,7 @@ func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 func (e *Engine) startSplitRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,
 	pr *store.PullRequest, d *github.PullRequestDetail, prompt string,
 ) (*store.Run, error) {
-	round, err := e.st.StartSplitRound(ctx, tx, wi, prompt, d.HeadSHA)
+	round, err := e.st.StartSplitRound(ctx, tx, wi, prompt, d.HeadSHA, d.HeadTree)
 	if err != nil {
 		return nil, err
 	}
@@ -1619,7 +1643,7 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 	var round *store.Run
 	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA); err != nil {
+		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA, d.HeadTree); err != nil {
 			return err
 		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recut/%d/%d", wi.ID, wi.Recuts+1), round.ID, "",
@@ -1719,7 +1743,7 @@ func roundCommentScope(wi *store.WorkItem) string {
 func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,
 	pr *store.PullRequest, d *github.PullRequestDetail, prompt string, ciFix bool,
 ) (*store.Run, error) {
-	round, err := e.st.StartRound(ctx, tx, wi, prompt, d.HeadSHA)
+	round, err := e.st.StartRound(ctx, tx, wi, prompt, d.HeadSHA, d.HeadTree)
 	if err != nil {
 		return nil, err
 	}

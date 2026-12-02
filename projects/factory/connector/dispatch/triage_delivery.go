@@ -257,7 +257,7 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 	var round *store.Run
 	err = e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA); err != nil {
+		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA, d.HeadTree); err != nil {
 			return err
 		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recut/%d/%d", wi.ID, wi.Recuts+1), round.ID, "",

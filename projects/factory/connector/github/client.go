@@ -144,6 +144,7 @@ type ReviewComment struct {
 // PullRequestDetail is a PR's state, reviews and threads.
 type PullRequestDetail struct {
 	PullRequest
+	HeadTree string
 	// HeadMessage is the full message of headRefOid, including git trailers.
 	HeadMessage    string
 	MergedAt       time.Time
@@ -741,7 +742,7 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
       id number url state merged mergedAt isDraft title body headRefOid headRefName headRepository { nameWithOwner } baseRefName baseRefOid mergeable
       author { __typename login }
       mergeCommit { oid }
-      commits(last: 1) { nodes { commit { oid message } } }
+      commits(last: 1) { nodes { commit { oid message tree { oid } } } }
       mergeQueueEntry { state headCommit { oid } }
       labels(first: 100) { nodes { name } }
       reviews(last: 100) {
@@ -821,6 +822,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 						Commit struct {
 							OID     string `json:"oid"`
 							Message string `json:"message"`
+							Tree    struct{ OID string }
 						} `json:"commit"`
 					} `json:"nodes"`
 				} `json:"commits"`
@@ -872,6 +874,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 		}
 	}
 	if n := p.Commits.Nodes; len(n) == 1 && n[0].Commit.OID == p.HeadRefOid {
+		d.HeadTree = n[0].Commit.Tree.OID
 		d.HeadMessage = n[0].Commit.Message
 	}
 	if d.State == "merged" {
