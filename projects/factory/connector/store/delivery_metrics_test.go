@@ -167,3 +167,38 @@ func TestDeliveryMetricsEmptyAndBounded(t *testing.T) {
 		t.Fatal("aggregates over the limit encoded")
 	}
 }
+
+func TestDeliveryMetricsSlotOverlap(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	edge := now.Add(-7 * 24 * time.Hour)
+	seedMetrics(t, st, now, []metricsItem{{project: "HOME", key: "HOME-1", state: "active"}, {project: "HOME", key: "HOME-2", state: "active"}})
+	for i, id := range []int{100, 100, 101} {
+		_, err := st.DB.ExecContext(ctx, `INSERT INTO delivery_attempt(run_id,seq,run_attempt,work_item_epoch,decision_id,kind,message_id,kagent_namespace,kagent_agent,state,writer_epoch,first_sent_at,finished_at)
+ VALUES($1,$2,1,1,'test','initial',$3,'ns','coder','completed',1,$4,$5)`, id, i+1, fmt.Sprint(i), edge.Add(-time.Hour), edge.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.DB.ExecContext(ctx, `UPDATE schema_migrations SET applied_at=$1 WHERE version='HOME-1230_admission_history'`, edge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO admission_hold_interval VALUES(100,'Waiting for completed blockers: HOME-9.', $1,$2)`, edge.Add(time.Hour), edge.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAdmissionHold(ctx, st.DB, 100, "Waiting for completed blockers: HOME-3.", now); err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{Project: "HOME", Now: now, CoderPools: map[string]int{"coder": 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, prior := m.Windows[0], m.Windows[1]
+	if m.Open.Runnable != 1 || m.Open.Running != 0 || m.Open.Held["completed blockers"] != 1 {
+		t.Fatalf("open = %+v", m.Open.CoderCounts)
+	}
+	if *cur.Busy != 2 || *prior.Busy != 2 || cur.Held["completed blockers"] != 1 || *cur.Idle != 333 || prior.Idle != nil || prior.Held != nil {
+		t.Fatalf("windows = %+v", m.Windows)
+	}
+}
