@@ -4,7 +4,7 @@ Deployment/app:
   metadata:
     name: "app"
   spec:
-    replicas: 1
+    replicas: 2
     selector:
       matchLabels:
         app.kubernetes.io/name: "app"
@@ -13,6 +13,13 @@ Deployment/app:
         labels:
           app.kubernetes.io/name: "app"
       spec:
+        topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: "kubernetes.io/hostname"
+            whenUnsatisfiable: "ScheduleAnyway"
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: "app"
         automountServiceAccountToken: true
         securityContext:
           runAsNonRoot: true
@@ -166,3 +173,13 @@ LimitRange/consumer:
           memory: 64Mi
         default:
           memory: 512Mi
+PodDisruptionBudget/app:
+  apiVersion: "policy/v1"
+  kind: "PodDisruptionBudget"
+  metadata:
+    name: "app"
+  spec:
+    maxUnavailable: 1
+    selector:
+      matchLabels:
+        app.kubernetes.io/name: "app"

@@ -42,6 +42,15 @@ metadata:
     {{- end }}
   {{- include "factory-library.annotations" . | nindent 2 }}
 spec:
+  {{- if .spreadReplicas }}
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          {{- include "factory-library.selector" . | nindent 10 }}
+  {{- end }}
   automountServiceAccountToken: {{ $w.kubernetesApi | default false }}
   {{- if or $w.kubernetesApi .mirror }}
   serviceAccountName: {{ .name }}
@@ -97,6 +106,7 @@ spec:
 {{- define "factory-library.deployment" -}}
 {{- include "factory-library.validateExceptions" .root }}
 {{- $_ := set . "workload" (mergeOverwrite (deepCopy .workload) (dict "kind" "Deployment")) }}
+{{- $_ := set . "spreadReplicas" (ge (int .workload.replicas) 2) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -110,6 +120,18 @@ spec:
       {{- include "factory-library.selector" . | nindent 6 }}
   template:
     {{- include "factory-library.pod" . | nindent 4 }}
+{{- if .spreadReplicas }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "factory-library.selector" . | nindent 6 }}
+{{- end }}
 {{ include "factory-library.companions" . }}
 {{- end -}}
 
