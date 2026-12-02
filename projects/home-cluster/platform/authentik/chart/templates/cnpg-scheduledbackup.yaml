@@ -17,23 +17,4 @@ spec:
   method: barmanObjectStore
   cluster:
     name: {{ .Values.cnpg.name }}
----
-# One base backup now, so CloudNativePG applies the 3-day retention at once
-# instead of after the next daily backup: it enforces retention only when a
-# backup ends (HOME-1172). A follow-up removes this object; the backup data
-# stays.
-apiVersion: postgresql.cnpg.io/v1
-kind: Backup
-metadata:
-  name: {{ .Values.cnpg.name }}-home1172-prune
-  namespace: {{ .Release.Namespace }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "1"
-  labels:
-    app.kubernetes.io/name: authentik-postgresql
-    app.kubernetes.io/part-of: authentik
-spec:
-  method: barmanObjectStore
-  cluster:
-    name: {{ .Values.cnpg.name }}
 {{- end }}
