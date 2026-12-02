@@ -63,6 +63,23 @@ func TestTriageQueueAdmitsTopRankedReadyRuns(t *testing.T) {
 	}
 }
 
+func TestUnindexedDueRunTakesFreeSlotBeforeIndexedRun(t *testing.T) {
+	v := oneSlotEnv(t)
+	v.queuedRun(1, 101, "HL-1", "", "")
+	v.queuedRun(2, 102, "HL-2", "", v.clk.Now().AddDate(0, 0, 1).Format(time.DateOnly))
+	if _, err := v.st.DB.Exec(`INSERT INTO triage_index(issue_key,issue_id,title,status,description_sha256,rank)
+ VALUES ('HL-1',101,'t','Todo','h',1)`); err != nil {
+		t.Fatal(err)
+	}
+	v.claimed(1, 2)
+	if got := v.admitted(1, 2); got != 2 {
+		t.Fatalf("first admission = %d, want unindexed due run 2", got)
+	}
+	if got := v.admitted(1); got != 1 {
+		t.Fatalf("next admission = %d, want indexed run 1", got)
+	}
+}
+
 // TestAdmissionWaitsForStartDate holds a run whose issue starts later.
 func TestAdmissionWaitsForStartDate(t *testing.T) {
 	v := newEnv(t)

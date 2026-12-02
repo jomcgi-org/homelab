@@ -1,6 +1,7 @@
 # Admission order ([HOME-822](https://factory-plan.jomcgi.dev/factory/issue/HOME-822))
 
-With a saved ranking, indexed candidates are visited first, in triage order.
+With a saved ranking, unindexed runs inside the due window go first.
+Indexed candidates follow in saved triage order.
 Other candidates follow the order below. Only runs with no delivery attempt are ordered, so a resume of a
 running session keeps its slot and place. `blocked_by` holds are unchanged: a
 held run takes no slot, whatever its rank. The reviewer queue has its own order

@@ -10,7 +10,8 @@ import (
 )
 
 // Admission order (HOME-822). A first admission takes a free slot in this
-// order after indexed candidates have been visited in triage order:
+// order for candidates outside the triage queue. Unindexed due runs go
+// first, followed by indexed candidates in saved order, then other runs:
 //
 //  1. Due: the issue's dueDate is on or before today + DueWindow (UTC dates).
 //     Overdue first, then the nearest date, then priority, then wait age.
@@ -102,6 +103,12 @@ func sortAdmissions(cs []admissionCandidate, now time.Time, window, starve time.
 	}
 	sort.SliceStable(cs, func(i, j int) bool {
 		a, b := cs[i], cs[j]
+		// Due runs outside the cap keep first access to a free agent slot.
+		aDue := a.triage == 0 && tier[a.id] == 0
+		bDue := b.triage == 0 && tier[b.id] == 0
+		if aDue != bDue {
+			return aDue
+		}
 		if a.triage != b.triage {
 			if (a.triage > 0) != (b.triage > 0) {
 				return a.triage > 0
