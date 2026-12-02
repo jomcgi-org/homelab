@@ -384,6 +384,11 @@ func TestLimitedAtespaceUsesOnlyItsTools(t *testing.T) {
 	if res["isError"] != true || !strings.Contains(res["content"].([]any)[0].(map[string]any)["text"].(string), "Unknown tool") {
 		t.Errorf("coder called alerts: %v", res)
 	}
+	// ci_log itself is allowed; the missing key fails it at the backend.
+	_, out = call(t, coder, "Bearer x", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ci_log","arguments":{"invocation":"7bcf60b5-f6f4-413c-9f42-ba57cbd8fe95"}}}`)
+	if text := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string); strings.Contains(text, "Unknown tool") {
+		t.Errorf("coder refused ci_log: %s", text)
+	}
 	// Another atespace is not limited.
 	bosun := &Handler{Reader: r, Verifier: fakeVerifier{atespace: "discord-x"}, Log: log, Limits: limits}
 	_, out = call(t, bosun, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
