@@ -146,10 +146,10 @@ action_names="$(awk '
 		print name
 	}
 ' "$BUILD_BUDDY")"
-if [[ "$action_names" == "pr-checks" ]]; then
-	pass "buildbuddy_single_action"
+if [[ "$action_names" == $'pr-checks\nrenovate' ]]; then
+	pass "buildbuddy_action_names"
 else
-	fail "buildbuddy_single_action" "expected only pr-checks, found: ${action_names//$'\n'/, }"
+	fail "buildbuddy_action_names" "expected pr-checks and renovate, found: ${action_names//$'\n'/, }"
 fi
 
 pr_checks_shape="$(awk '
