@@ -23,9 +23,10 @@ const embargoed = `(INTSEC|HUB)-[0-9]|factory-intsec|EMBARGOED`
 // embargoSeed records, as the connector, one HOME work item and two
 // embargoed ones (INTSEC, and HUB through a HUB binding; HUB's issue ID is
 // not its work item ID, and triage_index has no HUB row) and a row of each in
-// every table factory_reader_provision covers, its text naming the issue
-// key or EMBARGOED. joe_decision accepts HOME keys only, so it gets the HOME
-// row alone.
+// most tables, its text naming the issue key or EMBARGOED. joe_decision
+// accepts HOME keys only, so it gets the HOME row alone. Then, for each
+// namespace and link path a row policy checks, a HOME row that the path
+// ties to embargoed work.
 const embargoSeed = `
 INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project, kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
  VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
@@ -123,6 +124,54 @@ INSERT INTO outbox (kind, dedupe_key, payload)
  VALUES ('deferred_start', 'deferred/99', '{"Binding": "intsec", "ProjectKey": "INTSEC", "IssueID": 99, "Title": "EMBARGOED"}');
 -- A grant block of the security agent, whose scope names its namespace.
 INSERT INTO grant_block (scope, class, reason) VALUES ('kagent:factory-intsec/audit', 'credential', 'EMBARGOED');
+-- Namespace and link paths (HOME-1163); each row stays hidden.
+-- A binding of another project in the security namespace, with HOME-6
+-- on it.
+INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project, kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
+ VALUES ('intsec-ns', 'org', 'intsec-ns', 'main', 'OPS', 'factory-intsec', 'audit', 'factory/', 2);
+-- HOME-2: a HOME work item whose run has an attempt in the security
+-- namespace. HOME-3: its turn attempt is the INTSEC run's attempt.
+INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id, blocked_reason)
+ VALUES (20, 'homelab', 2, 'HOME-2', 'factory/HOME-2', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's20', 'EMBARGOED'),
+  (21, 'homelab', 3, 'HOME-3', 'factory/HOME-3', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's21', 'EMBARGOED'),
+  (22, 'intsec-ns', 6, 'HOME-6', 'factory/HOME-6', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's22', 'EMBARGOED');
+-- Run 124 has no work item: only its agent key names its work.
+INSERT INTO run (id, agent_key, work_item_id, issue_key, trigger, prompt, system_prompt, attempt, state)
+ VALUES (120, 'homelab-codex', 20, NULL, 'initial', 'EMBARGOED', '', 1, 'closed'),
+  (121, 'homelab-codex', 21, NULL, 'initial', 'EMBARGOED', '', 1, 'closed'),
+  (122, 'homelab-codex', 22, NULL, 'initial', 'EMBARGOED', '', 1, 'closed'),
+  (124, 'homelab-codex', NULL, 'HOME-4', 'initial', 'EMBARGOED', '', 1, 'closed');
+INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+  kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch)
+ VALUES (120, 120, 1, 1, 1, 'd-HOME-2', 'initial', 'm120', 'factory-r-homelab', 'homelab-codex', 's20', 't120', 'completed', 1),
+  (1120, 120, 2, 1, 1, 'd-HOME-2b', 'continuation', 'm1120', 'factory-intsec', 'audit', 's20', 't1120', 'completed', 1),
+  (122, 122, 1, 1, 1, 'd-HOME-6', 'initial', 'm122', 'factory-r-homelab', 'homelab-codex', 's22', 't122', 'completed', 1),
+  (124, 124, 1, 1, 1, 'd-HOME-4', 'initial', 'm124', 'factory-r-homelab', 'homelab-codex', 's24', 't124', 'completed', 1);
+UPDATE work_item SET turn_attempt_id = 7 WHERE id = 21;
+INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, created_at)
+ SELECT id + 100, id, id + 8100, 'node-' || issue_key, 'head', 'open', now() FROM work_item WHERE id >= 20;
+INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+ SELECT id, head_sha, number, 'success', 'EMBARGOED', 'EMBARGOED', now() FROM pull_request WHERE id >= 120;
+INSERT INTO delivery_outcome (node_id, work_item_id, abandoned, arm) SELECT 'n' || id, id, true, 'EMBARGOED' FROM work_item WHERE id >= 20;
+INSERT INTO merge_lesson (work_item_id, head_sha, lesson) SELECT id, 'h', 'EMBARGOED' FROM work_item WHERE id >= 20;
+-- A HOME PR's review event of the INTSEC run's round.
+INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, disposition, round_run_id)
+ VALUES (1, 'event-INTSEC-round', 'c2', 'EMBARGOED', 'changes_requested', 'acted', 7);
+-- Codex calls: the security atespace on a HOME attempt, no attempt, and
+-- HOME-2's attempt.
+INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, delivery_attempt_id)
+ VALUES (3000, 'factory-intsec', 's', 'u', now(), 1), (3001, 'factory-r-homelab', 's', 'EMBARGOED', now(), NULL),
+  (3002, 'factory-r-homelab', 's', 'EMBARGOED', now(), 120);
+INSERT INTO codex_usage (call_id, response_id, input_tokens, cached_input_tokens, output_tokens, model)
+ VALUES (3000, 'r3000', 1, 1, 1, 'EMBARGOED'), (3001, 'r3001', 1, 1, 1, 'EMBARGOED'), (3002, 'r3002', 1, 1, 1, 'EMBARGOED');
+-- Triage and planner rows that name an INTSEC key past their own, and a
+-- proposal not filed yet.
+INSERT INTO triage_index (issue_key, issue_id, title, status, description_sha256, blocked_by)
+ VALUES ('HOME-5', 5, 'EMBARGOED', 'Todo', 'x', 'HOME-1 INTSEC-7');
+INSERT INTO triage_action (run_id, op, target, args, reason, state_before, result)
+ VALUES ('p1', 'rank', 'HOME-1', '{"keys": ["HOME-1", "INTSEC-7"]}', 'EMBARGOED', '{}', 'done'),
+  ('p1', 'set_priority', 'HOME-1', '{}', 'EMBARGOED', '{"blocked_by": "INTSEC-7"}', 'done');
+INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title) VALUES ('p1', 'f-unfiled', 'backlog', NULL, 'EMBARGOED');
 
 `
 
@@ -197,34 +246,34 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	relations := readable(t, factory)
-	if len(relations) < 20 {
-		t.Fatalf("factory_reader reads only %v", relations)
+	if len(relations) != 16 {
+		t.Fatalf("factory_reader reads %v", relations)
 	}
 	if got := leaks(t, factory, relations); len(got) != 0 {
 		t.Errorf("factory_reader reads embargoed rows: %v", got)
 	}
-	// The HOME rows stay readable, through each table and the delivery view.
-	for _, q := range []string{
-		`SELECT issue_key FROM work_item`,
-		`SELECT r.prompt FROM run r`,
-		`SELECT convert_from(state, 'UTF8') FROM task_transcript`,
-		`SELECT number::text FROM pull_request`,
-		`SELECT title FROM triage_index`,
-		`SELECT issue_key FROM storyboard_delivery`,
-		// Rows that name only an issue ID.
-		`SELECT issue_id::text FROM deferred_fence`,
-		`SELECT issue_id::text FROM triage_digest`,
-		// The HOME binding, and the HOME run's outbox row; no deferred
-		// start, whose payload is the issue's.
-		`SELECT name FROM repo_binding`,
-		`SELECT dedupe_key FROM outbox`,
-		// The HOME accepted attempt only.
-		`SELECT context_id FROM accepted_actor_call`,
-		`SELECT alertname FROM alert_ticket`,
+	// Exactly the HOME-1 rows stay readable: each count is of HOME-1's rows,
+	// so a row of HOME-2, HOME-3, HOME-4, HOME-5 or HOME-6 adds one.
+	for q, want := range map[string]string{
+		`SELECT count(*)::text FROM repo_binding`:     "1",
+		`SELECT count(*)::text FROM work_item`:        "1",
+		`SELECT count(*)::text FROM run`:              "1",
+		`SELECT count(*)::text FROM delivery_attempt`: "2",
+		`SELECT count(*)::text FROM codex_call`:       "2",
+		`SELECT count(*)::text FROM codex_usage`:      "1",
+		`SELECT count(*)::text FROM pull_request`:     "1",
+		`SELECT count(*)::text FROM review_verdict`:   "1",
+		`SELECT count(*)::text FROM review_event`:     "1",
+		`SELECT count(*)::text FROM delivery_outcome`: "1",
+		`SELECT count(*)::text FROM merge_lesson`:     "1",
+		`SELECT count(*)::text FROM triage_index`:     "1",
+		`SELECT count(*)::text FROM triage_action`:    "1",
+		`SELECT count(*)::text FROM planner_proposal`: "1",
+		`SELECT count(*)::text FROM joe_decision`:     "1",
+		`SELECT issue_key FROM work_item`:             "HOME-1",
 	} {
-		got := titles(t, f, coderAtespace, db, q)
-		if len(got) != 1 || strings.Contains(got[0], "EMBARGOED") {
-			t.Errorf("factory agent %s = %v", q, got)
+		if got := strings.Join(titles(t, f, coderAtespace, db, q), ","); got != want {
+			t.Errorf("factory agent %s = %s, want %s", q, got, want)
 		}
 	}
 	// bosun_reader and the connector still read every row.
@@ -237,13 +286,20 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		if err := conn.QueryRow(`SELECT count(*) FROM task_transcript`).Scan(&n); err != nil || n != 3 {
 			t.Errorf("%s reads %d transcripts: %v", name, n, err)
 		}
-		if err := conn.QueryRow(`SELECT count(*) FROM codex_call WHERE atespace = 'factory-intsec'`).Scan(&n); err != nil || n != 1 {
+		if err := conn.QueryRow(`SELECT count(*) FROM codex_call WHERE atespace = 'factory-intsec'`).Scan(&n); err != nil || n != 2 {
 			t.Errorf("%s reads %d security agent calls: %v", name, n, err)
 		}
 	}
-	// Relations the allowlist withholds: planner text and errors, the HOME
-	// storyboard views, grant blocks and GitHub facts.
-	for _, rel := range []string{"planner_run", "planner_tracker_attempt", "triage_run", "storyboard_messages", "storyboard_tasks", "storyboard_task_messages", "grant_block", "github_fact"} {
+	// Relations the allowlist withholds: every view, planner text and
+	// errors, grant blocks, GitHub facts, and the tables whose rows name a
+	// run, an attempt, a namespace or an issue in a way no rule checks.
+	for _, rel := range []string{
+		"accepted_actor_call", "bosun_request_status", "pr_delivery_results", "arm_delivery_results",
+		"storyboard_delivery", "triage_override", "storyboard_messages", "storyboard_tasks",
+		"storyboard_task_messages", "storyboard_approved_message", "planner_run", "planner_tracker_attempt",
+		"triage_run", "grant_block", "github_fact", "bosun_request", "task_transcript", "outbox",
+		"alert_ticket", "deferred_fence", "triage_digest", "cancellation", "worker_fence", "human_gate_issue",
+	} {
 		var n int
 		if err := factory.QueryRow(`SELECT count(*) FROM ` + rel).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("factory_reader reads %s: %d, %v", rel, n, err)
@@ -311,10 +367,10 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 	if _, err := normal.Exec(`SELECT public.factory_reader_provision($1)`, role); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("bosun_reader ran the provision: %v", err)
 	}
-	// The first call makes the 40 embargo policies and the grants; a repeat
+	// The first call makes the 15 embargo policies and the grants; a repeat
 	// makes none.
 	var made int
-	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 40 {
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 15 {
 		t.Fatalf("provision made %d: %v", made, err)
 	}
 	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made != 0 {
@@ -324,8 +380,8 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 		t.Errorf("provisioned login ready = %v, %v", ready, err)
 	}
 	relations := readable(t, conn)
-	if len(relations) < 20 {
-		t.Fatalf("provisioned login reads only %v", relations)
+	if len(relations) != 16 {
+		t.Fatalf("provisioned login reads %v", relations)
 	}
 	if got := leaks(t, conn, relations); len(got) != 0 {
 		t.Errorf("a login provisioned after the migration reads embargoed rows: %v", got)
@@ -333,7 +389,7 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 	if err := conn.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("provisioned login reads %d work items: %v", n, err)
 	}
-	if err := normal.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 3 {
+	if err := normal.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 6 {
 		t.Errorf("bosun_reader reads %d work items: %v", n, err)
 	}
 	// A provision for a role that does not exist does nothing.
@@ -357,20 +413,19 @@ func TestFactorySQLRefusesBeforeTheEmbargo(t *testing.T) {
 }
 
 // TestFactoryAgentsReadWithFactoryReader covers the login choice: a factory
-// atespace reads with factory_reader, which row security keeps from
-// gloves-off rows too; without that login it gets an error, never another
-// login.
+// atespace reads with factory_reader, which never reads Discord requests,
+// gloves-off ones included; without that login it gets an error, never
+// another login.
 func TestFactoryAgentsReadWithFactoryReader(t *testing.T) {
 	f, _, db := factoryAgentSQL(t)
 	got := titles(t, f, coderAtespace, db, `SELECT session_user::text`)
 	if strings.Join(got, ",") != "factory_reader" {
 		t.Errorf("factory agent login = %v", got)
 	}
-	// The gloves-off request, a request not filed yet and the embargoed
-	// issues' requests stay hidden.
+	// Discord requests are withheld: a request not filed yet names no issue.
 	for _, q := range []string{`SELECT title FROM bosun_request ORDER BY id`, `SELECT title FROM bosun_request_status ORDER BY id`} {
-		if got := titles(t, f, coderAtespace, db, q); strings.Join(got, ",") != "visible" {
-			t.Errorf("factory agent %s = %v", q, got)
+		if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: q}); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("factory agent %s: %v", q, err)
 		}
 	}
 	f.Factory = nil

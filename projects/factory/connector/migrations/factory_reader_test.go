@@ -31,8 +31,7 @@ func names(t *testing.T, db *sql.DB, query string, args ...any) []string {
 // TestEveryRelationIsClassified is the catalog guard for factory_reader
 // (HOME-1163). Every factory_connector relation is in the reviewed
 // allowlist factory_reader_relations, and every entry exists; each one
-// listed under a row policy or a filtering view meets that rule; and the
-// login holds a privilege on exactly the allowed relations and no default
+// listed under a row policy has it; and the login holds a privilege on exactly the allowed relations and no default
 // privilege. A new table or view fails here until someone classifies it;
 // until then the provision withholds it.
 func TestEveryRelationIsClassified(t *testing.T) {
@@ -51,9 +50,6 @@ func TestEveryRelationIsClassified(t *testing.T) {
 		{"embargo policy entries without factory_reader's policy", `SELECT l.relname FROM public.factory_reader_relations() AS l
  WHERE l.rule = 'embargo policy' AND NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public'
    AND p.tablename = l.relname AND p.policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (p.roles))
- ORDER BY 1`},
-		{"filtered view entries that do not filter", `SELECT l.relname FROM public.factory_reader_relations() AS l
- WHERE l.rule = 'filtered view' AND NOT public.factory_reader_view_filters(('public.' || quote_ident(l.relname))::regclass)
  ORDER BY 1`},
 		{"relations factory_reader may use outside the allowlist, in any non-system schema", `SELECT n.nspname || '.' || c.relname FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -77,11 +73,10 @@ func TestEveryRelationIsClassified(t *testing.T) {
 }
 
 // TestALaterMigrationLeavesNothingUnfiltered covers a later migration that
-// replaces a wrapped view with its unfiltered text, adds a table with an
-// issue column and a view over it, and grants factory_reader a table in a
-// schema of its own (HOME-1163). applyOne runs
-// ProvisionReaders in the migration's transaction, so at commit the view
-// filters again and factory_reader cannot read the new table or view.
+// replaces a withheld view, adds a table with an issue column and a view
+// over it, and grants factory_reader those and a table in a schema of its
+// own (HOME-1163). applyOne runs ProvisionReaders in the migration's
+// transaction, so at commit factory_reader reads none of them.
 func TestALaterMigrationLeavesNothingUnfiltered(t *testing.T) {
 	ctx := context.Background()
 	dsn := pgtest.NewDB(t)
@@ -117,6 +112,7 @@ CREATE VIEW later_view AS SELECT title FROM bosun_request;
 CREATE SCHEMA later_private;
 CREATE TABLE later_private.secret (issue_key text);
 INSERT INTO later_private.secret VALUES ('INTSEC-9');
+GRANT SELECT ON bosun_request_status, later_issue, later_view TO factory_reader;
 GRANT USAGE ON SCHEMA later_private TO factory_reader;
 GRANT SELECT ON later_private.secret TO factory_reader;
 GRANT SELECT (issue_key) ON later_private.secret TO factory_reader`); err != nil {
@@ -133,11 +129,8 @@ GRANT SELECT (issue_key) ON later_private.secret TO factory_reader`); err != nil
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	if got := names(t, reader, `SELECT title FROM bosun_request_status ORDER BY id`); strings.Join(got, ",") != "visible" {
-		t.Errorf("factory_reader reads bosun_request_status = %v", got)
-	}
-	// A table in another schema loses even the grants the migration gave.
-	for _, rel := range []string{"later_issue", "later_view", "later_private.secret"} {
+	// Each loses the grants the migration gave, in any schema.
+	for _, rel := range []string{"bosun_request_status", "later_issue", "later_view", "later_private.secret"} {
 		var n int
 		if err := reader.QueryRow(`SELECT count(*) FROM ` + rel).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("factory_reader reads %s: %d, %v", rel, n, err)
