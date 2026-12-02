@@ -90,6 +90,7 @@ go_library(
         "HOME-1171_alert_tickets.sql",
         "HOME-40_planner_input_snapshot.sql",
         "HOME-40_planner_schedule_caps.sql",
+        "HOME-40_planner_inputs_and_caps.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
     visibility = ["//visibility:public"],
