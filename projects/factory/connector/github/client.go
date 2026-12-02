@@ -690,11 +690,19 @@ func (c *Client) graphql(ctx context.Context, repo, query string, vars map[strin
 }
 
 func (c *Client) graphqlWithPolicy(ctx context.Context, repo, query string, vars map[string]any, out any, policy sendPolicy) error {
+	var body json.RawMessage
+	if err := c.send(ctx, repo, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &body, false, policy); err != nil {
+		return err
+	}
+	return decodeGraphQLResponse(body, out)
+}
+
+func decodeGraphQLResponse(body []byte, out any) error {
 	var resp struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []gqlError      `json:"errors"`
 	}
-	if err := c.send(ctx, repo, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp, false, policy); err != nil {
+	if err := json.Unmarshal(body, &resp); err != nil {
 		return err
 	}
 	if len(resp.Errors) > 0 {
@@ -703,6 +711,9 @@ func (c *Client) graphqlWithPolicy(ctx context.Context, repo, query string, vars
 			return fmt.Errorf("%w: %s", ErrNotFound, e.Message)
 		}
 		return fmt.Errorf("github: graphql %s: %s", e.Type, e.Message)
+	}
+	if len(resp.Data) == 0 || bytes.Equal(resp.Data, []byte("null")) {
+		return errors.New("github: graphql response missing data")
 	}
 	return json.Unmarshal(resp.Data, out)
 }

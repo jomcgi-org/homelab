@@ -2143,3 +2143,25 @@ func TestETagCacheEntriesAndRestore(t *testing.T) {
 		t.Fatal("the most recently used entry was not the one kept")
 	}
 }
+
+func FuzzGraphQLResponse(f *testing.F) {
+	for _, seed := range []string{`{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"no"}]}`, `{"data":{}}`, `{"data":null}`, `{}`, ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		var envelope struct {
+			Data   json.RawMessage
+			Errors []json.RawMessage
+		}
+		var want map[string]any
+		invalid := json.Unmarshal([]byte(input), &envelope) != nil || json.Unmarshal(envelope.Data, &want) != nil || want == nil || len(envelope.Errors) > 0
+		var out map[string]any
+		err := decodeGraphQLResponse([]byte(input), &out)
+		if invalid && err == nil {
+			t.Fatal("accepted invalid response")
+		}
+		if !invalid && (err != nil || !reflect.DeepEqual(out, want)) {
+			t.Fatalf("decoded %v, error %v", out, err)
+		}
+	})
+}
