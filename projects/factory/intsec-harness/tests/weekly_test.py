@@ -134,6 +134,7 @@ def test_diff_passes_cover_changed_roots_then_the_subsystem(repo, monkeypatch, c
     assert envelope["version"] == 1
     assert (envelope["base"], envelope["head"]) == (base, head)
     assert envelope["subsystem"] == "projects/a"
+    assert envelope["toolchain_ok"] is True and envelope["toolchain_problems"] == []
     assert [r["fingerprint"] for r in envelope["records"]] == [
         "intsec:projects/a/a.go:injection",
         "intsec:projects/a/a.go:authz",
@@ -215,3 +216,27 @@ def test_check_line_binds_the_exact_bytes():
     line, _ = weekly.result_line({"version": 1}, [])
     digest = hashlib.sha256(line.encode()).hexdigest()
     assert weekly.check_line(line) == f"INTSEC-CHECK sha256={digest} bytes={len(line)}"
+
+
+def test_toolchain_problems_reach_the_envelope(repo, monkeypatch, capsys):
+    head = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(weekly.cli, "main", FakeCLI())
+    rc = weekly.main(
+        ["--repo", str(repo), "--base", head, "--subsystem", "bazel"]
+        + ["--toolchain-problem", "module-cache", "--toolchain-problem", "go-version"]
+    )
+    assert rc == 0
+    envelope = _result(capsys)
+    assert envelope["toolchain_ok"] is False
+    assert envelope["toolchain_problems"] == ["go-version", "module-cache"]
+    with pytest.raises(SystemExit):
+        weekly.main(
+            [
+                "--repo",
+                str(repo),
+                "--subsystem",
+                "x",
+                "--toolchain-problem",
+                "free text",
+            ]
+        )

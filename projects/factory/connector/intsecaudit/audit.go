@@ -115,9 +115,25 @@ type Cursor struct {
 }
 
 // CursorComment records a finished run. Only its first line is state.
-func CursorComment(c Cursor, subsystem string, verified, filed, skipped int) string {
-	return fmt.Sprintf("%shead=%s next=%d\n\nAudited main to %s and the subsystem `%s`: %d verified, %d new, %d not filed (over the size budget or the run's limit).\n",
+// problems is the fixed text for each toolchain problem audit.sh reports.
+var problems = map[string]string{
+	"go-version":   "the image's Go release is not the one go.mod names",
+	"module-cache": "the image's Go module proxy does not cover go.sum",
+}
+
+func CursorComment(c Cursor, subsystem string, verified, filed, skipped int, toolchain []string) string {
+	body := fmt.Sprintf("%shead=%s next=%d\n\nAudited main to %s and the subsystem `%s`: %d verified, %d new, %d not filed (over the size budget or the run's limit).\n",
 		cursorMarker, c.Head, c.Next, c.Head, subsystem, verified, filed, skipped)
+	if len(toolchain) > 0 {
+		texts := make([]string, len(toolchain))
+		for i, p := range toolchain {
+			texts[i] = problems[p]
+		}
+		body += "\n**Stale audit image:** " + strings.Join(texts, "; ") +
+			". Go reproductions may have failed, so this run can miss findings. " +
+			"Rebuild projects/factory/harness/claude and bump intsecAudit.harnessImage.\n"
+	}
+	return body
 }
 
 // FailedComment records a failed run. reason is one of this package's own
@@ -177,8 +193,12 @@ type Envelope struct {
 	Subsystem string `json:"subsystem"`
 	// Dropped counts the records the harness left out to stay under its
 	// size budget, lowest severity first.
-	Dropped int      `json:"dropped"`
-	Records []Record `json:"-"`
+	Dropped int `json:"dropped"`
+	// ToolchainOK is false when audit.sh found the image's tools stale;
+	// ToolchainProblems names each problem.
+	ToolchainOK       *bool    `json:"toolchain_ok"`
+	ToolchainProblems []string `json:"toolchain_problems"`
+	Records           []Record `json:"-"`
 }
 
 var priorities = map[string]string{"critical": "urgent", "high": "high", "medium": "medium", "low": "low"}
@@ -213,6 +233,8 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	switch {
 	case env.Dropped < 0:
 		return nil, errors.New("envelope dropped count is negative")
+	case env.ToolchainOK == nil || *env.ToolchainOK != (len(env.ToolchainProblems) == 0):
+		return nil, errors.New("envelope toolchain state is missing or inconsistent")
 	case env.Version != envelopeVersion:
 		return nil, fmt.Errorf("envelope version %d is not %d", env.Version, envelopeVersion)
 	case !shaRE.MatchString(env.Head) || !shaRE.MatchString(env.Base):
@@ -221,6 +243,11 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 		return nil, errors.New("envelope subsystem is not the run's")
 	case base != "" && env.Base != base:
 		return nil, errors.New("envelope base is not the last audited commit")
+	}
+	for _, p := range env.ToolchainProblems {
+		if problems[p] == "" {
+			return nil, fmt.Errorf("unknown toolchain problem %q", p)
+		}
 	}
 	for i, r := range raw.Records {
 		var rec Record

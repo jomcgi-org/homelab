@@ -113,28 +113,30 @@ def snapshot(repo: str, commit: str, dest: str) -> str:
     return dest
 
 
-# A function name part of the fingerprint: identifier characters and dots.
-_FUNCTION = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")
+# The function part of the fingerprint: one plain identifier.
+_FUNCTION = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 NO_FUNCTION = "-"
 
 
 def function_part(raw: object) -> str:
-    """The enclosing function as the agent named it, or ``-``.
+    """The enclosing function's bare name, or ``-``.
 
-    ``-`` covers top-level code, non-code files and a name that is not a
-    plain identifier, so the same finding keeps the same fingerprint.
+    Agents name one function in several ways, so only the last dotted part
+    counts: ``Server.Serve``, ``(*Server).Serve`` and ``Serve()`` all give
+    ``Serve``, and a re-audit keeps the same key. ``-`` covers top-level
+    code, non-code files and any other name.
     """
-    name = str(raw or "").strip().removesuffix("()")
+    name = str(raw or "").strip().removesuffix("()").rsplit(".", 1)[-1]
     return name if _FUNCTION.fullmatch(name) else NO_FUNCTION
 
 
-def fingerprint(file: str, function: str, bug_class: str) -> str:
+def fingerprint(file: str, function: object, bug_class: str) -> str:
     """The dedupe key of a finding: intsec:<file>:<function>:<bug-class>.
 
-    This is the only place that sets its format. The audit job
-    (connector/intsecaudit) treats it as an opaque token.
+    This is the only place that sets its format; it normalises the function
+    part. The audit job (connector/intsecaudit) treats it as an opaque token.
     """
-    return f"intsec:{file}:{function}:{bug_class}"
+    return f"intsec:{file}:{function_part(function)}:{bug_class}"
 
 
 def _validate(raw: dict, scope: Scope) -> dict | None:

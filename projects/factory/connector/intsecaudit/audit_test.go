@@ -44,6 +44,7 @@ func resultLine(t *testing.T, records ...map[string]any) string {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{
 		"version": 1, "base": base, "head": head, "dropped": 0,
+		"toolchain_ok": true, "toolchain_problems": []string{},
 		"subsystem": "projects/factory/broker", "records": records,
 	})
 	if err != nil {
@@ -154,7 +155,7 @@ func TestFingerprintIsOpaque(t *testing.T) {
 }
 
 func TestCursorRoundTrip(t *testing.T) {
-	body := CursorComment(Cursor{Head: head, Next: 3}, "projects/x", 2, 1, 0)
+	body := CursorComment(Cursor{Head: head, Next: 3}, "projects/x", 2, 1, 0, nil)
 	c, ok := ParseCursor(body)
 	if !ok || c.Head != head || c.Next != 3 {
 		t.Fatalf("cursor %+v %v", c, ok)
@@ -190,5 +191,32 @@ func TestTitleDropsInvisibleFormatting(t *testing.T) {
 	got := plain("a\u202eb\u2066c\u200bd\u00ade@f\n", 200)
 	if got != "abcde(at)f" {
 		t.Fatalf("plain = %q", got)
+	}
+}
+
+func TestStaleToolchainIsNamedInTheRunComment(t *testing.T) {
+	line := `{"version":1,"base":"` + base + `","head":"` + head + `","dropped":0,"subsystem":"projects/factory/broker","toolchain_ok":false,"toolchain_problems":["module-cache"],"records":[]}`
+	env, err := ParseResult(withCheck(line), "projects/factory/broker", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := CursorComment(Cursor{Head: head}, "x", 0, 0, 0, env.ToolchainProblems)
+	if !strings.Contains(body, "Stale audit image") || !strings.Contains(body, "does not cover go.sum") {
+		t.Errorf("comment:\n%s", body)
+	}
+	if _, ok := ParseCursor(body); !ok {
+		t.Error("the warning broke the cursor line")
+	}
+	if strings.Contains(CursorComment(Cursor{Head: head}, "x", 0, 0, 0, nil), "Stale") {
+		t.Error("a clean run named a stale image")
+	}
+	for name, bad := range map[string]string{
+		"missing":      strings.Replace(line, `"toolchain_ok":false,`, "", 1),
+		"inconsistent": strings.Replace(line, `"toolchain_ok":false`, `"toolchain_ok":true`, 1),
+		"unknown":      strings.Replace(line, `"module-cache"`, `"rm -rf /"`, 1),
+	} {
+		if _, err := ParseResult(withCheck(bad), "projects/factory/broker", base); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
 	}
 }
