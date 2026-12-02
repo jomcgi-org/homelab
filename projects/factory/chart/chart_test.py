@@ -83,6 +83,8 @@ def _render(
             "--set",
             "intsecAudit.enabled=false",
             "--set",
+            "intsecTriage.enabled=false",
+            "--set",
             "discord.serverAgents.homelab.enabled=false",
             "--set",
             "discord.serverAgents.homelab.servers=own",

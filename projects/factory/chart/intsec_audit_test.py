@@ -44,6 +44,8 @@ def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
         "-f",
         str(_DEPLOY),
     ]
+    # These tests cover the audit alone; intsec_triage_test.py covers the triage.
+    args += ["--set", "intsecTriage.enabled=false"]
     if not enabled:
         args += ["--set", "intsecAudit.enabled=false"]
     if enabled:

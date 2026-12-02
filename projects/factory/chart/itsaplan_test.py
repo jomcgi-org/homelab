@@ -96,6 +96,8 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "discord.explorer.enabled=false",
         "--set",
         "intsecAudit.enabled=false",
+        "--set",
+        "intsecTriage.enabled=false",
     ]
     for override in overrides or []:
         argv += ["--set", override]
