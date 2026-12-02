@@ -239,6 +239,15 @@ They explain earlier decisions; they are not measurements of today's runner.
   `--noreuse_sandbox_directories` stops new stash accumulation; the EXIT trap
   removes only the old stash, never active sandbox directories. Cleanup errors
   are deliberately non-fatal. `workspace_breakdown` remains diagnostic.
+- On 2026-12-02 from 16:26Z to 20:51Z, a GitHub incident delayed webhooks
+  ([status](https://stspg.io/1vhl5mtky7g3)). The pr-checks webhook runs of
+  #9098 and #9106 started 4 to 44 minutes after their pushes. Semgrep and
+  Polylane checks started in the same second, so GitHub sent the
+  pull_request events late. GitHub said that it never processed some events.
+  From 18:10Z to 18:23Z, runs failed `docker login ghcr.io` with `EOF`
+  (`e12f41fc`, `ec74ffd3`, `afaab174`). `bazel/tools/ci/registry-login.sh`
+  now retries the login 4 times over 110 seconds. The factory chart's
+  `ciKick` CronJob starts pr-checks for a quiet PR head that has no run.
 
 The current shared interfaces preserve caller base resolution. Workflow stage 1
 fetches once and freezes a merge-base SHA, then passes it to `ratchets.sh base

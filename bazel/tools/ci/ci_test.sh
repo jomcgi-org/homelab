@@ -954,6 +954,10 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 		chmod +x "$workflow_root/$tool"
 	done
 	mkdir -p "$workflow_root/bazel/tools/ci"
+	# The login stub drains the piped token, so printf cannot race it under
+	# pipefail. It traces "login", which the fast-path checks do not match.
+	printf '#!/usr/bin/env bash\ncat >/dev/null\nprintf "login %%s\\n" "$1" >> "$TRACE"\n' >"$workflow_root/bazel/tools/ci/registry-login.sh"
+	chmod +x "$workflow_root/bazel/tools/ci/registry-login.sh"
 	# Exercise the shared runners with the same command stubs as the workflow.
 	cp "${CI%/*}/ratchets.sh" "$LOCAL_AFFECTED_TEST" "$workflow_root/bazel/tools/ci/"
 	printf '#!/usr/bin/env bash\necho //fixture:test\n' >"$workflow_root/bazel/tools/ci/affected-targets.sh"
@@ -1014,8 +1018,6 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 				fi
 				[[ "$failed_guard" == none || "$1" != *"/$failed_guard.py" ]]
 			}
-			# Drain login stdin so echo cannot race this stub under pipefail.
-			docker() { cat >/dev/null; }
 			df() { :; }
 			du() { :; }
 			rm() {

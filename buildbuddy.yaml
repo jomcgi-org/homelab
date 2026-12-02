@@ -42,11 +42,13 @@ actions:
           echo "DISK pr-checks start:"; df -h /
           workspace_breakdown "pr-checks start"
 
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u jomcgi --password-stdin
+          # Registry logins retry with backoff: ghcr.io answered EOF during
+          # the GitHub incident of 2026-12-02 (bazel/ARCHITECTURE.md).
+          printf '%s\n' "$GHCR_TOKEN" | ./bazel/tools/ci/registry-login.sh ghcr.io jomcgi
 
           # Authenticate manifest fetches when the existing optional secret exists.
           if [ -n "${DOCKERHUB_TOKEN:-}" ]; then
-            echo "$DOCKERHUB_TOKEN" | docker login docker.io -u "${DOCKERHUB_USERNAME:-}" --password-stdin
+            printf '%s\n' "$DOCKERHUB_TOKEN" | ./bazel/tools/ci/registry-login.sh docker.io "${DOCKERHUB_USERNAME:-}"
           fi
 
           # ---- 0. classify the run -----------------------------------------

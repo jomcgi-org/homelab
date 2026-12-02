@@ -1,0 +1,114 @@
+{{- /*
+The fallback pr-checks trigger (ciKick): a CronJob that starts pr-checks
+through BuildBuddy's ExecuteWorkflow for open PR heads that GitHub never
+reported to BuildBuddy. It uses connector.buildbuddy's host and 1Password
+item; only this job pod mounts its copy of the key.
+*/}}
+{{- if .Values.ciKick.enabled }}
+{{- $ns := .Values.broker.namespace }}
+{{- $bb := .Values.connector.buildbuddy | default dict }}
+{{- if or (not $bb.host) (not $bb.itemPath) (not $bb.key) }}
+{{- fail "ciKick.enabled needs connector.buildbuddy.host, itemPath and key" }}
+{{- end }}
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-ci-kick-buildbuddy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ $bb.itemPath | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: factory-ci-kick
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+data:
+  ci_kick.py: |
+    {{- .Files.Get "files/ci_kick.py" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: factory-ci-kick
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.ciKick.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: factory-ci-kick
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "factory.itsaplanPodSecurity" . | nindent 12 }}
+          containers:
+            - name: kick
+              image: {{ .Values.itsaplan.images.jobs }}
+              command: ["python", "-I", "/scripts/ci_kick.py"]
+              securityContext:
+                {{- include "factory.itsaplanContainerSecurity" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.itsaplan.resources.jobs | nindent 16 }}
+              env:
+                - name: REPO
+                  value: {{ .Values.ciKick.repo | quote }}
+                - name: ACTION
+                  value: {{ .Values.ciKick.action | quote }}
+                - name: STATUS_CREATOR
+                  value: {{ .Values.ciKick.statusCreator | quote }}
+                - name: QUIET_MINUTES
+                  value: {{ .Values.ciKick.quietMinutes | quote }}
+                - name: MAX_AGE_HOURS
+                  value: {{ .Values.ciKick.maxAgeHours | quote }}
+                - name: MAX_KICKS
+                  value: {{ .Values.ciKick.maxKicks | quote }}
+                - name: DRY_RUN
+                  value: {{ .Values.ciKick.dryRun | quote }}
+                - name: BUILDBUDDY_URL
+                  value: {{ printf "https://%s" $bb.host | quote }}
+                - name: BUILDBUDDY_API_KEY
+                  valueFrom:
+                    secretKeyRef: {name: factory-ci-kick-buildbuddy, key: {{ $bb.key | quote }}}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+          volumes:
+            - name: scripts
+              configMap: {name: factory-ci-kick}
+{{- if .Values.networkPolicy.cilium }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-ci-kick
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-ci-kick
+  egress:
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: {{ $bb.host | quote }}
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+{{- end }}
+{{- end }}
