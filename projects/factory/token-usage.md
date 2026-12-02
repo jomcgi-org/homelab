@@ -183,6 +183,10 @@ Cached input is a subset of input.
 }
 ```
 
+Record the query link, UTC start and end times, and all three sums for each
+reviewer and coder namespace in the private delivery record. Copy measured
+zeros as shown. If a namespace has no row, record it as missing.
+
 Add `gen_ai.request.model` or `factory.session.id` to the breakdowns to
 inspect the calls contributing to a namespace's totals.
 
