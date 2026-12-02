@@ -137,8 +137,9 @@ func (e *Engine) sweepSessions(ctx context.Context, b *Binding, prs []github.Pul
 // a session stays until kagent's idle TTL (HOME-1172).
 //
 // It never deletes a session younger than cleanupGrace, one named for
-// another repository, or one with a task that still executes; kagent also
-// refuses to delete a session during a turn.
+// another repository, or one with an open task that changed within
+// stuckAfter. kagent refuses a delete without force during a turn; the
+// force delete of a stuck session skips that check.
 func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *slog.Logger) {
 	now := e.cfg.Now()
 	var all []*kagent.Session
@@ -246,8 +247,8 @@ func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *sl
 		"busy", busy, "failed", failed)
 }
 
-// deleteSession deletes one session without force and reports whether it is
-// gone or going.
+// deleteSession deletes one session, with force only for reason stuck, and
+// reports whether it is gone or going.
 func (e *Engine) deleteSession(ctx context.Context, b *Binding, s *kagent.Session, reason string, pr int, l *slog.Logger) bool {
 	del := e.cfg.Cleaner.DeleteSession
 	if reason == cleanupStuck {
