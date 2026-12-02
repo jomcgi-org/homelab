@@ -1,0 +1,465 @@
+package observe
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lib/pq"
+)
+
+// Bounds of factory_sql and factory_schema.
+const (
+	DefaultSQLRows = 100
+	MaxSQLRows     = 500
+	MaxSQLQuery    = 8000
+	MaxSQLCell     = 2000
+	// maxSQLBytes bounds the cells one answer reads; past it the rest is
+	// truncated. The handler's text cap still applies after it.
+	maxSQLBytes = 1 << 20
+	// maxSQLError bounds PostgreSQL's error text, which can echo a value.
+	maxSQLError       = 1000
+	DefaultSQLTimeout = 10 * time.Second
+	maxSchemaRows     = 500
+)
+
+// ArchiveDatabase is the Discord message archive. Its per-server logins and
+// row security stay its only readers.
+const ArchiveDatabase = "factory_discord_archive"
+
+// RefusedDatabases are never read with factory_sql: the archive, and
+// itsaplan, which holds better-auth session tokens in plain text.
+// factory-db's pg_hba also rejects both logins there.
+var RefusedDatabases = []string{ArchiveDatabase, "itsaplan"}
+
+// DefaultSQLReadTimeout bounds each read from PostgreSQL. lib/pq reads only
+// part of an error longer than 30,000 bytes, which leaves the connection
+// out of step: its next read, such as the ROLLBACK reply, would wait
+// forever. The deadline fails that read instead; the statement timeout
+// ends every slower query first.
+const DefaultSQLReadTimeout = 20 * time.Second
+
+// FactoryDB opens one read-only login's connections to factory-db's
+// databases. BaseURL is the login's connection string; Host replaces its
+// host, such as the replicas' read-only service.
+type FactoryDB struct {
+	BaseURL string
+	Host    string
+	// ReadTimeout bounds each read; zero is DefaultSQLReadTimeout.
+	ReadTimeout time.Duration
+
+	mu  sync.Mutex
+	dbs map[string]*sql.DB
+}
+
+func (f *FactoryDB) open(database string) (*sql.DB, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if db, ok := f.dbs[database]; ok {
+		return db, nil
+	}
+	u, err := url.Parse(f.BaseURL)
+	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		return nil, fmt.Errorf("factory_sql connection string is not a postgres URL")
+	}
+	if f.Host != "" {
+		port := u.Port()
+		u.Host = f.Host
+		if port != "" {
+			u.Host += ":" + port
+		}
+	}
+	u.Path = "/" + database
+	connector, err := pq.NewConnector(u.String())
+	if err != nil {
+		return nil, fmt.Errorf("factory_sql connection string is not valid")
+	}
+	timeout := f.ReadTimeout
+	if timeout <= 0 {
+		timeout = DefaultSQLReadTimeout
+	}
+	connector.Dialer(deadlineDialer{timeout: timeout})
+	db := sql.OpenDB(connector)
+	// A new connection for each call: a query's session settings never
+	// reach the next one.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(0)
+	if f.dbs == nil {
+		f.dbs = map[string]*sql.DB{}
+	}
+	f.dbs[database] = db
+	return db, nil
+}
+
+// deadlineDialer gives each connection a read deadline before every read.
+type deadlineDialer struct {
+	timeout time.Duration
+}
+
+func (d deadlineDialer) Dial(network, address string) (net.Conn, error) {
+	return d.DialContext(context.Background(), network, address)
+}
+
+func (d deadlineDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return d.DialContext(ctx, network, address)
+}
+
+func (d deadlineDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	c, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	return deadlineConn{Conn: c, timeout: d.timeout}, nil
+}
+
+type deadlineConn struct {
+	net.Conn
+	timeout time.Duration
+}
+
+func (c deadlineConn) Read(b []byte) (int, error) {
+	if err := c.Conn.SetReadDeadline(time.Now().Add(c.timeout)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Read(b)
+}
+
+// Close closes every opened database.
+func (f *FactoryDB) Close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, db := range f.dbs {
+		db.Close()
+	}
+}
+
+// FactorySQL holds the two factory_sql logins. The caller's verified
+// atespace picks one, never a tool argument: GlovesOff atespaces read with
+// the gloves-off login, every other caller with Normal, which row security
+// keeps from gloves-off rows (HOME-938).
+type FactorySQL struct {
+	Normal    *FactoryDB
+	GlovesOff *FactoryDB
+	// GlovesOffAtespaces are the gloves-off agent's atespaces.
+	GlovesOffAtespaces []string
+	// Databases are the databases a call may name.
+	Databases []string
+	// Timeout bounds each statement; zero is DefaultSQLTimeout.
+	Timeout time.Duration
+}
+
+func (f *FactorySQL) db(atespace, database string) (*sql.DB, error) {
+	if contains(RefusedDatabases, database) {
+		return nil, &ParamError{"database", database + " is not readable with factory_sql"}
+	}
+	if !contains(f.Databases, database) {
+		return nil, &ParamError{"database", "must be one of " + strings.Join(f.Databases, ", ")}
+	}
+	login := f.Normal
+	if contains(f.GlovesOffAtespaces, atespace) {
+		login = f.GlovesOff
+		if login == nil {
+			return nil, &ParamError{"tool", "factory_sql has no gloves-off login on this server"}
+		}
+	}
+	return login.open(database)
+}
+
+// readOnly runs fn in a READ ONLY transaction with a statement timeout.
+func (f *FactorySQL) readOnly(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+	timeout := f.Timeout
+	if timeout <= 0 {
+		timeout = DefaultSQLTimeout
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only; nothing to keep
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL statement_timeout = %d", timeout.Milliseconds())); err != nil {
+		return err
+	}
+	// Cells arrive as text; times read in UTC. A fixed offset needs no
+	// time zone database, which some PostgreSQL builds lack.
+	if _, err := tx.ExecContext(ctx, "SET LOCAL TIME ZONE INTERVAL '+00:00' HOUR TO MINUTE"); err != nil {
+		return err
+	}
+	return fn(tx)
+}
+
+// SQLArgs is one factory_sql call.
+type SQLArgs struct {
+	Database string `json:"database"`
+	Query    string `json:"query"`
+	Limit    int    `json:"limit,omitempty"`
+}
+
+// SQLResult is a query's columns and rows. Truncated means more rows
+// exist than limit.
+type SQLResult struct {
+	Database  string   `json:"database"`
+	Columns   []string `json:"columns"`
+	Rows      [][]any  `json:"rows"`
+	Truncated bool     `json:"truncated"`
+}
+
+// sqlStart is a query's first keyword, after comments and space.
+var sqlStart = regexp.MustCompile(`(?is)^(?:\s+|--[^\n]*\n|/\*.*?\*/)*(select|with)\b`)
+
+// SQLError is a query PostgreSQL refused; the model may read its message.
+type SQLError struct{ Message string }
+
+func (e *SQLError) Error() string { return e.Message }
+
+// SQL runs one SELECT or WITH query in a READ ONLY transaction, wrapped so
+// PostgreSQL returns at most limit+1 rows, each cell cast to text and cut
+// to MaxSQLCell+1 characters on the server. So one large value never
+// reaches this process whole. The wrapper takes a bind parameter, so
+// lib/pq uses the extended protocol, which runs exactly one statement.
+func (f *FactorySQL) SQL(ctx context.Context, atespace string, a SQLArgs) (SQLResult, error) {
+	db, err := f.db(atespace, a.Database)
+	if err != nil {
+		return SQLResult{}, err
+	}
+	limit := a.Limit
+	if limit == 0 {
+		limit = DefaultSQLRows
+	}
+	if limit < 1 || limit > MaxSQLRows {
+		return SQLResult{}, &ParamError{"limit", fmt.Sprintf("must be 1 to %d", MaxSQLRows)}
+	}
+	q := strings.TrimSpace(a.Query)
+	q = strings.TrimSpace(strings.TrimRight(q, "; \t\n"))
+	if q == "" || len(q) > MaxSQLQuery {
+		return SQLResult{}, &ParamError{"query", fmt.Sprintf("must be 1 to %d bytes", MaxSQLQuery)}
+	}
+	if !sqlStart.MatchString(q) {
+		return SQLResult{}, &ParamError{"query", "must be one SELECT or WITH query"}
+	}
+	if strings.Contains(q, ";") {
+		return SQLResult{}, &ParamError{"query", "must be one statement: no semicolons"}
+	}
+	out := SQLResult{Database: a.Database, Columns: []string{}, Rows: [][]any{}}
+	err = f.readOnly(ctx, db, func(tx *sql.Tx) error {
+		from := " FROM (\n" + q + "\n) AS factory_sql LIMIT $1"
+		// The first pass reads only the column names.
+		rows, err := tx.QueryContext(ctx, "SELECT *"+from, 0)
+		if err != nil {
+			return err
+		}
+		out.Columns, err = rows.Columns()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(out.Columns) == 0 {
+			return &ParamError{"query", "must return at least one column"}
+		}
+		// The second pass names columns by position, so duplicate names
+		// (a join's two ids, or SELECT 1, 2) stay apart.
+		aliases := make([]string, len(out.Columns))
+		cols := make([]string, len(out.Columns))
+		for i := range out.Columns {
+			aliases[i] = fmt.Sprintf("c%d", i+1)
+			cols[i] = fmt.Sprintf(`left(CAST(factory_sql.c%d AS text), %d)`, i+1, MaxSQLCell+1)
+		}
+		rows, err = tx.QueryContext(ctx, "SELECT "+strings.Join(cols, ", ")+
+			" FROM (\n"+q+"\n) AS factory_sql("+strings.Join(aliases, ", ")+") LIMIT $1", limit+1)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		read := 0
+		for rows.Next() {
+			if len(out.Rows) == limit || read > maxSQLBytes {
+				out.Truncated = true
+				break
+			}
+			vals := make([]any, len(out.Columns))
+			ptrs := make([]any, len(vals))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				return err
+			}
+			for i, v := range vals {
+				vals[i] = cell(v)
+				if s, ok := vals[i].(string); ok {
+					read += len(s)
+				}
+			}
+			out.Rows = append(out.Rows, vals)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		var pe *ParamError
+		if errors.As(err, &pe) {
+			return SQLResult{}, err
+		}
+		return SQLResult{}, pgError(err)
+	}
+	return out, nil
+}
+
+// pgError passes PostgreSQL's own refusal (syntax, permission, read-only,
+// timeout) to the model; other failures stay backend errors.
+func pgError(err error) error {
+	var e interface{ Get(byte) string }
+	if errors.As(err, &e) {
+		msg := "PostgreSQL: " + e.Get('M')
+		if len(msg) > maxSQLError {
+			n := maxSQLError
+			for n > 0 && !utf8.RuneStart(msg[n]) {
+				n--
+			}
+			msg = msg[:n] + "…[cut]"
+		}
+		return &SQLError{Message: msg}
+	}
+	return err
+}
+
+// cell makes one text value JSON-ready: a string cut at MaxSQLCell
+// characters, and bytes that are not UTF-8 as hex.
+func cell(v any) any {
+	switch x := v.(type) {
+	case []byte:
+		if utf8.Valid(x) {
+			return cut(string(x))
+		}
+		return cut(`\x` + hex.EncodeToString(x))
+	case string:
+		return cut(x)
+	case time.Time:
+		return x.UTC().Format(time.RFC3339Nano)
+	}
+	return v
+}
+
+func cut(s string) string {
+	if utf8.RuneCountInString(s) <= MaxSQLCell {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == MaxSQLCell {
+			return s[:i] + "…[cut]"
+		}
+		n++
+	}
+	return s
+}
+
+// SchemaArgs is one factory_schema call. Without table it lists the
+// readable tables and views; with table, that table's columns.
+type SchemaArgs struct {
+	Database string `json:"database"`
+	Schema   string `json:"schema,omitempty"`
+	Table    string `json:"table,omitempty"`
+}
+
+// SchemaTable is one readable relation.
+type SchemaTable struct {
+	Schema  string `json:"schema"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Rows    int64  `json:"approx_rows"`
+	Comment string `json:"comment,omitempty"`
+}
+
+// SchemaColumn is one column of a table.
+type SchemaColumn struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Nullable bool   `json:"nullable"`
+	Comment  string `json:"comment,omitempty"`
+}
+
+// SchemaResult is factory_schema's answer.
+type SchemaResult struct {
+	Database string         `json:"database"`
+	Tables   []SchemaTable  `json:"tables,omitempty"`
+	Columns  []SchemaColumn `json:"columns,omitempty"`
+}
+
+// Schema reads the live catalog of one database: only relations the
+// caller's login may SELECT, outside pg_catalog and information_schema.
+func (f *FactorySQL) Schema(ctx context.Context, atespace string, a SchemaArgs) (SchemaResult, error) {
+	db, err := f.db(atespace, a.Database)
+	if err != nil {
+		return SchemaResult{}, err
+	}
+	if len(a.Schema) > 63 || len(a.Table) > 63 {
+		return SchemaResult{}, &ParamError{"table", "a PostgreSQL name is at most 63 bytes"}
+	}
+	out := SchemaResult{Database: a.Database}
+	err = f.readOnly(ctx, db, func(tx *sql.Tx) error {
+		if a.Table == "" {
+			rows, err := tx.QueryContext(ctx, `SELECT n.nspname, c.relname,
+ CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE 'table' END,
+ greatest(c.reltuples, 0)::bigint, coalesce(obj_description(c.oid, 'pg_class'), '')
+ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
+ AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_%'
+ AND ($1 = '' OR n.nspname = $1) AND has_table_privilege(c.oid, 'SELECT')
+ ORDER BY 1, 2 LIMIT $2`, a.Schema, maxSchemaRows)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			out.Tables = []SchemaTable{}
+			for rows.Next() {
+				var x SchemaTable
+				if err := rows.Scan(&x.Schema, &x.Name, &x.Kind, &x.Rows, &x.Comment); err != nil {
+					return err
+				}
+				out.Tables = append(out.Tables, x)
+			}
+			return rows.Err()
+		}
+		schema := a.Schema
+		if schema == "" {
+			schema = "public"
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
+ coalesce(col_description(c.oid, a.attnum), '')
+ FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
+ AND has_table_privilege(c.oid, 'SELECT') ORDER BY a.attnum`, schema, a.Table)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var x SchemaColumn
+			if err := rows.Scan(&x.Name, &x.Type, &x.Nullable, &x.Comment); err != nil {
+				return err
+			}
+			out.Columns = append(out.Columns, x)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(out.Columns) == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return SchemaResult{}, pgError(err)
+	}
+	return out, nil
+}

@@ -2,7 +2,8 @@
 // (projects/factory/observe, HOME-504): PromQL and alerts from Prometheus,
 // pod logs, Argo CD and Kargo rollout status, and allowlisted Kubernetes
 // objects, the triage planner's ranking and action audit in
-// factory_connector, and filtered BuildBuddy CI logs. Callers are agents whose actor JWT Substrate's egress gateway
+// factory_connector, read-only SQL on factory-db, and filtered BuildBuddy CI
+// logs. Callers are agents whose actor JWT Substrate's egress gateway
 // injects.
 package main
 
@@ -30,6 +31,15 @@ func main() {
 		log.Error("factory-observe stopped", "err", err)
 		os.Exit(1)
 	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 func list(name string) []string {
@@ -110,7 +120,7 @@ func run(log *slog.Logger) error {
 		Namespaces: observe.NewNamespaces(namespaces),
 		ArgoCDNS:   argocd,
 	}
-	// The triage tool is on when its SELECT-only login is set (HOME-386).
+	// triage is on when its SELECT-only login is set (HOME-386).
 	if dsn := os.Getenv("TRIAGE_DATABASE_URL"); dsn != "" {
 		db, err := sql.Open("postgres", dsn)
 		if err != nil {
@@ -119,7 +129,32 @@ func run(log *slog.Logger) error {
 		defer db.Close()
 		db.SetMaxOpenConns(2)
 		db.SetConnMaxIdleTime(5 * time.Minute)
-		reader.TriageDB = db
+		reader.DB = db
+	}
+	// factory_schema and factory_sql are on when the normal agent's read-all
+	// login is set (HOME-1170). The gloves-off agent's atespaces read with
+	// their own login, which row security does not filter (HOME-938).
+	if dsn := os.Getenv("FACTORY_SQL_DATABASE_URL"); dsn != "" {
+		databases := list("FACTORY_SQL_DATABASES")
+		if len(databases) == 0 {
+			return errorString("FACTORY_SQL_DATABASES is required with FACTORY_SQL_DATABASE_URL")
+		}
+		for _, refused := range observe.RefusedDatabases {
+			if contains(databases, refused) {
+				return errorString("FACTORY_SQL_DATABASES must not list " + refused)
+			}
+		}
+		host := os.Getenv("FACTORY_SQL_HOST")
+		reader.SQL = &observe.FactorySQL{
+			Normal:             &observe.FactoryDB{BaseURL: dsn, Host: host},
+			GlovesOffAtespaces: list("GLOVES_OFF_ATESPACES"),
+			Databases:          databases,
+		}
+		defer reader.SQL.Normal.Close()
+		if g := os.Getenv("FACTORY_SQL_GLOVES_OFF_DATABASE_URL"); g != "" {
+			reader.SQL.GlovesOff = &observe.FactoryDB{BaseURL: g, Host: host}
+			defer reader.SQL.GlovesOff.Close()
+		}
 	}
 	// ci_log is on when a BuildBuddy key is mounted (HOME-566).
 	if keyFile := os.Getenv("BUILDBUDDY_API_KEY_FILE"); keyFile != "" {
@@ -145,7 +180,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "ci_log_atespaces", list("CI_LOG_ATESPACES"), "prometheus", promURL, "triage", reader.TriageDB != nil, "ci_log", reader.CI != nil)
+	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "ci_log_atespaces", list("CI_LOG_ATESPACES"), "prometheus", promURL, "triage", reader.DB != nil, "factory_sql", reader.SQL != nil, "factory_sql_gloves_off", reader.SQL != nil && reader.SQL.GlovesOff != nil, "ci_log", reader.CI != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}

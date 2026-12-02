@@ -33,6 +33,17 @@ func Versions() ([]string, error) {
 	return versions, nil
 }
 
+// GrantReaders grants SELECT on the connector's tables, and by default on
+// later ones, to each factory_sql login that exists (HOME-1170), and returns
+// the number of grants it made. CloudNativePG may create the logins after
+// the connector migrates, so the connector calls it after Apply and then
+// on a timer; a missing login is not an error.
+func GrantReaders(ctx context.Context, db *sql.DB) (int, error) {
+	var made int
+	err := db.QueryRowContext(ctx, `SELECT public.grant_factory_sql_readers()`).Scan(&made)
+	return made, err
+}
+
 // Apply runs every migration the database has not recorded, each in its own
 // transaction under a transaction-scoped advisory lock, which also covers
 // creating the bookkeeping table.

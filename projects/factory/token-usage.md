@@ -63,6 +63,10 @@ on the configured PostgreSQL port. No provider responses, prompts or
 credentials are stored in the accounting tables. PostgreSQL and its existing
 backups preserve observations across broker and connector restarts.
 
+Bosun reads these tables with factory-observe's `factory_sql` tool
+(HOME-1170, `observe/sql.go`) on the replica, for example the cache hit
+percentage by hour from `codex_call` joined to `codex_usage`.
+
 ## Regression evidence
 
 The following tests cover the issue's pre-rollout criteria. Dispatch tests use

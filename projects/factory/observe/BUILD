@@ -11,11 +11,15 @@ go_library(
         "redact.go",
         "rollout.go",
         "sanitize.go",
+        "sql.go",
         "triage.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/observe",
     visibility = ["//visibility:public"],
-    deps = ["//projects/factory/broker/actorjwt"],
+    deps = [
+        "//projects/factory/broker/actorjwt",
+        "@com_github_lib_pq//:pq",
+    ],
 )
 
 go_test(
@@ -23,8 +27,11 @@ go_test(
     srcs = [
         "ci_test.go",
         "observe_test.go",
+        "sql_test.go",
         "triage_test.go",
     ],
+    # Below Bazel's 300 s, so a hang prints every goroutine.
+    args = ["-test.timeout=240s"],
     data = ["@postgres_test//:postgres"],
     embed = [":observe"],
     deps = [

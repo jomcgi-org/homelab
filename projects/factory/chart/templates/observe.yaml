@@ -6,6 +6,11 @@ planner's index and action audit in factory_connector (HOME-386) with
 factory_observe (factory-observe-db, filled by factory-db-setup), a login
 that may only SELECT triage_index, triage_action and the triage_run view.
 The Secret is optional: without it the tool is left out.
+factory_schema and factory_sql (HOME-1170) run one read-only query on the
+observe.sql databases with a login that holds SELECT grants only:
+bosun_reader for the routed agents, which row security keeps from
+gloves-off rows, and bosun_gloves_reader for the gloves-off agent's
+atespace. The verified caller picks the login.
 ci_log reads BuildBuddy CI logs (HOME-566) when observe.buildbuddy.enabled
 is set; it uses connector.buildbuddy's host and 1Password item, and only
 this pod and the connector mount the key.
@@ -39,6 +44,16 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- if has $glove $namespaces }}
 {{- fail (printf "observe.namespaces must not list %s: it is the gloves-off agent's namespace" $glove) }}
 {{- end }}
+{{- end }}
+{{- $sql := $o.sql | default dict }}
+{{- if or (not $sql.host) (not $sql.databases) }}
+{{- fail "observe.sql needs host and databases" }}
+{{- end }}
+{{- if has "factory_discord_archive" $sql.databases }}
+{{- fail "observe.sql.databases must not list factory_discord_archive: its per-server logins stay its only readers" }}
+{{- end }}
+{{- if has "itsaplan" $sql.databases }}
+{{- fail "observe.sql.databases must not list itsaplan: it holds session tokens in plain text" }}
 {{- end }}
 {{- $bb := dict }}
 {{- if ($o.buildbuddy | default dict).enabled }}
@@ -233,6 +248,26 @@ spec:
                   name: factory-observe-db
                   key: DATABASE_URL
                   optional: true
+            # factory_schema and factory_sql (HOME-1170). Optional, as for
+            # triage: without bosun-reader-db both tools are left out.
+            - name: FACTORY_SQL_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: bosun-reader-db
+                  key: DATABASE_URL
+                  optional: true
+            - name: FACTORY_SQL_GLOVES_OFF_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: bosun-gloves-reader-db
+                  key: DATABASE_URL
+                  optional: true
+            - name: FACTORY_SQL_HOST
+              value: {{ $sql.host | quote }}
+            - name: FACTORY_SQL_DATABASES
+              value: {{ join "," $sql.databases | quote }}
+            - name: GLOVES_OFF_ATESPACES
+              value: {{ join "," (include "factory.discordGlovesAtespaces" . | fromJsonArray) | quote }}
             {{- if $bb }}
             - name: BUILDBUDDY_API_URL
               value: {{ printf "https://%s" $bb.host | quote }}
