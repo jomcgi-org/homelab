@@ -172,7 +172,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		}, []string{"kind"}),
 		SessionsDeleted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_sessions_deleted_total",
-			Help: "kagent sessions the connector deleted by reason: its work item is done or stopped, or it was replaced.",
+			Help: "kagent sessions the connector deleted by reason: its work item is done, stopped or waited in review, or it was replaced.",
 		}, []string{"reason"}),
 		StuckTurns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_stuck_turns_total",

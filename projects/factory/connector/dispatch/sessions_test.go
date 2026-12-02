@@ -214,6 +214,45 @@ func TestSweepKeepsAStoppedWorkItemsSessionForAnHour(t *testing.T) {
 	}
 }
 
+func TestSweepDeletesASessionInReviewAfterAnHourAndARevisionOpensANewOne(t *testing.T) {
+	v := newDeliveryEnv(t)
+	session := v.delivered()
+	if w := v.work(101); w.State != store.WorkReview {
+		t.Fatalf("work item = %s, want review", w.State)
+	}
+	v.quiet()
+	v.sweep()
+	if d := v.kg.Deleted(); len(d) != 0 {
+		t.Fatalf("deleted %v, a session a revision may still use", d)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET updated_at = updated_at - interval '2 hours' WHERE issue_id = 101`); err != nil {
+		t.Fatal(err)
+	}
+	v.sweep()
+	if d := v.kg.Deleted(); !slices.Equal(d, []string{session}) {
+		t.Fatalf("deleted %v, want the review work item's session %s", d, session)
+	}
+	if w := v.work(101); w.SessionID != "" || w.State != store.WorkReview {
+		t.Fatalf("work item = %+v, want review with no session", w)
+	}
+	if got := v.deletedFor(store.SessionReview); got != 1 {
+		t.Fatalf("review deletions = %v, want 1", got)
+	}
+
+	// A revision opens a new session with the issue brief.
+	v.its.add(2, "coder", 101, "HL-7", "Address the review.")
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	last := sends[len(sends)-1].msg
+	if last.ContextID != "" || !strings.Contains(last.Parts[0].Text, "### Issue HL-7: Issue 101 title") {
+		t.Fatalf("message %q in %q, want a new session with the brief:\n%s", last.MessageID, last.ContextID, last.Parts[0].Text)
+	}
+	if w := v.work(101); w.SessionID == "" || w.SessionID == session {
+		t.Fatalf("work item session = %q, want a new one", w.SessionID)
+	}
+}
+
 func TestSweepKeepsASessionWithAnOpenAttempt(t *testing.T) {
 	v := newDeliveryEnv(t)
 	session := v.delivered()

@@ -22,6 +22,11 @@ const (
 	// for a run that resumes it soon after the stop. A later run opens a new
 	// session with the issue brief, the work branch and the PR.
 	stoppedSessionKeep = time.Hour
+	// reviewSessionKeep is how long a work item in review keeps its session.
+	// A revision within it continues the session; a later one opens a new
+	// session with the issue brief, the work branch and the PR. Joe chose
+	// one hour on 2026-12-02, when review sessions filled the nodes' disks.
+	reviewSessionKeep = time.Hour
 	// maxSessionPages bounds one sweep's listing of an agent's sessions.
 	maxSessionPages = 50
 	// maxSessionDeletes bounds the deletes of one sweep, so a slow kagent
@@ -53,7 +58,7 @@ func (e *Engine) sweepSessions(ctx context.Context) error {
 	budget := maxSessionDeletes
 	var errs []error
 	for _, b := range e.cfg.Bindings {
-		finished, err := e.st.FinishedSessions(ctx, b.Name, stoppedSessionKeep, sessionQuiet)
+		finished, err := e.st.FinishedSessions(ctx, b.Name, stoppedSessionKeep, reviewSessionKeep, sessionQuiet)
 		if err != nil {
 			return err
 		}
