@@ -7,7 +7,7 @@ import yaml
 WORKLOADS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 
 
-def render():
+def render(*options):
     manifests = subprocess.check_output(
         [
             os.getenv("HELM_BIN", "helm"),
@@ -18,6 +18,7 @@ def render():
             "factory",
             "--set",
             "image.digest=sha256:" + "0" * 64,
+            *options,
         ]
     )
     return [d for d in yaml.safe_load_all(manifests) if d]
@@ -143,3 +144,45 @@ def test_no_pod_reaches_the_kagent_controller():
                 (labels["k8s:io.kubernetes.pod.namespace"], port) for port in ports
             )
     assert peers == {("factory-db", "5432"), ("factory", "3000"), ("garage", "3900")}
+
+
+def test_narrative_agent():
+    kinds = {"Agent", "ModelConfig", "Harness", "WorkerPool", "EgressPolicy"}
+    assert not any(doc["kind"] in kinds for doc in render())
+    docs = {
+        doc["kind"]: doc
+        for doc in render("--set", "narrative.enabled=true")
+        if doc["kind"] in kinds
+    }
+    assert set(docs) == kinds - {"EgressPolicy"}
+    agent = docs["Agent"]["spec"]
+    assert not agent.get("egressPolicyRefs") and not agent["template"]["inline"].get(
+        "tools"
+    )
+    assert docs["Harness"]["spec"]["kagent"] == {}
+    assert (
+        docs["ModelConfig"]["spec"]["anthropic"]["baseUrl"]
+        == "http://factory-broker.factory.svc.cluster.local/anthropic"
+    )
+    enabled = render("--set", "narrative.enabled=true")
+    (policy,) = [
+        d["spec"] for d in enabled if d["metadata"]["name"] == "storyboard-workers"
+    ]
+    assert policy["egress"] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
+        }
+    ]
+    assert not any(
+        d["metadata"].get("namespace") == "storyboard-agent"
+        or d["metadata"]["name"] in {"storyboard-invoke", "storyboard-agent"}
+        for d in render()
+    )

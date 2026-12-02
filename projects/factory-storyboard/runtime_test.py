@@ -551,3 +551,67 @@ def test_cycle_with_itsaplan_key_reads_the_board(monkeypatch):
     monkeypatch.setattr(runtime, "read_board", read_board)
     with pytest.raises(Read):
         runtime.main()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "{{stat:unknown}}",
+        "See HOME-999",
+        "https://example.com",
+        "<b>Ready</b>",
+        "x" * 401,
+        "Shipped 2 changes",
+    ],
+)
+def test_generated_prose_survives_invalid_update(bad):
+    from io import BytesIO
+    from datetime import timedelta
+
+    class Store:
+        exceptions = types.SimpleNamespace(NoSuchKey=KeyError)
+        data = {}
+
+        def get_object(self, Bucket, Key):
+            return {"Body": BytesIO(self.data[Key])}
+
+        def put_object(self, Bucket, Key, Body, **kwargs):
+            self.data[Key] = Body
+
+        def get_paginator(self, name):
+            return types.SimpleNamespace(paginate=lambda **kwargs: [])
+
+    store = Store()
+    answer = dict(
+        headline="Shipped {{stat:merged}}",
+        narrative=["Delivery advanced."],
+        chapters={"home": ["Work shipped."]},
+    )
+
+    def cycle(hours, value, response):
+        story = dict(
+            headline="Factory delivery",
+            narrative=[],
+            stats={"merged": {"value": value}},
+            goals=[dict(goalId="home", chapter=[])],
+            recentlyShipped=[],
+            workInProgress=[],
+        )
+        goals = {"home": dict(chapter=[])}
+        now = FINISHED + timedelta(hours=hours)
+        runtime.narrative.refresh(store, "bucket", now, story, goals, response)
+        runtime.publish(store, "bucket", now, story, goals, {}, {}, scan=no_secrets)
+        manifest = json.loads(store.data["manifest.json"])
+        public = json.loads(store.data[manifest["story"]])
+        assert public["headline"] == answer["headline"]
+        assert public["narrative"] == answer["narrative"]
+        assert (
+            json.loads(store.data[manifest["goals"]["home"]])["chapter"]
+            == public["goals"][0]["chapter"]
+            == answer["chapters"]["home"]
+        )
+
+    cycle(0, 1, lambda facts: answer)
+    cycle(0.5, 2, lambda facts: pytest.fail("called too soon"))
+    cycle(1, 1, lambda facts: pytest.fail("called with unchanged input"))
+    cycle(2, 2, lambda facts: dict(answer, chapters={"home": [bad]}))
