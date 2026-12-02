@@ -223,7 +223,11 @@ def test_home_identity_is_a_separate_agent_only_the_job_holds():
 
 
 def test_render_refuses_unsafe_values():
-    _fails(audit=False, match="intsecTriage needs intsecAudit.enabled")
+    _fails(
+        "intsecAudit.enabled=false",
+        audit=False,
+        match="intsecTriage needs intsecAudit.enabled",
+    )
     _fails("intsecTriage.fixProject=INTSEC", match="not be the private INTSEC")
     _fails("intsecTriage.fixProject=OTHER", match="must be the bootstrap project")
     _fails("intsecTriage.name=intsec-audit", match="must differ")
