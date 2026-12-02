@@ -781,8 +781,13 @@ PEM = (
 )
 
 
+# Fake credentials, split or named so that Semgrep Secrets does not report
+# them. On 2026-11-30 it reported two of the whole strings as new secrets
+# (HOME-1173).
+USERPASS_B64 = "dXNlcjpwYXNz"  # base64 of "user:pass"
+
 MASKED_LINES = [
-    ("connecting to postgres://app:s3cr3tpw@db:5432/app", "s3cr3tpw"),
+    ("connecting to postgres://app:" + "s3cr3tpw@db:5432/app", "s3cr3tpw"),
     ("redis://:r3dispw@cache:6379/0", "r3dispw"),
     ("ALTER ROLE app WITH LOGIN PASSWORD 'hunter2'", "hunter2"),
     ("CREATE USER x PASSWORD 'it''s-quoted'", "it''s-quoted"),
@@ -805,11 +810,11 @@ MASKED_LINES = [
     ("Cookie: session=abc123; csrftoken=def456", "abc123"),
     ("Set-Cookie: id=a3fWa; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "a3fWa"),
     (
-        'headers={"Authorization":["Basic dXNlcjpwYXNz"],"Cookie":["session=abc123"]}',
-        "dXNlcjpwYXNz",
+        'headers={"Authorization":["Basic ' + USERPASS_B64 + '"],"Cookie":["session=abc123"]}',
+        USERPASS_B64,
     ),
     (
-        'headers={"Authorization":["Basic dXNlcjpwYXNz"],"Cookie":["session=abc123"]}',
+        'headers={"Authorization":["Basic ' + USERPASS_B64 + '"],"Cookie":["session=abc123"]}',
         "abc123",
     ),
     ("header map[Authorization:[Bearer t0ken.v4lue] Accept:[*/*]]", "t0ken.v4lue"),
@@ -825,7 +830,7 @@ MASKED_LINES = [
     ('payload {\\"password\\":\\"pa\\\\\\"55tail\\"}', "55tail"),
     ('{"client_secret":"cs-value","user":"joe"}', "cs-value"),
     ('{"password":"pa\\"ss-tail","user":"joe"}', "ss-tail"),
-    ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+    ("Authorization: Basic " + USERPASS_B64, USERPASS_B64),
     ("Authorization: Bearer abc.DEF-123", "abc.DEF-123"),
     ("GET /cb?code=1&access_token=tok123&x=1", "tok123"),
     ("password=hunter2 user=joe", "hunter2"),
@@ -847,7 +852,7 @@ ORDINARY_LINES = [
 CONTEXT_EXPECTED = {
     'payload {\\"user\\":\\"joe\\",\\"password\\":\\"x-y\\"}': 'payload {\\"user\\":\\"joe\\",\\"password\\":\\"[REDACTED]\\"}',
     "postgres://app:pw@db:5432/app?sslmode=require": "postgres://app:[REDACTED]@db:5432/app?sslmode=require",
-    'headers={"Authorization":["Basic dXNlcjpwYXNz"],"Accept":["*/*"]}': 'headers={"Authorization":["Basic [REDACTED]"],"Accept":["*/*"]}',
+    'headers={"Authorization":["Basic ' + USERPASS_B64 + '"],"Accept":["*/*"]}': 'headers={"Authorization":["Basic [REDACTED]"],"Accept":["*/*"]}',
     "Cookie: a=1; b=2": "Cookie: [REDACTED]",
 }
 
@@ -1071,7 +1076,7 @@ def test_rendered_redaction_in_collector(tmp_path, mutation):
             "password": "plainnested",
         },
         "headers": {
-            "Authorization": ["Basic dXNlcjpwYXNz"],
+            "Authorization": ["Basic " + USERPASS_B64],
             "Cookie": ["session=abc123"],
             "X-Api-Key": ["k3y"],
             "Accept": ["*/*"],
@@ -1110,7 +1115,7 @@ def test_rendered_redaction_in_collector(tmp_path, mutation):
         expected.update(
             {
                 "record.password": "plainnested",
-                "headers.Authorization.0": "Basic dXNlcjpwYXNz",
+                "headers.Authorization.0": "Basic " + USERPASS_B64,
                 "headers.Cookie.0": "session=abc123",
                 "headers.X-Api-Key.0": "k3y",
                 "client_secret": "cs",

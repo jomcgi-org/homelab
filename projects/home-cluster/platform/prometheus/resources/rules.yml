@@ -47,6 +47,10 @@ groups:
       # again at 80% by `df`, and the factory had no alert for it.
       # The warning fires 8 points before the second taint and the critical
       # alert 2 points before it.
+      # Usage near a threshold crosses it again and again: on 2026-12-02
+      # NodeDiskCritical fired 4 times in 14 h with gaps of 3 to 13 min.
+      # Both rules stay on for 15 min after usage drops, so a short dip
+      # keeps the same alert.
       - alert: NodeDiskFilling
         expr: |
           max by (node) (
@@ -54,6 +58,7 @@ groups:
               / container_fs_limit_bytes{job="kubelet-cadvisor", id="/", device=~"overlay_.+"}
           ) / 0.95 > 0.72
         for: 10m
+        keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
@@ -74,6 +79,7 @@ groups:
               / container_fs_limit_bytes{job="kubelet-cadvisor", id="/", device=~"overlay_.+"}
           ) / 0.95 > 0.78
         for: 5m
+        keep_firing_for: 15m
         labels:
           severity: critical
         annotations:
@@ -141,16 +147,13 @@ groups:
       # past it can leave the Actor SUSPENDING and hold its worker slot.
       # The alert fires for an hour after the count rises, or while a
       # controller process younger than an hour has counted a timeout: its
-      # first scrape can already show one. Its labels are the count and the
-      # process start time, so each scrape (30 s) that shows more timeouts,
-      # and each restarted process, is a new alert, and Alertmanager sends it.
+      # first scrape can already show one. Its only label is the pod, so one
+      # incident is one alert and one message. The summary gives the count.
+      # On 2026-12-01 one incident sent 7 messages, because the count and
+      # the process start time were labels (HOME-1173).
       - alert: KagentSuspendTimedOut
         expr: |
-          (
-            count_values by (pod) ("timeouts", kagent:suspend_timeouts:sum > 0)
-              * on (pod) group_left (started)
-            count_values by (pod) ("started", process_start_time_seconds{job="kagent-controller"})
-          )
+          kagent:suspend_timeouts:sum > 0
             and on (pod)
           (
             increase(kagent:suspend_timeouts:sum[1h]) > 0
@@ -164,7 +167,7 @@ groups:
           graph: "kagent:suspend_timeouts:sum{pod={{ printf \"%q\" $labels.pod }}}"
           threshold: "0"
           runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
-          summary: "A kagent session suspend passed the 120-second deadline ({{ $labels.timeouts }} since the controller started)"
+          summary: "A kagent session suspend passed the 120-second deadline ({{ $value }} since the controller started)"
           description: >-
             The session can stay locked while the reaper waits five minutes.
             If the lock persists, use the suspend-timeout runbook.
@@ -250,20 +253,30 @@ groups:
 
   - name: factory-semgrep-sync
     rules:
+      # The CronJob starts a new Job every 15 min, so the Job name is in the
+      # summary and not a label: a run of failed Jobs is one alert. On
+      # 2026-12-02 two failed Jobs in a row sent two alerts. The alert stays
+      # on for 30 min, so the gap while the next Job runs does not end it.
       - alert: SemgrepSyncFailed
         expr: |
-          kube_job_failed{job_name=~"factory-semgrep-sync-[0-9]+",condition="true"} == 1
-          and on (namespace, job_name)
-          (kube_job_status_start_time == on (namespace) group_left
-            max by (namespace) (kube_job_status_start_time{job_name=~"factory-semgrep-sync-[0-9]+"}))
+          max by (namespace) (
+            kube_job_failed{job_name=~"factory-semgrep-sync-[0-9]+",condition="true"} == 1
+            and on (namespace, job_name)
+            (kube_job_status_start_time == on (namespace) group_left
+              max by (namespace) (kube_job_status_start_time{job_name=~"factory-semgrep-sync-[0-9]+"}))
+          )
+        keep_firing_for: 30m
         labels:
           severity: warning
         annotations:
           action: "Inspect the failed sync Job's logs."
-          graph: 'kube_job_failed{namespace={{ printf "%q" $labels.namespace }},job_name={{ printf "%q" $labels.job_name }},condition="true"}'
+          graph: 'kube_job_failed{namespace={{ printf "%q" $labels.namespace }},job_name=~"factory-semgrep-sync-[0-9]+",condition="true"}'
           threshold: "1"
           runbook: "https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed"
-          summary: "Latest Semgrep to INTSEC sync {{ $labels.namespace }}/{{ $labels.job_name }} failed (failure flag {{ $value }}, threshold 1)"
+          summary: >-
+            Latest Semgrep to INTSEC sync {{ $labels.namespace }}/{{ with printf
+            `topk(1, max by (job_name) (kube_job_status_start_time{namespace=%q,job_name=~"factory-semgrep-sync-[0-9]+"}))` $labels.namespace
+            | query }}{{ (. | first).Labels.job_name }}{{ else }}unknown{{ end }} failed (failure flag {{ $value }}, threshold 1)
 
   - name: factory-health
     rules:
@@ -479,8 +492,12 @@ groups:
 
   - name: factory-connector
     rules:
+      # The breaker closes and opens again within minutes while a planner
+      # schedule keeps failing (2026-12-02: 6 alerts in 11 h for one
+      # schedule). A close shorter than 15 min keeps the same alert.
       - alert: FactoryPlannerBreakerOpen
         expr: max by (schedule) (factory_connector_planner_breaker_open{job="factory-connector"}) == 1
+        keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
@@ -492,8 +509,11 @@ groups:
       # The reaper frees wedged workers and lost turns. A loop that keeps
       # failing only logged before HOME-1150: every scan failed for 14 h from
       # 2026-11-21. A new pod reports its start as the last success.
+      # A single success between failures ends the alert for 15 min only
+      # (2026-12-02: 4 alerts in 5 h). It stays on for 30 min after it.
       - alert: FactoryReaperFailing
         expr: time() - max by (loop) (factory_reaper_last_success_timestamp_seconds{job="factory-reaper"}) > 900
+        keep_firing_for: 30m
         labels:
           severity: warning
         annotations:
@@ -561,8 +581,11 @@ groups:
       # "unknown" sent with no fresh capacity row: either way the send can fail
       # with "no worker has room". A pool that scales to zero needs the wait to
       # hold (projects/factory/ARCHITECTURE.md, "Worker pool autoscaling").
+      # Gaps of 3 to 14 min between bursts made 8 alerts on 2026-12-02. A
+      # burst less than 15 min after the alert ends keeps the same alert.
       - alert: FactoryWorkerWaitNotHolding
         expr: sum by (outcome) (increase(factory_connector_worker_waits_total{job="factory-connector",outcome=~"timeout|unknown"}[15m])) > 0
+        keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
