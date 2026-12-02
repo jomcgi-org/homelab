@@ -115,7 +115,7 @@ def test_mirror(sync):
     )
     data = {
         "sast": [row(1), row(2, severity="low"), row(3, ref="refs/pull/7/merge")],
-        "sca": [row(4, exposure="reachable"), row(5, exposure="unreachable")],
+        "sca": [row(4, reachability="reachable"), row(5, reachability="unreachable")],
         "secrets": [
             {"repository": {"name": "example/other"}, "ref": "main"},
             {"repository": {"name": "jomcgi-org/homelab"}, "ref": "feature"},
@@ -328,6 +328,33 @@ def test_findings_continue_past_server_capped_pages(reject_large, with_paging):
         return payload
 
     assert list(module["snapshot"](get, "org", 17)) == ["sast/1", "sast/2"]
+
+
+@pytest.mark.parametrize(
+    "reachability, qualifies",
+    [
+        ("reachable", True),
+        ("always reachable", True),
+        ("conditionally reachable", True),
+        ("ALWAYS_REACHABLE", True),
+        ("conditionally_reachable", True),
+        ("unreachable", False),
+        ("no reachability analysis", False),
+        ("version range declared", False),
+        ("", False),
+    ],
+)
+def test_sca_reachability_qualifies(reachability, qualifies):
+    def get(path):
+        if urlsplit(path).path == "/17/secrets":
+            return {"findings": []}
+        params = parse_qs(urlsplit(path).query)
+        if params["issue_type"] != ["sca"] or params["page"] != ["0"]:
+            return {"findings": []}
+        return {"findings": [row(4, reachability=reachability)]}
+
+    expected = ["sca/4"] if qualifies else []
+    assert list(module["snapshot"](get, "org", 17)) == expected
 
 
 def test_secrets_cursor_ends_on_nonempty_terminal_page():
