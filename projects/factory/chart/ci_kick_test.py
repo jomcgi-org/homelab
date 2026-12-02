@@ -192,8 +192,12 @@ def _named(docs, name):
     return [d for d in docs if d["metadata"]["name"].startswith(name)]
 
 
-def test_off_by_default_in_deploy_values():
-    assert _named(_docs(), "factory-ci-kick") == []
+def test_off_in_chart_defaults_and_on_in_deploy_values():
+    values = yaml.safe_load((_CHART / "values.yaml").read_text())
+    assert values["ciKick"]["enabled"] is False
+    assert _named(_docs("ciKick.enabled=false"), "factory-ci-kick") == []
+    kinds = sorted(d["kind"] for d in _named(_docs(), "factory-ci-kick"))
+    assert kinds == ["CiliumNetworkPolicy", "ConfigMap", "CronJob", "OnePasswordItem"]
 
 
 def test_job_alone_holds_the_key_and_reaches_two_hosts():
