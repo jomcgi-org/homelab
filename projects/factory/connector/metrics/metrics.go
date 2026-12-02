@@ -61,6 +61,7 @@ type Metrics struct {
 
 // DispatchSnapshot holds the queue gauges for a single scrape.
 type DispatchSnapshot struct {
+	OpenWorkItems           *prometheus.GaugeVec
 	UnresolvedPRCreates     prometheus.Gauge
 	OldestPRCreateTimestamp prometheus.Gauge
 	OldestRefusedSend       prometheus.Gauge
@@ -73,6 +74,7 @@ type DispatchSnapshot struct {
 
 func NewDispatchSnapshot() *DispatchSnapshot {
 	return &DispatchSnapshot{
+		OpenWorkItems:           prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_open_work_items", Help: "Open work items by wait reason."}, []string{"wait"}),
 		UnresolvedPRCreates:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_unresolved_pr_creates", Help: "Review items with an unacknowledged PR create."}),
 		OldestPRCreateTimestamp: prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_pr_create_timestamp_seconds", Help: "Unix timestamp of the oldest unacknowledged review PR create, or zero."}),
 		BusyRuns:                prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_busy_runs", Help: "Runs occupying scheduler slots by agent."}, []string{"agent"}),

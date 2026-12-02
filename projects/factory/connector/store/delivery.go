@@ -134,6 +134,7 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (work_item_id) DO UPDATE SET number = $2, node_id = $3, url = $4, head_sha = $5,
 			state = $6, updated_at = now(),
+            mergeable = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.mergeable END,
             held_duration = CASE WHEN pull_request.node_id = EXCLUDED.node_id THEN pull_request.held_duration ELSE interval '0' END,
             held_since = CASE WHEN pull_request.node_id = EXCLUDED.node_id THEN pull_request.held_since END
         RETURNING `+prCols, p.WorkItemID, p.Number, p.NodeID, p.URL, p.HeadSHA, p.State))
@@ -143,16 +144,16 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 // synthetic commit when the queue entry disappears so its checks remain
 // available after an ejection or a connector restart. An empty title keeps
 // the recorded one.
-func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueState, mergeGroupSHA, title string, held bool, at time.Time) error {
+func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueState, mergeGroupSHA, mergeable, title string, held bool, at time.Time) error {
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE pull_request SET head_sha = $2, state = $3, merge_queue_state = nullif($4, ''), polled_at = $5,
-			title = coalesce(nullif($8, ''), title),
+			mergeable = nullif($9, ''), title = coalesce(nullif($8, ''), title),
             held_duration = held_duration + CASE WHEN NOT $7 AND held_since IS NOT NULL
                 THEN greatest($5::timestamptz - held_since, interval '0') ELSE interval '0' END,
             held_since = CASE WHEN $7 THEN coalesce(held_since, $5) END,
 			merge_group_sha = coalesce(nullif($6, ''), merge_group_sha),
 			updated_at = now()
-		WHERE id = $1`, id, headSHA, state, queueState, at, mergeGroupSHA, held, title)
+		WHERE id = $1`, id, headSHA, state, queueState, at, mergeGroupSHA, held, title, mergeable)
 	return err
 }
 

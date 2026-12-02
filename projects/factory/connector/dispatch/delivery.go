@@ -983,7 +983,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Merged {
 		state = "merged"
 	}
-	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
+	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Mergeable, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
 		return err
 	}
 	pr.HeadSHA, pr.State, pr.MergeQueueState = d.HeadSHA, state, d.MergeQueueState

@@ -167,3 +167,44 @@ func TestDeliveryMetricsEmptyAndBounded(t *testing.T) {
 		t.Fatal("aggregates over the limit encoded")
 	}
 }
+
+func TestOpenWaitClasses(t *testing.T) {
+	for _, tc := range []struct{ wait, state, setup string }{
+		{"stopped", "stopped", ""},
+		{"human_gate", "review", "UPDATE pull_request SET held_since=now()"},
+		{"at_review_cap", "review", "UPDATE work_item SET review_rounds=6,rebase_rounds=6"},
+		{"at_rebase_bound", "review", "UPDATE work_item SET rebase_rounds=6"},
+		{"conflict", "review", "UPDATE pull_request SET mergeable='CONFLICTING'"},
+		{"idle_round", "review", "UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc'"},
+		{"ci_failing", "review", `INSERT INTO review_event(pull_request_id,github_node_id,commit_sha,author,kind,disposition,source) SELECT id,'ev','abc','ci','status_failed','acted','ci' FROM pull_request`},
+		{"review_failing", "review", `INSERT INTO review_verdict SELECT id,head_sha,number,'failure','','',now() FROM pull_request`},
+		{"awaiting_review", "review", ""},
+		{"awaiting_ci", "review", `INSERT INTO review_verdict SELECT id,head_sha,number,'success','','',now() FROM pull_request`},
+		{"in_queue", "merging", ""},
+		{"running", "active", "UPDATE run SET state='dispatched'"},
+		{"no_pr", "active", "DELETE FROM pull_request"},
+	} {
+		t.Run(tc.wait, func(t *testing.T) {
+			st := open(t)
+			now := time.Now()
+			seedMetrics(t, st, now, []metricsItem{{project: "HOME", key: "HOME-1", state: tc.state}})
+			if tc.setup != "" {
+				if _, err := st.DB.Exec(tc.setup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			q := store.DeliveryMetricsQuery{Project: "HOME", Now: now, MaxReviewRounds: 6, MaxRebaseRounds: 6}
+			m, err := st.DeliveryMetrics(context.Background(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts, err := st.BindingWaitCounts(context.Background(), "home", q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if counts[tc.wait] != 1 || len(m.Open.ByWait) != 13 || m.Open.ByWait[tc.wait] != 1 || len(m.Open.Oldest) != 1 || m.Open.Oldest[0].Wait != tc.wait {
+				t.Fatalf("open=%+v gauge=%v", m.Open, counts)
+			}
+		})
+	}
+}
