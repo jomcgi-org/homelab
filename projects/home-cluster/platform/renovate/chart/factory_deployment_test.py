@@ -109,7 +109,7 @@ def test_factory_renders_scheduled_jobs_and_app_credential():
     assert container["image"] == (
         f"{values['image']['repository']}:{values['image']['tag']}"
     )
-    assert container["resources"]["requests"]["memory"] == "4Gi"
+    assert container["resources"]["requests"]["memory"] == "1536Mi"
     assert container["resources"]["limits"]["memory"] == "4Gi"
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
     assert container["securityContext"]["allowPrivilegeEscalation"] is False

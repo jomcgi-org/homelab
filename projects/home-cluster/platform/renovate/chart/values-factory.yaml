@@ -6,6 +6,11 @@ suspend: false
 # Installation tokens last one hour, including init time and Job retries.
 activeDeadlineSeconds: 2700
 
+# Reduce the daily scan reservation during cutover. Keep the chart's 4 GiB limit.
+resources:
+  requests:
+    memory: 1536Mi
+
 onepassword:
   itemPath: vaults/k8s-homelab/items/factory-renovate-gh-app
   secretName: factory-renovate-gh-app
