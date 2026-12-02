@@ -17,8 +17,11 @@ import (
 )
 
 const (
-	upstream       = "https://github.com/jomcgi-org/homelab.git"
-	route          = "/jomcgi-org/homelab.git"
+	upstream = "https://github.com/jomcgi-org/homelab.git"
+	route    = "/jomcgi-org/homelab.git"
+	// A clone of https://github.com/jomcgi-org/homelab without the .git
+	// suffix, or with a trailing slash, pushes here after pushInsteadOf.
+	bareRoute      = "/jomcgi-org/homelab"
 	gatewayID      = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"
 	receiverBundle = "/run/servicedns.podcert.ate.dev/credential-bundle.pem"
 	gatewayBundle  = "/run/podidentity.podcert.ate.dev/trust-bundle.pem"

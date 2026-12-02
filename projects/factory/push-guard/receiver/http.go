@@ -29,11 +29,18 @@ func newReceiver(repo, index, upstream string) *receiver {
 	return &receiver{repo: repo, index: index, upstream: upstream, busy: make(chan struct{}, 1)}
 }
 
+// servesRoute reports whether path is the endpoint under the homelab
+// repository's path, with or without the .git suffix. Both reach the same
+// staging repository and hook.
+func servesRoute(path, endpoint string) bool {
+	return path == route+endpoint || path == bareRoute+endpoint
+}
+
 func (h *receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	discover := r.Method == http.MethodGet && r.URL.EscapedPath() == route+"/info/refs" &&
+	discover := r.Method == http.MethodGet && servesRoute(r.URL.EscapedPath(), "/info/refs") &&
 		r.URL.RawQuery == "service=git-receive-pack"
-	push := r.Method == http.MethodPost && r.URL.EscapedPath() == route+"/git-receive-pack" &&
+	push := r.Method == http.MethodPost && servesRoute(r.URL.EscapedPath(), "/git-receive-pack") &&
 		r.URL.RawQuery == ""
 	if !discover && !push {
 		http.NotFound(w, r)
