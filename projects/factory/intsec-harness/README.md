@@ -27,7 +27,9 @@ a copy without the test file.
 The harness runs inside the private Claude+mandoline Harness image
 (`projects/factory/harness/claude`). That pod is the gVisor sandbox. Set
 `INTSEC_SANDBOX=1` there, so the agents run with `bypassPermissions`. Any
-other value keeps the auto permission mode.
+other value keeps the auto permission mode. Substrate runs the sandbox as
+root, and Claude Code refuses `bypassPermissions` as root, so the harness
+then also gives each agent `IS_SANDBOX=1`.
 
 `--repo` must be a throwaway clone. The agents run with
 `bypassPermissions` and Bash, so they can write outside their snapshot,
@@ -35,8 +37,12 @@ including to that clone. The agents get an allowlisted environment: the model
 credential and endpoint, proxy and CA settings, `PATH`, `HOME` and the Go
 toolchain variables.
 
+Each agent gets its prompt on stdin: a find prompt lists every changed file,
+and one argv string stops at 128 KiB.
+
 If an agent call fails, or an agent output has no `<findings>` or `<verdict>`
-tag, the CLI exits 1 and writes no records. An empty array means a clean run.
+tag, the CLI exits 1 and writes no records. The error quotes the end of the
+agent's stderr or API error. An empty array means a clean run.
 
 ```bash
 python3 -m intsec_harness --repo . --range BASE..HEAD \
@@ -111,8 +117,13 @@ flowchart LR
   finding does not verify. The harness loads no trailofbits skills
   (`--no-skills`).
 - **Result.** `weekly.py` prints the envelope as one line and a check line
-  with its sha256 and length. The session copies both into its final
-  message, and the job rejects a copy that does not match. The envelope
+  with its sha256 and length. On an error, `audit.sh` prints one
+  `INTSEC-REASON` line with the end of the harness's error instead. The
+  session's command adds `INTSEC-EXIT` with its exit status. The session
+  copies these lines into its final message, and the job rejects a copy
+  that does not match. A rejected run's failure comment quotes the exit
+  status and the last 1,500 bytes of the final message, indented, with
+  control and format characters removed and `@` escaped. The envelope
   stays under 20,000 bytes: each free-text field is clipped to 1,200
   characters, and the lowest-severity records are dropped first and
   counted in the run comment.

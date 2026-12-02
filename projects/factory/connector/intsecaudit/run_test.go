@@ -219,6 +219,35 @@ func TestAFailedRunFilesNothingAndKeepsTheCursor(t *testing.T) {
 	}
 }
 
+func TestAFailedRunQuotesTheEndOfTheAnswer(t *testing.T) {
+	tr := &fakeTracker{
+		authors:  map[int64]string{7: me},
+		issues:   []itsaplan.Issue{{ID: 7, Description: ParentDescription()}},
+		comments: map[int64][]itsaplan.FeedItem{},
+	}
+	k := &fakeKagent{answer: "INTSEC-REASON audit.sh: the harness exited 1: find agent exited rc=1 ping @joe\nINTSEC-EXIT 1"}
+	if err := job(t, tr, k).Run(context.Background()); err == nil {
+		t.Fatal("run succeeded")
+	}
+	if len(tr.posted) != 1 {
+		t.Fatalf("posted %q", tr.posted)
+	}
+	body := tr.posted[0]
+	for _, want := range []string{
+		failedMarker + "\n",
+		"did not pass the job's checks",
+		"exited with status 1.",
+		"\n    INTSEC-REASON audit.sh: the harness exited 1: find agent exited rc=1 ping (at)joe\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("comment lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "@") {
+		t.Errorf("comment holds a mention:\n%s", body)
+	}
+}
+
 func TestAFailedCreateKeepsTheCursor(t *testing.T) {
 	tr := &fakeTracker{
 		authors:  map[int64]string{7: me},

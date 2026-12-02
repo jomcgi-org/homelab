@@ -7,13 +7,21 @@
 # for none. The sandbox reaches only the broker and github.com, so the image
 # (projects/factory/harness/claude) holds Python, Go and a Go module proxy
 # directory. The script fills the Go module cache from that directory, then
-# runs intsec_harness.weekly. It writes the envelope to $INTSEC_RESULT and
-# prints one line: INTSEC-RESULT, the envelope's sha256 and its length. On
-# any error it exits non-zero, and no result line follows.
+# runs intsec_harness.weekly, which prints two lines: INTSEC-RESULT with the
+# envelope, and INTSEC-CHECK with its sha256 and length. On any error it
+# exits non-zero and prints one INTSEC-REASON line instead. The audit job
+# quotes that line in its failure comment (connector/intsecaudit).
 set -euo pipefail
+
+# reason prints the failure line: one line of printable text, clipped.
+reason() {
+	printf 'INTSEC-REASON audit.sh: %s\n' "$(printf '%s' "$*" | tr -d '\000-\010\013-\037\177' | tr '\n\t' '  ' | cut -c1-400)"
+}
+trap 'rc=$?; reason "line $LINENO failed (exit $rc)"' ERR
 
 if [[ $# -lt 5 ]]; then
 	echo "usage: audit.sh REPO MODEL SUBSYSTEM BASE KNOWN_FILE [DIFF_ROOT...]" >&2
+	reason "usage error"
 	exit 2
 fi
 repo="$(cd "$1" && pwd)"
@@ -27,6 +35,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for tool in /opt/python/bin/python3 /usr/local/go/bin/go; do
 	if [[ ! -x "$tool" ]]; then
 		echo "audit.sh: $tool is missing: use the Claude+mandoline harness image" >&2
+		reason "$tool is missing"
 		exit 1
 	fi
 done
@@ -66,6 +75,20 @@ done
 for problem in "${problems[@]}"; do
 	args+=(--toolchain-problem "$problem")
 done
-# Not -I: the package is in this directory.
+# Not -I: the package is in this directory. Its stderr goes to a file, and
+# then to this script's stderr, so a failure can quote its last lines.
 cd "$here"
-exec python3 -m intsec_harness.weekly "${args[@]}"
+errlog="$(mktemp)"
+rc=0
+python3 -m intsec_harness.weekly "${args[@]}" 2>"$errlog" || rc=$?
+cat "$errlog" >&2
+if [[ $rc -ne 0 ]]; then
+	# The last lines that are not progress logs: the harness's error, or a
+	# traceback's end.
+	last="$(grep -v -e '^\[intsec\]' -e '^[[:space:]]*$' "$errlog" | tail -n 3 || true)"
+	rm -f "$errlog"
+	trap - ERR
+	reason "the harness exited $rc: ${last:-no error text}"
+	exit "$rc"
+fi
+rm -f "$errlog"
