@@ -84,6 +84,7 @@ func TestBusyWorkersRefusesAnyRowItCannotRead(t *testing.T) {
 		"holding state, no pod":        worker(ns, pool),
 		"holding state, no pool":       worker(ns, pod),
 		"holding state, no namespace":  worker(pool, pod),
+		"wrong worker type":            pbBytes(5, append(pbVarint(1, stateResuming), pbVarint(2, 0)...)),
 		"malformed assignment":         pbBytes(5, append(pbVarint(1, stateRunning), pbBytes(2, []byte{0xff})...)),
 	} {
 		good := actorIn("ns", "pool", "pod", stateRunning)
@@ -121,6 +122,7 @@ func TestCensusReadsTheActorTable(t *testing.T) {
 		actorIn(coder.Namespace, coder.Name, "a", stateRunning),
 		actorIn(coder.Namespace, coder.Name, "b", stateSuspending),
 		actorIn(coder.Namespace, coder.Name, "c", 4),
+		actorIn("", "", "", stateResuming),
 	} {
 		if _, err := db.Exec(`INSERT INTO actors VALUES ($1, $2)`, "session-"+string(rune('a'+i)), row); err != nil {
 			t.Fatal(err)
