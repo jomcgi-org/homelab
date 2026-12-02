@@ -5069,3 +5069,71 @@ func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
 		t.Fatalf("empty failures = %s, want the ci_log hint", text)
 	}
 }
+
+func TestGitHubWakeAndRestart(t *testing.T) {
+	for _, mode := range []string{"notification", "restart"} {
+		t.Run(mode, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.GitHubWakeRepositories = map[string]int64{"homelab": 42}
+			v.e.Release()
+			v.e = v.engine("writer-a")
+			v.delivered()
+			v.gh.green("sha-1")
+			v.gh.label(1, "needs-human")
+			fact := func(version int) {
+				t.Helper()
+				_, err := v.st.DB.Exec(`INSERT INTO github_fact VALUES
+			(42,'check_run', jsonb_build_array('sha-1'::text,$1::int), 1,'{}',false,$1::int)`, version)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			wake := func() {
+				t.Helper()
+				if err := v.e.WakeGitHub(v.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fact(1)
+			wake()
+			if len(v.gh.Enqueues()) != 0 {
+				t.Fatal("wakeup bypassed hold")
+			}
+			v.gh.label(1)
+			wake()
+			if len(v.gh.Enqueues()) != 0 {
+				t.Fatal("replayed acknowledged fact")
+			}
+			if mode == "restart" {
+				v.e.Release()
+				fact(2)
+				v.e = v.engine("writer-b")
+				v.tick(v.e)
+			} else {
+				fact(2)
+				wake()
+			}
+			if q := v.gh.Enqueues(); len(q) != 1 || q[0] != "sha-1" {
+				t.Fatalf("enqueues = %v", q)
+			}
+		})
+	}
+}
+
+func TestGitHubWakeMissedDelivery(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.GitHubWakeRepositories = map[string]int64{"homelab": 42}
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	v.gh.green("sha-1")
+	v.poll()
+	if len(v.gh.Enqueues()) != 0 {
+		t.Fatal("polled before reconciliation interval")
+	}
+	v.clk.Advance(10 * time.Minute)
+	v.tick(v.e)
+	if len(v.gh.Enqueues()) != 1 {
+		t.Fatal("missing delivery was not reconciled")
+	}
+}
