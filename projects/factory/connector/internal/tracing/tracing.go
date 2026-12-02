@@ -74,6 +74,12 @@ func StartAdmission(ctx context.Context) (context.Context, trace.Span) {
 	return startWork(ctx, "factory.admission")
 }
 
+// StartAlertTickets starts the root of one alert ticket pass (HOME-1171).
+// FinishPoll ends it.
+func StartAlertTickets(ctx context.Context) (context.Context, trace.Span) {
+	return startWork(ctx, "factory.alert_tickets")
+}
+
 func startWork(ctx context.Context, name string) (context.Context, trace.Span) {
 	ctx, span := Start(ctx, name)
 	if span.IsRecording() {

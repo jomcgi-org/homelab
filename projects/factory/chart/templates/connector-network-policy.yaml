@@ -58,6 +58,9 @@ spec:
             app: postgres
       toPorts:
         - ports: [{port: "5432", protocol: TCP}]
+    {{- end }}
+    {{- if or .Values.runbookRevert.enabled ($c.alertTickets | default dict).enabled }}
+    # Prometheus's alerts and ALERTS history (runbook revert, HOME-1171).
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: prometheus

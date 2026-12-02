@@ -1441,6 +1441,7 @@ itsaplan:
         - Scotland
         - Forecasts
         - Trips
+        - Alerts
         - Retired
     # The project's url field that holds an issue's public factory page.
     # Bootstrap creates it when missing; the connector sets it on merge.
@@ -1633,6 +1634,26 @@ connector:
     host: ""
     itemPath: vaults/k8s-homelab/items/buildbuddy
     key: API_KEY
+  # HOME-1171: file a HOME issue in Todo, with the label and no assignee or
+  # delegate, for each alert that fired for minFiring in total within
+  # window. One issue per alert (all labels); the connector comments once
+  # when it stays quiet for resolveAfter and once when it fires again, and
+  # never closes the issue. It reads Prometheus's alerts and ALERTS history
+  # and uses the coordinator key, so it needs no new credential. window stays
+  # within Prometheus's 7 d retention. The itsaplan bootstrap creates the
+  # label in the project's Area group.
+  alertTickets:
+    enabled: true
+    prometheusURL: http://prometheus.prometheus.svc:9090
+    grafanaURL: https://factory-grafana.jomcgi.dev
+    project: HOME
+    label: Alerts
+    interval: 5m
+    minFiring: 24h
+    window: 168h
+    resolveAfter: 1h
+    # Tracker writes per pass. A new issue costs two (create and label).
+    maxWrites: 5
   # PostgreSQL, provided outside the chart: a Secret in the broker's namespace
   # whose key DATABASE_URL owns the connector's database (it migrates it at
   # startup). `endpoints` are Cilium selectors for the connector's egress.

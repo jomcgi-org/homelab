@@ -1425,6 +1425,35 @@ from Alertmanager to Discord. The path uses nothing in the hub, so an
 alert arrives while the hub is down. Alertmanager keeps silences in an
 emptyDir: a restart forgets them.
 
+#### Alert issues
+
+An alert that keeps firing gets a HOME issue, so it has an owner
+([HOME-1171](https://factory-plan.jomcgi.dev/factory/issue/HOME-1171)).
+Every 5 min the factory connector reads Prometheus's firing alerts and the
+`ALERTS` history of the last 7 days. An alert that fired for 24 h in total
+gets one issue in Todo with the `Alerts` label and no assignee or delegate.
+The history total counts gaps from restarts and flapping, so an alert that
+fires on and off for days also qualifies. Factory triage routes the issue.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Watching: alert fires
+  Watching --> Filed: 24 h in total in 7 days → create issue
+  Filed --> Resolved: no firing for 1 h → comment
+  Resolved --> Filed: fires again → comment
+```
+
+- One issue per alert identity (all labels). factory-db table
+  `alert_ticket` holds the fingerprint and the issue key. A marker in the
+  description finds the issue again after a lost create.
+- The issue holds the summary, action, labels, graph query, runbook and
+  Grafana links to the graph and the `ALERTS` series.
+- The connector never closes the issue. Close it when the cause is fixed.
+- Calls use the coordinator key and its shared request limits, at most 5
+  tracker writes per pass. Each pass is a `factory.alert_tickets` trace.
+- `connector.alertTickets` in the factory chart sets the timings;
+  `enabled: false` turns it off. The itsaplan bootstrap creates the label.
+
 The webhook URL comes from 1Password item `factory-alerts-discord` in vault
 `k8s-homelab`, field `webhook-url`. To create it, in the Discord channel open
 Edit Channel, Integrations, Webhooks, New Webhook, and copy the URL. If the

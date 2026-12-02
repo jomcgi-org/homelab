@@ -35,6 +35,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/auth"
+	"github.com/jomcgi/homelab/projects/factory/connector/alerts"
 	"github.com/jomcgi/homelab/projects/factory/connector/buildbuddy"
 	"github.com/jomcgi/homelab/projects/factory/connector/config"
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
@@ -612,6 +613,32 @@ func run(log *slog.Logger) error {
 			}
 		}()
 		defer pinServer.Close()
+	}
+
+	if at := cfg.File.AlertTickets; at != nil {
+		// Each request is journaled and fenced like a status read, and the
+		// itsaplan calls share the coordinator key's request limits.
+		alertHTTP := &http.Client{Timeout: 30 * time.Second, Transport: &status.WriterTransport{Begin: beginAttempt}}
+		syncer := &alerts.Syncer{
+			DB: st.DB,
+			Plan: &itsaplan.Client{
+				Limits: limits, BaseURL: cfg.ItsaplanURL, KeyFunc: keys.Key,
+				Coordinator: cfg.File.Coordinator.Key, HTTP: alertHTTP,
+			},
+			Source: &alerts.Prometheus{BaseURL: at.PrometheusURL, HTTP: alertHTTP},
+			Log:    log,
+			Now:    time.Now,
+			Config: alerts.Config{
+				Project: at.Project, Label: at.Label, GrafanaURL: at.GrafanaURL,
+				MinFiring: time.Duration(at.MinFiring), Window: time.Duration(at.Window),
+				ResolveAfter: time.Duration(at.ResolveAfter), MaxWrites: at.MaxWrites,
+			},
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			syncer.Run(ctx, time.Duration(at.Interval))
+		}()
 	}
 
 	wg.Add(1)
