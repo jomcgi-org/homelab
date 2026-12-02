@@ -7,6 +7,8 @@ gateway; the admin port serves device login, forced refresh, connector tokens
 and metrics. This pod holds the provider and author App credentials.
 */}}
 {{- $b := .Values.broker }}
+{{- $claudeSecret := ternary "factory-anthropic-api" "factory-claude-cvp" $b.claude.apiKeyMode }}
+{{- $field := ternary "api-key" "token" $b.claude.apiKeyMode }}
 {{- $ns := $b.namespace }}
 {{- $name := include "factory.brokerName" . }}
 {{- $github := $b.githubApp.enabled }}
@@ -89,8 +91,11 @@ gets no planner binding.
 {{- if $b.claude.enabled }}
 {{- $_ := set $config "claude" (dict
   "enabled" true
-  "tokenFile" "/etc/factory-claude-cvp/token"
+  "tokenFile" (printf "/etc/%s/%s" $claudeSecret $field)
   "modelAllowlist" $b.claude.modelAllowlist) }}
+{{- if $b.claude.apiKeyMode }}
+{{- $_ := set $config.claude "apiKeyMode" true }}
+{{- end }}
 {{- end }}
 {{- if $github }}
 {{- $_ := set $config.github "expectedAppId" (printf "%d" (int64 $b.githubApp.appId)) }}
@@ -232,18 +237,18 @@ spec:
 {{- end }}
 {{- if $b.claude.enabled }}
 ---
-# The Claude Code OAuth token, never injectable into an actor.
+# The Claude relay credential, never injectable into an actor.
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
-  name: factory-claude-cvp
+  name: {{ $claudeSecret }}
   namespace: {{ $ns }}
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
-  itemPath: {{ $b.claude.itemPath | quote }}
+  itemPath: {{ ternary "vaults/k8s-homelab/items/factory-anthropic-api" $b.claude.itemPath $b.claude.apiKeyMode | quote }}
 {{- end }}
 ---
 # TokenReview for the admin and connector endpoints.
@@ -452,7 +457,7 @@ spec:
               readOnly: true
             {{- if $b.claude.enabled }}
             - name: claude-cvp
-              mountPath: /etc/factory-claude-cvp
+              mountPath: /etc/{{ $claudeSecret }}
               readOnly: true
             {{- end }}
             {{- if $github }}
@@ -464,10 +469,10 @@ spec:
         {{- if $b.claude.enabled }}
         - name: claude-cvp
           secret:
-            secretName: factory-claude-cvp
+            secretName: {{ $claudeSecret }}
             items:
-              - key: token
-                path: token
+              - key: {{ $field }}
+                path: {{ $field }}
         {{- end }}
         - name: config
           configMap:

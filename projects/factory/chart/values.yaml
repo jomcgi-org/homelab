@@ -233,6 +233,7 @@ broker:
   # actors authenticate with factory-broker JWTs, never provider credentials.
   claude:
     enabled: false
+    apiKeyMode: false
     itemPath: vaults/k8s-homelab/items/factory-claude-cvp
     # Exact JWT subjects (actor/<atespace>/<actorName>) to exact model IDs.
     # Empty denies every actor. Configure only actors running Claude Code.

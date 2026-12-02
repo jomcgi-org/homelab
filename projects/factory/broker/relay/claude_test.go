@@ -560,3 +560,20 @@ func TestClaudeSessionWildcardAllowlist(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 2", got)
 	}
 }
+
+func TestClaudeAPIKeyMode(t *testing.T) {
+	h := newClaudeHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "test-api-key" || len(r.Header.Values("Authorization")) != 0 || strings.Join(r.Header.Values("Anthropic-Beta"), ",") != "other" {
+			t.Error("unexpected upstream credential or beta flags")
+		}
+	})
+	h.APIKeyMode = true
+	h.setToken(t, "test-api-key\n")
+	r := h.request(t, "/anthropic/v1/messages", claudeBody)
+	r.Header.Set("Anthropic-Beta", ClaudeOAuthBeta+", other")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK || h.calls.Load() != 1 {
+		t.Fatal("request did not reach upstream")
+	}
+}

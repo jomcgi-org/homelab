@@ -40,6 +40,7 @@ const (
 // It is read for each permitted call so Secret rotation needs no restart.
 type Claude struct {
 	Verifier          Verifier
+	APIKeyMode        bool
 	TokenFile         string
 	ModelAllowlist    map[string][]string
 	Upstream          string
@@ -328,15 +329,25 @@ func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Resp
 		}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
 	if req.Header.Get("Anthropic-Version") == "" {
 		req.Header.Set("Anthropic-Version", "2023-06-01")
 	}
 	betas := strings.Join(req.Header.Values("Anthropic-Beta"), ",")
-	if !slices.Contains(strings.Split(strings.ReplaceAll(betas, " ", ""), ","), ClaudeOAuthBeta) {
-		betas = strings.Trim(betas+","+ClaudeOAuthBeta, ",")
+	if c.APIKeyMode {
+		req.Header.Set("X-Api-Key", token)
+		req.Header.Del("Anthropic-Beta")
+		for _, beta := range strings.Split(betas, ",") {
+			if flag := strings.TrimSpace(beta); flag != "" && flag != ClaudeOAuthBeta {
+				req.Header.Add("Anthropic-Beta", flag)
+			}
+		}
+	} else {
+		req.Header.Set("Authorization", "Bearer "+token)
+		if !slices.Contains(strings.Split(strings.ReplaceAll(betas, " ", ""), ","), ClaudeOAuthBeta) {
+			betas = strings.Trim(betas+","+ClaudeOAuthBeta, ",")
+		}
+		req.Header.Set("Anthropic-Beta", betas)
 	}
-	req.Header.Set("Anthropic-Beta", betas)
 	client := http.DefaultClient
 	if c.Client != nil {
 		client = c.Client

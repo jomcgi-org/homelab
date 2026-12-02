@@ -102,6 +102,7 @@ type Codex struct {
 // Provider credentials are read only from the broker's mounted Secret.
 type Claude struct {
 	Enabled               bool                `json:"enabled"`
+	APIKeyMode            bool                `json:"apiKeyMode,omitempty"`
 	TokenFile             string              `json:"tokenFile"`
 	ModelAllowlist        map[string][]string `json:"modelAllowlist"`
 	MaxRequestBytes       int64               `json:"maxRequestBytes"`

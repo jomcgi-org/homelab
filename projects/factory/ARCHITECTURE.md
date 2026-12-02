@@ -1276,3 +1276,12 @@ Each step is its own PR with live evidence recorded on #7817.
 
 Everything except live Codex runs, agent pushes and required review can be
 built and trialled before these arrive.
+
+### Claude Code relay
+
+Actors authenticate to the broker with their existing placeholders and actor
+JWTs. The broker checks the JWT and model allowlist in both modes. With the
+relay enabled, OAuth mode reads the mounted token and sends it as a bearer
+credential with the OAuth beta flag. API-key mode reads the mounted key for
+each permitted request, sends it in `x-api-key`, and omits Authorization and
+the OAuth beta flag. Only the broker mounts the upstream credential.

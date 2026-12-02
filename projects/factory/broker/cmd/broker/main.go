@@ -290,7 +290,7 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 	d.mandoline = toolmetrics.Handler(verifier, m.Mandoline)
 	if cfg.Claude.Enabled {
 		d.claude = &relay.Claude{
-			Verifier: verifier, TokenFile: cfg.Claude.TokenFile, ModelAllowlist: cfg.Claude.ModelAllowlist,
+			Verifier: verifier, APIKeyMode: cfg.Claude.APIKeyMode, TokenFile: cfg.Claude.TokenFile, ModelAllowlist: cfg.Claude.ModelAllowlist,
 			Upstream: relay.ClaudeUpstream, Client: &http.Client{Transport: transport},
 			Metrics: m, Logger: logger, MaxRequestBytes: cfg.Claude.MaxRequestBytes,
 			MaxConcurrent: cfg.Claude.MaxConcurrentRequests, StreamIdleTimeout: cfg.Claude.StreamIdleTimeout.Duration,
