@@ -234,3 +234,24 @@ def test_factory_social_credentials_are_optional_worker_files():
         v["name"] == "social-credentials"
         for v in deployments["authentik-server"].get("volumes", [])
     )
+
+
+def test_factory_server_availability():
+    resources = {
+        doc["kind"]: doc["spec"]
+        for doc in yaml.safe_load_all(render())
+        if doc and doc["metadata"]["name"] == "authentik-server"
+    }
+    server = resources["Deployment"]
+    assert server["replicas"] == 2
+    (spread,) = server["template"]["spec"]["topologySpreadConstraints"]
+    assert spread == {
+        "topologyKey": "kubernetes.io/hostname",
+        "maxSkew": 1,
+        "minDomains": 2,
+        "whenUnsatisfiable": "DoNotSchedule",
+        "labelSelector": server["selector"],
+    }
+    budget = resources["PodDisruptionBudget"]
+    assert budget["minAvailable"] == 1
+    assert budget["selector"] == server["selector"]
