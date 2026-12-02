@@ -42,7 +42,8 @@ spec:
       # The Envoy Gateway CRDs arrive in the same sync.
       - SkipDryRunOnMissingResource=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

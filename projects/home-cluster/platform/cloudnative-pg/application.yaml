@@ -33,7 +33,8 @@ spec:
       # and recreate, and a recreated CRD deletes every database.
       - ServerSideApply=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2

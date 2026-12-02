@@ -1456,10 +1456,11 @@ in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
 
-Argo CD retries a failed automated sync `retry.limit` times (5) and then
-stops. It does not auto-sync the same revision again, so the app stays stuck
-until a person acts or main moves (HOME-950). kube-state-metrics reads each
-Application's sync status, health and operation phase
+Every Application retries a failed automated sync without limit
+(`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry
+read the latest revision, so a fix on main ends the loop. The alert fires
+when the retries do not succeed within 1 h (HOME-950). kube-state-metrics
+reads each Application's sync status, health and operation phase
 (`prometheus/resources/kube-state-metrics-argocd.yaml`). Open
 `https://factory-argocd.jomcgi.dev/applications/argocd/<name>` and read the
 last sync result. Find the failing or Degraded resource, fix its cause, then

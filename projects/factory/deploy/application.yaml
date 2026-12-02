@@ -129,7 +129,8 @@ spec:
       # Without this a sync still applies the ignored /data above.
       - RespectIgnoreDifferences=true
     retry:
-      limit: 5
+      limit: -1
+      refresh: true
       backoff:
         duration: 5s
         factor: 2
