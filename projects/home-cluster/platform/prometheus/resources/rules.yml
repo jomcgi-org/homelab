@@ -256,7 +256,8 @@ groups:
       # The CronJob starts a new Job every 15 min, so the Job name is in the
       # summary and not a label: a run of failed Jobs is one alert. On
       # 2026-12-02 two failed Jobs in a row sent two alerts. The alert stays
-      # on for 30 min, so the gap while the next Job runs does not end it.
+      # on for 45 min, so the next Job can run to its 30 min deadline and
+      # fail without ending it.
       - alert: SemgrepSyncFailed
         expr: |
           max by (namespace) (
@@ -265,7 +266,7 @@ groups:
             (kube_job_status_start_time == on (namespace) group_left
               max by (namespace) (kube_job_status_start_time{job_name=~"factory-semgrep-sync-[0-9]+"}))
           )
-        keep_firing_for: 30m
+        keep_firing_for: 45m
         labels:
           severity: warning
         annotations:
@@ -509,8 +510,8 @@ groups:
       # The reaper frees wedged workers and lost turns. A loop that keeps
       # failing only logged before HOME-1150: every scan failed for 14 h from
       # 2026-11-21. A new pod reports its start as the last success.
-      # A single success between failures ends the alert for 15 min only
-      # (2026-12-02: 4 alerts in 5 h). It stays on for 30 min after it.
+      # A success between failures used to end the alert (2026-12-02: 4
+      # alerts in 5 h). It now stays on for 30 min after the last failure.
       - alert: FactoryReaperFailing
         expr: time() - max by (loop) (factory_reaper_last_success_timestamp_seconds{job="factory-reaper"}) > 900
         keep_firing_for: 30m

@@ -1180,7 +1180,7 @@ tests:
 
   # Job 10 fails, job 20 starts and fails 8 min later. The run of failures
   # is one alert, keyed by namespace, and the summary names the newest Job.
-  # The alert ends 30 min after the last failed Job leaves.
+  # The alert ends 45 min after the last failed Job leaves.
   - interval: 1m
     input_series:
       - series: 'kube_job_failed{namespace="factory",job_name="factory-semgrep-sync-10",condition="true"}'
@@ -1223,7 +1223,19 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed"
               summary: "Latest Semgrep to INTSEC sync factory/factory-semgrep-sync-20 failed (failure flag 1, threshold 1)"
-      - eval_time: 60m
+      - eval_time: 65m
+        alertname: SemgrepSyncFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: factory
+            exp_annotations:
+              action: "Inspect the failed sync Job's logs."
+              graph: 'kube_job_failed{namespace="factory",job_name=~"factory-semgrep-sync-[0-9]+",condition="true"}'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed"
+              summary: "Latest Semgrep to INTSEC sync factory/factory-semgrep-sync-20 failed (failure flag 1, threshold 1)"
+      - eval_time: 75m
         alertname: SemgrepSyncFailed
         exp_alerts: []
 
