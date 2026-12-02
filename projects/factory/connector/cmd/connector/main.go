@@ -632,6 +632,8 @@ func run(log *slog.Logger) error {
 				Project: at.Project, Label: at.Label, GrafanaURL: at.GrafanaURL,
 				MinFiring: time.Duration(at.MinFiring), Window: time.Duration(at.Window),
 				ResolveAfter: time.Duration(at.ResolveAfter), MaxWrites: at.MaxWrites,
+				// A flapping alert gets at most one comment a day.
+				NoticeGap: 24 * time.Hour,
 			},
 		}
 		wg.Add(1)

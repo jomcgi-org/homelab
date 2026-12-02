@@ -11,7 +11,9 @@
 // Alerts label, no assignee and no delegate. It finds an earlier issue by a
 // marker in the description first, so a lost create never files twice.
 // When the alert has not fired for ResolveAfter it comments once; when it
-// fires again it comments once more. It never closes an issue.
+// fires again it comments once more. A flapping alert gets at most one
+// comment per NoticeGap, which reports its state at that time. It never
+// closes an issue.
 package alerts
 
 import (
@@ -42,7 +44,7 @@ type Tracker interface {
 	SearchIssues(ctx context.Context, project, marker string) ([]itsaplan.Issue, error)
 	GetIssue(ctx context.Context, id int64) (*itsaplan.Issue, error)
 	CreateIssue(ctx context.Context, project string, in itsaplan.NewIssue) (*itsaplan.Issue, error)
-	UpdateIssue(ctx context.Context, id int64, in itsaplan.IssueUpdate) error
+	AddIssueLabels(ctx context.Context, project string, issueID int64, labelIDs ...int64) error
 	Comment(ctx context.Context, issueID int64, body string) error
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 }
@@ -61,6 +63,7 @@ type Config struct {
 	Window       time.Duration // history the total covers, at most Prometheus retention
 	ResolveAfter time.Duration // quiet time before the resolve comment
 	MaxWrites    int           // tracker writes per pass
+	NoticeGap    time.Duration // least time between two comments on one issue
 	GrafanaURL   string        // base of the Explore links
 }
 
@@ -107,9 +110,9 @@ type row struct {
 	issueID                sql.NullInt64
 	issueKey               sql.NullString
 	labeled                bool
-	state                  string
+	state, noticed         string
 	notice                 sql.NullString
-	noticeAt               sql.NullTime
+	noticeAt, lastNotice   sql.NullTime
 }
 
 // current is a firing alert with its total firing time.
@@ -159,21 +162,26 @@ func (s *Syncer) Pass(ctx context.Context) (err error) {
 		return err
 	}
 	p := &pass{Syncer: s, now: now}
+	var errs []error
 	for _, r := range rows {
 		if p.writes >= s.MaxWrites {
 			tracing.Observe(ctx, "alert_tickets.write_cap")
 			break
 		}
+		if ctx.Err() != nil {
+			break
+		}
 		c, isFiring := live[r.fingerprint]
+		// One failing alert must not hold back the others.
 		if err := p.step(ctx, r, c, isFiring); err != nil {
-			return fmt.Errorf("alert %s: %w", r.fingerprint, err)
+			errs = append(errs, fmt.Errorf("alert %s: %w", r.fingerprint, err))
 		}
 	}
-	return nil
+	return errors.Join(append(errs, ctx.Err())...)
 }
 
 func (s *Syncer) load(ctx context.Context) ([]row, error) {
-	rs, err := s.DB.QueryContext(ctx, `SELECT fingerprint,alertname,labels,last_firing_at,issue_id,issue_key,labeled,state,notice,notice_at
+	rs, err := s.DB.QueryContext(ctx, `SELECT fingerprint,alertname,labels,last_firing_at,issue_id,issue_key,labeled,state,noticed,notice,notice_at,last_notice_at
  FROM alert_ticket ORDER BY last_firing_at DESC, fingerprint`)
 	if err != nil {
 		return nil, err
@@ -183,7 +191,7 @@ func (s *Syncer) load(ctx context.Context) ([]row, error) {
 	for rs.Next() {
 		var r row
 		var labels []byte
-		if err := rs.Scan(&r.fingerprint, &r.alertname, &labels, &r.lastFiring, &r.issueID, &r.issueKey, &r.labeled, &r.state, &r.notice, &r.noticeAt); err != nil {
+		if err := rs.Scan(&r.fingerprint, &r.alertname, &labels, &r.lastFiring, &r.issueID, &r.issueKey, &r.labeled, &r.state, &r.noticed, &r.notice, &r.noticeAt, &r.lastNotice); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(labels, &r.labels); err != nil {
@@ -213,15 +221,30 @@ func (p *pass) step(ctx context.Context, r row, c current, isFiring bool) error 
 			return err
 		}
 	}
-	switch {
-	case r.notice.Valid:
+	if r.notice.Valid {
 		return p.notify(ctx, r)
-	case isFiring && r.state == "resolved":
-		return p.begin(ctx, r, "firing")
-	case !isFiring && r.state == "firing" && p.now.Sub(r.lastFiring) >= p.ResolveAfter:
-		return p.begin(ctx, r, "resolved")
 	}
-	return nil
+	state := r.state
+	switch {
+	case isFiring:
+		state = "firing"
+	case p.now.Sub(r.lastFiring) >= p.ResolveAfter:
+		state = "resolved"
+	}
+	if state != r.state {
+		if _, err := p.DB.ExecContext(ctx, `UPDATE alert_ticket SET state=$2,updated_at=now() WHERE fingerprint=$1`, r.fingerprint, state); err != nil {
+			return err
+		}
+		r.state = state
+	}
+	if r.state == r.noticed {
+		return nil
+	}
+	if r.lastNotice.Valid && p.now.Sub(r.lastNotice.Time) < p.NoticeGap {
+		tracing.Observe(ctx, "alert_tickets.notice_held", attribute.String("alert.fingerprint", r.fingerprint))
+		return nil
+	}
+	return p.begin(ctx, r, r.state)
 }
 
 func (p *pass) getProject(ctx context.Context) (*itsaplan.Project, error) {
@@ -280,7 +303,7 @@ func (p *pass) file(ctx context.Context, r row, c current) error {
 		}
 		outcome = "created"
 	}
-	if _, err := p.DB.ExecContext(ctx, `UPDATE alert_ticket SET issue_id=$2,issue_key=$3,state='firing',updated_at=now() WHERE fingerprint=$1`,
+	if _, err := p.DB.ExecContext(ctx, `UPDATE alert_ticket SET issue_id=$2,issue_key=$3,state='firing',noticed='firing',updated_at=now() WHERE fingerprint=$1`,
 		r.fingerprint, filed.ID, filed.Identifier); err != nil {
 		return err
 	}
@@ -316,8 +339,9 @@ func (p *pass) label(ctx context.Context, r row) error {
 		return err
 	}
 	if !slices.Contains(is.LabelIDs, id) {
+		// Adds the label and keeps any other, even one added meanwhile.
 		p.writes++
-		if err := p.Plan.UpdateIssue(ctx, is.ID, itsaplan.IssueUpdate{LabelIDs: append(slices.Clone(is.LabelIDs), id)}); err != nil {
+		if err := p.Plan.AddIssueLabels(ctx, p.Project, is.ID, id); err != nil {
 			return err
 		}
 	}
@@ -350,8 +374,8 @@ func (p *pass) notify(ctx context.Context, r row) error {
 			return err
 		}
 	}
-	if _, err := p.DB.ExecContext(ctx, `UPDATE alert_ticket SET state=notice,notice=NULL,notice_at=NULL,updated_at=now() WHERE fingerprint=$1 AND notice=$2`,
-		r.fingerprint, r.notice.String); err != nil {
+	if _, err := p.DB.ExecContext(ctx, `UPDATE alert_ticket SET noticed=notice,last_notice_at=$3,notice=NULL,notice_at=NULL,updated_at=now() WHERE fingerprint=$1 AND notice=$2`,
+		r.fingerprint, r.notice.String, p.now); err != nil {
 		return err
 	}
 	tracing.Observe(ctx, "alert_tickets."+r.notice.String,
@@ -367,7 +391,7 @@ func Notice(kind, fingerprint string, at time.Time, quiet time.Duration) string 
 	if kind == "resolved" {
 		text = fmt.Sprintf("The alert resolved: it did not fire for %s before %s. The connector does not close this issue. Close it when the cause is fixed.", minutes(quiet), stamp)
 	} else {
-		text = fmt.Sprintf("The alert fires again since about %s.", stamp)
+		text = fmt.Sprintf("The alert is firing again as of %s.", stamp)
 	}
 	return fmt.Sprintf("%s\n\n<!-- %s %s %d -->", text, Marker(fingerprint), kind, at.Unix())
 }
