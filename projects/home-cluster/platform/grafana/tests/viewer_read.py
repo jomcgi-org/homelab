@@ -42,10 +42,8 @@ def check():
 
     # The Substrate egress gateway sends the Host without the port; any other
     # Host stays refused before authentication.
-    for host, code in (
-        ("mcp-grafana.grafana.svc.cluster.local", 401),
-        ("other.grafana.svc.cluster.local", 403),
-    ):
+    domain = ".".join(("grafana", "svc", "cluster", "local"))
+    for host, code in (("mcp-grafana." + domain, 401), ("other." + domain, 403)):
         try:
             with post(init, {**headers, "Host": host}):
                 raise AssertionError(f"Host {host} was not refused")
