@@ -996,13 +996,39 @@ cleanup CronJob and its NetworkPolicy. To retire them, wait until the last
 audit write is at least 14 days old, then confirm that a cleanup run has
 completed successfully before deleting all three resources.
 
-Before CI writes the new chart pin to `deploy/application.yaml`, pause
-reconciliation of the `software-factory` Application. Ensure the parent
-Application preserves the pause and wait for any active sync to finish.
+**Before merge**, the landing owner must pause reconciliation of the
+`software-factory` Application, confirm its parent preserves the pause and
+confirm that no sync is active. Hold the merge until all three are true.
+CI can advance the chart pin immediately after merge.
+
+**After merge**, the delivery owner keeps reconciliation paused through
+storage provisioning, claim binding and verified migration.
 Provision a private filesystem mountable from every factory node and writable
 by UID/GID 65532. Reserve a classless ReadWriteMany PV named
 `factory-reviewer-goal-audit-shared` (at least 1Gi, Retain reclaim policy)
 with its claimRef set to the identically named PVC in namespace `factory`.
+
+For a dedicated private NFS export, fill in the delivery environment's
+server and export path and apply this PV before creating the claim:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: factory-reviewer-goal-audit-shared
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: factory
+    name: factory-reviewer-goal-audit-shared
+  nfs:
+    server: <private-nfs-server>
+    path: <dedicated-export-path>
+```
 
 While reconciliation is paused, render the new chart with the deployment
 values. Apply only the destination PVC and verify it binds to the reserved PV
@@ -1023,6 +1049,20 @@ timestamps. Verify matching relative file lists and checksums before
 unmounting both claims and resuming sync. Resume the old cleanup job to
 expire its retained copy. Move the reviewer to another factory node and
 verify readiness and audit reads and writes there.
+
+For the mirror, mount the confirmed source claim at `/source` and the
+dedicated destination claim at `/destination`. Run with rsync in a private
+migration pod. Continue only when this block succeeds. The dry run compares
+file contents by checksum and detects extra destination paths.
+
+```sh
+set -eu
+mountpoint -q /source
+mountpoint -q /destination
+rsync -a --numeric-ids --delete /source/ /destination/
+changes=$(rsync -acni --numeric-ids --delete /source/ /destination/)
+test -z "$changes"
+```
 
 Before reverting, pause reconciliation, stop the reviewer, suspend both
 cleanup jobs and wait for active jobs to finish. Mount the shared claim
