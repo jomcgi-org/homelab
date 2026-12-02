@@ -1098,6 +1098,15 @@ apply. HOME-416 covers plain lists only, and HOME-436 owns unusual Markdown
 and full CommonMark parsing
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-416#comment-4353)).
 
+Criterion findings advise on docs, test and spike heads
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235)).
+`goalClass` in `reviewer/review/goal.go` classes each head from GitHub's
+file list and the trusted issue title. The saved State keeps the class
+(`GoalCheck.Class`), so a replay renders the same findings. On those heads
+`goalFindings` renders a `not_met` or `unclear` criterion low, and `Assess`
+keeps it low when the same criterion blocked an earlier head. The overall
+finding keeps its severity. The goal check span carries `review.goal.class`.
+
 The reviewer stores private goal replies and goal task indexes for 14 days
 from first receipt. `reviewer.goalAudit.storage` selects the store
 ([HOME-1164](https://factory-plan.jomcgi.dev/factory/issue/HOME-1164)):

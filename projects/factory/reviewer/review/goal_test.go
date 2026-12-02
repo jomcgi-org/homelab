@@ -429,7 +429,9 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 				}
 				return state
 			}
-			if g := run(original); g.Goal.Overall != goalNotMet || len(g.Blocking) != 4 {
+			// #8260 changed one *_test.py file: a test head. Its three unmet
+			// criteria advise, and the overall finding blocks (HOME-1127).
+			if g := run(original); g.Goal.Overall != goalNotMet || g.Goal.Class != goalClassTest || len(g.Blocking) != 1 || g.Blocking[0].ID != "HOME-351:goal" {
 				t.Fatalf("initial verdict = %+v", g)
 			}
 			h.gh.push(7, tc.revision)

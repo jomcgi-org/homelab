@@ -58,6 +58,7 @@ go_test(
         "engine_test.go",
         "fakes_test.go",
         "goal_activation_test.go",
+        "goal_class_test.go",
         "goal_test.go",
         "goalapi_test.go",
         "invariant_ids_test.go",
