@@ -71,9 +71,9 @@ flowchart LR
 | egress gateway | Injects the model key, tool tokens and actor JWT | `../../home-cluster/platform/substrate/` | Actor requests | Per-atespace injectable Secrets |
 | hindsight-discord | Stores and recalls each server's memory | `../../hindsight-discord/` | Retained text | Database login, OpenRouter key |
 
-## Today
+## Legacy Bosun timing
 
-Bosun runs one kagent Agent for all four servers. Each tagged message
+Before the Hermes rollout, one kagent Agent served all four servers. On that path, each tagged message
 creates a fresh session actor `session-<id>` and restores it from a
 checkpoint. The Bosun worker log shows `Restore timing breakdown` with
 `ate.snapshot.fidelity: volumes` (2026-11-24 and 25). The actor runs one turn, checkpoints it and deletes the session
@@ -91,6 +91,14 @@ Measured on 2026-11-26, one Bosun turn spends:
 The model call is about 85% of the turn. No actor snapshot reached the
 Garage `ate-snapshots` bucket yet, so session state today has no copy off
 the worker volume.
+
+The [factory values](../deploy/values.yaml) route every allowlisted server to
+homelab Hermes. To measure the current Discord experience, verify that the
+running bridge uses that policy and Hermes handles each sampled turn. Pair
+each simple tagged question from Joe with its Discord answer and compare
+the median elapsed time with a baseline using the same timing boundaries.
+The table above gives component timings. Measuring the legacy model itself
+requires a separately authorized Discord route that invokes that Agent.
 
 ## Hermes fit
 
