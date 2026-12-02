@@ -352,8 +352,9 @@ func TestHandlerAuthAndTools(t *testing.T) {
 			t.Errorf("%s is not read-only", m["name"])
 		}
 	}
-	// Without a database or a BuildBuddy key, triage and ci_log, last, are left out.
-	if want := ToolNames[:len(ToolNames)-2]; strings.Join(names, ",") != strings.Join(want, ",") {
+	// Without databases or a BuildBuddy key, triage, factory_schema,
+	// factory_sql and ci_log, last, are left out.
+	if want := ToolNames[:len(ToolNames)-4]; strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)
@@ -390,11 +391,12 @@ func TestLimitedAtespaceUsesOnlyItsTools(t *testing.T) {
 	if text := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string); strings.Contains(text, "Unknown tool") {
 		t.Errorf("coder refused ci_log: %s", text)
 	}
-	// Another atespace is not limited.
+	// Another atespace is not limited: every tool but triage, factory_schema
+	// and factory_sql, which need databases.
 	bosun := &Handler{Reader: r, Verifier: fakeVerifier{atespace: "discord-x"}, Log: log, Limits: limits}
 	_, out = call(t, bosun, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
-	if n := len(out["result"].(map[string]any)["tools"].([]any)); n != len(ToolNames)-1 {
-		t.Errorf("unlimited tools = %d, want %d", n, len(ToolNames)-1)
+	if n := len(out["result"].(map[string]any)["tools"].([]any)); n != len(ToolNames)-3 {
+		t.Errorf("unlimited tools = %d, want %d", n, len(ToolNames)-3)
 	}
 }
 

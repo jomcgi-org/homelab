@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 filegroup(
     name = "sql",
@@ -85,7 +85,18 @@ go_library(
         "HOME-965_issue_tags.sql",
         "HOME-993_planner_decay.sql",
         "HOME-566_triage_delivery.sql",
+        "HOME-1170_gloves_off_rows.sql",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/migrations",
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "migrations_test",
+    srcs = ["grants_test.go"],
+    data = ["@postgres_test//:postgres"],
+    deps = [
+        ":migrations",
+        "//projects/factory/connector/internal/pgtest",
+    ],
 )

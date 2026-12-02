@@ -205,6 +205,29 @@ func run(log *slog.Logger) error {
 	if err := migrations.Apply(ctx, st.DB); err != nil {
 		return err
 	}
+	// factory_sql's logins (HOME-1170) may appear after this start, when
+	// CloudNativePG creates them: grant to them now and every 5 minutes. A
+	// failure is logged and never stops the connector.
+	grantReaders := func() {
+		if made, err := migrations.GrantReaders(ctx, st.DB); err != nil {
+			log.Warn("factory_sql reader grants failed", "err", err)
+		} else if made > 0 {
+			log.Info("factory_sql reader grants made", "grants", made)
+		}
+	}
+	grantReaders()
+	go func() {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				grantReaders()
+			}
+		}
+	}()
 
 	// Workers the connector's unfinished sends need, per pool.
 	// The collector reads on each scrape, so a recorded send shows at once.

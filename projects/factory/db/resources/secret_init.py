@@ -115,6 +115,20 @@ LOGINS = [
         "factory-discord",
         "factory-observe-db",
     ),
+    # factory-observe's factory_sql (HOME-1170): the normal and gloves-off
+    # agents' read-all logins.
+    (
+        "factory-db-bosun-reader-login",
+        "bosun_reader",
+        "factory-discord",
+        "bosun-reader-db",
+    ),
+    (
+        "factory-db-bosun-gloves-reader-login",
+        "bosun_gloves_reader",
+        "factory-discord",
+        "bosun-gloves-reader-db",
+    ),
     # history_sql (HOME-909): one login per Discord server.
     (
         "factory-db-discord-sql-185442367703220224-login",
@@ -151,6 +165,8 @@ DATABASES = {
     "factory_discord_archive_reader": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
     "factory_observe": "factory_connector",
+    "bosun_reader": "factory_connector",
+    "bosun_gloves_reader": "factory_connector",
     "factory_connector_archive": "factory_discord_archive",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",

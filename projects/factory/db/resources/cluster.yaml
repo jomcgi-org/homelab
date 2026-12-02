@@ -45,6 +45,17 @@ spec:
       memory: 320Mi
     limits:
       memory: 1Gi
+  # factory_sql's logins (HOME-1170) read only where a database owner grants
+  # SELECT. These rules also refuse their connections to two databases: the
+  # Discord message archive keeps its per-server logins and row security as
+  # its only readers, and itsaplan holds better-auth's session tokens in
+  # plain text. They come before the operator's default host rule.
+  postgresql:
+    pg_hba:
+      - host factory_discord_archive bosun_reader all reject
+      - host factory_discord_archive bosun_gloves_reader all reject
+      - host itsaplan bosun_reader all reject
+      - host itsaplan bosun_gloves_reader all reject
   bootstrap:
     initdb:
       database: itsaplan
@@ -236,6 +247,41 @@ spec:
         connectionLimit: 4
         passwordSecret:
           name: factory-db-observe-login
+      # factory-observe's factory_sql and factory_schema (HOME-1170):
+      # bosun_reader serves the normal agent, bosun_gloves_reader the
+      # gloves-off agent. Neither is in any role, such as pg_read_all_data
+      # (it reads pg_authid): a database owner grants SELECT, as the
+      # connector's migration HOME-1170_gloves_off_rows.sql does for
+      # factory_connector with default privileges for later tables. Gloves-off
+      # text stays one-way (HOME-938): a table that can hold gloves-off rows
+      # marks each row's agent and shows gloves-off rows only to an
+      # allow-list of logins with row security; gloves-off-only data goes in
+      # its own database, with no grant to bosun_reader.
+      - name: bosun_reader
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        # factory-observe opens at most one connection per database each.
+        connectionLimit: 8
+        passwordSecret:
+          name: factory-db-bosun-reader-login
+      - name: bosun_gloves_reader
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 8
+        passwordSecret:
+          name: factory-db-bosun-gloves-reader-login
       # Bosun's history_sql (HOME-909): one login per server of
       # bridge.policy.guilds, each a member of factory_discord_sql only.
       # The archive's row security shows a member only the rows of the

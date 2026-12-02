@@ -69,7 +69,7 @@ func TestTriageShowsJoesDecisionsAndAgreement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := (&Reader{TriageDB: db}).Triage(context.Background(), TriageArgs{Actions: new(int)}, time.Now())
+	out, err := (&Reader{DB: db}).Triage(context.Background(), TriageArgs{Actions: new(int)}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestTriageShowsJoesDecisionsAndAgreement(t *testing.T) {
 // counts, so a run that emitted none shows, and the actions with reasons.
 func TestTriageReadsRankRunsAndActions(t *testing.T) {
 	_, db := triageDB(t)
-	r := &Reader{TriageDB: db}
+	r := &Reader{DB: db}
 	ctx := context.Background()
 	out, err := r.Triage(ctx, TriageArgs{}, time.Now())
 	if err != nil {
@@ -164,7 +164,7 @@ func TestTriageToolListedOnlyWithDatabase(t *testing.T) {
 	}
 
 	_, db := triageDB(t)
-	h.Reader.TriageDB = db
+	h.Reader.DB = db
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"triage","arguments":{"limit":2}}}`)
 	text := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(text, `"key":"HOME-2"`) || strings.Contains(text, `"key":"HOME-9"`) || strings.Contains(text, "secret final message") {

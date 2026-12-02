@@ -78,7 +78,12 @@ func (s *Server) createTemplate() error {
 		return err
 	}
 	defer db.Close()
-	return migrations.Apply(context.Background(), db)
+	if err := migrations.Apply(context.Background(), db); err != nil {
+		return err
+	}
+	// As the connector does after each migration.
+	_, err = migrations.GrantReaders(context.Background(), db)
+	return err
 }
 
 // NewDB creates an empty, migrated database for one test and returns its DSN.
@@ -253,6 +258,8 @@ func start() (*Server, error) {
                 CREATE ROLE factory_webhook LOGIN NOINHERIT;
 				CREATE ROLE factory_bosun_requests LOGIN NOINHERIT;
 				CREATE ROLE factory_observe LOGIN NOINHERIT;
+				CREATE ROLE bosun_reader LOGIN NOINHERIT;
+				CREATE ROLE bosun_gloves_reader LOGIN NOINHERIT;
 				CREATE ROLE factory_discord_archive_reader LOGIN NOINHERIT;
 				CREATE ROLE factory_connector_archive LOGIN NOINHERIT;
 				CREATE ROLE factory_discord_sql NOLOGIN NOINHERIT;

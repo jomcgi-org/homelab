@@ -88,6 +88,20 @@ LOGINS = [
         "factory-discord",
         "factory-observe-db",
     ),
+    # factory-observe's factory_sql (HOME-1170): the normal and gloves-off
+    # agents' read-all logins.
+    (
+        "factory-db-bosun-reader-login",
+        "bosun_reader",
+        "factory-discord",
+        "bosun-reader-db",
+    ),
+    (
+        "factory-db-bosun-gloves-reader-login",
+        "bosun_gloves_reader",
+        "factory-discord",
+        "bosun-gloves-reader-db",
+    ),
     # history_sql (HOME-909): one login per Discord server.
     (
         "factory-db-discord-sql-185442367703220224-login",
@@ -124,6 +138,8 @@ DATABASES = {
     "factory_discord_archive_reader": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
     "factory_observe": "factory_connector",
+    "bosun_reader": "factory_connector",
+    "bosun_gloves_reader": "factory_connector",
     "factory_connector_archive": "factory_discord_archive",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
@@ -385,6 +401,36 @@ def test_history_sql_logins_cover_the_discord_servers():
             "bypassrls",
         ):
             assert role[capability] is False
+
+
+def test_factory_sql_logins_hold_no_role_and_skip_two_databases():
+    """factory_sql's logins (HOME-1170): explicit grants only, never pg_read_all_data."""
+    cluster = next(
+        doc for doc in read("resources/cluster.yaml") if doc["kind"] == "Cluster"
+    )
+    roles = {role["name"]: role for role in cluster["spec"]["managed"]["roles"]}
+    # pg_read_all_data also reads pg_authid's password verifiers.
+    assert not [
+        name
+        for name, role in roles.items()
+        if "pg_read_all_data" in (role.get("inRoles") or [])
+    ]
+    hba = cluster["spec"]["postgresql"]["pg_hba"]
+    for login in ("bosun_reader", "bosun_gloves_reader"):
+        role = roles[login]
+        assert not role.get("inRoles")
+        assert role["inherit"] is False
+        for capability in (
+            "superuser",
+            "createdb",
+            "createrole",
+            "replication",
+            "bypassrls",
+        ):
+            assert role[capability] is False
+        assert DATABASES[login] == "factory_connector"
+        for database in ("factory_discord_archive", "itsaplan"):
+            assert f"host {database} {login} all reject" in hba
 
 
 @pytest.mark.parametrize(

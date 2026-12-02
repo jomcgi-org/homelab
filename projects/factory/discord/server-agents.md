@@ -652,6 +652,8 @@ flowchart LR
 | `rollout_status` | An Argo CD Application's sync, health, last operation and unready resources; its authorized Kargo Stage and current Freight | 30 resources |
 | `k8s_get` | One object, or summaries, of an allowlisted kind | 50 objects |
 | `triage` | The triage index in rank order; the triage runs in a window with dropped and per-result action counts; the audited actions with reason and result (HOME-386) | 200 rows; 168 h back; 200 actions |
+| `factory_schema` | Tables, views, columns, types and comments of one factory-db database, from the live catalog (HOME-1170) | 500 tables; readable relations only |
+| `factory_sql` | One SELECT or WITH query on one factory-db database, on the replicas' service (HOME-1170) | One statement; READ ONLY transaction; 10 s statement timeout; 500 rows or 1 MiB with `truncated`; cells cast to text and cut to 2,000 characters on the server |
 
 | Control | Where |
 | --- | --- |
@@ -660,7 +662,8 @@ flowchart LR
 | The server refuses kinds and namespaces outside its allowlists, and names outside the Kubernetes name syntax | `observe/kube.go`, `observe/k8s.go` |
 | An object loses env literal values, `envFrom`, `managedFields`, most annotations and Argo CD Helm values | `observe/sanitize.go` |
 | Every answer passes a redaction of secret-shaped strings (JWTs, bearer tokens, GitHub, OpenAI, Anthropic, AWS, Slack and Google keys, private key blocks, URL credentials, secret-named pairs, long high-entropy tokens) and a 48 KiB cap | `observe/redact.go`, `observe/mcp.go` |
-| `triage` reads with `factory_observe`, which may only SELECT `triage_index`, `triage_action` and the `triage_run` view (no snapshot or final message). Without the `factory-observe-db` Secret the tool is left out | `connector/migrations/20261130140000_triage_observe.sql`, `templates/observe.yaml` |
+| `triage` reads with `factory_observe`, which may only SELECT `triage_index`, `triage_action`, `joe_decision` and the `triage_run` and `triage_override` views (no snapshot or final message). Without the `factory-observe-db` Secret the tool is left out | `connector/migrations/20261130140000_triage_observe.sql`, `connector/migrations/20261130160000_joe_decision.sql`, `templates/observe.yaml` |
+| `factory_schema` and `factory_sql` read `factory_connector`, where the connector's migration grants SELECT on every table and, by default, on every later one. The logins hold no role, so they cannot read `pg_authid` or `pg_statistic`. Another database needs its owner's grant. `pg_hba` rejects both logins on the Discord archive and itsaplan (better-auth session tokens in plain text), and the server and chart refuse them by name. The caller's verified atespace picks the login, never an argument: `bosun_reader` for routed agents, `bosun_gloves_reader` for the gloves-off atespace. A table that can hold gloves-off rows marks each row's `agent`. A restrictive row policy shows gloves-off rows only to an allow-list of logins (`bosun_request`), and its `security_barrier` status view filters the same rows. Gloves-off-only data goes in its own database, with no grant to `bosun_reader`. PostgreSQL's error text is cut at 1,000 bytes | `db/resources/cluster.yaml`, `connector/migrations/HOME-1170_gloves_off_rows.sql`, `observe/sql.go`, `templates/observe.yaml` |
 | The gloves-off namespace is never in the allowlist, so its text cannot reach the normal agent | `templates/observe.yaml` fails the render |
 | Tool descriptions and the prompt mark log lines, events and alert text as untrusted | `observe/mcp.go`, `observe.prompt` |
 
