@@ -942,3 +942,13 @@ start points already available; routing needs a separate graph and acceptance.
 The factory copy reads `roadworks/latest.json` from R2 `factory-public`,
 which the Hikes `hikes-roadworks` job publishes through the factory-public
 mirror.
+
+### Winter avalanche forecasts
+
+From 1 December through 30 April inclusive, plan and check include
+`winter_note` when the walk starts inside one of six approximate area
+boxes. The boxes in `internal/connector/trip.go` include a margin for
+approach routes around Lochaber, Glencoe, Creag Meagaidh, the Northern
+and Southern Cairngorms, and Torridon. The note gives the area name and
+a link to its SAIS avalanche forecast. The connector makes no avalanche
+assessment, and the link has no effect on the walk verdict.

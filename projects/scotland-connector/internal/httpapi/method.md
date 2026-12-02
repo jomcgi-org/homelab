@@ -356,3 +356,13 @@ clocks. Plan validators include the snapshot digest and freshness state.
 
 Source: [Scottish Road Works Commissioner, SRWR open data](https://roadworks.scot/opendata),
 under [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+### Winter avalanche forecasts
+
+From 1 December through 30 April inclusive, plan and check include
+`winter_note` when the walk starts inside one of six approximate area
+boxes. The boxes in `internal/connector/trip.go` include a margin for
+approach routes around Lochaber, Glencoe, Creag Meagaidh, the Northern
+and Southern Cairngorms, and Torridon. The note gives the area name and
+a link to its SAIS avalanche forecast. The connector makes no avalanche
+assessment, and the link has no effect on the walk verdict.

@@ -969,3 +969,60 @@ func TestCheckNightAlternativesAreDistinct(t *testing.T) {
 		})
 	}
 }
+
+func TestWinterNoteOnPlannedAndCheckedWalks(t *testing.T) {
+	for _, tc := range []struct {
+		name, date string
+		lat, lon   float64
+		lochaber   bool
+	}{
+		{"Ben Nevis", "2026-12-01", 56.81, -5.08, true},
+		{"Ben Nevis", "2027-04-30", 56.81, -5.08, true},
+		{"Ben Nevis", "2027-05-01", 56.81, -5.08, false},
+		{"Ben Nevis", "2026-11-30", 56.81, -5.08, false},
+		{"Ben Lomond", "2026-12-01", 56.15, -4.64, false},
+	} {
+		t.Run(tc.name+"/"+tc.date, func(t *testing.T) {
+			day, err := time.Parse("2006-01-02", tc.date)
+			if err != nil {
+				t.Fatal(err)
+			}
+			yesterday := day.AddDate(0, 0, -1)
+			body := strings.ReplaceAll(fixture.Walks, "2026-10-19", yesterday.Format("2006-01-02"))
+			for h := 0; h < 6; h++ {
+				stamp := int64(1792483200 + h*3600)
+				body = strings.ReplaceAll(body, fmt.Sprint(stamp), fmt.Sprint(day.Unix()+int64(8+h)*3600))
+			}
+			ds, err := walks.Parse([]byte(body), "winter")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := ds.ByID("wh-meall-a-bhuachaille")
+			w.Name, w.Lat, w.Lon = tc.name, tc.lat, tc.lon
+			svc := fixture.Service(true)
+			svc.Walks = fixture.WalkSource{DS: ds}
+			svc.Now = func() time.Time { return yesterday.Add(16 * time.Hour) }
+			p, e := svc.Plan(connector.PlanParams{Lat: &tc.lat, Lon: &tc.lon, From: &tc.date, To: &tc.date, Activities: []string{"walk"}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			options := p.Data.(connector.PlanResult).Days[0].Walks
+			if len(options) != 1 || options[0].WalkID != w.ID {
+				t.Fatal(options)
+			}
+			c, e := svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "walk", Date: tc.date, WalkID: w.ID}}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			for _, note := range []*connector.WinterNote{options[0].WinterNote, c.Data.(connector.CheckResult).Items[0].Walk.WinterNote} {
+				if tc.lochaber {
+					if note == nil || note.Area != "Lochaber" || note.URL != "https://www.sais.gov.uk/lochaber/" {
+						t.Fatalf("winter_note = %+v", note)
+					}
+				} else if note != nil {
+					t.Fatalf("unexpected winter_note = %+v", note)
+				}
+			}
+		})
+	}
+}
