@@ -38,6 +38,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/dispatch",
     visibility = ["//visibility:public"],
     deps = [
+        "//projects/factory-storyboard/publishrule",
         "//projects/factory/connector/buildbuddy",
         "//projects/factory/connector/github",
         "//projects/factory/connector/internal/tracing",

@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/jomcgi/homelab/projects/factory-storyboard/publishrule"
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/connector/migrations"
 )
@@ -325,7 +327,7 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	relations := readable(t, factory)
-	if len(relations) != 16 {
+	if len(relations) != 18 {
 		t.Fatalf("factory_reader reads %v", relations)
 	}
 	if got := leaks(t, factory, relations); len(got) != 0 {
@@ -377,8 +379,7 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 	for _, rel := range []string{
 		"accepted_actor_call", "bosun_request_status", "pr_delivery_results", "arm_delivery_results",
 		"storyboard_delivery", "triage_override", "storyboard_messages", "storyboard_tasks",
-		"storyboard_task_messages", "storyboard_approved_message", "planner_run", "planner_tracker_attempt",
-		"triage_run", "grant_block", "github_fact", "bosun_request", "task_transcript", "outbox",
+		"storyboard_task_messages", "storyboard_approved_message", "triage_run", "grant_block", "github_fact", "bosun_request", "task_transcript", "outbox",
 		"alert_ticket", "deferred_fence", "triage_digest", "cancellation", "worker_fence", "human_gate_issue",
 	} {
 		var n int
@@ -448,20 +449,24 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 	if _, err := normal.Exec(`SELECT public.factory_reader_provision($1)`, role); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("bosun_reader ran the provision: %v", err)
 	}
-	// The first call makes the 15 embargo policies and the grants; a repeat
+	// As migrations.ProvisionReaders does: HOME-1169's EXECUTE grant on the
+	// planner set, then the 17 embargo policies and the grants. A repeat
 	// makes none.
 	var made int
-	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 15 {
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision_withheld($1)`, role).Scan(&made); err != nil || made != 1 {
+		t.Fatalf("withheld provision made %d: %v", made, err)
+	}
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 17 {
 		t.Fatalf("provision made %d: %v", made, err)
 	}
-	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made != 0 {
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision_withheld($1) + public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made != 0 {
 		t.Fatalf("repeat provision made %d: %v", made, err)
 	}
 	if err := conn.QueryRow(`SELECT ` + FactoryReaderReady).Scan(&ready); err != nil || !ready {
 		t.Errorf("provisioned login ready = %v, %v", ready, err)
 	}
 	relations := readable(t, conn)
-	if len(relations) != 16 {
+	if len(relations) != 18 {
 		t.Fatalf("provisioned login reads %v", relations)
 	}
 	if got := leaks(t, conn, relations); len(got) != 0 {
@@ -759,4 +764,154 @@ RESET ROLE`, other)); err != nil {
 	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); err != nil {
 		t.Errorf("reader after the provision revokes the column grant: %v", err)
 	}
+}
+
+// withheldSeed adds, after embargoSeed, what the storyboard's withheld flag
+// covers (HOME-1169): HOME-50, which itsaplan labels security, with its
+// run, attempt, PR, review verdict and triage row; six triage planner
+// runs; and a proposal of r1 (filed as HOME-60) with two GetIssue calls,
+// for HOME-1 (issue ID 1) and HOME-50 (issue ID 50). r1 and r3 triage
+// HOME-1; r3's index also lists HOME-50, blocks HOME-1 on it and carries
+// Joe's decision on it. r2 triages HOME-50. r4 still holds model text, and
+// r5 a kagent task's error text. r6's delivery metrics list HOME-50 as an
+// outlier.
+const withheldSeed = `
+INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id, blocked_reason)
+ VALUES ('homelab', 50, 'HOME-50', 'factory/HOME-50', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's50', 'WITHHELD');
+INSERT INTO run (id, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt, attempt, state)
+ SELECT 500, agent_key, id, 50, 'HOME-50', 'initial', 'WITHHELD', '', 1, 'closed' FROM work_item WHERE issue_key = 'HOME-50';
+INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+  kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch, kagent_outcome, finished_at)
+ VALUES (500, 500, 1, 1, 1, 'd-HOME-50', 'initial', 'm500', 'factory-r-homelab', 'homelab-codex', 's50', 't500',
+  'completed', 1, 'TASK_STATE_COMPLETED', '2026-12-01T12:00:00Z');
+INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, created_at, title)
+ SELECT 500, id, 8500, 'node-HOME-50', 'head-500', 'open', '2026-11-02T12:00:00Z', 'WITHHELD' FROM work_item WHERE issue_key = 'HOME-50';
+INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+ VALUES (500, 'head-500', 8500, 'success', 'WITHHELD', 'WITHHELD', now());
+INSERT INTO triage_index (issue_key, issue_id, title, summary, status, description_sha256)
+ VALUES ('HOME-50', 50, 'WITHHELD', 'WITHHELD', 'Todo', 'x');
+INSERT INTO planner_run (run_id, schedule, finished_at, triage_snapshot, final_message, failure, input_snapshot)
+ VALUES ('r1', 'triage', '2026-12-01T10:00:00Z', '{"Index":[["HOME-1","","Todo","","",0,"visible"]],"Board":{"HOME-1":{"title":"visible"}}}', NULL, 'planner task is gone', NULL),
+  ('r2', 'triage', '2026-12-01T11:00:00Z', '{"Index":[["HOME-50","","Todo","","",0,"WITHHELD"]],"Board":{"HOME-50":{"title":"WITHHELD"}}}', NULL, NULL, NULL),
+  ('r3', 'triage', '2026-12-01T12:00:00Z', '{"Index":[["HOME-1","","Todo","","HOME-50",0,"visible"],["HOME-50","","Todo","","",1,"WITHHELD"]],
+  "JoeDecisions":[{"id":1,"key":"HOME-50","field":"priority","value":"high","rationale":"WITHHELD","ageHours":1}],"Board":{"HOME-1":{"title":"visible"}}}', NULL, NULL, NULL),
+  ('r4', 'triage', '2026-12-01T13:30:00Z', '{"Board":{"HOME-1":{"title":"visible"}}}', 'WITHHELD model text', NULL, NULL),
+  ('r5', 'triage', '2026-12-01T13:00:00Z', '{"Board":{"HOME-1":{"title":"visible"}}}', NULL, 'kagent task WITHHELD error', NULL),
+  ('r6', 'triage', '2026-12-01T14:00:00Z', NULL, NULL, NULL,
+  '{"delivery_metrics":{"outliers":{"by_reviews":[{"issue":"HOME-50","hours":1},{"issue":"HOME-1","hours":2}]}}}');
+INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title)
+ VALUES ('r1', 'homelab:delivery:fp1', 'backlog', 'HOME-60', 'visible');
+INSERT INTO planner_tracker_attempt (run_id, fingerprint, operation, resource, writer_epoch)
+ VALUES ('r1', 'homelab:delivery:fp1', 'GetIssue', '1', 1), ('r1', 'homelab:delivery:fp1', 'GetIssue', '50', 1);
+`
+
+// setWithheld records, as the connector does on a board read, the
+// storyboard's publish rule for a HOME issue with these labels.
+func setWithheld(t *testing.T, owner *sql.DB, key string, issueID int, labels []string) {
+	t.Helper()
+	withheld, reason := publishrule.Withheld("HOME", labels)
+	if _, err := owner.Exec(`INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld, reason)
+ VALUES ($1, $2, $3, $4)
+ ON CONFLICT (issue_key) DO UPDATE SET withheld = EXCLUDED.withheld, reason = EXCLUDED.reason`, key, issueID, withheld, reason); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWithheldFlagFollowsTheStoryboard covers HOME-1169: a HOME issue
+// labelled security is hidden from factory_reader, in the delivery chain,
+// triage and the planner's history, until the storyboard would publish it;
+// a missing flag falls back to the INTSEC and HUB rule; planner runs show
+// only without model text or a task's error text; and no reader reads the
+// flags or the full snapshots.
+func TestWithheldFlagFollowsTheStoryboard(t *testing.T) {
+	f, owner, db := factoryAgentSQL(t)
+	if _, err := owner.Exec(withheldSeed); err != nil {
+		t.Fatal(err)
+	}
+	setWithheld(t, owner, "HOME-1", 1, []string{"deferred"})
+	setWithheld(t, owner, "HOME-50", 50, []string{"deferred", "security"})
+	count := func(q string) int {
+		t.Helper()
+		got := titles(t, f, coderAtespace, db, q)
+		if len(got) != 1 {
+			t.Fatalf("%s = %v", q, got)
+		}
+		n, err := strconv.Atoi(got[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	queries := []string{
+		`SELECT count(*) FROM work_item WHERE issue_key = 'HOME-50'`,
+		`SELECT count(*) FROM delivery_attempt WHERE id = 500`,
+		`SELECT count(*) FROM review_verdict WHERE number = 8500`,
+		`SELECT count(*) FROM triage_index WHERE issue_key = 'HOME-50'`,
+		`SELECT count(*) FROM planner_run WHERE run_id = 'r2'`,
+		// r3 and r6 stay visible; they show HOME-50 only while published.
+		`SELECT count(*) FROM planner_run WHERE run_id = 'r3' AND triage_snapshot::text ~ 'HOME-50'`,
+		`SELECT count(*) FROM planner_run WHERE run_id = 'r6' AND input_snapshot::text ~ 'HOME-50'`,
+		`SELECT count(*) FROM planner_tracker_attempt WHERE resource = '50'`,
+	}
+	visible := func(want int) {
+		t.Helper()
+		for _, q := range queries {
+			if got := count(q); got != want {
+				t.Errorf("%s = %d, want %d", q, got, want)
+			}
+		}
+		// Always: r1, r3 and r6 of the six (r4 holds model text, r5 a
+		// task's error text), and r1's GetIssue call for HOME-1.
+		if got := titles(t, f, coderAtespace, db, `SELECT run_id FROM planner_run WHERE run_id IN ('r1', 'r3', 'r4', 'r5', 'r6') ORDER BY 1`); strings.Join(got, ",") != "r1,r3,r6" {
+			t.Errorf("factory_reader reads planner runs %v", got)
+		}
+		if got := count(`SELECT count(*) FROM planner_tracker_attempt WHERE resource = '1'`); got != 1 {
+			t.Errorf("factory_reader reads %d GetIssue calls for HOME-1", got)
+		}
+	}
+	visible(0)
+	factory, err := f.Factory.open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"planner_run", "planner_tracker_attempt", "work_item", "triage_index", "pull_request", "review_verdict"} {
+		var n int
+		if err := factory.QueryRow(`SELECT count(*) FROM ` + rel + ` AS t WHERE row_to_json(t)::text ~ 'WITHHELD|HOME-50([^0-9]|$)'`).Scan(&n); err != nil || n != 0 {
+			t.Errorf("factory_reader reads %d withheld rows of %s: %v", n, rel, err)
+		}
+	}
+	// The connector's full copy still holds HOME-50 for the agent.
+	var full bool
+	if err := owner.QueryRow(`SELECT triage::text ~ 'HOME-50' AND triage::text ~ 'WITHHELD' FROM factory_private.planner_snapshot WHERE run_id = 'r3'`).Scan(&full); err != nil || !full {
+		t.Errorf("full r3 snapshot keeps HOME-50: %v, %v", full, err)
+	}
+	// No reader may read the flags or the full snapshots; Bosun keeps its
+	// own grants on public (Joe's decision), not on factory_private.
+	for name, login := range map[string]*FactoryDB{"factory_reader": f.Factory, "bosun_reader": f.Normal} {
+		conn, err := login.open(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rel := range []string{"factory_private.issue_withheld", "factory_private.planner_snapshot"} {
+			var n int
+			if err := conn.QueryRow(`SELECT count(*) FROM ` + rel).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
+				t.Errorf("%s reads %s: %d, %v", name, rel, n, err)
+			}
+		}
+	}
+	// Joe removes the label: the next board read records the issue as
+	// published, and it becomes readable.
+	setWithheld(t, owner, "HOME-50", 50, []string{"deferred"})
+	visible(1)
+	// With no flag, a HOME key is readable and a HUB key is not.
+	if _, err := owner.Exec(`DELETE FROM factory_private.issue_withheld`); err != nil {
+		t.Fatal(err)
+	}
+	visible(1)
+	if got := count(`SELECT count(*) FROM work_item WHERE issue_key = 'HUB-3'`); got != 0 {
+		t.Errorf("HUB-3 with no flag is readable")
+	}
+	// A recorded flag withholds a HOME issue whatever its key.
+	setWithheld(t, owner, "HOME-50", 50, []string{"Private"})
+	visible(0)
 }

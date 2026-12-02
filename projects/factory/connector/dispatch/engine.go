@@ -37,6 +37,7 @@ type Itsaplan interface {
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
+	ArchivedIssues(context.Context, string) ([]itsaplan.Issue, error)
 	StartDeferred(context.Context, int64, itsaplan.DeferredRequest) (*itsaplan.DeferredReceipt, error)
 	Claim(ctx context.Context, agent string) (*itsaplan.Run, error)
 	Heartbeat(ctx context.Context, agent string, runID int64, attempt int) error
@@ -212,17 +213,19 @@ type Engine struct {
 	// to the notify sink and the alert Discord webhook (HOME-386).
 	NotifyTriageDigest func(ctx context.Context, d TriageDigest) error
 	phaseFailures      map[string]time.Time
-	cfg                Config
-	st                 *store.Store
-	its                Itsaplan
-	tasks              Tasks
-	sessions           Sessions
-	gh                 GitHub
-	m                  *metrics.Metrics
-	log                *slog.Logger
-	w                  *store.Writer
-	locks              sync.Map   // run ID -> *sync.Mutex
-	starts             sync.Mutex // serialize slot checks and starts across admission and delivery
+	// archiveReadAt is each binding's last archive read for withheld flags.
+	archiveReadAt map[string]time.Time
+	cfg           Config
+	st            *store.Store
+	its           Itsaplan
+	tasks         Tasks
+	sessions      Sessions
+	gh            GitHub
+	m             *metrics.Metrics
+	log           *slog.Logger
+	w             *store.Writer
+	locks         sync.Map   // run ID -> *sync.Mutex
+	starts        sync.Mutex // serialize slot checks and starts across admission and delivery
 	// checked holds when each running attempt's session was last checked.
 	checked sync.Map // attempt ID -> sessionCheck
 	// workers is the state of the worker wait (workers.go).

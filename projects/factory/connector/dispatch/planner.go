@@ -21,8 +21,11 @@ import (
 func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	var run, message, namespace, schedule string
 	var snapshot []byte
-	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,r.triage_snapshot
+	// The full snapshot; planner_run keeps a copy without withheld issues
+	// for factory_sql readers (HOME-1169).
+	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,coalesce(f.triage,r.triage_snapshot)
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
+ LEFT JOIN factory_private.planner_snapshot f ON f.run_id=r.run_id
  WHERE r.final_message IS NOT NULL AND NOT processed AND finished_at IS NULL
  AND s.issue_title <> '' AND s.instructions <> '' ORDER BY started_at LIMIT 1`).Scan(&run, &message, &namespace, &schedule, &snapshot)
 	if errors.Is(err, sql.ErrNoRows) {

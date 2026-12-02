@@ -66,6 +66,10 @@ func (f *fakeQuota) count() int {
 // leases, attempts, 404 for a reclaimed or finished attempt, offset-checked
 // events and terminal results.
 type fakeItsaplan struct {
+	// archived is the project's archive; archivedReads counts its reads.
+	archived       []itsaplan.Issue
+	archivedReads  int
+	archivedErr    error
 	reviewReceipts map[string]bool
 	// requestKeys maps FileRequest keys to issues; requestErr fails them.
 	requestKeys map[string]int64

@@ -24,6 +24,7 @@ go_library(
         "store.go",
         "transcript.go",
         "usage.go",
+        "withheld.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/store",
     visibility = ["//visibility:public"],

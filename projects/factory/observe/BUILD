@@ -36,6 +36,7 @@ go_test(
     data = ["@postgres_test//:postgres"],
     embed = [":observe"],
     deps = [
+        "//projects/factory-storyboard/publishrule",
         "//projects/factory/broker/actorjwt",
         "//projects/factory/connector/internal/pgtest",
         "//projects/factory/connector/migrations",
