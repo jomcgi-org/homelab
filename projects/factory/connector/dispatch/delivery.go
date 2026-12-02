@@ -1816,10 +1816,10 @@ func (e *Engine) dispatchReviewRound(ctx context.Context, wi *store.WorkItem, ro
 // reviewResponse tells the agent how to answer a finding it does not fix.
 // The reviewer reads the PR's commit messages since its last review; the
 // agent's reply to a round never reaches it.
-const reviewResponse = "The reviewer reads the PR's commit messages, not your reply. For each finding you do not fix, " +
+const reviewResponse = "The reviewer reads the PR's commit messages, not your reply. Fix valid findings in this PR. For each finding you can show is wrong, " +
 	"add a \"Review response\" to the commit message of the commit you push: the finding's ID, why, and evidence " +
 	"the reviewer can check (file:line, a test, a CI run or an issue). The reviewer rejects a response with no evidence. " +
-	"If you change no code, record the responses in an empty commit (`git commit --allow-empty`) and push it, " +
+	"Only if you can show every finding is wrong and no fix is needed, record the responses in an empty commit (`git commit --allow-empty`) and push it, " +
 	"so the reviewer reviews a new head.\n"
 
 // roundPrompt asks for a revision: what requested changes, and the PR's
