@@ -1,6 +1,6 @@
-// Offline browser shared by diagram generation and built-site acceptance tests.
+// Offline browser for the built-site acceptance test (browser.test.mjs).
 import chromium, { inflate } from "@sparticuz/chromium";
-import puppeteer from "puppeteer-core";
+import { chromium as playwright } from "playwright";
 import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -8,10 +8,7 @@ import { extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-export async function withSiteBrowser(
-  { renderer, csp = true, scripts = true, assets = {} },
-  check,
-) {
+export async function withSiteBrowser({ assets = {} }, check) {
   const headers = await readFile("public/_headers", "utf8");
   const policy = headers.match(/Content-Security-Policy: (.+)/)[1];
   // A route with its own policy (the map pages) is served with that policy,
@@ -32,9 +29,8 @@ export async function withSiteBrowser(
   const server = createServer(async (req, res) => {
     try {
       const path = new URL(req.url, "http://localhost").pathname;
-      const isRenderer = renderer && path.startsWith("/_renderer/");
-      const root = resolve(isRenderer ? renderer : "dist");
-      let relative = isRenderer ? path.slice(10) : path;
+      const root = resolve("dist");
+      let relative = path;
       if (relative === "/") relative = "/index.html";
       else if (!extname(relative)) relative += ".html";
       const file = assets[path] ?? resolve(root, "." + relative);
@@ -46,7 +42,7 @@ export async function withSiteBrowser(
           extname(file)
         ] ?? "application/octet-stream",
       );
-      if (csp) res.setHeader("Content-Security-Policy", policyFor(path));
+      res.setHeader("Content-Security-Policy", policyFor(path));
       res.end(await readFile(file));
     } catch {
       res.writeHead(404).end();
@@ -93,48 +89,39 @@ export async function withSiteBrowser(
       `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig><dir>${xml(fonts)}</dir><cachedir>${xml(join(tmpdir(), "fonts-cache"))}</cachedir></fontconfig>`,
     );
-    browser = await puppeteer.launch({
+    // Do not use chromium.args: its serverless defaults disable web security.
+    // Playwright's defaults keep CSP and normal origin checks enabled.
+    browser = await playwright.launch({
       executablePath,
       env,
-      args: ["--no-sandbox", "--disable-dev-shm-usage"],
-      headless: "shell",
+      args: ["--disable-dev-shm-usage"],
+      headless: true,
     });
-    const page = await browser.newPage();
+    // Service workers would serve requests that the route below cannot see.
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const page = await context.newPage();
     const unexpected = [];
-    // Only a map page may reach the tile host or start a blob worker. On any
-    // other page those requests stay unexpected, as its policy forbids them.
+    // Only a map page may reach the tile host. On any other page a tile
+    // request stays unexpected. Playwright does not route data: or blob:
+    // URLs; each page's CSP, which the test asserts, governs blob: workers.
     const mapPage = () =>
       /^\/(stars|hikes|trips)(\.html|\/|$)/.test(new URL(page.url()).pathname);
-    await page.setRequestInterception(true);
-    page.on("request", (request) => {
-      const url = request.url();
+    await context.route("**/*", (route) => {
+      const url = route.request().url();
       if (url === "https://static.cloudflareinsights.com/beacon.min.js") {
-        void request.respond({ contentType: "text/javascript", body: "" });
+        return route.fulfill({ contentType: "text/javascript", body: "" });
       } else if (
         mapPage() &&
         url.startsWith("https://tiles.openfreemap.org/")
       ) {
         // The run is offline. On a map page the tile host answers "not
         // found", and the page must stay usable without a base map.
-        void request.respond({ status: 404, body: "" });
-      } else if (
-        !url.startsWith(origin + "/") &&
-        !url.startsWith("data:") &&
-        !(mapPage() && url.startsWith("blob:"))
-      ) {
+        return route.fulfill({ status: 404, body: "" });
+      } else if (!url.startsWith(origin + "/")) {
         unexpected.push(url);
-        void request.abort();
-      } else if (
-        !scripts &&
-        request.resourceType() === "script" &&
-        !url.startsWith(origin + "/_renderer/")
-      ) {
-        void request.respond({
-          status: 200,
-          contentType: "text/javascript",
-          body: "",
-        });
-      } else void request.continue();
+        return route.abort();
+      }
+      return route.continue();
     });
     await check(page, origin);
     if (unexpected.length)

@@ -11,20 +11,18 @@ await withSiteBrowser(
   async (page, origin) => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.evaluateOnNewDocument(() => {
+    await page.context().addInitScript(() => {
       window.cspViolations = [];
       addEventListener("securitypolicyviolation", (event) =>
         window.cspViolations.push(event.violatedDirective),
       );
     });
     for (const scheme of ["light", "dark"]) {
-      await page.emulateMediaFeatures([
-        { name: "prefers-color-scheme", value: scheme },
-      ]);
+      await page.emulateMedia({ colorScheme: scheme });
       for (const width of [390, 1440]) {
-        await page.setViewport({ width, height: 1000 });
+        await page.setViewportSize({ width, height: 1000 });
         for (const entry of htmlPages("dist")) {
-          await page.goto(`${origin}/${entry}`, { waitUntil: "networkidle0" });
+          await page.goto(`${origin}/${entry}`, { waitUntil: "networkidle" });
           const label = `${entry} ${scheme} ${width}`;
           assert.deepEqual(errors, [], label);
           const result = await page.evaluate(() => ({
