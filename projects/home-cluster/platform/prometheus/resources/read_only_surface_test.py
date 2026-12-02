@@ -26,9 +26,7 @@ def docs(name):
 
 
 def test_prometheus_has_no_write_endpoint():
-    (statefulset,) = [
-        d for d in docs("prometheus.yaml") if d["kind"] == "StatefulSet"
-    ]
+    (statefulset,) = [d for d in docs("prometheus.yaml") if d["kind"] == "StatefulSet"]
     (container,) = [
         c
         for c in statefulset["spec"]["template"]["spec"]["containers"]
