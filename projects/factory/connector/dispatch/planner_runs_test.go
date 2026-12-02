@@ -677,6 +677,31 @@ func TestPlannerDeliveryMetricsInput(t *testing.T) {
 	}
 }
 
+func TestPlannerMetricsResendUsesStoredSnapshot(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Inputs = []string{planner.InputDeliveryMetrics}
+	v.e = v.engine("metrics")
+	v.kg.notAccepted = 1
+	v.cron(900, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	// Mark the persisted evidence so a fresh capture cannot match it.
+	res, err := v.st.DB.Exec(`UPDATE planner_run SET input_snapshot =
+		jsonb_set(input_snapshot, '{delivery-metrics,project}', '"stored-project"')
+		WHERE itsaplan_run_id=900 AND input_snapshot IS NOT NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("marked %d snapshots: %v", n, err)
+	}
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	if len(sends) != 2 || !strings.Contains(sends[1].msg.Parts[0].Text, `"project":"stored-project"`) || v.kg.Executions() != 1 {
+		t.Fatalf("expected accepted resend with stored evidence, got %d sends and %d executions", len(sends), v.kg.Executions())
+	}
+}
+
 func TestPlannerWithoutActionsDropsTriageOutput(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.cron(900, planner.RunPromptPrefix+"smoke")

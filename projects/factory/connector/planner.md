@@ -105,6 +105,10 @@ streak is retained, so disabling decay restores the original policy immediately.
 Migration `HOME-1176_planner_decay_pilots` enabled decay for the three pilots
 and reset the delivery-health breaker
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
+Migration `HOME-1183_delivery_metrics_decay` enables rolling decay for
+`delivery-metrics`. Its first schedule sync also enables decay on a fresh install.
+Each metrics window reports `truncated` when the shared 2000-merge limit omits
+merges from that window. The newest merges take priority.
 FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours.
 To restore the four-run stop for a schedule, run the following as an operator
 with schedule write access and verify the returned row.
