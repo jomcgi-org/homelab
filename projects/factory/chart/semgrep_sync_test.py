@@ -853,3 +853,71 @@ def test_github_client_refuses_redirects():
         server.server_close()
     assert [path for path, _ in seen] == ["/ok", "/start"]
     assert seen[0][1] == "Bearer example"
+
+
+@pytest.mark.parametrize(
+    "method,outcomes,waits",
+    [
+        ("GET", ["timeout", 200], [2]),
+        ("GET", ["disconnect", 200], [2]),
+        ("GET", [503, 502, 500, 200], [2, 4, 8]),
+        ("GET", [503] * 4, [2, 4, 8]),
+        ("GET", [429], []),
+        ("POST", [503], []),
+        ("PATCH", ["disconnect"], []),
+        ("PUT", ["timeout"], []),
+        ("DELETE", [500], []),
+    ],
+)
+def test_request_retries(monkeypatch, method, outcomes, waits):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Event, Thread
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
+    calls = []
+    delays = []
+    finished = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def handle_request(self):
+            outcome = outcomes[len(calls)]
+            calls.append(self.command)
+            if outcome == "disconnect":
+                return
+            if outcome == "timeout":
+                self.send_response(200)
+                self.end_headers()
+                finished.wait(5)
+                return
+            self.send_response(outcome)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = handle_request
+
+    request = module["request"]
+    monkeypatch.setitem(request.__globals__, "sleep", delays.append)
+    monkeypatch.setitem(
+        request.__globals__, "urlopen", lambda req, timeout: urlopen(req, timeout=0.3)
+    )
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            if outcomes[-1] == 200:
+                assert request(url, {}, method) == {}
+            elif isinstance(outcomes[-1], int):
+                with pytest.raises(HTTPError) as exc:
+                    request(url, {}, method)
+                assert exc.value.code == outcomes[-1]
+            else:
+                with pytest.raises((ConnectionError, TimeoutError)):
+                    request(url, {}, method)
+            assert calls == [method] * len(outcomes)
+            assert delays == waits
+        finally:
+            finished.set()
+            server.shutdown()
+            thread.join()
