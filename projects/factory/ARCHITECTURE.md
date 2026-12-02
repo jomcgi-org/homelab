@@ -990,11 +990,28 @@ apply. HOME-416 covers plain lists only, and HOME-436 owns unusual Markdown
 and full CommonMark parsing
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-416#comment-4353)).
 
-The reviewer stores private goal replies on the `factory-reviewer-goal-audit`
+The reviewer stores private goal replies on the `factory-reviewer-goal-audit-shared`
 PVC for 14 days from first receipt. After rollback, keep the PVC, the hourly
 cleanup CronJob and its NetworkPolicy. To retire them, wait until the last
 audit write is at least 14 days old, then confirm that a cleanup run has
 completed successfully before deleting all three resources.
+
+Before syncing, provision a private network filesystem mountable from every
+factory node and writable by UID/GID 65532. Reserve a classless ReadWriteMany
+PV named `factory-reviewer-goal-audit-shared` (at least 1Gi, Retain reclaim
+policy) for the identically named PVC in the factory namespace.
+
+For upgrades, pause reconciliation, stop the reviewer, suspend the old
+cleanup job and wait for running jobs to finish. Copy the old claim's
+contents including hidden files, permissions and timestamps to the new
+volume and verify file checksums before resuming sync. Resume the old
+cleanup job to expire its retained copy. Verify reviewer readiness and
+audit reads and writes on another factory node.
+
+A revert restores the old claim and its cleanup job. Before switching back,
+quiesce both cleanup jobs and the writer and copy the current shared
+contents back to the old claim, verifying as above. The shared PVC, cleanup
+job and isolation policy survive pruning and follow the retirement rule above.
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's

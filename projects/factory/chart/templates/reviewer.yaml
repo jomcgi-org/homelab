@@ -45,7 +45,7 @@ data:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ $name }}-goal-audit
+  name: {{ $name }}-goal-audit-shared
   namespace: {{ $ns }}
   labels:
     {{- include "factory.labels" . | nindent 4 }}
@@ -54,7 +54,9 @@ metadata:
     argocd.argoproj.io/sync-wave: "1"
     {{- include "factory.keep" . | nindent 4 }}
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: {{ $name }}-goal-audit-shared
   resources:
     requests:
       storage: 1Gi
@@ -174,7 +176,7 @@ spec:
         {{- end }}
         - name: goal-audit
           persistentVolumeClaim:
-            claimName: {{ $name }}-goal-audit
+            claimName: {{ $name }}-goal-audit-shared
         {{- if .Values.itsaplan.enabled }}
         - name: itsaplan-key
           secret:

@@ -347,8 +347,14 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
     # fence certificate.
     assert not {"runbook-api", "ate"} & mounts.keys()
 
-    claim = _in(docs, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit")
-    assert claim["spec"]["accessModes"] == ["ReadWriteOnce"]
+    claim = _in(
+        docs, "PersistentVolumeClaim", "factory", "factory-reviewer-goal-audit-shared"
+    )
+    assert claim["spec"]["accessModes"] == ["ReadWriteMany"]
+    assert claim["spec"]["volumeName"] == claim["metadata"]["name"]
+    assert claim["spec"]["storageClassName"] == ""
+    assert not pod.get("nodeSelector")
+    assert not pod.get("affinity", {}).get("nodeAffinity")
     assert claim["spec"]["resources"]["requests"]["storage"] == "1Gi"
     assert _KEEP.items() <= claim["metadata"]["annotations"].items()
     deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
@@ -377,7 +383,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
         if workload["metadata"]["name"] == "factory-reviewer":
             continue
         if workload["kind"] == "CronJob":
-            if workload["metadata"]["name"] == "factory-reviewer-goal-audit":
+            if workload["metadata"]["name"] == "factory-reviewer-goal-audit-shared":
                 continue
             workload = workload["spec"]["jobTemplate"]
         other = workload["spec"]["template"]["spec"]
@@ -470,7 +476,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
 def test_audit_retention_survives_rollback() -> None:
     digest = "sha256:" + "e" * 64
     docs = _render(["reviewer.image.digest=" + digest])
-    name = "factory-reviewer-goal-audit"
+    name = "factory-reviewer-goal-audit-shared"
     claim = _in(docs, "PersistentVolumeClaim", "factory", name)
     job = _in(docs, "CronJob", "factory", name)
     policy = _in(docs, "NetworkPolicy", "factory", name)
@@ -493,11 +499,7 @@ def test_audit_retention_survives_rollback() -> None:
     ]
     assert pod["securityContext"]["runAsUser"] == 65532
     assert pod["securityContext"]["fsGroupChangePolicy"] == "OnRootMismatch"
-    # Placement cannot require a reviewer Pod after rollback.
-    assert (
-        "requiredDuringSchedulingIgnoredDuringExecution"
-        not in pod["affinity"]["podAffinity"]
-    )
+    assert not pod.get("affinity")
     (container,) = pod["containers"]
     assert container["image"].endswith("@" + digest)
     assert container["args"] == ["--prune-goal-audit"]
