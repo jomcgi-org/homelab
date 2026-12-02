@@ -26,3 +26,9 @@ exports_files(
         "//projects/home-cluster/platform/external-secrets:__subpackages__",
     ],
 )
+
+filegroup(
+    name = "vendored_resources",
+    srcs = glob(["resources/**/*.yaml"]),
+    visibility = ["//projects:__pkg__"],
+)

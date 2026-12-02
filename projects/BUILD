@@ -180,3 +180,19 @@ filegroup(
     srcs = glob(["home-cluster/platform/cloudnative-pg/resources/**/*.yaml"]),
     visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
 )
+
+py_test(
+    name = "vendored_crds_test",
+    srcs = ["vendored_crds_test.py"],
+    data = glob(["home-cluster/platform/cloudnative-pg/resources/**/*.yaml"]) + [
+        "home-cluster/platform/cloudnative-pg/application.yaml",
+        "//projects/home-cluster/platform/external-secrets:factory_render_inputs",
+        "//projects/home-cluster/platform/external-secrets:vendored_resources",
+        "@multitool//tools/kustomize",
+    ],
+    env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)

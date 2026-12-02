@@ -22,10 +22,7 @@ spec:
     namespace: cnpg-system
   syncPolicy:
     automated:
-      # Off for the switch from the upstream Helm repository (HOME-814): an
-      # object missing from the new source shows OutOfSync instead of being
-      # deleted. Turn it back on after the switch is verified.
-      prune: false
+      prune: true
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
