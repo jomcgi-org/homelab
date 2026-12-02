@@ -160,7 +160,7 @@ kagent:
       traceRelay:
         enabled: true
         exporter:
-          endpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
+          endpoint: http://otel-collector.otel-collector.svc:4317
           protocol: grpc
         serviceName: kagent-harness
     # kagent reviews the connector's ServiceAccount token under this
