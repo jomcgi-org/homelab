@@ -222,6 +222,44 @@ Job stopped the factory sync three times on 2026-11-26.
 
 [Per-server agents](discord/server-agents.md) designs one persistent Hermes agent per server on ATE, with server-locked memory and per-server tools (HOME-905).
 
+### factory_sql for factory agents
+
+The coder, reviewer and planner agents read factory-db through
+factory-observe's `factory_schema` and `factory_sql` tools, as the
+`factory_reader` login (HOME-1163). The login reads a reviewed allowlist of
+16 tables under row policies that hide unpublished security work. Every view,
+the transcripts, the outbox and the other relations whose links no row rule
+checks are withheld. Three owner-run predicates decide the delivery chain:
+`factory_reader_work_item_visible`, `factory_reader_run_visible` and
+`factory_reader_attempt_visible`. Every policy that follows a work item, run
+or attempt column calls the matching predicate on it
+(`TestEveryLinkUsesTheVisibilityPredicate`). factory-observe refuses calls
+while a readable table lacks its effective restrictive SELECT policy
+(`factory_reader_policy_effective`).
+[Server agents](discord/server-agents.md) has the full rule.
+
+Joe's decisions:
+
+- Planners, triage and coders get the tools
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18471)).
+  The reviewer gets them too, under the embargo
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18472)).
+- Goal-check tasks may call the tools; the goal check does not change
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18490)).
+- The storyboard's per-issue withheld flag moves into factory-db, and row
+  security filters on it, in the follow-up #9106
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18491)).
+- The reviewer may read goal-check reasons in factory-db as untrusted
+  history and never restates them as its own findings
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18586),
+  [PR comment](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7347592266)).
+- The embargo helpers answer only yes or no, by design
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-19628),
+  [PR comment](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7353238372)).
+- The scored reviewer replay runs after rollout
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-19627),
+  [PR comment](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7351567702)).
+
 ### itsaplan
 
 The connector uses separate identities to claim coding work and coordinate issue updates.

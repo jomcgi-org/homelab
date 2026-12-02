@@ -221,10 +221,10 @@ func (f *FactorySQL) db(atespace, database string) (conn, error) {
 //     provision cannot secure;
 //   - no privilege but SELECT on an allowed relation;
 //   - SELECT on an allowed embargo-policy table only while that table has
-//     row security on and the login's embargo policy.
-const FactoryReaderReady = `EXISTS (SELECT 1 FROM pg_catalog.pg_policies
- WHERE schemaname = 'public' AND tablename = 'work_item'
- AND policyname = session_user || '_embargo' AND session_user = ANY (roles))
+//     its effective embargo policy (factory_reader_policy_effective: row
+//     security on, and a RESTRICTIVE policy for SELECT or ALL that binds
+//     only the login and carries the reviewed rule's qual).
+const FactoryReaderReady = `public.factory_reader_policy_effective('public.work_item'::regclass, session_user)
  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
  LEFT JOIN public.factory_reader_relations() AS l
    ON n.nspname = 'public' AND l.relname = c.relname AND l.rule <> 'withheld'
@@ -239,10 +239,7 @@ const FactoryReaderReady = `EXISTS (SELECT 1 FROM pg_catalog.pg_policies
        AND (has_any_column_privilege(c.oid, 'INSERT, UPDATE, REFERENCES')
             OR has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')))
    OR (l.rule = 'embargo policy' AND has_any_column_privilege(c.oid, 'SELECT')
-       AND (NOT c.relrowsecurity
-            OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policies AS p
-                           WHERE p.schemaname = 'public' AND p.tablename = c.relname
-                             AND p.policyname = session_user || '_embargo' AND session_user = ANY (p.roles))))))`
+       AND NOT public.factory_reader_policy_effective(c.oid, session_user))))`
 
 // ErrNotReady refuses a call whose login's row security is not in place
 // on the connection yet.
