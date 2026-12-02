@@ -437,6 +437,10 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 	archive.props[d13].ConfirmedAt = archive.props[d13].PostedAt.Add(24 * time.Hour)
 	v.joeDecides(archive, 14, "HOME-14", "note", "Generated text.", "My actual words.")
 	archive.msgs["14"].Content = "My actual words."
+	// Simulate a note verified by the old connector before its comment succeeded.
+	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET verified_at=now(),joe_words=new_value WHERE message_id='14'`); err != nil {
+		t.Fatal(err)
+	}
 	v.tick(v.e)
 	v.due()
 	v.tick(v.e)

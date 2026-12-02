@@ -48,8 +48,8 @@ planner exception. Logs come later, from the read-only factory MCP (HOME-504).
 indexed runs pass, taken in rank order, pins included. The queue is the
 last admission check, so only a run that passes every other check, start
 date and blockers included, takes a place. A run whose issue is not
-indexed yet, or that is due within the due window, is never held by the
-queue. An index with no ranking, or refreshed more than 24 h ago, turns the
+indexed yet is never held by the queue. The last saved ranking applies
+until replaced. An index with no ranking turns the
 queue off ([admission order](admission-order.md)).
 
 **Joe's decisions.** Joe sets a priority, pins a rank (a position, `top`
