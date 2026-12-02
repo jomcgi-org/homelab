@@ -37,4 +37,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 7301db9ad0ccef9d08869fc8c9905761855aa9782cfc7b7f531c9d9b5bad66f3
+integrity: 63f08263e483e354ab7a35d7cbb290a1360b1fb1a70b1e3d15a580b044ba3f87
