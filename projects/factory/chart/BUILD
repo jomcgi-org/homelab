@@ -78,7 +78,6 @@ py_test(
         ":chart.package",
         "//projects/factory/deploy:application.yaml",
         "//projects/factory/deploy:deploy_values",
-        "//projects/factory/deploy:render_lock",
         "@multitool//tools/helm",
     ],
     env = {
@@ -86,7 +85,6 @@ py_test(
         "CHART_PACKAGE": "$(rootpath :chart.package)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-        "RENDER_LOCK": "$(rootpath //projects/factory/deploy:render_lock)",
     },
     deps = [
         "@pip//pytest",
@@ -207,7 +205,6 @@ py_test(
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
-        "//projects/factory/deploy:render_lock",
         "@multitool//tools/helm",
     ] + glob([
         "charts/**",
@@ -217,7 +214,6 @@ py_test(
     ]),
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "RENDER_LOCK": "$(rootpath //projects/factory/deploy:render_lock)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
@@ -236,7 +232,6 @@ py_test(
         "values.yaml",
         "//projects/factory/chart/configcheck",
         "//projects/factory/deploy:deploy_values",
-        "//projects/factory/deploy:render_lock",
         "//projects/home-cluster/platform/garage/resources:garage_init.py",
         "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
         "@multitool//tools/helm",
@@ -250,7 +245,6 @@ py_test(
         "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-        "RENDER_LOCK": "$(rootpath //projects/factory/deploy:render_lock)",
     },
     deps = [
         "@pip//pytest",

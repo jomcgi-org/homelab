@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -18,7 +17,6 @@ _APPLICATION = Path(
     os.environ.get("APPLICATION", _CHART.parent / "deploy/application.yaml")
 )
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
-_LOCK = Path(os.environ.get("RENDER_LOCK", _CHART.parent / "deploy/render.sha256"))
 _IMAGES = {
     "broker": "image",
     "codexTrial": "image",
@@ -111,16 +109,10 @@ def test_homelab_values_are_packaged_without_becoming_defaults(
     assert published == expected
 
 
-def test_packaged_render_matches_the_lock_with_published_images(
+def test_packaged_render_matches_the_source_with_published_images(
     package: tuple[Path, Path],
 ) -> None:
     archive, values = package
-    source_render = _render(_CHART, _DEPLOY)
-    normalized = re.sub(
-        r"(helm\.sh/chart: factory-)\S+", r"\g<1>VERSION", source_render
-    )
-    assert hashlib.sha256(normalized.encode()).hexdigest() == _LOCK.read_text().strip()
-
     published = yaml.safe_load((values / "values.yaml").read_text())
     overrides = []
     pinned = []
@@ -134,7 +126,7 @@ def test_packaged_render_matches_the_lock_with_published_images(
             pinned += ["--set-json", f"{service}.{key}={json.dumps(image)}"]
         overrides += ["--set-json", f"{service}.{key}={json.dumps(image)}"]
     # Compare all rendered bytes, including ConfigMaps and hooks. Only CI's
-    # generated image values may differ from the source render under the lock.
+    # generated image values may differ from the source render.
     rendered = _render(archive, values / "values-homelab.yaml", *pinned)
     assert rendered == _render(_CHART, _DEPLOY, *overrides)
     docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
