@@ -65,7 +65,9 @@ find prompt tells the agent to use it. The harness works without it.
 
 One record per verified finding. The fingerprint is
 `intsec:<file>:<function>:<bug-class>`, set only by `fingerprint` in
-`intsec_harness/pipeline.py`. The find agent names the enclosing function.
+`intsec_harness/pipeline.py`. The find agent names the enclosing function,
+and `fingerprint()` keeps its bare name: `Server.Serve`, `(*Server).Serve`
+and `Serve` all give `Serve`.
 Top-level code, a non-code file or a name that is not a plain identifier
 gives `-`. The bug classes are in
 `intsec_harness/prompts.py`.
@@ -100,7 +102,10 @@ flowchart LR
   github.com, with no credential, for the clone. The image holds Python, the
   Go release that `go.mod` names (pinned by sha256) and a Go module proxy
   directory built from `go.sum` (`projects/factory/harness/claude/toolchain.bzl`).
-  `audit.sh` fills the module cache from that directory with no network.
+  `audit.sh` fills the module cache from that directory with no network,
+  then runs with `GOPROXY=off` and `-mod=readonly`. It checks the image's
+  Go release against `go.mod` and the cache against `go.sum`; a mismatch
+  goes into the envelope, and the run comment names it as a stale image.
   **Rebuild the image, and bump the deployed digest, when `go.sum` changes.**
   With an older image, a reproduction that needs a newer module fails, so its
   finding does not verify. The harness loads no trailofbits skills

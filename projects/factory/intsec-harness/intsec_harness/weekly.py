@@ -53,6 +53,9 @@ _EXACT = {
     "subsystem",
 }
 _RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+# What audit.sh found wrong with the image's tools. The job prints each as
+# fixed text, so a stale image never reads as a clean run.
+TOOLCHAIN_PROBLEMS = ("go-version", "module-cache")
 # The diff passes start here when the job has no last audited commit.
 FIRST_RUN_WINDOW = "7.days.ago"
 
@@ -152,6 +155,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--skills-dir")
     p.add_argument("--no-skills", action="store_true")
     p.add_argument("--no-mandoline", action="store_true")
+    p.add_argument(
+        "--toolchain-problem",
+        action="append",
+        default=[],
+        choices=TOOLCHAIN_PROBLEMS,
+        help="a problem audit.sh found with the image's tools",
+    )
     return p
 
 
@@ -222,6 +232,8 @@ def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> i
             "base": base,
             "head": head,
             "subsystem": args.subsystem,
+            "toolchain_ok": not args.toolchain_problem,
+            "toolchain_problems": sorted(set(args.toolchain_problem)),
         },
         list(records.values()),
     )

@@ -36,15 +36,25 @@ export GOPATH="$HOME/.cache/intsec-go"
 export GOMODCACHE="$GOPATH/pkg/mod"
 export GOTOOLCHAIN=local
 export CGO_ENABLED=0
+export GOFLAGS=-mod=readonly
 
+# A stale image must not read as a clean run: each problem goes into the
+# envelope, and the job names it in the run comment.
+problems=()
+want="$(awk '$1 == "go" { print $2; exit }' "$repo/go.mod")"
+if [[ "$(go env GOVERSION)" != "go$want" ]]; then
+	echo "audit.sh: the image has $(go env GOVERSION); go.mod names go$want" >&2
+	problems+=(go-version)
+fi
 # The reproductions run with GOPROXY=off, so the module cache must hold every
 # module first. The image's proxy directory is built from go.sum; a module
-# that is newer than the image stays missing, and only a reproduction that
-# needs it fails. It never adds a record.
-if ! (cd "$repo" && GOPROXY=file:///opt/go-proxy GOSUMDB=off GOFLAGS=-mod=mod go mod download >&2); then
-	echo "audit.sh: the Go module cache is incomplete; the image predates go.sum" >&2
-fi
+# newer than the image stays missing, and a reproduction that needs it fails.
+(cd "$repo" && GOPROXY=file:///opt/go-proxy GOSUMDB=off go mod download >&2) || true
 export GOPROXY=off
+if ! (cd "$repo" && go mod download >&2); then
+	echo "audit.sh: the image's module proxy does not cover go.sum" >&2
+	problems+=(module-cache)
+fi
 
 args=(--repo "$repo" --subsystem "$subsystem" --known "$known" --model "$model" --no-skills)
 if [[ "$base" != "-" ]]; then
@@ -52,6 +62,9 @@ if [[ "$base" != "-" ]]; then
 fi
 for root in "$@"; do
 	args+=(--diff-root "$root")
+done
+for problem in "${problems[@]}"; do
+	args+=(--toolchain-problem "$problem")
 done
 # Not -I: the package is in this directory.
 cd "$here"

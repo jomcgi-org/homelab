@@ -464,8 +464,11 @@ def test_dirty_skills_cache_is_fetched_again(tmp_path, monkeypatch):
 
 
 def test_function_part_is_stable():
-    assert pipeline.function_part("Client.Do") == "Client.Do"
-    assert pipeline.function_part(" greet() ") == "greet"
-    for raw in (None, "", "-", "top level", "a/b", "x" * 200, "f(x)"):
+    # One function, named three ways, keeps one key.
+    for raw in ("Server.Serve", "(*Server).Serve", "Serve", " Serve() "):
+        assert pipeline.function_part(raw) == "Serve"
+        assert pipeline.fingerprint("a.go", raw, "authz") == "intsec:a.go:Serve:authz"
+    assert pipeline.function_part("Client.Do") == "Do"
+    for raw in (None, "", "-", "top level", "a/b", "x" * 200, "f(x)", "pkg.(x)"):
         assert pipeline.function_part(raw) == pipeline.NO_FUNCTION
-    assert pipeline.fingerprint("a.go", "-", "authz") == "intsec:a.go:-:authz"
+    assert pipeline.fingerprint("a.go", None, "authz") == "intsec:a.go:-:authz"
