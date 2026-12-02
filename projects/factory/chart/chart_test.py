@@ -3821,9 +3821,14 @@ def test_observe_runs_factory_sql_with_the_callers_login() -> None:
             "bosun-gloves-reader-db",
         ),
     ):
-        assert volumes[volume]["secret"] == {"secretName": secret, "optional": True}
+        assert volumes[volume]["secret"] == {
+            "secretName": secret,
+            "optional": True,
+            "items": [{"key": "DATABASE_URL", "path": "DATABASE_URL"}],
+        }
         mount = mounts[volume]
         assert "subPath" not in mount
+        assert mount["readOnly"] is True
         assert env[name]["value"] == mount["mountPath"] + "/DATABASE_URL"
     assert env["GLOVES_OFF_ATESPACES"]["value"] == "discord-unsafe"
     assert env["FACTORY_SQL_HOST"]["value"] == "factory-db-ro.factory-db.svc"

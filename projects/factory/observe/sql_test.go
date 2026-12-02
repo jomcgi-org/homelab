@@ -196,6 +196,7 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 		{Database: db, Query: `SELECT repeat('x', 900000000)`},
 		{Database: db, Query: `SELECT length(pg_catalog.LPAD('x', 900000000))`},
 		{Database: db, Query: `SELECT "rpad" ('x', 900000000)`},
+		{Database: db, Query: `SELECT repeat/* a comment */('x', 900000000)`},
 	} {
 		if _, err := f.SQL(ctx, homelabAtespace, a); !errors.As(err, &pe) {
 			t.Errorf("%+v: %v", a, err)
