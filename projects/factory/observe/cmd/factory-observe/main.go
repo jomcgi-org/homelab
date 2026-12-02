@@ -134,10 +134,10 @@ func run(log *slog.Logger) error {
 	// factory_schema and factory_sql are on when the normal agent's read-all
 	// login is set (HOME-1170). The gloves-off agent's atespaces read with
 	// their own login, which row security does not filter (HOME-938).
-	if dsn := os.Getenv("FACTORY_SQL_DATABASE_URL"); dsn != "" {
+	if urlFile := os.Getenv("FACTORY_SQL_DATABASE_URL_FILE"); urlFile != "" {
 		databases := list("FACTORY_SQL_DATABASES")
 		if len(databases) == 0 {
-			return errorString("FACTORY_SQL_DATABASES is required with FACTORY_SQL_DATABASE_URL")
+			return errorString("FACTORY_SQL_DATABASES is required with FACTORY_SQL_DATABASE_URL_FILE")
 		}
 		for _, refused := range observe.RefusedDatabases {
 			if contains(databases, refused) {
@@ -146,13 +146,13 @@ func run(log *slog.Logger) error {
 		}
 		host := os.Getenv("FACTORY_SQL_HOST")
 		reader.SQL = &observe.FactorySQL{
-			Normal:             &observe.FactoryDB{BaseURL: dsn, Host: host},
+			Normal:             &observe.FactoryDB{URLFile: urlFile, Host: host},
 			GlovesOffAtespaces: list("GLOVES_OFF_ATESPACES"),
 			Databases:          databases,
 		}
 		defer reader.SQL.Normal.Close()
-		if g := os.Getenv("FACTORY_SQL_GLOVES_OFF_DATABASE_URL"); g != "" {
-			reader.SQL.GlovesOff = &observe.FactoryDB{BaseURL: g, Host: host}
+		if g := os.Getenv("FACTORY_SQL_GLOVES_OFF_DATABASE_URL_FILE"); g != "" {
+			reader.SQL.GlovesOff = &observe.FactoryDB{URLFile: g, Host: host}
 			defer reader.SQL.GlovesOff.Close()
 		}
 	}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -46,7 +48,10 @@ INSERT INTO bosun_request(guild_id,channel_id,message_id,author_id,title,descrip
 INSERT INTO codex_call(id,atespace,session_id,actor_uid,started_at) VALUES
  (1,'factory-r-homelab','s','u','2026-12-01T10:05:00Z'),(2,'factory-r-homelab','s','u','2026-12-01T20:05:00Z');
 INSERT INTO codex_usage(call_id,response_id,input_tokens,cached_input_tokens,output_tokens) VALUES
- (1,'r1',1000,460,5),(2,'r2',1000,920,5);`); err != nil {
+ (1,'r1',1000,460,5),(2,'r2',1000,920,5);
+CREATE TABLE big_text (name text PRIMARY KEY, v text NOT NULL);
+INSERT INTO big_text VALUES ('3k', repeat('x', 3000)), ('5k', repeat('x', 5000)),
+ ('100k', repeat('x', 100000)), ('16m', repeat('x', 16 << 20));`); err != nil {
 		t.Fatal(err)
 	}
 	var name string
@@ -156,7 +161,7 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 	}
 	// pgtest's database is SQL_ASCII, where left() counts bytes, so this
 	// cut uses ASCII; factory-db's databases are UTF8.
-	out, err = f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT g, repeat('x', 3000) AS "big ""one""" FROM generate_series(1, 9) g`, Limit: 3})
+	out, err = f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT g, (SELECT v FROM big_text WHERE name = '3k') AS "big ""one""" FROM generate_series(1, 9) g`, Limit: 3})
 	if err != nil || len(out.Rows) != 3 || !out.Truncated || out.Rows[0][0] != "1" ||
 		out.Rows[0][1] != strings.Repeat("x", MaxSQLCell)+"…[cut]" || out.Columns[1] != `big "one"` {
 		t.Fatalf("capped = %+v, %v", out, err)
@@ -172,7 +177,7 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 		t.Fatalf("join = %+v, %v", out, err)
 	}
 	// A 16 MiB value is cut on the server, never read whole.
-	out, err = f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT repeat('x', 16 << 20)::bytea AS b`})
+	out, err = f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT v::bytea AS b FROM big_text WHERE name = '16m'`})
 	if err != nil || len(out.Rows[0][0].(string)) > 3*MaxSQLCell {
 		t.Fatalf("large cell = %d, %v", len(out.Rows), err)
 	}
@@ -187,6 +192,10 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 		{Database: "postgres", Query: `SELECT 1`},
 		{Database: ArchiveDatabase, Query: `SELECT 1`},
 		{Database: "itsaplan", Query: `SELECT 1`},
+		// They allocate a string as long as their argument.
+		{Database: db, Query: `SELECT repeat('x', 900000000)`},
+		{Database: db, Query: `SELECT length(pg_catalog.LPAD('x', 900000000))`},
+		{Database: db, Query: `SELECT "rpad" ('x', 900000000)`},
 	} {
 		if _, err := f.SQL(ctx, homelabAtespace, a); !errors.As(err, &pe) {
 			t.Errorf("%+v: %v", a, err)
@@ -206,7 +215,7 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 		}
 	}
 	// PostgreSQL's error text is capped: a cast error can echo a large value.
-	if _, err := f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT repeat('x', 5000)::int`}); !errors.As(err, &se) ||
+	if _, err := f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT v::int FROM big_text WHERE name = '5k'`}); !errors.As(err, &se) ||
 		len(se.Message) > maxSQLError+len("…[cut]") {
 		t.Errorf("long error = %d bytes, %v", len(se.Message), err)
 	}
@@ -214,7 +223,7 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 	// falls out of step. The read deadline ends the call, and the next call
 	// gets a new connection.
 	start := time.Now()
-	if _, err := f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT repeat('x', 100000)::int`}); err == nil || time.Since(start) > 15*time.Second {
+	if _, err := f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT v::int FROM big_text WHERE name = '100k'`}); err == nil || time.Since(start) > 15*time.Second {
 		t.Errorf("huge error = %v after %s", err, time.Since(start))
 	}
 	if got := titles(t, f, homelabAtespace, db, `SELECT 'after'`); strings.Join(got, ",") != "after" {
@@ -223,6 +232,32 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 	f.Timeout = 200 * time.Millisecond
 	if _, err := f.SQL(ctx, homelabAtespace, SQLArgs{Database: db, Query: `SELECT pg_sleep(2)`}); !errors.As(err, &se) || !strings.Contains(se.Message, "statement timeout") {
 		t.Errorf("timeout: %v", err)
+	}
+}
+
+// TestFactorySQLReadsTheLoginFileWhenItAppears covers a pod that starts
+// before factory-db-setup fills the login Secret: calls fail until the
+// mounted file holds a connection string, then work without a restart.
+func TestFactorySQLReadsTheLoginFileWhenItAppears(t *testing.T) {
+	f, db := factorySQL(t)
+	file := filepath.Join(t.TempDir(), "DATABASE_URL")
+	f.Normal = &FactoryDB{URLFile: file, ReadTimeout: 5 * time.Second}
+	t.Cleanup(f.Normal.Close)
+	var pe *ParamError
+	if _, err := f.SQL(context.Background(), homelabAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.As(err, &pe) {
+		t.Fatalf("no file: %v", err)
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SQL(context.Background(), homelabAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.As(err, &pe) {
+		t.Fatalf("empty file: %v", err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(f.GlovesOff.BaseURL, "bosun_gloves_reader@", "bosun_reader@", 1)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(t, f, homelabAtespace, db, `SELECT title FROM bosun_request`); strings.Join(got, ",") != "Normal request" {
+		t.Fatalf("after the file appears = %v", got)
 	}
 }
 

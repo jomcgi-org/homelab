@@ -18,6 +18,8 @@
 -- (templates/discord-requests.yaml, templates/discord-server-agents.yaml), so
 -- every row is homelab today. The marker keeps that true if that changes;
 -- bosun-requests must then set agent from the caller's verified atespace.
+-- The same filter must then also cover request_status (bosun-requests) and
+-- the connector's copies of a request's text: its work_item and HOME issue.
 ALTER TABLE public.bosun_request
     ADD COLUMN agent text NOT NULL DEFAULT 'homelab' CHECK (agent IN ('homelab', 'gloves-off'));
 
