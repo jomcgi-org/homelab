@@ -1,8 +1,11 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "reviewer_lib",
-    srcs = ["main.go"],
+    srcs = [
+        "main.go",
+        "wake.go",
+    ],
     importpath = "github.com/jomcgi/homelab/projects/factory/reviewer/cmd/reviewer",
     visibility = ["//visibility:private"],
     deps = [
@@ -13,6 +16,7 @@ go_library(
         "//projects/factory/reviewer/metrics",
         "//projects/factory/reviewer/review",
         "//projects/factory/taskpin",
+        "@com_github_lib_pq//:pq",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/collectors",
         "@com_github_prometheus_client_golang//prometheus/promhttp",
@@ -28,4 +32,11 @@ go_binary(
     name = "reviewer",
     embed = [":reviewer_lib"],
     visibility = ["//projects/factory/reviewer:__subpackages__"],
+)
+
+go_test(
+    name = "reviewer_test",
+    srcs = ["wake_test.go"],
+    embed = [":reviewer_lib"],
+    deps = ["@com_github_lib_pq//:pq"],
 )

@@ -35,6 +35,13 @@ spec:
               protocol: TCP
     {{- end }}
   egress:
+    {{- if .Values.reviewer.githubStateWakeups }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-db
+            cnpg.io/cluster: factory-db
+      toPorts: [{ports: [{port: "5432", protocol: TCP}]}]
+    {{- end }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
