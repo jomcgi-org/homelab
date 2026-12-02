@@ -9,11 +9,12 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   broker rejects unknown config keys. A PR that adds a chart field or broker
   setting does not also set it in deploy values; the values follow CI's
   chart write-back (#7852 then #7853, #7913 then #7915).
-- **Render diff.** pr-checks posts a "Helm Manifest Diff" comment
-  (`bazel/helm/ci-diff-manifests.sh`) with the change to the factory render
-  that ArgoCD applies. It replaces the committed `deploy/render.sha256`
+- **Render diff.** A change to a chart template or to deploy values changes
+  what the cluster runs. Name what changes from the chart and values diff,
+  and check the PR says the same. For people, pr-checks posts the rendered
+  change in a "Helm Manifest Diff" comment (`bazel/helm/ci-diff-manifests.sh`),
+  which replaces the committed `deploy/render.sha256`
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1314#comment-19857)).
-  Name what changes from that diff, and check the PR says the same.
 - **Connector state.** Every new external call checks the writer epoch
   first, records its attempt before sending and is idempotent by message ID.
   A new itsaplan or GitHub read on the dispatch path treats 401 and 403 as

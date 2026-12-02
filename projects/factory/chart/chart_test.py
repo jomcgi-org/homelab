@@ -66,7 +66,7 @@ def _render(
     else:
         # These tests describe the factory without its reviewer, which
         # reviewer_test.py covers, or the Discord bot, which the discord
-        # tests below turn on; the deploy render lock covers all of them.
+        # tests below turn on.
         argv += [
             "--set",
             "reviewer.enabled=false",
