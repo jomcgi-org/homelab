@@ -12,6 +12,7 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 | `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata and summit names by walk ID, and publishes the hill index. |
 | `hikes-refresh` | `40 1-23/2 * * *`, wave 1 | Replaces each walk's daylight hours from met.no. |
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
+| `hikes-roadworks` | `15 3,15 * * *`, wave 1 | Publishes the nightly SRWR export to Garage `roadworks` (HOME-1123). |
 
 ## Activation (HOME-477)
 
@@ -118,10 +119,19 @@ The hub is retired (HOME-262), so its Hikes schedules no longer run.
 
 The readers then keep the last generation in R2, and the hikes page shows it as stale. To put the connector back on a direct key, clear `config.hikesManifestBucket` and `config.hikesManifestKey`.
 
-The offline roadworks replay uses the nightly SRWR disruptions export, credited
+## Roadworks
+
+The `hikes-roadworks` job reads the nightly SRWR disruptions export, credited
 to the Scottish Road Works Commissioner under the [Open Government Licence
 v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
-Run the Hikes image with argument `roadworks`, a read-only
-`/input/CurrentActivities.csv`, and RFC 3339 export and replay clocks in
-`SRWR_SOURCE_MODIFIED_AT` and `SRWR_COLLECTED_AT`. The result is
-`/tmp/roadworks.json`. The chart omits the schedule by default.
+The export needs no credential. `downloads.srwr.scot` redirects to a signed
+blob URL on `srwrexport.blob.core.windows.net`; the job logs neither URL.
+The blob's `Last-Modified` time is the source clock and the job's start is the
+collection clock. The job writes the schema-v1 snapshot as `latest.json` in
+Garage bucket `roadworks`. It takes no writer lock: no other job writes that
+bucket. The `factory-public` release mirrors it to
+`https://factory-data.jomcgi.dev/roadworks/latest.json`.
+
+SRWR publishes the export at about 01:20 UTC. The 15:15 run is a retry: the
+connector drops road notes when the source clock is 36 hours old. To stop the
+job, set `roadworks.enabled: false`. R2 keeps the last snapshot.

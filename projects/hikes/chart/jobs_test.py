@@ -45,9 +45,9 @@ def assert_no_r2(result, documents):
         for d in documents
         if d["kind"] == "OnePasswordItem"
     } == {"ghcr-imagepull-secret": "vaults/k8s-homelab/items/ghcr-read-permissions"}
-    assert [d["metadata"]["name"] for d in documents if d["kind"] == "Secret"] == [
-        "hikes-hikes-s3"
-    ]
+    assert sorted(
+        d["metadata"]["name"] for d in documents if d["kind"] == "Secret"
+    ) == ["hikes-hikes-s3", "hikes-roadworks-s3"]
     for policy in (d for d in documents if d["kind"] == "CiliumNetworkPolicy"):
         for rule in policy["spec"].get("egress", []):
             assert "toCIDR" not in rule and "toEntities" not in rule
@@ -71,7 +71,10 @@ def test_writer_schedules_and_credentials():
     }
     # The factory-public release mirrors the bucket (HOME-492). This
     # namespace holds no R2 credential and runs no mirror.
-    assert claims == {"hikes-hikes-s3": ("hikes", "readwrite")}
+    assert claims == {
+        "hikes-hikes-s3": ("hikes", "readwrite"),
+        "hikes-roadworks-s3": ("roadworks", "readwrite"),
+    }
     assert_no_r2(result, documents)
     crons = {d["metadata"]["name"]: d for d in documents if d["kind"] == "CronJob"}
     # HOME-477 turned the writers on. They sync in wave 1, after the bootstrap.
@@ -79,6 +82,7 @@ def test_writer_schedules_and_credentials():
         "hikes-catalogue": False,
         "hikes-refresh": False,
         "hikes-prune": False,
+        "hikes-roadworks": False,
     }
     assert all(
         d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "1"
@@ -166,38 +170,36 @@ def test_seed_url_must_be_https():
     raise AssertionError("an http seed URL rendered")
 
 
-def test_roadworks_replay_is_opt_in():
-    _, default = render()
-    assert all(d["metadata"]["name"] != "hikes-roadworks" for d in default)
-    _, enabled = render(
-        "roadworks.enabled=true",
-        "roadworks.exportClaim=srwr-test",
-        "roadworks.sourceModifiedAt=2026-10-01T01:00:00Z",
-        "roadworks.collectedAt=2026-10-01T02:00:00Z",
-    )
+def test_roadworks_collects_the_nightly_export():
+    _, documents = render()
     cron = next(
         d
-        for d in enabled
+        for d in documents
         if d["kind"] == "CronJob" and d["metadata"]["name"] == "hikes-roadworks"
     )
-    container = pod_of(cron)["containers"][0]
+    assert cron["spec"]["schedule"] == "15 3,15 * * *"
+    pod = pod_of(cron)
+    container = pod["containers"][0]
     assert container["args"] == ["roadworks"]
-    assert {entry["name"]: entry["value"] for entry in container["env"]} == {
-        "SRWR_SOURCE_MODIFIED_AT": "2026-10-01T01:00:00Z",
-        "SRWR_COLLECTED_AT": "2026-10-01T02:00:00Z",
+    # Only the roadworks bucket key; no hikes key and no writer lock.
+    assert {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"]} == {
+        "hikes-roadworks-s3"
     }
-    volumes = {v["name"]: v for v in pod_of(cron)["volumes"]}
-    assert volumes["export"]["persistentVolumeClaim"] == {
-        "claimName": "srwr-test",
-        "readOnly": True,
+    assert all(v["name"] != "writer-lock" for v in pod["volumes"])
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "CiliumNetworkPolicy"
+        and "hikes-roadworks" in d["metadata"]["name"]
+    )
+    fqdns = {
+        name["matchName"]
+        for rule in policy["spec"]["egress"]
+        for name in rule.get("toFQDNs", [])
     }
-    assert {
-        "name": "export",
-        "mountPath": "/input/CurrentActivities.csv",
-        "subPath": "CurrentActivities.csv",
-        "readOnly": True,
-    } in container["volumeMounts"]
-    assert volumes["tmp"]["emptyDir"]["sizeLimit"] == "8Mi"
+    assert fqdns == {"downloads.srwr.scot", "srwrexport.blob.core.windows.net"}
+    _, off = render("roadworks.enabled=false")
+    assert all(d["metadata"]["name"] != "hikes-roadworks" for d in off)
 
 
 def egress_fqdns(documents, name):
