@@ -3605,6 +3605,39 @@ func TestCIStatusRoundNamesFailingTargetsAndTests(t *testing.T) {
 	}
 }
 
+func TestCIContentScanNamesOnlyThisPRsFiles(t *testing.T) {
+	ci := &fakeCILogs{failures: buildbuddy.Parse(
+		"error: 'projects/a/admission.yaml': 1Password vault item path\n" +
+			"error: 'projects/b/not-in-pr.yaml': cluster node name\n" +
+			"error: 'commit " + strings.Repeat("c", 40) + "': private IPv4 address\n")}
+	v := ciEnv(t, ci)
+	v.gh.mu.Lock()
+	v.gh.files = map[int][]github.PullRequestFile{1: {{Path: "projects/a/admission.yaml"}}}
+	v.gh.mu.Unlock()
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	if n := len(v.rounds()); n != 1 {
+		t.Fatalf("rounds = %d, want one", n)
+	}
+	text := v.lastSendText()
+	for _, want := range []string{
+		`Content scan: "projects/a/admission.yaml" contains "1Password vault item path"`,
+		`Content scan: "commit ` + strings.Repeat("c", 40) + `" contains "private IPv4 address"`,
+		"bazel/tools/ci/pr_content_scan.py",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("round prompt lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "not-in-pr") || strings.Contains(text, "names no failing target") {
+		t.Fatalf("round prompt = %s, want only this PR's paths", text)
+	}
+	var recorded int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM delivery_read WHERE operation = 'ci-pr-files'`).Scan(&recorded); err != nil || recorded != 1 {
+		t.Fatalf("recorded %d: %v", recorded, err)
+	}
+}
+
 func TestCILogReadFailureStillStartsTheRound(t *testing.T) {
 	ci := &fakeCILogs{err: &buildbuddy.Error{Class: "status_401", Err: errors.New("unauthorized")}}
 	v := ciEnv(t, ci)
