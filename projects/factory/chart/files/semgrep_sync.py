@@ -111,6 +111,9 @@ def snapshot(get, deployment, deployment_id):
                     or row.get("triage_state", "").lower() == "ignored"
                 )
                 if not closed and status not in ("open", "reopened"):
+                    # Another state (for example reviewing or fixing): keep
+                    # the issue as it is, and keep it out of the missing pass.
+                    result[f"{product}/{finding_id}"] = (None, None, None)
                     continue
                 severity = row.get("severity", "").lower().removeprefix("severity_")
                 qualifies = (
@@ -233,6 +236,9 @@ def reconcile(findings, plan, alert, outbox):
             issues[key] = issue
     drain(outbox, issues, alert)
     for key, (closed, fields, description) in findings.items():
+        if closed is None:
+            counts["unchanged"] += 1
+            continue
         issue = issues.get(key)
         desired = {"title": f"Semgrep {key}", "description": description}
         if issue is None:
@@ -282,8 +288,8 @@ def reconcile(findings, plan, alert, outbox):
             counts["unchanged"] += 1
     # The findings API omits removed findings (deleted files or rules), and the
     # snapshot skips open findings that no longer qualify. Close the owned open
-    # issues of those findings. A product with no rows at all is skipped, so an
-    # empty API answer cannot close every issue of that product.
+    # issues of those findings. A product with no rows in the snapshot is
+    # skipped, so an empty API answer cannot close every issue of that product.
     products = {key.split("/", 1)[0] for key in findings}
     for key, issue in issues.items():
         if key in findings or key.split("/", 1)[0] not in products:
