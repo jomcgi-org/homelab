@@ -41,7 +41,11 @@ py_test(
 
 exports_files(
     ["network-policy.yaml"],
-    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
+    visibility = [
+        # reviewer_test.py checks Garage admits the goal audit clients.
+        "//projects/factory/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
+    ],
 )
 
 # The image audit renders this directory with kustomize

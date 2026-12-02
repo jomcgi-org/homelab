@@ -992,11 +992,31 @@ apply. HOME-416 covers plain lists only, and HOME-436 owns unusual Markdown
 and full CommonMark parsing
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-416#comment-4353)).
 
-The reviewer stores private goal replies on the `factory-reviewer-goal-audit`
-PVC for 14 days from first receipt. After rollback, keep the PVC, the hourly
-cleanup CronJob and its NetworkPolicy. To retire them, wait until the last
-audit write is at least 14 days old, then confirm that a cleanup run has
-completed successfully before deleting all three resources.
+The reviewer stores private goal replies and goal task indexes for 14 days
+from first receipt. `reviewer.goalAudit.storage` selects the store
+([HOME-1160](https://factory-plan.jomcgi.dev/factory/issue/HOME-1160)):
+
+- `local`: the `factory-reviewer-goal-audit` RWO volume. It pins the
+  reviewer to the volume's node.
+- `mirror` (migration): the volume stays the source, and the reviewer also
+  writes each record to the `factory-reviewer-goal-audit` Garage bucket. In
+  the background it copies what the bucket lacks, at start and then every
+  hour, and logs `goal audit copy: volume records=N ...; bucket records=N
+  ...`. The copy retries every minute while the key is missing and never
+  blocks startup or a goal check.
+- `bucket`: the bucket alone, through a Garage claim. The reviewer has no
+  volume and runs on any node. It prunes the bucket every hour.
+
+Object keys and retention are in `reviewer/review/audit_bucket.go`. The
+reviewer prunes the bucket hourly by each object's first receipt time.
+garage-init (`home-cluster/platform/garage/resources/garage_init.py`,
+`LIFECYCLE`) also deletes objects at 14 days from first receipt every 10
+minutes and sets a lifecycle rule as a backstop, so retention holds after a
+chart rollback removes the reviewer's prune. A missing bucket key fails
+goal checks as unavailable and never stops the reviewer. After rollback, keep the PVC, the hourly cleanup CronJob and its
+NetworkPolicy. To retire them, wait until the last audit write is at least
+14 days old, then confirm that a cleanup run has completed successfully
+before deleting all three resources.
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's
