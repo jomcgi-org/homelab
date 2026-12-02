@@ -229,6 +229,12 @@ after the rollback identity and permission checks pass.
   `POST /issues/<id>/links` (`targetIssueId`, `kind`: `blocks`,
   `blocked_by`, `relates`, `duplicates`).
 
+For open issues delegated to the retired `homelab-codex` user, check the
+current run before changing the delegate. A claimed run can finish under
+its original identity. For tickets returned to Backlog, triage the work
+and set `delegateUserId` to the `task-agent` user ID when the ticket is
+ready and has no active run. Verify the resulting run on the issue.
+
 Set `delegateUserId` to the user ID of `task-agent` to start a coding run
 with the ticket's current content. Use this delegate across providers. The
 factory binding selects the kagent Agent for the run. Complete the ticket
