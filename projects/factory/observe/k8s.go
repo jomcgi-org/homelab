@@ -57,6 +57,8 @@ type Reader struct {
 	// TriageDB reads the triage index and audit; nil leaves the triage tool
 	// out.
 	TriageDB *sql.DB
+	// CI reads BuildBuddy logs; nil leaves the ci_log tool out.
+	CI *CI
 }
 
 // K8sGet reads one object of an allowlisted kind, or lists them.

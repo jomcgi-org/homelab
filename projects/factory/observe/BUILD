@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "observe",
     srcs = [
+        "ci.go",
         "k8s.go",
         "kube.go",
         "mcp.go",
@@ -20,6 +21,7 @@ go_library(
 go_test(
     name = "observe_test",
     srcs = [
+        "ci_test.go",
         "observe_test.go",
         "triage_test.go",
     ],

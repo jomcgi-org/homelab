@@ -6,6 +6,9 @@ planner's index and action audit in factory_connector (HOME-386) with
 factory_observe (factory-observe-db, filled by factory-db-setup), a login
 that may only SELECT triage_index, triage_action and the triage_run view.
 The Secret is optional: without it the tool is left out.
+ci_log reads BuildBuddy CI logs (HOME-566) when observe.buildbuddy.enabled
+is set; it uses connector.buildbuddy's host and 1Password item, and only
+this pod and the connector mount the key.
 
 Callers are the actors of the routed server agents and of the gloves-off
 agent (toolsFrom), as for bosun-history. Substrate's egress gateway injects
@@ -36,7 +39,29 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- fail (printf "observe.namespaces must not list %s: it is the gloves-off agent's namespace" $glove) }}
 {{- end }}
 {{- end }}
+{{- $bb := dict }}
+{{- if ($o.buildbuddy | default dict).enabled }}
+{{- $bb = .Values.connector.buildbuddy | default dict }}
+{{- if or (not $bb.host) (not $bb.itemPath) }}
+{{- fail "observe.buildbuddy.enabled needs connector.buildbuddy.host and itemPath" }}
+{{- end }}
+{{- end }}
 {{- if $atespaces }}
+{{- if $bb }}
+---
+# BuildBuddy's API key for ci_log; the same item the connector mounts.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $name }}-buildbuddy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ $bb.itemPath | quote }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -191,6 +216,12 @@ spec:
                   name: factory-observe-db
                   key: DATABASE_URL
                   optional: true
+            {{- if $bb }}
+            - name: BUILDBUDDY_API_URL
+              value: {{ printf "https://%s" $bb.host | quote }}
+            - name: BUILDBUDDY_API_KEY_FILE
+              value: /var/run/secrets/factory-buildbuddy/api-key
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -210,7 +241,23 @@ spec:
             - name: substrate-servicedns
               mountPath: /run/substrate-servicedns
               readOnly: true
+            {{- if $bb }}
+            - name: buildbuddy
+              mountPath: /var/run/secrets/factory-buildbuddy
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if $bb }}
+        # Optional so the pod starts before the operator syncs the item;
+        # until then ci_log fails with a backend error.
+        - name: buildbuddy
+          secret:
+            secretName: {{ $name }}-buildbuddy
+            optional: true
+            items:
+              - key: {{ $bb.key }}
+                path: api-key
+        {{- end }}
         # Substrate's service-DNS trust bundle, to verify the actor JWT
         # issuer (idp.<substrate>.svc), as the broker does.
         - name: substrate-servicedns
@@ -279,6 +326,15 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    {{- if $bb }}
+    # BuildBuddy's GetLog API, for ci_log.
+    - toFQDNs:
+        - matchName: {{ $bb.host }}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

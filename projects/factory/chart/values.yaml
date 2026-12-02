@@ -1615,7 +1615,8 @@ connector:
   # BuildBuddy's GetLog API at https://<host> and names only the failing
   # targets and tests in the round's prompt (connector/buildbuddy). The
   # 1Password item at itemPath holds a read-only API key in field `key`; only
-  # the connector mounts it, and only its pod may reach the host. Set this in
+  # the connector and, with observe.buildbuddy.enabled, factory-observe mount
+  # it, and only their pods may reach the host. Set this in
   # deploy values only after CI publishes a chart with this field.
   buildbuddy:
     enabled: false
@@ -1769,6 +1770,11 @@ observe:
   # Hermes registers only these. triage needs the factory-observe-db
   # Secret (factory-db, HOME-386).
   tools: [metrics, alerts, logs, rollout_status, k8s_get, triage]
+  # ci_log (HOME-566): read BuildBuddy CI logs with connector.buildbuddy's
+  # host and key, filtered to their errors. The server lists the tool only
+  # with the key; Hermes registers it only when tools names it.
+  buildbuddy:
+    enabled: false
   argocdNamespace: argocd
   # Where logs and k8s_get may read; each must exist, since each gets a
   # RoleBinding. argocdNamespace is added. Never the gloves-off agent's
