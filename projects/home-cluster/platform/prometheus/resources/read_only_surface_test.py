@@ -66,8 +66,9 @@ def test_prometheus_has_no_write_endpoint():
     (container,) = pod["containers"]
     for arg in container.get("command", []) + container["args"]:
         assert not arg.startswith(WRITE_FLAGS), arg
+    words = container.get("command", []) + container["args"]
     for flag, bound in LIMITS.items():
-        values = [a for a in container["args"] if a.startswith(flag + "=")]
+        values = [a for a in words if a.startswith(flag + "=")]
         assert len(values) == 1, f"a host-reachable Prometheus needs one {flag}"
         assert 0 < int(values[0].split("=", 1)[1]) <= bound, values[0]
 
@@ -82,7 +83,10 @@ def test_only_the_prometheus_pod_admits_host_peers():
             reserved = any(
                 key.startswith("reserved:")
                 for selector in rule.get("fromEndpoints", [])
-                for key in selector.get("matchLabels", {})
+                for key in [
+                    *selector.get("matchLabels", {}),
+                    *(e["key"] for e in selector.get("matchExpressions", [])),
+                ]
             )
             if entities & HOST_PEERS or ADDRESS_PEERS & set(rule) or reserved:
                 admitted.append((policy["metadata"]["name"], policy, rule))
