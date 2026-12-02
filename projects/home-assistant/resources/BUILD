@@ -37,3 +37,20 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+py_test(
+    name = "configuration_test",
+    srcs = ["configuration_test.py"],
+    data = [
+        "bedroom-dashboard.yaml",
+        "bedroom-package.yaml",
+        "configuration.yaml",
+        "heating-dashboard.yaml",
+        "home-assistant.yaml",
+        "kustomization.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
