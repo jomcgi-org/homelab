@@ -448,6 +448,7 @@ def test_missing_and_unqualified_findings_close_their_issues(sync):
         (3, "sast/3", 2),
         (4, "sast/4", 1),
         (5, "secrets/gone", 1),
+        (6, "sast/6", 1),
     ]:
         board.issues.append(
             {
@@ -458,8 +459,8 @@ def test_missing_and_unqualified_findings_close_their_issues(sync):
                 "columnId": column,
             }
         )
-    # Issue 1 has a human creator in Board, so it is not owned; give the
-    # present finding its own owned issue instead.
+    # Board gives issue 1 a human creator, so the sync does not own it. Point
+    # it at an unrelated finding; the sync creates a new issue for sast/1.
     board.issues[0]["description"] = "Semgrep finding ID: sast/9\n"
 
     def get(path):
@@ -469,7 +470,14 @@ def test_missing_and_unqualified_findings_close_their_issues(sync):
         product = query.get("issue_type", ["secrets"])[0]
         if product == "sast":
             # sast/2 is removed (omitted by the API); sast/4 is now low.
-            return {"findings": [row(1), row(4, severity="low")]}
+            # sast/6 is under review: still open, so its issue stays open.
+            return {
+                "findings": [
+                    row(1),
+                    row(4, severity="low"),
+                    row(6, status="reviewing"),
+                ]
+            }
         return {"findings": []}
 
     counts = sync(get, "org", board)
@@ -478,6 +486,6 @@ def test_missing_and_unqualified_findings_close_their_issues(sync):
     # sast/2 and sast/4 close; sast/3 stays done; the secret stays open
     # because the Secrets API returned no rows at all.
     assert columns[2] == 2 and columns[4] == 2
-    assert columns[3] == 2 and columns[5] == 1
+    assert columns[3] == 2 and columns[5] == 1 and columns[6] == 1
     assert counts["created"] == 1  # sast/1 has no owned issue yet
     assert sync(get, "org", board)["removed"] == 0
