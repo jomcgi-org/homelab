@@ -46,109 +46,138 @@ CREATE FUNCTION public.factory_reader_embargoed_namespace(namespace text) RETURN
     LANGUAGE sql STABLE PARALLEL SAFE
     AS $$ SELECT coalesce(namespace = 'factory-intsec', false) $$;
 
--- Visibility of the delivery chain, in exactly three predicates. Every row
--- policy that follows a work item, run or attempt column calls the
--- matching one on that column (TestEveryLinkUsesTheVisibilityPredicate):
+-- Visibility of the delivery chain. factory_reader_work_item_visible(w) is
+-- the one rule: the work item exists; its issue key, namespace and binding
+-- are not embargoed (a missing binding is); every run of it carries its own
+-- issue key; no attempt of those runs is in factory-intsec; and its turn
+-- and synced attempts, when set, exist and belong to its own runs. So a run
+-- that carries another issue's key hides its whole work item.
 --
---   work_item_visible(w): the work item exists; its issue key, namespace
---     and binding are not embargoed (a missing binding is); no run of it
---     has an embargoed key; no attempt of those runs is in factory-intsec;
---     and its turn and synced attempts, when set, exist, belong to its own
---     runs and are not in factory-intsec.
---   run_visible(r): the run exists and has a visible work item, its key is
---     not hidden (factory_reader_key_hidden), and no attempt of it is in
---     factory-intsec. A run without a work item (a claim not yet
---     dispatched) names its work only by an agent key: not visible.
---   attempt_visible(a): the attempt exists, its run is visible, and it is
---     not in factory-intsec.
+-- Row policies use exactly three predicates, as sets built from that rule
+-- once per statement (a policy's `col IN (SELECT ...)` is hashed once, where
+-- a per-row check took 35 s on 15k runs):
+--   factory_reader_visible_work_items(): the work items the rule passes;
+--   factory_reader_visible_runs(): the runs of those work items. A run
+--     without a work item (a claim not yet dispatched, a reviewer run)
+--     names its work only by an agent key: not visible;
+--   factory_reader_visible_attempts(): the attempts of those runs.
+-- Each set covers its own parent link (a work item its attempts, a run its
+-- work item, an attempt its run). Every policy that follows a work item,
+-- run or attempt column tests it against the matching set
+-- (TestEveryLinkUsesTheVisibilityPredicate).
 --
 -- They read as the owner, past row security: the caller cannot see the
 -- embargoed rows that decide them, and policies that read each other's
--- tables would recurse. Each returns only a boolean, never row content; a
--- reader that may execute them learns only whether an ID or key is
--- embargoed, which Joe accepted by design
+-- tables would recurse. They return only IDs the reader may see anyway, and
+-- the scalar helpers only a boolean; a reader learns at most whether an ID
+-- or key is embargoed, which Joe accepted by design
 -- (https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7353238372).
--- factory_reader_provision grants them to the reader only.
+-- factory_reader_provision grants them to the reader only. Each lookup
+-- uses an index: run (work_item_id), delivery_attempt (run_id, seq), and
+-- upper(issue_key) on work_item and run.
 CREATE FUNCTION public.factory_reader_work_item_visible(work_item bigint) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
     AS $$
-    SELECT coalesce((
+BEGIN
+    RETURN coalesce((
         SELECT NOT (public.factory_reader_embargoed(w.issue_key)
             OR public.factory_reader_embargoed_namespace(w.kagent_namespace)
             OR b.name IS NULL
             OR coalesce(upper(b.itsaplan_project) IN ('INTSEC', 'HUB'), true)
             OR public.factory_reader_embargoed_namespace(b.kagent_namespace)
-            OR EXISTS (SELECT 1 FROM public.run AS r
-                       WHERE r.work_item_id = w.id AND public.factory_reader_embargoed(r.issue_key))
-            OR EXISTS (SELECT 1 FROM public.run AS r JOIN public.delivery_attempt AS a ON a.run_id = r.id
-                       WHERE r.work_item_id = w.id AND public.factory_reader_embargoed_namespace(a.kagent_namespace))
-            OR EXISTS (SELECT 1 FROM public.delivery_attempt AS a
-                       LEFT JOIN public.run AS r ON r.id = a.run_id
-                       WHERE a.id IN (w.turn_attempt_id, w.synced_attempt_id)
-                         AND (r.work_item_id IS DISTINCT FROM w.id
+            OR EXISTS (SELECT 1 FROM public.run AS r LEFT JOIN public.delivery_attempt AS a ON a.run_id = r.id
+                       WHERE r.work_item_id = w.id
+                         AND (upper(r.issue_key) IS DISTINCT FROM upper(w.issue_key)
                               OR public.factory_reader_embargoed_namespace(a.kagent_namespace)))
             OR (w.turn_attempt_id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = w.turn_attempt_id))
+                AND NOT EXISTS (SELECT 1 FROM public.delivery_attempt AS a JOIN public.run AS r ON r.id = a.run_id
+                                WHERE a.id = w.turn_attempt_id AND r.work_item_id = w.id))
             OR (w.synced_attempt_id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = w.synced_attempt_id)))
+                AND NOT EXISTS (SELECT 1 FROM public.delivery_attempt AS a JOIN public.run AS r ON r.id = a.run_id
+                                WHERE a.id = w.synced_attempt_id AND r.work_item_id = w.id)))
         FROM public.work_item AS w
         LEFT JOIN public.repo_binding AS b ON b.name = w.binding_name
-        WHERE w.id = $1), false)
+        WHERE w.id = $1), false);
+END
     $$;
 
--- An issue key is hidden when it is embargoed, or when a work item that is
--- not visible carries it, as its own key or as the key of one of its runs.
--- Triage, planner and decision rows name issues by key only, so a HOME
--- issue that the delivery chain hides (for example, after an attempt ran in
--- factory-intsec) stays hidden there too.
-CREATE FUNCTION public.factory_reader_key_hidden(issue_key text) RETURNS boolean
+CREATE FUNCTION public.factory_reader_visible_work_items() RETURNS SETOF bigint
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT w.id FROM public.work_item AS w WHERE public.factory_reader_work_item_visible(w.id) $$;
+
+CREATE FUNCTION public.factory_reader_visible_runs() RETURNS SETOF bigint
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT r.id FROM public.run AS r
+          WHERE r.work_item_id IN (SELECT public.factory_reader_visible_work_items()) $$;
+
+CREATE FUNCTION public.factory_reader_visible_attempts() RETURNS SETOF bigint
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT a.id FROM public.delivery_attempt AS a
+          WHERE a.run_id IN (SELECT public.factory_reader_visible_runs()) $$;
+
+
+-- A Codex call's attempt, when the call's atespace and session are that
+-- attempt's namespace and lowercased context ID; otherwise NULL. The
+-- codex_call and codex_usage policies test it against the visible attempts,
+-- so a usage row needs no nested row security.
+CREATE FUNCTION public.factory_reader_call_attempt(call bigint) RETURNS bigint
+    LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
     AS $$
-    SELECT public.factory_reader_embargoed($1)
+BEGIN
+    RETURN (SELECT a.id FROM public.codex_call AS c JOIN public.delivery_attempt AS a ON a.id = c.delivery_attempt_id
+            WHERE c.id = $1 AND a.kagent_namespace = c.atespace AND lower(a.context_id) = c.session_id
+              AND NOT public.factory_reader_embargoed_namespace(c.atespace));
+END
+    $$;
+
+-- An issue key is hidden when it is embargoed, when a work item that is not
+-- visible carries it, or when a run carries it on a work item of another
+-- key (which hides that work item). Triage, planner and decision rows name
+-- issues by key only, so a HOME issue that the delivery chain hides (for
+-- example, after an attempt ran in factory-intsec) stays hidden there too.
+CREATE FUNCTION public.factory_reader_key_hidden(issue_key text) RETURNS boolean
+    LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$
+BEGIN
+    RETURN public.factory_reader_embargoed($1)
         OR EXISTS (SELECT 1 FROM public.work_item AS w
                    WHERE upper(w.issue_key) = upper($1) AND NOT public.factory_reader_work_item_visible(w.id))
-        OR EXISTS (SELECT 1 FROM public.run AS r
-                   WHERE upper(r.issue_key) = upper($1) AND r.work_item_id IS NOT NULL
-                     AND NOT public.factory_reader_work_item_visible(r.work_item_id))
+        OR EXISTS (SELECT 1 FROM public.run AS r JOIN public.work_item AS w ON w.id = r.work_item_id
+                   WHERE upper(r.issue_key) = upper($1) AND upper(w.issue_key) <> upper($1));
+END
     $$;
 
-CREATE FUNCTION public.factory_reader_run_visible(run bigint) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
-    AS $$
-    SELECT coalesce((
-        SELECT r.work_item_id IS NOT NULL
-           AND public.factory_reader_work_item_visible(r.work_item_id)
-           AND NOT public.factory_reader_key_hidden(r.issue_key)
-           AND NOT EXISTS (SELECT 1 FROM public.delivery_attempt AS a
-                           WHERE a.run_id = r.id AND public.factory_reader_embargoed_namespace(a.kagent_namespace))
-        FROM public.run AS r WHERE r.id = $1), false)
-    $$;
-
-CREATE FUNCTION public.factory_reader_attempt_visible(attempt bigint) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
-    AS $$
-    SELECT coalesce((
-        SELECT public.factory_reader_run_visible(a.run_id)
-           AND NOT public.factory_reader_embargoed_namespace(a.kagent_namespace)
-        FROM public.delivery_attempt AS a WHERE a.id = $1), false)
-    $$;
-
--- Short free text (a blocker list, a summary, a title, a lesson, JSON
+-- Short free text (titles, summaries, reasons, errors, decision text, JSON
 -- arguments) is hidden when it names an INTSEC or HUB key, or any issue key
--- that factory_reader_key_hidden hides. NULL text hides nothing. Long
--- prompt text is not scanned; those columns are withheld or out of scope
--- (the audit table in PR #9098 lists them).
+-- that factory_reader_key_hidden hides. NULL text hides nothing. Prompt
+-- text is not scanned (the audit table in PR #9098 lists those columns).
 CREATE FUNCTION public.factory_reader_text_hidden(body text) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
     AS $$
-    SELECT coalesce(upper($1) ~ '(^|[^A-Z])(INTSEC|HUB)-', false)
+BEGIN
+    -- Most text names no key at all.
+    IF $1 IS NULL OR $1 !~ '-[0-9]' THEN
+        RETURN false;
+    END IF;
+    -- factory_reader_key_hidden for each key the text names, as one query:
+    -- an INTSEC or HUB key, a key of a work item that is not visible, or a
+    -- key a run carries on a work item of another key.
+    RETURN upper($1) ~ '(^|[^A-Z])(INTSEC|HUB)-'
         OR EXISTS (SELECT 1 FROM regexp_matches(upper($1), '(^|[^A-Z0-9])([A-Z][A-Z0-9]*-[0-9]+)', 'g') AS m
-                   WHERE public.factory_reader_key_hidden(m[2]))
+                   JOIN public.work_item AS w ON upper(w.issue_key) = m[2]
+                   WHERE NOT public.factory_reader_work_item_visible(w.id))
+        OR EXISTS (SELECT 1 FROM regexp_matches(upper($1), '(^|[^A-Z0-9])([A-Z][A-Z0-9]*-[0-9]+)', 'g') AS m
+                   JOIN public.run AS r ON upper(r.issue_key) = m[2]
+                   JOIN public.work_item AS w ON w.id = r.work_item_id
+                   WHERE upper(w.issue_key) <> m[2]);
+END
     $$;
 
 REVOKE ALL ON FUNCTION public.factory_reader_work_item_visible(bigint) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.factory_reader_run_visible(bigint) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.factory_reader_attempt_visible(bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.factory_reader_visible_work_items() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.factory_reader_visible_runs() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.factory_reader_visible_attempts() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.factory_reader_call_attempt(bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.factory_reader_key_hidden(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.factory_reader_text_hidden(text) FROM PUBLIC;
 
@@ -239,32 +268,33 @@ CREATE FUNCTION public.factory_reader_rules() RETURNS TABLE (tbl name, visible t
         -- The binding names the project, the namespace and the agent.
         ('repo_binding', 'coalesce(upper(itsaplan_project) NOT IN (''INTSEC'', ''HUB''), false) AND NOT public.factory_reader_embargoed_namespace(kagent_namespace)'),
         -- The delivery chain, through its three predicates.
-        ('work_item', 'public.factory_reader_work_item_visible(id) AND (turn_attempt_id IS NULL OR public.factory_reader_attempt_visible(turn_attempt_id)) AND (synced_attempt_id IS NULL OR public.factory_reader_attempt_visible(synced_attempt_id))'),
-        ('run', 'public.factory_reader_run_visible(id) AND public.factory_reader_work_item_visible(work_item_id)'),
-        ('delivery_attempt', 'public.factory_reader_attempt_visible(id) AND public.factory_reader_run_visible(run_id)'),
+        -- Short text on each row names no hidden issue (one scan per row).
+        ('work_item', 'id IN (SELECT public.factory_reader_visible_work_items()) AND NOT public.factory_reader_text_hidden(concat_ws('' '', blocked_reason, stopped_reason, stopped_by, caller_identity))'),
+        ('run', 'id IN (SELECT public.factory_reader_visible_runs()) AND NOT public.factory_reader_text_hidden(concat_ws('' '', stopped_reason, closed_reason, hold_reason))'),
+        ('delivery_attempt', 'id IN (SELECT public.factory_reader_visible_attempts()) AND NOT public.factory_reader_text_hidden(concat_ws('' '', error, context, evidence_uri, decision_id))'),
         -- A Codex call names its atespace, its session and its attempt; the
         -- atespace and session must be the attempt's. One with no attempt
         -- (the INTSEC audit, Discord agents) is withheld.
-        ('codex_call', 'public.factory_reader_attempt_visible(delivery_attempt_id) AND NOT public.factory_reader_embargoed_namespace(atespace) AND EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = codex_call.delivery_attempt_id AND a.kagent_namespace = codex_call.atespace AND lower(a.context_id) = codex_call.session_id)'),
-        ('codex_usage', 'EXISTS (SELECT 1 FROM public.codex_call AS c WHERE c.id = codex_usage.call_id AND public.factory_reader_attempt_visible(c.delivery_attempt_id))'),
+        ('codex_call', 'delivery_attempt_id IN (SELECT public.factory_reader_visible_attempts()) AND public.factory_reader_call_attempt(id) = delivery_attempt_id'),
+        ('codex_usage', 'public.factory_reader_call_attempt(call_id) IN (SELECT public.factory_reader_visible_attempts())'),
         -- Rows of a work item; their short text names no hidden issue.
-        ('pull_request', 'public.factory_reader_work_item_visible(work_item_id) AND NOT public.factory_reader_text_hidden(title)'),
-        ('delivery_outcome', 'public.factory_reader_work_item_visible(work_item_id)'),
-        ('merge_lesson', 'public.factory_reader_work_item_visible(work_item_id) AND NOT public.factory_reader_text_hidden(lesson)'),
+        ('pull_request', 'work_item_id IN (SELECT public.factory_reader_visible_work_items()) AND NOT public.factory_reader_text_hidden(title)'),
+        ('delivery_outcome', 'work_item_id IN (SELECT public.factory_reader_visible_work_items())'),
+        ('merge_lesson', 'work_item_id IN (SELECT public.factory_reader_visible_work_items()) AND NOT public.factory_reader_text_hidden(lesson)'),
         -- Rows of a pull request; a review event also names its round's run.
-        ('review_verdict', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = review_verdict.pull_request_id AND public.factory_reader_work_item_visible(p.work_item_id)) AND NOT public.factory_reader_text_hidden(summary)'),
-        ('review_event', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = review_event.pull_request_id AND public.factory_reader_work_item_visible(p.work_item_id)) AND (round_run_id IS NULL OR public.factory_reader_run_visible(round_run_id))'),
+        ('review_verdict', 'pull_request_id IN (SELECT p.id FROM public.pull_request AS p WHERE p.work_item_id IN (SELECT public.factory_reader_visible_work_items())) AND NOT public.factory_reader_text_hidden(concat_ws('' '', title, summary))'),
+        ('review_event', 'pull_request_id IN (SELECT p.id FROM public.pull_request AS p WHERE p.work_item_id IN (SELECT public.factory_reader_visible_work_items())) AND (round_run_id IS NULL OR round_run_id IN (SELECT public.factory_reader_visible_runs())) AND NOT public.factory_reader_text_hidden(concat_ws('' '', source, author))'),
         -- Triage, planner and decision rows name issues by key (a planner
         -- run names a schedule, whose namespace is a fingerprint prefix).
         -- Blockers, summaries, rank lists, earlier state and reasons name
         -- more keys.
-        ('triage_index', 'NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(blocked_by) AND NOT public.factory_reader_text_hidden(summary)'),
-        ('triage_action', 'NOT public.factory_reader_key_hidden(target) AND NOT public.factory_reader_text_hidden(args::text || '' '' || state_before::text || '' '' || reason) AND (overrides IS NULL OR EXISTS (SELECT 1 FROM public.joe_decision AS d WHERE d.id = triage_action.overrides))'),
+        ('triage_index', 'NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(concat_ws('' '', title, blocked_by, summary))'),
+        ('triage_action', 'NOT public.factory_reader_key_hidden(target) AND NOT public.factory_reader_text_hidden(concat_ws('' '', args::text, state_before::text, reason)) AND (overrides IS NULL OR EXISTS (SELECT 1 FROM public.joe_decision AS d WHERE d.id = triage_action.overrides))'),
         -- An unfiled proposal has no issue yet: withheld.
-        ('planner_proposal', 'issue_key IS NOT NULL AND NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(title)'),
+        ('planner_proposal', 'issue_key IS NOT NULL AND NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(concat_ws('' '', title, fingerprint))'),
         -- A CHECK allows HOME keys only; the key check hides a HOME issue
         -- that the delivery chain hides.
-        ('joe_decision', 'NOT public.factory_reader_key_hidden(issue_key)')
+        ('joe_decision', 'NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(concat_ws('' '', new_value, old_value, joe_words, refusal, rationale))')
     ) AS t (tbl, visible)
     $$;
 
@@ -275,6 +305,9 @@ CREATE FUNCTION public.factory_reader_rules() RETURNS TABLE (tbl name, visible t
 -- PostgreSQL stored. A policy with the right name and role that covers only
 -- UPDATE, is permissive, or was altered fails. factory-observe calls it per
 -- call (FactoryReaderReady); the provision replaces a policy that fails.
+-- It guards against drift (a policy changed by a later migration or by
+-- hand), not against the owner: factory_connector can rewrite a policy and
+-- its comment together.
 -- pg_get_expr names functions by search_path, so this function and
 -- factory_reader_provision, which writes the comment, use the same one.
 CREATE FUNCTION public.factory_reader_policy_effective(tbl regclass, reader name) RETURNS boolean
@@ -351,9 +384,10 @@ BEGIN
         made := made + 1;
     END LOOP;
     -- The embargo helpers, to the reader only.
-    FOR obj IN SELECT unnest(ARRAY['public.factory_reader_work_item_visible(bigint)',
-                                   'public.factory_reader_run_visible(bigint)',
-                                   'public.factory_reader_attempt_visible(bigint)',
+    FOR obj IN SELECT unnest(ARRAY['public.factory_reader_visible_work_items()',
+                                   'public.factory_reader_visible_runs()',
+                                   'public.factory_reader_visible_attempts()',
+                                   'public.factory_reader_call_attempt(bigint)',
                                    'public.factory_reader_key_hidden(text)',
                                    'public.factory_reader_text_hidden(text)']::regprocedure[]) AS fn
     LOOP
@@ -438,6 +472,34 @@ BEGIN
     RETURN made;
 END
 $fn$;
+
+-- Drops the reader's embargo policies, so a migration may drop or retype a
+-- column that a rule names: a policy depends on each column its expression
+-- uses. migrations.applyOne calls it in each migration's transaction before
+-- the migration's SQL, and factory_reader_provision makes the policies again
+-- after it, before commit. No other session sees the table without its
+-- policy, because the change commits only with the new policy. A rule that
+-- still names a dropped column fails the provision, and so the migration.
+CREATE FUNCTION public.factory_reader_drop_policies(reader name) RETURNS integer
+    LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+    AS $fn$
+DECLARE
+    p record;
+    dropped integer := 0;
+BEGIN
+    PERFORM set_config('lock_timeout', '5s', true);
+    FOR p IN SELECT pol.polname, c.relname FROM pg_policy AS pol
+             JOIN pg_class AS c ON c.oid = pol.polrelid
+             WHERE c.relnamespace = 'public'::regnamespace AND c.relowner = current_user::regrole
+               AND pol.polname = reader || '_embargo'
+    LOOP
+        EXECUTE format('DROP POLICY %I ON public.%I', p.polname, p.relname);
+        dropped := dropped + 1;
+    END LOOP;
+    RETURN dropped;
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.factory_reader_drop_policies(name) FROM PUBLIC;
 
 -- Only the owner runs it, as the connector does (migrations.GrantReaders).
 REVOKE ALL ON FUNCTION public.factory_reader_provision(name) FROM PUBLIC;

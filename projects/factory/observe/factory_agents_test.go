@@ -37,8 +37,8 @@ INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kag
  VALUES ('homelab', 1, 'HOME-1', 'factory/HOME-1', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's1', 'visible'),
   ('intsec', 7, 'INTSEC-7', 'factory/INTSEC-7', 'audit', 'factory-intsec', 'audit', 's7', 'EMBARGOED'),
   ('hub', 30, 'HUB-3', 'factory/HUB-3', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's3', 'EMBARGOED');
-INSERT INTO run (id, agent_key, work_item_id, trigger, prompt, system_prompt, attempt, state)
- SELECT issue_id, agent_key, id, 'initial', blocked_reason, '', 1, 'closed' FROM work_item;
+INSERT INTO run (id, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt, attempt, state)
+ SELECT issue_id, agent_key, id, issue_id, issue_key, 'initial', blocked_reason, '', 1, 'closed' FROM work_item;
 INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
   kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch, kagent_outcome, finished_at)
  SELECT r.id, r.id, 1, 1, 1, 'd-' || w.issue_key, 'initial', 'm' || r.id, w.kagent_namespace, w.kagent_agent, w.session_id, 't' || r.id,
@@ -138,9 +138,9 @@ INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key,
   (22, 'intsec-ns', 6, 'HOME-6', 'factory/HOME-6', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's22', 'EMBARGOED');
 -- Run 124 has no work item: only its agent key names its work.
 INSERT INTO run (id, agent_key, work_item_id, issue_key, trigger, prompt, system_prompt, attempt, state)
- VALUES (120, 'homelab-codex', 20, NULL, 'initial', 'EMBARGOED', '', 1, 'closed'),
-  (121, 'homelab-codex', 21, NULL, 'initial', 'EMBARGOED', '', 1, 'closed'),
-  (122, 'homelab-codex', 22, NULL, 'initial', 'EMBARGOED', '', 1, 'closed'),
+ VALUES (120, 'homelab-codex', 20, 'HOME-2', 'initial', 'EMBARGOED', '', 1, 'closed'),
+  (121, 'homelab-codex', 21, 'HOME-3', 'initial', 'EMBARGOED', '', 1, 'closed'),
+  (122, 'homelab-codex', 22, 'HOME-6', 'initial', 'EMBARGOED', '', 1, 'closed'),
   (124, 'homelab-codex', NULL, 'HOME-4', 'initial', 'EMBARGOED', '', 1, 'closed');
 INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
   kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch)
@@ -192,11 +192,24 @@ INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title
  VALUES ('p1', 'f-home2', 'backlog', 'HOME-2', 'EMBARGOED'), ('p1', 'f-title', 'backlog', 'HOME-9', 'EMBARGOED after HOME-2');
 INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, channel_id, message_id, author_id)
  VALUES ('HOME-2', 'note', 'EMBARGOED', 'EMBARGOED', '1', '2', '5', '4');
+-- HOME-11: run 125 on its work item carries HOME-2's key, so the whole
+-- work item is hidden: run 125 and its own-key run 126, their attempts,
+-- a Codex call, the PR, its verdict, outcome and lesson, and a review event
+-- of run 125's round on HOME-1's visible PR.
+INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id, blocked_reason)
+ VALUES (24, 'homelab', 11, 'HOME-11', 'factory/HOME-11', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's24', 'EMBARGOED');
 INSERT INTO run (id, agent_key, work_item_id, issue_key, trigger, prompt, system_prompt, attempt, state)
- VALUES (125, 'homelab-codex', 1, 'HOME-2', 'initial', 'EMBARGOED', '', 1, 'closed');
--- Run 125's attempt in an ordinary namespace, a Codex call of that
--- attempt, and a review event of its round on HOME-1's visible PR: each
--- follows the hidden run.
+ VALUES (125, 'homelab-codex', 24, 'HOME-2', 'initial', 'EMBARGOED', '', 1, 'closed'),
+  (126, 'homelab-codex', 24, 'HOME-11', 'initial', 'EMBARGOED', '', 1, 'closed');
+INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+  kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch)
+ VALUES (126, 126, 1, 1, 1, 'd-HOME-11', 'initial', 'm126', 'factory-r-homelab', 'homelab-codex', 's126', 't126', 'completed', 1);
+INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, created_at, title)
+ VALUES (10, 24, 9011, 'node-HOME-11', 'head-11', 'open', now(), 'EMBARGOED');
+INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+ VALUES (10, 'head-11', 9011, 'success', 'EMBARGOED', 'EMBARGOED', now());
+INSERT INTO delivery_outcome (node_id, work_item_id, abandoned, arm) VALUES ('n24', 24, true, 'EMBARGOED');
+INSERT INTO merge_lesson (work_item_id, head_sha, lesson) VALUES (24, 'h', 'EMBARGOED');
 INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
   kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch)
  VALUES (125, 125, 1, 1, 1, 'd-HOME-2-run', 'initial', 'm125', 'factory-r-homelab', 'homelab-codex', 's125', 't125', 'completed', 1);
@@ -214,6 +227,27 @@ INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, cr
 INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
  VALUES (1, 'head-1b', 8001, 'failure', 'EMBARGOED', 'EMBARGOED: see HOME-2', now());
 INSERT INTO merge_lesson (work_item_id, head_sha, lesson) VALUES (1, 'h2', 'EMBARGOED: as in HOME-2');
+-- Short text that names HOME-2 on rows that are otherwise visible: a work
+-- item's blocked reason (HOME-12), a HOME-1 run's stop reason, an attempt's
+-- error, a verdict title, a review author, a triage title (HOME-13), Joe's
+-- decision text and a proposal fingerprint (HOME-14).
+INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id, blocked_reason)
+ VALUES (25, 'homelab', 12, 'HOME-12', 'factory/HOME-12', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's25', 'EMBARGOED: waits on HOME-2');
+INSERT INTO run (id, agent_key, work_item_id, issue_key, trigger, prompt, system_prompt, attempt, state, stopped_reason)
+ VALUES (127, 'homelab-codex', 1, 'HOME-1', 'initial', 'EMBARGOED', '', 1, 'closed', 'superseded by HOME-2');
+INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+  kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch, error)
+ VALUES (1002, 1, 3, 1, 1, 'd-HOME-1c', 'continuation', 'm1002', 'factory-r-homelab', 'homelab-codex', 's1', 't1002', 'failed', 1, 'conflict with HOME-2');
+INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+ VALUES (1, 'head-1c', 8001, 'failure', 'EMBARGOED: see HOME-2', 'ok', now());
+INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, disposition)
+ VALUES (1, 'event-author', 'c4', 'bot for HOME-2', 'changes_requested', 'acted');
+INSERT INTO triage_index (issue_key, issue_id, title, status, description_sha256)
+ VALUES ('HOME-13', 13, 'EMBARGOED: like HOME-2', 'Todo', 'x');
+INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, channel_id, message_id, author_id)
+ VALUES ('HOME-1', 'note', 'EMBARGOED: merge after HOME-2', 'r', '1', '2', '6', '4');
+INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title)
+ VALUES ('p1', 'homelab:delivery:home-2:x', 'backlog', 'HOME-14', 'EMBARGOED');
 -- A Codex call on HOME-1's attempt from another session.
 INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, delivery_attempt_id)
  VALUES (3003, 'factory-r-homelab', 'other-session', 'EMBARGOED', now(), 1);
@@ -299,8 +333,8 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 	}
 	// Exactly the HOME-1 rows stay readable, and HOME-10's work item, whose
 	// PR's title names HOME-2: each count is of those rows (two triage
-	// actions: one names GITHUB-1), so a row of HOME-2 to HOME-9, or one
-	// whose text names HOME-2, adds one.
+	// actions: one names GITHUB-1), so a row of HOME-2 to HOME-9, HOME-11 or
+	// HOME-12, or one whose short text names HOME-2, adds one.
 	for q, want := range map[string]string{
 		`SELECT count(*)::text FROM repo_binding`:     "1",
 		`SELECT count(*)::text FROM work_item`:        "2",
@@ -436,12 +470,59 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 	if err := conn.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 2 {
 		t.Errorf("provisioned login reads %d work items: %v", n, err)
 	}
-	if err := normal.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 7 {
+	if err := normal.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 9 {
 		t.Errorf("bosun_reader reads %d work items: %v", n, err)
 	}
 	// A provision for a role that does not exist does nothing.
 	if err := owner.QueryRow(`SELECT public.factory_reader_provision('no_such_reader')`).Scan(&made); err != nil || made != 0 {
 		t.Errorf("provision of a missing role made %d: %v", made, err)
+	}
+}
+
+// TestFactorySQLRefusesALoginThatSkipsRowSecurity covers the readiness
+// check on the login's attributes (HOME-1163): a provisioned login with
+// BYPASSRLS or SUPERUSER skips every row policy, so factory_sql refuses
+// its calls until the attribute is gone.
+func TestFactorySQLRefusesALoginThatSkipsRowSecurity(t *testing.T) {
+	f, owner, db := factoryAgentSQL(t)
+	super := &FactoryDB{BaseURL: strings.Replace(f.Normal.BaseURL, "bosun_reader@", "test@", 1)}
+	t.Cleanup(super.Close)
+	admin, err := super.open("postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := "bypass_reader_" + db
+	if _, err := admin.Exec(fmt.Sprintf(`CREATE ROLE %q LOGIN NOINHERIT`, role)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(fmt.Sprintf(`ALTER ROLE %q NOSUPERUSER NOBYPASSRLS`, role)) })
+	var made int
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made == 0 {
+		t.Fatalf("provision made %d: %v", made, err)
+	}
+	login := *f
+	login.Factory = &FactoryDB{BaseURL: strings.Replace(f.Normal.BaseURL, "bosun_reader@", role+"@", 1), Ready: FactoryReaderReady}
+	t.Cleanup(login.Factory.Close)
+	call := func() error {
+		_, err := login.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`})
+		return err
+	}
+	if err := call(); err != nil {
+		t.Fatalf("provisioned login: %v", err)
+	}
+	for _, attr := range []string{"BYPASSRLS", "SUPERUSER"} {
+		if _, err := admin.Exec(fmt.Sprintf(`ALTER ROLE %q %s`, role, attr)); err != nil {
+			t.Fatal(err)
+		}
+		if err := call(); !errors.Is(err, ErrNotReady) {
+			t.Errorf("login with %s: %v", attr, err)
+		}
+		if _, err := admin.Exec(fmt.Sprintf(`ALTER ROLE %q NO%s`, role, attr)); err != nil {
+			t.Fatal(err)
+		}
+		if err := call(); err != nil {
+			t.Errorf("login after NO%s: %v", attr, err)
+		}
 	}
 }
 

@@ -114,6 +114,48 @@ func ProvisionReaders(ctx context.Context, q rowQuerier) (int, error) {
 	return made, err
 }
 
+// execQuerier is a *sql.DB or a *sql.Tx.
+type execQuerier interface {
+	rowQuerier
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// DropReaderPolicies drops factory_reader's embargo row policies
+// (HOME-1163), once the migration that defines factory_reader_drop_policies
+// has run, so that SQL may drop or retype a column a policy names. Call it
+// only inside a transaction that then runs ProvisionReaders before it
+// commits, as RunMigration does; a test that rewinds the schema by hand
+// calls it first, and Apply makes the policies again.
+func DropReaderPolicies(ctx context.Context, q rowQuerier) (int, error) {
+	var defined bool
+	if err := q.QueryRowContext(ctx,
+		`SELECT to_regprocedure('public.factory_reader_drop_policies(name)') IS NOT NULL`,
+	).Scan(&defined); err != nil || !defined {
+		return 0, err
+	}
+	var dropped int
+	err := q.QueryRowContext(ctx, `SELECT public.factory_reader_drop_policies('factory_reader')`).Scan(&dropped)
+	return dropped, err
+}
+
+// RunMigration runs one migration's SQL in tx (HOME-1163): it drops
+// factory_reader's embargo policies, runs the SQL, then provisions the
+// reader again, all before tx commits. So the SQL may drop or retype a
+// column a policy names, a replaced view or a new table is never readable
+// unfiltered, and a rule that names a dropped column fails the migration.
+func RunMigration(ctx context.Context, tx execQuerier, body string) error {
+	if _, err := DropReaderPolicies(ctx, tx); err != nil {
+		return fmt.Errorf("drop reader policies: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, body); err != nil {
+		return err
+	}
+	if _, err := ProvisionReaders(ctx, tx); err != nil {
+		return fmt.Errorf("provision readers: %w", err)
+	}
+	return nil
+}
+
 // Apply runs every migration the database has not recorded, each in its own
 // transaction under a transaction-scoped advisory lock, which also covers
 // creating the bookkeeping table.
@@ -158,12 +200,7 @@ func applyOne(ctx context.Context, db *sql.DB, version string) error {
 	if seen {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-		return fmt.Errorf("apply %s: %w", version, err)
-	}
-	// The embargo covers what this migration made before it commits, so a
-	// replaced view or a new table is never readable unfiltered (HOME-1163).
-	if _, err := ProvisionReaders(ctx, tx); err != nil {
+	if err := RunMigration(ctx, tx, string(body)); err != nil {
 		return fmt.Errorf("apply %s: %w", version, err)
 	}
 	if _, err := tx.ExecContext(ctx,
