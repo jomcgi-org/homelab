@@ -646,13 +646,17 @@ reviewer:
   # goal checks gave no answer in 2 h on 2026-11-22). Eight reviews for the
   # 32 coders (2026-12-01).
   concurrency: 8
-  # 120 s between polls of the open PRs, up from the service's 30 s. Each
-  # poll reads every open PR's review heads (pull_request_heads), and on
-  # 2026-12-01 more than 50 open PRs at 30 s used up the installation's
-  # 5,000 GraphQL points an hour (HOME-751). 120 s matches the connector's
-  # reviewPoll.
+  # 300 s between polls of the open PRs, up from 120 s. Each poll reads
+  # every open PR's review heads (pull_request_heads) at about 2 GraphQL
+  # points a PR, against the installation's 5,000 points an hour
+  # (HOME-751). 120 s covers about 83 open PRs. On 2026-12-02 the factory
+  # held 93 open PRs: the budget ran out each hour, 611 of 615 reviewer log
+  # lines in 10 min were RATE_LIMIT errors, and reviews fell to 11 in
+  # 30 min. 300 s covers about 200 open PRs. A new head waits up to 5 min
+  # for its review to start. Lower it again when the reviewer reads heads
+  # through conditional REST or webhooks (HOME-1091, HOME-1096).
   intervals:
-    poll: 120s
+    poll: 300s
   # The coder gets the goal check's private reasons in its next revision
   # round, posted on the issue by the connector (HOME-251).
   goalReasons:
