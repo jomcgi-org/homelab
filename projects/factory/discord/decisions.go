@@ -1,0 +1,198 @@
+package discord
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Decisions struct {
+	REST           *REST
+	Base, Operator string
+	Token          func() (string, error)
+}
+type escalation struct {
+	Key, Title, ChoiceRevision string
+	Choices                    []string
+}
+type interaction struct {
+	Type      int
+	ID, Token string
+	Channel   string `json:"channel_id"`
+	User      User
+	Data      struct {
+		CustomID string `json:"custom_id"`
+	}
+	Message struct {
+		ID         string
+		Components []ReplyComponent
+	}
+}
+
+var pickID = regexp.MustCompile(`^pick:([A-Za-z0-9_-]+-[0-9]+):([0-9a-f]{64}):([1-4])$`)
+
+func (d *Decisions) Run(ctx context.Context, log *slog.Logger) {
+	seen := map[string]bool{}
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		if err := d.poll(ctx, seen); err != nil && ctx.Err() == nil {
+			log.Warn("escalation DM refresh failed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (d *Decisions) poll(ctx context.Context, seen map[string]bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", d.Base+"/status", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("status HTTP %d", resp.StatusCode)
+	}
+	var snapshot struct{ NeedsYou []escalation }
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&snapshot); err != nil {
+		return err
+	}
+	var deliveryErr error
+	for _, e := range snapshot.NeedsYou {
+		if len(e.Choices) == 0 {
+			continue
+		}
+		ref := fmt.Sprintf("-# ref %x", sha256.Sum256([]byte(e.Key+":"+e.ChoiceRevision)))
+		if seen[ref] {
+			continue
+		}
+		if err := d.deliver(ctx, e, ref); err != nil {
+			deliveryErr = errors.Join(deliveryErr, err)
+			continue
+		}
+		seen[ref] = true
+	}
+	return deliveryErr
+}
+
+func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error {
+	var dm struct{ ID string }
+	if err := d.REST.do(ctx, "POST", "/users/@me/channels", map[string]string{"recipient_id": d.Operator}, &dm); err != nil {
+		return err
+	}
+	me, err := d.REST.Me(ctx)
+	if err != nil {
+		return err
+	}
+	before := ""
+	for {
+		page, err := d.REST.MessagesBefore(ctx, dm.ID, before)
+		if err != nil {
+			return err
+		}
+		for _, m := range page {
+			if m.Author.ID == me.ID {
+				for _, c := range m.Components {
+					if c.Content == ref {
+						return nil
+					}
+				}
+			}
+		}
+		if len(page) < 100 {
+			break
+		}
+		before = page[len(page)-1].ID
+	}
+	reply := NewReply(e.Key+" "+e.Title, "")
+	row := ReplyComponent{Type: 1}
+	for i, label := range e.Choices {
+		style := 2
+		if i == 0 {
+			style = 1
+		}
+		id := fmt.Sprintf("pick:%s:%s:%d", e.Key, e.ChoiceRevision, i+1)
+		if len(id) > 100 || !pickID.MatchString(id) {
+			return fmt.Errorf("invalid choice identifier")
+		}
+		if len([]rune(label)) > 80 {
+			reply.Components = append(reply.Components, ReplyComponent{Type: componentText, Content: fmt.Sprintf("%d. %s", i+1, label)})
+			label = fmt.Sprintf("Choice %d", i+1)
+		}
+		row.Components = append(row.Components, ReplyComponent{Type: 2, Style: style, Label: label, CustomID: id})
+	}
+	reply.Components = append(reply.Components, row, ReplyComponent{Type: componentText, Content: ref})
+	reply.Nonce = strings.TrimPrefix(ref, "-# ref ")[:24]
+	reply.EnforceNonce = true
+	return d.REST.Send(ctx, dm.ID, reply)
+}
+
+func (d *Decisions) handle(ctx context.Context, t interaction) error {
+	callback := func(body any) error {
+		return d.REST.do(ctx, "POST", "/interactions/"+t.ID+"/"+t.Token+"/callback", body, nil)
+	}
+	if d.Operator == "" || t.User.ID != d.Operator {
+		return callback(map[string]any{"type": 4, "data": map[string]any{"flags": 64, "content": "Only the operator can choose."}})
+	}
+	parts := pickID.FindStringSubmatch(t.Data.CustomID)
+	if parts == nil {
+		return nil
+	}
+	if err := callback(map[string]int{"type": 6}); err != nil {
+		return err
+	}
+	choice, _ := strconv.Atoi(parts[3])
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	body, _ := json.Marshal(map[string]any{"key": parts[1], "choice": choice})
+	req, err := http.NewRequestWithContext(ctx, "POST", d.Base+"/decide", strings.NewReader(string(body)))
+	if err != nil {
+		return err
+	}
+	token, err := d.Token()
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("If-Match", strconv.Quote(parts[2]))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	msg := "This escalation is no longer available."
+	switch resp.StatusCode {
+	case 204:
+		msg = fmt.Sprintf("Recorded choice %d.", choice)
+	case 409:
+	default:
+		return fmt.Errorf("decision HTTP %d", resp.StatusCode)
+	}
+	reply := NewReply(msg, "")
+	reply.Components = append(t.Message.Components, reply.Components...)
+	for i := range reply.Components {
+		for j := range reply.Components[i].Components {
+			reply.Components[i].Components[j].Disabled = true
+		}
+	}
+	return d.REST.Edit(ctx, t.Channel, t.Message.ID, reply)
+}
