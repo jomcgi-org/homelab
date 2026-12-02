@@ -6,7 +6,7 @@ of the triage Agent below only when there is one, and acts on each verdict
 itself. Real findings become neutral HOME fix tickets (itsaplan agent
 homelab-intsec-fix, HOME read and create only); a live secret becomes a
 rotation task for Joe; a false positive is marked Ignored in Semgrep by the
-job, which holds the only Semgrep key. The job reads and comments in INTSEC
+job, which holds the triage path's only Semgrep key. The job reads and comments in INTSEC
 as homelab-intsec, the INTSEC audit identity (HOME-235).
 
 The Agent shares the audit's namespace, ModelConfig and broker allowlist
@@ -24,7 +24,7 @@ GitHub token.
 {{- $jobNs := .Values.broker.namespace }}
 {{- $worker := printf "%s-worker" $t.name }}
 {{- $jobName := "factory-intsec-triage" }}
-{{- $semgrepSecret := "factory-intsec-triage-semgrep" }}
+{{- $semgrepSecret := $t.semgrepSecret }}
 {{- if eq $t.name $a.name }}
 {{- fail "intsecTriage.name must differ from intsecAudit.name" }}
 {{- end }}
@@ -37,8 +37,8 @@ GitHub token.
 {{- if not .Values.semgrepSync.enabled }}
 {{- fail "intsecTriage needs semgrepSync.enabled: it triages the sync's INTSEC issues" }}
 {{- end }}
-{{- if not (regexMatch "^vaults/[^/]+/items/[^/]+$" ($t.semgrepItem | default "")) }}
-{{- fail "intsecTriage.semgrepItem: set the 1Password item path of the Semgrep key with triage rights" }}
+{{- if not (and $t.semgrepSecret $t.semgrepSecretKey) }}
+{{- fail "intsecTriage.semgrepSecret and semgrepSecretKey: name the Secret in the job's namespace that holds a Semgrep key with triage rights" }}
 {{- end }}
 ---
 # Worker pods run as this account, with no API token.
@@ -156,20 +156,6 @@ metadata:
     {{- include "factory.keep" . | nindent 4 }}
 # It calls no Kubernetes API; kagent gets an audience-bound token.
 automountServiceAccountToken: false
----
-# The Semgrep key with triage rights. Only the job mounts it; the agent's
-# namespace holds no Secret.
-apiVersion: onepassword.com/v1
-kind: OnePasswordItem
-metadata:
-  name: {{ $semgrepSecret }}
-  namespace: {{ $jobNs }}
-  labels:
-    {{- include "factory.labels" . | nindent 4 }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-spec:
-  itemPath: {{ $t.semgrepItem | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -303,11 +289,13 @@ spec:
                 items:
                   - key: apiKey
                     path: apiKey
+            # The Semgrep key: only this pod mounts it; the agent's namespace
+            # holds no Secret.
             - name: semgrep
               secret:
                 secretName: {{ $semgrepSecret }}
                 items:
-                  - key: {{ $t.semgrepField | quote }}
+                  - key: {{ $t.semgrepSecretKey | quote }}
                     path: key
             - name: kagent-token
               projected:

@@ -1911,10 +1911,11 @@ intsecTriage:
   # The INTSEC label on a false positive that only Joe can dismiss (Semgrep
   # Secrets, Dependabot).
   dismissLabel: needs-dismissal
-  # The 1Password item and field of a Semgrep Web API key with triage
-  # rights. Only the job mounts it.
-  semgrepItem: vaults/k8s-homelab/items/semgrep
-  semgrepField: API_KEY
+  # The Secret and key in the job's namespace that hold a Semgrep Web API
+  # key with triage rights. The default is the sync's key. Only the job pod
+  # mounts it.
+  semgrepSecret: factory-semgrep-sync
+  semgrepSecretKey: token
   worker:
     resources:
       requests:
