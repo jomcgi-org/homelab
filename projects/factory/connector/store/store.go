@@ -1496,7 +1496,8 @@ func (s *Store) RequestRuntimeCancel(ctx context.Context, writer *Writer, r *Run
 		(delivery_attempt_id, run_id, reason, state, event_count, requested_at, runtime_ended)
 		VALUES ($1, $2, 'lease_expired', 'pending', $3, $4, true)
         ON CONFLICT (delivery_attempt_id) WHERE state = 'pending'
-        DO UPDATE SET runtime_ended = true`, a.ID, a.RunID, a.EventCount, s.now())
+        DO UPDATE SET runtime_ended = true,
+			reason = CASE WHEN cancellation.reason = 'quota_stall' THEN 'lease_expired' ELSE cancellation.reason END`, a.ID, a.RunID, a.EventCount, s.now())
 		return err
 	})
 }
