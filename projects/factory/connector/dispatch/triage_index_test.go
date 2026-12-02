@@ -233,3 +233,33 @@ func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 		t.Fatal("a failed read wrote a priority")
 	}
 }
+
+func TestTriageReportsRefusalsThenObserves(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "rank"}
+	v.e = v.engine("triage-report")
+	var sent []dispatch.TriageRunDigest
+	v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { sent = append(sent, d); return nil }
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "One", ColumnID: 1, Priority: priority("low")}
+	for i := 0; i < 4; i++ {
+		_, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message)
+ VALUES ($1,'smoke','{"PRs":[{"Number":1,"Head":"sha-1"}],"Board":{"HOME-1":{"key":"HOME-1","priority":"low"}}}','{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"low"},"reason":"unchanged"},{"op":"set_priority","target":"HOME-1","args":{"priority":"low"},"reason":"unchanged"},{"op":"rank","target":"HOME","args":{"order":["HOME-1"]},"reason":"first"}],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate"],"recommendation":"Review"}]}')`, fmt.Sprint(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			v.tick(v.e)
+		}
+		if _, err := v.st.DB.Exec("UPDATE planner_run SET finished_at=now() WHERE finished_at IS NULL"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 3 || sent[0].Held || sent[1].Held || !sent[2].Held || sent[2].Refused != 2 || sent[0].Done != 1 || sent[0].Cards != 1 || sent[1].Cards != 0 {
+		t.Fatalf("digests=%+v", sent)
+	}
+	var result string
+	if err := v.st.DB.QueryRow("SELECT result FROM triage_action WHERE run_id='3'").Scan(&result); err != nil || result != "observed" {
+		t.Fatalf("fourth action=%s err=%v", result, err)
+	}
+}

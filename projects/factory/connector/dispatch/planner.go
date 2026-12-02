@@ -22,28 +22,51 @@ import (
 func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	var run, message, namespace, schedule string
 	var snapshot []byte
-	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,r.triage_snapshot
+	var observe bool
+	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,r.triage_snapshot,s.triage_observe
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
  WHERE r.final_message IS NOT NULL AND NOT processed AND finished_at IS NULL
- AND s.issue_title <> '' AND s.instructions <> '' ORDER BY started_at LIMIT 1`).Scan(&run, &message, &namespace, &schedule, &snapshot)
+ AND s.issue_title <> '' AND s.instructions <> '' ORDER BY started_at LIMIT 1`).Scan(&run, &message, &namespace, &schedule, &snapshot, &observe)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	parse := planner.Parse
 	fixes := e.plannerSchedule(schedule).FixVerdicts
-	switch {
-	case e.plannerSchedule(schedule).ReproGate:
-		// A proposal the gate rejects is counted in the run's dropped total.
-		parse = planner.ParseGated
-	case fixes:
-		parse = planner.ParseMetric
-	}
-	items, _, _ := parse([]byte(message), namespace)
-	if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
-		items = nil
+	var data triageSnapshot
+	var triage planner.TriageResult
+	var items []planner.Proposal
+	var dropped int
+	isTriage := snapshot != nil || len(e.scheduleActions(schedule)) > 0
+	if isTriage {
+		if snapshot != nil {
+			if err := json.Unmarshal(snapshot, &data); err != nil {
+				return err
+			}
+		}
+		prs := map[int]bool{}
+		for _, pr := range data.PRs {
+			prs[pr.Number] = true
+		}
+		targets := triageTargets(data)
+		triage = planner.ParseTriage([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
+		items, dropped = triage.Proposals, triage.Dropped
+		if observe {
+			items = nil
+		}
+	} else {
+		var parseErr error
+		parse := planner.Parse
+		if e.plannerSchedule(schedule).ReproGate {
+			parse = planner.ParseGated
+		} else if fixes {
+			parse = planner.ParseMetric
+		}
+		items, dropped, parseErr = parse([]byte(message), namespace)
+		if parseErr != nil {
+			dropped++
+		}
 	}
 	covered, err := e.plannerCovered(ctx, items)
 	if err != nil {
@@ -51,45 +74,48 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var title, instructions string
-		err := tx.QueryRowContext(ctx, `SELECT r.final_message,s.issue_title,s.instructions
+		err := tx.QueryRowContext(ctx, `SELECT s.issue_title,s.instructions
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
- WHERE r.run_id=$1 AND r.final_message IS NOT NULL AND NOT processed AND finished_at IS NULL FOR UPDATE OF r`, run).Scan(&message, &title, &instructions)
+ WHERE r.run_id=$1 AND r.final_message IS NOT NULL AND r.final_message=$2 AND NOT processed AND finished_at IS NULL FOR UPDATE OF r`, run, message).Scan(&title, &instructions)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
-			var data triageSnapshot
-			if snapshot != nil {
-				if err := json.Unmarshal(snapshot, &data); err != nil {
-					return err
-				}
+		if isTriage {
+			if err := tx.QueryRowContext(ctx, "SELECT triage_observe FROM planner_schedule WHERE name=$1", schedule).Scan(&observe); err != nil {
+				return err
 			}
-			prs := map[int]bool{}
-			for _, pr := range data.PRs {
-				prs[pr.Number] = true
+			if observe {
+				items = nil
 			}
 			targets := triageTargets(data)
-			actions, dropped := planner.Observe([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
-			more, err := recordTriageActions(ctx, tx, run, actions, data, targets, e.cfg.Now())
+			more, err := recordTriageActions(ctx, tx, run, triage.Actions, data, targets, e.cfg.Now(), observe)
 			if err != nil {
 				return err
 			}
 			dropped += more
 			ops := map[string]int{}
-			for _, a := range actions {
+			for _, a := range triage.Actions {
 				ops[a.Op]++
 			}
-			// Op names are the schedule's fixed list; no model text is logged.
 			e.log.InfoContext(ctx, "triage actions recorded", "run", run, "ops", ops, "dropped", dropped)
-			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
-			return err
-		}
-		items, dropped, parseErr := parse([]byte(message), namespace)
-		if parseErr != nil {
-			dropped++
+			heads := map[int]string{}
+			for _, pr := range data.PRs {
+				heads[pr.Number] = pr.Head
+			}
+			for _, c := range triage.Cards {
+				for _, id := range c.Findings {
+					_, err = tx.ExecContext(ctx, `INSERT INTO triage_card(run_id,repository,number,finding,head_sha) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, run, e.binding("homelab").repo(), c.PR, id, heads[c.PR])
+					if err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO triage_report(run_id) VALUES($1)", run); err != nil {
+				return err
+			}
 		}
 		admissions := map[string]store.FixAdmission{}
 		if fixes {

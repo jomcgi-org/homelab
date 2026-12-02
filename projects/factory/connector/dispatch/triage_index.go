@@ -157,7 +157,7 @@ func nullable(s string) any {
 // pending for applyTriage, grant_round and recut for applyTriageDelivery;
 // every other op stays observed (HOME-564, HOME-566). It
 // returns the actions it dropped.
-func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
+func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time, observe bool) (int, error) {
 	dropped, ordered, ranked := 0, 0, false
 	delivery := map[string]int{}
 	// Joe's latest decision per issue and field, as the model saw it.
@@ -172,6 +172,8 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 		case (a.Op == "rank") != (a.Target == triageProject):
 			dropped++
 			continue
+		case observe:
+			result = "observed"
 		case a.Op == "rank":
 			result = "refused"
 			if !ranked {
@@ -789,4 +791,81 @@ func triageHumanOwned(is itsaplan.Issue, human map[int64]bool, agents map[string
 		humanOwned = humanOwned || human[id]
 	}
 	return humanOwned
+}
+
+// TriageRunDigest contains connector counts only. The run ID keys retries.
+type TriageRunDigest struct {
+	Run                  string
+	Cards, Done, Refused int
+	Held                 bool
+	PRs                  []int64
+	Applied, Rejected    []string
+}
+
+func (e *Engine) reportTriage(ctx context.Context) error {
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		// Pin the oldest unfinished report so a later run cannot reorder the streak.
+		var run, schedule string
+		err := tx.QueryRowContext(ctx, `SELECT r.run_id,r.schedule FROM triage_report t JOIN planner_run r USING(run_id)
+ WHERE NOT prepared ORDER BY started_at,r.run_id LIMIT 1 FOR UPDATE OF t`).Scan(&run, &schedule)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var refused, total, pending int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE result IN ('refused','stale')),count(*) FILTER (WHERE result<>'observed'),count(*) FILTER (WHERE result='pending') FROM triage_action WHERE run_id=$1 AND (op<>'rank' OR target='HOME')`, run).Scan(&refused, &total, &pending); err != nil || pending > 0 {
+			return err
+		}
+		var streak int
+		var held bool
+		if err := tx.QueryRowContext(ctx, `UPDATE planner_schedule SET triage_refusal_streak=CASE WHEN $2 THEN least(3,triage_refusal_streak+1) ELSE 0 END WHERE name=$1 RETURNING triage_refusal_streak,triage_observe`, schedule, refused*2 > total).Scan(&streak, &held); err != nil {
+			return err
+		}
+		trip := streak == 3 && !held
+		if trip {
+			if _, err := tx.ExecContext(ctx, "UPDATE planner_schedule SET triage_observe=true WHERE name=$1", schedule); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE triage_report SET prepared=true,held=$2 WHERE run_id=$1", run, trip)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var d TriageRunDigest
+	err = e.st.DB.QueryRowContext(ctx, `SELECT run_id,held,(SELECT count(DISTINCT number) FROM triage_card c WHERE c.run_id=r.run_id),
+ (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result='done' AND (op<>'rank' OR target='HOME')),
+ (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result IN ('refused','stale'))
+ FROM triage_report r WHERE prepared AND NOT sent ORDER BY run_id LIMIT 1`).Scan(&d.Run, &d.Held, &d.Cards, &d.Done, &d.Refused)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if d.Held || d.Cards+d.Done+d.Refused > 0 {
+		if e.NotifyTriageRun == nil {
+			return nil
+		}
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+		// Only fixed operation names and validated issue keys reach the sink.
+		if err := e.st.DB.QueryRowContext(ctx, `SELECT
+ ARRAY(SELECT DISTINCT number FROM triage_card WHERE run_id=$1 ORDER BY number LIMIT 4),
+ ARRAY(SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result='done' AND (op<>'rank' OR target='HOME') ORDER BY id LIMIT 5),
+ ARRAY(SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result IN ('refused','stale') ORDER BY id LIMIT 5)`, d.Run).Scan(pq.Array(&d.PRs), pq.Array(&d.Applied), pq.Array(&d.Rejected)); err != nil {
+			return err
+		}
+		if err := e.NotifyTriageRun(ctx, d); err != nil {
+			return err
+		}
+	}
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE triage_report SET sent=true WHERE run_id=$1", d.Run)
+		return err
+	})
 }

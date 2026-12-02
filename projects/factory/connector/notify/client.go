@@ -32,7 +32,17 @@ type Text struct {
 	Link   string
 	Status string
 	Count  int
+	Triage *TriageCounts `json:",omitempty"`
 }
+
+type TriageCounts struct {
+	Cards, Done, Refused int
+	Observe              bool
+	PRs                  []int64
+	Applied, Rejected    []string
+}
+
+var actionLine = regexp.MustCompile(`^(set_priority|rank|index|move|grant_round|recut|cancel|delegate|split) HOME(-[1-9][0-9]{0,12})?$`)
 
 var itemLink = regexp.MustCompile(`^https://(github\.com/jomcgi-org/homelab/(issues|pull)/[1-9][0-9]{0,9}|factory-plan\.jomcgi\.dev/issue/([1-9][0-9]{0,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$`)
 
@@ -56,6 +66,35 @@ func (t Text) Render() (string, error) {
 	text := t.Title
 	if t.Status != "" {
 		text += "\nStatus: " + t.Status
+	}
+	if c := t.Triage; c != nil {
+		if c.Cards < 0 || c.Done < 0 || c.Refused < 0 {
+			return "", errors.New("notify: negative triage count")
+		}
+		text += fmt.Sprintf("\nNew cards: %d\nActions done: %d\nActions refused: %d", c.Cards, c.Done, c.Refused)
+		if len(c.PRs) > 4 || len(c.Applied) > 5 || len(c.Rejected) > 5 {
+			return "", errors.New("notify: too many digest entries")
+		}
+		for _, pr := range c.PRs {
+			if pr <= 0 {
+				return "", errors.New("notify: invalid pull request")
+			}
+			text += fmt.Sprintf("\nhttps://github.com/jomcgi-org/homelab/pull/%d", pr)
+		}
+		for _, group := range []struct {
+			label   string
+			entries []string
+		}{{"Done", c.Applied}, {"Refused", c.Rejected}} {
+			for _, entry := range group.entries {
+				if !actionLine.MatchString(entry) {
+					return "", errors.New("notify: invalid triage action")
+				}
+				text += "\n" + group.label + " " + entry
+			}
+		}
+		if c.Observe {
+			text += "\nDecision requested: review repeated refusals before resuming triage actions."
+		}
 	}
 	if t.Count != 0 {
 		text += fmt.Sprintf("\nCount: %d", t.Count)

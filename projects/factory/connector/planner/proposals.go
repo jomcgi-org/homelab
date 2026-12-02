@@ -51,7 +51,7 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 	`A set_priority against Joe's latest decision adds "overrides":<decision id> and its reason answers his rationale; ` +
 	`a rank that moves a pin adds "overrides":[{"decision":<decision id>,"answer":"<answer to his rationale>"}]. ` +
 	`At most 10 set_priority and move actions in total. The final boolean in each Index row marks human ownership. Skip human-owned targets for delegate, set_priority, move, cancel and split. For grant_round and recut, target Delivery.key only when its ops array includes the operation. Live checks still apply. ` +
-	`Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
+	`Use proposals for factory faults and cards for findings requiring Joe. Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
 	`Each proposal is exactly {"title":"","body":"","fingerprint":"<namespace>:<a>:<b>","fix":"agent|human","priority":"low|medium|high|urgent","evidence":["https://..."]}. ` +
 	`Keep the whole message under 60 KiB.`
 
@@ -356,13 +356,29 @@ func validOverrides(op string, raw json.RawMessage) bool {
 	return true
 }
 
-// Observe validates all three lists but only returns audit candidates.
+type Card struct {
+	PR       int
+	Findings []string
+}
+
+type TriageResult struct {
+	Actions   []Action
+	Proposals []Proposal
+	Cards     []Card
+	Dropped   int
+}
+
 func Observe(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) ([]Action, int) {
+	r := ParseTriage(raw, namespace, allowed, targets, prs)
+	return r.Actions, r.Dropped
+}
+
+func ParseTriage(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) TriageResult {
 	var actions, proposals, cards []json.RawMessage
 	if len(raw) > MaxMessageBytes || !utf8.Valid(raw) || !json.Valid(raw) || !exactObject(raw, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
-		return nil, 1
+		return TriageResult{Dropped: 1}
 	}
-	var accepted []Action
+	var result TriageResult
 	dropped := 0
 	for _, item := range actions {
 		var a Action
@@ -370,10 +386,12 @@ func Observe(raw []byte, namespace string, allowed []string, targets map[string]
 			dropped++
 			continue
 		}
-		accepted = append(accepted, a)
+		result.Actions = append(result.Actions, a)
 	}
 	for _, item := range proposals {
-		if _, ok := parseItem(item, namespace); !ok {
+		if p, ok := parseItem(item, namespace); ok {
+			result.Proposals = append(result.Proposals, p)
+		} else {
 			dropped++
 		}
 	}
@@ -381,9 +399,14 @@ func Observe(raw []byte, namespace string, allowed []string, targets map[string]
 		var pr int
 		var findings []string
 		var recommendation string
-		if !exactObject(item, map[string]any{"pr": &pr, "findings": &findings, "recommendation": &recommendation}) || !prs[pr] || len(findings) == 0 || slices.ContainsFunc(findings, func(id string) bool { return strings.TrimSpace(id) == "" }) || strings.TrimSpace(recommendation) == "" {
+		if !exactObject(item, map[string]any{"pr": &pr, "findings": &findings, "recommendation": &recommendation}) || !prs[pr] || len(findings) == 0 || slices.ContainsFunc(findings, func(id string) bool { return !findingID.MatchString(id) }) || strings.TrimSpace(recommendation) == "" {
 			dropped++
+		} else {
+			result.Cards = append(result.Cards, Card{pr, findings})
 		}
 	}
-	return accepted, dropped
+	result.Dropped = dropped
+	return result
 }
+
+var findingID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._/-]{0,511}$`)

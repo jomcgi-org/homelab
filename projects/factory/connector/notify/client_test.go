@@ -256,3 +256,20 @@ func TestFailureIsNotCachedOrLeaked(t *testing.T) {
 		t.Fatal("permanent failure retried or cached")
 	}
 }
+
+func TestTriageDigestRendersDecisionAndActionOutcomes(t *testing.T) {
+	d := Text{Key: "triage-run/example", Title: "Scheduled agent digest", Triage: &TriageCounts{Cards: 1, Done: 1, Refused: 2, Observe: true, PRs: []int64{42}, Applied: []string{"rank HOME"}, Rejected: []string{"set_priority HOME-7"}}}
+	body, err := d.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"New cards: 1", "Actions done: 1", "Actions refused: 2", "https://github.com/jomcgi-org/homelab/pull/42", "Done rank HOME", "Refused set_priority HOME-7", "Decision requested:"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %q", want, body)
+		}
+	}
+	d.Triage.Rejected = []string{"arbitrary finding text"}
+	if _, err := d.Render(); err == nil {
+		t.Fatal("accepted free-form notification")
+	}
+}

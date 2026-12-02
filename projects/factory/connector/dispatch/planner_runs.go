@@ -76,7 +76,7 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("planner run %s: %w", runs[i].ID, err))
 		}
 	}
-	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.digestTriage} {
+	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.reportTriage, e.digestTriage} {
 		if err := step(ctx); err != nil {
 			if fatal(err) {
 				return err
@@ -675,11 +675,12 @@ func taskUsage(t *kagent.Task) (in, out int64, ok bool) {
 }
 
 type triagePR struct {
-	Issue  string
-	Number int
-	Head   string
-	Review string
-	Checks string
+	Issue         string
+	Number        int
+	Head          string
+	Review        string
+	ReviewSummary string `json:",omitempty"`
+	Checks        string
 }
 
 const triageFormatVersion = 1
@@ -1077,6 +1078,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 				if c.Name == check.Name && c.AppID == check.AppID && c.ID > newest {
 					newest = c.ID
 					p.Review = c.Conclusion
+					p.ReviewSummary = truncateDescription(c.Summary, triageDescriptionBytes)
 				}
 			}
 		}

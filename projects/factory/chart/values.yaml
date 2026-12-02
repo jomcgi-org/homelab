@@ -1571,7 +1571,7 @@ connector:
   plannerSchedules:
     - name: triage
       namespace: homelab:factory
-      ceiling: backlog
+      ceiling: delegate
       minInterval: 3h
       cooldown: 168h
       perRun: 1

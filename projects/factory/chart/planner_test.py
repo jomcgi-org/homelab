@@ -493,7 +493,7 @@ def test_reviewed_triage_schedule() -> None:
     agent = _in(docs, "Agent", _NS, "homelab-planner")
     assert "triage JSON object" in agent["spec"]["template"]["inline"]["systemPrompt"]
     (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
-    assert schedule["ceiling"] == "backlog"
+    assert schedule["ceiling"] == "delegate"
     assert schedule["cron"] == "0 */3 * * *"
     assert schedule["actions"] == [
         "delegate",

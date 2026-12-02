@@ -116,11 +116,18 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 	if err := e.st.HumanGatePolled(ctx, pr.ID, e.cfg.Now()); err != nil {
 		return err
 	}
-	if h == nil && state != "Todo" {
-		return nil
-	}
 	key := fmt.Sprintf("factory-human-gate/%s/%d", b.repo(), pr.Number)
 	marker := "<!-- " + key + " -->"
+	var findings string
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(finding,', ' ORDER BY finding),'') FROM triage_card WHERE repository=$1 AND number=$2 AND head_sha=$3`, b.repo(), pr.Number, d.HeadSHA).Scan(&findings); err != nil {
+		return err
+	}
+	if h == nil && state != "Todo" && (findings == "" || state != "Backlog") {
+		return nil
+	}
+	if findings != "" {
+		summary = "Triage requests a decision on findings: " + findings + "\n\n" + summary
+	}
 	description, err := humanGateDescription(b, pr, d, summary, key)
 	if err != nil {
 		return err

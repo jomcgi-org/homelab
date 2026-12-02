@@ -188,3 +188,30 @@ func TestPlannerDropsOversizeEvidence(t *testing.T) {
 		t.Fatalf("dropped %d, proposals %d, creates %d: %v", dropped, proposals, v.its.activationCreates, err)
 	}
 }
+
+func TestTriageFilesFaultOnlyOnce(t *testing.T) {
+	v := plannerFixture(t)
+	if _, err := v.st.DB.Exec("UPDATE planner_schedule SET namespace='homelab:factory',ceiling='delegate'"); err != nil {
+		t.Fatal(err)
+	}
+	const output = `{"actions":[],"cards":[],"proposals":[{"title":"Fault","body":"Evidence","evidence":["https://example.org/check"],"priority":"medium","fix":"agent","fingerprint":"homelab:factory:scheduler:timeout"}]}`
+	if _, err := v.st.DB.Exec("UPDATE planner_run SET final_message=$1,triage_snapshot='{}' WHERE run_id='r'", output); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	if _, err := v.st.DB.Exec("UPDATE planner_run SET finished_at=now() WHERE run_id='r'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec("INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES('again','smoke','{}',$1)", output); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var route string
+	var repeats int
+	if err := v.st.DB.QueryRow("SELECT disposition FROM planner_proposal WHERE run_id='r' AND issue_key IS NOT NULL").Scan(&route); err != nil || route != "delegate" {
+		t.Fatalf("route=%s err=%v", route, err)
+	}
+	if err := v.st.DB.QueryRow("SELECT deduplicated FROM planner_run WHERE run_id='again'").Scan(&repeats); err != nil || repeats != 1 || v.its.activationCreates != 1 {
+		t.Fatalf("duplicates=%d creates=%d err=%v", repeats, v.its.activationCreates, err)
+	}
+}
