@@ -32,5 +32,9 @@ go_test(
         "region_test.go",
     ],
     embed = [":stars-forecast_lib"],
-    deps = ["//projects/scotland-connector/internal/stars"],
+    deps = [
+        "//projects/scotland-connector/internal/connector",
+        "//projects/scotland-connector/internal/stars",
+        "//projects/scotland-connector/internal/store",
+    ],
 )

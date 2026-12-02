@@ -125,25 +125,59 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 	}
 	var index struct {
 		Files struct {
-			Sites      string `json:"sites"`
-			HistoryMap string `json:"historyMap"`
+			ConnectorSites string `json:"connectorSites"`
+			Sites          string `json:"sites"`
+			HistoryMap     string `json:"historyMap"`
 		} `json:"files"`
 	}
 	if err := json.Unmarshal(manifest.Body, &index); err != nil {
 		return fmt.Errorf("store: parse forecast manifest: %w", err)
 	}
-	sites, err := s.manifestObject(ctx, "sites", index.Files.Sites)
+	history, err := s.manifestObject(ctx, "history-map", index.Files.HistoryMap)
 	if err != nil {
 		return err
 	}
-	history, err := s.manifestObject(ctx, "history-map", index.Files.HistoryMap)
+	if key := index.Files.ConnectorSites; key != "" {
+		if err := s.publishConnector(ctx, key, history, manifest.ETag); err != nil {
+			s.log.Warn("loading capped stars snapshot", "err", err)
+		} else {
+			s.manifestTag = manifest.ETag
+			return nil
+		}
+	}
+	sites, err := s.manifestObject(ctx, "sites", index.Files.Sites)
 	if err != nil {
 		return err
 	}
 	if err := s.publish(sites, history, manifest.ETag); err != nil {
 		return err
 	}
-	s.manifestTag = manifest.ETag
+	if index.Files.ConnectorSites == "" {
+		s.manifestTag = manifest.ETag
+	} else {
+		s.manifestTag = ""
+	}
+	return nil
+}
+
+func (s *Store) publishConnector(ctx context.Context, key string, history []byte, tag string) error {
+	body, err := s.manifestObject(ctx, "connector-sites", key)
+	if err != nil {
+		return err
+	}
+	ds, err := stars.Parse(body, history, tag+"|"+key)
+	if err != nil {
+		return err
+	}
+	if len(ds.Sites) == 0 {
+		return fmt.Errorf("empty connector snapshot")
+	}
+	for _, site := range ds.Sites {
+		if site.ClearTwilight != len(site.Hours) {
+			return fmt.Errorf("incomplete connector hours for %s", site.ID)
+		}
+	}
+	s.install(ds)
 	return nil
 }
 
@@ -171,10 +205,14 @@ func (s *Store) publish(sites, history []byte, version string) error {
 	if err != nil {
 		return err
 	}
+	s.install(ds)
+	return nil
+}
+
+func (s *Store) install(ds *stars.Dataset) {
 	s.cur.Store(ds)
 	s.loaded.Store(time.Now().UnixNano())
 	s.log.Info("stars snapshot loaded", "sites", len(ds.Sites), "version", ds.Version, "fetched_at", ds.FetchedAt)
-	return nil
 }
 
 // Run refreshes every Interval until ctx ends. Failures keep the previous

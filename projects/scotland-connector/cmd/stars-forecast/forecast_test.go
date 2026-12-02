@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -13,6 +14,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/store"
 )
 
 func winterInput() (site, []entry) {
@@ -56,15 +61,22 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestRefreshGeneration(t *testing.T) {
 	t.Setenv("STARS_ARCHIVE_ELAPSED", "")
 	ctx := context.Background()
-	oldTime := "2026-01-01T00:00:00.000000+00:00"
+
 	// Winter midnight is below nautical darkness at both sites.
 	at := time.Date(time.Now().Year()+1, 1, 1, 0, 0, 0, 0, time.UTC)
+	oldTime := at.Add(48 * time.Hour).Format(time.RFC3339)
 	objects := map[string][]byte{
 		"/source/grid.json":        []byte(`[{"id":"a","lat":56,"lon":-4},{"id":"b","lat":57,"lon":-4}]`),
 		"/source/climatology.json": []byte(`[{"site_id":"a","month":2,"dark_hours":7,"clear_dark_hours":3}]`),
 	}
 	j := sha256.Sum256([]byte("b"))[0] % shards
-	objects["/state/"+shardKey(int(j))], _ = json.Marshal(map[string]forecast{"b": {oldTime, []hour{{at, 2, -20}}}})
+	var nights []hour
+	for n := 0; n < 4; n++ {
+		for h := 0; h < 10; h++ {
+			nights = append(nights, hour{at.Add(time.Duration(24*n+h) * time.Hour), 2, -20})
+		}
+	}
+	objects["/state/"+shardKey(int(j))], _ = json.Marshal(map[string]forecast{"b": {oldTime, nights}})
 	var writes []string
 	var failPrefix string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -163,13 +175,80 @@ func TestRefreshGeneration(t *testing.T) {
 		t.Fatal(public)
 	}
 	for _, s := range public.Sites {
-		if s.Dark != 1 || s.Twilight != 1 || len(s.Best) != 1 || s.Fetched == nil {
+		want := 1
+		if s.ID == "b" {
+			want = 40
+		}
+		if s.Dark != want || s.Twilight != want || len(s.Best) != min(want, 25) || s.Fetched == nil {
 			t.Fatal(s)
 		}
 		if (s.ID == "b") != (*s.Fetched == oldTime) {
 			t.Fatal(s)
 		}
 	}
+	// Normalize the two clock-dependent values before comparing the legacy bytes.
+	body := string(objects["/public/"+manifest.Files["sites"]])
+	body = strings.ReplaceAll(body, *public.Sites[1].Fetched, "FETCH")
+	body = strings.ReplaceAll(body, at.Format("2006")+"-01-", "YEAR-01-")
+	if digest := fmt.Sprintf("%x", sha256.Sum256([]byte(body))); digest != "1d5736ff304a1829e9ffe812b6f43ee17b899922aa3760197e91a1b2a4ea4f01" {
+		t.Fatalf("public fixture digest %s", digest)
+	}
+	var full struct{ Sites []connectorSite }
+	read("connectorSites", &full)
+	if len(full.Sites[0].Hours) != 40 || full.Sites[0].Hours[39].Unix != nights[39].Time.Unix() {
+		t.Fatal("lost later nights")
+	}
+	publicBucket, err := connect("PUBLIC_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func() *store.Store {
+		t.Helper()
+		st := store.New(store.Config{Bucket: publicBucket.name, ManifestKey: "latest.json"}, publicBucket, slog.Default())
+		if err := st.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	st := load()
+	if site := st.Current().Sites[0]; site.Truncated() || len(site.Hours) != 40 {
+		t.Fatal(site)
+	}
+	now := at.Add(48 * time.Hour)
+	svc := connector.Service{Data: st, Now: func() time.Time { return now }}
+	lat, lon := 57.0, -4.0
+	date := now.Format(time.DateOnly)
+	plan, err := svc.Plan(connector.PlanParams{Lat: &lat, Lon: &lon, From: &date, To: &date, Activities: []string{"stargaze"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := plan.Data.(connector.PlanResult).Days[0].Stargazing
+	if len(options) == 0 || options[0].ClearDark != 10 {
+		t.Fatalf("later plan: %+v", options)
+	}
+	check, err := svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "stargaze", Lat: &lat, Lon: &lon, Date: date}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	night := check.Data.(connector.CheckResult).Items[0].Night
+	if night == nil || night.ClearDark != 10 {
+		t.Fatalf("later check: %+v", night)
+	}
+	original := objects["/public/latest.json"]
+	originalKey := manifest.Files["connectorSites"]
+	for _, bad := range [][]byte{nil, []byte("{"), []byte("{}")} {
+		key := fmt.Sprintf("stars/connector-sites-%x.json", sha256.Sum256(bad))
+		if bad != nil {
+			objects["/public/"+key] = bad
+		}
+		manifest.Files["connectorSites"] = key
+		objects["/public/latest.json"], _ = json.Marshal(map[string]any{"files": manifest.Files})
+		if site := load().Current().Sites[0]; !site.Truncated() || len(site.Hours) != 25 {
+			t.Fatal(site)
+		}
+	}
+	manifest.Files["connectorSites"] = originalKey
+	objects["/public/latest.json"] = original
 	var compact struct{ Sites []mapSite }
 	read("map", &compact)
 	if len(compact.Sites) != 2 || compact.Sites[1].Dark != 1 {
@@ -184,7 +263,7 @@ func TestRefreshGeneration(t *testing.T) {
 	seed := string(objects[latest])
 	// Change the provider's response so a successful retry publishes a new generation.
 	at = at.Add(time.Hour)
-	for _, dataset := range []string{"map", "history-map"} {
+	for _, dataset := range []string{"connector-sites", "map", "history-map"} {
 		failPrefix = "/public/stars/" + dataset + "-"
 		writes = nil
 		if err := run(ctx, "refresh"); err == nil {
@@ -211,7 +290,7 @@ func TestRefreshGeneration(t *testing.T) {
 	if err := json.Unmarshal(objects[latest], &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Files) != 3 {
+	if len(manifest.Files) != 4 {
 		t.Fatalf("retry published unexpected files: %v", manifest.Files)
 	}
 	for _, key := range []string{"sites", "map", "historyMap"} {
@@ -281,5 +360,25 @@ func TestRefreshGeneration(t *testing.T) {
 		if strings.HasPrefix(key, "/public/") {
 			t.Fatalf("overwrote public object during outage: %s", key)
 		}
+	}
+}
+
+func TestConnectorGridSize(t *testing.T) {
+	// 14,000 sites, all 88 upcoming samples in the grid profile clear.
+	hours := make([]stars.CompactHour, 88)
+	for i := range hours {
+		hours[i] = stars.CompactHour{Unix: 1792400400 + int64(i)*3600, Cloud: 9.9, Dark: true}
+	}
+	rows := make([]connectorSite, 14000)
+	for i := range rows {
+		row := result{site: site{location: location{ID: fmt.Sprintf("scotland-%05d", i), Lat: 56.12345, Lon: -4.56789}}, WarningRegion: "Highlands & Eilean Siar", NearbyPlace: "Fort William", counts: counts{88, 88}}
+		rows[i] = connectorSite{row, hours}
+	}
+	body, err := json.Marshal(map[string]any{"sites": rows, "count": len(rows), "total_sites": len(rows), "darkness": "astronomical", "fetched_at": "2026-10-19T00:00:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := len(body) + len(rows); size > 64<<20 {
+		t.Fatalf("grid snapshot with encoder newlines: %d bytes", size)
 	}
 }
