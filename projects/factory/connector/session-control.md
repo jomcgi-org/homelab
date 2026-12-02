@@ -13,7 +13,7 @@ path. The Codex driver uses `turn/start` for accepted input.
 
 ## Observed steering behavior
 
-The pinned runtime's CI ran `TestBusyAndCancellation` in the A2A executor
+CI for kagent `ce4e068bc4a0` ran `TestBusyAndCancellation` in the A2A executor
 package. The first message enters a runner that blocks until cancellation.
 While it is running, a second `Execute` with a fresh task ID returns
 `errBusy`. The runner is entered only once (a second entry would close the
@@ -24,9 +24,15 @@ executor. [Passing job](https://github.com/jomcgi-org/kagent/actions/runs/461274
 [Test selection](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/.github/workflows/jomcgi-images.yaml#L30-L38) ·
 [Test assertions](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/go/harness/runtime/a2a/executor_test.go#L306-L331)
 
-Running the admission probe below against that same revision printed
+The admission probe run at the current `8ca835bb6927` pin printed
 `active: both sends refused; idle: new task admitted` (exit 0). It also
-checks the attempt to target the current task by ID.
+checks the attempt to target the current task by ID. Both
+`Executor.activate` and `TestBusyAndCancellation`
+are byte-for-byte identical at the two revisions, so the active-task refusal
+still applies.
+[Factory pin](https://github.com/jomcgi-org/homelab/blob/d8633f7961bca8b6143a31cb2e06fd00900715c9/projects/factory/deploy/values.yaml) ·
+[Admission method](https://github.com/jomcgi-org/kagent/blob/8ca835bb692734915f0562da656ac907f7c1a4d5/go/harness/runtime/a2a/executor.go#L729-L754) ·
+[Busy test](https://github.com/jomcgi-org/kagent/blob/8ca835bb692734915f0562da656ac907f7c1a4d5/go/harness/runtime/a2a/executor_test.go#L306-L331)
 
 ## Reproduce the admission test
 
@@ -51,7 +57,7 @@ type Executor struct { mu sync.Mutex; state any }
 func (*Executor) restorePending() error { return nil }
 var errBusy = errors.New("busy")
 GO
-git show ce4e068bc4a044aee57da5e33d24b4f33db5a46c:go/harness/runtime/a2a/executor.go > "$probe/source"
+git show 8ca835bb692734915f0562da656ac907f7c1a4d5:go/harness/runtime/a2a/executor.go > "$probe/source"
 sed -n '/^func (e \*Executor) activate(/,/^}/p' "$probe/source" >> "$probe/main.go"
 cat >> "$probe/main.go" <<'GO'
 func main() {
