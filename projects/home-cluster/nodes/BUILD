@@ -18,6 +18,11 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/kube-access/resources:__pkg__"],
 )
 
+exports_files(
+    ["install-node.sh"],
+    visibility = ["//bazel/helm:__pkg__"],
+)
+
 py_test(
     name = "agent_pool_test",
     srcs = ["agent_pool_test.py"],

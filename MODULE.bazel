@@ -68,8 +68,8 @@ bazel_dep(name = "platforms", version = "1.0.0")
 bazel_dep(name = "rules_cc", version = "0.2.17")
 bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4")
 
-# Kubernetes 1.36.3 strict schemas for //bazel/helm:chart_admissibility_test.
-# strip_prefix exposes only the hub version instead of every historical schema
+# Kubernetes 1.37.3 strict schemas for //bazel/helm:chart_admissibility_test.
+# strip_prefix exposes only the selected version instead of every historical schema
 # directory in the upstream archive.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
@@ -238,7 +238,7 @@ filegroup(
 )
 
 http_archive(
-    name = "kubernetes_json_schema_1_36_3",
+    name = "kubernetes_json_schema_1_37_3",
     build_file_content = """
 exports_files(glob(["*.json"]), visibility = ["//visibility:public"])
 
@@ -248,9 +248,9 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 """,
-    sha256 = "586a17a884fba2229149fdc394c94b3a38a39c90921386b130c40f4f1f4857be",
-    strip_prefix = "kubernetes-json-schema-5a69f8365c9d3ed7de997f5365e22481cf775fa2/v1.36.3-standalone-strict",
-    urls = ["https://github.com/yannh/kubernetes-json-schema/archive/5a69f8365c9d3ed7de997f5365e22481cf775fa2.tar.gz"],
+    sha256 = "37999226422dc35c96c862ebdd2690bb66eb998eb0a6be4a586dc019574eca0b",
+    strip_prefix = "kubernetes-json-schema-e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.3-standalone-strict",
+    urls = ["https://github.com/yannh/kubernetes-json-schema/archive/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1.tar.gz"],
 )
 
 # kubeconform is a test-only Linux tool. CI and the BuildBuddy executors are
