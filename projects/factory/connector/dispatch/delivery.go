@@ -1481,10 +1481,7 @@ func conflictEvent(pr *store.PullRequest, d *github.PullRequestDetail) store.Rev
 
 func conflictFeedback(base string) string {
 	return fmt.Sprintf("The PR conflicts with %s: rebase on origin/%s and resolve the conflicts. ", base, base) +
-		"If projects/factory/deploy/render.sha256 exists, run test_deploy_values_render_is_locked in projects/factory/chart/connector_test.py with the bootstrapped Helm after the rebase. " +
-		"If the lock differs, compare the normalized factory chart renders using each revision's deploy values, from the rebase target to the rebased tree. " +
-		"Include the relevant rendered diff in the private delivery report. Resolve unintended changes before refreshing the checksum using the test's command, then rerun the lock test. " +
-		"Finally, rerun the affected tests and push to the work branch."
+		"Then rerun the affected tests and push to the work branch."
 }
 
 func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,

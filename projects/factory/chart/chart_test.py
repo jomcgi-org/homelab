@@ -1766,8 +1766,7 @@ def _broker_atespaces(docs: list[dict[str, Any]]) -> list[str]:
 
 def test_discord_operator_session_ships_off() -> None:
     # Off (the default) renders no operator Agent and leaves the bridge, its
-    # policy and the broker as they were; deploy/render.sha256 covers the
-    # deploy values byte for byte.
+    # policy and the broker as they were.
     off = _render(_DISCORD)
     assert not [
         d

@@ -203,7 +203,7 @@ lint tests run Helm's strict validation.
 | `helm-template-test.sh`                           | `helm template` under the full values hierarchy; fails on render errors       |
 | `render.sh`                                       | Standalone single-service render using the extracted Helm tool                |
 | `lint.sh`                                         | Standalone strict lint for charts changed from a Git base                      |
-| `ci-diff-manifests.sh`                            | PR comment: dyff of manifests rendered from main and the PR                     |
+| `ci-diff-manifests.sh`                            | PR comment: dyff of manifests rendered from the merge base and the PR, including apps of charts published from this repo |
 | `render-manifests.sh`                             | Pre-render manifests for inspection                                           |
 | `chart-admissibility-completeness-test.sh` | Check deploy values files for admissibility test coverage |
 | `chart-admissibility-completeness_test.sh` | Regression tests for chart admissibility completeness |

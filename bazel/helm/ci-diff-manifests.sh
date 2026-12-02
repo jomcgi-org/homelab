@@ -16,6 +16,7 @@ main() {
 
 	# ── Configuration ──────────────────────────────────────────────────
 	COMMENT_MARKER="<!-- helm-manifest-diff -->"
+	MAX_APP_DIFF_CHARS=10000
 	MAIN_REF="origin/main"
 	TMPDIR_BASE=$(mktemp -d)
 	MAIN_RENDER_DIR="$TMPDIR_BASE/main"
@@ -132,8 +133,8 @@ main() {
 	parse_app() {
 		local app_file="$1"
 
-		# Skip multi-source apps (OCI chart references, $values refs)
 		if grep -q 'sources:' "$app_file" 2>/dev/null; then
+			parse_published_app "$app_file"
 			return
 		fi
 
@@ -179,6 +180,50 @@ main() {
 		echo "${release_name}|${chart_path}|${namespace}|${values_csv}"
 	}
 
+	# parse_published_app handles a multi-source app that deploys a chart CI
+	# publishes from this repository (ghcr.io/jomcgi/homelab/charts), with its
+	# values from `$values/` refs. It renders the chart's source directory, as
+	# the factory's render lock did before (HOME-1314), so the PR comment shows
+	# what ArgoCD will apply. Other multi-source apps (upstream charts, inline
+	# valuesObject or parameters) are skipped.
+	parse_published_app() {
+		local app_file="$1"
+		local charts chart_name source
+		charts=$("$YQ" -r '.spec.sources[] | select(.repoURL == "ghcr.io/jomcgi/homelab/charts") | .chart' "$app_file" 2>/dev/null) || return 0
+		[ "$(printf '%s\n' "$charts" | grep -c .)" -eq 1 ] || return 0
+		chart_name="$charts"
+		source='.spec.sources[] | select(.repoURL == "ghcr.io/jomcgi/homelab/charts")'
+		if [ -n "$("$YQ" -r "$source | .helm | (.valuesObject // .values // .parameters // \"\")" "$app_file")" ]; then
+			return 0
+		fi
+
+		# The chart's source is the one Chart.yaml in projects/ with that name.
+		local chart_files chart_path
+		chart_files=$(find projects -name Chart.yaml -not -path "*/charts/*" -print0 |
+			xargs -0 grep -lx "name: ${chart_name}" || true)
+		[ "$(printf '%s\n' "$chart_files" | grep -c .)" -eq 1 ] || return 0
+		chart_path=$(dirname "$chart_files")
+
+		local release_name namespace
+		release_name=$("$YQ" -r "$source | .helm.releaseName // \"\"" "$app_file")
+		[ -n "$release_name" ] || release_name=$("$YQ" -r '.metadata.name' "$app_file")
+		namespace=$("$YQ" -r '.spec.destination.namespace // ""' "$app_file")
+		[ -n "$namespace" ] || return 0
+
+		# render_app resolves values files against the chart directory.
+		local values_csv="" vf
+		while IFS= read -r vf; do
+			[ -n "$vf" ] || continue
+			case "$vf" in
+			'$values/'*) vf=$(realpath -m --relative-to="$chart_path" "${vf#\$values/}") ;;
+			*) return 0 ;;
+			esac
+			values_csv="${values_csv:+$values_csv,}$vf"
+		done < <("$YQ" -r "$source | .helm.valueFiles[]?" "$app_file")
+
+		echo "${release_name}|${chart_path}|${namespace}|${values_csv}"
+	}
+
 	# Collect all apps
 	APPS=()
 	while IFS= read -r app_file; do
@@ -192,11 +237,14 @@ main() {
 	echo "  Found ${#APPS[@]} application(s)"
 
 	# ── Phase 3: Render from main ─────────────────────────────────────
-	echo ""
-	echo "==> Rendering manifests from $MAIN_REF..."
-
 	# Ensure we have the main ref
 	git fetch origin main --quiet 2>/dev/null || true
+	# Compare with the merge base, so a PR behind main shows only its own
+	# changes. A shallow clone with no merge base falls back to main's tip.
+	MAIN_REF=$(git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
+
+	echo ""
+	echo "==> Rendering manifests from $MAIN_REF..."
 
 	render_app() {
 		local helm_bin="$1" output_dir="$2" tree_root="$3"
@@ -423,13 +471,15 @@ main() {
 	# key-looking material out of the public PR comment. GNU sed (CI is Linux).
 	# Assumes single-line base64 values (what `genSignedCert | b64enc` emits); a
 	# YAML block-scalar cert would leak continuation lines, but no chart here uses
-	# that form.
+	# that form. The helm.sh/chart label loses its version: CI writes chart
+	# versions back after it publishes them.
 	redact_volatile() {
 		local f="$1"
 		[ -f "$f" ] || return 0
 		sed -E -i \
 			-e 's#^([[:space:]]*(tls\.crt|tls\.key|ca\.crt|caBundle):[[:space:]]*).+#\1<redacted>#' \
 			-e 's#^([[:space:]]*"?checksum/[A-Za-z0-9._-]+"?:[[:space:]]*).+#\1<redacted>#' \
+			-e 's#^([[:space:]]*"?helm\.sh/chart"?:[[:space:]]*"?[A-Za-z0-9._-]+-)[0-9][^"[:space:]]*#\1VERSION#' \
 			"$f"
 	}
 
@@ -485,6 +535,13 @@ Application was removed or failed to render on the PR branch.
 		if [ -n "$local_diff" ]; then
 			CHANGED_COUNT=$((CHANGED_COUNT + 1))
 			echo "  CHANGED: $release_name"
+			printf '%s\n' "$local_diff"
+			# A GitHub comment holds at most 65536 characters. The log above
+			# keeps the full diff.
+			if [ "${#local_diff}" -gt "$MAX_APP_DIFF_CHARS" ]; then
+				local_diff="${local_diff:0:$MAX_APP_DIFF_CHARS}
+... (truncated: the pr-checks log has the full diff)"
+			fi
 			DIFF_BODY+="<details>
 <summary><code>${release_name}</code></summary>
 

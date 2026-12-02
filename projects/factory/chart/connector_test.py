@@ -5,9 +5,7 @@ egress allowlist its peers admit."""
 
 from __future__ import annotations
 
-import hashlib
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -20,9 +18,6 @@ import yaml
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
-)
-_RENDER_LOCK = Path(
-    os.environ.get("RENDER_LOCK", _CHART_DIR.parent / "deploy" / "render.sha256")
 )
 _NS = "factory"
 _SUBJECT = "system:serviceaccount:factory:factory-connector"
@@ -358,24 +353,6 @@ def test_connector_trace_export_uses_the_factory_gateway() -> None:
     off = _env(_render(["connector.traceEndpoint="]))
     assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in off
     assert "OTEL_SERVICE_NAME" not in off
-
-
-def test_deploy_values_render_is_locked() -> None:
-    # What ArgoCD applies from main's deploy values (no CRDs) changes only
-    # with a deliberate update of deploy/render.sha256. The chart version
-    # label is normalized, since CI writes the version back after publishing.
-    rendered = re.sub(
-        r"(helm\.sh/chart: factory-)\S+", r"\g<1>VERSION", _helm(_CHART_DIR, [])
-    )
-    got = hashlib.sha256(rendered.encode()).hexdigest()
-    want = _RENDER_LOCK.read_text().strip()
-    assert got == want, (
-        "the deploy values' render changed; if that is intended, write the new "
-        "hash to projects/factory/deploy/render.sha256: helm template factory "
-        "projects/factory/chart -n kagent -f projects/factory/deploy/values.yaml "
-        "| sed -E 's|(helm\\.sh/chart: factory-)[^[:space:]]+|\\1VERSION|' "
-        f"| sha256sum (got {got})"
-    )
 
 
 def test_one_writer_by_digest_with_the_pull_secret() -> None:
