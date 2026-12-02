@@ -1052,13 +1052,24 @@ verify readiness and audit reads and writes there.
 
 For the mirror, mount the confirmed source claim at `/source` and the
 dedicated destination claim at `/destination`. Run with rsync in a private
-migration pod. Continue only when this block succeeds. The dry run compares
+migration pod. Set its pod securityContext to `runAsNonRoot: true`,
+`runAsUser: 65532` and `runAsGroup: 65532`. Use the same identity for
+rollback. On root-squashed NFS, prepare the dedicated export directory
+server-side so this identity owns it and can create and remove files.
+Continue only when this block succeeds. The dry run compares
 file contents by checksum and detects extra destination paths.
 
 ```sh
 set -eu
+test "$(id -u)" = 65532
+test "$(id -g)" = 65532
 mountpoint -q /source
 mountpoint -q /destination
+find /source -type f -exec cat {} + >/dev/null
+probe=$(mktemp -d /destination/.migration-check.XXXXXXXX)
+printf x > "$probe/write"
+rm "$probe/write"
+rmdir "$probe"
 rsync -a --numeric-ids --delete /source/ /destination/
 changes=$(rsync -acni --numeric-ids --delete /source/ /destination/)
 test -z "$changes"
