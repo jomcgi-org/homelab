@@ -22,7 +22,7 @@ _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.ya
 _NS = "factory-intsec"
 _IMAGE = "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:" + "a" * 64
 _SUBJECT = f"actor/{_NS}/session-*"
-_SEMGREP_SECRET = "factory-intsec-triage-semgrep"
+_SEMGREP_SECRET = "factory-semgrep-sync"
 _JOB = "factory-intsec-triage"
 
 
@@ -95,17 +95,15 @@ def test_off_by_default_renders_nothing():
 def test_semgrep_key_is_not_in_the_agent_pod_spec_or_sandbox():
     """Done-when 3: only the job pod in the factory namespace has the key."""
     docs = _render()
-    # The Semgrep key's 1Password item and Secret name appear only in the
-    # job's namespace: in its OnePasswordItem and the CronJob that mounts it.
-    holders = [
+    # Of the pods the triage adds, only the job mounts the Semgrep Secret.
+    mounts = [
         (d["kind"], d["metadata"]["name"], d["metadata"].get("namespace"))
         for d in docs
-        if _SEMGREP_SECRET in json.dumps(d) or "items/semgrep" in json.dumps(d)
+        if d["kind"] in ("CronJob", "Deployment", "StatefulSet", "Job", "Pod")
+        and _SEMGREP_SECRET in json.dumps(d.get("spec", {}))
+        and "triage" in d["metadata"]["name"]
     ]
-    assert sorted(holders) == [
-        ("CronJob", _JOB, "factory"),
-        ("OnePasswordItem", _SEMGREP_SECRET, "factory"),
-    ]
+    assert mounts == [("CronJob", _JOB, "factory")]
     # Nothing in the agent namespace names Semgrep's API, a Secret, a
     # credential injection or an MCP server.
     agent_ns = [d for d in docs if d["metadata"].get("namespace") == _NS]
@@ -145,7 +143,7 @@ def test_semgrep_key_is_not_in_the_agent_pod_spec_or_sandbox():
     (semgrep,) = [v for v in pod["volumes"] if v["name"] == "semgrep"]
     assert semgrep["secret"] == {
         "secretName": _SEMGREP_SECRET,
-        "items": [{"key": "API_KEY", "path": "key"}],
+        "items": [{"key": "token", "path": "key"}],
     }
 
 
@@ -163,9 +161,9 @@ def test_the_job_runs_daily_with_its_two_itsaplan_keys():
     assert container["args"] == ["intsec-triage"]
     secrets = sorted(v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v)
     assert secrets == [
-        "factory-intsec-triage-semgrep",
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
+        "factory-semgrep-sync",
     ]
     config = json.loads(_one(docs, "ConfigMap", _JOB, "factory")["data"]["config.json"])
     assert config["agentNamespace"] == _NS and config["agentName"] == "intsec-triage"
@@ -215,7 +213,7 @@ def test_render_refuses_unsafe_values():
     _fails("intsecTriage.fixProject=INTSEC", match="not be the private INTSEC")
     _fails("intsecTriage.fixProject=OTHER", match="must be the bootstrap project")
     _fails("intsecTriage.name=intsec-audit", match="must differ")
-    _fails("intsecTriage.semgrepItem=", match="intsecTriage.semgrepItem")
+    _fails("intsecTriage.semgrepSecret=", match="intsecTriage.semgrepSecret")
     _fails(
         "itsaplan.bootstrap.agents[0].username=homelab-intsec-fix",
         "itsaplan.bootstrap.agents[0].name=x",
