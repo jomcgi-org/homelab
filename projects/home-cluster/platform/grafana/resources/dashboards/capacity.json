@@ -174,7 +174,7 @@
     {
       "type": "stat",
       "title": "Memory in use",
-      "description": "Working set of everything on the nodes, as a share of physical memory. node-1 is also the operator's workstation.",
+      "description": "Working set of everything on the nodes, as a share of physical memory. One node is also the operator's workstation.",
       "targets": [
         {
           "datasource": {
