@@ -94,6 +94,10 @@ def _render(
         # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
         "--set",
         "observe.buildbuddy.enabled=false",
+        # The fallback pr-checks trigger's key (HOME-1370); ci_kick_test.py
+        # covers it.
+        "--set",
+        "ciKick.enabled=false",
     ]
     if trial:
         args += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
