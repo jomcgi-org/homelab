@@ -77,8 +77,8 @@ Bosun runs one kagent Agent for all four servers. Each tagged message
 creates a fresh session actor `session-<id>` and restores it from a
 checkpoint. The Bosun worker log shows `Restore timing breakdown` with
 `ate.snapshot.fidelity: volumes` (2026-11-24 and 25). The actor runs one turn, checkpoints it and deletes the session
-(`agent.go`, HOME-162 "Short sessions"). The bridge recalls before the turn
-and retains after it; the agent has no tools except `:online` web search.
+(`agent.go`, HOME-162 "Short sessions"). The bridge recalls from the server's bank before the turn
+and retains with the channel tag afterward. The [Bosun model](../chart/values.yaml) runs without automatic web search.
 
 Measured on 2026-11-26, one Bosun turn spends:
 
