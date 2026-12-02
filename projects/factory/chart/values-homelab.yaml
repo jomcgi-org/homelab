@@ -286,6 +286,10 @@ repositories:
       url: http://hindsight-api.hindsight.svc.cluster.local:8888/mcp/homelab/
       secret: hindsight-mcp
       tools: [recall, retain]
+    # Pushes go through the private receiver (pushGuard below); only the
+    # receiver route gets the write credential. Set after the receiver was
+    # Ready (HOME-804).
+    guardedPush: true
 
 # The private Git push receiver for the homelab coder (HOME-651, HOME-804;
 # projects/factory/push-guard/README.md). The digest is the image CI
@@ -297,7 +301,7 @@ repositories:
 pushGuard:
   enabled: true
   image:
-    digest: sha256:1155e9fa1b5919b5be5fd09f8058d032a1f8814adca81ffeba5712594cffa3a7
+    digest: sha256:07479ad69dbd20d1bbf1a1b6aa213aeefa83ded6059b1b225ad5f4083d92382f
   indexSHA256: 6a2432d6823dced0028c52b43aac6d8b314c556f9c31007c669ce091d77c5d65
 
 # itsaplan at factory-plan.jomcgi.dev, behind the edge's Authentik sign-in.
