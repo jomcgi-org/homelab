@@ -1211,6 +1211,10 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 		if err != nil || recent {
 			return false, err
 		}
+		// Review threads wait for the human gate even when a conflict needs a rebase.
+		conflictOnly := *d
+		conflictOnly.Threads = nil
+		d = &conflictOnly
 		cands = append(cands, candidate{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)})
 	} else {
 		cands = reviewCandidates(wi, b, pr, d, checks, statuses)

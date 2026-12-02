@@ -1849,6 +1849,8 @@ func TestHumanGateConflictCooldown(t *testing.T) {
 		v.gh.check(head, "test", 100, "failure")
 		v.gh.review(1, "CHANGES_REQUESTED", "reviewer", head, "Please fix.")
 	}
+	const thread = "Rename the helper before merging."
+	v.gh.thread(1, "helper.go", 12, "reviewer", thread)
 	mark("sha-1")
 	v.poll()
 	if len(v.events()) != 0 || len(v.rounds()) != 0 {
@@ -1858,6 +1860,11 @@ func TestHumanGateConflictCooldown(t *testing.T) {
 	v.poll()
 	if len(v.events()) != 1 || v.work(101).RebaseRounds != 1 {
 		t.Fatal("expected only the conflict to act")
+	}
+	sends := v.kg.Sends()
+	prompt := sends[len(sends)-1].msg.Parts[0].Text
+	if !strings.Contains(prompt, "rebase on origin/main") || strings.Contains(prompt, thread) || strings.Contains(prompt, "Unresolved review threads") {
+		t.Fatalf("expected only conflict feedback in dispatched prompt: %s", prompt)
 	}
 	v.gh.push("factory/HL-7", "sha-2", "fix: rebase")
 	mark("sha-2")
