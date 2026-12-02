@@ -122,8 +122,11 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   They read only with `factory_reader`, chosen from the verified atespace,
   and get no other factory-observe tool. `factory_reader` reads only the
   reviewed allowlist `factory_reader_relations`, each relation with its
-  rule; it never reads itsaplan, the Discord archive, gloves-off rows, or
-  rows of INTSEC or HUB issues or of `factory-intsec`
+  rule; it never reads itsaplan, the Discord archive, Discord requests, a
+  view, or rows of INTSEC or HUB issues or of `factory-intsec`. A row
+  policy checks every column that ties its row to an issue, a binding, a
+  namespace, an agent, a run or an attempt; a relation whose links no
+  cheap rule checks is withheld
   (`TestFactoryReaderHidesEmbargoedSecurityWork`,
   `TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned`,
   `TestEveryRelationIsClassified`,
