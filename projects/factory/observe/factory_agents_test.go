@@ -194,6 +194,18 @@ INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, chan
  VALUES ('HOME-2', 'note', 'EMBARGOED', 'EMBARGOED', '1', '2', '5', '4');
 INSERT INTO run (id, agent_key, work_item_id, issue_key, trigger, prompt, system_prompt, attempt, state)
  VALUES (125, 'homelab-codex', 1, 'HOME-2', 'initial', 'EMBARGOED', '', 1, 'closed');
+-- Run 125's attempt in an ordinary namespace, a Codex call of that
+-- attempt, and a review event of its round on HOME-1's visible PR: each
+-- follows the hidden run.
+INSERT INTO delivery_attempt (id, run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+  kagent_namespace, kagent_agent, context_id, task_id, state, writer_epoch)
+ VALUES (125, 125, 1, 1, 1, 'd-HOME-2-run', 'initial', 'm125', 'factory-r-homelab', 'homelab-codex', 's125', 't125', 'completed', 1);
+INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, disposition, round_run_id)
+ VALUES (1, 'event-HOME-2-round', 'c3', 'EMBARGOED', 'changes_requested', 'acted', 125);
+INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, delivery_attempt_id)
+ VALUES (3125, 'factory-r-homelab', 's125', 'EMBARGOED', now(), 125);
+INSERT INTO codex_usage (call_id, response_id, input_tokens, cached_input_tokens, output_tokens, model)
+ VALUES (3125, 'r3125', 1, 1, 1, 'EMBARGOED');
 -- HOME-10 is visible; its PR's title names HOME-2.
 INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id, blocked_reason)
  VALUES (23, 'homelab', 10, 'HOME-10', 'factory/HOME-10', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's23', 'visible');
@@ -448,10 +460,12 @@ func TestFactorySQLRefusesBeforeTheEmbargo(t *testing.T) {
 }
 
 // TestFactorySQLRefusesWithoutEveryEmbargoPolicy covers the readiness
-// check on each allowed table (HOME-1163 criterion 3): factory_sql refuses
-// every call while an embargo-policy table the login can read lacks its
-// policy or row security, or while the login holds a write privilege on an
-// allowed table, and serves again once the provision repairs it.
+// check on each allowed table (HOME-1163): factory_sql refuses every call
+// while an embargo-policy table the login can read lacks its effective
+// policy (dropped, row security off, UPDATE-only, permissive, altered, or
+// shared with another role), or while the login holds a write privilege on
+// an allowed table. The provision replaces the policy or revokes the
+// privilege, and the login then reads only the visible run again.
 func TestFactorySQLRefusesWithoutEveryEmbargoPolicy(t *testing.T) {
 	f, owner, db := factoryAgentSQL(t)
 	call := func() error {
@@ -463,6 +477,15 @@ func TestFactorySQLRefusesWithoutEveryEmbargoPolicy(t *testing.T) {
 		{"row security off", `ALTER TABLE public.run DISABLE ROW LEVEL SECURITY`},
 		{"a write grant", `GRANT INSERT ON public.run TO factory_reader`},
 		{"a column write grant", `GRANT UPDATE (state) ON public.run TO factory_reader`},
+		// Policies with the right name and role that do not embargo SELECT.
+		{"an UPDATE-only policy", `DROP POLICY factory_reader_embargo ON public.run;
+CREATE POLICY factory_reader_embargo ON public.run AS RESTRICTIVE FOR UPDATE TO factory_reader USING (true)`},
+		{"a permissive policy", `DROP POLICY factory_reader_embargo ON public.run;
+CREATE POLICY factory_reader_embargo ON public.run FOR SELECT TO factory_reader USING (true)`},
+		{"an altered rule", `ALTER POLICY factory_reader_embargo ON public.run USING (true)`},
+		{"a policy made again in shape but not by the provision", `DROP POLICY factory_reader_embargo ON public.run;
+CREATE POLICY factory_reader_embargo ON public.run AS RESTRICTIVE FOR SELECT TO factory_reader USING (true)`},
+		{"a policy for another role too", `ALTER POLICY factory_reader_embargo ON public.run TO factory_reader, bosun_reader`},
 	} {
 		if _, err := owner.Exec(c.change); err != nil {
 			t.Fatalf("%s: %v", c.what, err)
@@ -476,6 +499,9 @@ func TestFactorySQLRefusesWithoutEveryEmbargoPolicy(t *testing.T) {
 		}
 		if err := call(); err != nil {
 			t.Errorf("reader after the provision repairs %s: %v", c.what, err)
+		}
+		if got := strings.Join(titles(t, f, coderAtespace, db, `SELECT count(*)::text FROM run`), ","); got != "1" {
+			t.Errorf("reader reads %s runs after the provision repairs %s", got, c.what)
 		}
 	}
 }
