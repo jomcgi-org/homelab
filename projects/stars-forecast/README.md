@@ -9,6 +9,7 @@ The [architecture](ARCHITECTURE.md) describes the inputs, forecast state and pub
 | `inputs` | Argo CD Sync hook, wave 0, on every sync | Imports `grid.json` and `climatology.json` from R2 bucket `stars` into Garage `stars-state`. |
 | `grid` | `0 */6 * * *` | Imports `grid.json` between syncs. |
 | `refresh` | `50 */3 * * *`, wave 1 | Fetches met.no, prunes elapsed hours in each shard and publishes a generation. |
+| `places` | `25 */6 * * *` | Imports the OS Open Names populated places in Scotland into Garage `stars-state` when OS publishes a new archive. |
 
 The [factory refresh](chart/values.yaml) runs every three hours at minute 50. During the migration, this offset kept its met.no requests separate from the hub’s minute-0 refresh. [Hub retirement record](https://factory-plan.jomcgi.dev/factory/issue/HOME-522) A CERRA climatology backfill reaches Garage at the next sync of the Application.
 
@@ -35,6 +36,40 @@ After the first refresh:
    ```
 
    Only the factory writer writes Garage `stars-forecast`, and the hub writes no `stars/sites-<sha256>.json` key. A key under `stars-forecast/` is thus a factory generation. The sites dataset has a `fetched_at` later than the rollout.
+
+## Nearby places (HOME-1109)
+
+Each site in the sites dataset can carry `nearby_place`: the nearest OS Open
+Names populated place within 5 km (HOME-1072). Joe accepted the Open
+Government Licence v3.0 terms with the OS attribution
+([HOME-1109](https://factory-plan.jomcgi.dev/factory/issue/HOME-1109)).
+
+1. The `places` job reads the OS Downloads listing at `api.os.uk` and takes
+   the GB CSV entry. If its MD5 equals the one in `open-names/source.json`,
+   the job stops.
+2. Otherwise it downloads the archive (about 100 MB, through a redirect to
+   an Azure Blob host), checks its size and MD5, and keeps the rows with
+   type `populatedPlace` and country `Scotland` (6,082 in the October 2026
+   release).
+3. It converts each British National Grid point to WGS84 (OSGB36 Helmert,
+   the PROJ default for EPSG:27700) and writes `open-names/places.json`, then
+   `open-names/source.json`.
+4. With `openNames.enabled`, the refresh reads `open-names/places.json`. It
+   publishes without labels while the object is missing. The sites dataset
+   then has `nearby_place_source`, the OS attribution.
+
+Live check after the first `places` run and the next refresh:
+
+```bash
+base=https://factory-data.jomcgi.dev/stars-forecast
+key=$(curl -sS "$base/latest.json" | jq -r .files.sites)
+curl -sS "$base/$key" | jq '{nearby_place_source, labelled: ([.sites[] | select(.nearby_place)] | length)}'
+```
+
+Expect the attribution and a nonzero count. Then a public `check` of
+stargazing at a labelled site shows `nearby_place` with OS Open Names in
+`meta.sources`. To stop the labels, set `openNames.enabled: false`. The next
+refresh publishes without them.
 
 ## Site readers
 

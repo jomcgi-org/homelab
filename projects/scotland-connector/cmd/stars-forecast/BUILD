@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "forecast.go",
         "main.go",
+        "places.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/scotland-connector/cmd/stars-forecast",
     visibility = ["//visibility:private"],
@@ -24,6 +25,7 @@ go_test(
     name = "stars-forecast_test",
     srcs = [
         "forecast_test.go",
+        "places_test.go",
         "refresh_test.go",
     ],
     embed = [":stars-forecast_lib"],

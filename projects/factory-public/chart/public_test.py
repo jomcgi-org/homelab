@@ -52,8 +52,10 @@ def test_public_consumer():
     assert [b["name"] for b in config["buckets"]] == [
         "factory-public",
         "factory-health",
+        "weather-warnings",
     ]
     assert "public" not in config["buckets"][1]
+    assert config["buckets"][2] == {"name": "weather-warnings", "access": "read"}
     result = subprocess.run(
         [
             os.environ["HELM_BIN"],
@@ -122,6 +124,20 @@ def test_public_consumer():
             "factory-public",
             "factory-public-factory-public-mirror-factory-health-s3",
             "factory-health",
+            "read",
+        ),
+        # The scotland-connector job writes weather-warnings; this release
+        # and its mirror only read it (HOME-1089).
+        (
+            "factory-public",
+            "factory-public-weather-warnings-s3",
+            "weather-warnings",
+            "read",
+        ),
+        (
+            "factory-public",
+            "factory-public-factory-public-mirror-weather-warnings-s3",
+            "weather-warnings",
             "read",
         ),
         # The source mirrors read the writers' buckets and write none (HOME-492).
@@ -312,6 +328,15 @@ def test_mirror_publishes_only_health_json_from_the_health_bucket():
         "  fi"
     )
     assert health in script
+    warnings = (
+        'run cat "SRC1:weather-warnings/warnings.json" > "$scratch/warnings.json"\n'
+        '  if ! unchanged "R2:$R2_BUCKET/warnings.json" "$scratch/warnings.json"; then\n'
+        '    run copyto "$scratch/warnings.json" "R2:$R2_BUCKET/warnings.json" \\\n'
+        '      --ignore-times --header-upload "Cache-Control: public, max-age=60"\n'
+        "  fi"
+    )
+    assert "--exclude /warnings.json" in script
+    assert warnings in script
     # Garage listings around the saved manifest, payloads without deletes,
     # the saved manifest and health.json, then the deletes.
     assert (

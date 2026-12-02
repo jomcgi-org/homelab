@@ -1,10 +1,15 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +17,42 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 )
 
+// dobihCSV downloads the public DoBIH CSV archive and returns its one CSV.
+// The pinned SHA-256 stops a new release at the same URL from changing the
+// published index without review.
+func dobihCSV(hc *http.Client, address, digest, version string) ([]byte, error) {
+	archive, err := download(hc, address, 16<<20)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(archive)
+	if got := hex.EncodeToString(sum[:]); got != digest {
+		return nil, fmt.Errorf("DoBIH archive sha256 %s, want %s", got, digest)
+	}
+	files, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return nil, err
+	}
+	name := "DoBIH_v" + strings.ReplaceAll(version, ".", "_") + ".csv"
+	for _, f := range files.File {
+		if f.Name != name {
+			continue
+		}
+		r, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer r.Close()
+		body, err := io.ReadAll(io.LimitReader(r, 64<<20+1))
+		if err == nil && len(body) > 64<<20 {
+			err = fmt.Errorf("%s: more than 64 MiB", name)
+		}
+		return body, err
+	}
+	return nil, fmt.Errorf("DoBIH archive has no %s", name)
+}
+
+// hillIndex converts the DoBIH CSV to the schema-1 Scottish hill index.
 func hillIndex(input io.Reader, version string) ([]byte, error) {
 	if version != "18.6" {
 		return nil, fmt.Errorf("expected DoBIH v18.6")

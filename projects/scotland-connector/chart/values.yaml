@@ -88,6 +88,8 @@ createNamespace: true
 
 config:
   warningsEnabled: false
+  # Bucket the reader reads warningsKey from. Empty reads config.bucket.
+  warningsBucket: ""
   warningsKey: warnings.json
   ukvEnabled: false
   summitsKey: summits.json
@@ -212,3 +214,9 @@ route:
 warningsProducer:
   enabled: false
   schedule: "*/2 * * * *"
+  # Where the job writes the snapshot, as config.warningsKey. The chart
+  # renders a write-only Garage claim for this bucket; factory-public copies
+  # the key to the root of R2 factory-public (HOME-1089).
+  publish:
+    bucket: weather-warnings
+    secretName: scotland-connector-warnings-s3
