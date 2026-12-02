@@ -182,6 +182,50 @@ logs:
   # 13 is WARN, 17 is ERROR. See the agent ConfigMap for the level mapping and
   # the non-JSON heuristic.
   minSeverityNumber: 13
+  # Export the Kubernetes API audit log each server node writes to
+  # /var/log/k3s-audit, through auditFilter below.
+  audit: false
+  # Which audit events leave the node (HOME-1195). The node's audit policy
+  # logs every request, and most are controllers that read, renew leases and
+  # write status. The agent ConfigMap states the decision order;
+  # collector_optin_test.py runs the collector on one audit line for each
+  # rule. Kept: every refused request, every request of an identity that is
+  # not a machine, every exec, attach, portforward and proxy, Secret reads,
+  # and every change, except what the routine list names.
+  auditFilter:
+    # RE2 pattern for the identities that are machines: service accounts,
+    # kubelets and the control plane's own components. Their reads and dry
+    # runs are dropped, except on Secrets. Every other identity has all of
+    # its requests exported: a person through OIDC, the admin certificate
+    # (system:admin), system:anonymous and any name this pattern does not
+    # know.
+    machineUsers: '^(system:(serviceaccount|node):.+|system:(apiserver|kube-controller-manager|kube-scheduler|k3s-supervisor|k3s-controller)|k3s-cloud-controller-manager)$'
+    # Requests of machine identities that are dropped: routine changes and
+    # routine Secret reads. Each entry is an RE2 pattern over the line
+    # "<user> <verb> <resource>". A subresource follows the resource after a
+    # slash, and a dry run ends with " dry-run". No entry may match a change
+    # to a Secret or an RBAC object (the test fails if one does).
+    routine:
+      # Node heartbeats and leader election, event records, and the
+      # endpoints of every Service.
+      - '^\S+ \S+ (leases|events|endpoints|endpointslices)$'
+      # Authentication and authorization checks. They store nothing.
+      - '^\S+ create (tokenreviews|subjectaccessreviews|selfsubjectaccessreviews|selfsubjectrulesreviews|localsubjectaccessreviews)$'
+      # Status written back by the controller of an object.
+      - '^\S+ (update|patch) \S+/status$'
+      # A kubelet reads the Secrets and asks for the tokens of its own pods;
+      # the node authorizer refuses any other. The scheduler binds each pod
+      # to a node.
+      - '^system:node:\S+ (get|list|watch) secrets$'
+      - '^system:node:\S+ create serviceaccounts/token$'
+      - '^system:kube-scheduler create pods/binding$'
+      # The built-in controllers make and remove the pods, Jobs and
+      # ReplicaSets that a workload object asks for. The change to the
+      # workload object, by whoever made it, is exported.
+      - '^system:serviceaccount:kube-system:(job-controller|cronjob-controller|replicaset-controller|deployment-controller|statefulset-controller|ttl-after-finished-controller|generic-garbage-collector) \S+ (pods|jobs|replicasets|controllerrevisions)$'
+    # More entries for one cluster, in the same form. A values file can set
+    # these without repeating the list above.
+    routineExtra: []
   # Offsets and the export queue persist here on the node so an agent restart
   # neither re-ships nor loses lines. Owned by this agent alone.
   stateHostPath: /var/lib/otel-collector-logs

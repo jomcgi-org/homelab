@@ -1423,6 +1423,74 @@ For pod logs, query the `factory-k8s-logs` dataset and group by
 out of a pod's reach, so etcd health comes from the API servers' readiness
 checks instead.
 
+### API audit events
+
+Each server node writes every API request to `/var/log/k3s-audit` at the
+Metadata level ([policy](nodes/audit-policy.yaml)): the identity, verb,
+object and response code, and never a request or response body. A node keeps
+at most 250 MB of it, in five files (`nodes/k3s-config.yaml`). The three
+servers logged about three million requests on 2026-12-02, so the copy on a
+node is short-lived. The log agent exports the security-relevant part to the
+`factory-k8s-logs` dataset
+([HOME-1195](https://factory-plan.jomcgi.dev/factory/issue/HOME-1195)). The
+rest stays on the node until the log rotates.
+
+```mermaid
+flowchart TD
+  E["Audit event"] --> R{"HTTP 401 or 403?"}
+  R -->|yes| KR["Export: refused"]
+  R -->|no| H{"healthz, livez or readyz path?"}
+  H -->|yes| D["Drop"]
+  H -->|no| U{"Machine identity that does not impersonate?"}
+  U -->|no| KU["Export: user"]
+  U -->|yes| I{"exec, attach, portforward or proxy?"}
+  I -->|yes| KI["Export: interactive"]
+  I -->|no| L{"On the routine list?"}
+  L -->|yes| D
+  L -->|no| S{"get, list, watch or dry run?"}
+  S -->|no| KC["Export: change"]
+  S -->|yes| Q{"On a Secret, and not the end of a watch?"}
+  Q -->|yes| KS["Export: secret"]
+  Q -->|no| D
+```
+
+- A machine identity is a service account, a kubelet or a control plane
+  component (`logs.auditFilter.machineUsers` in the collector chart's
+  `values.yaml`). Every other identity has all of its requests exported: a
+  person through Authentik, the admin certificate (`system:admin`),
+  `system:anonymous` and any name the pattern does not know.
+- A dry run changes nothing and returns the object, so it counts as a read.
+  Argo CD dry-runs every resource of an Application with
+  `ServerSideDiff=true` on each refresh.
+- The routine list (`logs.auditFilter.routine` and, for this cluster,
+  `routineExtra` in `values-factory.yaml`) names requests of machine
+  identities that are dropped: leases, events, endpoints, status
+  subresources, access reviews, a kubelet's tokens, the pods and Jobs that
+  built-in controllers derive from a workload, and the records that Argo CD,
+  Cilium, Garage and the credential broker keep in their own objects.
+- Four Secret reads are on that list: a kubelet's reads for its own pods,
+  Argo CD's dry runs of the Secrets it manages, and the polls of
+  `factory-broker` and `garage-init`, whose Roles name one Secret each.
+  Every other Secret read is exported.
+- No entry may match a change to a Secret or an RBAC object.
+  `collector_optin_test.py` checks that, and runs the collector on one
+  audit line for each rule.
+- A read of an RBAC object by a machine identity is dropped. A change to
+  one is always exported.
+
+Each exported event has `audit.keep` (the reason in the diagram),
+`audit.user`, `audit.verb`, `audit.resource`, `audit.namespace`,
+`audit.subresource`, `audit.response_code`, `audit.path` (no query string)
+and `audit.stage`. To see what the export holds, filter on
+`audit.keep exists` and group by `audit.keep`, `audit.user` and
+`audit.resource`. If one group grows, add a routine entry for it, with its
+count, in `values-factory.yaml`.
+
+The node audit policy could drop the same requests before they are written.
+That also keeps more days of the log on the node. It needs a new policy file
+and a k3s restart on each server (`nodes/install-node.sh`), so the filter is
+in the collector.
+
 ## Metrics view
 
 `resources/prometheus.yml` names every target, and a new one needs three

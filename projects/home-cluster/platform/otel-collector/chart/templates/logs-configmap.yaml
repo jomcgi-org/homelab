@@ -143,6 +143,33 @@ data:
 
     processors:
       {{- if .Values.logs.audit }}
+      {{- $af := .Values.logs.auditFilter }}
+      {{- $routine := concat $af.routine $af.routineExtra }}
+      {{- if not $routine }}
+      {{- fail "logs.audit requires at least one entry in logs.auditFilter.routine" }}
+      {{- end }}
+
+      # Names the fields a security review reads, then decides whether the
+      # event leaves the node. audit.keep holds the reason, and filter/audit
+      # drops every event without one. An event starts as kept, so one that
+      # the rules do not know is exported. A later statement overrides an
+      # earlier one:
+      #
+      #   change       the default: a create, update, patch or delete
+      #   (dropped)    a machine identity's get, list, watch or dry run
+      #   secret       a machine identity's get, list, watch or dry run on
+      #                a Secret, but not the end of a watch
+      #   (dropped)    a machine identity's routine request
+      #                (logs.auditFilter.routine and routineExtra)
+      #   interactive  exec, attach, portforward or proxy, from anyone
+      #   user         every request of an identity that is not a machine,
+      #                or that impersonates
+      #   refused      HTTP 401 or 403, from anyone
+      #   (dropped)    /healthz, /livez and /readyz, unless refused
+      #
+      # A dry run changes nothing and returns the object, so it counts as a
+      # read. collector_optin_test.py runs the collector on one audit line
+      # for each rule.
       transform/audit:
         error_mode: propagate
         log_statements:
@@ -154,7 +181,46 @@ data:
               - set(attributes["audit.verb"], cache["event"]["verb"])
               - set(attributes["audit.stage"], cache["event"]["stage"])
               - set(attributes["audit.user"], cache["event"]["user"]["username"]) where cache["event"]["user"] != nil
+              - set(attributes["audit.impersonated_user"], cache["event"]["impersonatedUser"]["username"]) where cache["event"]["impersonatedUser"] != nil
               - set(attributes["audit.path"], Split(cache["event"]["requestURI"], "?")[0])
+              - set(attributes["audit.resource"], cache["event"]["objectRef"]["resource"]) where cache["event"]["objectRef"] != nil
+              - set(attributes["audit.namespace"], cache["event"]["objectRef"]["namespace"]) where cache["event"]["objectRef"] != nil
+              - set(attributes["audit.subresource"], cache["event"]["objectRef"]["subresource"]) where cache["event"]["objectRef"] != nil
+              - set(attributes["audit.response_code"], Int(cache["event"]["responseStatus"]["code"])) where cache["event"]["responseStatus"] != nil
+              # The facts the decision reads. "what" is the line that the
+              # routine patterns match: user, verb and resource, with the
+              # subresource after a slash, and " dry-run" at the end of a
+              # dry run.
+              - set(cache["user"], "")
+              - set(cache["user"], attributes["audit.user"]) where IsString(attributes["audit.user"])
+              - set(cache["verb"], "")
+              - set(cache["verb"], attributes["audit.verb"]) where IsString(attributes["audit.verb"])
+              - set(cache["target"], "")
+              - set(cache["target"], attributes["audit.resource"]) where IsString(attributes["audit.resource"])
+              - set(cache["target"], Concat([cache["target"], attributes["audit.subresource"]], "/")) where IsString(attributes["audit.subresource"])
+              - 'set(cache["dry_run"], IsMatch(cache["event"]["requestURI"], "{{ include "otel-collector.ottlString" `[?&]dryRun=All(&|$)` }}"))'
+              - set(cache["what"], Concat([cache["user"], cache["verb"], cache["target"]], " "))
+              - set(cache["what"], Concat([cache["what"], "dry-run"], " ")) where cache["dry_run"] == true
+              - 'set(cache["machine"], IsMatch(cache["user"], "{{ include "otel-collector.ottlString" $af.machineUsers }}"))'
+              - set(cache["machine"], false) where attributes["audit.impersonated_user"] != nil
+              - 'set(cache["read"], IsMatch(cache["verb"], "{{ include "otel-collector.ottlString" `^(get|list|watch)$` }}"))'
+              - set(cache["read"], true) where cache["dry_run"] == true
+              - set(cache["refused"], true) where attributes["audit.response_code"] == 401 or attributes["audit.response_code"] == 403
+              # The decision.
+              - set(attributes["audit.keep"], "change")
+              - delete_key(attributes, "audit.keep") where cache["machine"] == true and cache["read"] == true
+              - set(attributes["audit.keep"], "secret") where cache["machine"] == true and cache["read"] == true and attributes["audit.resource"] == "secrets" and not (cache["verb"] == "watch" and attributes["audit.stage"] == "ResponseComplete")
+              - 'delete_key(attributes, "audit.keep") where cache["machine"] == true and IsMatch(cache["what"], "{{ include "otel-collector.ottlString" (printf "(%s)" (join ")|(" $routine)) }}")'
+              - 'set(attributes["audit.keep"], "interactive") where IsMatch(attributes["audit.subresource"], "{{ include "otel-collector.ottlString" `^(exec|attach|portforward|proxy)$` }}")'
+              - set(attributes["audit.keep"], "user") where cache["machine"] == false
+              - set(attributes["audit.keep"], "refused") where cache["refused"] == true
+              - 'delete_key(attributes, "audit.keep") where cache["refused"] == nil and IsMatch(attributes["audit.path"], "{{ include "otel-collector.ottlString" `^/(healthz|livez|readyz)(/|$)` }}")'
+
+      filter/audit:
+        error_mode: propagate
+        logs:
+          log_record:
+            - attributes["audit.keep"] == nil
       {{- end }}
       memory_limiter:
         check_interval: 1s
@@ -481,7 +547,7 @@ data:
         {{- if .Values.logs.audit }}
         logs/audit:
           receivers: [file_log/audit]
-          processors: [memory_limiter, transform/audit, resource/environment, resource/cluster, batch]
+          processors: [memory_limiter, transform/audit, filter/audit, resource/environment, resource/cluster, batch]
           exporters: [{{ $hcExporter }}]
         {{- end }}
         {{- if .Values.logs.discordTurns }}
