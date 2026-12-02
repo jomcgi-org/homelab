@@ -143,7 +143,7 @@ cnpg:
     limits:
       memory: 1Gi
   # Continuous WAL and daily base backups to replicated Garage, retained for
-  # 14 days. Garage shares the cluster's failure domain; off-site copies and
+  # 3 days. Garage shares the cluster's failure domain; off-site copies and
   # restore drills remain on #7952 (projects/home-cluster/README.md).
   backup:
     enabled: true
@@ -151,7 +151,7 @@ cnpg:
     serverName: authentik-pg-v1
     endpointURL: http://garage.garage.svc:3900
     credentialsSecret: authentik-pg-s3
-    retentionPolicy: "14d"
+    retentionPolicy: "3d"
     scheduledBackup:
       # After kagent-pg (02:30) and factory-db (02:45).
       cron: "0 0 3 * * *"

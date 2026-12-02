@@ -32,6 +32,11 @@ const (
 	// reviewer named its sessions, or whose name write failed) must go
 	// without a task change before it is deleted.
 	unnamedIdle = 12 * time.Hour
+	// reviewIdle is how long the newest session of an open PR is kept
+	// without a task change. A later head then reviews in a new session.
+	// Joe chose one hour on 2026-12-02, when review sessions held 14 GiB of
+	// each node's Garage copy (HOME-1172; coder sessions: #9034).
+	reviewIdle = time.Hour
 	// maxSessionPages bounds one sweep's listing. A sweep that cannot list
 	// every session deletes none, since an unlisted session may be the
 	// newest of its PR.
@@ -44,6 +49,7 @@ const (
 	cleanupClosed     = "closed"     // its PR is no longer open into the base branch
 	cleanupSuperseded = "superseded" // a newer session of the same PR exists
 	cleanupIdle       = "idle"       // unnamed, and idle for unnamedIdle
+	cleanupStale      = "stale"      // the newest of an open PR, idle for reviewIdle
 	cleanupRetry      = "retry"      // an admitted delete left it DELETING
 )
 
@@ -113,6 +119,8 @@ func (e *Engine) sweepSessions(ctx context.Context, b *Binding, prs []github.Pul
 //     later head resumes only the session the last review recorded, and
 //     that is the PR's newest unless every later attempt failed;
 //   - an unnamed session idle for unnamedIdle (idle);
+//   - the newest session of an open PR idle for reviewIdle (stale). The
+//     next review of the PR then finds it missing and starts fresh;
 //   - a session left DELETING by a delete kagent admitted but did not
 //     finish (retry). kagent keeps such a delete retryable without force.
 //
@@ -192,8 +200,10 @@ func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *sl
 			reason = cleanupClosed
 		case newest[en.pr] != s:
 			reason = cleanupSuperseded
-		default:
+		case now.Sub(s.CreatedAt) < reviewIdle:
 			continue
+		default:
+			reason = cleanupStale
 		}
 		last, running, ok := e.sessionActivity(ctx, b, s, l)
 		switch {
@@ -205,6 +215,8 @@ func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *sl
 			continue
 		case reason == cleanupIdle && now.Sub(last) < unnamedIdle:
 			continue
+		case reason == cleanupStale && now.Sub(last) < reviewIdle:
+			continue
 		}
 		if !e.deleteSession(ctx, b, s, reason, en.pr, l) {
 			failed++
@@ -213,7 +225,7 @@ func (e *Engine) sweep(ctx context.Context, b *Binding, open map[int]bool, l *sl
 		deleted[reason]++
 	}
 	l.InfoContext(ctx, "review sessions swept", "listed", len(all), "closed", deleted[cleanupClosed],
-		"superseded", deleted[cleanupSuperseded], "idle", deleted[cleanupIdle], "retried", deleted[cleanupRetry],
+		"superseded", deleted[cleanupSuperseded], "idle", deleted[cleanupIdle], "stale", deleted[cleanupStale], "retried", deleted[cleanupRetry],
 		"busy", busy, "failed", failed)
 }
 

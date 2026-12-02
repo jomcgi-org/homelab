@@ -308,7 +308,7 @@ spec:
         passwordSecret:
           name: factory-db-discord-sql-1512814732392927463-login
   backup:
-    retentionPolicy: "14d"
+    retentionPolicy: "3d"
     # The in-tree barman-cloud integration, as kagent-pg; CloudNativePG 1.31
     # removes it, so the operator upgrade moves both to the plugin first.
     barmanObjectStore:

@@ -58,7 +58,7 @@ def test_factory_two_instances_and_garage_backups():
     }
     assert spec["storage"] == {"size": "5Gi"}
     assert spec["backup"] == {
-        "retentionPolicy": "14d",
+        "retentionPolicy": "3d",
         "barmanObjectStore": {
             "destinationPath": "s3://authentik-pg-backups/",
             "serverName": "authentik-pg-v1",

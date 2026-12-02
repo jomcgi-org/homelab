@@ -77,7 +77,7 @@ spec:
         passwordSecret:
           name: grimoire-worker-login
   backup:
-    retentionPolicy: "14d"
+    retentionPolicy: "3d"
     barmanObjectStore:
       destinationPath: s3://grimoire-backups/
       # One prefix per incarnation. recovery.yaml in projects/grimoire/deploy
