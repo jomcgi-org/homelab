@@ -731,9 +731,6 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 			reason[f.ID] = fmt.Sprintf("reported again as %s after %s; it stays %s", f.Severity, blockDecisionChanged, sev)
 			f.Severity, f.Lowered = sev, ""
 		}
-		if blocks(f.Severity) && (f.Verdict == goalNotMet || f.Verdict == goalUnclear) {
-			f.Title = strings.TrimSuffix(f.Title, " (advisory)")
-		}
 		switch {
 		case exposureFinding(f) && r.acknowledged[f.ID] == f.Title && f.Title != "":
 			a.Accepted = append(a.Accepted, Blocked{Finding: f, Repeated: priorByID[f.ID].ID != "", Note: "Trusted issue evidence acknowledges this exposure."})
