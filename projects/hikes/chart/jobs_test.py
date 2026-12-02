@@ -95,9 +95,11 @@ def test_writer_schedules_and_credentials():
             m["mountPath"] == "/var/lock/hikes" for m in container["volumeMounts"]
         )
         assert container["args"] == [mode]
-        assert {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"]} == {
-            "hikes-hikes-s3"
-        }
+        assert {
+            e["valueFrom"]["secretKeyRef"]["name"]
+            for e in container["env"]
+            if "valueFrom" in e
+        } == {"hikes-hikes-s3"}
 
 
 def test_bootstrap_seeds_before_the_writers():
@@ -140,7 +142,11 @@ def test_bootstrap_seeds_before_the_writers():
         for rule in policy["spec"]["egress"]
         for f in rule.get("toFQDNs", [])
     }
-    assert fqdns == {"www.walkhighlands.co.uk": ["443"], "jomcgi.dev": ["443"]}
+    assert fqdns == {
+        "www.walkhighlands.co.uk": ["443"],
+        "jomcgi.dev": ["443"],
+        "www.hill-bagging.co.uk": ["443"],
+    }
 
 
 def test_suspension_removes_the_bootstrap():
@@ -194,25 +200,59 @@ def test_roadworks_replay_is_opt_in():
     assert volumes["tmp"]["emptyDir"]["sizeLimit"] == "8Mi"
 
 
-def test_hill_input_is_opt_in_and_catalogue_only():
-    assert "HIKES_HILLS_ENABLED" not in render()[0]
-    _, documents = render("dobihClaim=hills-v18-6")
+def egress_fqdns(documents, name):
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == name
+    )
+    return {
+        f["matchName"]
+        for rule in policy["spec"]["egress"]
+        for f in rule.get("toFQDNs", [])
+    }
+
+
+def test_hill_download_reaches_catalogue_and_bootstrap_only():
+    result, documents = render()
+    assert "/input/dobih.csv" not in result
+    hill_jobs = set()
     for doc in documents:
         if doc["kind"] not in {"Job", "CronJob"}:
             continue
-        pod = pod_of(doc)
-        container = pod["containers"][0]
+        name = doc["metadata"]["name"]
+        container = pod_of(doc)["containers"][0]
         env = {e["name"]: e.get("value") for e in container["env"]}
-        if doc["metadata"]["name"] != "hikes-catalogue":
-            assert "HIKES_HILLS_ENABLED" not in env
+        fqdns = egress_fqdns(documents, name)
+        if "HIKES_HILLS_ENABLED" not in env:
+            assert "www.hill-bagging.co.uk" not in fqdns
             continue
+        hill_jobs.add(name)
         assert env["HIKES_HILLS_ENABLED"] == "true"
         assert env["HIKES_DOBIH_VERSION"] == "18.6"
-        mount = next(m for m in container["volumeMounts"] if m["name"] == "dobih")
-        assert mount["mountPath"] == env["HIKES_DOBIH_CSV_PATH"]
-        assert mount["readOnly"] and mount["subPath"] == "dobih.csv"
-        volume = next(v for v in pod["volumes"] if v["name"] == "dobih")
-        assert volume["persistentVolumeClaim"] == {
-            "claimName": "hills-v18-6",
-            "readOnly": True,
-        }
+        assert (
+            env["HIKES_DOBIH_URL"]
+            == "https://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip"
+        )
+        assert len(env["HIKES_DOBIH_SHA256"]) == 64
+        assert "www.hill-bagging.co.uk" in fqdns
+    assert hill_jobs == {"hikes-catalogue", "hikes-bootstrap"}
+    assert_no_r2(result, documents)
+
+
+def test_hills_off_removes_the_download():
+    result, documents = render("hills.enabled=false")
+    assert "HIKES_HILLS_ENABLED" not in result
+    assert "hill-bagging" not in result
+
+
+def test_hill_source_must_be_https_and_pinned():
+    for value in (
+        "hills.url=http://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip",
+        "hills.sha256=abc",
+    ):
+        try:
+            render(value)
+        except subprocess.CalledProcessError:
+            continue
+        raise AssertionError(f"{value} rendered")
