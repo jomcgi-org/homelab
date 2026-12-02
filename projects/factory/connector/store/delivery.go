@@ -40,8 +40,7 @@ func (s *Store) DeliveryWork(ctx context.Context, due time.Time) ([]*WorkItem, e
 				AND (p.polled_at IS NULL OR p.polled_at <= $1))))
 			OR (state = 'review' AND turn_attempt_id IS NOT DISTINCT FROM synced_attempt_id
 				AND NOT EXISTS (SELECT 1 FROM pull_request p WHERE p.work_item_id = w.id)
-				AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'activation'
-					AND o.payload->>'followupId' = w.issue_id::text))
+				AND NOT EXISTS (SELECT 1 FROM activation_followup f WHERE f.issue_id = w.issue_id))
 			OR (state = 'done' AND turn_attempt_id IS DISTINCT FROM synced_attempt_id)
 			OR (state = 'stopped' AND pr_create_check_at <= $1)
 			OR (state = 'stopped' AND EXISTS (
@@ -368,16 +367,6 @@ func (s *Store) StopWork(ctx context.Context, workID int64, reason, by string) (
 		return err
 	})
 	return stopped, err
-}
-
-// ActivationFollowup reports whether the issue is an activation follow-up.
-// Such a follow-up may finish its turn without commits: the tracker, not a
-// PR, completes it, and its completion completes the parent.
-func (s *Store) ActivationFollowup(ctx context.Context, issueID int64) (bool, error) {
-	var ok bool
-	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbox
-		WHERE kind = 'activation' AND payload->>'followupId' = $1::text)`, issueID).Scan(&ok)
-	return ok, err
 }
 
 // StopWithoutPR stops a work item whose finished turn left nothing to open a
