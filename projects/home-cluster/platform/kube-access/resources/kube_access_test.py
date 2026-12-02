@@ -484,6 +484,59 @@ def test_site_preview_port_forward(subject, verb, resource, name, namespace, all
     assert _allows(subject, verb, resource, name, namespace) == allowed
 
 
+# Read-only alert state through the API server's service proxy, for the
+# node session alone. The proxied POST to Alertmanager's silences authorizes
+# as create, so it stays denied.
+def test_alert_proxy_role():
+    (role,) = [
+        d
+        for d in by_kind("Role")
+        if d["metadata"] == {"name": "factory-sessions", "namespace": "prometheus"}
+    ]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["services/proxy"],
+            "resourceNames": [
+                "alertmanager",
+                "alertmanager:9093",
+                "prometheus",
+                "prometheus:9090",
+            ],
+            "verbs": ["get"],
+        }
+    ]
+    (binding,) = [
+        d
+        for d in by_kind("RoleBinding")
+        if d["metadata"].get("namespace") == "prometheus"
+    ]
+    assert binding["subjects"] == [NODE_SESSION]
+
+
+@pytest.mark.parametrize(
+    "subject,verb,name,namespace,allowed",
+    [
+        (NODE_SESSION["name"], "get", "alertmanager:9093", "prometheus", True),
+        (NODE_SESSION["name"], "get", "prometheus:9090", "prometheus", True),
+        (NODE_SESSION["name"], "get", "alertmanager", "prometheus", True),
+        (NODE_SESSION["name"], "create", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "update", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "patch", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "delete", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "create", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "get", "alert-relay:8080", "prometheus", False),
+        (NODE_SESSION["name"], "get", "https:alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "get", "prometheus:9090", "factory", False),
+        (SESSIONS, "get", "alertmanager:9093", "prometheus", False),
+    ],
+)
+def test_alert_proxy_requests(subject, verb, name, namespace, allowed):
+    assert _allows(subject, verb, "services/proxy", name, namespace) == allowed
+    assert not _allows(subject, verb, "pods/proxy", name, namespace)
+    assert not _allows(subject, "create", "pods/portforward", name, namespace)
+
+
 def _allows(subject, verb, resource, name, namespace):
     rules = []
     for binding in by_kind("RoleBinding") + by_kind("ClusterRoleBinding"):
