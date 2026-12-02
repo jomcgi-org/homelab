@@ -206,11 +206,16 @@ logs:
     # slash, and a dry run ends with " dry-run". No entry may match a change
     # to a Secret or an RBAC object (the test fails if one does).
     routine:
-      # Node heartbeats and leader election, event records, and the
-      # endpoints of every Service.
-      - '^\S+ \S+ (leases|events|endpoints|endpointslices)$'
-      # Authentication and authorization checks. They store nothing.
-      - '^\S+ create (tokenreviews|subjectaccessreviews|selfsubjectaccessreviews|selfsubjectrulesreviews|localsubjectaccessreviews)$'
+      # Node heartbeats and leader election, and event records.
+      - '^\S+ \S+ (leases|events)$'
+      # The endpoints of every Service, written by the endpoint controllers
+      # and the API server. A write by any other identity could redirect
+      # Service traffic, so it is exported.
+      - '^(system:serviceaccount:kube-system:(endpoint-controller|endpointslice-controller|endpointslicemirroring-controller)|system:apiserver) \S+ (endpoints|endpointslices)$'
+      # Authentication and authorization checks made for another identity.
+      # They store nothing. A self review (what can I do?) is exported,
+      # because a stolen token's first step is often one.
+      - '^\S+ create (tokenreviews|subjectaccessreviews|localsubjectaccessreviews)$'
       # Status written back by the controller of an object.
       - '^\S+ (update|patch) \S+/status$'
       # A kubelet reads the Secrets and asks for the tokens of its own pods;

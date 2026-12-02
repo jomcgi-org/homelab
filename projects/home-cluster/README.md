@@ -1461,17 +1461,23 @@ flowchart TD
   `system:anonymous` and any name the pattern does not know.
 - A dry run changes nothing and returns the object, so it counts as a read.
   Argo CD dry-runs every resource of an Application with
-  `ServerSideDiff=true` on each refresh.
+  `ServerSideDiff=true` on each refresh. Only a create, update or patch with
+  no subresource and a whole `dryRun=All` query segment counts. A delete
+  ignores its query when it has a body, and a subresource such as
+  `serviceaccounts/token` can still act, so neither is a dry run. Such
+  events carry `audit.dry_run`.
 - The routine list (`logs.auditFilter.routine` and, for this cluster,
   `routineExtra` in `values-factory.yaml`) names requests of machine
-  identities that are dropped: leases, events, endpoints, status
-  subresources, access reviews, a kubelet's tokens, the pods and Jobs that
+  identities that are dropped: leases, events, endpoints written by the
+  endpoint controllers, status subresources, access reviews made for
+  another identity, a kubelet's tokens, the pods and Jobs that
   built-in controllers derive from a workload, and the records that Argo CD,
   Cilium, Garage and the credential broker keep in their own objects.
-- Four Secret reads are on that list: a kubelet's reads for its own pods,
-  Argo CD's dry runs of the Secrets it manages, and the polls of
-  `factory-broker` and `garage-init`, whose Roles name one Secret each.
-  Every other Secret read is exported.
+- Two Secret reads are on that list: a kubelet's reads for its own pods,
+  which the node authorizer limits, and Argo CD's dry runs of the Secrets
+  it manages. Every other Secret read is exported, including the polls of
+  `factory-broker` and `garage-init`: their Roles can read more Secrets than
+  the ones they poll.
 - No entry may match a change to a Secret or an RBAC object.
   `collector_optin_test.py` checks that, and runs the collector on one
   audit line for each rule.
@@ -1481,7 +1487,7 @@ flowchart TD
 Each exported event has `audit.keep` (the reason in the diagram),
 `audit.user`, `audit.verb`, `audit.resource`, `audit.namespace`,
 `audit.subresource`, `audit.response_code`, `audit.path` (no query string)
-and `audit.stage`. To see what the export holds, filter on
+and `audit.stage`, plus `audit.dry_run` on a dry run. To see what the export holds, filter on
 `audit.keep exists` and group by `audit.keep`, `audit.user` and
 `audit.resource`. If one group grows, add a routine entry for it, with its
 count, in `values-factory.yaml`.
