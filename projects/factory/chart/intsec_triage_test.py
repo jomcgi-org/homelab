@@ -38,6 +38,8 @@ def _helm(*sets: str, triage: bool = True, audit: bool = True):
         "-f",
         str(_DEPLOY),
     ]
+    if not audit:
+        args += ["--set", "intsecAudit.enabled=false"]
     if audit:
         models = dict(deploy["broker"]["claude"]["modelAllowlist"])
         models[_SUBJECT] = ["claude-mythos-5-2"]
@@ -52,8 +54,8 @@ def _helm(*sets: str, triage: bool = True, audit: bool = True):
             "--set-json",
             f"broker.claude.modelAllowlist={json.dumps(models)}",
         ]
-    if triage:
-        args += ["--set", "intsecTriage.enabled=true"]
+    # The deploy values turn the triage on; triage=False turns it off.
+    args += ["--set", f"intsecTriage.enabled={'true' if triage else 'false'}"]
     for s in sets:
         args += ["--set", s]
     return subprocess.run(args, check=False, capture_output=True, text=True)
@@ -83,7 +85,13 @@ def _fails(*sets: str, match: str, **kw) -> None:
     assert match in out.stderr, out.stderr
 
 
-def test_off_by_default_renders_nothing():
+def test_deploy_values_turn_the_triage_on():
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    assert deploy["intsecTriage"]["enabled"] is True
+    assert deploy["intsecAudit"]["enabled"] is True
+
+
+def test_off_renders_nothing():
     # With only the audit on, the triage stays off too.
     for docs in (_render(triage=False, audit=False), _render(triage=False)):
         assert "intsec-triage" not in yaml.safe_dump_all(docs)

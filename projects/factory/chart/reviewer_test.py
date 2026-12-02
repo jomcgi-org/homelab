@@ -109,6 +109,8 @@ def _helm(
         "discord.explorer.enabled=false",
         "--set",
         "intsecAudit.enabled=false",
+        "--set",
+        "intsecTriage.enabled=false",
     ]
     if enable:
         args += [
