@@ -1601,6 +1601,13 @@ func taskText(r *store.Run, wi *store.WorkItem, b *Binding, a *store.Attempt) st
 	s.WriteString(r.Prompt)
 	fmt.Fprintf(&s, "\n\n## Factory delivery\nRepository: %s/%s\nBase branch: %s\nWork branch: %s\n",
 		b.Owner, b.Repo, b.BaseBranch, wi.Branch)
+	if b.Owner == "jomcgi-org" && b.Repo == "homelab" {
+		s.WriteString("When a change affects the factory Helm render or pr-checks fails with a stale factory lock, run " +
+			"projects/factory/chart/connector_test.py::test_deploy_values_render_is_locked with pytest. " +
+			"On a checksum mismatch, review the normalized Helm diff against the base and fix unintended changes. " +
+			"For an intended change, put Factory-Render: <digest from the lock test> before Assess and Activation in the head commit trailers " +
+			"and push it, even if only the message changes. Leave checksum writeback to CI.\n")
+	}
 	if a.Context != "" {
 		s.WriteString("\n")
 		s.WriteString(a.Context)

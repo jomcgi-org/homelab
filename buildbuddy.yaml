@@ -144,16 +144,15 @@ actions:
               if [ "$#" -gt 0 ]; then
                 git add -- "$@"
               fi
-              # Keep the head's Activation trailer: the connector reads it
-              # as the last entry of the head commit's final trailer block.
-              # Copy from the first Activation line to the end of that block,
-              # so a duplicate stays visible and the connector still rejects it.
-              activation_trailer=$(git log -1 --format=%B | awk 'BEGIN { RS = "" } { last = $0 } END { print last }' |
-                awk '/^Activation:/ { on = 1 } on { buf = buf (buf == "" ? "" : "\n") $0 } END { if (on) print buf }')
-              case "$activation_trailer" in
-                Activation:*) git commit -m "$format_commit_subject" -m "$activation_trailer" ;;
-                *) git commit -m "$format_commit_subject" ;;
-              esac
+              # Carry render acceptance and assessment in order. Preserve the
+              # entire Activation suffix so invalid or duplicate trailers stay visible.
+              trailers=$(git log -1 --format=%B | awk 'BEGIN { RS = "" } { last = $0 } END { print last }' |
+                awk '/^Activation:/ { suffix = 1 } suffix || /^(Factory-Render|Assess):/ { print }')
+              if [ -n "$trailers" ]; then
+                git commit -m "$format_commit_subject" -m "$trailers"
+              else
+                git commit -m "$format_commit_subject"
+              fi
               git push origin HEAD:"$current_branch"
               echo "Pushed to $current_branch; the new head runs the full pipeline."
               # Fail the superseded head; only the new head can pass the gate.

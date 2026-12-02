@@ -3586,6 +3586,7 @@ func TestCIStatusRoundNamesFailingTargetsAndTests(t *testing.T) {
 	}
 	for _, want := range []string{
 		`Status "pr-checks" is failure`,
+		"Factory-Render: <digest from the lock test>",
 		"Invocation " + invocation + " reports these failures",
 		`Target: "//projects/factory/chart:package_test"`,
 		`Test: "projects/factory/chart/package_test.py::test_packaged_render"`,

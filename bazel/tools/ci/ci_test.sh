@@ -780,6 +780,7 @@ fi
 
 if [[ -s "$format_body" ]]; then
 	real_git=$(command -v git)
+	graph_trailers=$(printf 'Factory-Render: %064d\nAssess: 3d issue\nActivation: none' 1)
 	for scenario in new-package tracked-change clean queue main generator-failure existing-untracked; do
 		graph_root="$TMP/graph-$scenario"
 		mkdir -p "$graph_root/work"
@@ -789,7 +790,7 @@ if [[ -s "$format_body" ]]; then
 		"$real_git" -C "$graph_root/work" config user.email author@example.invalid
 		printf 'initial\n' >"$graph_root/work/BUILD"
 		"$real_git" -C "$graph_root/work" add BUILD
-		"$real_git" -C "$graph_root/work" commit -qm initial
+		"$real_git" -C "$graph_root/work" commit -qm initial -m "$graph_trailers"
 		"$real_git" -C "$graph_root/work" remote add origin "$graph_root/remote.git"
 		"$real_git" -C "$graph_root/work" push -q origin feature
 		before_graph=$($real_git -C "$graph_root/work" rev-parse HEAD)
@@ -842,7 +843,8 @@ if [[ -s "$format_body" ]]; then
 		remote_graph=$($real_git --git-dir="$graph_root/remote.git" rev-parse refs/heads/feature)
 		case "$scenario" in
 		new-package | tracked-change)
-			if [[ "$graph_rc" -eq 1 && "$before_graph" != "$after_graph" && "$remote_graph" == "$after_graph" ]] &&
+			if [[ "$graph_rc" -eq 1 && "$before_graph" != "$after_graph" && "$remote_graph" == "$after_graph" &&
+				$("$real_git" -C "$graph_root/work" log -1 --format='%(trailers:only)') == "$graph_trailers" ]] &&
 				"$real_git" -C "$graph_root/work" cat-file -e HEAD:generated/BUILD.bazel &&
 				! "$real_git" -C "$graph_root/work" cat-file -e HEAD:runner-private.tmp 2>/dev/null; then
 				pass "generated_graph_$scenario"
