@@ -705,7 +705,7 @@ func TestPromptAsksForEveryInstanceOfAClass(t *testing.T) {
 				Repo: testRepo, Number: 7, Base: "main", SHA: shaA, Title: "t",
 				Files: tc.files, Rules: &Rules{Base: "main", Commit: "base-1"},
 			})
-			if !strings.Contains(p, "## Finding classes\n") || !strings.Contains(p, `"Other instances:"`) {
+			if !strings.Contains(p, "## Finding classes\n") || !strings.Contains(p, `"Instances:"`) {
 				t.Fatalf("prompt has no finding-class instruction:\n%s", p)
 			}
 			if got := strings.Contains(p, "## Row security and grants\n"); got != tc.checklist {
