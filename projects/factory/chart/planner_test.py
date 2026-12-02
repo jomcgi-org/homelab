@@ -486,7 +486,7 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
     (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
     assert schedule["inputs"] == ["delivery-metrics"]
     assert schedule["ceiling"] == "delegate"
-    assert schedule["cron"] == "35 1,7,13,19 * * *"
+    assert schedule["cron"] == "35 1,7,13,19,22 * * *"
     # Its own caps: 5 a run at 4 runs a day (HOME-1184).
     assert schedule["perRun"] == 5
     assert (

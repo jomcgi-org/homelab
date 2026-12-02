@@ -525,8 +525,10 @@ connector:
     - name: delivery-metrics
       namespace: homelab:metrics
       ceiling: delegate
-      # Under the 6 h cron period, as for triage.
-      minInterval: 5h50m
+      # Under the shortest cron gap (19:35 to 22:35), as for triage. The 22:35
+      # run is a one-off early run on 2026-12-02 (HOME-1184); remove it and
+      # restore 5h50m after it runs.
+      minInterval: 2h50m
       cooldown: 72h
       perRun: 5
       # Its own caps (5 a run, 4 runs a day), so the shared caps of the other
@@ -534,7 +536,7 @@ connector:
       maxPerDay: 20
       maxPerWeek: 140
       maxDelegatedPerDay: 20
-      cron: "35 1,7,13,19 * * *"
+      cron: "35 1,7,13,19,22 * * *"
       inputs: [delivery-metrics]
       prompt: >-
         Find up to five repository changes that most improve the
