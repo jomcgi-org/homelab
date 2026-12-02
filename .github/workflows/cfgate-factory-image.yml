@@ -1,0 +1,112 @@
+# Builds the factory cfgate controller image: upstream cfgate at one commit
+# plus projects/home-cluster/platform/cfgate/secret-cache.patch, which limits the
+# Secret informer to cfgate-system (HOME-295).
+#
+# A pull request builds and tests the image and discards it. A push to main
+# that changes the patch or this file publishes it to
+# ghcr.io/jomcgi-org/homelab/cfgate-factory. The job summary prints the
+# digest. The overlay in projects/home-cluster/platform/cfgate/resources pins that
+# digest in a separate, reviewed change; nothing here changes a deployment pin.
+name: cfgate factory image
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cfgate-factory-image.yml
+      - projects/home-cluster/platform/cfgate/secret-cache.patch
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/cfgate-factory-image.yml
+      - projects/home-cluster/platform/cfgate/secret-cache.patch
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the image (off builds it and discards it)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cfgate-factory-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  # v0.2.0-alpha.11, the release that resources/upstream vendors.
+  CFGATE_COMMIT: d5bebc42cc27f606ca84aa3d3681071e5f991fcd
+  CFGATE_VERSION: 0.2.0-alpha.11
+  IMAGE: ghcr.io/jomcgi-org/homelab/cfgate-factory
+
+jobs:
+  image:
+    name: Build the factory cfgate image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: homelab
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: cfgate/cfgate
+          ref: ${{ env.CFGATE_COMMIT }}
+          path: cfgate
+          persist-credentials: false
+      - name: Apply the factory patch
+        working-directory: cfgate
+        run: git apply ../homelab/projects/home-cluster/platform/cfgate/secret-cache.patch
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: cfgate/go.mod
+          # The job can write packages, so it restores no cache.
+          cache: false
+      - name: Test the manager and controllers
+        working-directory: cfgate
+        run: go test -count=1 ./cmd/manager ./internal/controller
+      - name: Build the image
+        working-directory: cfgate
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="${CFGATE_VERSION}-factory-${SOURCE_SHA:0:12}"
+          echo "TAG=${tag}" >>"${GITHUB_ENV}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --build-arg "VERSION=${CFGATE_VERSION}-factory" \
+            --build-arg "COMMIT=${CFGATE_COMMIT}" \
+            --label "org.opencontainers.image.source=https://github.com/jomcgi-org/homelab" \
+            --label "org.opencontainers.image.url=https://github.com/cfgate/cfgate/tree/${CFGATE_COMMIT}" \
+            --label "org.opencontainers.image.revision=${SOURCE_SHA}" \
+            --load \
+            --tag "${IMAGE}:${tag}" \
+            .
+      - name: Log in to ghcr.io
+        if: env.PUBLISH == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: docker login ghcr.io --username "${ACTOR}" --password-stdin <<<"${TOKEN}"
+      - name: Push the image
+        if: env.PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          docker push "${IMAGE}:${TAG}"
+          digest="$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{.Manifest.Digest}}')"
+          echo "${IMAGE}:${TAG}@${digest}"
+          {
+            echo "### Factory cfgate image"
+            echo
+            echo "- cfgate \`${CFGATE_COMMIT}\` with \`secret-cache.patch\`"
+            echo "- \`${IMAGE}:${TAG}@${digest}\`"
+          } >>"${GITHUB_STEP_SUMMARY}"
