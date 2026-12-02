@@ -6,7 +6,7 @@ CREATE TABLE admission_hold_interval (
 );
 CREATE UNIQUE INDEX admission_hold_open ON admission_hold_interval(run_id) WHERE ended_at IS NULL;
 LOCK TABLE run IN SHARE ROW EXCLUSIVE MODE;
-INSERT INTO admission_hold_interval(run_id, reason, started_at)
+INSERT INTO public.admission_hold_interval(run_id, reason, started_at)
 SELECT id, hold_reason, now() FROM run WHERE hold_reason <> '' AND state IN ('waiting','claimed');
 
 CREATE FUNCTION track_admission_hold() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -17,10 +17,10 @@ BEGIN
        AND NEW.hold_reason = OLD.hold_reason AND NEW.state IN ('waiting','claimed') THEN
         RETURN NEW;
     END IF;
-    UPDATE admission_hold_interval SET ended_at = changed_at
+    UPDATE public.admission_hold_interval SET ended_at = changed_at
     WHERE run_id = NEW.id AND ended_at IS NULL;
     IF NEW.hold_reason <> '' AND NEW.state IN ('waiting','claimed') THEN
-        INSERT INTO admission_hold_interval VALUES (NEW.id, NEW.hold_reason, changed_at, NULL);
+        INSERT INTO public.admission_hold_interval VALUES (NEW.id, NEW.hold_reason, changed_at, NULL);
     END IF;
     RETURN NEW;
 END;
@@ -39,26 +39,26 @@ CREATE TABLE coder_slot_interval (
 CREATE UNIQUE INDEX coder_slot_open ON coder_slot_interval(run_id) WHERE ended_at IS NULL;
 
 -- Match CountBusyRuns in connector/store/store.go.
-CREATE FUNCTION owns_coder_slot(text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+CREATE FUNCTION public.owns_coder_slot(text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
     SELECT $1 NOT IN ('closed', 'stale', 'waiting')
 $$;
-INSERT INTO coder_slot_interval(run_id, agent_key, started_at)
-SELECT id, agent_key, now() FROM run WHERE owns_coder_slot(state);
+INSERT INTO public.coder_slot_interval(run_id, agent_key, started_at)
+SELECT id, agent_key, now() FROM run WHERE public.owns_coder_slot(state);
 
 CREATE FUNCTION track_coder_slot() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     changed_at timestamptz := clock_timestamp();
 BEGIN
     IF TG_OP = 'UPDATE' AND OLD.agent_key = NEW.agent_key
-       AND owns_coder_slot(OLD.state) = owns_coder_slot(NEW.state) THEN
+       AND public.owns_coder_slot(OLD.state) = public.owns_coder_slot(NEW.state) THEN
         RETURN NULL;
     END IF;
-    IF TG_OP <> 'INSERT' AND owns_coder_slot(OLD.state) THEN
-        UPDATE coder_slot_interval SET ended_at = changed_at
+    IF TG_OP <> 'INSERT' AND public.owns_coder_slot(OLD.state) THEN
+        UPDATE public.coder_slot_interval SET ended_at = changed_at
         WHERE run_id = OLD.id AND ended_at IS NULL;
     END IF;
-    IF TG_OP <> 'DELETE' AND owns_coder_slot(NEW.state) THEN
-        INSERT INTO coder_slot_interval VALUES (NEW.id, NEW.agent_key, changed_at, NULL);
+    IF TG_OP <> 'DELETE' AND public.owns_coder_slot(NEW.state) THEN
+        INSERT INTO public.coder_slot_interval VALUES (NEW.id, NEW.agent_key, changed_at, NULL);
     END IF;
     RETURN NULL;
 END;
