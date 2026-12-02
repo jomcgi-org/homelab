@@ -239,6 +239,12 @@ def test_discovery_rbac_and_garage_ingress():
             "resourceNames": ["garage-secrets"],
             "verbs": ["get", "update"],
         },
+        {
+            "apiGroups": [""],
+            "resources": ["pods"],
+            "resourceNames": ["garage-0", "garage-1", "garage-2"],
+            "verbs": ["delete"],
+        },
     ]
     policy = next(
         doc
@@ -698,3 +704,84 @@ def test_first_layout_needs_every_node(monkeypatch):
     three = two + [{"id": "n2", "hostname": "h2"}]
     INIT.ensure_layout(three)
     assert calls == ["GetClusterLayout", "UpdateClusterLayout", "ApplyClusterLayout"]
+
+
+NODES = [
+    {"id": "a" * 64, "hostname": "garage-0", "isUp": True},
+    {"id": "b" * 64, "hostname": "garage-1", "isUp": True},
+    {"id": "c" * 64, "hostname": "garage-2", "isUp": True},
+]
+BAD_DBI = (
+    "Internal error: DB error: database error: LMDB: MDB_BAD_DBI: "
+    "The specified DBI handle was closed/changed unexpectedly"
+)
+
+
+def stats(success, error):
+    return {"success": {i * 64: {"freeform": ""} for i in success}, "error": error}
+
+
+def record_k8s(monkeypatch):
+    calls = []
+    monkeypatch.setattr(INIT, "k8s", lambda *args, **kwargs: calls.append(args))
+    return calls
+
+
+def test_a_node_with_a_broken_database_is_restarted(monkeypatch):
+    calls = record_garage(monkeypatch, stats("ac", {"b" * 64: BAD_DBI}))
+    deleted = record_k8s(monkeypatch)
+    assert INIT.restart_broken_node(NODES) == "garage-1"
+    assert calls == [("GET", "GetNodeStatistics", None, {"node": "*"})]
+    assert deleted == [("DELETE", "/api/v1/namespaces/garage/pods/garage-1")]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        stats("abc", {}),
+        # A node that does not answer is not a database failure.
+        stats("ac", {"b" * 64: "Timeout"}),
+        # Two broken nodes: a restart would drop below quorum.
+        stats("a", {"b" * 64: BAD_DBI, "c" * 64: BAD_DBI}),
+        # One broken, one unreachable: only one node reads its database.
+        stats("a", {"b" * 64: BAD_DBI, "c" * 64: "Timeout"}),
+        # An ID that is not a current node has no pod to restart.
+        stats("abc", {"d" * 64: BAD_DBI}),
+    ],
+)
+def test_no_restart_without_a_safe_single_database_failure(monkeypatch, result):
+    record_garage(monkeypatch, result)
+    deleted = record_k8s(monkeypatch)
+    assert INIT.restart_broken_node(NODES) is None
+    assert deleted == []
+
+
+def test_bootstrap_continues_when_the_node_check_fails(monkeypatch):
+    order = []
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
+
+    def broken(nodes):
+        order.append("check")
+        raise SystemExit("GET GetNodeStatistics: 500")
+
+    monkeypatch.setattr(INIT, "restart_broken_node", broken)
+
+    def layout(nodes):
+        order.append("layout")
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(INIT, "ensure_layout", layout)
+    with pytest.raises(RuntimeError):
+        INIT.bootstrap()
+    assert order == ["check", "layout"]
+
+
+def test_bootstrap_stops_after_a_restart(monkeypatch):
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
+    monkeypatch.setattr(INIT, "restart_broken_node", lambda nodes: "garage-1")
+
+    def layout(nodes):
+        raise AssertionError("bootstrap went on after a restart")
+
+    monkeypatch.setattr(INIT, "ensure_layout", layout)
+    INIT.bootstrap()

@@ -446,6 +446,47 @@ def wait_for_nodes(timeout=600):
         time.sleep(10)
 
 
+# A node whose metadata database fails keeps its ports open, so the TCP
+# liveness probe passes. On 2026-12-02 garage-1's LMDB answered every call
+# with MDB_BAD_DBI from 03:15Z until the process crashed at 07:35Z: every
+# write that reached it returned 500 and public health.json went stale
+# (HOME-1174). GetNodeStatistics reads each table's length from the local
+# database, so such a node reports a DB error there.
+DB_ERROR = re.compile(r"DB error|LMDB|MDB_", re.IGNORECASE)
+
+
+def restart_broken_node(nodes):
+    """Delete the pod of one node whose local database fails, when every
+    other node reads its own. The StatefulSet starts it again, and a fresh
+    process reopens the database. One pod per run, and only while the other
+    two nodes answer, because together they hold a copy of every object."""
+    stats = garage("GET", "GetNodeStatistics", query={"node": "*"})
+    healthy = set(stats.get("success") or {})
+    broken = sorted(
+        node_id
+        for node_id, message in (stats.get("error") or {}).items()
+        if DB_ERROR.search(message)
+    )
+    if not broken:
+        return None
+    hostnames = {n["id"]: n.get("hostname") for n in nodes}
+    node_id = broken[0]
+    pod = hostnames.get(node_id)
+    if len(broken) > 1 or len(healthy) < QUORUM:
+        print(
+            f"ERROR: database errors on {len(broken)} node(s) with "
+            f"{len(healthy)} healthy; no restart unless two other nodes answer"
+        )
+        return None
+    if not pod or not re.fullmatch(r"garage-\d+", pod):
+        print(f"ERROR: node {node_id[:16]} has a database error and no pod name")
+        return None
+    print(f"node {node_id[:16]} ({pod}) database error: {stats['error'][node_id]}")
+    k8s("DELETE", f"/api/v1/namespaces/{NAMESPACE}/pods/{pod}")
+    print(f"deleted pod {pod}; the StatefulSet starts it again")
+    return pod
+
+
 def ensure_layout(nodes):
     layout = garage("GET", "GetClusterLayout")
     if layout["roles"]:
@@ -661,6 +702,17 @@ def discover_grants():
 
 def bootstrap():
     nodes = wait_for_nodes()
+    # First: a broken node fails the bucket and key calls below.
+    try:
+        restarted = restart_broken_node(nodes)
+    except (Exception, SystemExit) as e:
+        restarted = None
+        print(f"ERROR: node database check: {e}")
+    if restarted:
+        # The admin Service can still route to the terminating pod, so the
+        # calls below could fail. The next run completes the bootstrap.
+        print(f"restarted {restarted}; the next run completes the bootstrap")
+        return
     ensure_layout(nodes)
     ids = {name: ensure_bucket(name) for name in BUCKETS}
     failed = []

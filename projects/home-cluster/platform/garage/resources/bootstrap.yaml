@@ -43,6 +43,11 @@ rules:
     resources: [secrets]
     resourceNames: [garage-secrets]
     verbs: [get, update]
+  # Restart a node whose metadata database fails (restart_broken_node).
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [garage-0, garage-1, garage-2]
+    verbs: [delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
