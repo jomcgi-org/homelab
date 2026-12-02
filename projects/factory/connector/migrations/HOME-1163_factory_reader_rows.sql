@@ -111,12 +111,46 @@ CREATE FUNCTION public.factory_reader_attempt_hidden(attempt bigint) RETURNS boo
         FROM public.delivery_attempt AS a WHERE a.id = $1), true)
     $$;
 
+-- An issue key is hidden when it is embargoed, or when a hidden work item
+-- carries it, as its own key or as the key of one of its runs. Triage,
+-- planner and decision rows name issues by key only, so a HOME issue that
+-- the delivery chain hides (for example, after an attempt ran in
+-- factory-intsec) stays hidden there too.
+CREATE FUNCTION public.factory_reader_key_hidden(issue_key text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$
+    SELECT public.factory_reader_embargoed($1)
+        OR EXISTS (SELECT 1 FROM public.work_item AS w
+                   WHERE upper(w.issue_key) = upper($1) AND public.factory_reader_work_item_hidden(w.id))
+        OR EXISTS (SELECT 1 FROM public.run AS r
+                   WHERE upper(r.issue_key) = upper($1) AND r.work_item_id IS NOT NULL
+                     AND public.factory_reader_work_item_hidden(r.work_item_id))
+    $$;
+
+-- Short free text (a blocker list, a summary, a title, a lesson, JSON
+-- arguments) is hidden when it names an INTSEC or HUB key, or any issue key
+-- that factory_reader_key_hidden hides. NULL text hides nothing. Long
+-- prompt text is not scanned; those columns are withheld or out of scope
+-- (the audit table in PR #9098 lists them).
+CREATE FUNCTION public.factory_reader_text_hidden(body text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$
+    SELECT coalesce(upper($1) ~ '(^|[^A-Z])(INTSEC|HUB)-', false)
+        OR EXISTS (SELECT 1 FROM regexp_matches(upper($1), '(^|[^A-Z0-9])([A-Z][A-Z0-9]*-[0-9]+)', 'g') AS m
+                   WHERE public.factory_reader_key_hidden(m[2]))
+    $$;
+
 REVOKE ALL ON FUNCTION public.factory_reader_work_item_hidden(bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.factory_reader_run_hidden(bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.factory_reader_attempt_hidden(bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.factory_reader_key_hidden(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.factory_reader_text_hidden(text) FROM PUBLIC;
 
--- The work-item check reads a work item's runs.
+-- The work-item check reads a work item's runs; the key check finds work
+-- items and runs by key.
 CREATE INDEX IF NOT EXISTS run_work_item_id ON public.run (work_item_id);
+CREATE INDEX IF NOT EXISTS work_item_upper_issue_key ON public.work_item (upper(issue_key));
+CREATE INDEX IF NOT EXISTS run_upper_issue_key ON public.run (upper(issue_key));
 
 -- The reviewed allowlist (HOME-1163): every factory_connector relation, by
 -- name, with the rule under which factory_reader reads it. The login reads
@@ -212,27 +246,31 @@ BEGIN
         ('repo_binding', 'coalesce(upper(itsaplan_project) NOT IN (''INTSEC'', ''HUB''), false) AND NOT public.factory_reader_embargoed_namespace(kagent_namespace)'),
         -- The delivery chain: work item, run, attempt (see the helpers).
         ('work_item', 'NOT public.factory_reader_work_item_hidden(id)'),
-        ('run', 'NOT public.factory_reader_run_hidden(id)'),
+        ('run', 'NOT public.factory_reader_run_hidden(id) AND NOT public.factory_reader_key_hidden(issue_key)'),
         ('delivery_attempt', 'NOT public.factory_reader_attempt_hidden(id)'),
-        -- A Codex call names its atespace and its attempt. One with no
-        -- attempt (the INTSEC audit, Discord agents) is withheld.
-        ('codex_call', 'delivery_attempt_id IS NOT NULL AND NOT public.factory_reader_embargoed_namespace(atespace) AND NOT public.factory_reader_attempt_hidden(delivery_attempt_id)'),
+        -- A Codex call names its atespace, its session and its attempt; the
+        -- atespace and session must be the attempt's. One with no attempt
+        -- (the INTSEC audit, Discord agents) is withheld.
+        ('codex_call', 'delivery_attempt_id IS NOT NULL AND NOT public.factory_reader_embargoed_namespace(atespace) AND NOT public.factory_reader_attempt_hidden(delivery_attempt_id) AND EXISTS (SELECT 1 FROM public.delivery_attempt AS a WHERE a.id = codex_call.delivery_attempt_id AND a.kagent_namespace = codex_call.atespace AND lower(a.context_id) = codex_call.session_id)'),
         ('codex_usage', 'EXISTS (SELECT 1 FROM public.codex_call AS c WHERE c.id = codex_usage.call_id)'),
-        -- Rows of a work item.
-        ('pull_request', 'NOT public.factory_reader_work_item_hidden(work_item_id)'),
+        -- Rows of a work item; their short text names no hidden issue.
+        ('pull_request', 'NOT public.factory_reader_work_item_hidden(work_item_id) AND NOT public.factory_reader_text_hidden(title)'),
         ('delivery_outcome', 'NOT public.factory_reader_work_item_hidden(work_item_id)'),
-        ('merge_lesson', 'NOT public.factory_reader_work_item_hidden(work_item_id)'),
+        ('merge_lesson', 'NOT public.factory_reader_work_item_hidden(work_item_id) AND NOT public.factory_reader_text_hidden(lesson)'),
         -- Rows of a pull request; a review event also names its round's run.
-        ('review_verdict', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = review_verdict.pull_request_id)'),
+        ('review_verdict', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = review_verdict.pull_request_id) AND NOT public.factory_reader_text_hidden(summary)'),
         ('review_event', 'EXISTS (SELECT 1 FROM public.pull_request AS p WHERE p.id = review_event.pull_request_id) AND (round_run_id IS NULL OR NOT public.factory_reader_run_hidden(round_run_id))'),
-        -- Triage and planner rows name issue keys only (HOME issues; a
-        -- planner run names a schedule, whose namespace is a fingerprint
-        -- prefix). Blockers, rank lists and earlier state name more keys.
-        ('triage_index', 'NOT public.factory_reader_embargoed(issue_key) AND upper(blocked_by) !~ ''(INTSEC|HUB)-'''),
-        ('triage_action', 'NOT public.factory_reader_embargoed(target) AND upper(args::text || state_before::text) !~ ''(INTSEC|HUB)-'' AND (overrides IS NULL OR EXISTS (SELECT 1 FROM public.joe_decision AS d WHERE d.id = triage_action.overrides))'),
+        -- Triage, planner and decision rows name issues by key (a planner
+        -- run names a schedule, whose namespace is a fingerprint prefix).
+        -- Blockers, summaries, rank lists, earlier state and reasons name
+        -- more keys.
+        ('triage_index', 'NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(blocked_by) AND NOT public.factory_reader_text_hidden(summary)'),
+        ('triage_action', 'NOT public.factory_reader_key_hidden(target) AND NOT public.factory_reader_text_hidden(args::text || '' '' || state_before::text || '' '' || reason) AND (overrides IS NULL OR EXISTS (SELECT 1 FROM public.joe_decision AS d WHERE d.id = triage_action.overrides))'),
         -- An unfiled proposal has no issue yet: withheld.
-        ('planner_proposal', 'issue_key IS NOT NULL AND NOT public.factory_reader_embargoed(issue_key)'),
-        ('joe_decision', 'NOT public.factory_reader_embargoed(issue_key)')
+        ('planner_proposal', 'issue_key IS NOT NULL AND NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(title)'),
+        -- A CHECK allows HOME keys only; the key check hides a HOME issue
+        -- that the delivery chain hides.
+        ('joe_decision', 'NOT public.factory_reader_key_hidden(issue_key)')
     ) AS t (tbl, visible)
     LOOP
         -- Some tables come from migrations that sort after this one.
@@ -269,7 +307,9 @@ BEGIN
     -- The embargo helpers, to the reader only.
     FOR obj IN SELECT unnest(ARRAY['public.factory_reader_work_item_hidden(bigint)',
                                    'public.factory_reader_run_hidden(bigint)',
-                                   'public.factory_reader_attempt_hidden(bigint)']::regprocedure[]) AS fn
+                                   'public.factory_reader_attempt_hidden(bigint)',
+                                   'public.factory_reader_key_hidden(text)',
+                                   'public.factory_reader_text_hidden(text)']::regprocedure[]) AS fn
     LOOP
         IF NOT has_function_privilege(reader, obj.fn, 'EXECUTE') THEN
             EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', obj.fn, reader);

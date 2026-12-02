@@ -18,7 +18,8 @@ import (
 const coderAtespace = "factory-r-homelab"
 
 // embargoed matches a row of embargoed security work in a relation's JSON.
-const embargoed = `(INTSEC|HUB)-[0-9]|factory-intsec|EMBARGOED`
+// GITHUB-1 is no HUB key.
+const embargoed = `(^|[^A-Z])(INTSEC|HUB)-[0-9]|factory-intsec|EMBARGOED`
 
 // embargoSeed records, as the connector, one HOME work item and two
 // embargoed ones (INTSEC, and HUB through a HUB binding; HUB's issue ID is
@@ -50,7 +51,7 @@ INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, cr
 INSERT INTO triage_index (issue_key, issue_id, title, status, description_sha256)
  VALUES ('HOME-1', 1, 'visible', 'Todo', 'x'), ('INTSEC-7', 7, 'EMBARGOED', 'Todo', 'x');
 INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, delivery_attempt_id)
- SELECT id + 100, kagent_namespace, 's', 'u', '2026-12-01T10:05:00Z', id FROM delivery_attempt;
+ SELECT id + 100, kagent_namespace, lower(context_id), 'u', '2026-12-01T10:05:00Z', id FROM delivery_attempt;
 INSERT INTO codex_usage (call_id, response_id, input_tokens, cached_input_tokens, output_tokens, model)
  SELECT c.id, 'r' || c.id, 10, 1, 1, w.issue_key FROM codex_call c JOIN delivery_attempt a ON a.id = c.delivery_attempt_id
  JOIN run r ON r.id = a.run_id JOIN work_item w ON w.id = r.work_item_id;
@@ -172,6 +173,38 @@ INSERT INTO triage_action (run_id, op, target, args, reason, state_before, resul
  VALUES ('p1', 'rank', 'HOME-1', '{"keys": ["HOME-1", "INTSEC-7"]}', 'EMBARGOED', '{}', 'done'),
   ('p1', 'set_priority', 'HOME-1', '{}', 'EMBARGOED', '{"blocked_by": "INTSEC-7"}', 'done');
 INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title) VALUES ('p1', 'f-unfiled', 'backlog', NULL, 'EMBARGOED');
+-- HOME-2's issue by key alone: HOME-2 is hidden only because an attempt
+-- of its run ran in factory-intsec, so its index row, a triage action on
+-- it, its proposal and Joe's decision on it stay hidden, as does every
+-- visible row whose blocker list, summary, rank list, title or lesson names
+-- HOME-2, and a HOME-1 run that carries HOME-2's key.
+INSERT INTO triage_index (issue_key, issue_id, title, status, description_sha256, blocked_by, summary)
+ VALUES ('HOME-2', 2, 'EMBARGOED', 'Todo', 'x', '', 'EMBARGOED'),
+  ('HOME-7', 7, 'EMBARGOED', 'Todo', 'x', 'HOME-2', NULL),
+  ('HOME-8', 8, 'EMBARGOED', 'Todo', 'x', '', 'EMBARGOED like HOME-2');
+INSERT INTO triage_action (run_id, op, target, args, reason, state_before, result)
+ VALUES ('p1', 'set_priority', 'HOME-2', '{}', 'EMBARGOED', '{}', 'done'),
+  ('p1', 'rank', 'HOME-1', '{"keys": ["HOME-1", "HOME-2"]}', 'EMBARGOED', '{}', 'done'),
+  ('p1', 'set_priority', 'HOME-1', '{}', 'EMBARGOED after HOME-2', '{}', 'done'),
+  -- GITHUB-1 is no INTSEC or HUB key and no hidden issue: visible.
+  ('p1', 'set_priority', 'HOME-1', '{}', 'visible', '{"blocked_by": "GITHUB-1"}', 'done');
+INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title)
+ VALUES ('p1', 'f-home2', 'backlog', 'HOME-2', 'EMBARGOED'), ('p1', 'f-title', 'backlog', 'HOME-9', 'EMBARGOED after HOME-2');
+INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, channel_id, message_id, author_id)
+ VALUES ('HOME-2', 'note', 'EMBARGOED', 'EMBARGOED', '1', '2', '5', '4');
+INSERT INTO run (id, agent_key, work_item_id, issue_key, trigger, prompt, system_prompt, attempt, state)
+ VALUES (125, 'homelab-codex', 1, 'HOME-2', 'initial', 'EMBARGOED', '', 1, 'closed');
+-- HOME-10 is visible; its PR's title names HOME-2.
+INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id, blocked_reason)
+ VALUES (23, 'homelab', 10, 'HOME-10', 'factory/HOME-10', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 's23', 'visible');
+INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, created_at, title)
+ VALUES (9, 23, 9999, 'node-HOME-10', 'head-10', 'open', now(), 'EMBARGOED: follow-up to HOME-2');
+INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+ VALUES (1, 'head-1b', 8001, 'failure', 'EMBARGOED', 'EMBARGOED: see HOME-2', now());
+INSERT INTO merge_lesson (work_item_id, head_sha, lesson) VALUES (1, 'h2', 'EMBARGOED: as in HOME-2');
+-- A Codex call on HOME-1's attempt from another session.
+INSERT INTO codex_call (id, atespace, session_id, actor_uid, started_at, delivery_attempt_id)
+ VALUES (3003, 'factory-r-homelab', 'other-session', 'EMBARGOED', now(), 1);
 
 `
 
@@ -252,11 +285,13 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 	if got := leaks(t, factory, relations); len(got) != 0 {
 		t.Errorf("factory_reader reads embargoed rows: %v", got)
 	}
-	// Exactly the HOME-1 rows stay readable: each count is of HOME-1's rows,
-	// so a row of HOME-2, HOME-3, HOME-4, HOME-5 or HOME-6 adds one.
+	// Exactly the HOME-1 rows stay readable, and HOME-10's work item, whose
+	// PR's title names HOME-2: each count is of those rows (two triage
+	// actions: one names GITHUB-1), so a row of HOME-2 to HOME-9, or one
+	// whose text names HOME-2, adds one.
 	for q, want := range map[string]string{
 		`SELECT count(*)::text FROM repo_binding`:     "1",
-		`SELECT count(*)::text FROM work_item`:        "1",
+		`SELECT count(*)::text FROM work_item`:        "2",
 		`SELECT count(*)::text FROM run`:              "1",
 		`SELECT count(*)::text FROM delivery_attempt`: "2",
 		`SELECT count(*)::text FROM codex_call`:       "2",
@@ -267,10 +302,10 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		`SELECT count(*)::text FROM delivery_outcome`: "1",
 		`SELECT count(*)::text FROM merge_lesson`:     "1",
 		`SELECT count(*)::text FROM triage_index`:     "1",
-		`SELECT count(*)::text FROM triage_action`:    "1",
+		`SELECT count(*)::text FROM triage_action`:    "2",
 		`SELECT count(*)::text FROM planner_proposal`: "1",
 		`SELECT count(*)::text FROM joe_decision`:     "1",
-		`SELECT issue_key FROM work_item`:             "HOME-1",
+		`SELECT issue_key FROM work_item ORDER BY id`: "HOME-1,HOME-10",
 	} {
 		if got := strings.Join(titles(t, f, coderAtespace, db, q), ","); got != want {
 			t.Errorf("factory agent %s = %s, want %s", q, got, want)
@@ -386,10 +421,10 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 	if got := leaks(t, conn, relations); len(got) != 0 {
 		t.Errorf("a login provisioned after the migration reads embargoed rows: %v", got)
 	}
-	if err := conn.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 1 {
+	if err := conn.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 2 {
 		t.Errorf("provisioned login reads %d work items: %v", n, err)
 	}
-	if err := normal.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 6 {
+	if err := normal.QueryRow(`SELECT count(*) FROM work_item`).Scan(&n); err != nil || n != 7 {
 		t.Errorf("bosun_reader reads %d work items: %v", n, err)
 	}
 	// A provision for a role that does not exist does nothing.
@@ -409,6 +444,39 @@ func TestFactorySQLRefusesBeforeTheEmbargo(t *testing.T) {
 	}
 	if _, err := f.Schema(context.Background(), coderAtespace, SchemaArgs{Database: db}); !errors.Is(err, ErrNotReady) {
 		t.Errorf("schema not ready: %v", err)
+	}
+}
+
+// TestFactorySQLRefusesWithoutEveryEmbargoPolicy covers the readiness
+// check on each allowed table (HOME-1163 criterion 3): factory_sql refuses
+// every call while an embargo-policy table the login can read lacks its
+// policy or row security, or while the login holds a write privilege on an
+// allowed table, and serves again once the provision repairs it.
+func TestFactorySQLRefusesWithoutEveryEmbargoPolicy(t *testing.T) {
+	f, owner, db := factoryAgentSQL(t)
+	call := func() error {
+		_, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`})
+		return err
+	}
+	for _, c := range []struct{ what, change string }{
+		{"a dropped policy", `DROP POLICY factory_reader_embargo ON public.run`},
+		{"row security off", `ALTER TABLE public.run DISABLE ROW LEVEL SECURITY`},
+		{"a write grant", `GRANT INSERT ON public.run TO factory_reader`},
+		{"a column write grant", `GRANT UPDATE (state) ON public.run TO factory_reader`},
+	} {
+		if _, err := owner.Exec(c.change); err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		if err := call(); !errors.Is(err, ErrNotReady) {
+			t.Errorf("reader with %s: %v", c.what, err)
+		}
+		var made int
+		if err := owner.QueryRow(`SELECT public.factory_reader_provision('factory_reader')`).Scan(&made); err != nil || made == 0 {
+			t.Fatalf("provision after %s made %d: %v", c.what, made, err)
+		}
+		if err := call(); err != nil {
+			t.Errorf("reader after the provision repairs %s: %v", c.what, err)
+		}
 	}
 }
 
@@ -531,7 +599,7 @@ REVOKE SELECT ON public.merge_lesson FROM factory_reader`, other)); err != nil {
 	if err := reader.QueryRow(`SELECT count(*) FROM foreign_issue`).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("factory_reader reads another role's table: %d, %v", n, err)
 	}
-	if got := titles(t, f, coderAtespace, db, `SELECT issue_key FROM work_item`); strings.Join(got, ",") != "HOME-1" {
+	if got := titles(t, f, coderAtespace, db, `SELECT issue_key FROM work_item ORDER BY id`); strings.Join(got, ",") != "HOME-1,HOME-10" {
 		t.Errorf("ready reader reads work_item = %v", got)
 	}
 	// Its owner's grant: the connector cannot revoke it, so factory_sql
