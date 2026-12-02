@@ -560,12 +560,14 @@ The cost:
 - With two nodes down, objects whose two copies are both on those nodes are
   unavailable.
 
-A change of replication factor needs a new layout: a node refuses to start
-with a stored layout of another factor. The `layout-rf2` init container
-(`garage.yaml`) moved each node's `cluster_layout` aside once, to
-`cluster_layout.rf3`, and garage-init applied a new layout when all three
-nodes ran. All three pods restarted together (`maxUnavailable: 3`): a
-factor 2 node exits when a peer reports factor 3. Each node kept its data, and deleted the copies it no longer owns.
+A change of replication factor needs a new layout on all nodes at once: a
+node refuses to start with a stored layout of another factor, and exits
+when a peer reports a higher one. The change from 3 to 2 on 2026-12-02 used
+a one-time init container (#9124): each node moved its `cluster_layout`
+to `cluster_layout.rf3`, all three pods restarted together
+(`maxUnavailable: 3`), and garage-init applied layout version 1. S3 was
+unavailable for about 14 seconds. Each node kept its data, and deletes the
+copies it no longer owns.
 
 ## Postgres
 
