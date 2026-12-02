@@ -108,11 +108,27 @@ def _member_digest(layout: Path, name: str) -> str:
     raise AssertionError(f"{name} not in {layout}")
 
 
+# Map just the caller into a fresh namespace. Keep the chroot capability
+# until exec, when the image command starts as its non-root UID and GID.
+_CHROOT = """
+import os
+import sys
+from pathlib import Path
+
+uid, gid = os.geteuid(), os.getegid()
+os.unshare(os.CLONE_NEWUSER)
+Path("/proc/self/uid_map").write_text(f"65532 {uid} 1")
+Path("/proc/self/setgroups").write_text("deny")
+Path("/proc/self/gid_map").write_text(f"65532 {gid} 1")
+os.chroot(sys.argv[1])
+os.chdir("/")
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
 def _userns() -> tuple[bool, str]:
-    if not shutil.which("unshare"):
-        return False, "no unshare binary on the test host"
     probe = subprocess.run(
-        ["unshare", "-U", "--map-user=65532", "--map-group=65532", "true"],
+        [sys.executable, "-c", _CHROOT, "/", "true"],
         capture_output=True,
         text=True,
         check=False,
@@ -186,11 +202,9 @@ def _in_image(root: Path, argv: list[str], env: dict[str, str]) -> list[str]:
     """Return argv to run a command chrooted in the image as UID 65532."""
     pairs = [f"{k}={v}" for k, v in env.items()]
     return [
-        "unshare",
-        "-U",
-        "--map-user=65532",
-        "--map-group=65532",
-        "-R",
+        sys.executable,
+        "-c",
+        _CHROOT,
         str(root),
         "/usr/bin/env",
         "-i",

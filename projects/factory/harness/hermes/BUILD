@@ -119,6 +119,9 @@ py_test(
     # With CI set, the chrooted cases fail instead of skip when the host
     # has no unprivileged user namespace.
     env_inherit = ["CI"],
+    # Run the namespace checks on the Linux workflow VM. Remote execution
+    # containers can prohibit CLONE_NEWUSER. Keep Bazel sandboxing enabled.
+    tags = ["no-remote-exec"],
     target_compatible_with = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
