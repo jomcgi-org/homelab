@@ -11,6 +11,12 @@ config:
   forecastManifestKey: stars-forecast/latest.json
   hikesManifestBucket: factory-public
   hikesManifestKey: hikes/latest.json
+  # UKV walk-start samples (HOME-1118), which the Hikes ukv job publishes
+  # through the factory-public mirror. Only the factory copy reads them; the
+  # retired hub copy keeps deploy/values.yaml off. Rollback is this flag.
+  ukvEnabled: true
+  summitsBucket: factory-public
+  summitsKey: ukv-summits/latest.json
 route:
   enabled: false
 networkPolicy:
