@@ -6,7 +6,7 @@
 # gazelle:exclude coverage_test.py
 
 load("@aspect_rules_py//py:defs.bzl", "py_library")
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The application charts on the factory cluster: each ../<project>/deploy
