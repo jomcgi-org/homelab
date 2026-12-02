@@ -196,7 +196,7 @@ def reconcile(findings, plan, alert, outbox):
     failing for another finding cannot hold them back.
     """
     deferred = []
-    counts = dict(created=0, updated=0, unchanged=0)
+    counts = dict(created=0, updated=0, unchanged=0, removed=0)
     outbox.mkdir(parents=True, exist_ok=True)
     me = plan("/me")
     if (
@@ -280,6 +280,30 @@ def reconcile(findings, plan, alert, outbox):
                 deferred.append(key)
         else:
             counts["unchanged"] += 1
+    # The findings API omits removed findings (deleted files or rules), and the
+    # snapshot skips open findings that no longer qualify. Close the owned open
+    # issues of those findings. A product with no rows at all is skipped, so an
+    # empty API answer cannot close every issue of that product.
+    products = {key.split("/", 1)[0] for key in findings}
+    for key, issue in issues.items():
+        if key in findings or key.split("/", 1)[0] not in products:
+            continue
+        if issue.get("archivedAt") or columns[issue["columnId"]] in (
+            "completed",
+            "canceled",
+        ):
+            continue
+        try:
+            plan(
+                f"/issues/{issue['id']}/factory-semgrep",
+                "PATCH",
+                {"finding": key, "columnId": done},
+            )
+            counts["removed"] += 1
+        except HTTPError as error:
+            if error.code != 409:
+                raise
+            deferred.append(key)
     drain(outbox, issues, alert, final=True)
     if deferred:
         raise DeferredFindings(deferred)
