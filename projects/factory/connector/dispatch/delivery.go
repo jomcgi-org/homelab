@@ -404,6 +404,38 @@ func (e *Engine) stoppedPR(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	return e.st.MarkDequeued(ctx, pr)
 }
 
+func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+	return e.st.Tx(ctx, func(tx *sql.Tx) error {
+		var stops int
+		err := tx.QueryRowContext(ctx, `SELECT w.stops FROM work_item w JOIN pull_request p ON p.work_item_id = w.id
+		WHERE w.id = $1 AND w.state = 'stopped' AND p.number = $2 AND p.head_sha = $3
+		AND p.stopped_grace_since <= $4 FOR UPDATE OF w, p`, wi.ID, pr.Number, d.HeadSHA, e.cfg.Now().Add(-b.StoppedPRGrace)).Scan(&stops)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		id := fmt.Sprintf("stopped-grace/%d/%d/%d", wi.ID, stops, pr.Number)
+		if err := e.commentOnStoppedPR(ctx, b.repo(), pr.Number, d.Author, id+"/comment", "Closing this factory PR because delivery stopped and the grace period elapsed."); err != nil {
+			return err
+		}
+		fresh, err := e.deliveryDetail(ctx, b.repo(), pr.Number)
+		if err != nil {
+			return err
+		}
+		if fresh.State != "open" || fresh.Merged || fresh.HeadSHA != d.HeadSHA || fresh.MergeQueueState != "" || b.Review.held(fresh.Labels) != "" {
+			return nil
+		}
+		if _, err := e.stoppedPRCall(ctx, id+"/close"); err != nil {
+			return err
+		}
+		closed := "closed"
+		_, err = e.gh.UpdatePullRequest(ctx, b.repo(), pr.Number, github.PullRequestUpdate{State: &closed})
+		return err
+	})
+}
+
 // issueStopped reports why the work item's issue no longer wants delivery:
 // it left the binding's project, or sits in a completed or canceled column.
 // Moving the issue is how a person cancels a review round in itsaplan.
@@ -993,6 +1025,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if wi.State == store.WorkStopped {
 		if err := e.closeCapped(ctx, wi, b); err != nil {
 			return err
+		}
+		if b.StoppedPRGrace > 0 && wi.RecutPR != pr.Number && state == "open" && d.MergeQueueState == "" && b.Review.held(d.Labels) == "" && d.HeadSHA != "" {
+			return e.closeAfterStop(ctx, wi, b, pr, d)
 		}
 		return e.stoppedPR(ctx, wi, b, pr, d)
 	}

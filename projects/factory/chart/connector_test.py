@@ -627,6 +627,7 @@ def test_bindings_derive_from_repositories() -> None:
             "connector.bindings.homelab.reviewerCheck.name=semgrep",
             "connector.bindings.homelab.reviewerCheck.appId=12345",
             "connector.bindings.homelab.maxRebaseRounds=5",
+            "connector.bindings.homelab.stoppedPRGrace=72h",
             "connector.bindings.homelab.maxSplitRounds=2",
             "connector.intervals.poll=10s",
             "connector.intervals.quotaStall=15m",
@@ -689,6 +690,7 @@ def test_bindings_derive_from_repositories() -> None:
             "maxReviewRounds": 6,
             "deferAtReviewCap": True,
             "maxRebaseRounds": 5,
+            "stoppedPRGrace": "72h",
             "maxSplitRounds": 2,
         }
     ]

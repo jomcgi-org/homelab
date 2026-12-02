@@ -147,6 +147,8 @@ func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueSt
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE pull_request SET head_sha = $2, state = $3, merge_queue_state = nullif($4, ''), polled_at = $5,
 			title = coalesce(nullif($8, ''), title),
+			stopped_grace_since = CASE WHEN head_sha <> $2 AND stopped_grace_since IS NOT NULL
+				THEN $5 ELSE stopped_grace_since END,
             held_duration = held_duration + CASE WHEN NOT $7 AND held_since IS NOT NULL
                 THEN greatest($5::timestamptz - held_since, interval '0') ELSE interval '0' END,
             held_since = CASE WHEN $7 THEN coalesce(held_since, $5) END,
@@ -446,7 +448,7 @@ func (s *Store) stopWork(ctx context.Context, tx *sql.Tx, workID int64, reason, 
 		return false, err
 	}
 	// Poll the PR at once, so a queued PR is dequeued without waiting.
-	if _, err := tx.ExecContext(ctx, `UPDATE pull_request SET polled_at = NULL WHERE work_item_id = $1`, workID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE pull_request SET polled_at = NULL, stopped_grace_since = now() WHERE work_item_id = $1`, workID); err != nil {
 		return false, err
 	}
 	return true, s.Enqueue(ctx, tx, OutboxComment, fmt.Sprintf("comment/stopped/%d/%d", workID, n), 0, "",

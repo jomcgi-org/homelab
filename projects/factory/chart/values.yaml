@@ -1637,6 +1637,7 @@ connector:
   # one. Owner, repository, base branch and the kagent Agent come from the
   # binding. Keys: itsaplanProject and agents (required); branchPrefix
   # (factory/), maxEngineeringRetries (2 per round), maxReviewRounds (3),
+  # stoppedPRGrace (0 disables closing a stopped PR, e.g. "72h"),
   # maxRebaseRounds (3, separate from review rounds), maxSplitRounds (1,
   # separate rounds for the reviewer's split request), deferAtReviewCap
   # (false; at the review-round cap the reviewer defers medium findings,

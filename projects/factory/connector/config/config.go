@@ -197,6 +197,7 @@ const DefaultPlannerRunTimeout = 30 * time.Minute
 
 // Binding is one repository binding.
 type Binding struct {
+	StoppedPRGrace        Duration `yaml:"stoppedPRGrace"`
 	Name                  string   `yaml:"name"`
 	Owner                 string   `yaml:"owner"`
 	Repo                  string   `yaml:"repo"`
@@ -527,6 +528,9 @@ func Parse(b []byte) (*File, error) {
 		if b.MaxReviewRounds == nil {
 			three := 3
 			b.MaxReviewRounds = &three
+		}
+		if b.StoppedPRGrace < 0 {
+			return nil, fmt.Errorf("config: binding %s: stoppedPRGrace must be non-negative", b.Name)
 		}
 		if b.MaxRebaseRounds == nil {
 			three := 3

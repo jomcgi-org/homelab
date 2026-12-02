@@ -98,9 +98,10 @@ type Agent struct {
 // Binding is a repository binding, the agent keys that may deliver it and
 // its review policy.
 type Binding struct {
-	ComplexityMap provenance.ComplexityMap
-	Arms          []provenance.Arm
-	Runtime       *provenance.Runtime
+	ComplexityMap  provenance.ComplexityMap
+	StoppedPRGrace time.Duration
+	Arms           []provenance.Arm
+	Runtime        *provenance.Runtime
 	store.Binding
 	Agents            []string
 	Review            ReviewPolicy

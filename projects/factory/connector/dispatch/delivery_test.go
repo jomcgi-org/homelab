@@ -64,6 +64,7 @@ type fakeGitHub struct {
 	delayedComment   string
 	stopCommentCount int
 	failClose        bool
+	onClose          func() error
 	loseCreate       bool
 	findErr          []error
 	checkErr         []error
@@ -417,6 +418,9 @@ func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, 
 			return nil, context.DeadlineExceeded
 		}
 		p.pr.State = *u.State
+		if g.onClose != nil {
+			return nil, g.onClose()
+		}
 	}
 	g.sync(p)
 	c := p.pr
@@ -745,6 +749,51 @@ func TestStrandedReviewWithoutPRStops(t *testing.T) {
 	v.tick(v.e)
 	if w := v.work(101); w.State != store.WorkStopped || !strings.Contains(w.StoppedReason, "without a pull request") {
 		t.Fatalf("work item = %s (%q), want the stranded item stopped", w.State, w.StoppedReason)
+	}
+}
+
+func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	// Align the database stop timestamp with the dispatcher's test clock.
+	if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = $1`, v.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	v.clk.Advance(72 * time.Hour)
+	v.gh.push("factory/HL-7", "sha-2", "fix: updated head")
+	v.poll()
+	v.clk.Advance(72 * time.Hour)
+	v.gh.label(1, "human")
+	v.poll()
+	if v.gh.stopCommentCount != 0 || v.gh.byNumber(1).pr.State != "open" {
+		t.Fatal("closed or commented during deferral")
+	}
+	v.gh.label(1)
+	v.gh.onClose = func() error {
+		var attempts int
+		if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts); err != nil || attempts != 1 {
+			t.Fatalf("at close: attempts %d, error %v", attempts, err)
+		}
+		return context.DeadlineExceeded
+	}
+	v.poll()
+	v.e.Release()
+	v.e = v.engine("connector-b")
+	v.poll()
+	var attempts int
+	if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+	if err != nil || pr == nil || pr.State != "closed" || attempts != 1 || v.gh.stopCommentCount != 1 {
+		t.Fatalf("attempts %d, comments %d, PR %+v, error %v", attempts, v.gh.stopCommentCount, pr, err)
 	}
 }
 

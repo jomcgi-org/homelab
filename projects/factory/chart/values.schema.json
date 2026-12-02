@@ -1140,6 +1140,7 @@
               "maxEngineeringRetries": { "type": "integer", "minimum": 0 },
               "maxReviewRounds": { "type": "integer", "minimum": 0 },
               "maxRebaseRounds": { "type": "integer", "minimum": 0 },
+              "stoppedPRGrace": { "type": "string", "default": "0" },
               "maxSplitRounds": { "type": "integer", "minimum": 0 },
               "deferAtReviewCap": { "type": "boolean" },
               "maxRecuts": { "type": "integer", "minimum": 0 },
