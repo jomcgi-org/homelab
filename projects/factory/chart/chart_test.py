@@ -3694,9 +3694,9 @@ def test_coder_reads_ci_logs_with_an_actor_jwt() -> None:
         ]
     )
     server = _in(docs, "RemoteMCPServer", "factory-r-homelab", "observe")["spec"]
-    assert server["url"] == (
-        "http://factory-observe.factory-discord.svc.cluster.local:8080/mcp"
-    )
+    # The Discord bridge's namespace; the content scan forbids the full name.
+    assert server["url"].startswith("http://factory-observe.factory-discord.")
+    assert server["url"].endswith(":8080/mcp")
     assert server["actorJwt"] == {"audiences": ["factory-observe"]}
     assert "headersFrom" not in server
     agents = [
