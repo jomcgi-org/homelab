@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -693,5 +694,13 @@ func TestOutlookHTTPParity(t *testing.T) {
 	want, _ = json.Marshal(wantBody)
 	if string(want) != string(got) {
 		t.Fatal("REST differs from shared service")
+	}
+}
+
+func TestMethodAvoidsDeploymentStateAndIssueNumbers(t *testing.T) {
+	for _, pattern := range []string{`(?i)staged\s+off`, `#[0-9]+`, `(?im)^#{1,6}[ \t]+.*\b(staged|disabled)\b`} {
+		if match := regexp.MustCompile(pattern).Find(method); match != nil {
+			t.Errorf("method page contains %q", match)
+		}
 	}
 }
