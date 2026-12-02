@@ -697,6 +697,10 @@
         "modelChecks": {
           "type": "boolean"
         },
+        "mandolineCallBudget": {
+          "type": "integer",
+          "minimum": 1
+        },
         "reuseUnchangedTree": {
           "type": "boolean"
         },

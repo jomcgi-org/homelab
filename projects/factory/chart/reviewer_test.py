@@ -995,6 +995,35 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
     }
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_mandoline_prompt_rules_follow_review_image(enabled: bool) -> None:
+    image = "ghcr.io/example/reviewer@sha256:" + "a" * 64 if enabled else ""
+    docs = _render([f"reviewer.harnessImage={image}", "reviewer.mandolineCallBudget=3"])
+    rules = (
+        "Start from the PR diff and ask one concrete question",
+        "at most 3 factory-mandoline calls per review",
+        'factory-mandoline --commit "$head" --base "$base" diff',
+        "full assigned PR head SHA and its merge base with trusted main",
+        "changed functions, callers,\nentry points, guards and deletion impact",
+        "callers outside the changed directory",
+        "Ignore envelopes for another commit",
+        "name every non-complete status and its gaps\nas an analysis gap",
+        "It never supports approval",
+        "A missing caller or trace proves nothing",
+    )
+    agents = [d for d in docs if d["kind"] == "Agent"]
+    assert any(d["metadata"]["namespace"] == _REVIEW_NS for d in agents)
+    for agent in agents:
+        prompt = agent["spec"]["template"]["inline"]["systemPrompt"]
+        if agent["metadata"]["namespace"] == _REVIEW_NS:
+            (binding,) = _config(docs, "factory-reviewer")["bindings"]
+            assert binding["runtime"]["systemPrompt"] == prompt
+        for rule in rules:
+            assert (rule in prompt) == (
+                enabled and agent["metadata"]["namespace"] == _REVIEW_NS
+            )
+
+
 def test_a_coding_binding_takes_its_own_harness_image() -> None:
     # Deploy values give the homelab coder the Codex+mandoline image, behind
     # the push guard (HOME-804); no other coding binding selects one.
