@@ -42,7 +42,7 @@ const (
 // to delete a session during a turn. Each delete is recorded before it is
 // sent and confirmed once kagent no longer has the session, so a lost
 // response or a session left DELETING is deleted again.
-func (e *Engine) sweepSessions(ctx context.Context) error {
+func (e *Engine) sweepSessions(ctx context.Context) (result error) {
 	if e.sessions == nil || e.cfg.Caller == nil {
 		return nil
 	}
@@ -51,6 +51,14 @@ func (e *Engine) sweepSessions(ctx context.Context) error {
 		return nil
 	}
 	e.swept = now
+	defer func() {
+		count, err := e.st.LongRefusedSessionDeletes(ctx)
+		if err != nil {
+			result = errors.Join(result, err)
+			return
+		}
+		e.m.SessionDeletesRefused.Set(float64(count))
+	}()
 	ctx, identity, err := e.cfg.Caller.Pin(ctx)
 	if err != nil || !identity.Valid() {
 		return callerUncertain(err)
@@ -91,6 +99,9 @@ func (e *Engine) sweepSessions(ctx context.Context) error {
 							return err
 						}
 					}
+					continue
+				}
+				if f.CoolingDown {
 					continue
 				}
 				if budget == 0 {
@@ -176,7 +187,13 @@ func (e *Engine) deleteFinished(ctx context.Context, f store.FinishedSession, ca
 		if err := e.confirmDeletion(ctx, f.ContextID); err != nil {
 			return err
 		}
-	case err != nil:
+	case errors.Is(err, kagent.ErrSessionUnrecoverable):
+		return e.w.Tx(ctx, func(tx *sql.Tx) error { return e.st.RefuseSessionDeletion(ctx, tx, f.ContextID) })
+	case err == nil:
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error { return e.st.ClearSessionRefusal(ctx, tx, f.ContextID) }); err != nil {
+			return err
+		}
+	default:
 		return fmt.Errorf("delete session %s of %s: %w", f.ContextID, f.IssueKey, err)
 	}
 	e.m.SessionsDeleted.WithLabelValues(f.Reason).Inc()

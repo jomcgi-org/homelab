@@ -28,6 +28,7 @@ type FinishedSession struct {
 	Reason          string
 	Current         bool
 	RequestedBy     string
+	CoolingDown     bool
 }
 
 // FinishedSessions lists the binding's finished sessions:
@@ -49,8 +50,9 @@ func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKee
 			CASE WHEN a.context_id = w.session_id OR (w.session_id IS NULL AND w.state IN ('done', 'stopped', 'review'))
 				THEN w.state ELSE 'replaced' END,
 			(a.context_id = w.session_id) IS TRUE,
-			coalesce((SELECT d.caller_identity FROM session_deletion d WHERE d.context_id = a.context_id), '')
+			coalesce(d.caller_identity, ''), coalesce(d.retry_at > now(), false)
 		FROM delivery_attempt a
+		LEFT JOIN session_deletion d ON d.context_id = a.context_id
 		JOIN run r ON r.id = a.run_id
 		JOIN work_item w ON w.id = r.work_item_id
 		WHERE w.binding_name = $1 AND a.context_id IS NOT NULL
@@ -76,7 +78,7 @@ func (s *Store) FinishedSessions(ctx context.Context, binding string, stoppedKee
 	var out []FinishedSession
 	for rows.Next() {
 		var f FinishedSession
-		if err := rows.Scan(&f.ContextID, &f.WorkItemID, &f.IssueKey, &f.KagentNamespace, &f.KagentAgent, &f.Reason, &f.Current, &f.RequestedBy); err != nil {
+		if err := rows.Scan(&f.ContextID, &f.WorkItemID, &f.IssueKey, &f.KagentNamespace, &f.KagentAgent, &f.Reason, &f.Current, &f.RequestedBy, &f.CoolingDown); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -127,7 +129,7 @@ func (s *Store) RecordSessionDeletion(ctx context.Context, q Querier, f Finished
 // longer shows it.
 func (s *Store) ConfirmSessionDeletion(ctx context.Context, q Querier, contextID string) error {
 	_, err := q.ExecContext(ctx, `
-		UPDATE session_deletion SET confirmed_at = now() WHERE context_id = $1 AND confirmed_at IS NULL`, contextID)
+		UPDATE session_deletion SET confirmed_at = now(), refused_since = NULL, retry_at = NULL, retry_delay = NULL WHERE context_id = $1 AND confirmed_at IS NULL`, contextID)
 	return err
 }
 
@@ -170,4 +172,25 @@ func (s *Store) ForceDeleting(ctx context.Context, contextID string) (bool, erro
 		SELECT EXISTS (SELECT 1 FROM session_deletion WHERE context_id = $1 AND force AND confirmed_at IS NULL)`,
 		contextID).Scan(&ok)
 	return ok, err
+}
+
+func (s *Store) RefuseSessionDeletion(ctx context.Context, q Querier, id string) error {
+	_, err := q.ExecContext(ctx, `
+		UPDATE session_deletion SET refused_since = coalesce(refused_since, now()),
+			retry_delay = least(coalesce(2 * retry_delay, interval '10 minutes'), interval '6 hours'),
+			retry_at = now() + least(coalesce(2 * retry_delay, interval '10 minutes'), interval '6 hours')
+		WHERE context_id = $1`, id)
+	return err
+}
+
+func (s *Store) ClearSessionRefusal(ctx context.Context, q Querier, id string) error {
+	_, err := q.ExecContext(ctx, `UPDATE session_deletion SET refused_since = NULL, retry_at = NULL, retry_delay = NULL
+		WHERE context_id = $1 AND refused_since IS NOT NULL`, id)
+	return err
+}
+
+func (s *Store) LongRefusedSessionDeletes(ctx context.Context) (int, error) {
+	var count int
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM session_deletion WHERE refused_since < now() - interval '1 hour'`).Scan(&count)
+	return count, err
 }
