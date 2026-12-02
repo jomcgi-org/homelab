@@ -242,52 +242,78 @@ func (j *Job) cursor(ctx context.Context, me string, parent int64) (Cursor, erro
 // session runs the audit in a fresh kagent session and returns the final
 // message, or a fixed failure text.
 func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (string, string) {
-	ref := kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName}
-	id := fmt.Sprintf("intsec-audit-%x", sha256.Sum256([]byte(j.RunID)))[:45]
-	sess, err := j.Sessions.CreateSession(ctx, ref, id)
+	return SessionRun{
+		Sessions: j.Sessions, Tasks: j.Tasks,
+		Agent: kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
+		Kind:  "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
+	}.Run(ctx, prompt)
+}
+
+// SessionRun is one message to a fresh kagent session of one Agent, which
+// the job deletes when the turn ends. The daily INTSEC triage (HOME-86)
+// uses it too.
+type SessionRun struct {
+	Sessions Sessions
+	Tasks    Tasks
+	Agent    kagent.AgentRef
+	// Kind names the job in IDs, logs and failure texts ("audit").
+	Kind     string
+	RunID    string
+	Deadline time.Time
+	Poll     time.Duration
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// Run sends prompt and returns the final message, or a fixed failure text.
+func (s SessionRun) Run(ctx context.Context, prompt string) (string, string) {
+	ref := s.Agent
+	name := "intsec-" + s.Kind
+	id := fmt.Sprintf("%s-%x", name, sha256.Sum256([]byte(s.RunID)))[:45]
+	sess, err := s.Sessions.CreateSession(ctx, ref, id)
 	if err != nil {
-		j.Log.WarnContext(ctx, "intsec-audit create session", "error", err)
+		s.Log.WarnContext(ctx, name+" create session", "error", err)
 		return "", "kagent did not create the session"
 	}
 	if sess == nil || sess.ContextID == "" || sess.AgentNamespace != ref.Namespace || sess.AgentName != ref.Name {
-		return "", "the session does not belong to the audit Agent"
+		return "", "the session does not belong to the " + s.Kind + " Agent"
 	}
 	defer func() {
 		// A fresh context: the run's may have ended.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), kagent.DeleteSessionTimeout)
 		defer cancel()
-		if _, err := j.Sessions.DeleteSession(dctx, sess.ID); err != nil {
-			j.Log.WarnContext(ctx, "intsec-audit delete session", "session", sess.ID, "error", err)
+		if _, err := s.Sessions.DeleteSession(dctx, sess.ID); err != nil {
+			s.Log.WarnContext(ctx, name+" delete session", "session", sess.ID, "error", err)
 		}
 	}()
-	task, err := j.Tasks.Send(ctx, ref, kagent.Message{
+	task, err := s.Tasks.Send(ctx, ref, kagent.Message{
 		MessageID: id,
 		ContextID: sess.ContextID,
 		Parts:     []kagent.Part{{Text: prompt}},
-		Metadata:  map[string]any{"factory.jomcgi.dev/intsec-audit-run": j.RunID},
+		Metadata:  map[string]any{"factory.jomcgi.dev/" + name + "-run": s.RunID},
 	})
 	if err != nil || task == nil || task.ID == "" {
-		j.Log.WarnContext(ctx, "intsec-audit send", "error", err)
-		return "", "kagent did not accept the audit message"
+		s.Log.WarnContext(ctx, name+" send", "error", err)
+		return "", "kagent did not accept the " + s.Kind + " message"
 	}
 	for {
-		if j.Now().After(deadline) {
-			if _, err := j.Tasks.CancelTask(ctx, ref, task.ID); err != nil {
-				j.Log.WarnContext(ctx, "intsec-audit cancel", "error", err)
+		if s.Now().After(s.Deadline) {
+			if _, err := s.Tasks.CancelTask(ctx, ref, task.ID); err != nil {
+				s.Log.WarnContext(ctx, name+" cancel", "error", err)
 			}
 			return "", "the run passed its timeout"
 		}
 		select {
 		case <-ctx.Done():
 			return "", "the job stopped before the run ended"
-		case <-time.After(j.Poll):
+		case <-time.After(s.Poll):
 		}
-		t, err := j.Tasks.GetTask(ctx, ref, task.ID)
+		t, err := s.Tasks.GetTask(ctx, ref, task.ID)
 		if errors.Is(err, kagent.ErrTaskNotFound) {
-			return "", "the audit task is gone"
+			return "", "the " + s.Kind + " task is gone"
 		}
 		if err != nil {
-			j.Log.WarnContext(ctx, "intsec-audit read task", "error", err)
+			s.Log.WarnContext(ctx, name+" read task", "error", err)
 			continue
 		}
 		switch state := t.Status.State; {
@@ -295,7 +321,7 @@ func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (s
 			// A finished turn, as the planner reads it (dispatch/planner_runs.go).
 			return Answer(t), ""
 		case kagent.Quiescent(state):
-			return "", "the audit task ended as " + strings.ToLower(strings.TrimPrefix(state, "TASK_STATE_"))
+			return "", "the " + s.Kind + " task ended as " + strings.ToLower(strings.TrimPrefix(state, "TASK_STATE_"))
 		}
 	}
 }

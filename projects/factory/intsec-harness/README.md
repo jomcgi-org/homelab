@@ -131,6 +131,51 @@ flowchart LR
   HOME, and the reviewer and the connector get neither the key nor the
   session.
 
+## Daily triage
+
+The daily triage (HOME-86) judges the open INTSEC issues that the Semgrep
+sync owns. The chart's `intsecTriage` values turn it on
+(`templates/intsec-triage.yaml`, `connector/intsectriage`). It needs
+`intsecAudit` and `semgrepSync`.
+
+```mermaid
+flowchart LR
+  cron["CronJob<br/>connector intsec-triage"] -->|"changed issues only"| agent["triage Agent<br/>factory-intsec sandbox"]
+  agent -->|"INTSEC-TRIAGE line"| cron
+  cron -->|"homelab-intsec key"| intsec["INTSEC: verdict and run comments,<br/>needs-dismissal label"]
+  cron -->|"homelab-intsec-fix key"| home["HOME: fix ticket,<br/>rotation task for Joe"]
+  cron -->|"Semgrep key"| semgrep["Semgrep: Ignored"]
+```
+
+- **Input.** An issue is pending when the sync created it (its creation
+  event names `intsec-sync`), it is open, and the job has no verdict comment
+  for its finding key. With no pending issue, the model does not run. One
+  session judges at most `maxIssues` issues; the rest wait.
+- **Sandbox.** The Agent shares the audit's namespace, model and broker
+  entry, with its own WorkerPool and Harness. Its only egress is github.com,
+  with no credential. It holds no Semgrep, itsaplan or GitHub key.
+- **Verdict.** The final message is one `INTSEC-TRIAGE` JSON line: issue,
+  verdict, title, reason and note for each finding. The job checks each
+  verdict against an allowlist for its product. A bad entry stays pending.
+- **Real.** The job files a HOME ticket in Backlog. The title is the
+  model's, checked to be a short hardening instruction with no rule, file,
+  package, line or bug-class word. The description is fixed text.
+- **Secret.** The job files a fixed rotation task in HOME Todo, assigned to
+  Joe with no delegate. It names the INTSEC issue only.
+- **False positive.** For SAST and Supply Chain, the job marks the finding
+  Ignored in Semgrep with the reason and note (`connector/semgreptriage`,
+  shared with the reviewer). The finding ID comes from the sync's marker
+  line, never from model text. The next sync run closes the issue. For
+  Semgrep Secrets and Dependabot, the job adds the `needs-dismissal` label
+  for Joe.
+- **Reporting.** Each run with work adds a run comment to the job's parent
+  issue in INTSEC. If itsaplan, HOME or Semgrep does not answer, the run
+  writes an `unavailable` comment where it can and fails. It never reports
+  a clean run.
+- **Boundary.** `homelab-intsec-fix` has work_items read and create in HOME
+  only. `homelab-intsec` keeps INTSEC only. Only the job pod mounts the
+  Semgrep key.
+
 ## Test
 
 ```bash

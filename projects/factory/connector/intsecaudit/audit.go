@@ -334,6 +334,12 @@ func quoted(v any) string {
 	return strings.ReplaceAll(string(b), "@", `\u0040`)
 }
 
+// Quoted and Plain export quoted and plain for the daily INTSEC triage
+// (HOME-86), which writes the same untrusted text to INTSEC.
+func Quoted(v any) string { return quoted(v) }
+
+func Plain(s string, limit int) string { return plain(s, limit) }
+
 // plain makes a short single-line text safe for a title: no control
 // characters, no mention.
 func plain(s string, limit int) string {

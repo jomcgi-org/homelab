@@ -1,0 +1,358 @@
+{{- /*
+The daily INTSEC triage (HOME-86). A CronJob runs `connector
+intsec-triage` as its own ServiceAccount: it lists the open INTSEC issues
+that the Semgrep sync owns and the job has not triaged, starts one session
+of the triage Agent below only when there is one, and acts on each verdict
+itself. Real findings become neutral HOME fix tickets (itsaplan agent
+homelab-intsec-fix, HOME read and create only); a live secret becomes a
+rotation task for Joe; a false positive is marked Ignored in Semgrep by the
+job, which holds the only Semgrep key. The job reads and comments in INTSEC
+as homelab-intsec, the INTSEC audit identity (HOME-235).
+
+The Agent shares the audit's namespace, ModelConfig and broker allowlist
+entry (Mythos for actor/<namespace>/session-* only), with its own
+WorkerPool and Harness. It holds no credential: no Semgrep, itsaplan or
+GitHub token.
+*/}}
+{{- $t := .Values.intsecTriage }}
+{{- if $t.enabled }}
+{{- $a := .Values.intsecAudit }}
+{{- if not $a.enabled }}
+{{- fail "intsecTriage needs intsecAudit.enabled: the triage Agent uses the audit's namespace, model and INTSEC identity" }}
+{{- end }}
+{{- $ns := $a.namespace }}
+{{- $jobNs := .Values.broker.namespace }}
+{{- $worker := printf "%s-worker" $t.name }}
+{{- $jobName := "factory-intsec-triage" }}
+{{- $semgrepSecret := "factory-intsec-triage-semgrep" }}
+{{- if eq $t.name $a.name }}
+{{- fail "intsecTriage.name must differ from intsecAudit.name" }}
+{{- end }}
+{{- if eq $t.fixProject $a.project }}
+{{- fail "intsecTriage.fixProject must not be the private INTSEC project" }}
+{{- end }}
+{{- if ne $t.fixProject .Values.itsaplan.bootstrap.project.key }}
+{{- fail (printf "intsecTriage.fixProject must be the bootstrap project %s, where homelab-intsec-fix gets its grant" .Values.itsaplan.bootstrap.project.key) }}
+{{- end }}
+{{- if not .Values.semgrepSync.enabled }}
+{{- fail "intsecTriage needs semgrepSync.enabled: it triages the sync's INTSEC issues" }}
+{{- end }}
+{{- if not (regexMatch "^vaults/[^/]+/items/[^/]+$" ($t.semgrepItem | default "")) }}
+{{- fail "intsecTriage.semgrepItem: set the 1Password item path of the Semgrep key with triage rights" }}
+{{- end }}
+---
+# Worker pods run as this account, with no API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# Its own pool, so a daily run never waits for the weekly audit.
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: {{ $t.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    kagent.dev/worker-pool-name: {{ $t.name }}
+    kagent.dev/worker-pool-namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1
+  workerImage: {{ .Values.workers.image | quote }}
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: {{ .Values.workers.sandboxConfig }}
+  template:
+    serviceAccountName: {{ $worker }}
+    resources:
+      {{- toYaml $t.worker.resources | nindent 6 }}
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: {{ $t.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  claude: {}
+  workload:
+    image: {{ $a.harnessImage | quote }}
+  env:
+    # No credential helper or prompt: git has no credential to send, so it
+    # reads only the public repository.
+    - name: GIT_TERMINAL_PROMPT
+      value: "0"
+    - name: GIT_CONFIG_COUNT
+      value: "1"
+    - name: GIT_CONFIG_KEY_0
+      value: credential.helper
+    - name: GIT_CONFIG_VALUE_0
+      value: ""
+  substrate:
+    workerPoolRef:
+      name: {{ $t.name }}
+    snapshotPolicy:
+      location: {{ printf "%s%s/" .Values.workers.snapshotLocationPrefix $ns | quote }}
+---
+# The public repository only, with no credential.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: {{ $t.name }}-sources
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  destinations:
+    - origin: https://github.com
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: {{ $t.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  template:
+    inline:
+      description: "The daily INTSEC triage of the homelab repository (HOME-86)"
+      modelConfig:
+        name: {{ $a.name }}
+      systemPrompt: {{ $t.systemPrompt | quote }}
+  harnessRef:
+    name: {{ $t.name }}
+  egressPolicyRefs:
+    - name: {{ $t.name }}-sources
+---
+# The job's identity to kagent. Kept: a kagent principal includes the
+# ServiceAccount's UID, so a recreated account loses its sessions.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" . | nindent 4 }}
+# It calls no Kubernetes API; kagent gets an audience-bound token.
+automountServiceAccountToken: false
+---
+# The Semgrep key with triage rights. Only the job mounts it; the agent's
+# namespace holds no Secret.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $semgrepSecret }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ $t.semgrepItem | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+data:
+  # connector/intsectriage.Config.
+  config.json: |
+    {{- dict
+      "agentNamespace" $ns
+      "agentName" $t.name
+      "agentKey" (include "factory.intsecAuditAgentKey" .)
+      "fixAgentKey" (include "factory.intsecTriageFixAgentKey" .)
+      "project" $a.project
+      "syncAgent" "intsec-sync"
+      "syncLabel" "semgrep"
+      "dismissLabel" $t.dismissLabel
+      "fixProject" $t.fixProject
+      "assignee" $t.assignee
+      "repository" $a.repository
+      "branch" $a.branch
+      "deployment" (.Values.semgrepSync.deployment | default "")
+      "runTimeout" (printf "%ds" (int $t.runTimeoutSeconds))
+      "maxIssues" (int $t.maxIssues)
+    | toPrettyJson | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  schedule: {{ $t.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      # No retry: an issue without a verdict record stays pending, so the
+      # next run judges it again.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ add (int $t.runTimeoutSeconds) 1800 }}
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ $jobName }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+        spec:
+          serviceAccountName: {{ $jobName }}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          {{- include "factory.imagePullSecrets" . | nindent 10 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: triage
+              image: {{ include "factory.connectorImage" . | quote }}
+              args: ["intsec-triage"]
+              env:
+                - name: INTSEC_TRIAGE_CONFIG
+                  value: /etc/intsec-triage/config.json
+                - name: INTSEC_TRIAGE_RUN
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+                - name: ITSAPLAN_URL
+                  value: {{ include "factory.itsaplanInternalURL" . | quote }}
+                - name: ITSAPLAN_KEY_FILE
+                  value: /var/run/secrets/itsaplan/apiKey
+                - name: ITSAPLAN_FIX_KEY_FILE
+                  value: /var/run/secrets/itsaplan-fix/apiKey
+                - name: SEMGREP_KEY_FILE
+                  value: /var/run/secrets/semgrep/key
+                - name: KAGENT_URL
+                  value: {{ printf "http://%s" (include "factory.kagentControllerAddress" .) | quote }}
+                - name: KAGENT_GRPC_TARGET
+                  value: {{ include "factory.kagentControllerAddress" . | quote }}
+                - name: KAGENT_TOKEN_FILE
+                  value: /var/run/secrets/kagent/token
+              resources:
+                {{- toYaml $t.job.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/intsec-triage
+                  readOnly: true
+                - name: itsaplan
+                  mountPath: /var/run/secrets/itsaplan
+                  readOnly: true
+                - name: itsaplan-fix
+                  mountPath: /var/run/secrets/itsaplan-fix
+                  readOnly: true
+                - name: semgrep
+                  mountPath: /var/run/secrets/semgrep
+                  readOnly: true
+                - name: kagent-token
+                  mountPath: /var/run/secrets/kagent
+                  readOnly: true
+          volumes:
+            - name: config
+              configMap:
+                name: {{ $jobName }}
+            # INTSEC only: read, create, comment and label.
+            - name: itsaplan
+              secret:
+                secretName: {{ include "factory.itsaplanAgentSecret" (include "factory.intsecAuditAgentKey" .) }}
+                items:
+                  - key: apiKey
+                    path: apiKey
+            # HOME read and create only.
+            - name: itsaplan-fix
+              secret:
+                secretName: {{ include "factory.itsaplanAgentSecret" (include "factory.intsecTriageFixAgentKey" .) }}
+                items:
+                  - key: apiKey
+                    path: apiKey
+            - name: semgrep
+              secret:
+                secretName: {{ $semgrepSecret }}
+                items:
+                  - key: {{ $t.semgrepField | quote }}
+                    path: key
+            - name: kagent-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: kagent-invocation
+                      expirationSeconds: 3600
+                      path: token
+{{- if .Values.networkPolicy.cilium }}
+---
+# The job reaches only the itsaplan api, the kagent controller and Semgrep.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $jobName }}
+  namespace: {{ $jobNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $jobName }}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            {{- include "factory.itsaplanSelector" (dict "root" . "component" "api") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ include "factory.kagentNamespace" . }}
+            {{- include "factory.kagentSelector" (dict "root" . "component" "controller") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.kagent.controller.service.ports.targetPort | default 8083 | quote }}
+              protocol: TCP
+    - toFQDNs:
+        - matchName: semgrep.dev
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+{{- end }}
+{{- end }}

@@ -790,6 +790,8 @@ def test_audit_bootstrap_grants_create_and_comment_in_intsec_only(
         if allowed
     } == {("work_items", "read"), ("work_items", "create"), ("work_items", "edit")}
     assert {"name": "intsec"} in labels
+    # The daily triage (HOME-86) labels false positives only Joe can dismiss.
+    assert {"name": "needs-dismissal"} in labels
 
 
 def test_disabled_audit_agent_drops_to_read(bootstrap):
@@ -798,6 +800,45 @@ def test_disabled_audit_agent_drops_to_read(bootstrap):
     bootstrap.CONFIG["agents"] = []
     bootstrap.ensure_agents(api, 1, 3)
     assert api.role["name"] == "INTSEC audit"
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read")}
+
+
+def test_triage_fix_agent_gets_home_read_and_create_only(bootstrap, monkeypatch):
+    api = ReviewerBootstrapAPI()
+    bootstrap.CONFIG["agents"] = [
+        {"username": "homelab-intsec-fix", "name": "Daily INTSEC triage"}
+    ]
+    published = []
+    monkeypatch.setattr(
+        bootstrap, "write_secret", lambda name, data: published.append(data)
+    )
+    bootstrap.ensure_agents(api, 1, 3)
+    assert published[0]["projectKey"] == "HOME"
+    assert api.agent["projects"] == [{"id": 3}]
+    assert api.agent["triggerOnAssign"] is False
+    assert api.agent["triggerOnMention"] is False
+    assert api.role["name"] == "INTSEC fix tickets"
+    assert api.member["roleId"] == api.role["id"]
+    # No edit: the job never changes or comments on a HOME issue.
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read"), ("work_items", "create")}
+
+
+def test_disabled_triage_fix_agent_drops_to_read(bootstrap):
+    api = ReviewerBootstrapAPI()
+    api.agents["homelab-intsec-fix"] = {"id": 9, "username": "homelab-intsec-fix"}
+    bootstrap.CONFIG["agents"] = []
+    bootstrap.ensure_agents(api, 1, 3)
+    assert api.role["name"] == "INTSEC fix tickets"
     assert {
         (r, a)
         for r, actions in api.role["permissions"].items()

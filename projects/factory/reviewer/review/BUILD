@@ -33,6 +33,7 @@ go_library(
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/provenance",
+        "//projects/factory/connector/semgreptriage",
         "//projects/factory/reviewer/config",
         "//projects/factory/reviewer/metrics",
         "@in_gopkg_yaml_v3//:yaml_v3",

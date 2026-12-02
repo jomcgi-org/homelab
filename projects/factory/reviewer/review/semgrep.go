@@ -1,7 +1,6 @@
 package review
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/semgreptriage"
 )
 
 const (
@@ -351,28 +351,8 @@ func (e *Engine) triageSemgrep(ctx context.Context, b *Binding, pr github.PullRe
 	o.Comment.Note = strings.TrimSpace(o.Comment.Note + " " + feedback)
 }
 
+// ignoreSemgrep uses the shared write-back (connector/semgreptriage), which
+// the daily INTSEC triage (HOME-86) also uses.
 func ignoreSemgrep(ctx context.Context, client *http.Client, key, org string, id int64, d semgrepDecision) ([]int64, bool) {
-	if key == "" {
-		return nil, false
-	}
-	body, _ := json.Marshal(map[string]any{"issue_type": "sast", "limit": 1, "issue_ids": []int64{id}, "new_triage_state": "ignored", "new_triage_reason": strings.ReplaceAll(d.Reason, " ", "_"), "new_note": d.Note})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://semgrep.dev/api/v1/deployments/"+org+"/triage", bytes.NewReader(body))
-	if err != nil {
-		return nil, false
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, false
-	}
-	defer resp.Body.Close()
-	var updated struct {
-		Count int     `json:"num_triaged"`
-		IDs   []int64 `json:"triaged_issues"`
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&updated) != nil {
-		return nil, false
-	}
-	return updated.IDs, updated.Count == 1 && len(updated.IDs) == 1 && updated.IDs[0] == id
+	return semgreptriage.Ignore(ctx, client, key, org, "sast", id, strings.ReplaceAll(d.Reason, " ", "_"), d.Note)
 }
