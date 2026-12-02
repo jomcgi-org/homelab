@@ -102,7 +102,8 @@ func (s *semgrepAPI) Deployment(ctx context.Context) (string, error) {
 	return semgreptriage.Deployment(ctx, s.client, s.key(), s.slug)
 }
 
-func (s *semgrepAPI) Ignore(ctx context.Context, org, issueType string, id int64, reason, note string) bool {
-	_, ok := semgreptriage.Ignore(ctx, s.client, s.key(), org, issueType, id, reason, note)
-	return ok
+// Ignore accepts an answer that includes the requested finding: Semgrep
+// also triages its same-fingerprint copies on other branches.
+func (s *semgrepAPI) Ignore(ctx context.Context, org, issueType string, id int64, reason, note string) ([]int64, bool) {
+	return semgreptriage.IgnoreIncluding(ctx, s.client, s.key(), org, issueType, id, reason, note)
 }

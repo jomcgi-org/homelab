@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -21,8 +22,23 @@ const Base = "https://semgrep.dev/api/v1/deployments"
 
 // Ignore marks one finding Ignored with a reason and a note. It returns the
 // IDs that Semgrep reports as triaged, and true only when that is exactly
-// the requested ID. issueType is "sast" or "sca".
+// the requested ID. The reviewer's PR-time triage uses this strict check.
+// issueType is "sast" or "sca".
 func Ignore(ctx context.Context, client *http.Client, key, org, issueType string, id int64, reason, note string) ([]int64, bool) {
+	ids, ok := post(ctx, client, key, org, issueType, id, reason, note)
+	return ids, ok && len(ids) == 1 && ids[0] == id
+}
+
+// IgnoreIncluding is Ignore for a finding on main. Semgrep also triages the
+// findings with the same fingerprint on other branches, so the answer can
+// hold more IDs. It returns true when the answer includes the requested ID;
+// the caller records the other IDs.
+func IgnoreIncluding(ctx context.Context, client *http.Client, key, org, issueType string, id int64, reason, note string) ([]int64, bool) {
+	ids, ok := post(ctx, client, key, org, issueType, id, reason, note)
+	return ids, ok && slices.Contains(ids, id)
+}
+
+func post(ctx context.Context, client *http.Client, key, org, issueType string, id int64, reason, note string) ([]int64, bool) {
 	if key == "" || org == "" || id <= 0 || (issueType != "sast" && issueType != "sca") {
 		return nil, false
 	}
@@ -45,7 +61,10 @@ func Ignore(ctx context.Context, client *http.Client, key, org, issueType string
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&updated) != nil {
 		return nil, false
 	}
-	return updated.IDs, updated.Count == 1 && len(updated.IDs) == 1 && updated.IDs[0] == id
+	if updated.Count != len(updated.IDs) {
+		return updated.IDs, false
+	}
+	return updated.IDs, true
 }
 
 // Deployment reads the key's one Semgrep deployment, or the one named slug

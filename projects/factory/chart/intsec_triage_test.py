@@ -197,6 +197,20 @@ def test_home_identity_is_a_separate_agent_only_the_job_holds():
     config = json.loads(scripts["data"]["config.json"])
     (agent,) = [a for a in config["agents"] if a["username"] == "homelab-intsec-fix"]
     assert not agent.get("triggerOnAssign") and not agent.get("triggerOnMention")
+    # One source for the dismiss label: the chart value reaches both the
+    # bootstrap (homelab-intsec's labels) and the job's config.
+    (audit,) = [a for a in config["agents"] if a["username"] == "homelab-intsec"]
+    assert audit["labels"] == ["needs-dismissal"]
+    job = json.loads(_one(docs, "ConfigMap", _JOB, "factory")["data"]["config.json"])
+    assert job["dismissLabel"] == "needs-dismissal"
+    docs = _render("intsecTriage.dismissLabel=joe-dismisses")
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-itsaplan-scripts", "factory")["data"][
+            "config.json"
+        ]
+    )
+    (audit,) = [a for a in config["agents"] if a["username"] == "homelab-intsec"]
+    assert audit["labels"] == ["joe-dismisses"]
     holders = [
         (d["kind"], d["metadata"]["name"])
         for d in docs

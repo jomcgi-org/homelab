@@ -81,6 +81,16 @@ func TestNeutralTitleRefusesFindingDetail(t *testing.T) {
 		"Harden `projects/svc`",
 		"Harden projects/svc\nnow",
 		"Harden projects/svc (at) x",
+		"Harden projects/svc.runner",
+		"Bump golang.org/x/net in projects/svc",
+		"Update x/crypto in projects/svc",
+		"Stop calling subprocess in projects/svc",
+		"Sanitize input in projects/svc",
+		"Escape output in projects/svc",
+		"Parameterize queries in projects/svc",
+		"Use safe deserialization in projects/svc",
+		"Check the SQL builder in projects/svc",
+		"Harden the line reader in projects/svc",
 	} {
 		if NeutralTitle(title, f) == nil {
 			t.Errorf("accepted %q", title)
@@ -91,6 +101,15 @@ func TestNeutralTitleRefusesFindingDetail(t *testing.T) {
 		if NeutralTitle(title, dep) == nil {
 			t.Errorf("accepted %q", title)
 		}
+	}
+	sca := finding(t, "sca/2", `{"rule": "ssc-golang-x-net-reachable", "severity": "high", "location": "go.sum:120"}`)
+	for _, title := range []string{"Bump golang modules in projects/web", "Update go modules for reachable code"} {
+		if NeutralTitle(title, sca) == nil {
+			t.Errorf("SCA: accepted %q", title)
+		}
+	}
+	if err := NeutralTitle("Update dependencies in projects/web", sca); err != nil {
+		t.Errorf("neutral SCA title refused: %v", err)
 	}
 	if err := NeutralTitle("Update dependencies in projects/web", dep); err != nil {
 		t.Errorf("neutral dependency title refused: %v", err)
@@ -161,7 +180,7 @@ func TestParseResultChecksEveryField(t *testing.T) {
 
 func TestRecordCommentRoundTripsTheKeyAndEscapesModelText(t *testing.T) {
 	f := batchOf(t)[1]
-	body := RecordComment(f, Verdict{Verdict: Real, Note: "see @joe\n```"}, OutcomeFiled, "HOME-5")
+	body := RecordComment(f, Verdict{Verdict: Real, Note: "see @joe\n```"}, OutcomeFiled, "HOME-5", nil)
 	if key, ok := RecordKey(body); !ok || key != "sast/10" {
 		t.Fatalf("key %q %v", key, ok)
 	}
@@ -206,5 +225,28 @@ func TestConfigRefusesUnsafeValues(t *testing.T) {
 	c := testConfig()
 	if _, err := c.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIntentAndRejectionCommentsRoundTrip(t *testing.T) {
+	f := batchOf(t)[1]
+	in, ok := ParseIntent(IntentComment(f, Real, "t-0123456789abcdef"))
+	if !ok || in != (Intent{Key: "sast/10", Verdict: Real, Ref: "t-0123456789abcdef"}) {
+		t.Fatalf("intent %+v %v", in, ok)
+	}
+	for _, body := range []string{
+		IntentComment(f, FalsePositive, "t-0123456789abcdef"),
+		IntentComment(f, Real, "t-short"),
+		"x\n" + IntentComment(f, Real, "t-0123456789abcdef"),
+	} {
+		if _, ok := ParseIntent(body); ok {
+			t.Errorf("accepted %q", body)
+		}
+	}
+	if !HasRef(FixDescription("t-0123456789abcdef"), "t-0123456789abcdef") || HasRef(FixDescription("t-0123456789abcdef"), "t-0123456789abcdee") {
+		t.Fatal("reference line")
+	}
+	if key, ok := RejectedKey(RejectedComment(f, true)); !ok || key != "sast/10" {
+		t.Fatalf("rejected key %q %v", key, ok)
 	}
 }

@@ -690,17 +690,14 @@ def ensure_coordinator_permissions(session, team_id, agent, key):
 
 
 # The agents with one scoped project grant: their role, its work_items
-# actions and the labels they need. The Semgrep sync creates through its
+# actions and the labels they need. An agent entry's own "labels" list adds
+# labels from the chart, such as the triage's intsecTriage.dismissLabel. The Semgrep sync creates through its
 # own route, so it reads only. The weekly audit job (HOME-235) and the daily
 # triage job (HOME-86) create issues, comment and label in INTSEC; itsaplan
 # checks work_items edit for a comment. Every INTSEC agent is INTSEC only.
 INTSEC_AGENTS = {
     "intsec-sync": ("INTSEC sync", ("read",), ("semgrep",)),
-    "homelab-intsec": (
-        "INTSEC audit",
-        ("read", "create", "edit"),
-        ("intsec", "needs-dismissal"),
-    ),
+    "homelab-intsec": ("INTSEC audit", ("read", "create", "edit"), ("intsec",)),
 }
 
 # The triage job's HOME identity (HOME-86): it creates neutral fix tickets
@@ -750,6 +747,10 @@ def ensure_agents(session, team_id, project_id):
         target_id = project_id
         if sync:
             role_name, actions, labels = intsec
+            extra = want.get("labels", [])
+            if not all(isinstance(x, str) and x for x in extra):
+                raise SystemExit(f"{username}: labels must be names")
+            labels = (*labels, *extra)
             setup = session.call("GET", "/projects/INTSEC")
             target_id = setup["project"]["id"]
             if setup["project"]["teamId"] != team_id:

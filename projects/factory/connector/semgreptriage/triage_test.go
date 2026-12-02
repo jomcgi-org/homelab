@@ -55,6 +55,25 @@ func TestIgnoreRefusesWideOrFailedUpdates(t *testing.T) {
 	}
 }
 
+func TestIgnoreIncludingAcceptsOtherBranchCopies(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"num_triaged":3,"triaged_issues":[7,42,9]}`: true,
+		`{"num_triaged":1,"triaged_issues":[42]}`:     true,
+		`{"num_triaged":2,"triaged_issues":[7,9]}`:    false,
+		`{"num_triaged":3,"triaged_issues":[42,9]}`:   false,
+	} {
+		client := Client(roundTrip(func(*http.Request) (*http.Response, error) { return reply(200, body), nil }))
+		ids, ok := IgnoreIncluding(context.Background(), client, "k", "org", "sast", 42, "false_positive", "n")
+		if ok != want {
+			t.Errorf("%s: ok %v", body, ok)
+		}
+		// The strict check refuses every wider answer.
+		if _, strict := Ignore(context.Background(), client, "k", "org", "sast", 42, "false_positive", "n"); strict && len(ids) != 1 {
+			t.Errorf("%s: strict accepted", body)
+		}
+	}
+}
+
 func TestDeploymentFailsClosed(t *testing.T) {
 	answer := func(status int, body string) *http.Client {
 		return Client(roundTrip(func(*http.Request) (*http.Response, error) { return reply(status, body), nil }))

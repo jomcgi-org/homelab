@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,9 +99,14 @@ func (c *Config) Validate() (time.Duration, error) {
 
 // Markers. Each is the first line of what the job writes.
 const (
-	ParentMarker  = "INTSEC triage runs v1"
-	ParentTitle   = "Daily INTSEC triage"
-	recordMarker  = "INTSEC triage v1 "
+	ParentMarker   = "INTSEC triage runs v1"
+	ParentTitle    = "Daily INTSEC triage"
+	recordMarker   = "INTSEC triage v1 "
+	intentMarker   = "INTSEC triage intent v1 "
+	rejectedMarker = "INTSEC triage rejected v1 "
+	// maxAttempts is the number of runs without a usable verdict after
+	// which the job skips an issue, so it cannot block the oldest-first batch.
+	maxAttempts   = 3
 	runMarker     = "INTSEC triage run v1 "
 	resultPrefix  = "INTSEC-TRIAGE "
 	failedAnswer  = "INTSEC-TRIAGE-FAILED"
@@ -212,8 +218,14 @@ func names(v any) []string {
 				switch k {
 				case "rule":
 					add(s)
-					if i := strings.LastIndex(s, "."); i >= 0 {
-						add(s[i+1:])
+					last := s[strings.LastIndex(s, ".")+1:]
+					add(last)
+					// Each word of the rule's own name, such as
+					// "subprocess" in dangerous-subprocess-use.
+					for _, w := range strings.FieldsFunc(last, func(r rune) bool { return r == '-' || r == '_' }) {
+						if len(w) >= 4 {
+							add(w)
+						}
 					}
 				case "location", "manifest", "file":
 					file, _, _ := strings.Cut(s, ":")
@@ -230,15 +242,21 @@ func names(v any) []string {
 }
 
 var (
-	titleRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 ./_-]*$`)
+	// No dot: a file name, a module path or a version needs one.
+	titleRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 /_-]*$`)
+	// A path in a title names a repository directory, never a module path
+	// such as x/crypto.
+	pathRoots = []string{"projects/", "bazel/", "tools/", "docs/"}
 	// Whole words and stems that name a bug class, an advisory or the scanner.
 	bannedWords = map[string]bool{
 		"ghsa": true, "cve": true, "cwe": true, "xss": true, "ssrf": true, "csrf": true,
 		"rce": true, "sqli": true, "semgrep": true, "dependabot": true, "secret": true,
 		"secrets": true, "credential": true, "credentials": true, "password": true,
+		"line": true, "lines": true,
 	}
-	bannedStems = []string{"vulnerab", "exploit", "inject", "travers", "attack", "bypass", "payload", "malicious", "unsafe", "insecure", "leak"}
-	wordSplit   = regexp.MustCompile(`[^a-z0-9]+`)
+	bannedStems = []string{"vulnerab", "exploit", "inject", "travers", "attack", "bypass", "payload", "malicious", "unsafe", "insecure", "leak",
+		"sanitiz", "escap", "parameteriz", "deserializ", "sql"}
+	wordSplit = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
 // NeutralTitle checks a model's HOME title: a short hardening instruction
@@ -250,9 +268,14 @@ func NeutralTitle(title string, f Finding) error {
 	case n < minTitleChars || n > maxTitleChars:
 		return fmt.Errorf("title length %d is outside %d to %d", n, minTitleChars, maxTitleChars)
 	case !titleRE.MatchString(title) || strings.Contains(title, "  "):
-		return errors.New("title has a character outside letters, digits, spaces and . / _ -")
+		return errors.New("title has a character outside letters, digits, spaces and / _ -")
 	}
 	lower := strings.ToLower(title)
+	for _, w := range strings.Fields(lower) {
+		if strings.Contains(w, "/") && !slices.ContainsFunc(pathRoots, func(root string) bool { return strings.HasPrefix(w, root) }) {
+			return errors.New("title has a path outside the repository directories")
+		}
+	}
 	for _, w := range wordSplit.Split(lower, -1) {
 		if bannedWords[w] {
 			return errors.New("title names a bug class, an advisory or the scanner")
@@ -389,7 +412,7 @@ const (
 // RecordComment is the job's comment on a triaged INTSEC issue. Its first
 // line is state: the next run skips an issue with its own record for the
 // same finding key. ticket is the HOME identifier, when there is one.
-func RecordComment(f Finding, v Verdict, outcome, ticket string) string {
+func RecordComment(f Finding, v Verdict, outcome, ticket string, also []int64) string {
 	var text string
 	switch outcome {
 	case OutcomeFiled:
@@ -398,6 +421,13 @@ func RecordComment(f Finding, v Verdict, outcome, ticket string) string {
 		text = "The daily INTSEC triage (HOME-86) judged this finding a live credential and filed the rotation task " + ticket + " for Joe."
 	case OutcomeIgnored:
 		text = "The daily INTSEC triage (HOME-86) judged this finding a false positive and marked it Ignored in Semgrep. The next sync run closes this issue."
+		if len(also) > 0 {
+			ids := make([]string, len(also))
+			for i, id := range also {
+				ids[i] = strconv.FormatInt(id, 10)
+			}
+			text += " Semgrep also ignored the findings with the same fingerprint: " + strings.Join(ids, ", ") + "."
+		}
 	case OutcomeDismissal:
 		if f.Product == "dependabot" {
 			text = "The daily INTSEC triage (HOME-86) judged this finding a false positive. The job cannot dismiss a Dependabot alert, so Joe dismisses it on GitHub."
@@ -426,27 +456,105 @@ func RecordKey(body string) (string, bool) {
 	return "", false
 }
 
+// Intent is the job's note, written before it creates a HOME issue, of the
+// verdict and the random reference that the HOME description carries. A run
+// that finds an intent without a record searches HOME for the reference
+// before it creates anything, so a lost record never files a second ticket.
+type Intent struct {
+	Key, Verdict, Ref string
+}
+
+var refRE = regexp.MustCompile(`^t-[0-9a-f]{16}$`)
+
+// IntentComment is the intent's comment on the INTSEC issue.
+func IntentComment(f Finding, verdict, ref string) string {
+	return fmt.Sprintf("%sfinding=%s verdict=%s ref=%s\n\nThe daily INTSEC triage (HOME-86) is filing a %s issue with this reference.\n",
+		intentMarker, f.Key, verdict, ref, map[string]string{Real: "fix", Secret: "rotation"}[verdict])
+}
+
+// ParseIntent reads an intent comment's first line.
+func ParseIntent(body string) (Intent, bool) {
+	line, _, _ := strings.Cut(body, "\n")
+	rest, ok := strings.CutPrefix(line, intentMarker)
+	if !ok {
+		return Intent{}, false
+	}
+	var in Intent
+	for _, field := range strings.Fields(rest) {
+		k, v, _ := strings.Cut(field, "=")
+		switch k {
+		case "finding":
+			in.Key = v
+		case "verdict":
+			in.Verdict = v
+		case "ref":
+			in.Ref = v
+		}
+	}
+	if !recordKey.MatchString(in.Key) || (in.Verdict != Real && in.Verdict != Secret) || !refRE.MatchString(in.Ref) {
+		return Intent{}, false
+	}
+	return in, true
+}
+
+// RefLine is the neutral line that ties a HOME issue to its intent.
+func RefLine(ref string) string {
+	return "Triage ref " + ref
+}
+
+// HasRef reports whether a HOME description carries the reference line.
+func HasRef(description, ref string) bool {
+	for _, l := range strings.Split(description, "\n") {
+		if strings.TrimSpace(l) == RefLine(ref) {
+			return true
+		}
+	}
+	return false
+}
+
+// RejectedComment records a session that gave the issue no usable verdict.
+// After maxAttempts of them the job skips the issue. The text is fixed.
+func RejectedComment(f Finding, missing bool) string {
+	why := "its verdict failed the job's checks"
+	if missing {
+		why = "the session gave it no verdict"
+	}
+	return fmt.Sprintf("%sfinding=%s\n\nThe daily INTSEC triage (HOME-86) did not triage this issue: %s. After %d such runs the job skips the issue; Joe triages it.\n",
+		rejectedMarker, f.Key, why, maxAttempts)
+}
+
+// RejectedKey reads the finding key from a rejection comment's first line.
+func RejectedKey(body string) (string, bool) {
+	line, _, _ := strings.Cut(body, "\n")
+	rest, ok := strings.CutPrefix(line, rejectedMarker)
+	if !ok {
+		return "", false
+	}
+	key, ok := strings.CutPrefix(strings.TrimSpace(rest), "finding=")
+	return key, ok && recordKey.MatchString(key)
+}
+
 // FixDescription is the fixed text of a HOME fix ticket. It names nothing
 // from the finding: the title holds the component and the instruction.
-func FixDescription() string {
+func FixDescription(ref string) string {
 	return "A hardening task from the daily INTSEC triage (HOME-86). The title names " +
 		"the component and the change. The private INTSEC project keeps the " +
-		"detail; ask Joe if the title is not enough.\n"
+		"detail; ask Joe if the title is not enough.\n\n" + RefLine(ref) + "\n"
 }
 
 // RotateTitle is the fixed title of a rotation task.
 const RotateTitle = "Rotate a credential that the INTSEC triage found"
 
 // RotateDescription names the private INTSEC issue that holds the detail.
-func RotateDescription(f Finding) string {
+func RotateDescription(f Finding, ref string) string {
 	return "The daily INTSEC triage (HOME-86) judged an INTSEC finding a live credential. " +
 		"Rotate the credential, then resolve the finding. The detail is in " +
-		intsecaudit.Plain(f.Identifier, 32) + ".\n"
+		intsecaudit.Plain(f.Identifier, 32) + ".\n\n" + RefLine(ref) + "\n"
 }
 
 // Counts is one run's tally.
 type Counts struct {
-	Changed, Judged, Filed, Rotate, Ignored, Dismissal, Rejected, Missing, Stray, Failed, Waiting int
+	Changed, Judged, Filed, Rotate, Ignored, Dismissal, Rejected, Missing, Stray, Failed, Waiting, Skipped int
 }
 
 // RunComment records a finished run on the parent issue.
@@ -455,8 +563,8 @@ func RunComment(c Counts) string {
 	if c.Failed > 0 {
 		status = "failed"
 	}
-	return fmt.Sprintf("%sstatus=%s\n\nThe run judged %d of %d changed issues: %d fix tickets, %d rotation tasks, %d Ignored in Semgrep, %d for Joe to dismiss. %d verdicts failed the checks, %d issues got no verdict, %d verdicts named another issue and %d writes failed. %d issues wait for the next run.\n",
-		runMarker, status, c.Judged, c.Changed, c.Filed, c.Rotate, c.Ignored, c.Dismissal, c.Rejected, c.Missing, c.Stray, c.Failed, c.Waiting)
+	return fmt.Sprintf("%sstatus=%s\n\nThe run judged %d of %d changed issues: %d fix tickets, %d rotation tasks, %d Ignored in Semgrep, %d for Joe to dismiss. %d verdicts failed the checks, %d issues got no verdict, %d verdicts named another issue and %d writes failed. %d issues wait for the next run. %d issues are skipped after %d runs without a usable verdict; Joe triages them.\n",
+		runMarker, status, c.Judged, c.Changed, c.Filed, c.Rotate, c.Ignored, c.Dismissal, c.Rejected, c.Missing, c.Stray, c.Failed, c.Waiting, c.Skipped, maxAttempts)
 }
 
 // UnavailableComment records a run that could not read a dependency. It is
@@ -489,7 +597,7 @@ func (c *Config) Prompt(batch []Finding) string {
 		"Fields of each verdict:\n" +
 		"- issue: the finding's issue number from the list.\n" +
 		"- verdict: real, false_positive or secret.\n" +
-		"- title: for real only, else \"\". 8 to 70 characters of letters, digits, spaces and . / _ -. " +
+		"- title: for real only, else \"\". 8 to 70 characters of letters, digits, spaces and / _ - (no dots). " +
 		"It is a public hardening instruction that names a component directory, for example \"Check file names in projects/example/files\". " +
 		"Never name the rule, the bug class, a file name, a line, a package, an advisory or a credential.\n" +
 		"- reason: for false_positive only, false_positive or acceptable_risk; else \"\".\n" +
