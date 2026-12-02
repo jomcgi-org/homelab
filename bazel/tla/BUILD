@@ -33,5 +33,6 @@ bzl_library(
     name = "defs",
     srcs = ["defs.bzl"],
     visibility = ["//visibility:public"],
-    deps = ["@rules_shell//shell:sh_test"],
+    # keep: Gazelle mis-resolves @rules_shell//shell:sh_test.bzl
+    deps = ["@rules_shell//shell:rules_bzl"],  # keep
 )
