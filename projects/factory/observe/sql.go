@@ -215,15 +215,18 @@ func (f *FactorySQL) db(atespace, database string) (conn, error) {
 // connector's factory_reader_provision has made the login's embargo row
 // policies, in the same transaction as its grants, and the connection's
 // server has replayed them; and the login holds no table or column
-// privilege on a relation outside the reviewed allowlist
-// (factory_reader_relations) or owned by a role other than the database
-// owner, which the provision cannot secure.
+// privilege, in any non-system schema, on a relation outside the reviewed
+// public allowlist (factory_reader_relations) or owned by a role other
+// than the database owner, which the provision cannot secure.
 const FactoryReaderReady = `EXISTS (SELECT 1 FROM pg_catalog.pg_policies
  WHERE schemaname = 'public' AND tablename = 'work_item'
  AND policyname = session_user || '_embargo' AND session_user = ANY (roles))
  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+ AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
+ AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
  AND (c.relowner <> (SELECT datdba FROM pg_catalog.pg_database WHERE datname = current_database())
+      OR n.nspname <> 'public'
       OR c.relname NOT IN (SELECT l.relname FROM public.factory_reader_relations() AS l WHERE l.rule <> 'withheld'))
  AND (has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
       OR has_table_privilege(c.oid, 'DELETE, TRUNCATE, TRIGGER')))`

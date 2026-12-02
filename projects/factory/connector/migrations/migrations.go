@@ -64,14 +64,18 @@ func GrantReaders(ctx context.Context, db *sql.DB) (int, error) {
 	return made + embargoed, tx.Commit()
 }
 
-// Unowned lists the public relations that another role owns. The
-// embargo cannot cover them (HOME-1163): the provision gives factory_reader
-// no SELECT on them, and factory-observe refuses its calls while it can
-// read one. The connector logs them as a warning.
+// Unowned lists the relations, in any non-system schema, that another role
+// owns; a public one by its name, another by schema.name. The embargo
+// cannot cover them (HOME-1163): the provision gives factory_reader no
+// privilege on them, and factory-observe refuses its calls while it holds
+// one. The connector logs them as a warning.
 func Unowned(ctx context.Context, db *sql.DB) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT c.relname FROM pg_class c
+	rows, err := db.QueryContext(ctx, `SELECT CASE n.nspname WHEN 'public' THEN c.relname::text
+   ELSE n.nspname || '.' || c.relname END FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+   AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
+   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
    AND c.relowner <> current_user::regrole ORDER BY 1`)
 	if err != nil {
 		return nil, err

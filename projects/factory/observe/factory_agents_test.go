@@ -243,7 +243,7 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 	}
 	// Relations the allowlist withholds: planner text and errors, the HOME
 	// storyboard views, grant blocks and GitHub facts.
-	for _, rel := range []string{"planner_run", "planner_tracker_attempt", "triage_run", "storyboard_messages", "grant_block", "github_fact"} {
+	for _, rel := range []string{"planner_run", "planner_tracker_attempt", "triage_run", "storyboard_messages", "storyboard_tasks", "storyboard_task_messages", "grant_block", "github_fact"} {
 		var n int
 		if err := factory.QueryRow(`SELECT count(*) FROM ` + rel).Scan(&n); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("factory_reader reads %s: %d, %v", rel, n, err)
@@ -502,6 +502,20 @@ GRANT SELECT (issue_key) ON public.foreign_issue TO factory_reader; RESET ROLE`,
 	}
 	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); err != nil {
 		t.Errorf("reader after the grants are gone: %v", err)
+	}
+	// A grant on another role's table in another schema refuses calls too.
+	if _, err := admin.Exec(fmt.Sprintf(`CREATE SCHEMA %[1]q AUTHORIZATION %[1]q;
+SET ROLE %[1]q; CREATE TABLE %[1]q.foreign_private (issue_key text);
+GRANT USAGE ON SCHEMA %[1]q TO factory_reader; GRANT SELECT (issue_key) ON %[1]q.foreign_private TO factory_reader;
+RESET ROLE`, other)); err != nil {
+		t.Fatal(err)
+	}
+	provision()
+	if _, err := f.SQL(context.Background(), coderAtespace, SQLArgs{Database: db, Query: `SELECT 1`}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("reader with a grant in another schema: %v", err)
+	}
+	if _, err := admin.Exec(fmt.Sprintf(`SET ROLE %[1]q; REVOKE ALL ON %[1]q.foreign_private FROM factory_reader; RESET ROLE`, other)); err != nil {
+		t.Fatal(err)
 	}
 	// A column grant on a withheld relation the connector owns refuses calls
 	// until the provision revokes it.
