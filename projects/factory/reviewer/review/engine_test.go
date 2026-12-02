@@ -1741,6 +1741,7 @@ func TestGoalHistorySurvivesLegacyCapsAndOverflowAcrossRestart(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
 			h, api := issueHarness(t)
+			api.issue.Description = "Done when" + strings.Repeat("\n- Verify the result", maxCriteria)
 			answer := func(count int, verdict string) goalAnswer {
 				a := goalAnswer{Overall: verdict, Criteria: []GoalVerdict{}}
 				for n := range count {

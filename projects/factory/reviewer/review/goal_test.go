@@ -560,7 +560,10 @@ func TestGoalCheckConfirmsEachNegativeAndFailsClosed(t *testing.T) {
 		`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`,
 	} {
 		for _, valid := range []bool{false, true} {
-			h, _ := issueHarness(t)
+			h, api := issueHarness(t)
+			if strings.Contains(initial, `"criterion":1`) {
+				api.issue.Description = "Done when\n1. Retry the operation"
+			}
 			second := "PRIVATE malformed confirmation"
 			if valid {
 				second = goalReply(initial)
@@ -658,7 +661,7 @@ func TestGoalCheckPublishesOnlyServiceWording(t *testing.T) {
 	withComments(h)
 	cleaner := &fakeCleaner{}
 	h.cfg.Cleaner = cleaner
-	api.issue.Description = "1. PRIVATE-ONE\n2. PRIVATE-TWO\n3. PRIVATE-THREE"
+	api.issue.Description = "Done when\n1. PRIVATE-ONE\n2. PRIVATE-TWO\n3. PRIVATE-THREE"
 	initial := "Criterion 2: PRIVATE-TWO is missing.\nCriterion 3: Searched manifest.yaml; missing PRIVATE-THREE image digest.\n\n```json\n" +
 		`{"criteria": [{"criterion": 1, "verdict": "met"}, {"criterion": 2, "verdict": "not_met"}, {"criterion": 3, "verdict": "unclear"}], "overall": "met"}` + "\n```"
 	replies := []string{initial, "Criterion 2: PRIVATE-TWO is missing.\n" + goalReply(`{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"not_met"},{"criterion":3,"verdict":"met"}],"overall":"met"}`)}
@@ -791,7 +794,8 @@ func TestGoalBlockersSurviveUnavailableAndUnclearAnswers(t *testing.T) {
 		"unclear":     "Overall: Searched retry.go; missing retry path.\nCriterion 1: Searched retry_test.go; missing retry test.\n" + goalReply(`{"criteria": [{"criterion": 1, "verdict": "unclear"}], "overall": "unclear"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _ := issueHarness(t)
+			h, api := issueHarness(t)
+			api.issue.Description = "Done when\n1. Test retries"
 			h.k.goal = goalReply(`{"criteria": [{"criterion": 1, "verdict": "not_met"}], "overall": "not_met"}`)
 			e, ctx, _ := h.start()
 			task := runReview(t, h, e, ctx, 7, shaA)

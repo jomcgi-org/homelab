@@ -235,7 +235,8 @@ func TestGoalAuditFindsTheEarlierReply(t *testing.T) {
 // goal check reads the first one's reasons privately, its unclear answer
 // stands instead of the first head's met, and no private text is published.
 func TestGoalCheckOfALaterHeadKeepsItsOwnVerdicts(t *testing.T) {
-	h, _ := issueHarness(t)
+	h, api := issueHarness(t)
+	api.issue.Description = "Done when\n1. Retry the operation\n2. Verify the result"
 	withComments(h)
 	h.k.goalReplies = []string{
 		"PRIVATE-A: both criteria are met by x.go.\n\n```json\n" + `{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"met"}],"overall":"met"}` + "\n```",

@@ -503,7 +503,8 @@ func TestSemgrepChangedDuringGoalCheckCannotPass(t *testing.T) {
 }
 
 func TestSemgrepLateScanKeepsGoalBlockers(t *testing.T) {
-	h, _ := issueHarness(t)
+	h, api := issueHarness(t)
+	api.issue.Description = "Done when\n1. Retry the operation"
 	h.cfg.Semgrep = &Semgrep{AppID: scanApp, CheckName: scanName, Wait: time.Nanosecond}
 	h.k.goal = goalReply(`{"criteria": [{"criterion": 1, "verdict": "not_met"}], "overall": "met"}`)
 	e, ctx, _ := h.start()
