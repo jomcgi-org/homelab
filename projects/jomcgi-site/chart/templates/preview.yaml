@@ -1,5 +1,54 @@
 {{- if .Values.previewUploader.enabled }}
 {{- if ne .Values.stage "dev" }}{{ fail "preview uploader requires dev" }}{{ end }}
+{{- $sub := required "previewUploader.workersSubdomain required" .Values.previewUploader.workersSubdomain }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $sub) }}{{ fail "previewUploader.workersSubdomain must be one DNS label" }}{{ end }}
+{{- $previews := printf "*-jomcgi-site-dev.%s.workers.dev" $sub }}
+# The uploader's credentials (README, "PR fixture uploads"). The item must
+# exist in 1Password before the uploader is enabled.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: site-preview-uploader
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ printf "%s/%s" (dir (index .Values.secrets "ghcr-imagepull-secret").onePassword.itemPath) .Values.previewUploader.onePasswordItem }}
+---
+# The uploader serves on pod loopback, reached by kubectl port-forward, so it
+# takes no ingress. Egress: GitHub (PR head and comment), the Cloudflare API
+# (wrangler versions upload, the subdomain withdrawal) and the dev Worker's
+# version and alias hosts (the Access probes).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: site-preview
+spec:
+  endpointSelector:
+    matchLabels: {app: site-preview}
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: api.cloudflare.com
+        - matchPattern: {{ $previews | quote }}
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: ANY}
+          rules:
+            dns:
+              - matchName: api.github.com
+              - matchName: api.cloudflare.com
+              - matchPattern: {{ $previews | quote }}
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

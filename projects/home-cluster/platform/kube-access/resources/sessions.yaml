@@ -141,3 +141,34 @@ subjects:
   - kind: ServiceAccount
     name: factory-node1-sessions
     namespace: kube-system
+---
+# The jomcgi-site PR fixture uploader (HOME-877, projects/jomcgi-site/README.md
+# "PR fixture uploads") listens on the loopback of pod site-preview-0. The
+# installed upload.sh on the session host reaches it with kubectl
+# port-forward. Only the node session gets it: no remote session submits
+# previews.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-sessions
+  namespace: jomcgi-site-dev
+rules:
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    resourceNames: [site-preview-0]
+    # kubectl port-forward over WebSocket authorizes as get; SPDY as create.
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-sessions
+  namespace: jomcgi-site-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-sessions
+subjects:
+  - kind: ServiceAccount
+    name: factory-node1-sessions
+    namespace: kube-system

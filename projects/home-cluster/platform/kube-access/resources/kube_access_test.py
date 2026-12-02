@@ -406,6 +406,85 @@ def test_session_permissions():
 )
 @pytest.mark.parametrize("subject", [SESSIONS, NODE_SESSION["name"]])
 def test_session_core_requests(verb, resource, name, namespace, allowed, subject):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
+# The jomcgi-site preview uploader's named port-forward (HOME-877) is the node
+# session's alone.
+@pytest.mark.parametrize(
+    "subject,verb,resource,name,namespace,allowed",
+    [
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "get",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "get",
+            "pods",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "jomcgi-site-deploy-x",
+            "jomcgi-site-dev",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-prod",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/exec",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "get",
+            "secrets",
+            "site-preview-uploader",
+            "jomcgi-site-dev",
+            False,
+        ),
+        (
+            SESSIONS,
+            "create",
+            "pods/portforward",
+            "site-preview-0",
+            "jomcgi-site-dev",
+            False,
+        ),
+    ],
+)
+def test_site_preview_port_forward(subject, verb, resource, name, namespace, allowed):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
+def _allows(subject, verb, resource, name, namespace):
     rules = []
     for binding in by_kind("RoleBinding") + by_kind("ClusterRoleBinding"):
         if binding["metadata"].get("namespace", namespace) != namespace:
@@ -419,15 +498,12 @@ def test_session_core_requests(verb, resource, name, namespace, allowed, subject
                 and role["metadata"].get("namespace", namespace) == namespace
             ):
                 rules.extend(role["rules"])
-    assert (
-        any(
-            {"", "*"}.intersection(rule["apiGroups"])
-            and {verb, "*"}.intersection(rule["verbs"])
-            and {resource, "*"}.intersection(rule["resources"])
-            and ("resourceNames" not in rule or name in rule["resourceNames"])
-            for rule in rules
-        )
-        == allowed
+    return any(
+        {"", "*"}.intersection(rule["apiGroups"])
+        and {verb, "*"}.intersection(rule["verbs"])
+        and {resource, "*"}.intersection(rule["resources"])
+        and ("resourceNames" not in rule or name in rule["resourceNames"])
+        for rule in rules
     )
 
 
