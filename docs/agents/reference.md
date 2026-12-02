@@ -229,8 +229,10 @@ after the rollback identity and permission checks pass.
   `POST /issues/<id>/links` (`targetIssueId`, `kind`: `blocks`,
   `blocked_by`, `relates`, `duplicates`).
 
-Setting `delegateUserId` to the coding agent (`task-agent`) starts a run
-with the ticket's current content. Complete the ticket before delegation. The connector holds
+Set `delegateUserId` to the user ID of `task-agent` to start a coding run
+with the ticket's current content. Use this delegate across providers. The
+factory binding selects the kagent Agent for the run. Complete the ticket
+before delegation. The connector holds
 the run, without using an agent slot, until each `blocked_by` issue is in a
 completed column (HOME-55). A canceled blocker or a cycle keeps the hold and
 gets a comment; complete the blocker or change the link. Never predict a new issue's

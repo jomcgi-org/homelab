@@ -412,6 +412,8 @@ def test_bootstrap_config_lists_the_agents() -> None:
         "homelab-planner",
         "intsec-sync",
     ]
+    delegate = next(a for a in config["agents"] if a["username"] == "task-agent")
+    assert delegate["triggerOnAssign"] is True
     read_only = {a["username"] for a in config["agents"] if a.get("readOnly")}
     assert read_only == set(_READ_ONLY)
     assert config["project"]["key"] == "HOME"
