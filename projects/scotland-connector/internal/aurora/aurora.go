@@ -228,6 +228,19 @@ func Assess(s *Snapshot, lat, lon float64, at, now time.Time) Assessment {
 	}
 	n := s.NOAA
 	a.NOAA = &NOAATiming{n.ObservedAt, n.ForecastAt, n.CollectedAt, n.CollectedAt.Add(NOAAMaxAge), "forecast instant only; no upstream valid-until supplied", n.ForecastAt.Equal(n.ObservedAt)}
+	var site *Site
+	siteDistance := math.Inf(1)
+	for i := range s.Sites {
+		p := &s.Sites[i]
+		d := stars.DistanceKm(lat, lon, *p.Lat, *p.Lon)
+		if d < siteDistance {
+			siteDistance = d
+			site = p
+		}
+	}
+	if site != nil {
+		a.SiteID, a.SiteLat, a.SiteLon, a.DistanceKm = site.ID, site.Lat, site.Lon, &siteDistance
+	}
 	if s.CreatedAt.After(now) || !fresh(n.CollectedAt, now, NOAAMaxAge) || !fresh(n.ObservedAt, now, ObservationMaxAge) || at.Before(now) || at.After(now.Add(2*time.Hour)) || !at.Equal(n.ForecastAt) {
 		a.Evidence["noaa"] = InputEvidence{"unknown", "stale/future input or requested time outside the forecast instant"}
 		return a
@@ -252,21 +265,10 @@ func Assess(s *Snapshot, lat, lon float64, at, now time.Time) Assessment {
 		return a
 	}
 	a.Evidence["noaa"] = InputEvidence{"supported", "nearest OVATION cell, not local sighting probability"}
-	var site *Site
-	best = math.Inf(1)
-	for i := range s.Sites {
-		p := &s.Sites[i]
-		d := stars.DistanceKm(lat, lon, *p.Lat, *p.Lon)
-		if d < best {
-			best = d
-			site = p
-		}
-	}
-	if site == nil || best > 1 {
+	if site == nil || siteDistance > 1 {
 		a.Why = "no supported site within 1 km"
 		return a
 	}
-	a.SiteID, a.SiteLat, a.SiteLon, a.DistanceKm = site.ID, site.Lat, site.Lon, &best
 	a.Weather, a.Terrain = &site.Weather, site.Terrain
 	w := site.Weather
 	if fresh(w.CollectedAt, now, METMaxAge) && fresh(w.IssuedAt, now, METIssueMaxAge) {

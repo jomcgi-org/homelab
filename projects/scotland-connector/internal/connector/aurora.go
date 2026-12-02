@@ -9,7 +9,7 @@ import (
 type AuroraParams struct {
 	Lat *float64 `json:"lat"`
 	Lon *float64 `json:"lon"`
-	At  string   `json:"at"`
+	At  *string  `json:"at"`
 }
 
 // Aurora returns an explained heuristic at the requested instant. Unlike plan,
@@ -19,17 +19,23 @@ func (s *Service) Aurora(p AuroraParams) (*Envelope, error) {
 	if _, _, err := coordinates(p.Lat, p.Lon); err != nil {
 		return nil, err
 	}
-	if len(p.At) > 40 {
-		return nil, &ParamError{"at", "RFC3339 timestamp required"}
-	}
-	at, err := time.Parse(time.RFC3339, p.At)
-	if err != nil {
-		return nil, &ParamError{"at", "RFC3339 timestamp with timezone required"}
-	}
 	now := s.Now().UTC()
 	var ds *aurora.Snapshot
 	if s.AuroraData != nil {
 		ds = s.AuroraData.Current()
+	}
+	at := now
+	if p.At != nil {
+		if len(*p.At) > 40 {
+			return nil, &ParamError{"at", "RFC3339 timestamp required"}
+		}
+		parsed, err := time.Parse(time.RFC3339, *p.At)
+		if err != nil {
+			return nil, &ParamError{"at", "RFC3339 timestamp with timezone required"}
+		}
+		at = parsed
+	} else if ds != nil {
+		at = ds.NOAA.ForecastAt
 	}
 	a := aurora.Assess(ds, *p.Lat, *p.Lon, at.UTC(), now)
 	m := s.meta(nil, nil, now, []Source{

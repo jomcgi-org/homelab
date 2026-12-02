@@ -278,8 +278,10 @@ caching. Check responses always use `no-store`.
 
 ## Near-term aurora
 
-`aurora` (MCP) and `GET /v1/aurora?lat=...&lon=...&at=...` share one
-snapshot-only engine. Supply coordinates and an RFC3339 timestamp with timezone.
+`aurora` (MCP) and `GET /v1/aurora?lat=...&lon=...` share one
+snapshot-only engine. Supply coordinates. Omit `at` to assess at the snapshot’s `forecast_at`,
+or supply an RFC3339 timestamp with timezone. Outside the 1 km radius,
+the unknown answer includes the nearest site ID, coordinates and distance.
 The assessment returns `go`, `marginal`, `no` or `unknown`, with per-input
 evidence and source times. When optional aurora support is off or its
 snapshot is unavailable, the verdict is `unknown`; plan, check and readiness keep their existing rules.
@@ -289,8 +291,7 @@ longitude/latitude intensity grid. Its usual 30 to 90 minute lead varies with
 solar-wind travel time. The current-Kp fallback can have no lead. The JSON
 does not identify that forcing mode or supply a valid-until timestamp. This
 version supports the exact forecast instant only, with requests between now
-and two hours ahead. Callers can read `noaa.forecast_at` from an unknown answer
-and ask for that instant. An equal observation/forecast timestamp is reported
+and two hours ahead. An equal observation/forecast timestamp is reported
 as `no_lead`; this alone does not identify the fallback mode.
 
 Application freshness limits are separate: NOAA collection under 20 minutes,

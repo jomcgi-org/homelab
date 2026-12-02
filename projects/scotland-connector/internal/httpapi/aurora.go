@@ -22,7 +22,10 @@ func (h *Handler) aurora(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Lat, err = floatParam(q.Get("lat"), "lat", err)
 	p.Lon, err = floatParam(q.Get("lon"), "lon", err)
-	p.At = q.Get("at")
+	if q.Has("at") {
+		at := q.Get("at")
+		p.At = &at
+	}
 	var env *connector.Envelope
 	if err == nil {
 		env, err = h.svc.Aurora(p)
