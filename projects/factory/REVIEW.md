@@ -13,8 +13,9 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   runs. Name what changes from the chart and values diff, and check the PR
   says the same. Review the normalized Helm diff against the base. To accept
   that exact render, put `Factory-Render: <sha256>` in the head commit's
-  trailer block before Activation. PR CI reports the digest and writes the
-  lock only when the digest matches. The new head runs the lock test.
+  trailer block before Activation. CI repairs a stale file directly when the render
+  matches the merge base’s lock and the head has no render trailer. For a
+  changed render, the factory worker reviews the diff and records its digest. The new head runs the lock test.
 - **Connector state.** Every new external call checks the writer epoch
   first, records its attempt before sending and is idempotent by message ID.
   A new itsaplan or GitHub read on the dispatch path treats 401 and 403 as

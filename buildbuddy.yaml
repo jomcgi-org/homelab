@@ -144,10 +144,10 @@ actions:
               if [ "$#" -gt 0 ]; then
                 git add -- "$@"
               fi
-              # Carry render acceptance and assessment in order. Preserve the
-              # entire Activation suffix so invalid or duplicate trailers stay visible.
-              trailers=$(git log -1 --format=%B | awk 'BEGIN { RS = "" } { last = $0 } END { print last }' |
-                awk '/^Activation:/ { suffix = 1 } suffix || /^(Factory-Render|Assess):/ { print }')
+              # Preserve the complete final trailer paragraph, including mixed-case
+              # duplicates and continuation lines. Git parses acceptance on the new head.
+              trailers=$(git log -1 --format=%b | awk 'BEGIN { RS = "" } { last = $0 }
+                END { if (tolower(last) ~ /(^|\n)(factory-render|assess|activation)[[:blank:]]*:/) print last }')
               if [ -n "$trailers" ]; then
                 git commit -m "$format_commit_subject" -m "$trailers"
               else
@@ -203,6 +203,10 @@ actions:
             lock="$factory_dir/deploy/render.sha256"
             if [ "$(cat "$lock")" != "$digest" ]; then
               accepted=$(git log -1 --format='%(trailers:key=Factory-Render,valueonly)')
+              # A stale file can disagree with an unchanged, already accepted render.
+              if [ -z "$accepted" ]; then
+                accepted=$(git show "$base_ref:projects/factory/deploy/render.sha256")
+              fi
               if [ "$accepted" != "$digest" ]; then
                 echo "Review the normalized render diff. To accept it, add Factory-Render: $digest to the head commit trailers."
                 exit 1

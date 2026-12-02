@@ -780,7 +780,7 @@ fi
 
 if [[ -s "$format_body" ]]; then
 	real_git=$(command -v git)
-	graph_trailers=$(printf 'Factory-Render: %064d\nAssess: 3d issue\nActivation: none' 1)
+	graph_trailers=$(printf 'Factory-Render: %064d\nfactory-render: %064d\nAssess: 3d issue\nActivation: none' 1 2)
 	for scenario in new-package tracked-change clean queue main generator-failure existing-untracked; do
 		graph_root="$TMP/graph-$scenario"
 		mkdir -p "$graph_root/work"
@@ -882,6 +882,51 @@ if [[ -s "$format_body" ]]; then
 			;;
 		esac
 	done
+fi
+
+# Exercise a stale-only PR with no acceptance trailer against a local remote.
+repair_root="$TMP/stale-render"
+mkdir -p "$repair_root"
+awk '/# Repair stale locks on writable PR heads/ { capture = 1 }
+    capture { sub(/^          /, ""); print }
+    capture && /^fi$/ { exit }' "$BUILD_BUDDY" >"$repair_root/repair.sh"
+set +e
+(
+	set -e
+	cd "$repair_root"
+	git init -q --bare upstream.git
+	git init -q -b feature work
+	cd work
+	git config user.name author
+	git config user.email author@example.invalid
+	git remote add origin ../upstream.git
+	lock=projects/factory/deploy/render.sha256
+	mkdir -p "${lock%/*}"
+	bazel() { echo 'rendered manifest'; }
+	bazel | sha256sum | cut -d' ' -f1 >"$lock"
+	git add "$lock"
+	git commit -qm base
+	base_ref=$(git rev-parse HEAD)
+	echo stale >"$lock"
+	git commit -qam 'stale lock'
+	git push -q origin feature
+	git() {
+		if [[ "$1 $2" == 'remote set-url' ]]; then return 0; fi
+		command git "$@"
+	}
+	ON_MAIN=false GIT_BRANCH=feature GIT_PR_NUMBER=0 GHCR_TOKEN=fixture
+	source "$format_body"
+	GIT_PR_NUMBER=1
+	source "$repair_root/repair.sh"
+) >"$repair_root/output" 2>&1
+repair_rc=$?
+set -e
+if [[ "$repair_rc" == 1 ]] &&
+	[[ $(git --git-dir="$repair_root/upstream.git" log -1 --format=%s feature) == "chore(factory): refresh render lock" ]] &&
+	git -C "$repair_root/work" diff --quiet HEAD~2 HEAD -- projects/factory/deploy/render.sha256; then
+	pass stale_render_repaired_without_trailer
+else
+	fail stale_render_repaired_without_trailer "expected CI to push the base render digest: $(cat "$repair_root/output")"
 fi
 
 # Run the entire production workflow, including commands after formatting.
