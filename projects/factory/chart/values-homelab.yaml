@@ -881,6 +881,11 @@ observe:
   buildbuddy:
     enabled: true
 
+# The fallback pr-checks trigger (HOME-1370). Joe chose to turn it on on
+# 2026-12-02: https://github.com/jomcgi-org/homelab/pull/9186#issuecomment-7361101768
+ciKick:
+  enabled: true
+
 semgrepSync:
   enabled: true
 
