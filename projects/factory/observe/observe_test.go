@@ -305,10 +305,13 @@ func TestRolloutWithKargoStage(t *testing.T) {
 	}
 }
 
-type fakeVerifier struct{ err error }
+type fakeVerifier struct {
+	err      error
+	atespace string
+}
 
 func (f fakeVerifier) Verify(context.Context, string) (actorjwt.Identity, error) {
-	return actorjwt.Identity{Subject: "actor"}, f.err
+	return actorjwt.Identity{Subject: "actor", Atespace: f.atespace}, f.err
 }
 
 func call(t *testing.T, h *Handler, auth, body string) (int, map[string]any) {
@@ -360,6 +363,32 @@ func TestHandlerAuthAndTools(t *testing.T) {
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"alerts","arguments":{"typo":1}}}`)
 	if out["result"].(map[string]any)["isError"] != true {
 		t.Errorf("unknown argument accepted: %v", out)
+	}
+}
+
+func TestLimitedAtespaceUsesOnlyItsTools(t *testing.T) {
+	r, _ := newReader(t, map[string]string{
+		"/api/v1/alerts": `{"status":"success","data":{"alerts":[]}}`,
+	})
+	r.CI = &CI{APIURL: "https://bb.invalid", KeyFile: "/nonexistent"}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	limits := map[string][]string{"factory-r-homelab": {"ci_log"}}
+	coder := &Handler{Reader: r, Verifier: fakeVerifier{atespace: "factory-r-homelab"}, Log: log, Limits: limits}
+	_, out := call(t, coder, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	tools := out["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "ci_log" {
+		t.Errorf("coder tools = %v, want only ci_log", tools)
+	}
+	_, out = call(t, coder, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)
+	res := out["result"].(map[string]any)
+	if res["isError"] != true || !strings.Contains(res["content"].([]any)[0].(map[string]any)["text"].(string), "Unknown tool") {
+		t.Errorf("coder called alerts: %v", res)
+	}
+	// Another atespace is not limited.
+	bosun := &Handler{Reader: r, Verifier: fakeVerifier{atespace: "discord-x"}, Log: log, Limits: limits}
+	_, out = call(t, bosun, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+	if n := len(out["result"].(map[string]any)["tools"].([]any)); n != len(ToolNames)-1 {
+		t.Errorf("unlimited tools = %d, want %d", n, len(ToolNames)-1)
 	}
 }
 

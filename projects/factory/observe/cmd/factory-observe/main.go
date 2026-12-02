@@ -55,6 +55,20 @@ func run(log *slog.Logger) error {
 		// An empty list would admit every atespace's actors.
 		return errorString("ACTOR_JWT_ATESPACES is required")
 	}
+	// Coder atespaces may use ci_log and no other tool.
+	limits := map[string][]string{}
+	for _, a := range list("CI_LOG_ATESPACES") {
+		for _, full := range atespaces {
+			if a == full {
+				return errorString("CI_LOG_ATESPACES must not repeat an ACTOR_JWT_ATESPACES entry")
+			}
+		}
+		limits[a] = []string{"ci_log"}
+	}
+	admitted := atespaces
+	for a := range limits {
+		admitted = append(admitted, a)
+	}
 	namespaces := list("OBSERVE_NAMESPACES")
 	if len(namespaces) == 0 {
 		return errorString("OBSERVE_NAMESPACES is required")
@@ -82,7 +96,7 @@ func run(log *slog.Logger) error {
 		Issuer:           os.Getenv("ACTOR_JWT_ISSUER"),
 		Audience:         os.Getenv("ACTOR_JWT_AUDIENCE"),
 		CAFile:           os.Getenv("ACTOR_JWT_CA_FILE"),
-		AllowedAtespaces: atespaces,
+		AllowedAtespaces: admitted,
 		Logger:           log,
 	})
 	if err != nil {
@@ -116,7 +130,7 @@ func run(log *slog.Logger) error {
 		reader.CI = &observe.CI{APIURL: apiURL, KeyFile: keyFile, Client: &http.Client{Timeout: 30 * time.Second}}
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log})
+	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log, Limits: limits})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -131,7 +145,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "prometheus", promURL, "triage", reader.TriageDB != nil, "ci_log", reader.CI != nil)
+	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "ci_log_atespaces", list("CI_LOG_ATESPACES"), "prometheus", promURL, "triage", reader.TriageDB != nil, "ci_log", reader.CI != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}

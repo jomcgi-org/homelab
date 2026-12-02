@@ -11,7 +11,8 @@ is set; it uses connector.buildbuddy's host and 1Password item, and only
 this pod and the connector mount the key.
 
 Callers are the actors of the routed server agents and of the gloves-off
-agent (toolsFrom), as for bosun-history. Substrate's egress gateway injects
+agent (toolsFrom), as for bosun-history, and the coders of repositories
+with ciLog set, which may call ci_log only (CI_LOG_ATESPACES). Substrate's egress gateway injects
 an actor JWT with audience factory-observe; the service verifies it against
 the issuer's keys and admits only those atespaces.
 
@@ -44,6 +45,18 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- $bb = .Values.connector.buildbuddy | default dict }}
 {{- if or (not $bb.host) (not $bb.itemPath) }}
 {{- fail "observe.buildbuddy.enabled needs connector.buildbuddy.host and itemPath" }}
+{{- end }}
+{{- end }}
+{{- /* Coder atespaces with repositories[].ciLog may call ci_log only. */}}
+{{- $ciLog := list }}
+{{- if $bb }}
+{{- range $r := .Values.repositories }}
+{{- if $r.ciLog }}
+{{- if has $r.namespace $atespaces }}
+{{- fail (printf "repositories %s: a ciLog namespace must not be a Discord tool atespace" $r.name) }}
+{{- end }}
+{{- $ciLog = append $ciLog $r.namespace }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if $atespaces }}
@@ -210,6 +223,10 @@ spec:
               value: /run/substrate-servicedns/trust-bundle.pem
             - name: ACTOR_JWT_ATESPACES
               value: {{ join "," $atespaces | quote }}
+            {{- if $ciLog }}
+            - name: CI_LOG_ATESPACES
+              value: {{ join "," ($ciLog | uniq | sortAlpha) | quote }}
+            {{- end }}
             - name: TRIAGE_DATABASE_URL
               valueFrom:
                 secretKeyRef:

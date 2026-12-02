@@ -446,6 +446,10 @@ agents:
 # endpoint (projects/hindsight) as RemoteMCPServer `memory`,
 # limited to `tools`, and adds files/memory-prompt.txt to its prompt. The
 # Secret must exist first: kagent rejects the Agent while it is missing.
+# Optional ciLog: true binds the coder to factory-observe as RemoteMCPServer
+# `observe` with an actor JWT and the ci_log tool only (HOME-566). The
+# server admits the binding's atespace for ci_log alone. Needs
+# observe.enabled, discord.bridge.enabled and observe.buildbuddy.enabled.
 # Omit codexCodeMode for ordinary bindings. Explicit false and true select
 # direct and code mode respectively on the same published trial image.
 # mcpServers:

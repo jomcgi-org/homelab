@@ -27,6 +27,13 @@
 {{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (list "recall")) }}
 {{- end }}
 {{- $servers = concat $servers ($r.mcpServers | default list) }}
+{{- if and .coder $r.ciLog }}
+{{- if not (and $.Values.observe.enabled $.Values.discord.bridge.enabled ($.Values.observe.buildbuddy | default dict).enabled) }}
+{{- fail "repositories[].ciLog needs observe.enabled, discord.bridge.enabled and observe.buildbuddy.enabled" }}
+{{- end }}
+{{- /* factory-observe admits this atespace for ci_log only (CI_LOG_ATESPACES). */}}
+{{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" (list "ci_log")) }}
+{{- end }}
 {{- $names := dict }}
 ---
 # Kept: deleting it would take the Agent's WorkerPool and the git token with
@@ -67,7 +74,7 @@ automountServiceAccountToken: false
 {{- if has "github-git" $a.egress }}{{- $secrets = append $secrets "github-git" }}{{- end }}
 {{- range $server := $servers }}
 {{- if eq $server.secret "hindsight-mcp" }}{{ fail "the legacy hindsight-mcp credential is unavailable to this binding" }}{{ end }}
-{{- $secrets = append $secrets $server.secret }}
+{{- with $server.secret }}{{- $secrets = append $secrets . }}{{- end }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -297,12 +304,19 @@ spec:
   description: {{ printf "%s for %s/%s" (ternary "Hindsight memory" $server.name (not (empty $server.hindsight))) $r.owner $r.repo | quote }}
   url: {{ $server.url | quote }}
   protocol: STREAMABLE_HTTP
+  {{- with $server.actorJwt }}
+  # The gateway injects an actor JWT for these audiences.
+  actorJwt:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $server.secret }}
   headersFrom:
     - name: Authorization
       valueFrom:
         type: Secret
-        name: {{ $server.secret | quote }}
+        name: {{ . | quote }}
         key: token
+  {{- end }}
 {{- end }}
 {{- $ctx := . }}
 {{- $arms := list (dict "name" "control" "model" $a.model) }}

@@ -1285,6 +1285,11 @@
             "description": "Opt in to the homelab Alpine bootstrap and public download origins for this coding binding.",
             "enum": ["homelab"]
           },
+          "ciLog": {
+            "description": "Bind factory-observe's ci_log tool to this coder with an actor JWT. Needs observe.buildbuddy.enabled.",
+            "type": "boolean",
+            "default": false
+          },
           "mcpServers": {
             "type": "array",
             "default": [],
