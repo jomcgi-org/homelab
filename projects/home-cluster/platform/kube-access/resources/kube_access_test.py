@@ -484,9 +484,9 @@ def test_site_preview_port_forward(subject, verb, resource, name, namespace, all
     assert _allows(subject, verb, resource, name, namespace) == allowed
 
 
-# Read-only alert state through the API server's service proxy, for the
-# node session alone. The proxied POST to Alertmanager's silences authorizes
-# as create, so it stays denied.
+# Read-only alert state through the API server's Prometheus service proxy,
+# for the node session alone. A proxied POST authorizes as create, so it
+# stays denied. Alertmanager accepts writes and gets no proxy.
 def test_alert_proxy_role():
     (role,) = [
         d
@@ -497,12 +497,7 @@ def test_alert_proxy_role():
         {
             "apiGroups": [""],
             "resources": ["services/proxy"],
-            "resourceNames": [
-                "alertmanager",
-                "alertmanager:9093",
-                "prometheus",
-                "prometheus:9090",
-            ],
+            "resourceNames": ["prometheus", "prometheus:9090"],
             "verbs": ["get"],
         }
     ]
@@ -517,18 +512,19 @@ def test_alert_proxy_role():
 @pytest.mark.parametrize(
     "subject,verb,name,namespace,allowed",
     [
-        (NODE_SESSION["name"], "get", "alertmanager:9093", "prometheus", True),
         (NODE_SESSION["name"], "get", "prometheus:9090", "prometheus", True),
-        (NODE_SESSION["name"], "get", "alertmanager", "prometheus", True),
-        (NODE_SESSION["name"], "create", "alertmanager:9093", "prometheus", False),
-        (NODE_SESSION["name"], "update", "alertmanager:9093", "prometheus", False),
-        (NODE_SESSION["name"], "patch", "alertmanager:9093", "prometheus", False),
-        (NODE_SESSION["name"], "delete", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "get", "prometheus", "prometheus", True),
         (NODE_SESSION["name"], "create", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "update", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "patch", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "delete", "prometheus:9090", "prometheus", False),
+        (NODE_SESSION["name"], "get", "alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "get", "alertmanager", "prometheus", False),
+        (NODE_SESSION["name"], "create", "alertmanager:9093", "prometheus", False),
         (NODE_SESSION["name"], "get", "alert-relay:8080", "prometheus", False),
-        (NODE_SESSION["name"], "get", "https:alertmanager:9093", "prometheus", False),
+        (NODE_SESSION["name"], "get", "https:prometheus:9090", "prometheus", False),
         (NODE_SESSION["name"], "get", "prometheus:9090", "factory", False),
-        (SESSIONS, "get", "alertmanager:9093", "prometheus", False),
+        (SESSIONS, "get", "prometheus:9090", "prometheus", False),
     ],
 )
 def test_alert_proxy_requests(subject, verb, name, namespace, allowed):

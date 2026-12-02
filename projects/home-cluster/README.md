@@ -462,8 +462,9 @@ Node-1 operator sessions use the local k3s API. The node-1 helper asks k3s
 for a ten-minute token for `kube-system/factory-node1-sessions`, then returns
 the token and its expiry to kubectl. The account reuses the
 `factory-sessions` roles. Its grants cover cluster reads, the tracker
-relay, the named tracker Secret and read-only alert state. The helper uses the root-only k3s
-kubeconfig with a fixed TokenRequest and takes no arguments. The kubeconfig in
+relay, the named tracker Secret and read-only Prometheus queries. The
+helper uses the root-only k3s kubeconfig with a fixed TokenRequest and
+takes no arguments. The kubeconfig in
 `nodes/factory-session-kubeconfig.yaml` runs the helper through a privileged
 wrapper.
 [Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-710#comment-9315)
@@ -488,18 +489,27 @@ previous `~/.kube/factory-sessions.yaml` outside the repo and link that path
 to `/etc/factory/kube-session.yaml`. Refresh the CA copy
 after a k3s server CA rotation.
 
-The node session reads live alert state through the API server's service
-proxy. Its Role in namespace `prometheus` grants only `get` on
-`services/proxy` for the `alertmanager` and `prometheus` Services. The API
-server authorizes a proxied POST as `create`, so writes such as a new
-silence are forbidden. No port-forward or exec is granted
+The node session reads live alert state from Prometheus through the API
+server's service proxy. Its Role in namespace `prometheus` grants only `get`
+on `services/proxy` for the `prometheus` Service. The API server authorizes a
+proxied POST as `create`, so it is forbidden. Alertmanager gets no proxy: it
+accepts writes such as silences. No port-forward or exec is granted
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
+
+The Prometheus network policy admits the `kube-apiserver` entity on 9090. The
+API server runs on each node's host network, and Cilium cannot tell it from
+other host processes. So every node host process, the node session included,
+can reach Prometheus on 9090 directly, without RBAC. This is acceptable only
+because Prometheus has no write endpoint: the args in
+`platform/prometheus/resources/prometheus.yaml` have no admin API, lifecycle,
+remote-write receiver or OTLP receiver flag.
+`read_only_surface_test.py` fails if one is added, or if Alertmanager's policy
+admits a host peer.
 
 ```sh
 export KUBECONFIG=~/.kube/factory-sessions.yaml
-# Active alerts in Alertmanager.
-kubectl get --raw '/api/v1/namespaces/prometheus/services/alertmanager:9093/proxy/api/v2/alerts'
-# Pending and firing alerts in Prometheus.
+# Pending and firing alerts.
+kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/alerts'
 kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=ALERTS'
 # Any PromQL query; URL-encode the expression.
 kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=up%7Bjob%3D%22kube-state-metrics%22%7D'
@@ -509,7 +519,7 @@ To check the grant, name the subresource. `kubectl auth can-i get
 services/proxy` reads `proxy` as an object name and checks `get services`:
 
 ```sh
-kubectl auth can-i get services/alertmanager:9093 --subresource=proxy -n prometheus
+kubectl auth can-i get services/prometheus:9090 --subresource=proxy -n prometheus
 ```
 
 To revert, prepare a sessions kubeconfig from the

@@ -1,8 +1,8 @@
 # The prometheus namespace's allowlist under the cluster-wide default-deny
 # (projects/home-cluster/platform/network-policy/). Prometheus reaches each target
 # on its metrics port only; scrape-ingress.yaml admits it at the other end.
-# Operators query through Grafana; the node session reads through the API
-# server's service proxy. Prometheus sends alerts to Alertmanager, which
+# Operators query through Grafana; the node session reads Prometheus through
+# the API server's service proxy. Prometheus sends alerts to Alertmanager, which
 # posts them to Discord.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -50,8 +50,14 @@ spec:
               protocol: TCP
     # The API server's service proxy, for the node session's read-only alert
     # checks (projects/home-cluster/platform/kube-access/resources/sessions.yaml).
-    # Only the kube-apiserver entity: a host or remote-node peer would let any
-    # host process skip RBAC and write to Alertmanager directly.
+    # The API server runs on every node's host network, and Cilium cannot
+    # tell its traffic from other host processes there. So every node host
+    # process can reach 9090 directly, without RBAC. This is acceptable only
+    # because Prometheus has no write endpoint: prometheus.yaml passes no
+    # --web.enable-admin-api, --web.enable-lifecycle,
+    # --web.enable-remote-write-receiver or --web.enable-otlp-receiver flag,
+    # and read_only_surface_test.py fails if one is added. Alertmanager
+    # accepts writes, so it admits no such peer.
     - fromEntities: [kube-apiserver]
       toPorts:
         - ports:
@@ -235,12 +241,6 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-semgrep-sync
-      toPorts:
-        - ports:
-            - port: "9093"
-              protocol: TCP
-    # The API server's service proxy; see the prometheus policy above.
-    - fromEntities: [kube-apiserver]
       toPorts:
         - ports:
             - port: "9093"
