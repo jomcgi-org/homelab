@@ -1616,7 +1616,7 @@ func (e *Engine) recutPrompt(ctx context.Context, wi *store.WorkItem, b *Binding
 	if review != nil {
 		fmt.Fprintf(&s, "\n### Feedback on the closed PR\n\nCheck %q concluded %s (%s): %s\n\n%s\n",
 			review.Name, review.Conclusion, review.URL, review.Title, clip(review.Summary, maxCheckFeedback))
-		if review.Status == "completed" && failedConclusion(review.Conclusion) && reviewerGoal(&b.Review, *review, wi.IssueKey) {
+		if review.Status == "completed" && reviewerGoal(&b.Review, *review, wi.IssueKey) {
 			g, err := e.goalReasons(ctx, b, wi, pr, review.HeadSHA)
 			if err != nil {
 				return "", err
