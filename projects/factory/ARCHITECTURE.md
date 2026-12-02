@@ -348,7 +348,8 @@ records how they relate and routes results and feedback between them.
    the itsaplan PR confirms the operator's cancel action.
 8. **kagent speaks A2A v1.0.** [V] The gateway at
    `/agents/{namespace}/{name}` takes JSON-RPC methods `SendMessage`,
-   `GetTask`, `ListTasks` and `CancelTask`, requires the `A2A-Version: 1.0`
+   `GetTask`, `ListTasks` and `CancelTask`, and `SubscribeToTask` as
+   Server-Sent Events that end with the settled task. It requires the `A2A-Version: 1.0`
    header, and uses `TASK_STATE_*` and `ROLE_USER` values. `SessionService`
    is gRPC only, served as h2c on the controller's `:8083` listener.
 9. **kagent accepts a task-opening message once per session.** [V] A

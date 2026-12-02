@@ -109,6 +109,11 @@ func awaitAnswer(ctx context.Context, a *kagent.A2A, agent kagent.AgentRef, task
 		}
 		task = next
 	}
+	return settledAnswer(ctx, task)
+}
+
+// settledAnswer returns a settled task's answer, or its failure.
+func settledAnswer(ctx context.Context, task *kagent.Task) (string, error) {
 	if r, ok := ctx.Value(turnRecordKey{}).(*turnRecord); ok {
 		r.readTask(task)
 	}

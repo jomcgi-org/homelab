@@ -88,6 +88,8 @@ func wireServerAgents(log *slog.Logger, b *discord.Bridge, a2a *kagent.A2A, sess
 				Agent:    agent,
 				Epoch:    epoch.Epoch,
 				Log:      log,
+				// Hermes streams its answer; the bridge shows it live.
+				Stream: true,
 			}
 			clients[agent] = c
 		}
@@ -109,6 +111,8 @@ func wireUnsafe(log *slog.Logger, b *discord.Bridge, a2a *kagent.A2A, sessions *
 		Sessions:  sessions,
 		Agent:     u.Agent,
 		RequestID: discord.UnsafeRequestID,
+		Log:       log,
+		Stream:    true,
 	}
 	// A fresh session per offer line, deleted after it (discord/offer.go).
 	b.OfferWriter = &discord.Kagent{A2A: a2a, Sessions: sessions, Agent: u.Agent, Timeout: time.Minute, Log: log}

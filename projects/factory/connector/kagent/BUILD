@@ -8,6 +8,7 @@ go_library(
         "metadata.go",
         "session.go",
         "status.go",
+        "stream.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/kagent",
     visibility = ["//visibility:public"],
@@ -31,6 +32,7 @@ go_test(
         "identity_test.go",
         "metadata_test.go",
         "status_test.go",
+        "stream_test.go",
     ],
     embed = [":kagent"],
     deps = [
