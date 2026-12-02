@@ -12,12 +12,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 )
 
 type alert struct {
+	Fingerprint         string
 	Status              string
 	Labels, Annotations map[string]string
 	StartsAt, EndsAt    time.Time
@@ -122,11 +126,14 @@ func message(a alert, graph bool) embed {
 }
 
 type relay struct {
-	client                  *http.Client
-	prometheus, webhookFile string
+	mu                       sync.Mutex
+	delivered                map[deliveryKey]time.Time
+	success, failed, skipped atomic.Uint64
+	client                   *http.Client
+	prometheus, webhookFile  string
 }
 
-func (r relay) deliver(ctx context.Context, a alert) error {
+func (r *relay) deliver(ctx context.Context, a alert) error {
 	var png []byte
 	if a.Status != "resolved" && a.Annotations["graph"] != "" {
 		var err error
@@ -161,23 +168,84 @@ func (r relay) deliver(ctx context.Context, a alert) error {
 	if err != nil {
 		return errors.New("cannot read Discord webhook file")
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSpace(string(webhook)), &body)
-	if err != nil {
-		return errors.New("invalid Discord URL")
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSpace(string(webhook)), bytes.NewReader(body.Bytes()))
+		if err != nil {
+			return errors.New("invalid Discord URL")
+		}
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		resp, err := r.client.Do(req)
+		if err != nil {
+			return errors.New("Discord request failed")
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < 3 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(retryDelay(resp.Header.Get("Retry-After"))):
+				continue
+			}
+		}
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("Discord returned %d", resp.StatusCode)
+		}
+		return nil
 	}
-	req.Header.Set("Content-Type", w.FormDataContentType())
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return errors.New("Discord request failed")
+}
+
+func retryDelay(header string) time.Duration {
+	if seconds, err := strconv.ParseFloat(header, 64); err == nil && seconds >= 0 {
+		return time.Duration(min(seconds, 10) * float64(time.Second))
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("Discord returned %d", resp.StatusCode)
+	if until, err := http.ParseTime(header); err == nil {
+		return min(max(time.Until(until), 0), 10*time.Second)
 	}
+	return time.Second
+}
+
+type deliveryKey struct {
+	fingerprint, status string
+	start               time.Time
+}
+
+func (r *relay) deliverOnce(ctx context.Context, a alert) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	for k, expiry := range r.delivered {
+		if !now.Before(expiry) {
+			delete(r.delivered, k)
+		}
+	}
+	key := deliveryKey{a.Fingerprint, a.Status, a.StartsAt.UTC()}
+	if _, ok := r.delivered[key]; ok {
+		r.skipped.Add(1)
+		return nil
+	}
+	if err := r.deliver(ctx, a); err != nil {
+		r.failed.Add(1)
+		return err
+	}
+	if a.Fingerprint != "" {
+		if r.delivered == nil {
+			r.delivered = make(map[deliveryKey]time.Time)
+		}
+		r.delivered[key] = time.Now().Add(15 * time.Minute)
+	}
+	r.success.Add(1)
 	return nil
 }
 
-func (r relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.URL.Path == "/metrics" && req.Method == "GET" {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		fmt.Fprintln(w, "# TYPE alert_relay_deliveries_total counter")
+		for outcome, count := range map[string]uint64{"delivered": r.success.Load(), "failed": r.failed.Load(), "skipped": r.skipped.Load()} {
+			fmt.Fprintf(w, "alert_relay_deliveries_total{outcome=%q} %d\n", outcome, count)
+		}
+		return
+	}
 	if req.Method != "POST" {
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "POST required", 405)
@@ -192,12 +260,16 @@ func (r relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "expected Alertmanager v4 webhook", 400)
 		return
 	}
+	failed := false
 	for _, a := range batch.Alerts {
-		if err := r.deliver(req.Context(), a); err != nil {
+		if err := r.deliverOnce(req.Context(), a); err != nil {
 			log.Print(err)
-			http.Error(w, "delivery failed", 502)
-			return
+			failed = true
 		}
+	}
+	if failed {
+		http.Error(w, "delivery failed", 502)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -207,7 +279,7 @@ func main() {
 	prom := flag.String("prometheus-url", "http://prometheus:9090", "Prometheus base URL")
 	file := flag.String("discord-webhook-file", "/etc/alertmanager/discord/webhook-url", "Discord webhook URL file")
 	flag.Parse()
-	r := relay{&http.Client{Timeout: 15 * time.Second}, *prom, *file}
-	server := http.Server{Addr: *addr, Handler: r, ReadHeaderTimeout: 5 * time.Second}
+	r := relay{client: &http.Client{Timeout: 15 * time.Second}, prometheus: *prom, webhookFile: *file}
+	server := http.Server{Addr: *addr, Handler: &r, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
