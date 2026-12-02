@@ -7,8 +7,16 @@ db_engine = "lmdb"
 # from the node's own copy instead of a full resync from its peers.
 metadata_auto_snapshot_interval = "24h"
 
-replication_factor = 3
-consistency_mode = "consistent"
+# Two copies of each object on three nodes, and a write quorum of one, so
+# reads and writes continue with one node down. `dangerous` lowers both
+# quorums to 1 (v2.5.0 src/rpc/replication_mode.rs): a read can miss a write
+# that reached only the other copy, and a write acknowledged by one node is
+# lost if that node fails before the second copy exists. Joe accepted this
+# on 2026-12-02 (HOME-1172). Never change these two values without the
+# migration in garage.yaml (layout-rf2): a node refuses to start when its
+# stored layout has another replication factor.
+replication_factor = 2
+consistency_mode = "dangerous"
 compression_level = 1
 
 rpc_bind_addr = "0.0.0.0:3901"

@@ -1,4 +1,5 @@
-# Garage v2.5.0: three nodes, one per k3s node, replication factor 3
+# Garage v2.5.0: three nodes, one per k3s node, replication factor 2 with
+# write quorum 1 (garage.toml)
 # (projects/home-cluster/README.md, "Object storage"). Plain manifests
 # rather than the upstream chart, which lives only in Garage's Git repository
 # (no published release to pin by digest) and generates its RPC secret with
@@ -109,7 +110,8 @@ metadata:
   name: garage
   namespace: garage
 spec:
-  # Writes need two of three replicas; drain one node at a time.
+  # Reads and writes need one live copy, and each object has two; drain one
+  # node at a time so that every object keeps a copy.
   maxUnavailable: 1
   selector:
     matchLabels:
@@ -155,6 +157,39 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 30
+      # The replication factor change of 2026-12-02 (HOME-1172), 3 to 2. A
+      # node refuses to start with a stored layout of another replication
+      # factor, and Garage has no in-place change: each node sets aside its
+      # layout once, and garage-init assigns a new one when all three run
+      # with an empty layout. Each node keeps its data and metadata; with
+      # replication factor 3 each held every object, so the new layout
+      # needs no copy, and each node deletes what it no longer owns.
+      initContainers:
+        - name: layout-rf2
+          image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
+          command:
+            - sh
+            - -euc
+            - |
+              cd /var/lib/garage/meta
+              if [ ! -e layout-rf2 ]; then
+                if [ -e cluster_layout ]; then mv cluster_layout cluster_layout.rf3; fi
+                touch layout-rf2
+              fi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: meta
+              mountPath: /var/lib/garage/meta
       containers:
         - name: garage
           image: docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5

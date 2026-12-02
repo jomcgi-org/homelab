@@ -576,7 +576,7 @@ for its issue. Before deleting a session its work item still records, the
 connector clears it from the work item, as operator recovery does. A run that
 resumes the work item then opens a new session with the issue brief.
 
-**Why.** Each session keeps a Substrate snapshot (about 340 MB, three
+**Why.** Each session keeps a Substrate snapshot (about 340 MB, two
 Garage copies) until it is deleted, and kagent's idle TTL is 7 days. On
 2026-11-16, 26 of 47 sessions were for done, stopped or replaced work
 (HOME-136). On 2026-12-02, sessions of work items waiting in review held

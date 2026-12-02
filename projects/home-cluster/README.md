@@ -533,9 +533,38 @@ Secret's data.
 garage-init never changes an existing layout. If a Garage pod loses its
 metadata volume, it comes back with a new node ID, and garage-init logs
 `WARNING: nodes without a role`. Replace the node from a Garage pod to get
-three-way replication back: `garage layout assign` the new node ID with the
+two-way replication back: `garage layout assign` the new node ID with the
 old node's zone and capacity, `garage layout remove` the old ID, then
 `garage layout apply` the next version.
+
+### Replication and consistency
+
+Garage keeps two copies of each object on three nodes, with consistency mode
+`dangerous`: reads and writes need one live copy. Joe chose this on
+2026-12-02 so that Garage keeps working with one node down
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)).
+Replication factor 3 kept a full copy on each node and filled the workstation node.
+
+| Mode on 3 nodes | Copies | Write quorum | Writes with one node down |
+| --- | --- | --- | --- |
+| RF 3 `consistent` (before) | 3 | 2 | yes |
+| RF 2 `consistent` or `degraded` | 2 | 2 | no |
+| RF 2 `dangerous` (now) | 2 | 1 | yes |
+
+The cost:
+
+- A read can return an old version or miss a new object until the second
+  copy arrives. Garage writes the second copy in the background.
+- A write that only one node acknowledged is lost if that node fails before
+  the second copy exists.
+- With two nodes down, objects whose two copies are both on those nodes are
+  unavailable.
+
+A change of replication factor needs a new layout: a node refuses to start
+with a stored layout of another factor. The `layout-rf2` init container
+(`garage.yaml`) moved each node's `cluster_layout` aside once, to
+`cluster_layout.rf3`, and garage-init applied a new layout when all three
+nodes ran. Each node kept its data, and deleted the copies it no longer owns.
 
 ## Postgres
 
