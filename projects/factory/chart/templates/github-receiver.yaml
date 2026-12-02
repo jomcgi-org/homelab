@@ -9,7 +9,7 @@ metadata:
   name: factory-review-webhook
   namespace: factory
 spec:
-  itemPath: {{ required "configure a signing-only review App item" $cfg.reviewSigningItemPath | quote }}
+  itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "configure a signing-only review App item" $cfg.reviewSigningItem) | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -45,7 +45,12 @@ spec:
             - name: DATABASE_URL
               valueFrom: {secretKeyRef: {name: factory-webhook-db, key: DATABASE_URL}}
             - name: REPOSITORY_IDS
-              value: {{ join "," $cfg.repositoryIds | quote }}
+              {{- /* Helm reads a bare YAML number as a float; print each ID as an integer. */}}
+              {{- $ids := list }}
+              {{- range $cfg.repositoryIds }}
+              {{- $ids = append $ids (int64 . | toString) }}
+              {{- end }}
+              value: {{ join "," $ids | quote }}
           volumeMounts:
             - {name: author, mountPath: /etc/factory-github-app, readOnly: true}
             - {name: review, mountPath: /etc/factory-review-github-app, readOnly: true}
