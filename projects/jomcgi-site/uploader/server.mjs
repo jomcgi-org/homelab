@@ -1,4 +1,3 @@
-import { createServer } from "node:http";
 import { mkdtemp, mkdir, writeFile, copyFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { execFile } from "node:child_process";
@@ -32,7 +31,12 @@ async function github(path, method = "GET", body) {
   return res.json();
 }
 
-async function publish(req, pr, sha) {
+export async function publish(
+  req,
+  pr,
+  sha,
+  { site = "/app/site", execute = run } = {},
+) {
   async function verify() {
     if (!trustedHead(await github("pulls/" + pr), sha))
       throw Error("untrusted head");
@@ -69,22 +73,22 @@ async function publish(req, pr, sha) {
         throw Error("missing fixture site");
     }
     for (const name of ["_headers", "_redirects"])
-      await copyFile("/app/site/web/dist/" + name, join(dist, name));
-    await copyFile("/app/site/wrangler.jsonc", join(cwd, "wrangler.jsonc"));
+      await copyFile(join(site, "web/dist", name), join(dist, name));
+    await copyFile(join(site, "wrangler.jsonc"), join(cwd, "wrangler.jsonc"));
     await verify();
     const suffix =
       "-jomcgi-site-dev." + env.WORKERS_SUBDOMAIN + ".workers.dev/";
-    const url = "https://pr-" + pr + suffix;
-    const probe = (headers, target = url) =>
+    const probe = (headers, target) =>
       fetch(target, {
         headers,
         redirect: "manual",
         signal: AbortSignal.timeout(15000),
       });
-    async function uploadAndCheck(directory, expectedIndex) {
-      const { stdout } = await run(
+    async function uploadAndCheck(directory, alias, expectedIndex) {
+      const url = "https://" + alias + suffix;
+      const { stdout } = await execute(
         "/app/projects/jomcgi-site/wrangler/wrangler",
-        ["versions", "upload", "--env", "dev", "--preview-alias", "pr-" + pr],
+        ["versions", "upload", "--env", "dev", "--preview-alias", alias],
         {
           cwd: directory,
           timeout: 180000,
@@ -118,16 +122,23 @@ async function publish(req, pr, sha) {
         )
           throw Error("preview content unconfirmed");
       }
+      return generated;
     }
     const canary = join(cwd, "canary");
     await mkdir(join(canary, "web/dist"), { recursive: true });
     await writeFile(join(canary, "web/dist/index.html"), "Access probe");
     await copyFile(join(cwd, "wrangler.jsonc"), join(canary, "wrangler.jsonc"));
+    let verifiedUrl;
     try {
-      await uploadAndCheck(canary, Buffer.from("Access probe"));
-      await verify();
       await uploadAndCheck(
+        canary,
+        "canary-pr-" + pr,
+        Buffer.from("Access probe"),
+      );
+      await verify();
+      verifiedUrl = await uploadAndCheck(
         cwd,
+        "pr-" + pr,
         Buffer.from(files.find(([path]) => path === "index.html")[1], "base64"),
       );
     } catch (error) {
@@ -163,7 +174,7 @@ async function publish(req, pr, sha) {
       throw error;
     }
     await verify();
-    const body = marker + "\nFixture preview for `" + sha + "`: " + url;
+    const body = marker + "\nFixture preview for `" + sha + "`: " + verifiedUrl;
     for (let page = 1; ; page++) {
       const comments = await github(
         "issues/" + pr + "/comments?per_page=100&page=" + page,
@@ -179,19 +190,3 @@ async function publish(req, pr, sha) {
     await rm(cwd, { recursive: true, force: true });
   }
 }
-
-let busy = false;
-createServer(async (req, res) => {
-  const match = /^\/([1-9][0-9]{0,9})\/([0-9a-f]{40})$/.exec(req.url);
-  if (!match || req.method !== "POST") return res.writeHead(404).end();
-  if (busy) return res.writeHead(409).end();
-  busy = true;
-  try {
-    await publish(req, match[1], match[2]);
-    res.writeHead(204).end();
-  } catch {
-    res.writeHead(422).end("Upload or verification failed");
-  } finally {
-    busy = false;
-  }
-}).listen(8787, "127.0.0.1");

@@ -30,6 +30,11 @@ cat >"$work/bin/wrangler" <<'STUB'
 #!/usr/bin/env bash
 set -o errexit -o nounset
 echo "wrangler $*" >>"$CALLS"
+if [[ "$1" == versions ]]; then
+	test -f "$PWD/web/dist/data/stars/latest.json"
+	if [[ "$2" == upload ]]; then echo "Worker Version ID: 00000000-0000-0000-0000-000000000001"; fi
+	exit 0
+fi
 # The snapshot's data must be in the copy being deployed.
 test -f "$(dirname "$3")/web/dist/data/stars/latest.json" || {
 	echo "no snapshot data in $(dirname "$3")" >&2
@@ -256,4 +261,13 @@ fi
 	echo "deployed after a failed snapshot"
 	exit 1
 }
+
+# Neither the sync hook nor refresh may reconcile subdomain triggers after withdrawal.
+for mode in refresh sync; do
+	reset
+	run env STAGE=dev MODE="$mode" DEV_VERSION_DEPLOY=true
+	expected="wrangler versions upload --env dev $M
+wrangler versions deploy 00000000-0000-0000-0000-000000000001@100% --env dev --yes $M"
+	[[ "$(grep '^wrangler ' "$work/calls")" == "$expected" ]]
+done
 echo "PASS"

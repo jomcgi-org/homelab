@@ -642,11 +642,11 @@ pass does not establish a live rollout.
 Install `preview/upload.sh` from reviewed main outside the checkout and run that trusted launcher with PR_NUMBER from the PR checkout.
 The uploader listens on pod loopback. Grant the submitting factory session
 get on pod/site-preview-0 and create on its pods/portforward subresource in
-jomcgi-site-dev. The build needs pnpm, Node, kubectl, curl and git.
+jomcgi-site-dev. The launcher needs Bash, SSH, kubectl, curl and Git.
 
 Before enabling `previewUploader.enabled` on dev, configure Cloudflare
 Access for all dev Worker version previews (including aliases), allow the
-reviewers and service token, and enable dev version preview URLs. Provision
+reviewers and service token, and bootstrap the dev Worker and its custom domain. Provision
 the site-preview-uploader Secret with CLOUDFLARE_API_TOKEN (dev Worker
 upload), CLOUDFLARE_ACCOUNT_ID, GITHUB_TOKEN (read PRs and write comments),
 COMMENT_LOGIN (that token's author), WORKERS_SUBDOMAIN, ACCESS_TEAM_HOST,
@@ -673,5 +673,12 @@ PR and commit after the container exits.
 
 Before activation, exercise withdrawal on nonsensitive content. On a failed
 version or alias check the uploader disables preview serving across the dev
-Worker. Restore it only after checking both hostname policies. Grant the
-uploader dev subdomain read/update permission and monitor withdrawal failures.
+Worker. While the uploader is enabled the dev sync and refresh jobs deploy only
+versions. Both leave subdomain and route settings under operator control.
+Keep the ordinary Wrangler config at `preview_urls: false`, including on
+rollback. Enable preview serving explicitly via the dev Worker subdomain
+setting after older full-deploy jobs have finished. Before restoring a
+withdrawn Worker, verify effective Access coverage for every retained version
+and alias, including reviewer and service-token admission, with nonsensitive
+probes under the same policies. Comments link to verified version URLs.
+Grant the uploader dev subdomain read/update permission and monitor withdrawal failures.
