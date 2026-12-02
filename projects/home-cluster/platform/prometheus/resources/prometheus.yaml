@@ -108,6 +108,12 @@ spec:
             - --web.external-url=https://factory-grafana.jomcgi.dev/explore
             - --web.route-prefix=/
             # Remote write, admin and lifecycle endpoints stay off.
+            # One query may hold at most 20M samples (about 320 MB) in memory.
+            # The pod uses about 935 MiB of its 1536 MiB limit, and the
+            # default (50M) could exhaust it. The heaviest dashboard, rule and
+            # alert-relay graph queries need a few million. Node hosts can
+            # query 9090 directly (network-policy.yaml), so this bounds them too.
+            - --query.max-samples=20000000
           ports:
             - name: http
               containerPort: 9090
