@@ -58,6 +58,10 @@ spec:
               value: {{ .Values.config.warningsEnabled | quote }}
             - name: STARS_WARNINGS_KEY
               value: {{ .Values.config.warningsKey | quote }}
+            {{- with .Values.config.warningsBucket }}
+            - name: STARS_WARNINGS_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
             - name: LISTEN_ADDR
               value: ":{{ .Values.service.targetPort }}"
             - name: ADMIN_ADDR

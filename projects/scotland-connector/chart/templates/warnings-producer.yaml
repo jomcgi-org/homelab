@@ -1,4 +1,6 @@
 {{- if .Values.warningsProducer.enabled }}
+{{- $secret := required "warningsProducer.publish.secretName is required" .Values.warningsProducer.publish.secretName }}
+{{- $bucket := required "warningsProducer.publish.bucket is required" .Values.warningsProducer.publish.bucket }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -31,7 +33,19 @@ spec:
               image: {{ include "scotland-connector.image" . | quote }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: [/usr/local/bin/warnings-producer]
-              args: [--collect]
+              # --publish writes the validated snapshot to the Garage bucket
+              # below. factory-public copies that key to R2 (HOME-1089).
+              args: [--collect, --publish]
+              env:
+                - name: WARNINGS_KEY
+                  value: {{ .Values.config.warningsKey | quote }}
+                {{- range list "AWS_ENDPOINT_URL" "AWS_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
+                - name: {{ . }}
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $secret }}
+                      key: {{ . }}
+                {{- end }}
               securityContext:
                 {{- toYaml .Values.securityContext | nindent 16 }}
               resources:
@@ -57,4 +71,73 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+{{- /* A write-only Garage key for the bucket, in the factory library's claim
+shape (projects/shared/helm/factory-library/chart/templates/_buckets.tpl):
+garage-init fills the Secret, and only ArgoCD may write the claim. */}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-claim-{{ printf "%s/%s" .Release.Namespace $secret | sha256sum }}
+  namespace: garage
+  labels:
+    factory.jomcgi.dev/garage-claim: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  namespace: {{ .Release.Namespace | quote }}
+  secretName: {{ $secret | quote }}
+  bucket: {{ $bucket | quote }}
+  access: "write"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    factory.jomcgi.dev/garage-bucket: {{ $bucket | quote }}
+    factory.jomcgi.dev/garage-access: "write"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $secret }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $secret | quote }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $secret }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $secret }}
+subjects:
+  - kind: ServiceAccount
+    name: garage-init
+    namespace: garage
 {{- end }}

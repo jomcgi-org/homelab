@@ -38,7 +38,7 @@ type config struct {
 	walksKey                         string
 	hikesBucket, hikesManifest       string
 	warningsEnabled                  bool
-	warningsKey                      string
+	warningsBucket, warningsKey      string
 	auroraKey                        string
 	ukvEnabled                       bool
 	summitsKey                       string
@@ -74,6 +74,7 @@ func loadConfig() (config, error) {
 		hikesBucket:      env("HIKES_MANIFEST_BUCKET", ""),
 		hikesManifest:    env("HIKES_MANIFEST_KEY", ""),
 		warningsKey:      env("STARS_WARNINGS_KEY", "warnings.json"),
+		warningsBucket:   env("STARS_WARNINGS_BUCKET", ""),
 		auroraKey:        env("STARS_AURORA_KEY", "aurora.json"),
 		summitsKey:       env("UKV_SUMMITS_KEY", "summits.json"),
 		publicBaseURL:    strings.TrimRight(env("PUBLIC_BASE_URL", ""), "/"),
@@ -204,7 +205,11 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	}
 	var warningsStore *store.WarningsStore
 	if cfg.warningsEnabled {
-		warningsStore = store.NewWarnings(cfg.bucket, cfg.warningsKey, 60*time.Second, client, log)
+		bucket := cfg.bucket
+		if cfg.warningsBucket != "" {
+			bucket = cfg.warningsBucket
+		}
+		warningsStore = store.NewWarnings(bucket, cfg.warningsKey, 60*time.Second, client, log)
 		svc.WarningsData = warningsStore
 	}
 	var rs *store.RoadworksStore

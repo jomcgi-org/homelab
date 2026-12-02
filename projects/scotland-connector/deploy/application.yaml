@@ -47,6 +47,12 @@ spec:
         factor: 2
         maxDuration: 3m
   ignoreDifferences:
+    # garage-init fills the warnings producer's Garage key (HOME-1089).
+    - kind: Secret
+      name: scotland-connector-warnings-s3
+      namespace: scotland-connector
+      jsonPointers:
+        - /data
     - group: apps
       kind: Deployment
       name: scotland-connector

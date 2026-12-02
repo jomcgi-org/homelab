@@ -516,3 +516,32 @@ func TestRoadworksActivationIsIndependentOfReadiness(t *testing.T) {
 		t.Fatal("invalid activation value")
 	}
 }
+
+func TestWarningsBucketOverride(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+	t.Setenv("R2_ENDPOINT", srv.URL)
+	t.Setenv("S3_ACCESS_KEY_ID", "fixture-key")
+	t.Setenv("S3_SECRET_ACCESS_KEY", "fixture-secret")
+	t.Setenv("WARNINGS_ENABLED", "true")
+	for bucket, want := range map[string]string{"": "/stars/warnings.json", "factory-public": "/factory-public/warnings.json"} {
+		t.Setenv("STARS_WARNINGS_BUCKET", bucket)
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := newApp(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), srv.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = nil
+		_ = a.warnings.Refresh(context.Background())
+		if len(paths) != 1 || paths[0] != want {
+			t.Fatalf("bucket %q read %v, want %s", bucket, paths, want)
+		}
+	}
+}
