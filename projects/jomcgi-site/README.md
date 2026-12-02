@@ -639,14 +639,19 @@ pass does not establish a live rollout.
 
 ### PR fixture uploads
 
-Install `preview/upload.sh` from reviewed main outside the checkout and run that trusted launcher with PR_NUMBER from the PR checkout.
+Install `preview/upload.sh`, `preview/isolated-build.sh` and `preview/build.sh`
+together from reviewed main outside the checkout. Run the installed
+`upload.sh PR_NUMBER` in the agent’s worktree. It builds the committed tree
+in a disposable local container. A separate builder rebuilds that SHA and
+returns the signature. The uploader verifies the signature against the bytes
+from the local build; differing builds fail verification.
 The uploader listens on pod loopback. Grant the submitting factory session
 get on pod/site-preview-0 and create on its pods/portforward subresource in
 jomcgi-site-dev. The launcher needs Bash, SSH, kubectl, curl and Git.
 
 Before enabling `previewUploader.enabled` on dev, configure Cloudflare
 Access for all dev Worker version previews (including aliases), allow the
-reviewers and service token, and bootstrap the dev Worker and its custom domain. Provision
+reviewers and service token, and bootstrap the dev Worker and its custom domain. Provision ghcr-imagepull-secret in jomcgi-site-dev and
 the site-preview-uploader Secret with CLOUDFLARE_API_TOKEN (dev Worker
 upload), CLOUDFLARE_ACCOUNT_ID, GITHUB_TOKEN (read PRs and write comments),
 COMMENT_LOGIN (that token's author), WORKERS_SUBDOMAIN, ACCESS_TEAM_HOST,
@@ -662,9 +667,10 @@ any preview hostname is reachable.
 
 Provision a dedicated SSH builder as `site-preview-builder` with a pinned host
 key and a restricted authorized key (forced command `preview/builder.sh`,
-no forwarding or PTY). Install builder.sh and build.sh from reviewed main.
-Configure PREVIEW_BUILD_IMAGE with a digest-pinned Bash, Node 22 and pnpm
-image and PREVIEW_SIGNING_KEY with an Ed25519 private key outside the
+no forwarding or PTY). Install builder.sh, isolated-build.sh and build.sh from reviewed main on the builder.
+On both hosts provision a dedicated rootless Docker runtime and a registry-only
+`site-preview-build` network. Configure PREVIEW_BUILD_IMAGE with the same digest-pinned Bash, Node 22 and pnpm
+image. On the SSH builder set PREVIEW_SIGNING_KEY with an Ed25519 private key outside the
 container. Restrict build networking to dependency registries, including
 blocking cluster and metadata endpoints. Put the matching PEM public key in
 PREVIEW_BUILD_PUBLIC_KEY in the uploader Secret. The disposable container

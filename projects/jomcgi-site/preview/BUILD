@@ -14,3 +14,12 @@ sh_test(
         "//:.gitignore",
     ],
 )
+
+sh_test(
+    name = "upload_test",
+    srcs = ["upload_test.sh"],
+    data = [
+        "isolated-build.sh",
+        "upload.sh",
+    ],
+)

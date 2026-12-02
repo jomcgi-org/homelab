@@ -396,6 +396,7 @@ def test_preview_uploader_is_opt_in_and_dev_only():
     (uploader,) = statefulsets(render("--set", "previewUploader.enabled=true"))
     pod = uploader["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
+    assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
     assert pod["containers"][0]["command"] == [
         "/app/projects/jomcgi-site/uploader/server"
     ]
