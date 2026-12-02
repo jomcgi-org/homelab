@@ -162,7 +162,9 @@ func (g *Gateway) connect(ctx context.Context, url string, s *session) error {
 	defer conn.CloseNow()
 	conn.SetReadLimit(maxEventBytes)
 
-	hello, err := read(ctx, conn)
+	helloCtx, cancelHello := context.WithTimeout(ctx, 30*time.Second)
+	hello, err := read(helloCtx, conn)
+	cancelHello()
 	if err != nil {
 		return err
 	}
