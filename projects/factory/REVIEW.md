@@ -95,14 +95,13 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   the issue text has a trusted author and editor, and the valid answer
   must number the same count. A numbering gap or any other ambiguity
   counts nothing, as does an issue with an HTML tag start, triple backtick or
-  triple tilde: comments, code fences and HTML can hide or fake list items. An issue with a diagram keeps
-  main's rules. So does a thematic break, a setext underline, or an item
-  with no words on its marker line. An indented heading is code, not a
-  heading. History replay
-  withdraws nothing. A restated criterion gets a fresh verdict under the same
-  ID. A missing issue reference, an uncounted list or a count the answer
-  disagrees with withdraws nothing; a finding then clears only when a
-  valid answer marks it met. The
+  triple tilde: comments, code fences and HTML can hide or fake list items.
+  When the service counts zero criteria in a trusted, readable issue, a valid
+  answer reports only the overall finding and withdraws prior criterion findings
+  for that issue with a fixed note. Untrusted or unreadable issue text cannot
+  trigger this rule. History replay withdraws nothing. A restated criterion gets
+  a fresh verdict under the same ID. A missing reference or disagreement with
+  a positive count withdraws nothing. The
   goal answer has no follow-up field, so no follow-up issue key reaches the
   public check. The goal check's reasons stay private: only the connector
   reads them from the reviewer's internal listener, posts them on the issue

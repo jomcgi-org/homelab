@@ -78,8 +78,9 @@ type GoalCheck struct {
 	// Counted is the number of criteria the service counted in the issue's
 	// list (issueCriteria), or 0 when it could not count them. It shows a
 	// removed criterion without relying on the goal check's word.
-	Counted       int   `json:"counted,omitempty"`
-	ReplyRevision int64 `json:"replyRevision,omitempty"`
+	NoCountableList bool  `json:"noCountableList,omitempty"`
+	Counted         int   `json:"counted,omitempty"`
+	ReplyRevision   int64 `json:"replyRevision,omitempty"`
 	// Activation is activationDigest of the head commit's pending
 	// Activation: step this answer judged, or "" when there was none. A later
 	// head with another step, or none, judges every criterion again.
@@ -387,6 +388,9 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	} else {
 		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall, false)
 	}
+	if g.NoCountableList {
+		return out
+	}
 	for _, c := range g.Criteria {
 		n := strconv.Itoa(c.Criterion)
 		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict, advisoryClass(g.Class))
@@ -460,6 +464,9 @@ func goalResolved(id, key string, g *GoalCheck) string {
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil {
 		return "The goal check answered."
 	}
+	if g.NoCountableList {
+		return ""
+	}
 	for _, c := range g.Criteria {
 		if c.Criterion == n && c.Verdict == goalMet {
 			return "The goal check found criterion " + strconv.Itoa(n) + " met."
@@ -472,7 +479,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 // (projects/factory/REVIEW.md): it returns a "Withdrawn:" note when the PR
 // now names another issue, or when the trusted issue text no longer has the
 // finding's criterion. It returns "" otherwise, so a missing issue reference
-// or an uncounted criterion list keeps the finding open. A restated criterion
+// keeps the finding open. A restated criterion
 // needs no rule here: a valid answer numbers every criterion, so its fresh
 // verdict replaces or resolves the earlier finding. Every word is the
 // service's.
@@ -490,10 +497,13 @@ func goalWithdrawn(id, key string, g *GoalCheck) string {
 		return "Withdrawn: the PR no longer names " + issue + ". It now names " + key + "."
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(rest, ":criterion-"))
-	if !strings.HasPrefix(rest, ":criterion-") || err != nil || n < 1 || !countedCriteria(g) {
+	if !strings.HasPrefix(rest, ":criterion-") || err != nil || n < 1 {
 		return ""
 	}
-	if n > g.Counted {
+	if g != nil && g.NoCountableList {
+		return "Withdrawn: the trusted issue has no countable criteria list."
+	}
+	if countedCriteria(g) && n > g.Counted {
 		return "Withdrawn: " + key + " now lists " + strconv.Itoa(g.Counted) + " criteria, so criterion " + strconv.Itoa(n) + " no longer exists."
 	}
 	return ""
@@ -513,9 +523,13 @@ func countedCriteria(g *GoalCheck) bool {
 // marker continues an item, and another top-level line ends the list. Any
 // line that could be a list marker but is not the next item (a gap, another
 // style, a nested list, an item after the list ended) or a second list
-// heading makes the list uncountable: 0, which withdraws nothing.
+// heading makes the list uncountable: 0.
 func issueCriteria(in *IssueContext) int {
 	return len(criterionTexts(in, false))
+}
+
+func trustedWithoutCriteria(in *IssueContext) bool {
+	return goalKey(in) != "" && in.Issue.Trusted && issueCriteria(in) == 0
 }
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
@@ -553,6 +567,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 			// The cached answer too: the class is a fact of this head's
 			// file list and issue evidence, not of the model's reply.
 			answer.Class = class
+			answer.NoCountableList = trustedWithoutCriteria(in.issues)
 		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {

@@ -1163,3 +1163,25 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 		t.Fatal("lost the explanation for a root-level extensionless file")
 	}
 }
+
+func TestNoCountableListFindings(t *testing.T) {
+	for _, trusted := range []bool{false, true} {
+		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: trusted, Description: "A prose goal."}}
+		g := &GoalCheck{NoCountableList: trustedWithoutCriteria(in), Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalMet}}}
+		prior := []Finding{{ID: "HOME-1:goal:criterion-3"}, {ID: "HOME-1:goal:criterion-2"}}
+		var r Report
+		applyGoal(&r, prior, "HOME", "HOME-1", g)
+		if trusted {
+			if len(r.Findings) != 1 || r.Findings[0].ID != "HOME-1:goal" || len(r.Previous) != 2 {
+				t.Fatalf("trusted report: %+v", r)
+			}
+			for _, p := range r.Previous {
+				if p.Status != StatusJustified || p.Note != "Withdrawn: the trusted issue has no countable criteria list." {
+					t.Fatalf("prior criterion: %+v", p)
+				}
+			}
+		} else if len(r.Findings) != 2 || len(r.Previous) != 2 || r.Previous[0].Status != StatusOpen || r.Previous[1].Status != StatusFixed {
+			t.Fatalf("untrusted report: %+v", r)
+		}
+	}
+}
