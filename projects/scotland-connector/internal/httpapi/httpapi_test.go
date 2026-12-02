@@ -704,3 +704,12 @@ func TestMethodAvoidsDeploymentStateAndIssueNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckSuggestsWalkName(t *testing.T) {
+	_, env := postCheck(t, handler(true), `{"items":[{"activity":"walk","date":"2026-10-20","walk_name":"Cairn Gxxxx"}]}`)
+	item := env["data"].(map[string]any)["items"].([]any)[0].(map[string]any)
+	msg, _ := item["error"].(string)
+	if !strings.Contains(msg, "Did you mean: Cairn Gorm") {
+		t.Fatal(item)
+	}
+}
