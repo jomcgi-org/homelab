@@ -810,11 +810,15 @@ MASKED_LINES = [
     ("Cookie: session=abc123; csrftoken=def456", "abc123"),
     ("Set-Cookie: id=a3fWa; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "a3fWa"),
     (
-        'headers={"Authorization":["Basic ' + USERPASS_B64 + '"],"Cookie":["session=abc123"]}',
+        'headers={"Authorization":["Basic '
+        + USERPASS_B64
+        + '"],"Cookie":["session=abc123"]}',
         USERPASS_B64,
     ),
     (
-        'headers={"Authorization":["Basic ' + USERPASS_B64 + '"],"Cookie":["session=abc123"]}',
+        'headers={"Authorization":["Basic '
+        + USERPASS_B64
+        + '"],"Cookie":["session=abc123"]}',
         "abc123",
     ),
     ("header map[Authorization:[Bearer t0ken.v4lue] Accept:[*/*]]", "t0ken.v4lue"),
@@ -852,7 +856,9 @@ ORDINARY_LINES = [
 CONTEXT_EXPECTED = {
     'payload {\\"user\\":\\"joe\\",\\"password\\":\\"x-y\\"}': 'payload {\\"user\\":\\"joe\\",\\"password\\":\\"[REDACTED]\\"}',
     "postgres://app:pw@db:5432/app?sslmode=require": "postgres://app:[REDACTED]@db:5432/app?sslmode=require",
-    'headers={"Authorization":["Basic ' + USERPASS_B64 + '"],"Accept":["*/*"]}': 'headers={"Authorization":["Basic [REDACTED]"],"Accept":["*/*"]}',
+    'headers={"Authorization":["Basic '
+    + USERPASS_B64
+    + '"],"Accept":["*/*"]}': 'headers={"Authorization":["Basic [REDACTED]"],"Accept":["*/*"]}',
     "Cookie: a=1; b=2": "Cookie: [REDACTED]",
 }
 
