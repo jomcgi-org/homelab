@@ -23,8 +23,8 @@ A recall reads the server's whole bank, every channel
 Tags alone do not authorize a caller.
 
 MCP takes only the recall token (HOME-909). `resources/bindings.py`, a
-variant of the factory Hindsight's extension, binds it to the four servers'
-banks and to `recall`; `HINDSIGHT_API_MCP_ENABLED_TOOLS=recall` registers no
+variant of the factory Hindsight's extension, binds it to the homelab server's
+bank and to `recall`; `HINDSIGHT_API_MCP_ENABLED_TOOLS=recall` registers no
 other tool. The homelab Hermes agent calls the multi-bank endpoint `/mcp/`
 and names the bank in each call's `bank_id`. A middleware refuses a recall
 without `bank_id` before it runs, and a session whose URL path or
@@ -35,8 +35,11 @@ cannot reach REST, retain, reflect or delete. Recall results come back
 wrapped as `<untrusted_memory>`. The key Job copies the token only to
 `discord-1501965852042330302/hindsight-discord-recall`, labelled for
 Substrate injection, so the egress gateway injects it and the actor holds a
-placeholder. Which bank a turn recalls is the agent's rule, not the token's:
-see `projects/factory/discord/server-agents.md`, "Tools".
+placeholder. The chart binds recall only when homelab routes its own guild.
+Split the deployed shared route and sync the single-bank Hindsight policy
+before setting `discord.serverAgents.homelab.hindsightRecall: true`. Start a
+fresh session on the prepared agent revision. Disable the binding and retire
+those sessions before restoring shared routing or a broader token policy.
 
 Hindsight stores retained image bytes in the private Garage bucket `discord-media`,
 by document and content hash. `factory-db` holds no image bytes. GPT-4.1 mini

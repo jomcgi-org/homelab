@@ -3779,3 +3779,38 @@ def test_github_receiver_projects_only_signing_fields():
             "installation-id",
             "app-id",
         }
+
+
+def test_homelab_only_route_binds_recall_to_gateway_secret() -> None:
+    enabled = _HOMELAB + ["discord.serverAgents.homelab.hindsightRecall=true"]
+    shared = _render(enabled + ["discord.serverAgents.homelab.servers=all"])
+    assert not any(d["metadata"]["name"] == "discord-memory" for d in shared)
+    docs = _render(enabled)
+    server = _in(docs, "RemoteMCPServer", _HOMELAB_NS, "discord-memory")["spec"]
+    domain = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())["clusterDomain"]
+    assert (
+        server["url"]
+        == f"http://hindsight-api.hindsight-discord.svc.{domain}:8888/mcp/"
+    )
+    assert server["headersFrom"] == [
+        {
+            "name": "Authorization",
+            "valueFrom": {
+                "type": "Secret",
+                "name": "hindsight-discord-recall",
+                "key": "token",
+            },
+        }
+    ]
+    actor = _in(docs, "Agent", _HOMELAB_NS, "homelab")["spec"]["template"]["inline"]
+    assert [
+        tool["mcp"]["tools"]
+        for tool in actor["tools"]
+        if tool["mcp"]["server"]["name"] == "discord-memory"
+    ] == [["recall"]]
+    assert all(
+        doc["metadata"].get("namespace") == _HOMELAB_NS
+        for doc in docs
+        if doc["kind"] == "RemoteMCPServer"
+        and doc["metadata"]["name"] == "discord-memory"
+    )

@@ -16,12 +16,7 @@ ROOT = Path(__file__).resolve().parent
 KEYS = ("hindsight-discord", "hindsight-keys")
 BRIDGE_KEY = ("factory-discord", "hindsight-discord-key")
 AGENT_KEY = ("discord-1501965852042330302", "hindsight-discord-recall")
-BANKS = [
-    "discord-185442367703220224",
-    "discord-1290668195249917964",
-    "discord-1501965852042330302",
-    "discord-1512814732392927463",
-]
+BANKS = [AGENT_KEY[0]]
 
 
 def read(path):
