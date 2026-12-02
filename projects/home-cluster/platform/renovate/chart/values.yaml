@@ -4,6 +4,7 @@ image:
   tag: "44.14.10-full"
   pullPolicy: IfNotPresent
 
+dailyScanEnabled: true
 schedule: "0 4 * * *"
 timezone: America/Vancouver
 suspend: false

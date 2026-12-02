@@ -25,7 +25,7 @@ def _application() -> dict:
     return _load(DEPLOY / "application.yaml")["spec"]
 
 
-def _render() -> list[dict]:
+def _render(*extra_args: str) -> list[dict]:
     application = _application()
     source = application["sources"][0]
     command = [
@@ -38,6 +38,7 @@ def _render() -> list[dict]:
     ]
     for values in source["helm"]["valueFiles"]:
         command.extend(["--values", str(HERE / values)])
+    command.extend(extra_args)
     rendered = subprocess.run(
         command, capture_output=True, text=True, timeout=120, check=True
     )
@@ -71,6 +72,18 @@ def test_factory_root_reaches_the_shared_chart_and_namespace_policy():
     assert "CreateNamespace=true" in application["syncPolicy"]["syncOptions"]
     assert _load(DEPLOY / "resources/kustomization.yaml")["resources"] == [
         "network-policy.yaml"
+    ]
+
+
+def test_verified_cutover_removes_only_the_daily_cronjob():
+    current = _render()
+    daily = next(
+        d
+        for d in current
+        if d["kind"] == "CronJob" and d["metadata"]["name"] == "renovate"
+    )
+    assert _render("--set", "dailyScanEnabled=false") == [
+        d for d in current if d != daily
     ]
 
 
@@ -377,6 +390,11 @@ def test_daily_scan_uses_the_buildbuddy_schedule_and_restricted_environment():
     item = next(doc for doc in _render() if doc["kind"] == "OnePasswordItem")
     assert pod["spec"]["volumes"][0]["secret"]["secretName"] == item["metadata"]["name"]
     assert step.count("docker run --rm -i --network host") == 2
+    mint = step.split("docker run --rm -i --network host", 1)[1].split("|", 1)[0]
+    assert "--log-driver none" in mint
+    assert step.index('test "$probe" = renovate-handoff') < step.index(
+        "src=/run/renovate-app"
+    )
     assert step.count("src=/run/renovate-app,dst=/run/renovate-app,readonly") == 1
     assert "RENOVATE_PRIVATE_KEY" not in step
     assert "exec renovate" in step

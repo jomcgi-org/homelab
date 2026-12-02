@@ -357,7 +357,14 @@ actions:
           socket=/run/renovate-docker/docker.sock
           test -S "$socket"
           export DOCKER_HOST="unix://$socket"
-          docker run --rm -i --network host --read-only --cap-drop ALL --tmpfs /tmp \
+          export PATH="/opt/renovate/docker-cli/bin:$PATH"
+          test "$(command -v docker)" = /opt/renovate/docker-cli/bin/docker
+          test "$(docker version --format '{{.Client.Version}}')" = 28.5.2
+          # Exercise attached stdout with synthetic data before mounting the App key.
+          probe=$(docker run --rm --log-driver none --network none --read-only \
+            --entrypoint /bin/echo "$image" renovate-handoff)
+          test "$probe" = renovate-handoff
+          docker run --rm -i --network host --log-driver none --read-only --cap-drop ALL --tmpfs /tmp \
             --mount type=bind,src=/run/renovate-app,dst=/run/renovate-app,readonly \
             --env-file "$chart/files/scan.env" --entrypoint /bin/sh "$image" -ec '
               umask 077

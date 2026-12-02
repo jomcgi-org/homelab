@@ -32,7 +32,8 @@ On the external Cilium cluster, create the renovate namespace and install the
 `helm template renovate . -n renovate -f values-factory.yaml --show-only templates/onepassworditem.yaml`
 and apply that manifest in the external cluster. Apply `../external-runner` there. Apply its
 `daemon-pod-patch.yaml` to the dedicated Docker daemon Deployment. Provide
-its Unix socket at `/run/renovate-docker/docker.sock` inside the dedicated
+Docker CLI 28.5.2 (the static Linux client for the runner architecture) at
+`/opt/renovate/docker-cli/bin/docker` and its Unix socket at `/run/renovate-docker/docker.sock` inside the dedicated
 workflow runner. Set the non-secret RENOVATE_ISOLATED_RUNNER=true only in
 that installation to activate the action. Use a Unix-only daemon with no TCP listener and mount its
 socket only into that runner. Both action containers join the daemon pod's
@@ -151,8 +152,9 @@ Verify that each dependency PR has no auto-merge request and requires review
 and checks on its current head.
 
 Only after the delivery owner verifies an isolated scan and eligible Python PR,
-remove the daily CronJob and its scan-only templates in a separate reviewed
-change. Confirm Argo CD prunes the Job schedule and the namespace alert is
+set `dailyScanEnabled: false` in the factory values through a reviewed
+cutover change. This removes the daily CronJob from the Application render.
+Retire its scan-only templates with that change. Confirm Argo CD prunes the Job schedule and the namespace alert is
 inactive. Enable RENOVATE_ISOLATED_RUNNER for scheduled operation. To roll back, disable isolated dispatch and restore the factory
 CronJob through GitOps after any in-flight scan finishes. Decommission the
 external runner and its Operator item after any in-flight action finishes. Existing

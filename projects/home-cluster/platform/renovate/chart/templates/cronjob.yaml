@@ -1,5 +1,8 @@
 {{- /* invariant: HOME-88-1 */ -}}
-{{- $jobs := dict "renovate" .Values }}
+{{- $jobs := dict }}
+{{- if .Values.dailyScanEnabled }}
+{{- $_ := set $jobs "renovate" .Values }}
+{{- end }}
 {{- if (.Values.githubApp | default dict).enabled }}
 {{- $_ := set $jobs "renovate-apko-lock-maintenance" .Values.apkoLockMaintenance }}
 {{- end }}
