@@ -115,6 +115,21 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   to current issue and decision evidence; edits or failed reads revoke it
   until a fresh review completes.
   Critical.
+
+  On a docs, test or spike head, a `not_met` or `unclear` criterion finding
+  is low, has "(advisory)" in its title and does not block
+  ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235)).
+  The service sets the class from GitHub's file list and the issue. Docs:
+  every changed path is Markdown or under a `docs/` directory. Test: every
+  changed path is `*_test.go`, `test_*.py`, `*_test.py` or under a `tests/`
+  directory. Spike: the first word of the issue title is "Spike", and the
+  issue text has only trusted authors and editors. Both sides of a rename
+  count. A path under a `templates/` directory, a head with docs and test
+  paths together, and an empty or cut file list get no class. PR text,
+  labels, commits and branch names never set it. The overall goal finding,
+  an unavailable goal check, the code review and the human gate block on
+  every head (`TestGoalClassFromPathsAndTrustedTitle`,
+  `TestGoalClassDecidesTheCheckAndItsWording`).
 - **factory_sql.** The coder, reviewer and planner bindings may read
   factory-db with factory-observe's `factory_schema` and `factory_sql`, as
   untrusted tool output

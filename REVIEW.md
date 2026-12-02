@@ -151,7 +151,11 @@ For goal alignment, a PR that does not address its issue's stated problem
 is high `goal`. An unmet acceptance criterion that the PR does not list as
 remaining is medium `goal`. The latter clears with a fix or an owner: a
 HOME issue that names the remainder. Listing remaining work never waives
-the safe-to-merge checks or makes an unsolved stated problem pass.
+the safe-to-merge checks or makes an unsolved stated problem pass. On a
+docs, test or spike PR, an unmet or unverified criterion is low and advises
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235));
+`projects/factory/REVIEW.md` "What the agent sees" defines the three classes.
+The stated-problem finding stays high on every PR.
 
 A gap in a test or check that the PR itself adds is low and never blocks,
 when the code that the check covers works today and the gap only lets a
