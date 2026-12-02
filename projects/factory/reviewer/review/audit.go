@@ -76,8 +76,7 @@ func (s *FileGoalAudit) Reply(repo string, pr int, head, issue, digest string) (
 			continue
 		}
 		var r GoalAuditRecord
-		if json.Unmarshal(b, &r) != nil || r.Repository != repo || r.PullRequest != pr || r.Head != head ||
-			r.Issue != issue || r.Digest != digest || strings.TrimSpace(r.Reply) == "" {
+		if json.Unmarshal(b, &r) != nil || !r.answers(repo, pr, head, issue, digest) {
 			continue
 		}
 		if !found || r.CreatedAt.After(best.CreatedAt) {
@@ -85,6 +84,47 @@ func (s *FileGoalAudit) Reply(repo string, pr int, head, issue, digest string) (
 		}
 	}
 	return best.Reply, found
+}
+
+// answers is true when the record holds a reply that judged issue for the
+// PR's head on the evidence digest.
+func (r GoalAuditRecord) answers(repo string, pr int, head, issue, digest string) bool {
+	return r.Repository == repo && r.PullRequest == pr && r.Head == head &&
+		r.Issue == issue && r.Digest == digest && strings.TrimSpace(r.Reply) != ""
+}
+
+// raw reads a stored file and its time, which is its first receipt.
+func (s *FileGoalAudit) raw(name string) ([]byte, time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := filepath.Join(s.dir, name)
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	b, err := os.ReadFile(path)
+	return b, info.ModTime(), err
+}
+
+// record reads the saved record id. It is not found when it was pruned or
+// never saved, and an unreadable store is an error.
+func (s *FileGoalAudit) record(_ string, _ int, _, _, _, id string) (GoalAuditRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, err := os.ReadFile(filepath.Join(s.dir, id+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		if _, dirErr := os.Stat(s.dir); dirErr == nil {
+			return GoalAuditRecord{}, false, nil // Pruned.
+		}
+	}
+	if err != nil {
+		return GoalAuditRecord{}, false, errors.New("goal audit unreadable")
+	}
+	var r GoalAuditRecord
+	if json.Unmarshal(b, &r) != nil {
+		return GoalAuditRecord{}, false, nil
+	}
+	return r, true, nil
 }
 
 // GoalTask is the private durable index from a stable goal key to its own
@@ -169,6 +209,12 @@ func (s *FileGoalAudit) LoadGoalTask(key string) (*GoalTask, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeGoalTask(key, data)
+}
+
+// decodeGoalTask checks a stored task index for key. Every store uses it, so
+// a corrupt index is an error, never absence.
+func decodeGoalTask(key string, data []byte) (*GoalTask, error) {
 	var r GoalTask
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, err

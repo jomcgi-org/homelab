@@ -806,6 +806,14 @@
         "metricsPort": {
           "$ref": "#/definitions/port"
         },
+        "goalAudit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["storage"],
+          "properties": {
+            "storage": { "enum": ["local", "mirror"] }
+          }
+        },
         "goalReasons": {
           "type": "object",
           "additionalProperties": false,
