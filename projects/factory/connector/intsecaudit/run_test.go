@@ -3,6 +3,7 @@ package intsecaudit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -23,6 +24,7 @@ type fakeTracker struct {
 	created  []itsaplan.NewIssue
 	posted   []string
 	failOn   int
+	tooMany  bool
 }
 
 func (f *fakeTracker) Me(context.Context) (string, error) { return me, nil }
@@ -47,8 +49,16 @@ func (f *fakeTracker) IssueAuthor(_ context.Context, id int64) (string, error) {
 	return f.authors[id], nil
 }
 
-func (f *fakeTracker) RecentComments(_ context.Context, id int64) ([]itsaplan.FeedItem, error) {
-	return f.comments[id], nil
+func (f *fakeTracker) FindComment(_ context.Context, id int64, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+	if f.tooMany {
+		return nil, errors.New("itsaplan: comment lookup exceeded feed bound")
+	}
+	for _, c := range f.comments[id] {
+		if matches(c) {
+			return &c, nil
+		}
+	}
+	return nil, nil
 }
 
 func (f *fakeTracker) CreateIssue(_ context.Context, project string, in itsaplan.NewIssue) (*itsaplan.Issue, error) {
@@ -173,8 +183,7 @@ func TestNextRunStartsFromTheCursorAndRotates(t *testing.T) {
 		}},
 	}
 	k := &fakeKagent{}
-	line := resultLine(t)
-	k.answer = strings.Replace(line, `"subsystem":"projects/factory/broker"`, `"subsystem":"projects/factory/connector"`, 1)
+	k.answer = withCheck(fmt.Sprintf(`{"version":1,"base":%q,"head":%q,"dropped":0,"subsystem":"projects/factory/connector","records":[]}`, base, head))
 	if err := job(t, tr, k).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -224,4 +233,58 @@ func TestAFailedCreateKeepsTheCursor(t *testing.T) {
 	if len(tr.created) != 1 || len(tr.posted) != 0 {
 		t.Errorf("created %d, posted %q", len(tr.created), tr.posted)
 	}
+}
+
+func TestACursorHiddenPastTheBoundFailsClosed(t *testing.T) {
+	tr := &fakeTracker{
+		authors:  map[int64]string{7: me},
+		issues:   []itsaplan.Issue{{ID: 7, Description: ParentDescription()}},
+		comments: map[int64][]itsaplan.FeedItem{},
+		tooMany:  true,
+	}
+	k := &fakeKagent{}
+	err := job(t, tr, k).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "read the cursor") {
+		t.Fatalf("run: %v", err)
+	}
+	if k.prompt != "" || len(tr.posted) != 0 {
+		t.Errorf("the run started: prompt %q, posted %q", k.prompt, tr.posted)
+	}
+}
+
+func TestTheFailureCommentOutlivesACancelledRun(t *testing.T) {
+	tr := &fakeTracker{
+		authors:  map[int64]string{7: me},
+		issues:   []itsaplan.Issue{{ID: 7, Description: ParentDescription()}},
+		comments: map[int64][]itsaplan.FeedItem{},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	k := &fakeKagent{answer: "INTSEC-FAILED"}
+	j := job(t, tr, k)
+	j.Tracker = cancelOnSend{tr, cancel}
+	if err := j.Run(ctx); err == nil {
+		t.Fatal("run succeeded")
+	}
+	if len(tr.posted) != 1 || !strings.HasPrefix(tr.posted[0], failedMarker) {
+		t.Errorf("posted %q", tr.posted)
+	}
+}
+
+// cancelOnSend cancels the run's context before the failure comment, as a
+// stopped pod does, and refuses a comment on a cancelled context.
+type cancelOnSend struct {
+	*fakeTracker
+	cancel context.CancelFunc
+}
+
+func (c cancelOnSend) FindComment(ctx context.Context, id int64, m func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+	defer c.cancel()
+	return c.fakeTracker.FindComment(ctx, id, m)
+}
+
+func (c cancelOnSend) Comment(ctx context.Context, id int64, body string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.fakeTracker.Comment(ctx, id, body)
 }

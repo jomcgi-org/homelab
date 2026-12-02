@@ -23,12 +23,8 @@ _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.ya
 _NS = "factory-intsec"
 _IMAGE = "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:" + "a" * 64
 _SUBJECT = f"actor/{_NS}/session-*"
-_SOURCES = [
-    "https://github.com",
-    "https://dl-cdn.alpinelinux.org",
-    "https://dl.google.com",
-    "https://proxy.golang.org",
-]
+# The broker (actor JWT through the gateway) and the public repository.
+_SOURCES = ["https://github.com"]
 
 
 def _watched() -> list[str]:
@@ -116,6 +112,7 @@ def test_binding_runs_claude_on_the_private_image_through_the_broker():
     assert harness["workload"] == {"image": _IMAGE}
     env = {e["name"]: e["value"] for e in harness["env"]}
     assert env["INTSEC_SANDBOX"] == "1"
+    assert int(env["BASH_MAX_OUTPUT_LENGTH"]) > 20_000
     assert env["GIT_CONFIG_KEY_0"] == "credential.helper"
     assert env["GIT_CONFIG_VALUE_0"] == ""
     model = _one(docs, "ModelConfig", "intsec-audit", _NS)["spec"]
@@ -131,7 +128,7 @@ def test_binding_runs_claude_on_the_private_image_through_the_broker():
     assert config["claude"]["modelAllowlist"][_SUBJECT] == ["claude-mythos-5-2"]
 
 
-def test_egress_is_the_broker_and_named_public_reads_only():
+def test_egress_is_the_broker_and_github_only():
     docs = _render()
     agent = _one(docs, "Agent", "intsec-audit", _NS)
     assert agent["spec"]["egressPolicyRefs"] == [{"name": "intsec-audit-sources"}]

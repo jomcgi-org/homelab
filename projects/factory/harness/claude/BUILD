@@ -1,10 +1,12 @@
 load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The private Claude+mandoline Harness image (HOME-684): the pinned Claude
-# harness plus Semgrep mandoline, for the INTSEC audit binding (HOME-235). Push
+# harness plus Semgrep mandoline, Python, Go and a Go module proxy directory,
+# for the INTSEC audit binding (HOME-235). Rebuild it when go.sum changes. Push
 # it only to a private package. Codex agents use ../codex (HOME-652).
 # gazelle:ignore
 
@@ -14,6 +16,11 @@ oci_image(
     tars = [
         "//bazel/tools/mandoline:layer",
         "//projects/factory/mandoline/cmd/factory-mandoline:audit_layer",
+        # The INTSEC audit's tools (toolchain.bzl): the sandbox has no
+        # download egress, so the image holds them.
+        "@intsec_toolchain//:python.tar",
+        "@intsec_toolchain//:go.tar",
+        "@intsec_toolchain//:goproxy.tar",
     ],
 )
 
@@ -56,13 +63,19 @@ py_test(
         "//projects/factory/chart:kagent_chart",
         "//projects/factory/deploy:deploy_values",
         "@claude_harness_linux_amd64",
+        "@intsec_toolchain//:go.tar",
+        "@intsec_toolchain//:goproxy.tar",
+        "@intsec_toolchain//:python.tar",
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @claude_harness_linux_amd64)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
         "KAGENT_CHART": "$(rootpath //projects/factory/chart:kagent_chart)",
+        "GO_LAYER": "$(rootpath @intsec_toolchain//:go.tar)",
+        "GOPROXY_LAYER": "$(rootpath @intsec_toolchain//:goproxy.tar)",
         "MODULE_BAZEL": "$(rootpath //:MODULE.bazel)",
+        "PYTHON_LAYER": "$(rootpath @intsec_toolchain//:python.tar)",
     },
     target_compatible_with = [
         "@platforms//os:linux",
@@ -72,4 +85,10 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+bzl_library(
+    name = "toolchain",
+    srcs = ["toolchain.bzl"],
+    visibility = ["//visibility:private"],
 )

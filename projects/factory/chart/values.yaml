@@ -1781,7 +1781,8 @@ planner:
 # - a kagent Agent in its own namespace and atespace, on the private
 #   Claude+mandoline Harness image, with `model` through the broker's Claude
 #   relay. Its egress is the relay and EgressPolicy intsec-audit-sources:
-#   the public repository and the tool downloads, with no credential;
+#   github.com with no credential. The image holds Python, Go and the Go
+#   modules for go.sum;
 # - itsaplan agent homelab-intsec, with read, create and edit (comments) in
 #   INTSEC and no other project;
 # - a CronJob in broker.namespace that runs `connector intsec-audit` on
@@ -1796,7 +1797,7 @@ intsecAudit:
   name: intsec-audit
   model: claude-mythos-5-2
   # A digest-pinned image from projects/factory/harness/claude; the render
-  # fails without one.
+  # fails without one. Use a build from after the last go.sum change.
   harnessImage: ""
   # Weekly: Mondays 04:17 UTC.
   schedule: "17 4 * * 1"

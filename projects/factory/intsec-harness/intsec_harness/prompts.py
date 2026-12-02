@@ -79,6 +79,7 @@ if you verified nothing. Each element has these fields:
 {{
   "file": "repo-relative path of the defect",
   "line": 123,
+  "function": "the enclosing function or method, for example Serve or Client.Do; '-' at top level or in a non-code file",
   "bug_class": "one key from the list above",
   "title": "<= 90 chars, states the defect",
   "severity": "critical|high|medium|low",

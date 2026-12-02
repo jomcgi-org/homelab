@@ -549,6 +549,22 @@ oci.pull(
 )
 use_repo(oci, "factory_codex_upstream_linux_amd64")
 
+# The INTSEC audit image's tools (projects/factory/harness/claude, HOME-235):
+# Python, the Go release go.mod names, and a Go module proxy directory for
+# go.sum. The audit sandbox has no download egress. Bump go_* with go.mod.
+intsec_toolchain_layers = use_repo_rule("//projects/factory/harness/claude:toolchain.bzl", "intsec_toolchain_layers")
+
+intsec_toolchain_layers(
+    name = "intsec_toolchain",
+    go_mod = "//:go.mod",
+    go_sha256 = "aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235",
+    go_sum = "//:go.sum",
+    go_url = "https://dl.google.com/go/go1.26.0.linux-amd64.tar.gz",
+    go_version = "1.26.0",
+    python_sha256 = "5c917c146e2ece56111666fde1299b65d6cbfba42fc6e795038c0cc763f82174",
+    python_url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-x86_64-unknown-linux-musl-install_only.tar.gz",
+)
+
 import_harness = use_repo_rule("//projects/factory/codex-code-mode:harness.bzl", "import_harness")
 
 import_harness(

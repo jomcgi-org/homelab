@@ -8,8 +8,10 @@ A run has two kinds of pass, each one harness run:
   repository's first commit to the head.
 
 A failed pass fails the run, and the run then prints no result. A good run
-prints one line, ``INTSEC-RESULT`` and the JSON envelope. The connector's
-``intsec-audit`` job reads that line from the session's final message.
+prints two lines: ``INTSEC-RESULT`` and the JSON envelope, then
+``INTSEC-CHECK`` with the envelope's sha256 and length. The connector's
+``intsec-audit`` job reads both from the session's final message and rejects
+a copy that does not match.
 
     python -m intsec_harness.weekly --repo repo --subsystem projects/factory/broker \\
         --diff-root projects --base 0123abc... --model claude-mythos-5-2 --no-skills
@@ -18,6 +20,7 @@ prints one line, ``INTSEC-RESULT`` and the JSON envelope. The connector's
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -29,7 +32,27 @@ from . import cli
 from .agent import Backend
 
 RESULT_PREFIX = "INTSEC-RESULT "
+CHECK_PREFIX = "INTSEC-CHECK "
 ENVELOPE_VERSION = 1
+# The session copies the result line into its final message, and Claude
+# Code cuts Bash output at BASH_MAX_OUTPUT_LENGTH (the chart sets it above
+# this). The envelope stays under the budget: each free-text field is
+# clipped, and the lowest-severity records are dropped first and counted.
+ENVELOPE_BUDGET = 20_000
+FIELD_LIMIT = 1_200
+# Fields the job checks or keys on; never clipped.
+_EXACT = {
+    "fingerprint",
+    "severity",
+    "confidence",
+    "bug_class",
+    "function",
+    "location",
+    "commit",
+    "range",
+    "subsystem",
+}
+_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 # The diff passes start here when the job has no last audited commit.
 FIRST_RUN_WINDOW = "7.days.ago"
 
@@ -76,6 +99,41 @@ def passes(
                 out.append((f"{base}..{head}", root))
     out.append((f"{first_commit(repo, head)}..{head}", subsystem))
     return out
+
+
+def _clip(value):
+    if isinstance(value, str):
+        return value if len(value) <= FIELD_LIMIT else value[:FIELD_LIMIT] + "..."
+    if isinstance(value, list):
+        return [_clip(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _clip(v) for k, v in value.items()}
+    return value
+
+
+def _dumps(value) -> str:
+    # ASCII only, one line.
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+
+
+def result_line(header: dict, records: list[dict]) -> tuple[str, int]:
+    """The envelope as one line under ENVELOPE_BUDGET, and the dropped count."""
+    kept = [
+        {k: v if k in _EXACT else _clip(v) for k, v in r.items()}
+        for r in sorted(records, key=lambda r: _RANK.get(r.get("severity"), 4))
+    ]
+    while True:
+        dropped = len(records) - len(kept)
+        line = _dumps({**header, "dropped": dropped, "records": kept})
+        if len(line) <= ENVELOPE_BUDGET or not kept:
+            return line, dropped
+        kept.pop()
+
+
+def check_line(line: str) -> str:
+    """The digest and length the job checks the copied result line against."""
+    digest = hashlib.sha256(line.encode()).hexdigest()
+    return f"{CHECK_PREFIX}sha256={digest} bytes={len(line.encode())}"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -158,17 +216,19 @@ def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> i
             with open(out) as f:
                 for record in json.load(f):
                     records.setdefault(record["fingerprint"], record)
-    envelope = {
-        "version": ENVELOPE_VERSION,
-        "base": base,
-        "head": head,
-        "subsystem": args.subsystem,
-        "records": list(records.values()),
-    }
-    # ASCII only, one line: the session copies it into its final message.
-    print(
-        RESULT_PREFIX + json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
+    line, dropped = result_line(
+        {
+            "version": ENVELOPE_VERSION,
+            "base": base,
+            "head": head,
+            "subsystem": args.subsystem,
+        },
+        list(records.values()),
     )
+    if dropped:
+        print(f"intsec-weekly: {dropped} record(s) over the budget", file=sys.stderr)
+    print(RESULT_PREFIX + line)
+    print(check_line(line))
     return 0
 
 

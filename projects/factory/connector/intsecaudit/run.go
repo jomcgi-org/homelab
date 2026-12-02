@@ -22,7 +22,7 @@ type Tracker interface {
 	ProjectIssues(ctx context.Context, key string) ([]itsaplan.Issue, error)
 	ArchivedIssues(ctx context.Context, key string) ([]itsaplan.Issue, error)
 	IssueAuthor(ctx context.Context, id int64) (string, error)
-	RecentComments(ctx context.Context, issueID int64) ([]itsaplan.FeedItem, error)
+	FindComment(ctx context.Context, issueID int64, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error)
 	CreateIssue(ctx context.Context, project string, in itsaplan.NewIssue) (*itsaplan.Issue, error)
 	Comment(ctx context.Context, issueID int64, body string) error
 }
@@ -120,7 +120,10 @@ func (j *Job) Run(ctx context.Context) error {
 		}
 	}
 	if failure != "" {
-		if err := j.Tracker.Comment(ctx, parent, FailedComment(subsystem, failure)); err != nil {
+		// A fresh context: the run's may have ended, and this record matters.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := j.Tracker.Comment(cctx, parent, FailedComment(subsystem, failure)); err != nil {
 			j.Log.WarnContext(ctx, "intsec-audit failure comment", "error", err)
 		}
 		return errors.New("intsec-audit: " + failure)
@@ -153,11 +156,11 @@ func (j *Job) Run(ctx context.Context) error {
 		}
 	}
 	next := Cursor{Head: env.Head, Next: (cursor.Next + 1) % len(j.Config.Rotation)}
-	if err := j.Tracker.Comment(ctx, parent, CursorComment(next, subsystem, len(env.Records), len(fresh), skipped)); err != nil {
+	if err := j.Tracker.Comment(ctx, parent, CursorComment(next, subsystem, len(env.Records)+env.Dropped, len(fresh), skipped+env.Dropped)); err != nil {
 		return fmt.Errorf("record the cursor: %w", err)
 	}
 	j.Log.InfoContext(ctx, "intsec-audit run done", "subsystem", subsystem, "head", env.Head,
-		"verified", len(env.Records), "filed", len(fresh), "skipped", skipped)
+		"verified", len(env.Records)+env.Dropped, "filed", len(fresh), "skipped", skipped, "dropped", env.Dropped)
 	return nil
 }
 
@@ -212,21 +215,25 @@ func (j *Job) parent(ctx context.Context, me string, issues []itsaplan.Issue, co
 }
 
 // cursor is the newest cursor comment the job itself wrote, or the zero
-// cursor on the first run.
+// cursor on the first run. The lookup pages through the comments and fails
+// when they are too many to read, never falling back to the zero cursor.
 func (j *Job) cursor(ctx context.Context, me string, parent int64) (Cursor, error) {
-	comments, err := j.Tracker.RecentComments(ctx, parent)
+	var cur Cursor
+	found, err := j.Tracker.FindComment(ctx, parent, func(c itsaplan.FeedItem) bool {
+		if c.Kind != "comment" || c.IssueID != parent || c.ActorUserID != me {
+			return false
+		}
+		parsed, ok := ParseCursor(c.Body)
+		cur = parsed
+		return ok
+	})
 	if err != nil {
 		return Cursor{}, fmt.Errorf("read the cursor: %w", err)
 	}
-	for _, c := range comments { // newest first
-		if c.Kind != "comment" || c.IssueID != parent || c.ActorUserID != me {
-			continue
-		}
-		if cur, ok := ParseCursor(c.Body); ok {
-			return cur, nil
-		}
+	if found == nil {
+		return Cursor{}, nil
 	}
-	return Cursor{}, nil
+	return cur, nil
 }
 
 // session runs the audit in a fresh kagent session and returns the final
