@@ -22,6 +22,7 @@ go_test(
     srcs = [
         "decay_pilots_test.go",
         "embed_test.go",
+        "factory_reader_test.go",
         "grants_test.go",
     ],
     data = [
