@@ -45,7 +45,8 @@ REGION = "garage"
 
 # Garage pods and the initial layout. Each pod runs on its own node
 # (required anti-affinity), so the pod's hostname is its zone. The first
-# layout waits for all of them; later runs need only a write quorum.
+# layout waits for all of them; later runs need two, which together hold a
+# copy of every object (replication factor 2, garage.toml).
 NODES = 3
 QUORUM = 2
 CAPACITY = 50 * 10**9  # bytes per node; used for balancing, not enforced
@@ -427,7 +428,7 @@ def wait_for_nodes(timeout=600):
     while True:
         try:
             # With a layout in place a node down for maintenance must not
-            # fail the run: two of three still serve every read and write.
+            # fail the run: the other two hold a copy of every object.
             need = QUORUM if garage("GET", "GetClusterLayout")["roles"] else NODES
             # A peer's hostname arrives with its first status exchange, a
             # few seconds after it connects; it names the node's zone.
