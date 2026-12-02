@@ -588,3 +588,13 @@ def test_recovery_job_reembeds_discord_memory_with_the_tested_settings():
     for path in ("kustomization.yaml", "resources/kustomization.yaml"):
         (kustomization,) = read(path)
         assert not any("recovery" in r for r in kustomization.get("resources", []))
+
+
+def test_fixed_worker_id():
+    deployment = next(
+        d for d in read("resources/hindsight.yaml") if d["kind"] == "Deployment"
+    )
+    env = api_env(deployment)
+    assert env.get("HINDSIGHT_API_WORKER_ID") == "hindsight-discord"
+    assert deployment["spec"]["replicas"] == 1
+    assert deployment["spec"]["strategy"]["type"] == "Recreate"
