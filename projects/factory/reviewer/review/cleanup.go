@@ -294,9 +294,7 @@ func (e *Engine) sessionActivity(ctx context.Context, b *Binding, s *kagent.Sess
 		}
 		at, err := time.Parse(time.RFC3339Nano, t.Status.Timestamp)
 		if err != nil {
-			// Unknown activity: treat it as now, so an idle check keeps it
-			// and an open task counts as running.
-			at = now
+			at = taskCreated(t.ID, now)
 		}
 		if at.After(last) {
 			last = at
@@ -305,11 +303,31 @@ func (e *Engine) sessionActivity(ctx context.Context, b *Binding, s *kagent.Sess
 			open = true
 			if now.Sub(at) < e.stuckAfter() {
 				running = true
-				// The sweep keeps this session: name the task that holds it.
-				l.InfoContext(ctx, "an open task keeps a review session", "context_id", s.ID, "session", s.Name,
-					"task", t.ID, "state", t.Status.State, "timestamp", t.Status.Timestamp, "session_state", s.State)
 			}
 		}
 	}
 	return last, running, open && !running, true
+}
+
+// taskCreated is the creation time in a UUIDv7 task ID, or now. kagent
+// leaves the status time empty on some open tasks: on 2026-12-02, 27 review
+// sessions held a WORKING task with no time, created 1 to 15 days earlier
+// (HOME-1172). A task changes no earlier than it is created, so its
+// creation time bounds its last change from below. Any other ID counts as
+// now, so an idle check keeps the session and an open task counts as
+// running.
+func taskCreated(id string, now time.Time) time.Time {
+	hex := strings.ReplaceAll(id, "-", "")
+	if len(id) != 36 || len(hex) != 32 || hex[12] != '7' {
+		return now
+	}
+	ms, err := strconv.ParseUint(hex[:12], 16, 64)
+	if err != nil {
+		return now
+	}
+	at := time.UnixMilli(int64(ms))
+	if at.After(now) {
+		return now
+	}
+	return at
 }
