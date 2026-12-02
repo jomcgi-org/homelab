@@ -506,8 +506,8 @@ therefore reach Prometheus on 9090 directly, without RBAC
 This is read-only only because Prometheus has no write endpoint: the args in
 `platform/prometheus/resources/prometheus.yaml` have no admin API, lifecycle,
 remote-write receiver, OTLP receiver or feature flag.
-`--query.max-samples` and the remote-read limits bound what one request can
-load. The `PrometheusRuleEvaluationFailures` alert fires if a rule fails,
+`--query.max-samples` bounds each query. The remote-read limits bound
+sampled reads and allow one read at a time, streamed reads included. The `PrometheusRuleEvaluationFailures` alert fires if a rule fails,
 for example over the sample limit.
 `read_only_surface_test.py` fails if a write flag is added, if a sample
 limit is removed or raised, if the 9090 rule selects other pods, or if

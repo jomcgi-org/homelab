@@ -109,15 +109,18 @@ spec:
             - --web.route-prefix=/
             # Remote write, admin and lifecycle endpoints stay off.
             # Node hosts can query 9090 directly (network-policy.yaml), so
-            # bound what one request can load. One PromQL query may hold at
-            # most 20M samples: at least 320 MB of floats, more with the JSON
-            # response. The pod uses about 935 MiB of its 1536 MiB limit, and
+            # bound what one request can load. The bound is per query:
+            # --query.max-concurrency keeps its default of 20. One PromQL
+            # query may hold at most 20M samples: at least 320 MB of floats,
+            # more with the JSON response. The pod uses about 935 MiB of its 1536 MiB limit, and
             # the default (50M) could exhaust it alone. The heaviest dashboard,
             # rule and alert-relay graph queries need a few million.
             - --query.max-samples=20000000
             # Remote read (POST /api/v1/read) is always served and has its
             # own limits (default 50M samples, 10 at once). Nothing here uses
-            # it, so keep it small.
+            # it, so keep it small. The sample limit covers sampled responses;
+            # a streamed response is held by one read at a time and its 1 MB
+            # frames.
             - --storage.remote.read-sample-limit=1000000
             - --storage.remote.read-concurrent-limit=1
           ports:
