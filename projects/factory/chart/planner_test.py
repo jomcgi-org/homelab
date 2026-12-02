@@ -80,6 +80,8 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         "--set",
         "discord.explorer.enabled=false",
         "--set",
+        "intsecAudit.enabled=false",
+        "--set",
         f"planner.enabled={str(planner).lower()}",
     ]
     # Off, the controller does not watch the planner namespace either.

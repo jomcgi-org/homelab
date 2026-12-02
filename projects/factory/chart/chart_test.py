@@ -81,6 +81,8 @@ def _render(
             "--set",
             "discord.explorer.enabled=false",
             "--set",
+            "intsecAudit.enabled=false",
+            "--set",
             "discord.serverAgents.homelab.enabled=false",
             "--set",
             "discord.serverAgents.homelab.servers=own",
@@ -733,6 +735,8 @@ def test_claude_token_is_mounted_only_in_broker() -> None:
             "actor/factory-r-homelab/audit": ["claude-test-model"],
             # The deploy values' research explorer entry (HOME-909).
             "actor/discord-explorer/session-*": ["claude-opus-5-5"],
+            # The deploy values' weekly INTSEC audit entry (HOME-235).
+            "actor/factory-intsec/session-*": ["claude-mythos-5-2"],
         },
     }
     for d in docs:

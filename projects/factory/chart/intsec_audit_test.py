@@ -29,7 +29,8 @@ _SOURCES = ["https://github.com"]
 
 def _watched() -> list[str]:
     deploy = yaml.safe_load(_DEPLOY.read_text())
-    return deploy["kagent"]["rbac"]["namespaces"] + [_NS]
+    namespaces = deploy["kagent"]["rbac"]["namespaces"]
+    return namespaces if _NS in namespaces else namespaces + [_NS]
 
 
 def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
@@ -43,6 +44,8 @@ def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
         "-f",
         str(_DEPLOY),
     ]
+    if not enabled:
+        args += ["--set", "intsecAudit.enabled=false"]
     if enabled:
         deploy = yaml.safe_load(_DEPLOY.read_text())
         models = dict(deploy["broker"]["claude"]["modelAllowlist"])
@@ -91,7 +94,16 @@ def _fails(*sets: str, match: str, **kw) -> None:
 def test_off_by_default_renders_nothing():
     docs = _render(enabled=False)
     text = yaml.safe_dump_all(docs)
-    assert _NS not in text
+    assert not [
+        d
+        for d in docs
+        # kagent's own Roles follow kagent.rbac.namespaces, which lists it.
+        if (
+            d["metadata"].get("namespace") == _NS
+            and d["kind"] not in ("Role", "RoleBinding")
+        )
+        or (d["kind"] == "Namespace" and d["metadata"]["name"] == _NS)
+    ]
     assert "factory-intsec-audit" not in text
     assert "factory-itsaplan-agent-homelab-intsec" not in text
     scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts", "factory")
@@ -257,6 +269,7 @@ def test_itsaplan_agent_is_intsec_only_and_outside_the_storyboard_and_reviewer()
 def test_mythos_is_allowlisted_for_the_audit_actor_only():
     deploy = yaml.safe_load(_DEPLOY.read_text())
     base = dict(deploy["broker"]["claude"]["modelAllowlist"])
+    base.pop(_SUBJECT, None)
     _fails(match=f"add {_SUBJECT}", allowlist=base)
     _fails(
         match="must list only claude-mythos-5-2",
@@ -299,3 +312,16 @@ def test_reserved_agent_name():
         match="reserved for the weekly INTSEC audit",
         enabled=False,
     )
+
+
+def test_deploy_values_turn_the_audit_on_with_a_pinned_image():
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    audit = deploy["intsecAudit"]
+    assert audit["enabled"] is True
+    assert audit["harnessImage"].startswith(
+        "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:"
+    )
+    assert deploy["broker"]["claude"]["modelAllowlist"][_SUBJECT] == [
+        "claude-mythos-5-2"
+    ]
+    assert _NS in deploy["kagent"]["rbac"]["namespaces"]

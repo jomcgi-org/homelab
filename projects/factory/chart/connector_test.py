@@ -92,6 +92,8 @@ def _render(
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
         # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
         "--set",
         "observe.buildbuddy.enabled=false",
@@ -334,6 +336,8 @@ def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
             "broker.claude.enabled=false",
             "--set",
             "discord.explorer.enabled=false",
+            "--set",
+            "intsecAudit.enabled=false",
         ]
         assert _helm(_CHART_DIR, off) == _helm(bare, off)
 
