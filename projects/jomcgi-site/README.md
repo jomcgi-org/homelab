@@ -636,3 +636,26 @@ run in `//projects/jomcgi-site/edge:apply_test`.
 Local checks establish source and build parity. After the dev deploy, verify
 `https://next.jomcgi.dev/engineering` before production promotion; a local
 pass does not establish a live rollout.
+
+### PR fixture uploads
+
+Run `projects/jomcgi-site/preview/upload.sh PR_NUMBER` from the PR checkout.
+The uploader listens on pod loopback. Grant the submitting factory session
+get on pod/site-preview-0 and create on its pods/portforward subresource in
+jomcgi-site-dev. The build needs pnpm, Node, kubectl, curl and git.
+
+Before enabling `previewUploader.enabled` on dev, configure Cloudflare
+Access for all dev Worker version previews (including aliases), allow the
+reviewers and service token, and enable dev version preview URLs. Provision
+the site-preview-uploader Secret with CLOUDFLARE_API_TOKEN (dev Worker
+upload), CLOUDFLARE_ACCOUNT_ID, GITHUB_TOKEN (read PRs and write comments),
+COMMENT_LOGIN (that token's author), WORKERS_SUBDOMAIN, ACCESS_TEAM_HOST,
+ACCESS_CLIENT_ID and ACCESS_CLIENT_SECRET. Allow uploader egress to the
+GitHub and Cloudflare APIs and the dev preview hosts. The image supplies
+the reviewed site config and routing files. An upload only updates the PR
+comment after the alias challenges anonymous access and returns the submitted
+index with the service token.
+
+Disabling the uploader stops submissions. Existing Worker versions, aliases,
+PR comments, secret and Access policy persist. Keep Access in place while
+any preview hostname is reachable.

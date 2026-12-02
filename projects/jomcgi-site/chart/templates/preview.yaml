@@ -1,0 +1,40 @@
+{{- if .Values.previewUploader.enabled }}
+{{- if ne .Values.stage "dev" }}{{ fail "preview uploader requires dev" }}{{ end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: site-preview
+spec:
+  serviceName: site-preview
+  replicas: 1
+  selector:
+    matchLabels: {app: site-preview}
+  template:
+    metadata:
+      labels: {app: site-preview}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: uploader
+          image: "{{ .Values.image.repository }}@{{ required "image.digest required" .Values.image.digest }}"
+          command: [/app/projects/jomcgi-site/uploader/server]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          envFrom:
+            - secretRef: {name: site-preview-uploader}
+          env:
+            - {name: HOME, value: /tmp}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+{{- end }}
