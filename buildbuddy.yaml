@@ -355,7 +355,8 @@ actions:
               export GITHUB_APP_CREDENTIALS_DIR=/tmp RENOVATE_TOKEN_DIR=/tmp
               printf %s "${RENOVATE_APP_ID:?}" > /tmp/app-id
               printf %s "${RENOVATE_INSTALLATION_ID:?}" > /tmp/installation-id
-              printf %s "${RENOVATE_PRIVATE_KEY:?}" > /tmp/private-key
+              test -n "$RENOVATE_PRIVATE_KEY"
+              printf %s "$RENOVATE_PRIVATE_KEY" > /tmp/private-key
               node --input-type=module
               cat /tmp/token
               echo
