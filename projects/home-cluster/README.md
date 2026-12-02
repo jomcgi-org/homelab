@@ -1563,6 +1563,28 @@ kube-state-metrics logs for its custom resource config, and check its
 ClusterRole still lists and watches `applications.argoproj.io` and
 `customresourcedefinitions`.
 
+#### PrometheusMemoryNearLimit
+
+Prometheus evaluates every alert, so an out-of-memory kill stops them all
+until the pod restarts and replays its WAL. The limit is 4Gi
+(`platform/prometheus/resources/prometheus.yaml`). The working set idles
+near 1,070 MiB and reached 1,530 MiB on 2026-12-02 during wide range
+queries (HOME-1196). The WAL replay at a start needs the most: the Go heap
+in use peaked at 2,430 MiB that day. The alert reads the limit from
+kube-state-metrics, so it follows the manifest.
+
+1. Read the working set and its trend: the alert's graph, or
+   `kubectl -n prometheus top pod prometheus-0 --containers`.
+2. A step up that started with a query is a wide range query: a session's
+   proxied read or a Grafana Explore query over days. Stop it. The working
+   set falls within minutes.
+3. A slow rise with no query is series growth: `prometheus_tsdb_head_series`
+   rises too. Find the job that grew with
+   `topk(10, sum by (job) (scrape_samples_scraped))`, and drop the new
+   series in its `metric_relabel_configs`.
+4. If the load is expected, raise the limit and the request in
+   `prometheus.yaml`, and state the new measurements in its comment.
+
 #### Writing an alert
 
 Add a new alert as a new rule group in its own files. The
