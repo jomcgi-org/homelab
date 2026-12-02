@@ -45,6 +45,12 @@ agent's prompt, and abliteration.ai documents no code_execution.
 {{- /* A routed agent, or the gloves-off agent with toolsFrom, gets the shared tools. */}}
 {{- $tooled := or $a.route (not (empty $a.toolsFrom)) }}
 {{- $mcp := $src.mcpServers | default list }}
+{{- /* The injectable credential identifies the atespace. Every routed turn
+must originate in its guild before this agent can use the guild's bank. */}}
+{{- $guildRecall := and ($a.hindsightRecall | default false) (eq $server "homelab") $a.route (eq $a.servers "own") (eq $ns "discord-1501965852042330302") (eq $a.guild "1501965852042330302") }}
+{{- if $guildRecall }}
+{{- $mcp = append $mcp (dict "name" "discord-memory" "url" (printf "http://hindsight-api.hindsight-discord.svc.%s:8888/mcp/" $.Values.clusterDomain) "secret" "hindsight-discord-recall" "tools" (list "recall")) }}
+{{- end }}
 {{- /* discord.github (templates/discord-github.yaml) binds its read-only GitHub tools to every tooled agent. */}}
 {{- $github := and $d.github.enabled $d.bridge.enabled $tooled }}
 {{- if $github }}
@@ -348,7 +354,8 @@ spec:
       {{- range $m := $mcp }}{{- if eq $m.name "notes" }}{{- $notesPrompt = ($d.notes | default dict).prompt | default "" }}{{- end }}{{- end }}
       {{- $memoryPrompt := ternary (($d.notes | default dict).memoryPrompt | default "") "" (not (empty $memory)) }}
       {{- $observePrompt := ternary ($o.prompt | default "") "" $observe }}
-      systemPrompt: {{ printf "%s%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $observePrompt $notesPrompt $memoryPrompt | quote }}
+      {{- $recallPrompt := ternary (printf "\nFor server history, call discord-memory recall with bank_id %s." $ns) "" $guildRecall }}
+      systemPrompt: {{ printf "%s%s%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $observePrompt $notesPrompt $memoryPrompt $recallPrompt | quote }}
       {{- else }}
       systemPrompt: {{ $a.systemPrompt | quote }}
       {{- end }}

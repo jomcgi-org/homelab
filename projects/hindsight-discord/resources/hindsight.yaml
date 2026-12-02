@@ -128,11 +128,11 @@ spec:
                   key: tenant-api-key
             # MCP takes only the Hermes agent's recall token (HOME-909), and
             # registers only recall: no retain, reflect or delete. The token
-            # reads the four servers' banks, each call naming its bank.
+            # reads only the homelab server's bank.
             - name: HINDSIGHT_API_MCP_EXTENSION
               value: bindings:MemoryTools
             - name: MCP_BINDINGS
-              value: '{"BOSUN_RECALL_TOKEN":{"banks":["discord-185442367703220224","discord-1290668195249917964","discord-1501965852042330302","discord-1512814732392927463"],"tools":["recall"]}}'
+              value: '{"BOSUN_RECALL_TOKEN":{"banks":["discord-1501965852042330302"],"tools":["recall"]}}'
             - name: BOSUN_RECALL_TOKEN
               valueFrom:
                 secretKeyRef:

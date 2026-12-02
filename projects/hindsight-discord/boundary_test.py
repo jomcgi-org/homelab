@@ -26,7 +26,7 @@ RECALL_TOKEN = "r" * 64
 SECRET_VALUES = {"tenant-api-key": TENANT_KEY, "recall-token": RECALL_TOKEN}
 # A bank in the recall binding (resources/hindsight.yaml MCP_BINDINGS).
 BANK = "discord-1501965852042330302"
-OTHER = "discord-1"
+OTHER = "discord-185442367703220224"
 
 
 def deployed_env():
