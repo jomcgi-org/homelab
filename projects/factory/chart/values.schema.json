@@ -1462,8 +1462,12 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["name", "url", "secret", "tools"],
+              "required": ["name", "secret", "tools"],
+              "if": { "properties": { "name": { "const": "tracker" } } },
+              "then": { "not": { "required": ["url"] } },
+              "else": { "required": ["url"] },
               "properties": {
+                "enabled": { "type": "boolean" },
                 "name": {
                   "type": "string",
                   "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",

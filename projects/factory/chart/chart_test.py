@@ -2737,6 +2737,7 @@ def test_extra_mcp_server() -> None:
     )
     docs = _render(
         [
+            "repositories[0].mcpServers[0].enabled=true",
             "repositories[0].mcpServers[0].name=grafana",
             "repositories[0].mcpServers[0].url=http://grafana:8000/mcp",
             "repositories[0].mcpServers[0].secret=grafana-mcp",

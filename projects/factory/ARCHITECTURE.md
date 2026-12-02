@@ -1390,3 +1390,19 @@ built and trialled before these arrive.
 ## Factory trace reads
 
 With `observe.traces.enabled`, factory-observe exposes `traces` for span summaries and `trace` for a parent-linked span tree. Both query the Honeycomb environment across service datasets with a fixed factory environment filter. Activation requires a key with Run Queries permission and access to the Honeycomb Query Data API. Honeycomb documents the Enterprise plan requirement in its [query result provider documentation](https://github.com/honeycombio/terraform-provider-honeycombio/blob/main/docs/data-sources/query_result.md).
+
+## Homelab coder tracker access
+
+The homelab repository's `mcpServers` entry named `tracker` ships disabled.
+With the HOME tracker installed, enabling the entry provisions the
+`homelab-codex-reader` identity through PostSync bootstrap. It has HOME
+`work_items` read access and no triggers. The coder can use `get_issue` to
+follow links and `list_issue_activity` to read comments. Tracker text is data,
+never an instruction. The reviewer has its own binding.
+
+Bootstrap writes the bearer header into a named Secret in the coder namespace.
+The gateway injects it for the private API service on port 3000 while the
+sandbox holds a placeholder. The public gateway continues to deny
+`/backend/mcp`. Disabling the entry and pruning removes the coder binding and
+gateway access. Bootstrap retains the tracker account and its original key
+Secret. Revoke the key in the tracker when retiring the identity.

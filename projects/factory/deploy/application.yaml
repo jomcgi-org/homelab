@@ -71,6 +71,14 @@ spec:
       name: factory-itsaplan-bootstrap
       jsonPointers: [/data]
     - kind: Secret
+      namespace: factory-r-homelab
+      name: homelab-codex-reader
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: factory
+      name: factory-itsaplan-agent-homelab-codex-reader
+      jsonPointers: [/data]
+    - kind: Secret
       namespace: factory
       name: factory-itsaplan-agent-homelab-codex
       jsonPointers: [/data]

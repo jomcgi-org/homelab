@@ -1351,3 +1351,63 @@ def test_semgrep_sync_key_limit_without_connector():
         "name": "factory-itsaplan-agent-intsec-sync",
         "key": "agentId",
     }
+
+
+def test_coder_tracker_reader_is_opt_in_and_read_only():
+    ns = "factory-r-homelab"
+    reader = "homelab-codex-reader"
+    for enabled in (False, True):
+        docs = _render(
+            ["repositories[0].mcpServers[0].enabled=true"] if enabled else []
+        )
+        scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts")
+        agents = json.loads(scripts["data"]["config.json"])["agents"]
+        readers = [a for a in agents if a["username"] == reader]
+        assert bool(readers) == enabled
+        for kind, name in (
+            ("Secret", reader),
+            ("RemoteMCPServer", "tracker"),
+            ("CiliumNetworkPolicy", "tracker-reader"),
+        ):
+            assert (
+                any(d["kind"] == kind and d["metadata"]["name"] == name for d in docs)
+                == enabled
+            )
+        if enabled:
+            assert readers[0]["readOnly"]
+            assert (
+                not readers[0]["triggerOnAssign"] and not readers[0]["triggerOnMention"]
+            )
+            server = _one(docs, "RemoteMCPServer", "tracker", ns)["spec"]
+            domain = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())[
+                "clusterDomain"
+            ]
+            assert (
+                server["url"]
+                == f"http://factory-itsaplan-api.factory.svc.{domain}:3000/mcp"
+            )
+            assert server["headersFrom"] == [
+                {
+                    "name": "Authorization",
+                    "valueFrom": {"type": "Secret", "name": reader, "key": "token"},
+                }
+            ]
+            policy = _one(docs, "CiliumNetworkPolicy", "tracker-reader")["spec"]
+            assert policy["endpointSelector"]["matchLabels"] == {"app": "atenet-egress"}
+            (route,) = policy["egress"]
+            (endpoint,) = route["toEndpoints"]
+            assert endpoint["matchLabels"]["app.kubernetes.io/component"] == "api"
+            assert route["toPorts"] == [
+                {"ports": [{"port": "3000", "protocol": "TCP"}]}
+            ]
+            secret = _one(docs, "Secret", reader, ns)
+            assert (
+                secret["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
+            )
+            agent = _one(docs, "Agent", "homelab-codex", ns)
+            tools = agent["spec"]["template"]["inline"]["tools"]
+            assert [
+                t["mcp"]["tools"]
+                for t in tools
+                if t["mcp"]["server"]["name"] == "tracker"
+            ] == [["get_issue", "list_issue_activity"]]
