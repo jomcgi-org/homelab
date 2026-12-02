@@ -1286,7 +1286,9 @@ Each step is its own PR with live evidence recorded on #7817.
 1. This document.
 2. Align Substrate with kagent: fork charts and images, preview gates,
    credential provider, egress CA, router and owner entries.
-3. Garage (three replicas) and the factory CNPG cluster.
+3. Garage and the factory CNPG cluster. Garage keeps two copies of each object across three nodes.
+   With [write quorum 1](../home-cluster/README.md#replication-and-consistency),
+   writes can continue with one node down.
 4. Move the Codex OAuth provider out of EmberVM's `internal/`.
 5. Chart scaffold with kagent.
 6. itsaplan.

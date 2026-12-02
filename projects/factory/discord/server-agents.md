@@ -268,9 +268,10 @@ stateDiagram-v2
 - **Snapshot store.** The Harness `snapshotPolicy` writes to
   `s3://ate-snapshots/<namespace>/`, as Bosun's does. Slice 1 proves that a
   suspend writes an object to Garage before any other server moves.
-- **Backup.** Garage keeps three copies on the factory nodes. Substrate's
-  PostgreSQL and the snapshots have no off-site backup
-  (`projects/home-cluster/README.md`). Hindsight is the durable record:
+- **Backup.** Garage keeps two copies of each object across three nodes.
+  With [write quorum 1](../../home-cluster/README.md#replication-and-consistency),
+  writes can continue with one node down. Substrate's
+  PostgreSQL and the snapshots have no off-site backup. Hindsight is the durable record:
   the bridge ingests every message there, so a lost actor costs only
   Hermes' own session notes.
 - **Restore.** Order: `RevertSession` to the last snapshot; else a new
