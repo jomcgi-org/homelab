@@ -5,9 +5,9 @@ go_test(
     size = "large",
     srcs = ["admission_test.go"],
     data = [
-        "//projects/home-cluster/platform/external-secrets:application.yaml",
         "//projects/home-cluster/platform/external-secrets:checks/allowed.yaml",
         "//projects/home-cluster/platform/external-secrets:checks/denied.yaml",
+        "//projects/home-cluster/platform/external-secrets:resources/upstream/operator.yaml",
         "//projects/home-cluster/platform/external-secrets:values.yaml",
         "//projects/home-cluster/platform/external-secrets/chart",
         "//projects/home-cluster/platform/external-secrets/chart:Chart.yaml",
@@ -19,9 +19,9 @@ go_test(
     ],
     env = {
         "ESO_ALLOWED": "$(rootpath //projects/home-cluster/platform/external-secrets:checks/allowed.yaml)",
-        "ESO_APPLICATION": "$(rootpath //projects/home-cluster/platform/external-secrets:application.yaml)",
         "ESO_DENIED": "$(rootpath //projects/home-cluster/platform/external-secrets:checks/denied.yaml)",
         "ESO_GUARDS": "$(rootpath //projects/home-cluster/platform/external-secrets/chart:Chart.yaml)",
+        "ESO_RENDER": "$(rootpath //projects/home-cluster/platform/external-secrets:resources/upstream/operator.yaml)",
         "ESO_UPSTREAM": "$(rootpath @external_secrets_chart_2_15_0//:Chart.yaml)",
         "ESO_VALUES": "$(rootpath //projects/home-cluster/platform/external-secrets:values.yaml)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
