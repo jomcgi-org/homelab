@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -746,4 +747,113 @@ func TestTraceNamesAreQuoted(t *testing.T) {
 	if start < 0 || !strings.Contains(p[start:], "\n> \"observed.jsonl\"\n</untrusted-pr-model-traces-") || strings.Contains(p, "--trace=observed.jsonl") {
 		t.Fatal("trace filename escaped its data block")
 	}
+}
+
+func includeSeeds(f *testing.F) {
+	for _, seed := range []struct {
+		layout byte
+		list   string
+	}{
+		{0, "platform.md, common.md"},
+		{1, RulesFile},
+		{1, "../outside.md"},
+		{2, "windows.md"},
+		{3, "chain0"},
+		{1, "a,b,c,d,e,f,g,h,i,j,skipped.md"},
+	} {
+		f.Add(seed.layout, seed.list)
+	}
+}
+
+// Generate a directive and its expected entries before giving it to either
+// parser. Layout zero puts the directive in body prose like the root REVIEW.md.
+func includeFixture(layout byte, list string) (string, []string) {
+	first, _, _ := strings.Cut(list, "\n")
+	var names []string
+	for _, field := range strings.Split(first, ",") {
+		if name := strings.TrimSpace(field); name != "" {
+			names = append(names, name)
+		}
+	}
+	line := "Includes: " + list
+	switch layout % 4 {
+	case 0:
+		return "# Review\n\nThe review contract.\n" + line, nil
+	case 1:
+		return line, names
+	case 2:
+		return "# Review\r\n\r\n" + line + "\r\n", names
+	default:
+		return "# Review\n\n" + line, names
+	}
+}
+
+func FuzzIncludes(f *testing.F) {
+	includeSeeds(f)
+	f.Fuzz(func(t *testing.T, layout byte, list string) {
+		includes(list) // Also exercise arbitrary unstructured documents for panics.
+		doc, want := includeFixture(layout, list)
+		if got := includes(doc); !slices.Equal(got, want) {
+			t.Fatalf("includes = %q, want %q", got, want)
+		}
+	})
+}
+
+func FuzzLoadRules(f *testing.F) {
+	includeSeeds(f)
+	f.Fuzz(func(t *testing.T, layout byte, list string) {
+		doc, names := includeFixture(layout, list)
+		files := map[string]string{RulesFile: doc}
+		for _, name := range names {
+			if name != RulesFile {
+				files[name] = "Rules."
+			}
+		}
+		for depth := 0; depth <= maxIncludeDepth; depth++ {
+			files[fmt.Sprintf("chain%d", depth)] = fmt.Sprintf("Includes: chain%d", depth+1)
+		}
+		gh := &baseRules{head: "base", files: files}
+		r, err := LoadRules(context.Background(), gh, testRepo, "main", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths := r.Paths()
+		notes := strings.Join(r.Notes, "\n")
+		// Only the first entries can be direct children. The chain can
+		// contribute at most one additional file per remaining level.
+		allowed := map[string]bool{RulesFile: true}
+		for _, name := range names[:min(len(names), maxIncludesEach)] {
+			if _, valid := lookupPath(name); !valid {
+				continue
+			}
+			for depth := 1; depth <= maxIncludeDepth; depth++ {
+				allowed[name] = true
+				next, ok := strings.CutPrefix(files[name], "Includes: ")
+				if !ok || name == RulesFile {
+					break
+				}
+				name = next
+			}
+		}
+		for _, p := range paths {
+			if !allowed[p] {
+				t.Fatalf("unexpected or repeated file %q", p)
+			}
+			delete(allowed, p)
+		}
+		for _, file := range r.Files {
+			listed := includes(files[file.Path])
+			if file.Path == RulesFile {
+				listed = names
+			}
+			for _, name := range listed {
+				if !slices.Contains(paths, name) && !strings.Contains(notes, name) && !strings.Contains(notes, fmt.Sprintf("%q", clip(name, 100))) && !strings.Contains(notes, fmt.Sprintf("%q", name)) {
+					t.Fatalf("unaccounted include %q from %q: %+v", name, file.Path, r)
+				}
+			}
+		}
+		if slices.Contains(names[:min(len(names), maxIncludesEach)], RulesFile) && !strings.Contains(notes, "the loop was cut") {
+			t.Fatal("missing self-include diagnostic")
+		}
+	})
 }
