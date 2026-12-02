@@ -22,6 +22,8 @@ patches:
             containers:
               - name: conformance
                 env:
+                  - name: POOL
+                    value: code-runner-conformance
                   - name: TEMPLATE
                     value: code-runner
                   - name: ATESPACE
