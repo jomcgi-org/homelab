@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
 )
 
 type snapshot struct {
@@ -331,7 +332,11 @@ func publishHills(ctx context.Context, c *r2.Client, bucket string) (string, err
 func encode(out io.Writer, data snapshot, now time.Time) error {
 	sort.Slice(data.Walks, func(i, j int) bool { return data.Walks[i].ID < data.Walks[j].ID })
 	buf := bufio.NewWriter(out)
-	fmt.Fprintf(buf, `{"schema_version":2,"generated_at":%q,"fetched_at":`, now.Format(time.RFC3339Nano))
+	source, err := json.Marshal(warnregion.Source())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(buf, `{"schema_version":2,"generated_at":%q,"warning_region_source":%s,"fetched_at":`, now.Format(time.RFC3339Nano), source)
 	enc := json.NewEncoder(buf)
 	if err := enc.Encode(data.Fetched); err != nil {
 		return err
@@ -349,6 +354,9 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 			keep = make([][7]*float64, 0)
 		}
 		w.Hours = keep
+		// Every write derives the region from the start point, so a seeded
+		// or merged walk never keeps a stale one.
+		w.WarningRegion = warnregion.Lookup(w.Lat, w.Lon)
 		if i > 0 {
 			buf.WriteByte(',')
 		}

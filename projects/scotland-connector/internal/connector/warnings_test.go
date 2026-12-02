@@ -96,13 +96,14 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 			if !e.NoStore {
 				t.Fatal("cached light")
 			}
-			found := false
+			found, regions := false, false
 			for _, s := range e.Meta.Sources {
 				if s.Name == "Met Office" && s.URL == warnings.TermsURL {
 					found = true
 				}
+				regions = regions || s.Name == "OS Boundary-Line"
 			}
-			if !found {
+			if !found || !regions {
 				t.Fatal(e.Meta)
 			}
 		})

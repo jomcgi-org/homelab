@@ -22,6 +22,9 @@ type walk struct {
 	Duration    float64       `json:"duration_h"`
 	Fetched     *time.Time    `json:"forecast_fetched_at"`
 	Hours       [][7]*float64 `json:"hours"`
+	// WarningRegion is the Met Office warning region of the start's council
+	// area. encode sets it on every write.
+	WarningRegion string `json:"warning_region,omitempty"`
 }
 
 type step struct {
