@@ -15,22 +15,22 @@
 -- so every INTSEC row stays hidden. A later per-issue withheld flag (#9106)
 -- extends factory_reader_embargoed only.
 --
--- factory_reader_provision(reader) gives a login its embargo: row
--- security and restrictive row policies TO that login, then SELECT on each
--- covered table and view, and none on an uncovered one, in one transaction.
--- It does nothing while the role does not exist. The connector runs it in
--- each migration's transaction (migrations.applyOne), so a later
--- migration's new table or replaced view commits covered or unreadable,
--- and after Apply and every 5 minutes (migrations.GrantReaders, with
--- HOME-1170's grants), for a role that CloudNativePG makes later. A login
--- without the provision has no grant and reads nothing. Other logins, such
--- as the reaper's with column grants, never evaluate these policies. The
--- connector owns these tables and skips row security.
---
--- Default privileges give the login every later table at creation; the
--- provision in the same migration revokes it from a table with an issue
--- column and no rule. TestEveryIssueTableCarriesTheEmbargo then fails in
--- CI until factory_reader_provision covers the table or lists it as open.
+-- factory_reader reads only an explicit, reviewed allowlist:
+-- factory_reader_relations names every relation and its rule (an embargo
+-- row policy, a filtering view, reviewed as holding no sensitive data, or
+-- withheld). factory_reader_provision(reader) makes the row policies, then
+-- grants SELECT on exactly the allowed relations whose rule holds and
+-- revokes every other table and column privilege, in one transaction. It
+-- gives the login no default privilege, so a later table or view stays
+-- unreadable until it is classified. It does nothing while the role does
+-- not exist. The connector runs it in each migration's transaction
+-- (migrations.applyOne) and after Apply and every 5 minutes
+-- (migrations.GrantReaders), for a role that CloudNativePG makes later.
+-- factory-observe refuses factory_sql while the login holds any privilege
+-- outside the allowlist or on a relation another role owns
+-- (observe.FactoryReaderReady). Other logins, such as the reaper's with
+-- column grants, never evaluate these policies. The connector owns these
+-- tables and skips row security.
 --
 -- A view reads its tables as the owner, past row security, so a view that
 -- can show an embargoed row filters it itself, as a security_barrier view
@@ -113,6 +113,63 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public.factory_reader_wrap_view(text, text) FROM PUBLIC;
 
+-- The reviewed allowlist (HOME-1163): every factory_connector relation, by
+-- name, with the rule under which factory_reader reads it. The login reads
+-- only the relations listed with a rule other than withheld, each once its
+-- rule holds; it reads no other relation, a later one included.
+-- TestEveryRelationIsClassified fails until each relation is listed here.
+CREATE FUNCTION public.factory_reader_relations() RETURNS TABLE (relname name, rule text)
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+    SELECT relname::name, rule FROM (VALUES
+        -- Embargo row policy (factory_reader_provision makes it).
+        ('activation_followup', 'embargo policy'), ('admission_read', 'embargo policy'),
+        ('alert_ticket', 'embargo policy'), ('assessment', 'embargo policy'),
+        ('bosun_request', 'embargo policy'), ('cancellation', 'embargo policy'),
+        ('codex_call', 'embargo policy'), ('codex_usage', 'embargo policy'),
+        ('deferred_fence', 'embargo policy'), ('delivery_attempt', 'embargo policy'),
+        ('delivery_outcome', 'embargo policy'), ('delivery_read', 'embargo policy'),
+        ('human_gate_attempt', 'embargo policy'), ('human_gate_issue', 'embargo policy'),
+        ('joe_decision', 'embargo policy'), ('merge_lesson', 'embargo policy'),
+        ('outbox', 'embargo policy'), ('pending_merge_review', 'embargo policy'),
+        ('planner_proposal', 'embargo policy'), ('pull_request', 'embargo policy'),
+        ('recovery_hold', 'embargo policy'), ('renovate_major', 'embargo policy'),
+        ('repo_binding', 'embargo policy'), ('review_event', 'embargo policy'),
+        ('review_verdict', 'embargo policy'), ('run', 'embargo policy'),
+        ('scoped_worker_fence', 'embargo policy'), ('session_deletion', 'embargo policy'),
+        ('storyboard_approved_message', 'embargo policy'), ('task_metadata_read', 'embargo policy'),
+        ('task_transcript', 'embargo policy'), ('triage_action', 'embargo policy'),
+        ('triage_digest', 'embargo policy'), ('triage_index', 'embargo policy'),
+        ('triage_read', 'embargo policy'), ('unassigned_worker_loss', 'embargo policy'),
+        ('work_item', 'embargo policy'), ('worker_deletion', 'embargo policy'),
+        ('worker_fence', 'embargo policy'), ('worker_pool_capacity', 'embargo policy'),
+        -- security_barrier views that filter for the embargo.
+        ('accepted_actor_call', 'filtered view'), ('bosun_request_status', 'filtered view'),
+        ('pr_delivery_results', 'filtered view'), ('storyboard_delivery', 'filtered view'),
+        ('storyboard_task_messages', 'filtered view'), ('storyboard_tasks', 'filtered view'),
+        ('triage_override', 'filtered view'),
+        -- Reviewed: schedule config from the chart, and counts and rates
+        -- over the filtered pr_delivery_results.
+        ('planner_schedule', 'reviewed: no sensitive data'),
+        ('arm_delivery_results', 'reviewed: no sensitive data'),
+        -- Withheld. GitHub facts and receipts, Renovate payloads: PR and
+        -- repository data with no issue filter.
+        ('github_fact', 'withheld'), ('github_receipt', 'withheld'), ('renovate_attempt', 'withheld'),
+        -- A grant block's scope names an agent namespace, and its reason
+        -- is error text.
+        ('grant_block', 'withheld'),
+        -- Free planner text and errors.
+        ('planner_run', 'withheld'), ('planner_tracker_attempt', 'withheld'), ('triage_run', 'withheld'),
+        -- HOME storyboard views, until #9106 filters them.
+        ('storyboard_messages', 'withheld'), ('storyboard_prose_messages', 'withheld'),
+        ('storyboard_pull_requests', 'withheld'), ('storyboard_reviews', 'withheld'),
+        -- Send ledgers and writer leases: no use to an agent.
+        ('notify_attempt', 'withheld'), ('outbox_kind', 'withheld'), ('quota_read', 'withheld'),
+        ('reaper_writer', 'withheld'), ('status_read', 'withheld'), ('stopped_pr_attempt', 'withheld'),
+        ('writer', 'withheld'), ('schema_migrations', 'withheld')
+    ) AS t (relname, rule)
+    $$;
+
 CREATE FUNCTION public.factory_reader_provision(reader name) RETURNS integer
     LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
     AS $fn$
@@ -122,21 +179,6 @@ DECLARE
     bound name[];
     allowed boolean;
     made integer := 0;
-    -- Tables with an issue column that the login reads with no embargo
-    -- policy, and owner-run views with no filter, because they hold no
-    -- embargoed row. Every other such table or view loses the login's
-    -- SELECT until it is covered (TestEveryIssueTableCarriesTheEmbargo
-    -- states why each one is listed).
-    issue_columns name[] := ARRAY['issue_key', 'issue_id', 'work_item_id', 'work_id', 'run_id',
-        'round_run_id', 'pull_request_id', 'attempt_id', 'delivery_attempt_id', 'target_attempt_id',
-        'call_id', 'gate_id', 'binding_name', 'target', 'namespace', 'kagent_namespace', 'atespace'];
-    -- planner_run and planner_tracker_attempt hold free planner text
-    -- (final_message, triage and input snapshots): withheld.
-    open_tables name[] := ARRAY['planner_schedule'];
-    -- Aggregates of the filtered pr_delivery_results. The HOME storyboard
-    -- views stay closed until #9106 filters them; triage_run holds planner
-    -- error text: withheld.
-    open_views name[] := ARRAY['arm_delivery_results'];
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = reader) THEN
         RETURN 0;
@@ -267,19 +309,25 @@ BEGIN
         EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', reader);
         made := made + 1;
     END IF;
-    -- SELECT on each table and view that is covered, and none on one that
-    -- is not: a new table with an issue column, or a replaced view, from a
-    -- later migration is never readable unfiltered.
-    FOR obj IN SELECT c.oid, c.relname, c.relkind, c.relowner = current_user::regrole AS owned FROM pg_class c
+    -- Exactly the allowlist: SELECT on each relation that
+    -- factory_reader_relations lists with a rule other than withheld, once
+    -- its rule holds (the embargo policy exists, or the view filters), and
+    -- no privilege at all, table or column, on any other relation. A table
+    -- or view a later migration adds is unlisted, so it stays unreadable
+    -- until someone classifies it (TestEveryRelationIsClassified).
+    FOR obj IN SELECT c.oid, c.relname, c.relkind, c.relowner = current_user::regrole AS owned, l.rule
+               FROM pg_class c
                JOIN pg_namespace n ON n.oid = c.relnamespace
+               LEFT JOIN public.factory_reader_relations() AS l ON l.relname = c.relname
                WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     LOOP
-        -- A relation of another role: never granted. A SELECT its owner
+        -- A relation of another role: never granted. A privilege its owner
         -- granted cannot be revoked here; factory-observe then refuses calls.
         IF NOT obj.owned THEN
-            IF has_table_privilege(reader, obj.oid, 'SELECT') THEN
+            IF has_any_column_privilege(reader, obj.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+               OR has_table_privilege(reader, obj.oid, 'DELETE, TRUNCATE, TRIGGER') THEN
                 BEGIN
-                    EXECUTE format('REVOKE SELECT ON public.%I FROM %I', obj.relname, reader);
+                    EXECUTE format('REVOKE ALL ON public.%I FROM %I', obj.relname, reader);
                 EXCEPTION WHEN insufficient_privilege THEN
                     NULL;
                 END;
@@ -287,30 +335,36 @@ BEGIN
             END IF;
             CONTINUE;
         END IF;
-        IF obj.relkind IN ('v', 'm') THEN
-            allowed := obj.relname = ANY (open_views) OR public.factory_reader_view_filters(obj.oid);
-        ELSE
-            allowed := obj.relname = ANY (open_tables)
-                OR NOT EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = obj.oid AND a.attnum > 0
-                               AND NOT a.attisdropped AND a.attname = ANY (issue_columns))
-                OR EXISTS (SELECT FROM pg_policies p WHERE p.schemaname = 'public'
-                           AND p.tablename = obj.relname AND p.policyname = reader || '_embargo'
-                           AND reader = ANY (p.roles));
-        END IF;
-        IF allowed AND NOT has_table_privilege(reader, obj.oid, 'SELECT') THEN
-            EXECUTE format('GRANT SELECT ON public.%I TO %I', obj.relname, reader);
-            made := made + 1;
-        ELSIF NOT allowed AND has_table_privilege(reader, obj.oid, 'SELECT') THEN
-            EXECUTE format('REVOKE SELECT ON public.%I FROM %I', obj.relname, reader);
+        allowed := CASE obj.rule
+            WHEN 'embargo policy' THEN EXISTS (SELECT FROM pg_policies p WHERE p.schemaname = 'public'
+                AND p.tablename = obj.relname AND p.policyname = reader || '_embargo' AND reader = ANY (p.roles))
+            WHEN 'filtered view' THEN obj.relkind IN ('v', 'm') AND public.factory_reader_view_filters(obj.oid)
+            WHEN 'reviewed: no sensitive data' THEN true
+            ELSE false
+        END;
+        IF allowed THEN
+            -- SELECT only; never another privilege.
+            IF has_table_privilege(reader, obj.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+               OR has_any_column_privilege(reader, obj.oid, 'INSERT, UPDATE, REFERENCES') THEN
+                EXECUTE format('REVOKE ALL ON public.%I FROM %I', obj.relname, reader);
+                made := made + 1;
+            END IF;
+            IF NOT has_table_privilege(reader, obj.oid, 'SELECT') THEN
+                EXECUTE format('GRANT SELECT ON public.%I TO %I', obj.relname, reader);
+                made := made + 1;
+            END IF;
+        ELSIF has_any_column_privilege(reader, obj.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+              OR has_table_privilege(reader, obj.oid, 'DELETE, TRUNCATE, TRIGGER') THEN
+            -- A table-level REVOKE ALL also clears column grants.
+            EXECUTE format('REVOKE ALL ON public.%I FROM %I', obj.relname, reader);
             made := made + 1;
         END IF;
     END LOOP;
-    IF NOT EXISTS (SELECT FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace
-                   WHERE n.nspname = 'public' AND d.defaclobjtype = 'r'
-                   AND d.defaclrole = current_user::text::regrole
-                   AND EXISTS (SELECT FROM aclexplode(d.defaclacl) a
-                               WHERE a.grantee = reader::text::regrole AND a.privilege_type = 'SELECT')) THEN
-        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO %I', reader);
+    -- No default privilege for the login: a later table gets no grant.
+    IF EXISTS (SELECT FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace
+               WHERE n.nspname = 'public' AND d.defaclrole = current_user::text::regrole
+               AND EXISTS (SELECT FROM aclexplode(d.defaclacl) a WHERE a.grantee = reader::text::regrole)) THEN
+        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I', reader);
         made := made + 1;
     END IF;
     RETURN made;
@@ -324,8 +378,7 @@ REVOKE ALL ON FUNCTION public.factory_reader_provision(name) FROM PUBLIC;
 -- owner-run views, the login reads only arm_delivery_results (aggregates of
 -- pr_delivery_results); the rest stay closed to it, the HOME storyboard
 -- views until #9106 filters them. factory_reader_provision wraps the two
--- that come from later migrations (TestEveryIssueTableCarriesTheEmbargo
--- lists them).
+-- that come from later migrations (factory_reader_relations lists them).
 CREATE OR REPLACE VIEW public.storyboard_delivery WITH (security_barrier = true) AS
 SELECT binding.itsaplan_project, item.issue_id, item.issue_key, item.session_id,
        item.state, item.review_rounds, pr.number AS pr_number, pr.merged_at

@@ -89,7 +89,12 @@ func TestMigrationsRunBeforeTheReaderLoginsExist(t *testing.T) {
 		if err := reader.QueryRow(`SELECT count(*) FROM codex_usage`).Scan(&n); err != nil {
 			t.Errorf("%s reads codex_usage: %v", r, err)
 		}
-		if err := reader.QueryRow(`SELECT n FROM later`).Scan(&n); err != nil || n != 1 {
+		if r == "factory_reader" {
+			// The allowlist (HOME-1163) refuses an unclassified table.
+			if err := reader.QueryRow(`SELECT n FROM later`).Scan(&n); err == nil || !strings.Contains(err.Error(), "42501") {
+				t.Errorf("factory_reader reads a later table: %d, %v", n, err)
+			}
+		} else if err := reader.QueryRow(`SELECT n FROM later`).Scan(&n); err != nil || n != 1 {
 			t.Errorf("%s reads a later table: %d, %v", r, n, err)
 		}
 		if _, err := reader.Exec(`INSERT INTO later VALUES (2)`); err == nil || !strings.Contains(err.Error(), "permission denied") {

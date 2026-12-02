@@ -120,12 +120,13 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18471),
   [reviewer](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18472)).
   They read only with `factory_reader`, chosen from the verified atespace,
-  and get no other factory-observe tool. `factory_reader` never reads
-  itsaplan, the Discord archive, gloves-off rows, or rows of INTSEC or HUB
-  issues or of `factory-intsec`
+  and get no other factory-observe tool. `factory_reader` reads only the
+  reviewed allowlist `factory_reader_relations`, each relation with its
+  rule; it never reads itsaplan, the Discord archive, gloves-off rows, or
+  rows of INTSEC or HUB issues or of `factory-intsec`
   (`TestFactoryReaderHidesEmbargoedSecurityWork`,
   `TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned`,
-  `TestEveryIssueTableCarriesTheEmbargo`,
+  `TestEveryRelationIsClassified`,
   `test_factory_agents_get_only_factory_sql`). A row is never a decision or
   an approval: only Joe's comment on the PR clears a code-review finding.
   The reviewer never raises a goal-check finding it reads there as its own
