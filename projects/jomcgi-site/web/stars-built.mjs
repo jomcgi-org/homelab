@@ -18,7 +18,11 @@ const html = stampSummary(
   makeSummary(
     {
       fetched_at: asOf,
-      sites: [{ name: "Galloway", lat: 55, lon: -4, clear_dark_hours: 8 }],
+      sites: [
+        { name: "Galloway", lat: 55, lon: -4, clear_dark_hours: 8 },
+        { nearby_place: "Whitekirk", lat: 56.052, lon: -2.617 },
+        { lat: 57, lon: -3 },
+      ],
     },
     Date.parse(asOf),
   ),
@@ -66,6 +70,21 @@ try {
       document.querySelector('meta[name="description"]').content,
     );
   }
+  assert.deepEqual(
+    [...document.querySelectorAll("#stars-summary li")]
+      .slice(1)
+      .map((row) => row.textContent),
+    [
+      "near Whitekirk (56.052°N 2.617°W) — 0 clear dark hours",
+      "57.000°N 3.000°W — 0 clear dark hours",
+    ],
+  );
+  assert.equal(
+    document.querySelector(".stars-credits a[href*=open-government-licence]")
+      .textContent,
+    "Open Government Licence v3.0",
+  );
+  assert.doesNotMatch(built, /Contains OS data/);
   const credits = document.querySelector(".stars-credits").textContent;
   for (const source of [
     "OpenStreetMap",
@@ -73,6 +92,7 @@ try {
     "MET Norway",
     "CC BY 4.0",
     "Copernicus",
+    "Contains OS data © Crown copyright and database right",
   ])
     assert.ok(credits.includes(source));
   assert.equal(document.querySelectorAll("[style]").length, 0);
