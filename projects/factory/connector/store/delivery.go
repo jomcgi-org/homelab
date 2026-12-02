@@ -325,6 +325,16 @@ func (s *Store) RecordEvent(ctx context.Context, q Querier, ev ReviewEvent) (cha
 	return n > 0, err
 }
 
+// RecentRebase reports whether a conflict started a round for this PR in the last day.
+func (s *Store) RecentRebase(ctx context.Context, prID int64) (bool, error) {
+	var recent bool
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM review_event e JOIN run r ON r.id = e.round_run_id
+			WHERE e.pull_request_id = $1 AND e.kind = $2 AND e.disposition = $3
+			AND r.created_at > now() - interval '24 hours')`, prID, EventConflicting, EventActed).Scan(&recent)
+	return recent, err
+}
+
 // ReviewVerdict is the trusted reviewer check's result on one PR head. The
 // public storyboard shows it as a review round (HOME-965).
 type ReviewVerdict struct {

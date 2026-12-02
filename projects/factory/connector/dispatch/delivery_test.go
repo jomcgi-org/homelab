@@ -1797,8 +1797,38 @@ func TestUnknownMergeabilityWaits(t *testing.T) {
 	}
 }
 
+func TestHumanGateConflictCooldown(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	mark := func(head string) {
+		v.gh.check(head, "semgrep-review", 200, "failure")
+		v.gh.summarize(head, "semgrep-review", humanHold)
+		v.gh.check(head, "test", 100, "failure")
+		v.gh.review(1, "CHANGES_REQUESTED", "reviewer", head, "Please fix.")
+	}
+	mark("sha-1")
+	v.poll()
+	if len(v.events()) != 0 || len(v.rounds()) != 0 {
+		t.Fatal("marked head acted before conflict")
+	}
+	v.gh.conflict(1)
+	v.poll()
+	if len(v.events()) != 1 || v.work(101).RebaseRounds != 1 {
+		t.Fatal("expected only the conflict to act")
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: rebase")
+	mark("sha-2")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Rebased.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	if len(v.events()) != 1 || len(v.rounds()) != 1 {
+		t.Fatal("second conflicting head acted during cooldown")
+	}
+}
+
 func TestConflictRespectsHoldsAndStops(t *testing.T) {
-	for _, hold := range []string{"human", "needs-human", "marker", "stopped", "stop during checks", "canceled issue"} {
+	for _, hold := range []string{"human", "needs-human", "stopped", "stop during checks", "canceled issue"} {
 		t.Run(hold, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.delivered()
@@ -1807,7 +1837,6 @@ func TestConflictRespectsHoldsAndStops(t *testing.T) {
 			switch hold {
 			case "human", "needs-human":
 				v.gh.label(1, hold)
-			case "marker":
 				v.gh.check("sha-1", "semgrep-review", 200, "failure")
 				v.gh.summarize("sha-1", "semgrep-review", humanHold)
 			case "stopped", "stop during checks":
@@ -1828,7 +1857,7 @@ func TestConflictRespectsHoldsAndStops(t *testing.T) {
 			if w := v.work(101); w.RebaseRounds != 0 || w.ReviewRounds != 0 || len(v.rounds()) != 0 || len(v.gh.Enqueues()) != 0 {
 				t.Fatalf("held conflict acted: %+v", w)
 			}
-			if hold == "human" || hold == "needs-human" || hold == "marker" {
+			if hold == "human" || hold == "needs-human" {
 				if len(v.events()) != 0 {
 					t.Fatal("held events were consumed")
 				}
