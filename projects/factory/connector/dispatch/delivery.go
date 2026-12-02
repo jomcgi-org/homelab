@@ -203,6 +203,10 @@ func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
 		}
 		pr = synced
 	}
+	if pr == nil && wi.State == store.WorkReview && wi.TurnAttemptID == wi.SyncedAttemptID {
+		// Nothing else selects an item in review without a PR again.
+		return e.stopWork(ctx, wi, "its turn finished without a pull request, so delivery had nothing to review")
+	}
 	if pr == nil || e.cfg.Now().Sub(pr.PolledAt) < e.cfg.ReviewPoll {
 		return nil
 	}

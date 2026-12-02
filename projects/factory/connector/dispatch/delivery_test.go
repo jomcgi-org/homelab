@@ -718,6 +718,25 @@ func TestTurnWithoutCommitsOpensNoPullRequest(t *testing.T) {
 	}
 }
 
+// TestStrandedReviewWithoutPRStops covers items an older connector left in
+// review with a synced turn and no PR: delivery selects and stops them.
+func TestStrandedReviewWithoutPRStops(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Investigate.")
+	v.tick(v.e)
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Nothing to change.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.tick(v.e)
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET state = 'review', stopped_reason = NULL, stopped_by = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	if w := v.work(101); w.State != store.WorkStopped || !strings.Contains(w.StoppedReason, "without a pull request") {
+		t.Fatalf("work item = %s (%q), want the stranded item stopped", w.State, w.StoppedReason)
+	}
+}
+
 func TestStoppedCreateAppearsAfterTimeout(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
