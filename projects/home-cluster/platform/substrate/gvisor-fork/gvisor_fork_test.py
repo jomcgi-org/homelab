@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tarfile
@@ -1819,6 +1820,35 @@ def test_x5_child_posts_to_resolved_addresses_with_service_hosts(monkeypatch) ->
         ]
 
 
+def test_x5_child_exits_only_after_the_router_reads_the_answer(monkeypatch) -> None:
+    # Run -4 lost od-3's answer: the child exited straight after the write,
+    # before the router read the body. The child must say Connection: close
+    # and exit only after the client closes its side.
+    spec = importlib.util.spec_from_file_location("probe", _X5 / "probe.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    checks = {"allowed": {"status": 401}, "denied": {"status": 403}, "dns": {}}
+    monkeypatch.setattr(probe, "run_checks", lambda: checks)
+    exited = threading.Event()
+    monkeypatch.setattr(probe.os, "_exit", lambda code: exited.set())
+    with http.server.HTTPServer(("127.0.0.1", 0), probe.Handler) as server:
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        # A raw socket, so the test, not http.client, decides when to close.
+        conn = socket.create_connection(("127.0.0.1", server.server_port), timeout=10)
+        conn.sendall(b"POST /run HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
+        raw = b""
+        while chunk := conn.recv(4096):  # ends at the child's FIN
+            raw += chunk
+        assert not exited.wait(0.2), "the child exited before the client closed"
+        conn.close()
+        assert exited.wait(probe.LINGER)
+        thread.join()
+    head, _, body = raw.partition(b"\r\n\r\n")
+    assert b"\r\nConnection: close" in head
+    assert json.loads(body) == checks
+
+
 def test_x5_verdict() -> None:
     verdict = _x5_module().verdict
     good = {
@@ -1838,7 +1868,7 @@ def test_x5_verdict() -> None:
 def test_x5_job_runs_once_as_ate_client_with_the_fork_cli() -> None:
     docs = list(yaml.safe_load_all((_X5 / "job.yaml").read_text()))
     (job,) = [d for d in docs if d["kind"] == "Job"]
-    assert job["metadata"]["name"] == "gvisor-fork-x5-4"
+    assert job["metadata"]["name"] == "gvisor-fork-x5-5"
     assert job["spec"]["suspend"] is False and job["spec"]["backoffLimit"] == 0
     pod = job["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "ate-client"
