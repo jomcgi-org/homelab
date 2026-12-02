@@ -20,6 +20,8 @@ filegroup(
     name = "manifests",
     srcs = [
         "application.yaml",
+        "external-runner/daemon-pod-patch.yaml",
+        "external-runner/kustomization.yaml",
         "kustomization.yaml",
         "resources/kustomization.yaml",
         "resources/network-policy.yaml",

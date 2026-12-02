@@ -15,13 +15,35 @@ The SSH Key item's `private key` field becomes Secret key `private-key`,
 alongside text fields `app-id` and `installation-id`, matching
 [the factory App's layout](../../../../factory/ARCHITECTURE.md#inputs-from-joe).
 
-The weekly helper mounts its Operator-managed App credential in an init
-container. For the external runner, provision the same App identity through
-BuildBuddy secrets `RENOVATE_APP_ID`, `RENOVATE_INSTALLATION_ID` and
-`RENOVATE_PRIVATE_KEY` (multiline PEM). Confirm the credential is available
-only to trusted workflow code before provisioning it. The minting container
-uses the shared token helper and passes the installation token and Git author
-over stdin to the separate scan container.
+The weekly helper and external scan read the App key from Operator-generated
+Secret volumes. The external scan requires a separate BuildBuddy installation
+with a dedicated workflow executor. Connect it to a read-only mirror that
+receives only reviewed default-branch commits. Disable pull requests and
+restrict all ref writes to the default-branch replication service. Restrict
+ExecuteWorkflow and executor registration to the delivery operators. Shared
+homelab CI must have no access to the executor, its Docker socket, its mirror
+write credential, or its BuildBuddy control plane. An action name or pool
+label in branch-controlled YAML cannot enforce this boundary.
+
+On the external Cilium cluster, create the renovate namespace and install the
+1Password Operator. From the chart directory, render the external item with
+`helm template renovate . -n renovate -f values-factory.yaml --show-only templates/onepassworditem.yaml`
+and apply that manifest in the external cluster. Apply `../external-runner` there. Apply its
+`daemon-pod-patch.yaml` to the dedicated Docker daemon Deployment. Provide
+its Unix socket at `/run/renovate-docker/docker.sock` inside the dedicated
+workflow runner. Set the non-secret RENOVATE_ISOLATED_RUNNER=true only in
+that installation to activate the action. Use a Unix-only daemon with no TCP listener and mount its
+socket only into that runner. Both action containers join the daemon pod's
+network namespace, so the same Cilium policy as the factory job controls DNS
+and HTTPS. Only the minting container mounts the App key. The scan receives
+the installation token and public author over stdin.
+
+Before cutover, confirm policy enforcement on the daemon pod, including a
+denied connection to an unlisted HTTPS destination and denial of port 80.
+Verify that a branch run in shared CI cannot access the socket and that the
+isolated installation rejects branch refs. Keep the App key out of BuildBuddy
+workflow secrets. This repository supplies the policy and volume configuration;
+the isolated BuildBuddy installation, mirror and executor require provisioning.
 
 ## Operations
 
@@ -99,7 +121,7 @@ upstream redirect before proposing a narrower source addition.
 
 ## Verify one run
 
-After the action reaches the default branch and its secrets are available,
+After the action reaches the default branch and the isolated runner is ready,
 confirm Argo CD has pruned the daily CronJob and there is no scan in flight.
 Use ExecuteWorkflow with action name `renovate`. Check the invocation and
 the resulting Python dependency PR for regenerated locks. Check that
@@ -119,8 +141,8 @@ gh api repos/jomcgi-org/homelab/pulls/<pr-number>/commits \
 Verify that each dependency PR has no auto-merge request and requires review
 and checks on its current head.
 
-Reverting restores the enabled daily CronJob on Argo CD sync. Remove the
-BuildBuddy credential copies after any in-flight action finishes. Existing
+Reverting restores the enabled daily CronJob on Argo CD sync. Decommission the
+external runner and its Operator item after any in-flight action finishes. Existing
 PRs survive rollback.
 
 ## Repository checks

@@ -138,6 +138,20 @@ def test_daily_scan_uses_the_buildbuddy_schedule_and_restricted_environment():
     step = action["steps"][0]["run"]
     assert "files/github-app-token.mjs" in step
     assert '--env-file "$chart/files/scan.env"' in step
+    external = DEPLOY / "external-runner"
+    resources = _load(external / "kustomization.yaml")["resources"]
+    assert resources == ["../resources"]
+    pod = _load(external / "daemon-pod-patch.yaml")["spec"]["template"]
+    selector = _load(DEPLOY / "resources/network-policy.yaml")["spec"][
+        "endpointSelector"
+    ]
+    assert pod["metadata"]["labels"] == selector["matchLabels"]
+    assert pod["spec"]["hostNetwork"] is False
+    item = next(doc for doc in _render() if doc["kind"] == "OnePasswordItem")
+    assert pod["spec"]["volumes"][0]["secret"]["secretName"] == item["metadata"]["name"]
+    assert step.count("docker run --rm -i --network host") == 2
+    assert step.count("src=/run/renovate-app,dst=/run/renovate-app,readonly") == 1
+    assert "RENOVATE_PRIVATE_KEY" not in step
     assert "exec renovate" in step
     env = dict(
         line.split("=", 1)

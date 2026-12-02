@@ -1,0 +1,29 @@
+# Strategic merge patch for the isolated runner's Docker daemon Deployment.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: renovate-docker
+spec:
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: renovate
+        app.kubernetes.io/instance: renovate
+    spec:
+      hostNetwork: false
+      automountServiceAccountToken: false
+      volumes:
+        - name: renovate-app
+          secret:
+            secretName: factory-renovate-gh-app
+            defaultMode: 0444
+            items:
+              - { key: app-id, path: app-id }
+              - { key: installation-id, path: installation-id }
+              - { key: private-key, path: private-key }
+      containers:
+        - name: dockerd
+          volumeMounts:
+            - name: renovate-app
+              mountPath: /run/renovate-app
+              readOnly: true

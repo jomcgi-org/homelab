@@ -348,22 +348,27 @@ actions:
           image=ghcr.io/renovatebot/renovate:44.14.10-full@sha256:2574cd4c19f3ec74d72c5254e4bb2cffff4533ab9c2a688282a57b42fdd6ac2e
           # Keep the App key in the minting container. Pass only the short-lived
           # token and public author to the scan through the private pipe.
-          docker run --rm -i --read-only --cap-drop ALL --tmpfs /tmp \
-            --env RENOVATE_APP_ID --env RENOVATE_INSTALLATION_ID --env RENOVATE_PRIVATE_KEY \
+          # This socket belongs exclusively to the external scan runner. Its
+          # daemon runs inside the pod selected by the Renovate Cilium policy.
+          if [ "${RENOVATE_ISOLATED_RUNNER:-}" != true ]; then
+            echo "Daily scan is delegated to the isolated BuildBuddy installation."
+            exit 0
+          fi
+          socket=/run/renovate-docker/docker.sock
+          test -S "$socket"
+          export DOCKER_HOST="unix://$socket"
+          docker run --rm -i --network host --read-only --cap-drop ALL --tmpfs /tmp \
+            --mount type=bind,src=/run/renovate-app,dst=/run/renovate-app,readonly \
             --env-file "$chart/files/scan.env" --entrypoint /bin/sh "$image" -ec '
               umask 077
-              export GITHUB_APP_CREDENTIALS_DIR=/tmp RENOVATE_TOKEN_DIR=/tmp
-              printf %s "${RENOVATE_APP_ID:?}" > /tmp/app-id
-              printf %s "${RENOVATE_INSTALLATION_ID:?}" > /tmp/installation-id
-              test -n "$RENOVATE_PRIVATE_KEY"
-              printf %s "$RENOVATE_PRIVATE_KEY" > /tmp/private-key
+              export GITHUB_APP_CREDENTIALS_DIR=/run/renovate-app RENOVATE_TOKEN_DIR=/tmp
               node --input-type=module
               cat /tmp/token
               echo
               cat /tmp/git-author
               echo
             ' < "$chart/files/github-app-token.mjs" |
-            docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+            docker run --rm -i --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
               --volume /tmp --memory=4g --env-file "$chart/files/scan.env" \
               "$image" /bin/sh -ec '
                 IFS= read -r RENOVATE_TOKEN
