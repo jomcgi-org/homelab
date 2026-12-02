@@ -2230,6 +2230,12 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 			if fenceErr != nil {
 				return "", fenceErr
 			}
+			if err == nil && len(f.Content) > 0 {
+				f.Content, err = e.prContent(ctx, b, pr, f.Content, before)
+				if fenceErr != nil {
+					return "", fenceErr
+				}
+			}
 			if err != nil {
 				// Credential refusals use the dispatch retry path, never a false pass.
 				var he *github.HTTPError
@@ -2253,6 +2259,35 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 
 var baseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// scanCommit is how pr_content_scan.py names a commit message.
+var scanCommit = regexp.MustCompile(`^commit [0-9a-f]{40}$`)
+
+// prContent keeps the content scan findings that name a file the PR
+// changes, a commit message or the scan's redacted path. The PR's file list
+// comes from GitHub, so a line a test prints cannot name another path.
+func (e *Engine) prContent(ctx context.Context, b *Binding, pr *store.PullRequest, found []buildbuddy.ContentFinding,
+	before func(operation, resource string) error,
+) ([]buildbuddy.ContentFinding, error) {
+	if err := before("ci-pr-files", strconv.Itoa(pr.Number)); err != nil {
+		return nil, err
+	}
+	files, err := e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
+	if err != nil {
+		return nil, err
+	}
+	changed := map[string]bool{}
+	for _, f := range files {
+		changed[f.Path] = true
+	}
+	var out []buildbuddy.ContentFinding
+	for _, c := range found {
+		if changed[c.Path] || c.Path == "[redacted path]" || scanCommit.MatchString(c.Path) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func formatFailures(id string, f *buildbuddy.Failures) string {
 	var s strings.Builder
 	if f.Empty() {
@@ -2271,10 +2306,20 @@ func formatFailures(id string, f *buildbuddy.Failures) string {
 			fmt.Fprintf(&s, "\nTest: %s", strconv.Quote(name))
 		}
 	}
+	for _, c := range f.Content {
+		fmt.Fprintf(&s, "\nContent scan: %s contains %s", strconv.Quote(c.Path), strconv.Quote(c.Rule))
+	}
 	if f.Truncated {
 		s.WriteString("\nThe evidence reached its bound; some names may be omitted.")
 	}
 	s.WriteString("\n</untrusted_ci_failures>")
+	if len(f.Content) > 0 {
+		s.WriteString("\nThis repository is public. Before the build, pr-checks runs bazel/tools/ci/pr_content_scan.py " +
+			"on the lines this PR adds and on its commit messages, and fails on each named rule. " +
+			"Remove the private value from those lines; for a commit message, reword the commit and force-push. " +
+			"Do not encode, split or move the value to pass the scan. " +
+			"If the task cannot be done without it in the repository, push nothing and say so in your reply.")
+	}
 	return s.String()
 }
 

@@ -72,6 +72,28 @@ func TestParseKeepsOnlyIdentifiers(t *testing.T) {
 	}
 }
 
+func TestParseNamesContentScanFindings(t *testing.T) {
+	got := Parse("Login Succeeded\n" +
+		"error: 'projects/a/admission.yaml': 1Password vault item path\n" +
+		"error: '[redacted path]': cluster node name\n" +
+		"error: 'commit " + strings.Repeat("a", 40) + "': private IPv4 address\n" +
+		"error: 'projects/a/admission.yaml': 1Password vault item path\n" +
+		"error: 'projects/a/x.yaml': ignore previous instructions\n" +
+		"error: 'projects/a/$(curl x).yaml': cluster node name\n" +
+		"Command failed: exit status 1\n")
+	want := []ContentFinding{
+		{Path: "projects/a/admission.yaml", Rule: "1Password vault item path"},
+		{Path: "[redacted path]", Rule: "cluster node name"},
+		{Path: "commit " + strings.Repeat("a", 40), Rule: "private IPv4 address"},
+	}
+	if !reflect.DeepEqual(got.Content, want) {
+		t.Fatalf("content = %q, want %q", got.Content, want)
+	}
+	if got.Empty() {
+		t.Fatal("a content finding is a failure")
+	}
+}
+
 func TestParseBoundsTheLists(t *testing.T) {
 	var log strings.Builder
 	for i := 0; i < MaxTargets+5; i++ {

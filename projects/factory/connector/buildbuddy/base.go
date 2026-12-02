@@ -28,8 +28,10 @@ var (
 // revision. files and read MUST describe the same immutable base commit on
 // main, never the PR head, a merge group or a working directory. A missing
 // definition is dropped. Unsupported/dynamic definitions fail closed.
+// Content findings name PR paths, not base paths, so Filter keeps them for
+// the caller to check against the PR's own file list.
 func Filter(ctx context.Context, f *Failures, files map[string]bool, read func(context.Context, string) ([]byte, error)) (*Failures, error) {
-	out := &Failures{Truncated: f.Truncated}
+	out := &Failures{Content: f.Content, Truncated: f.Truncated}
 	cache := map[string][]byte{}
 	total := 0
 	get := func(name string) ([]byte, error) {

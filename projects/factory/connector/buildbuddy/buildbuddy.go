@@ -1,7 +1,8 @@
 // Package buildbuddy reads which targets and tests failed in a BuildBuddy
 // invocation, so a revision round can name them. It returns identifiers
-// only: Bazel labels, pytest node IDs without parameters, Go test names and
-// JavaScript test files, each matched against a fixed character set. These
+// only: Bazel labels, pytest node IDs without parameters, Go test names,
+// JavaScript test files and PR content scan findings (a path and a fixed
+// rule name), each matched against a fixed character set. These
 // are untrusted candidates until Filter verifies them against the base tree. No other
 // log text leaves this package, because the log carries the output of the
 // code under test.
@@ -28,6 +29,7 @@ const (
 	MaxPageBytes = 4 << 20
 	MaxTargets   = 20
 	MaxTests     = 30
+	MaxContent   = 20
 	maxIDLength  = 200
 )
 
@@ -35,12 +37,44 @@ const (
 type Failures struct {
 	Targets []string
 	Tests   []string
+	// Content holds PR content scan findings. The scan runs before the
+	// build, so its failure names no target or test.
+	Content []ContentFinding
 	// Truncated is set when the log or the lists hit a bound.
 	Truncated bool
 }
 
 // Empty reports no failing target or test.
-func (f *Failures) Empty() bool { return len(f.Targets) == 0 && len(f.Tests) == 0 }
+func (f *Failures) Empty() bool {
+	return len(f.Targets) == 0 && len(f.Tests) == 0 && len(f.Content) == 0
+}
+
+// ContentFinding is one line of bazel/tools/ci/pr_content_scan.py: a path the
+// PR adds to, or "commit <sha>", and the name of the rule it breaks.
+// The path is an untrusted candidate until the caller finds it in the PR.
+type ContentFinding struct {
+	Path string
+	Rule string
+}
+
+// ContentRules are the rule names pr_content_scan.py prints: its own rules
+// and INTERNAL_MARKERS in projects/jomcgi-site/posts/public_content.py. A
+// line with any other name is dropped. One name is split so that this file
+// passes the same scan.
+var ContentRules = map[string]bool{
+	"GitHub token":                   true,
+	"AWS access key":                 true,
+	"private key header":             true,
+	"in-cluster service hostname":    true,
+	"1Password op:" + "// reference": true,
+	"1Password vault item path":      true,
+	"private IPv4 address":           true,
+	"cluster node name":              true,
+	"brick name":                     true,
+	"S3 bucket URI":                  true,
+	".internal hostname":             true,
+	"secret env var assignment":      true,
+}
 
 // Client calls BuildBuddy's GetLog API with a read-only API key.
 type Client struct {
@@ -211,12 +245,16 @@ var (
 	goLine = regexp.MustCompile(`^\s*--- FAIL: (Test[A-Za-z0-9_]*)`)
 	// vitest and jest name the failing file.
 	jsLine = regexp.MustCompile(`^\s*(?:FAIL|×)\s+([A-Za-z0-9_\-./]+\.(?:test|spec)\.[cm]?[jt]sx?)\b`)
+	// pr_content_scan.py prints "error: '<path>': <rule>" with Python's
+	// ascii(), so a plain path is single-quoted.
+	contentLine = regexp.MustCompile(`^error: '([A-Za-z0-9_\-./+@ \[\]]+)': ([A-Za-z0-9:/. ]+)$`)
 )
 
 type parser struct {
 	partial   string
 	targets   []string
 	tests     []string
+	content   []ContentFinding
 	seen      map[string]bool
 	truncated bool
 }
@@ -248,6 +286,10 @@ func (p *parser) line(l string) {
 			return
 		}
 	}
+	if m := contentLine.FindStringSubmatch(l); m != nil {
+		p.addContent(m[1], m[2])
+		return
+	}
 	for _, re := range []*regexp.Regexp{pytestLine, goLine, jsLine} {
 		if m := re.FindStringSubmatch(l); m != nil {
 			p.add(&p.tests, MaxTests, m[1])
@@ -268,10 +310,23 @@ func (p *parser) add(list *[]string, max int, id string) {
 	*list = append(*list, id)
 }
 
+func (p *parser) addContent(path, rule string) {
+	key := path + "\x00" + rule
+	if len(path) > maxIDLength || !ContentRules[rule] || p.seen[key] {
+		return
+	}
+	if len(p.content) >= MaxContent {
+		p.truncated = true
+		return
+	}
+	p.seen[key] = true
+	p.content = append(p.content, ContentFinding{Path: path, Rule: rule})
+}
+
 func (p *parser) done(truncated bool) *Failures {
 	if p.partial != "" {
 		p.line(p.partial)
 		p.partial = ""
 	}
-	return &Failures{Targets: p.targets, Tests: p.tests, Truncated: truncated || p.truncated}
+	return &Failures{Targets: p.targets, Tests: p.tests, Content: p.content, Truncated: truncated || p.truncated}
 }

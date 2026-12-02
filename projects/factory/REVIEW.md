@@ -109,6 +109,11 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   page read checks the writer epoch and records its attempt before sending.
   Only target and test names verified in the PR's immutable base tree on
   `main` may reach the coder, quoted inside a delimited untrusted block.
+  The one other kind is a PR content scan finding: a path from GitHub's
+  file list for that PR, a scan commit name or the scan's redacted path,
+  with a rule name from the fixed list in the connector's `buildbuddy`
+  package (`TestParseNamesContentScanFindings`,
+  `TestCIContentScanNamesOnlyThisPRsFiles`).
   A matching log pattern alone is not verification. Never use PR-head or
   merge-group source for this allowlist. Raw pages and provider errors never
   reach a prompt or comment. Critical.
