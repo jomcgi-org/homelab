@@ -377,3 +377,37 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 		t.Fatalf("reviewer feedback comments = %d, want 1 for the reviewed reply", feedback)
 	}
 }
+
+func TestCappedRecutGoalReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"available", nil},
+		{"missing", dispatch.ErrNoGoalReasons},
+		{"failed", errors.New("read failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := capEnv(t, 1)
+			goal := &fakeGoalReasons{issue: "HL-7", reasons: "Exercise the retry path.", err: tc.err}
+			v.cfg.GoalReasons = goal
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			head := capRounds(v, 1)
+			v.goalFindingCheck(head)
+			v.gh.reviewerState(head, true, "high")
+			v.poll()
+
+			sends := v.kg.Sends()
+			prompt := sends[len(sends)-1].msg.Parts[0].Text
+			if !strings.Contains(prompt, "Re-cut 1 for HL-7") || strings.Contains(prompt, "<untrusted_goal_reasons>") != (tc.err == nil) ||
+				strings.Contains(prompt, goal.reasons) != (tc.err == nil) {
+				t.Fatalf("unexpected re-cut prompt: %s", prompt)
+			}
+			if goal.calls() != 1 || goal.asked[0] != head {
+				t.Fatalf("requested heads = %v, want [%s]", goal.asked, head)
+			}
+		})
+	}
+}

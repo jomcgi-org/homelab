@@ -163,6 +163,8 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 		earlier := tc.earlier
 		t.Run(earlier+"/"+tc.source, func(t *testing.T) {
 			v := newDeliveryEnv(t)
+			goal := &fakeGoalReasons{issue: "HL-7", reasons: "Explain the retry path."}
+			v.cfg.GoalReasons = goal
 			v.cfg.Bindings[0].Review.MaxRecuts = 2
 			v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks,
 				dispatch.Check{Name: "pr-checks", StatusCreator: "buildbuddy"})
@@ -193,6 +195,7 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			v.gh.summarize("sha-2", "semgrep-review", "Deferred finding (`HL-7:goal:criterion-2`)")
 			v.gh.status(head, "pr-checks", "buildbuddy", "failure")
 			v.poll()
 			id := v.triageDeliveryAction("recut")
@@ -217,6 +220,9 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 			}
 			sends := v.kg.Sends()
 			last := sends[len(sends)-1].msg
+			if goal.calls() != 1 || goal.asked[0] != "sha-2" || !strings.Contains(last.Parts[0].Text, goal.reasons) {
+				t.Fatalf("prior review feedback missing: heads=%v prompt=%s", goal.asked, last.Parts[0].Text)
+			}
 			if last.ContextID != "" || !strings.Contains(last.Parts[0].Text, "pr-checks still fails on its head") {
 				t.Fatalf("re-cut send = %+v", last)
 			}

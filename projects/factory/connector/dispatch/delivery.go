@@ -1577,9 +1577,12 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 		return true, e.closeCapped(ctx, wi, b)
 	}
 	why := fmt.Sprintf("used all %d review rounds, and its review still fails on a critical or high finding", p.roundCap(wi))
-	prompt := recutPrompt(wi, b, pr, d, latest, why, "")
+	prompt, err := e.recutPrompt(ctx, wi, b, pr, d, latest, why, "")
+	if err != nil {
+		return false, err
+	}
 	var round *store.Run
-	err := e.st.Tx(ctx, func(tx *sql.Tx) error {
+	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA); err != nil {
 			return err
@@ -1601,7 +1604,7 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 // issue brief but none of the earlier turns.
 // why completes "Pull request #N (url) ..."; ci, when set, is the failing
 // CI evidence for the head. A triage re-cut (HOME-566) supplies its own why.
-func recutPrompt(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, review *github.CheckRun, why, ci string) string {
+func (e *Engine) recutPrompt(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, review *github.CheckRun, why, ci string) (string, error) {
 	var s strings.Builder
 	fmt.Fprintf(&s, "Re-cut %d for %s. Pull request #%d (%s) %s, so the factory closes it. Its last head %s stays on %s.\n\n"+
 		"Deliver the issue again as one new change: start from origin/%s, reuse what is correct in the closed PR's "+
@@ -1613,12 +1616,21 @@ func recutPrompt(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *githu
 	if review != nil {
 		fmt.Fprintf(&s, "\n### Feedback on the closed PR\n\nCheck %q concluded %s (%s): %s\n\n%s\n",
 			review.Name, review.Conclusion, review.URL, review.Title, clip(review.Summary, maxCheckFeedback))
+		if review.Status == "completed" && failedConclusion(review.Conclusion) && reviewerGoal(&b.Review, *review, wi.IssueKey) {
+			g, err := e.goalReasons(ctx, b, wi, pr, review.HeadSHA)
+			if err != nil {
+				return "", err
+			}
+			if g != nil {
+				s.WriteString(goalReasonsPrompt(g))
+			}
+		}
 	}
 	if ci != "" {
 		s.WriteString("\n### Failing CI on the closed PR\n\n" + ci + "\n")
 	}
 	writeThreads(&s, d.Threads, &b.Review)
-	return s.String()
+	return s.String(), nil
 }
 
 // invariant: HOME-756-3
