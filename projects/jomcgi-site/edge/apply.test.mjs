@@ -655,3 +655,19 @@ test("the factory-data rule caches the bucket's JSON by its own Cache-Control", 
   assert.equal(rule.action_parameters.edge_ttl.mode, "respect_origin");
   assert.equal(rule.action_parameters.browser_ttl.mode, "respect_origin");
 });
+
+test("Scotland GETs respect the origin's edge and browser cache policy", () => {
+  const rule = RULES.rules.find((r) => r.description === "Scotland API");
+  assert.ok(rule);
+  assert.equal(rule.enabled, true);
+  assert.equal(rule.action, "set_cache_settings");
+  assert.equal(
+    rule.expression,
+    '(http.host eq "scotland-mcp.jomcgi.dev" and http.request.method eq "GET")',
+  );
+  assert.deepEqual(rule.action_parameters, {
+    cache: true,
+    edge_ttl: { mode: "respect_origin" },
+    browser_ttl: { mode: "respect_origin" },
+  });
+});
