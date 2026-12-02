@@ -4,9 +4,9 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude python_deps.py
 
 load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load(":go_tools_tar.bzl", "go_tools_tar")
 load(":multitool_tar.bzl", "multitool_tar")
 load(":node_tar.bzl", "node_tar")

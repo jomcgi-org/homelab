@@ -1,7 +1,7 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("//bazel/tools/oci:py3_image.bzl", "py3_image")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # Hand-maintained snapshot contract, fixtures and their conformance test.

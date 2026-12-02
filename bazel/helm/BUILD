@@ -1,11 +1,10 @@
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
-
 # The standalone CRD schema command needs only its existing binary. File mode
 # generates main-module binaries without a duplicate package-wide library.
 # gazelle:python_generation_mode file
 # gazelle:exclude **/*.bzl
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load(":generation_contract_test.bzl", "helm_admissibility_consumers_test")
 
 exports_files([

@@ -124,7 +124,7 @@ exports_files(
 )
 
 # Produce aspect_rules_py targets rather than rules_python
-# gazelle:map_kind py_binary py_venv_binary @aspect_rules_py//py/private/py_venv:defs.bzl
+# gazelle:map_kind py_binary py_venv_binary //bazel/tools/py_binary:defs.bzl
 # gazelle:map_kind py_library py_library @aspect_rules_py//py:defs.bzl
 # gazelle:map_kind py_test py_test //bazel/tools/pytest:defs.bzl
 #
