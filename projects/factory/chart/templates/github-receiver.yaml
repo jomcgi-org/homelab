@@ -32,7 +32,12 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: receiver
-          image: {{ printf "%s@%s" $cfg.image.repository (required "pin the githubReceiver image digest" $cfg.image.digest) | quote }}
+          {{- /* By digest once helm_chart(images) has pinned it (package_test.py checks the published pin). */}}
+          {{- $image := printf "%s:%s" $cfg.image.repository $cfg.image.tag }}
+          {{- if $cfg.image.digest }}
+          {{- $image = printf "%s@%s" $cfg.image.repository $cfg.image.digest }}
+          {{- end }}
+          image: {{ $image | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
