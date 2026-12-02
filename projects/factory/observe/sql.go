@@ -55,8 +55,9 @@ const DefaultSQLReadTimeout = 20 * time.Second
 type FactoryDB struct {
 	BaseURL string
 	// URLFile, when set, holds the connection string in place of BaseURL.
-	// It is read on each open, so a Secret filled after start-up still
-	// takes effect.
+	// It is read on first use per database, then the *sql.DB is cached; a
+	// missing or empty file is read again on the next call, so a Secret
+	// filled after start-up still takes effect.
 	URLFile string
 	Host    string
 	// ReadTimeout bounds each read; zero is DefaultSQLReadTimeout.
@@ -229,10 +230,14 @@ type SQLResult struct {
 // sqlStart is a query's first keyword, after comments and space.
 var sqlStart = regexp.MustCompile(`(?is)^(?:\s+|--[^\n]*\n|/\*.*?\*/)*(select|with)\b`)
 
-// sqlAllocators are functions that build a string as long as an integer
-// argument, so one call can allocate up to 1 GB in the replica's backend,
-// whose pod has a 1 GiB memory limit. factory_sql refuses them by name.
-var sqlAllocators = regexp.MustCompile(`(?i)(^|[^a-z0-9_$])"?(repeat|lpad|rpad)"?\s*\(`)
+// sqlAllocators are the obvious functions that build a string as long as
+// an integer argument; one call can allocate up to 1 GB in the replica's
+// backend, whose pod has a 1 GiB memory limit. factory_sql refuses them by
+// name, with comments read as space. This is a speed bump: a determined
+// query (a doubling recursive CTE, string_agg, format padding, a U&
+// identifier) can still exhaust the replica, which then restarts. Stock
+// PostgreSQL has no per-backend memory cap; the risk is accepted as low.
+var sqlAllocators = regexp.MustCompile(`(?is)(^|[^a-z0-9_$])"?(repeat|lpad|rpad)"?(\s|/\*.*?\*/)*\(`)
 
 // SQLError is a query PostgreSQL refused; the model may read its message.
 type SQLError struct{ Message string }

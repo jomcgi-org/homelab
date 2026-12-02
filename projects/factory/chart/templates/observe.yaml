@@ -249,9 +249,10 @@ spec:
                   key: DATABASE_URL
                   optional: true
             # factory_schema and factory_sql (HOME-1170) read each login's
-            # connection string from its mounted Secret when they open a
-            # connection. factory-db-setup may fill the Secrets after this pod
-            # starts, and the kubelet updates the files without a restart.
+            # connection string from its mounted Secret on first use per
+            # database. factory-db-setup may fill the Secrets after this pod
+            # starts, and the kubelet updates the files without a restart;
+            # until then the tools answer "not ready yet".
             - name: FACTORY_SQL_DATABASE_URL_FILE
               value: /var/run/secrets/factory-sql/normal/DATABASE_URL
             - name: FACTORY_SQL_GLOVES_OFF_DATABASE_URL_FILE
@@ -305,10 +306,16 @@ spec:
           secret:
             secretName: bosun-reader-db
             optional: true
+            items:
+              - key: DATABASE_URL
+                path: DATABASE_URL
         - name: factory-sql-gloves-off
           secret:
             secretName: bosun-gloves-reader-db
             optional: true
+            items:
+              - key: DATABASE_URL
+                path: DATABASE_URL
         {{- if $bb }}
         # Optional so the pod starts before the operator syncs the item;
         # until then ci_log fails with a backend error.
