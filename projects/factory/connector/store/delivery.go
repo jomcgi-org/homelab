@@ -364,6 +364,17 @@ func (s *Store) StopWork(ctx context.Context, workID int64, reason, by string) (
 	return stopped, err
 }
 
+// AwaitsActivation reports whether the issue is an activation follow-up whose
+// completion the connector still observes. Such a follow-up may finish its
+// turn without commits: the tracker, not a PR, completes it.
+func (s *Store) AwaitsActivation(ctx context.Context, issueID int64) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbox
+		WHERE kind = 'activation' AND payload->>'followupId' = $1::text
+			AND delivered_at IS NULL AND abandoned_at IS NULL)`, issueID).Scan(&ok)
+	return ok, err
+}
+
 // StopWithoutPR stops a work item whose finished turn left nothing to open a
 // PR from, and records the turn as synced. Without the stop the item stays
 // in review with no PR, which no later step moves.
