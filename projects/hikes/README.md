@@ -8,8 +8,8 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 
 | Job | Runs | Does |
 | --- | --- | --- |
-| `hikes-bootstrap` | Argo CD Sync hook, wave 0, on every sync | If Garage has no `latest.json`, seeds from the hub snapshot, runs the catalogue and publishes one generation. Otherwise it stops. |
-| `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata by walk ID. |
+| `hikes-bootstrap` | Argo CD Sync hook, wave 0, on every sync | If Garage has no `latest.json`, seeds from the hub snapshot, runs the catalogue and publishes one generation. If hills are on and `latest.json` names no hill index, runs the catalogue over the current generation. Otherwise it stops. |
+| `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata and summit names by walk ID, and publishes the hill index. |
 | `hikes-refresh` | `40 1-23/2 * * *`, wave 1 | Replaces each walk's daylight hours from met.no. |
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
 
@@ -50,6 +50,47 @@ After the rollout:
 
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
+
+## Hill index (HOME-1113)
+
+The writer publishes the DoBIH v18.6 Scottish hill index for the Scotland
+connector's `hill_class` and `hill_name` filters (HOME-1070). Joe accepted the
+CC BY 4.0 terms with attribution
+([HOME-1113](https://factory-plan.jomcgi.dev/factory/issue/HOME-1113)).
+
+1. With `hills.enabled: true`, the catalogue and the bootstrap hook download
+   `hills.url`, the public DoBIH CSV archive. Their network policies allow
+   that host on 443.
+2. The writer checks the archive's SHA-256 against `hills.sha256` and reads
+   `DoBIH_v18_6.csv` from it.
+3. It keeps the hills of Scottish classes Munro, Munro Top, Corbett, Graham
+   and Donald, writes `hills-<sha256>.json` (schema version 1, with the DoBIH
+   name, attribution, source URL, license URL and modifications), and names
+   that key as `hills` in `latest.json`.
+4. The catalogue records each walk's `summit_names` from its WalkHighlands
+   page. A walk without a summit list keeps the names it had.
+5. Refresh and prune keep `hills` and `summit_names`. A failed download in a
+   later catalogue keeps the last index.
+
+The first sync after the rollout runs the catalogue in the bootstrap hook,
+because the generation has no index yet. A new DoBIH release changes the
+archive digest, so the check fails until a reviewed change updates
+`hills.url`, `hills.sha256` and `hills.version`. The connector accepts only
+version 18.6 today.
+
+Live check after the rollout:
+
+```bash
+base=https://factory-data.jomcgi.dev/hikes
+m=$(curl -sS "$base/latest.json")
+curl -sS "$base/$(jq -r .hills <<<"$m")" | jq '{schema_version, source, hills: (.hills | length)}'
+curl -sS "$base/$(jq -r .walks <<<"$m")" | jq '[.walks[] | select(.summit_names != null)] | length'
+```
+
+Expect schema version 1, 1019 hills and a nonzero count of walks with
+summit names. Run the second command again after the next refresh: the
+`hills` key stays and the count does not drop. Then the connector's
+`config.hillsEnabled` can turn on.
 
 ## Readers
 

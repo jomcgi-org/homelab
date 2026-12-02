@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"fmt"
@@ -205,5 +206,38 @@ func TestPublishedHillIndex(t *testing.T) {
 	joined := ds.WithHills(hills).Walks[0]
 	if len(joined.Hills) != 1 || joined.Hills[0] != (walks.HillMatch{Name: "Ben Nevis", Class: "Munro", HeightM: 1345}) {
 		t.Fatal(joined.Hills)
+	}
+}
+
+func TestDoBIHDownload(t *testing.T) {
+	const csv = "Number,Name,Country,Classification,Metres,Latitude,Longitude\n1347,Ben Nevis,S,M,1345,56.79685,-5.00351\n"
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	f, err := zw.Create("DoBIH_v18_6.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte(csv)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(archive.Bytes()) }))
+	defer srv.Close()
+	digest := fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
+
+	body, err := dobihCSV(srv.Client(), srv.URL, digest, "18.6")
+	if err != nil || string(body) != csv {
+		t.Fatalf("got %q, %v", body, err)
+	}
+	if _, err := hillIndex(bytes.NewReader(body), "18.6"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dobihCSV(srv.Client(), srv.URL, strings.Repeat("0", 64), "18.6"); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("a changed archive passed: %v", err)
+	}
+	if _, err := dobihCSV(srv.Client(), srv.URL, digest, "18.7"); err == nil {
+		t.Fatal("an archive without the version's CSV passed")
 	}
 }

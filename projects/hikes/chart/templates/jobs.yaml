@@ -6,6 +6,17 @@
 {{- end }}
 {{- $walkhighlands := dict "peer" "walkhighlands" "fqdn" "www.walkhighlands.co.uk" "port" 443 }}
 {{- $resources := dict "requests" (dict "cpu" "50m" "memory" "64Mi") "limits" (dict "memory" "256Mi") }}
+{{- $hills := list }}
+{{- $dobih := dict }}
+{{- if .Values.hills.enabled }}
+{{- $source := urlParse .Values.hills.url }}
+{{- if ne $source.scheme "https" }}{{- fail "hikes: hills.url must be an https URL" }}{{- end }}
+{{- if not (regexMatch "^[0-9a-f]{64}$" .Values.hills.sha256) }}{{- fail "hikes: hills.sha256 must be 64 hex digits" }}{{- end }}
+{{- range $name, $value := dict "HIKES_HILLS_ENABLED" "true" "HIKES_DOBIH_URL" .Values.hills.url "HIKES_DOBIH_SHA256" .Values.hills.sha256 "HIKES_DOBIH_VERSION" (toString .Values.hills.version) }}
+{{- $hills = append $hills (dict "name" $name "value" $value) }}
+{{- end }}
+{{- $dobih = dict "peer" "dobih" "fqdn" $source.host "port" 443 }}
+{{- end }}
 {{- $writers := dict }}
 {{- if and .Values.roadworks.enabled (not .Values.suspendWriters) }}
 {{- $env := list }}
@@ -17,12 +28,17 @@
 {{- end }}
 {{- range $mode, $schedule := .Values.jobs }}
 {{- $egress := list }}
+{{- $env := $garage }}
 {{- if eq $mode "catalogue" }}
 {{- $egress = list $walkhighlands }}
+{{- if $hills }}
+{{- $egress = append $egress $dobih }}
+{{- $env = concat $garage $hills }}
+{{- end }}
 {{- else if eq $mode "refresh" }}
 {{- $egress = list (dict "peer" "met-no" "fqdn" "api.met.no" "port" 443) }}
 {{- end }}
-{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "schedule" $schedule "args" (list $mode) "env" $garage "resources" $resources "network" (dict "egress" $egress) }}
+{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "schedule" $schedule "args" (list $mode) "env" $env "resources" $resources "network" (dict "egress" $egress) }}
 {{- $_ := set $writers (printf "hikes-%s" $mode) (include "factory-library.cronjob" (dict "root" $ "name" (printf "hikes-%s" $mode) "workload" $workload)) }}
 {{- end }}
 {{- if not .Values.suspendWriters }}
@@ -33,7 +49,9 @@ publication. It holds no R2 credential. The CronJobs sync in wave 1, after it
 succeeds. */}}
 {{- $site := urlParse .Values.seed.url }}
 {{- if ne $site.scheme "https" }}{{- fail "hikes: seed.url must be an https URL" }}{{- end }}
-{{- $workload := dict "kind" "Job" "hook" "Sync" "hookWave" 0 "backoffLimit" 0 "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "args" (list "bootstrap") "env" (append $garage (dict "name" "SEED_URL" "value" .Values.seed.url)) "resources" $resources "network" (dict "egress" (list $walkhighlands (dict "peer" "jomcgi-site" "fqdn" $site.host "port" 443))) }}
+{{- $egress := list $walkhighlands (dict "peer" "jomcgi-site" "fqdn" $site.host "port" 443) }}
+{{- if $hills }}{{- $egress = append $egress $dobih }}{{- end }}
+{{- $workload := dict "kind" "Job" "hook" "Sync" "hookWave" 0 "backoffLimit" 0 "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "args" (list "bootstrap") "env" (concat $garage $hills (list (dict "name" "SEED_URL" "value" .Values.seed.url))) "resources" $resources "network" (dict "egress" $egress) }}
 {{- $_ := set $writers "hikes-bootstrap" (include "factory-library.job" (dict "root" $ "name" "hikes-bootstrap" "workload" $workload)) }}
 {{- end }}
 {{- range $name, $render := $writers }}
@@ -48,14 +66,6 @@ succeeds. */}}
 {{- $pod = $resource.spec.jobTemplate.spec.template.spec }}
 {{- else }}
 {{- $pod = $resource.spec.template.spec }}
-{{- end }}
-{{- if and (eq $name "hikes-catalogue") $.Values.dobihClaim }}
-{{- $container := first $pod.containers }}
-{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "dobih" "persistentVolumeClaim" (dict "claimName" $.Values.dobihClaim "readOnly" true))) }}
-{{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "dobih" "mountPath" "/input/dobih.csv" "subPath" "dobih.csv" "readOnly" true)) }}
-{{- range $key, $value := dict "HIKES_DOBIH_CSV_PATH" "/input/dobih.csv" "HIKES_DOBIH_VERSION" "18.6" "HIKES_HILLS_ENABLED" "true" }}
-{{- $_ := set $container "env" (append $container.env (dict "name" $key "value" $value)) }}
-{{- end }}
 {{- end }}
 {{- if eq $name "hikes-roadworks" }}
 {{- $claim := required "hikes: roadworks.exportClaim is required" $.Values.roadworks.exportClaim }}
