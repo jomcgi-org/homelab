@@ -5,6 +5,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
 # targets, and a BUILD file there would take them out of :chart.
 # gazelle:exclude files
+# gazelle:python_library_naming_convention render_helper
 
 py_library(
     name = "render_helper",
