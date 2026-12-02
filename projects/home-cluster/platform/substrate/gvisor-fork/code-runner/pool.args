@@ -1,0 +1,10 @@
+--atespace=code-runner
+--template=code-runner
+--target-waiting=2
+--max-fallback=0
+--default-deadline=60s
+--max-deadline=60s
+--retry-min-remaining=61s
+--recycle-after=40s
+--hard-after=50s
+--sweep-grace=120s

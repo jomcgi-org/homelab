@@ -32,6 +32,8 @@ oci_digest_manifest(
         "//projects/home-cluster/platform/substrate/credential-provider:image.info": "//projects/home-cluster/platform/substrate/credential-provider:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.info": "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan:image.info": "//projects/home-cluster/platform/substrate/egress-scan:image.push",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/image:image.info": "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/image:image.push",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:image.info": "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:image.push",
         "//projects/jomcgi-site:image.info": "//projects/jomcgi-site:image.push",
         "//projects/scotland-connector/image:image.info": "//projects/scotland-connector/image:image.push",
         "//projects/stars-forecast:image.info": "//projects/stars-forecast:image.push",

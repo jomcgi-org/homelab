@@ -51,6 +51,8 @@ multirun(
         "//projects/home-cluster/platform/substrate/egress-scan/chart:chart.push",
         "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan:image.push",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/image:image.push",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:image.push",
         "//projects/jomcgi-site/chart:chart.push",
         "//projects/jomcgi-site:image.push",
         "//projects/scotland-connector/chart:chart.push",

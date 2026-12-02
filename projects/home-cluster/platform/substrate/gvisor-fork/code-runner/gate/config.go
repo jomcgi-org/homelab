@@ -1,0 +1,1 @@
+../../../egress-scan/gate/config.go

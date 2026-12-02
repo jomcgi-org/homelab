@@ -13,7 +13,11 @@ go_library(
         "ateapi_grpc.pb.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/gate/ateapi",
-    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/gate:__pkg__"],
+    # keep
+    visibility = [
+        "//projects/home-cluster/platform/substrate/egress-scan/gate:__pkg__",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate:__pkg__",
+    ],
     deps = [
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
