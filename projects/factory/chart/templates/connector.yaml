@@ -324,6 +324,10 @@ spec:
               value: {{ include "factory.itsaplanAppURL" . | quote }}
             - name: FACTORY_CONNECTOR_CONFIG
               value: /etc/factory-connector/config.yaml
+            {{- with $c.githubWakeRepositories }}
+            - name: FACTORY_GITHUB_WAKE_REPOSITORIES
+              value: {{ toJson . | quote }}
+            {{- end }}
             - name: FACTORY_CONNECTOR_DATABASE_URL
               valueFrom:
                 secretKeyRef:

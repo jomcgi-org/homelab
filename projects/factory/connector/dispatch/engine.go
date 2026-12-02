@@ -116,6 +116,7 @@ type Config struct {
 	// (HOME-1522). Nil turns the step off.
 	FixVerdicts *FixVerdicts
 
+	GitHubWakeRepositories map[string]int64
 	// ArtifactTranscripts admits artifact text into journals. Existing
 	// artifact journals always resume, even when admission is off.
 	ArtifactTranscripts bool

@@ -1514,6 +1514,8 @@ connector:
   # Wake on GitHub webhook facts in factory-db (HOME-1096); reviewPoll then
   # only reconciles missed deliveries.
   githubStateWakeups: false
+  # Map connector binding names to numeric GitHub repository IDs to enable webhook wakeups.
+  githubWakeRepositories: {}
   # OTLP/gRPC URL of the factory trace receiver. Empty disables export.
   traceEndpoint: ""
   memoryRetainURL: http://hindsight-api.hindsight.svc.cluster.local:8888/ext/connector/retain

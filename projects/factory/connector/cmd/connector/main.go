@@ -33,11 +33,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lib/pq"
-
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/lib/pq"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -369,6 +368,12 @@ func run(log *slog.Logger) error {
 	if u := cfg.File.ReviewerGoalURL; u != "" {
 		goalReasons = &dispatch.GoalReasonsClient{BaseURL: u, HTTP: &http.Client{Timeout: 10 * time.Second}}
 	}
+	var githubWakeRepos map[string]int64
+	if value := os.Getenv("FACTORY_GITHUB_WAKE_REPOSITORIES"); value != "" {
+		if err := json.Unmarshal([]byte(value), &githubWakeRepos); err != nil {
+			return fmt.Errorf("github wake repositories: %w", err)
+		}
+	}
 	eng := dispatch.New(dispatch.Config{
 		// Native Codex artifact text reaches itsaplan run events (#8017). The
 		// rollback target is chart 0.29.10, which resumes admitted journals
@@ -379,24 +384,25 @@ func run(log *slog.Logger) error {
 			Tokens: tokens, Authority: cfg.KagentAuthority,
 			A2AEndpoint: cfg.KagentURL, GRPCTarget: cfg.KagentGRPCTarget,
 		},
-		Holder:          cfg.Holder,
-		Agents:          agents,
-		Bindings:        bindings,
-		Heartbeat:       time.Duration(cfg.File.Intervals.Heartbeat),
-		ReissueInterval: time.Duration(cfg.File.Intervals.ReissueInterval),
-		DispatchWindow:  time.Duration(cfg.File.Intervals.DispatchWindow),
-		ReviewPoll:      time.Duration(cfg.File.Intervals.ReviewPoll),
-		GitHubFacts:     githubWakeups,
-		Quota:           quota,
-		QuotaStall:      time.Duration(cfg.File.Intervals.QuotaStall),
-		TaskLease:       time.Duration(cfg.File.Intervals.TaskLease),
-		ProgressLease:   time.Duration(cfg.File.Intervals.ProgressLease),
-		ToolLease:       time.Duration(cfg.File.Intervals.ToolLease),
-		ForceDelete:     time.Duration(cfg.File.Intervals.ForceDelete),
-		WorkerWait:      time.Duration(cfg.File.Intervals.WorkerWait),
-		Links:           dispatch.Links(cfg.File.Links),
-		CILogs:          ciLogs,
-		GoalReasons:     goalReasons,
+		Holder:                 cfg.Holder,
+		Agents:                 agents,
+		Bindings:               bindings,
+		Heartbeat:              time.Duration(cfg.File.Intervals.Heartbeat),
+		ReissueInterval:        time.Duration(cfg.File.Intervals.ReissueInterval),
+		DispatchWindow:         time.Duration(cfg.File.Intervals.DispatchWindow),
+		ReviewPoll:             time.Duration(cfg.File.Intervals.ReviewPoll),
+		GitHubFacts:            githubWakeups,
+		Quota:                  quota,
+		QuotaStall:             time.Duration(cfg.File.Intervals.QuotaStall),
+		TaskLease:              time.Duration(cfg.File.Intervals.TaskLease),
+		ProgressLease:          time.Duration(cfg.File.Intervals.ProgressLease),
+		ToolLease:              time.Duration(cfg.File.Intervals.ToolLease),
+		ForceDelete:            time.Duration(cfg.File.Intervals.ForceDelete),
+		WorkerWait:             time.Duration(cfg.File.Intervals.WorkerWait),
+		Links:                  dispatch.Links(cfg.File.Links),
+		CILogs:                 ciLogs,
+		GoalReasons:            goalReasons,
+		GitHubWakeRepositories: githubWakeRepos,
 
 		BosunRequests:         cfg.File.BosunRequests,
 		BosunRequestsAssignee: cfg.File.BosunRequestsAssignee,
@@ -698,7 +704,7 @@ func run(log *slog.Logger) error {
 	// With GitHub webhook wakeups, a committed fact starts a tick at once
 	// instead of at the next poll (HOME-1096).
 	var wake <-chan *pq.Notification
-	if githubWakeups {
+	if githubWakeups || len(githubWakeRepos) > 0 {
 		listener := pq.NewListener(cfg.DatabaseURL, time.Second, time.Minute, func(_ pq.ListenerEventType, err error) {
 			if err != nil {
 				log.Warn("GitHub state listener", "error", err)
@@ -734,25 +740,34 @@ func run(log *slog.Logger) error {
 				log.Error("tick", "error", err)
 			}
 		}
-		select {
-		case <-ctx.Done():
-			if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-				return cause
-			}
-			return context.Canceled
-		case <-tick.C:
-		case <-wake:
-			// Gather the rest of a CI burst into one tick, and start wake
-			// ticks at least 2 s apart: every phase runs on each tick.
-			gather := time.After(max(250*time.Millisecond, 2*time.Second-time.Since(lastTick)))
-		burst:
-			for {
-				select {
-				case <-wake:
-				case <-gather:
-					break burst
-				case <-ctx.Done():
-					break burst
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+					return cause
+				}
+				return context.Canceled
+			case <-tick.C:
+				break wait
+			case <-wake:
+				if githubWakeups {
+					gather := time.After(max(250*time.Millisecond, 2*time.Second-time.Since(lastTick)))
+					for {
+						select {
+						case <-wake:
+						case <-gather:
+							break wait
+						case <-ctx.Done():
+							break wait
+						}
+					}
+				}
+				if err := eng.WakeGitHub(ctx); err != nil {
+					if errors.Is(err, store.ErrNotWriter) {
+						return err
+					}
+					log.Error("GitHub wake", "error", err)
 				}
 			}
 		}

@@ -902,6 +902,10 @@
       "required": ["enabled"],
       "additionalProperties": false,
       "properties": {
+        "githubWakeRepositories": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
         "memoryRetainURL": {
           "type": "string",
           "pattern": "^https?://[^/]+/.+"
