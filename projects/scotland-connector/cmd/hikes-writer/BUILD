@@ -17,6 +17,7 @@ go_library(
         "//projects/scotland-connector/internal/r2",
         "//projects/scotland-connector/internal/summits",
         "//projects/scotland-connector/internal/walks",
+        "//projects/scotland-connector/internal/warnregion",
         "@com_github_batchatco_go_native_netcdf//netcdf",
         "@com_github_google_uuid//:uuid",
         "@org_golang_x_net//html",
@@ -32,6 +33,7 @@ go_binary(
 go_test(
     name = "hikes-writer_test",
     srcs = [
+        "region_test.go",
         "roadworks_test.go",
         "ukv_test.go",
         "writer_test.go",

@@ -10,6 +10,10 @@ import (
 
 var sourceWarnings = Source{Name: "Met Office", Attribution: "Met Office weather warnings, © Crown copyright", License: "Met Office website terms of use (RSS)", URL: warnings.TermsURL, Use: "verbatim regional RSS warnings and conservative activity suitability screen"}
 
+// The writers assign each walk and site its warning region from simplified
+// Boundary-Line council areas (internal/warnregion).
+var sourceBoundaryLine = Source{Name: "OS Boundary-Line", Attribution: "Contains OS data © Crown copyright and database right 2026", License: "Open Government Licence v3.0", URL: "https://www.ordnancesurvey.co.uk/products/boundary-line", Use: "council areas that place each walk and site in a Met Office warning region"}
+
 type warningScreen struct {
 	snapshot *warnings.Snapshot
 	now      time.Time
@@ -55,7 +59,7 @@ func (s *warningScreen) annotate(m *Meta) {
 	if s == nil {
 		return
 	}
-	m.Sources = append(m.Sources, sourceWarnings)
+	m.Sources = append(m.Sources, sourceWarnings, sourceBoundaryLine)
 	version := "unavailable"
 	if s.snapshot != nil {
 		version = s.snapshot.Digest

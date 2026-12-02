@@ -12,6 +12,7 @@ go_library(
     deps = [
         "//projects/scotland-connector/internal/r2",
         "//projects/scotland-connector/internal/stars",
+        "//projects/scotland-connector/internal/warnregion",
     ],
 )
 
@@ -27,6 +28,8 @@ go_test(
         "forecast_test.go",
         "places_test.go",
         "refresh_test.go",
+        "region_test.go",
     ],
     embed = [":stars-forecast_lib"],
+    deps = ["//projects/scotland-connector/internal/stars"],
 )

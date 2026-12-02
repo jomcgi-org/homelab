@@ -53,6 +53,23 @@ After the rollout:
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
 
+## Warning regions (HOME-1081)
+
+Every write sets `warning_region` on each walk to the Met Office warning
+region (`os`, `he`, `gr`, `st`, `ta` or `dg`) of the council area at the walk
+start. The council polygons are simplified OS Boundary-Line data in
+[`internal/warnregion`](../scotland-connector/internal/warnregion/prepare_councils.py),
+under OGL v3. The snapshot has `warning_region_source`, the OS attribution.
+A walk more than 3 km from Scotland has no region. Live check after a write:
+
+```bash
+base=https://factory-data.jomcgi.dev/hikes
+key=$(curl -sS "$base/latest.json" | jq -r .walks)
+curl -sS "$base/$key" | jq '{warning_region_source, missing: ([.walks[] | select(.warning_region == null)] | length)}'
+```
+
+Expect the attribution and 0 missing.
+
 ## Hill index (HOME-1113)
 
 The writer publishes the DoBIH v18.6 Scottish hill index for the Scotland

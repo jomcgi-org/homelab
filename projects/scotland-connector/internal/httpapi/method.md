@@ -319,7 +319,7 @@ Sources: [NOAA product and fallback description](https://www.spaceweather.gov/pr
 
 ## Met Office warnings (staged, disabled)
 
-When enabled, plan, check and light read warnings.json. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
+When enabled, plan, check and light read warnings.json. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. The writers derive it from the OS Boundary-Line council area that contains the walk start or site. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
 
 ## Stargazing outlook
 

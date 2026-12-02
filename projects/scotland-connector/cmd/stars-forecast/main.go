@@ -19,6 +19,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
 )
 
 type bucket struct {
@@ -163,10 +164,20 @@ type window struct {
 type result struct {
 	site
 	NearbyPlace string `json:"nearby_place,omitempty"`
+	// WarningRegion is the Met Office warning region of the site's council
+	// area. It is empty for a site outside Scotland.
+	WarningRegion string `json:"warning_region,omitempty"`
 	counts
 	Fetched *string  `json:"forecast_fetched_at"`
 	Best    []window `json:"best_hours"`
 }
+
+// newResult starts a site's row. The warning region comes from the embedded
+// council table, so every refresh assigns it, whatever the forecast fetch did.
+func newResult(s site) result {
+	return result{site: s, WarningRegion: warnregion.Lookup(s.Lat, s.Lon), Best: []window{}}
+}
+
 type (
 	mapSite struct {
 		location
@@ -381,7 +392,7 @@ func run(ctx context.Context, mode string) error {
 		}
 		for _, s := range group {
 			f := cache[s.ID]
-			r := result{site: s, Best: []window{}}
+			r := newResult(s)
 			if f.Fetched != "" {
 				r.Fetched = &f.Fetched
 				if latest == nil || f.Fetched > *latest {
@@ -428,7 +439,14 @@ func run(ctx context.Context, mode string) error {
 		maps[i] = mapSite{s.location, s.counts}
 	}
 	files := map[string]string{}
-	payload := map[string]any{"total_sites": len(sites), "count": len(sites), "darkness": darkness, "fetched_at": latest}
+	payload := map[string]any{"total_sites": len(sites), "count": len(sites), "darkness": darkness, "fetched_at": latest, "warning_region_source": warnregion.Source()}
+	unassigned := 0
+	for _, s := range sites {
+		if s.WarningRegion == "" {
+			unassigned++
+		}
+	}
+	log.Printf("warning regions: %d/%d sites assigned", len(sites)-unassigned, len(sites))
 	placeData, err := loadPlaces(ctx, state)
 	if err != nil {
 		return err
@@ -442,6 +460,7 @@ func run(ctx context.Context, mode string) error {
 	}
 	delete(payload, "total_sites")
 	delete(payload, "nearby_place_source")
+	delete(payload, "warning_region_source")
 
 	files["map"], err = dataset(ctx, public, "map", payload, maps)
 	if err != nil {
