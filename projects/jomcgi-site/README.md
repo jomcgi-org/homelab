@@ -639,7 +639,7 @@ pass does not establish a live rollout.
 
 ### PR fixture uploads
 
-Run `projects/jomcgi-site/preview/upload.sh PR_NUMBER` from the PR checkout.
+Install `preview/upload.sh` from reviewed main outside the checkout and run that trusted launcher with PR_NUMBER from the PR checkout.
 The uploader listens on pod loopback. Grant the submitting factory session
 get on pod/site-preview-0 and create on its pods/portforward subresource in
 jomcgi-site-dev. The build needs pnpm, Node, kubectl, curl and git.
@@ -659,3 +659,19 @@ index with the service token.
 Disabling the uploader stops submissions. Existing Worker versions, aliases,
 PR comments, secret and Access policy persist. Keep Access in place while
 any preview hostname is reachable.
+
+Provision a dedicated SSH builder as `site-preview-builder` with a pinned host
+key and a restricted authorized key (forced command `preview/builder.sh`,
+no forwarding or PTY). Install builder.sh and build.sh from reviewed main.
+Configure PREVIEW_BUILD_IMAGE with a digest-pinned Bash, Node 22 and pnpm
+image and PREVIEW_SIGNING_KEY with an Ed25519 private key outside the
+container. Restrict build networking to dependency registries, including
+blocking cluster and metadata endpoints. Put the matching PEM public key in
+PREVIEW_BUILD_PUBLIC_KEY in the uploader Secret. The disposable container
+receives the public Git archive on stdin. The builder signs its output digest,
+PR and commit after the container exits.
+
+Before activation, exercise withdrawal on nonsensitive content. On a failed
+version or alias check the uploader disables preview serving across the dev
+Worker. Restore it only after checking both hostname policies. Grant the
+uploader dev subdomain read/update permission and monitor withdrawal failures.
