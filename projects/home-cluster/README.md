@@ -1450,7 +1450,7 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
 Check the latest scheduled backup for the named cluster. For kagent-pg,
 pruning follows the 02:30 UTC backup. Inspect the backup logs for retention
 cleanup errors and confirm the configured recovery window (1 day for
-kagent-pg, 14 days for factory-db and authentik-pg). After the next
+kagent-pg, 3 days for factory-db and authentik-pg). After the next
 successful backup and prune, confirm the first recoverability point advances
 in Prometheus and the alert clears.
 

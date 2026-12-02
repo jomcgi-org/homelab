@@ -140,8 +140,8 @@ func sess(id, name string, age time.Duration) *kagent.Session {
 }
 
 // TestSweepDeletesSessionsNoReviewResumes keeps each open PR's newest
-// session and deletes the rest: closed PRs' sessions, superseded ones and
-// long-idle unnamed ones. It leaves new, busy, foreign and gone sessions.
+// session while it is active and deletes the rest: closed PRs' sessions,
+// superseded ones, long-idle unnamed ones and stale newest ones. It leaves new, busy, foreign and gone sessions.
 func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 	name := func(n int) string { return SessionName(testRepo, n) }
 	gone := sess("gone", name(8), 3*time.Hour)
@@ -171,6 +171,8 @@ func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 				sess("pr11-refused", name(11), 2*time.Hour),
 				sess("pr12-unreadable", name(12), 2*time.Hour),
 				sess("pr13-only", name(13), 2*time.Hour),
+				sess("pr14-stale", name(14), 3*time.Hour),
+				sess("pr15-new", name(15), 30*time.Minute),
 			},
 		},
 		deleteErr: map[string]error{"pr11-refused": errors.New("rpc error: code = FailedPrecondition desc = active turns")},
@@ -180,20 +182,22 @@ func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 			"unnamed-idle":   tasksAt(kagent.StateCompleted, sweepNow.Add(-13*time.Hour)),
 			"unnamed-recent": tasksAt(kagent.StateCompleted, sweepNow.Add(-15*time.Hour), kagent.StateCompleted, sweepNow.Add(-time.Hour)),
 			"pr10-busy":      tasksAt(kagent.StateCompleted, sweepNow.Add(-time.Hour), kagent.StateWorking, sweepNow.Add(-time.Minute)),
+			"pr13-only":      tasksAt(kagent.StateCompleted, sweepNow.Add(-30*time.Minute)),
+			"pr14-stale":     tasksAt(kagent.StateCompleted, sweepNow.Add(-2*time.Hour)),
 		},
 		errs: map[string]error{"pr12-unreadable": errors.New("kagent: rpc -32603: internal error")},
 	}
 	e, m := sweepEngine(c, tasks)
-	open := map[int]bool{7: true, 13: true}
+	open := map[int]bool{7: true, 13: true, 14: true, 15: true}
 	e.sweep(context.Background(), &e.cfg.Bindings[0], open, e.log)
 
 	// pr11-refused is attempted and refused; every other kept session is
 	// never sent a delete.
-	want := []string{"pr11-refused", "pr7-old", "pr7-stuck", "pr8", "unnamed-idle"}
+	want := []string{"pr11-refused", "pr14-stale", "pr7-old", "pr7-stuck", "pr8", "unnamed-idle"}
 	if got := c.deletions(); !slices.Equal(got, want) {
 		t.Fatalf("deleted %v, want %v", got, want)
 	}
-	for reason, n := range map[string]float64{cleanupClosed: 1, cleanupSuperseded: 1, cleanupIdle: 1, cleanupRetry: 1} {
+	for reason, n := range map[string]float64{cleanupClosed: 1, cleanupSuperseded: 1, cleanupIdle: 1, cleanupStale: 1, cleanupRetry: 1} {
 		if got := testutil.ToFloat64(m.SessionsDeleted.WithLabelValues("homelab", reason)); got != n {
 			t.Errorf("deleted %s = %v, want %v", reason, got, n)
 		}
