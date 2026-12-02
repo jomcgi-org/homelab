@@ -1,7 +1,7 @@
 # Admission order ([HOME-822](https://factory-plan.jomcgi.dev/factory/issue/HOME-822))
 
-A free slot goes to the first match in this
-order. Only runs with no delivery attempt are ordered, so a resume of a
+With a saved ranking, indexed candidates are visited first, in triage order.
+Other candidates follow the order below. Only runs with no delivery attempt are ordered, so a resume of a
 running session keeps its slot and place. `blocked_by` holds are unchanged: a
 held run takes no slot, whatever its rank. The reviewer queue has its own order
 ([HOME-685](https://factory-plan.jomcgi.dev/factory/issue/HOME-685), HOME-406).
@@ -12,7 +12,7 @@ flowchart LR
   D -- yes --> T1["1 Due: nearest date first,<br/>overdue first"]
   D -- no --> S{"Waited 7 days<br/>or more?"}
   S -- yes --> T2["2 Starved: oldest first"]
-  S -- no --> T3["3 Triage rank, then priority:<br/>urgent, high, medium, low, none"]
+  S -- no --> T3["3 Priority:<br/>urgent, high, medium, low, none"]
   T1 --> W["Ties: priority, then wait age,<br/>then last poll, then run ID"]
   T3 --> W
 ```
@@ -32,7 +32,7 @@ takes a place only when it passes every other check, read live from
 itsaplan (blockers, start date, brief, workflow state). Other ready runs
 hold with one fixed reason, and a held run takes
 no slot, so the claim phase keeps claiming and the queue sees the whole
-delegated board. Tier 3 orders by that rank before priority. A run whose issue
+delegated board. A run whose issue
 is not indexed yet is never held by the queue. A run whose
 issue has a later `startDate` holds until that date.
 

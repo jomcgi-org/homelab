@@ -10,13 +10,12 @@ import (
 )
 
 // Admission order (HOME-822). A first admission takes a free slot in this
-// order, first match wins:
+// order after indexed candidates have been visited in triage order:
 //
 //  1. Due: the issue's dueDate is on or before today + DueWindow (UTC dates).
 //     Overdue first, then the nearest date, then priority, then wait age.
 //  2. Starved: the run has waited StarveAfter or longer. Oldest first.
-//  3. Triage rank, when the triage queue is on (triage_queue.go): ranked
-//     before unranked, best first. Then priority urgent > high > medium >
+//  3. Priority urgent > high > medium >
 //     low > none, then oldest first.
 //
 // Wait age is the time since the connector claimed the run. Equal keys keep
@@ -103,17 +102,17 @@ func sortAdmissions(cs []admissionCandidate, now time.Time, window, starve time.
 	}
 	sort.SliceStable(cs, func(i, j int) bool {
 		a, b := cs[i], cs[j]
+		if a.triage != b.triage {
+			if (a.triage > 0) != (b.triage > 0) {
+				return a.triage > 0
+			}
+			return a.triage < b.triage
+		}
 		if ta, tb := tier[a.id], tier[b.id]; ta != tb {
 			return ta < tb
 		}
 		if tier[a.id] == 0 && !a.rank.due.Equal(b.rank.due) {
 			return a.rank.due.Before(b.rank.due)
-		}
-		if tier[a.id] == 2 && a.triage != b.triage {
-			if (a.triage > 0) != (b.triage > 0) {
-				return a.triage > 0
-			}
-			return a.triage < b.triage
 		}
 		if tier[a.id] != 1 && a.rank.priority != b.rank.priority {
 			return a.rank.priority > b.rank.priority

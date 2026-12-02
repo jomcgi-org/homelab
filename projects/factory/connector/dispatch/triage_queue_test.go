@@ -3,6 +3,7 @@ package dispatch_test
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 // TestTriageQueueAdmitsTopRankedReadyRuns bounds first admissions to the
@@ -17,17 +18,22 @@ func TestTriageQueueAdmitsTopRankedReadyRuns(t *testing.T) {
 			v.cfg.TriageQueue = 1
 			v.e = v.engine("triage-queue")
 			v.queuedRun(1, 101, "HL-1", "", "")
-			v.queuedRun(2, 102, "HL-2", "", "")
+			v.queuedRun(2, 102, "HL-2", "", v.clk.Now().AddDate(0, 0, 1).Format(time.DateOnly))
 			v.queuedRun(3, 103, "HL-3", "", "")
+			v.queuedRun(4, 104, "HL-4", "", "")
+			v.dependency(104, 901, "HL-901", 2)
 			refreshed := "now()"
 			if stale {
 				refreshed = "'2026-11-12T00:00:00Z'"
 			}
 			if _, err := v.st.DB.Exec(`INSERT INTO triage_index(issue_key,issue_id,title,status,description_sha256,rank,refreshed_at)
- VALUES ('HL-3',103,'t','Todo','h',1,` + refreshed + `),('HL-1',101,'t','Todo','h',2,` + refreshed + `),('HL-2',102,'t','Todo','h',3,` + refreshed + `)`); err != nil {
+ VALUES ('HL-4',104,'t','Todo','h',1,` + refreshed + `),('HL-3',103,'t','Todo','h',2,` + refreshed + `),('HL-1',101,'t','Todo','h',3,` + refreshed + `),('HL-2',102,'t','Todo','h',4,` + refreshed + `)`); err != nil {
 				t.Fatal(err)
 			}
-			v.claimed(1, 2, 3)
+			v.claimed(1, 2, 3, 4)
+			if _, err := v.st.DB.Exec(`UPDATE run SET created_at=$1 WHERE id=1`, v.clk.Now().AddDate(0, 0, -8)); err != nil {
+				t.Fatal(err)
+			}
 			rest := []int64{1, 2, 3}
 			var order []int64
 			for len(rest) > 0 {
@@ -35,6 +41,7 @@ func TestTriageQueueAdmitsTopRankedReadyRuns(t *testing.T) {
 				// Blocked runs take no place; once the blocker is done, only
 				// the top ranked ready run passes and the rest wait.
 				if len(order) == 0 {
+					v.held(4)
 					if r := v.run(2); r.HoldReason != "Waiting for a place in the top 1 ready issues of the triage rank." {
 						t.Fatalf("run 2 hold = %q", r.HoldReason)
 					}
