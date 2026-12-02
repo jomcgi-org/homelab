@@ -177,6 +177,19 @@ func (s *Syncer) Pass(ctx context.Context) (err error) {
 			errs = append(errs, fmt.Errorf("alert %s: %w", r.fingerprint, err))
 		}
 	}
+	// One line per pass shows the syncer runs and what it saw; traces of
+	// quiet passes are sampled away.
+	qualifying, longest, longestName := 0, time.Duration(0), ""
+	for _, c := range live {
+		if c.firing >= s.MinFiring {
+			qualifying++
+		}
+		if c.firing > longest {
+			longest, longestName = c.firing, c.alert.Name()
+		}
+	}
+	s.Log.InfoContext(ctx, "alert tickets pass", "firing", len(live), "qualifying", qualifying,
+		"writes", p.writes, "errors", len(errs), "longest", longestName, "longest_hours", int(longest.Hours()))
 	return errors.Join(append(errs, ctx.Err())...)
 }
 
