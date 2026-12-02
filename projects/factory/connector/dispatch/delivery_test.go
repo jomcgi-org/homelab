@@ -711,6 +711,11 @@ func TestTurnWithoutCommitsOpensNoPullRequest(t *testing.T) {
 	if cs := v.its.Comments(); len(cs) != 1 || !strings.Contains(cs[0].body, "without commits") {
 		t.Fatalf("comments = %+v", cs)
 	}
+	// A turn with no PR must not strand the item in review: nothing would
+	// select it again.
+	if w := v.work(101); w.State != store.WorkStopped || w.TurnAttemptID != w.SyncedAttemptID {
+		t.Fatalf("work item = %s (turn %d, synced %d), want stopped and synced", w.State, w.TurnAttemptID, w.SyncedAttemptID)
+	}
 }
 
 func TestStoppedCreateAppearsAfterTimeout(t *testing.T) {

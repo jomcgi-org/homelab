@@ -364,6 +364,19 @@ func (s *Store) StopWork(ctx context.Context, workID int64, reason, by string) (
 	return stopped, err
 }
 
+// StopWithoutPR stops a work item whose finished turn left nothing to open a
+// PR from, and records the turn as synced. Without the stop the item stays
+// in review with no PR, which no later step moves.
+func (s *Store) StopWithoutPR(ctx context.Context, workID, attemptID int64, reason string) (stopped bool, err error) {
+	err = s.Tx(ctx, func(tx *sql.Tx) error {
+		if stopped, err = s.stopWork(ctx, tx, workID, reason, "connector"); err != nil {
+			return err
+		}
+		return s.MarkSynced(ctx, tx, workID, attemptID)
+	})
+	return stopped, err
+}
+
 // StopRefusedPR stops delivery and retires the recorded PR from stopped-work polling.
 func (s *Store) StopRefusedPR(ctx context.Context, workID, prID int64, reason string) error {
 	return s.Tx(ctx, func(tx *sql.Tx) error {
