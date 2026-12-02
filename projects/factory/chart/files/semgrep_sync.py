@@ -117,6 +117,11 @@ def secrets_pages(get, deployment_id):
         params["cursor"] = cursor
 
 
+# Joe 2026-12-02 (HOME-1161): Supply Chain fixes are automatic, so triage is
+# cheap; mirror every reachable kind.
+SCA_REACHABLE = ("reachable", "always reachable", "conditionally reachable")
+
+
 def snapshot(get, deployment, deployment_id, advisories=None):
     """Return the findings by key.
 
@@ -186,10 +191,13 @@ def snapshot(get, deployment, deployment_id, advisories=None):
                     or (product == "sast" and severity in ("high", "critical"))
                     or (
                         product == "sca"
-                        and str(
-                            row.get("exposure", row.get("reachability", ""))
-                        ).lower()
-                        == "reachable"
+                        and " ".join(
+                            str(row.get("reachability", ""))
+                            .lower()
+                            .replace("_", " ")
+                            .split()
+                        )
+                        in SCA_REACHABLE
                     )
                 )
                 if not closed and not qualifies:
