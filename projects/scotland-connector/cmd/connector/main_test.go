@@ -545,3 +545,48 @@ func TestWarningsBucketOverride(t *testing.T) {
 		}
 	}
 }
+
+// UKV_SUMMITS_BUCKET and ROADWORKS_BUCKET move only their own reads, for
+// snapshots that a factory writer mirrors to another bucket.
+func TestOptionalSnapshotBuckets(t *testing.T) {
+	var paths []string
+	r2srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("ETag", `"fixture"`)
+		switch r.URL.Path {
+		case "/factory-public/roadworks/latest.json":
+			w.Write(fixture.RoadworksJSON)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer r2srv.Close()
+	t.Setenv("R2_ENDPOINT", r2srv.URL)
+	t.Setenv("S3_ACCESS_KEY_ID", "fixture-key")
+	t.Setenv("S3_SECRET_ACCESS_KEY", "fixture-secret")
+	t.Setenv("ROADWORKS_ENABLED", "true")
+	t.Setenv("ROADWORKS_BUCKET", "factory-public")
+	t.Setenv("ROADWORKS_KEY", "roadworks/latest.json")
+	t.Setenv("UKV_CONSUMER_ENABLED", "true")
+	t.Setenv("UKV_SUMMITS_BUCKET", "factory-public")
+	t.Setenv("UKV_SUMMITS_KEY", "ukv-summits/latest.json")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), r2srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.roadworks.Refresh(context.Background()); err != nil || a.roadworks.Current() == nil {
+		t.Fatal("roadworks bucket override", err)
+	}
+	if a.summits.Refresh(context.Background()) == nil {
+		t.Fatal("missing summits snapshot accepted")
+	}
+	a.aurora.Refresh(context.Background())
+	want := []string{"/factory-public/roadworks/latest.json", "/factory-public/ukv-summits/latest.json", "/stars/aurora.json"}
+	if strings.Join(paths, " ") != strings.Join(want, " ") {
+		t.Fatalf("paths %v, want %v", paths, want)
+	}
+}

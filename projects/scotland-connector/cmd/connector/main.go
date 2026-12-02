@@ -199,7 +199,9 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	}
 	var ss *store.SummitStore
 	if cfg.ukvEnabled {
-		ss = store.NewSummits(true, cfg.bucket, cfg.summitsKey, cfg.refreshInterval, client, log)
+		// UKV_SUMMITS_BUCKET and ROADWORKS_BUCKET select a factory writer's
+		// public bucket; empty keeps STARS_BUCKET.
+		ss = store.NewSummits(true, env("UKV_SUMMITS_BUCKET", cfg.bucket), cfg.summitsKey, cfg.refreshInterval, client, log)
 		svc.UKVEnabled = true
 		svc.SummitData = ss
 	}
@@ -214,7 +216,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	}
 	var rs *store.RoadworksStore
 	if cfg.roadworksEnabled {
-		rs = store.NewRoadworks(cfg.bucket, cfg.roadworksKey, cfg.refreshInterval, client, log)
+		rs = store.NewRoadworks(env("ROADWORKS_BUCKET", cfg.bucket), cfg.roadworksKey, cfg.refreshInterval, client, log)
 		svc.RoadworksData = rs
 	}
 	info := mcp.ServerInfo{Name: "scotland-connector", Title: "Scotland outdoors", Version: cfg.version}

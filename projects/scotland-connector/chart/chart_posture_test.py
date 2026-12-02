@@ -538,3 +538,22 @@ def test_roadworks_consumer_is_explicitly_disabled():
         env = {item["name"]: item.get("value") for item in container["env"]}
         assert env["ROADWORKS_ENABLED"] == expected
         assert env["ROADWORKS_KEY"] == "roadworks.json"
+        assert "ROADWORKS_BUCKET" not in env
+
+
+def test_optional_snapshot_buckets_render_only_when_set():
+    deployment = _one(
+        _render(
+            [
+                "config.roadworksBucket=factory-public",
+                "config.summitsBucket=factory-public",
+            ]
+        ),
+        "Deployment",
+    )
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["ROADWORKS_BUCKET"] == "factory-public"
+    assert env["UKV_SUMMITS_BUCKET"] == "factory-public"
+    # The other stars reads keep STARS_BUCKET.
+    assert env["STARS_BUCKET"] == "stars"

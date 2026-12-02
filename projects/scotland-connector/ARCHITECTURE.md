@@ -846,8 +846,8 @@ authorized rollout and public MCP/REST smoke tests, plan/check and accounting.
 
 `config.ukvEnabled=false` in chart defaults and deployment values renders
 `UKV_CONSUMER_ENABLED=false` on Deployment `scotland-connector`. The independent
-`SummitStore` fetches `UKV_SUMMITS_KEY=summits.json` from `STARS_BUCKET` only
-when explicitly enabled. Direct refresh and current-data calls also check
+`SummitStore` fetches `UKV_SUMMITS_KEY=summits.json` from `UKV_SUMMITS_BUCKET`
+(default `STARS_BUCKET`) only when explicitly enabled. Direct refresh and current-data calls also check
 enablement. UKV never gates readiness or fetches a provider during a request.
 The existing stars/walk objects and their reuse metadata are unchanged.
 
@@ -907,7 +907,9 @@ Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERR
 ## Planned roadworks are staged
 
 Refs #7529. The optional independent `RoadworksStore` conditionally reads
-`stars/roadworks.json`, schema version 1, without gating readiness. Both REST
+`ROADWORKS_KEY` from `ROADWORKS_BUCKET` (default `stars/roadworks.json`),
+schema version 1, without gating readiness. Factory writers publish to R2
+`factory-public` under their own prefix, so the reader can select that bucket. Both REST
 and MCP use the same post-selection annotation of plan walks, checked walks,
 nearby alternatives and other dates. A/trunk-road closures, including motorways,
 and explicit convoys match within 5 km of each walk start, using provider plotted
