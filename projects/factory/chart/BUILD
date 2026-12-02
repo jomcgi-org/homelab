@@ -10,6 +10,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 py_library(
     name = "render_helper",
     srcs = ["render_helper.py"],
+    visibility = ["//:__subpackages__"],
     deps = ["@pip//pyyaml"],
 )
 
