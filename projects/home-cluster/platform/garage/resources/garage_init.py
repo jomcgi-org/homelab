@@ -21,7 +21,9 @@ Uses only the standard library and the pod's service account token.
 """
 
 import base64
+import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -32,6 +34,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 NAMESPACE = "garage"
@@ -185,6 +188,193 @@ def garage(method, endpoint, body=None, query=None, missing_ok=False):
         if e.code == 404 and missing_ok:
             return None
         raise SystemExit(f"{method} {endpoint}: {e.code}")
+
+
+# Buckets whose objects expire outside their consumer, so expiry holds when
+# the consumer's chart is rolled back to a release without its own prune:
+# each run (every 10 minutes) deletes objects first received `days` ago or
+# more (x-amz-meta-created-at), and a Garage lifecycle rule (daily, from the
+# last upload) is the backstop if these runs stop. Per key prefix.
+LIFECYCLE = {
+    # The reviewer's private goal audits (HOME-1160): its own prune keeps
+    # 14 days from first receipt; this bounds a rollback.
+    "factory-reviewer-goal-audit": (14, ["records/", "tasks/", "invalid/"]),
+}
+LIFECYCLE_KEY = "garage-init-lifecycle"
+
+
+def lifecycle_xml(days, prefixes):
+    rules = "".join(
+        f"<Rule><ID>expire-{prefix.strip('/')}</ID><Status>Enabled</Status>"
+        f"<Filter><Prefix>{prefix}</Prefix></Filter>"
+        f"<Expiration><Days>{days}</Days></Expiration></Rule>"
+        for prefix in prefixes
+    )
+    return f"<LifecycleConfiguration>{rules}</LifecycleConfiguration>".encode()
+
+
+def _hmac(key, data):
+    return hmac.new(key, data.encode(), hashlib.sha256).digest()
+
+
+def s3_signed(method, path, query, headers, body, key_id, secret, now=None):
+    """SigV4 headers for a path-style request, as the Go clients sign them
+    (projects/factory/reviewer/review/s3.go, which Garage accepts)."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    digest = hashlib.sha256(body).hexdigest()
+    host = urllib.parse.urlsplit(S3_ENDPOINT).netloc
+    headers = {k.lower(): v for k, v in headers.items()}
+    headers.update({"x-amz-content-sha256": digest, "x-amz-date": amz_date})
+    signed = sorted([*headers, "host"])
+    canonical_headers = "".join(
+        f"{name}:{(host if name == 'host' else headers[name]).strip()}\n"
+        for name in signed
+    )
+    canonical_path = "/".join(
+        urllib.parse.quote(part, safe="-_.~") for part in path.split("/")
+    )
+    canonical_query = "&".join(
+        f"{urllib.parse.quote(k, safe='-_.~')}={urllib.parse.quote(v, safe='-_.~')}"
+        for k, v in sorted(query.items())
+    )
+    canonical = "\n".join(
+        [
+            method,
+            canonical_path,
+            canonical_query,
+            canonical_headers,
+            ";".join(signed),
+            digest,
+        ]
+    )
+    scope = f"{amz_date[:8]}/{REGION}/s3/aws4_request"
+    to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            scope,
+            hashlib.sha256(canonical.encode()).hexdigest(),
+        ]
+    )
+    key = ("AWS4" + secret).encode()
+    for part in (amz_date[:8], REGION, "s3", "aws4_request"):
+        key = _hmac(key, part)
+    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    headers["authorization"] = (
+        f"AWS4-HMAC-SHA256 Credential={key_id}/{scope},"
+        f"SignedHeaders={';'.join(signed)},Signature={signature}"
+    )
+    return headers, canonical_query
+
+
+def s3(method, path, query, body, key_id, secret, headers=None):
+    """One signed S3 request: (status, response headers, body). A HEAD or
+    GET of a missing key is None."""
+    headers, canonical_query = s3_signed(
+        method, path, query, headers or {}, body, key_id, secret
+    )
+    url = S3_ENDPOINT + path + ("?" + canonical_query if canonical_query else "")
+    req = urllib.request.Request(url, method=method, data=body or None, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.headers, resp.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and method in ("GET", "HEAD") and path.count("/") > 1:
+            return None
+        raise SystemExit(f"S3 {method} {path}: {e.code}")
+
+
+def s3_time(value):
+    """An S3 or Go RFC 3339 time; Python reads at most 6 fraction digits."""
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value.strip()).replace("Z", "+00:00")
+    return datetime.datetime.fromisoformat(value)
+
+
+SAFE_KEY = re.compile(r"[A-Za-z0-9._/-]+")
+
+
+def expire_by_receipt(name, days, prefixes, key_id, secret, now=None):
+    """Delete each object first received `days` ago or more.
+
+    The consumer writes its first receipt time as x-amz-meta-created-at; a
+    copy or rewrite moves the upload time, not that. An object last written
+    before the cutoff is older still and needs no metadata read. An object
+    without the metadata is left to the lifecycle rule."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(days=days)
+    deleted = 0
+    for prefix in prefixes:
+        token = None
+        while True:
+            query = {"list-type": "2", "prefix": prefix, "max-keys": "1000"}
+            if token:
+                query["continuation-token"] = token
+            _, _, body = s3("GET", f"/{name}", query, b"", key_id, secret)
+            root = ET.fromstring(body)
+            ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
+            for item in root.iter(f"{ns}Contents"):
+                key = item.findtext(f"{ns}Key", "")
+                if not SAFE_KEY.fullmatch(key) or ".." in key:
+                    continue
+                expired = s3_time(item.findtext(f"{ns}LastModified", "")) <= cutoff
+                if not expired:
+                    head = s3("HEAD", f"/{name}/{key}", {}, b"", key_id, secret)
+                    created = head and head[1].get("x-amz-meta-created-at")
+                    expired = bool(created) and s3_time(created) <= cutoff
+                if expired:
+                    s3("DELETE", f"/{name}/{key}", {}, b"", key_id, secret)
+                    deleted += 1
+            if root.findtext(f"{ns}IsTruncated", "false") != "true":
+                break
+            token = root.findtext(f"{ns}NextContinuationToken")
+            if not token:
+                raise SystemExit(f"S3 list {name}: truncated with no token")
+    return deleted
+
+
+def ensure_expiry(bucket_id, name, days, prefixes):
+    """Set the bucket's expiration rules and delete objects past retention,
+    with a short-lived key.
+
+    Consumer keys never hold owner rights, so garage-init creates its own key
+    for this run and deletes it after."""
+    for key in garage("GET", "ListKeys") or []:
+        if key.get("name") == LIFECYCLE_KEY:  # Left by an interrupted run.
+            garage("POST", "DeleteKey", query={"id": key["id"]})
+    key = garage("POST", "CreateKey", {"name": LIFECYCLE_KEY})
+    try:
+        garage(
+            "POST",
+            "AllowBucketKey",
+            {
+                "bucketId": bucket_id,
+                "accessKeyId": key["accessKeyId"],
+                "permissions": {"read": True, "write": True, "owner": True},
+            },
+        )
+        body = lifecycle_xml(days, prefixes)
+        md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
+        s3(
+            "PUT",
+            f"/{name}",
+            {"lifecycle": ""},
+            body,
+            key["accessKeyId"],
+            key["secretAccessKey"],
+            {"Content-MD5": md5, "Content-Type": "application/xml"},
+        )
+        print(
+            f"bucket {name}: objects under {', '.join(prefixes)} expire after {days} days"
+        )
+        deleted = expire_by_receipt(
+            name, days, prefixes, key["accessKeyId"], key["secretAccessKey"]
+        )
+        print(
+            f"bucket {name}: deleted {deleted} objects first received {days} days ago"
+        )
+    finally:
+        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
 
 
 def wait_for_nodes(timeout=600):
@@ -432,9 +622,35 @@ def bootstrap():
     except (Exception, SystemExit) as e:
         print(f"ERROR: claim discovery: {e}")
         failed.append("claim discovery")
+    # Expiry first, and for every listed bucket that exists, with or without
+    # a claim: a bucket gets no grant until its rule is in place, and a
+    # bucket whose claim was rolled back still has its rule kept.
+    expiring = set()
+    for name, (days, prefixes) in LIFECYCLE.items():
+        try:
+            if name not in ids:
+                if not any(bucket == name for bucket, *_ in grants):
+                    info = garage(
+                        "GET",
+                        "GetBucketInfo",
+                        query={"globalAlias": name},
+                        missing_ok=True,
+                    )
+                    if info is None:
+                        continue  # No claim and no bucket: nothing to expire.
+                    ids[name] = info["id"]
+                else:
+                    ids[name] = ensure_bucket(name)
+            ensure_expiry(ids[name], name, days, prefixes)
+            expiring.add(name)
+        except (Exception, SystemExit) as e:
+            print(f"ERROR: lifecycle {name}: {e}")
+            failed.append(f"lifecycle {name}")
     # One bad grant must not stop the others.
     for bucket, namespace, name, access in grants:
         try:
+            if bucket in LIFECYCLE and bucket not in expiring:
+                raise RuntimeError(f"{bucket} has no expiry rule yet; no grant")
             if bucket not in ids:
                 ids[bucket] = ensure_bucket(bucket)
             ensure_grant(ids[bucket], bucket, namespace, name, access)

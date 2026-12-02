@@ -23,13 +23,15 @@ spec:
         - ports:
             - port: "3901"
               protocol: TCP
-    # The admin API: garage-init only.
+    # The admin API, and S3 for bucket lifecycle rules: garage-init only.
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: garage-init
       toPorts:
         - ports:
             - port: "3903"
+              protocol: TCP
+            - port: "3900"
               protocol: TCP
     # The S3 API, only from the workloads holding a bucket key; a request
     # still needs that bucket's key.
@@ -159,4 +161,7 @@ spec:
       toPorts:
         - ports:
             - port: "3903"
+              protocol: TCP
+            # S3, for bucket lifecycle rules only (garage_init.py LIFECYCLE).
+            - port: "3900"
               protocol: TCP

@@ -323,6 +323,7 @@ def test_website_is_turned_off_on_other_buckets(monkeypatch):
 
 def test_the_artifact_share_key_is_read_only(monkeypatch):
     granted = []
+    monkeypatch.setattr(INIT, "LIFECYCLE", {})
     monkeypatch.setattr(INIT, "wait_for_nodes", lambda: [])
     monkeypatch.setattr(INIT, "ensure_layout", lambda _: None)
     monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
@@ -348,3 +349,242 @@ def test_the_artifact_share_key_is_read_only(monkeypatch):
     assert access["factory-discord", "bosun-notes-viewer-s3"] == "read"
     assert access["factory-discord", "bosun-notes-s3"] == "readwrite"
     assert {a for a in access.values()} == {"read", "readwrite"}
+
+
+def test_s3_signature_matches_the_garage_verified_go_signer():
+    # projects/factory/discord/artifacts/sigv4_test.go: Garage v2.5.0
+    # accepted this request; the Python signer must sign it the same way.
+    import datetime
+
+    headers, query = INIT.s3_signed(
+        "DELETE",
+        "/bosun-artifacts/1501965852042330302/1/a b.html",
+        {},
+        {},
+        b"",
+        "GKtest",
+        "secret",
+        now=datetime.datetime(2026, 11, 27, 12, 0, tzinfo=datetime.timezone.utc),
+    )
+    assert query == ""
+    assert headers["authorization"] == (
+        "AWS4-HMAC-SHA256 Credential=GKtest/20261127/garage/s3/aws4_request,"
+        "SignedHeaders=host;x-amz-content-sha256;x-amz-date,"
+        "Signature=ec987c602592adda8ee1f5b1bac7313c1b0df14d391f69c661e507dc03689fd2"
+    )
+
+
+def test_expiry_uses_a_short_lived_key(monkeypatch):
+    calls, puts = [], []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append((method, endpoint, body, query))
+        if endpoint == "ListKeys":
+            return [
+                {"id": "GKstale", "name": INIT.LIFECYCLE_KEY},
+                {"id": "GKother", "name": "x"},
+            ]
+        if endpoint == "CreateKey":
+            return {"accessKeyId": "GKlife", "secretAccessKey": "s"}
+        return {}
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        puts.append((method, path, query, body, key_id, headers))
+        return 200, {}, b""
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    monkeypatch.setattr(INIT, "s3", s3)
+    swept = []
+    monkeypatch.setattr(
+        INIT, "expire_by_receipt", lambda *args: swept.append(args) or 0
+    )
+    INIT.ensure_expiry("bid", "factory-reviewer-goal-audit", 14, ["records/", "tasks/"])
+    assert ("POST", "DeleteKey", None, {"id": "GKstale"}) in calls
+    assert ("POST", "DeleteKey", None, {"id": "GKother"}) not in calls
+    assert (
+        "POST",
+        "AllowBucketKey",
+        {
+            "bucketId": "bid",
+            "accessKeyId": "GKlife",
+            "permissions": {"read": True, "write": True, "owner": True},
+        },
+        None,
+    ) in calls
+    assert calls[-1] == ("POST", "DeleteKey", None, {"id": "GKlife"})
+    ((method, path, query, body, key_id, headers),) = puts
+    assert (method, path, query, key_id) == (
+        "PUT",
+        "/factory-reviewer-goal-audit",
+        {"lifecycle": ""},
+        "GKlife",
+    )
+    assert body == (
+        b"<LifecycleConfiguration>"
+        b"<Rule><ID>expire-records</ID><Status>Enabled</Status><Filter><Prefix>records/</Prefix></Filter>"
+        b"<Expiration><Days>14</Days></Expiration></Rule>"
+        b"<Rule><ID>expire-tasks</ID><Status>Enabled</Status><Filter><Prefix>tasks/</Prefix></Filter>"
+        b"<Expiration><Days>14</Days></Expiration></Rule>"
+        b"</LifecycleConfiguration>"
+    )
+    assert "Content-MD5" in headers
+    assert swept == [
+        ("factory-reviewer-goal-audit", 14, ["records/", "tasks/"], "GKlife", "s")
+    ]
+
+    # A failed request still deletes the key.
+    calls.clear()
+    monkeypatch.setattr(
+        INIT, "s3", lambda *a, **k: (_ for _ in ()).throw(SystemExit("S3 PUT: 400"))
+    )
+    with pytest.raises(SystemExit):
+        INIT.ensure_expiry("bid", "b", 14, ["records/"])
+    assert calls[-1] == ("POST", "DeleteKey", None, {"id": "GKlife"})
+
+
+def test_the_goal_audit_bucket_expires_in_garage_and_init_reaches_s3():
+    # HOME-1160: retention that a reviewer chart rollback cannot remove.
+    import yaml
+
+    assert INIT.LIFECYCLE["factory-reviewer-goal-audit"] == (
+        14,
+        ["records/", "tasks/", "invalid/"],
+    )
+    here = Path(__file__).parent
+    docs = list(yaml.safe_load_all((here / "network-policy.yaml").read_text()))
+    garage = next(d for d in docs if d["metadata"]["name"] == "garage")
+    init = next(d for d in docs if d["metadata"]["name"] == "garage-init")
+    admin = next(
+        r
+        for r in garage["spec"]["ingress"]
+        if r["fromEndpoints"]
+        == [{"matchLabels": {"app.kubernetes.io/name": "garage-init"}}]
+    )
+    assert {"port": "3900", "protocol": "TCP"} in admin["toPorts"][0]["ports"]
+    out = next(
+        r
+        for r in init["spec"]["egress"]
+        if r.get("toEndpoints")
+        == [{"matchLabels": {"app.kubernetes.io/name": "garage"}}]
+    )
+    assert {"port": "3900", "protocol": "TCP"} in out["toPorts"][0]["ports"]
+
+
+def lifecycle_bootstrap(monkeypatch, claims, buckets, lifecycle_ok):
+    granted, rules = [], []
+    monkeypatch.setattr(INIT, "BUCKETS", [])
+    monkeypatch.setattr(INIT, "GRANTS", [])
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: [])
+    monkeypatch.setattr(INIT, "ensure_layout", lambda _: None)
+    monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
+    monkeypatch.setattr(INIT, "discover_grants", lambda: claims)
+    monkeypatch.setattr(INIT, "ensure_grant", lambda *args: granted.append(args))
+
+    def ensure_expiry(bucket_id, name, days, prefixes):
+        if not lifecycle_ok:
+            raise SystemExit("S3 PUT: 501")
+        rules.append(name)
+
+    monkeypatch.setattr(INIT, "ensure_expiry", ensure_expiry)
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "GetBucketInfo":
+            name = query["globalAlias"]
+            return {"id": "id-" + name} if name in buckets else None
+        return {
+            "status": "healthy",
+            "storageNodesUp": 3,
+            "storageNodes": 3,
+            "partitionsAllOk": 1,
+            "partitions": 1,
+        }
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    return granted, rules
+
+
+def test_no_grant_before_the_expiry_rule(monkeypatch):
+    claim = ("factory-reviewer-goal-audit", "factory", "audit-s3", "readwrite")
+    granted, rules = lifecycle_bootstrap(monkeypatch, [claim], set(), True)
+    INIT.bootstrap()
+    assert rules == ["factory-reviewer-goal-audit"] and len(granted) == 1
+    granted, _ = lifecycle_bootstrap(monkeypatch, [claim], set(), False)
+    with pytest.raises(SystemExit, match="lifecycle factory-reviewer-goal-audit"):
+        INIT.bootstrap()
+    assert granted == []
+
+
+def test_expiry_is_kept_after_the_claim_is_removed(monkeypatch):
+    # A reviewer chart rollback removes the claim; the bucket and its
+    # objects stay, so the rule is still reconciled.
+    _, rules = lifecycle_bootstrap(
+        monkeypatch, [], {"factory-reviewer-goal-audit"}, True
+    )
+    INIT.bootstrap()
+    assert rules == ["factory-reviewer-goal-audit"]
+    # No claim and no bucket: nothing is created.
+    _, rules = lifecycle_bootstrap(monkeypatch, [], set(), True)
+    INIT.bootstrap()
+    assert rules == []
+
+
+def test_sweep_expires_by_first_receipt_not_upload(monkeypatch):
+    import datetime
+
+    now = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
+    objects = {
+        # Copied today, first received 15 days ago: past retention.
+        "records/a/copied.json": (
+            "2026-12-20T11:00:00.000Z",
+            "2026-12-05T11:00:00.123456789Z",
+        ),
+        # Received 13 days ago: kept.
+        "records/a/young.json": ("2026-12-07T12:00:00.000Z", "2026-12-07T12:00:00Z"),
+        # Last written before the cutoff: older still, no metadata read.
+        "tasks/goal-old.json": ("2026-12-01T00:00:00.000Z", None),
+        # No metadata: left to the lifecycle rule.
+        "tasks/goal-bare.json": ("2026-12-19T00:00:00.000Z", None),
+    }
+    calls = []
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        calls.append((method, path))
+        if method == "GET":
+            prefix = query["prefix"]
+            if prefix == "records/" and "continuation-token" not in query:
+                keys, more = ["records/a/copied.json"], True
+            elif prefix == "records/":
+                keys, more = ["records/a/young.json"], False
+            else:
+                keys, more = [k for k in objects if k.startswith(prefix)], False
+            items = "".join(
+                f"<Contents><Key>{k}</Key><LastModified>{objects[k][0]}</LastModified></Contents>"
+                for k in keys
+            )
+            xml = (
+                '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                f"<IsTruncated>{'true' if more else 'false'}</IsTruncated>"
+                + ("<NextContinuationToken>n1</NextContinuationToken>" if more else "")
+                + items
+                + "</ListBucketResult>"
+            )
+            return 200, {}, xml.encode()
+        key = path.split("/", 2)[2]
+        if method == "HEAD":
+            created = objects[key][1]
+            return 200, {"x-amz-meta-created-at": created} if created else {}, b""
+        assert method == "DELETE"
+        return 204, {}, b""
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    deleted = INIT.expire_by_receipt(
+        "factory-reviewer-goal-audit", 14, ["records/", "tasks/"], "GK", "s", now=now
+    )
+    assert deleted == 2
+    deletes = {p for m, p in calls if m == "DELETE"}
+    assert deletes == {
+        "/factory-reviewer-goal-audit/records/a/copied.json",
+        "/factory-reviewer-goal-audit/tasks/goal-old.json",
+    }
+    heads = {p for m, p in calls if m == "HEAD"}
+    assert "/factory-reviewer-goal-audit/tasks/goal-old.json" not in heads
