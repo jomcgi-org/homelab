@@ -1,8 +1,9 @@
 # The prometheus namespace's allowlist under the cluster-wide default-deny
 # (projects/home-cluster/platform/network-policy/). Prometheus reaches each target
 # on its metrics port only; scrape-ingress.yaml admits it at the other end.
-# Operators query through Grafana or a port-forward. Prometheus sends
-# alerts to Alertmanager, which posts them to Discord.
+# Operators query through Grafana; the node session reads through the API
+# server's service proxy. Prometheus sends alerts to Alertmanager, which
+# posts them to Discord.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -43,6 +44,15 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord
             app.kubernetes.io/name: factory-observe
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+    # The API server's service proxy, for the node session's read-only alert
+    # checks (projects/home-cluster/platform/kube-access/resources/sessions.yaml).
+    # Only the kube-apiserver entity: a host or remote-node peer would let any
+    # host process skip RBAC and write to Alertmanager directly.
+    - fromEntities: [kube-apiserver]
       toPorts:
         - ports:
             - port: "9090"
@@ -225,6 +235,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-semgrep-sync
+      toPorts:
+        - ports:
+            - port: "9093"
+              protocol: TCP
+    # The API server's service proxy; see the prometheus policy above.
+    - fromEntities: [kube-apiserver]
       toPorts:
         - ports:
             - port: "9093"

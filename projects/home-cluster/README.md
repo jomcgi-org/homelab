@@ -460,9 +460,9 @@ its enforce label to `privileged` in git.
 
 Node-1 operator sessions use the local k3s API. The node-1 helper asks k3s
 for a ten-minute token for `kube-system/factory-node1-sessions`, then returns
-the token and its expiry to kubectl. The account reuses the two
+the token and its expiry to kubectl. The account reuses the
 `factory-sessions` roles. Its grants cover cluster reads, the tracker
-relay and the named tracker Secret. The helper uses the root-only k3s
+relay, the named tracker Secret and read-only alert state. The helper uses the root-only k3s
 kubeconfig with a fixed TokenRequest and takes no arguments. The kubeconfig in
 `nodes/factory-session-kubeconfig.yaml` runs the helper through a privileged
 wrapper.
@@ -487,6 +487,30 @@ Use `/etc/factory/kube-session.yaml` for that check too. Then back up any
 previous `~/.kube/factory-sessions.yaml` outside the repo and link that path
 to `/etc/factory/kube-session.yaml`. Refresh the CA copy
 after a k3s server CA rotation.
+
+The node session reads live alert state through the API server's service
+proxy. Its Role in namespace `prometheus` grants only `get` on
+`services/proxy` for the `alertmanager` and `prometheus` Services. The API
+server authorizes a proxied POST as `create`, so writes such as a new
+silence are forbidden. No port-forward or exec is granted
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
+
+```sh
+export KUBECONFIG=~/.kube/factory-sessions.yaml
+# Active alerts in Alertmanager.
+kubectl get --raw '/api/v1/namespaces/prometheus/services/alertmanager:9093/proxy/api/v2/alerts'
+# Pending and firing alerts in Prometheus.
+kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=ALERTS'
+# Any PromQL query; URL-encode the expression.
+kubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=up%7Bjob%3D%22kube-state-metrics%22%7D'
+```
+
+To check the grant, name the subresource. `kubectl auth can-i get
+services/proxy` reads `proxy` as an object name and checks `get services`:
+
+```sh
+kubectl auth can-i get services/alertmanager:9093 --subresource=proxy -n prometheus
+```
 
 To revert, prepare a sessions kubeconfig from the
 [interactive Authentik setup](#kubectl-through-authentik). Set kubelogin's

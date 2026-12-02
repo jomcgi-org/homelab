@@ -14,7 +14,8 @@ metadata:
 # a GET on pods/exec, pods/attach, pods/portforward, pods/proxy, nodes/proxy
 # or services/proxy opens a channel that runs commands in a pod or sends
 # requests to the kubelet or a workload. Those are writes, and sessions get
-# no writes except the named port-forward below.
+# no writes except the named port-forward below. The node session alone
+# gets the named Prometheus and Alertmanager service proxies at the end.
 rules:
   - apiGroups: [""]
     resources:
@@ -164,6 +165,38 @@ kind: RoleBinding
 metadata:
   name: factory-sessions
   namespace: jomcgi-site-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-sessions
+subjects:
+  - kind: ServiceAccount
+    name: factory-node1-sessions
+    namespace: kube-system
+---
+# Read-only alert state for the node session
+# ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
+# The API server maps the proxied HTTP method to the verb: GET and HEAD to
+# get, POST to create, PUT to update, PATCH to patch, DELETE to delete. With
+# get alone, a POST to Alertmanager's /api/v2/silences is forbidden. The
+# names are the path segment the API server checks, with and without the
+# port. Prometheus runs without its admin and lifecycle endpoints.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-sessions
+  namespace: prometheus
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames: [alertmanager, "alertmanager:9093", prometheus, "prometheus:9090"]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-sessions
+  namespace: prometheus
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
