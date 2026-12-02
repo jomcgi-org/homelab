@@ -21,6 +21,8 @@ oci_image(
         "@intsec_toolchain//:python.tar",
         "@intsec_toolchain//:go.tar",
         "@intsec_toolchain//:goproxy.tar",
+        # Newer Claude Code over the base image's copy (toolchain.bzl).
+        "@intsec_toolchain//:claude.tar",
     ],
 )
 
@@ -63,12 +65,14 @@ py_test(
         "//projects/factory/chart:kagent_chart",
         "//projects/factory/deploy:deploy_values",
         "@claude_harness_linux_amd64",
+        "@intsec_toolchain//:claude.tar",
         "@intsec_toolchain//:go.tar",
         "@intsec_toolchain//:goproxy.tar",
         "@intsec_toolchain//:python.tar",
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @claude_harness_linux_amd64)",
+        "CLAUDE_LAYER": "$(rootpath @intsec_toolchain//:claude.tar)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
         "KAGENT_CHART": "$(rootpath //projects/factory/chart:kagent_chart)",

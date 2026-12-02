@@ -556,6 +556,10 @@ intsec_toolchain_layers = use_repo_rule("//projects/factory/harness/claude:toolc
 
 intsec_toolchain_layers(
     name = "intsec_toolchain",
+    # Claude Code 2.1.329 (musl): the base harness ships 2.1.285, which
+    # rejects claude-mythos-5-2 as an unrecognized model.
+    claude_sha256 = "4f590599141a24938d03e6d62c3c8e50dc9f620bb7f2cfe14b6c692b810ae39b",
+    claude_url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64-musl/-/claude-code-linux-x64-musl-2.1.329.tgz",
     go_mod = "//:go.mod",
     go_sha256 = "aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235",
     go_sum = "//:go.sum",

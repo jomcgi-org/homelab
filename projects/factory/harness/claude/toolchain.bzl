@@ -5,12 +5,14 @@ what the harness runs:
 
 - python.tar: CPython for musl at /opt/python, from python-build-standalone;
 - go.tar: the Go release that go.mod names, at /usr/local/go;
+- claude.tar: Claude Code for musl at /usr/local/bin/claude, replacing the
+  base image's copy, which does not know the audit's model ID;
 - goproxy.tar: a Go module proxy directory at /opt/go-proxy for every module
   of go.mod's build list. `go mod download` checks each module against
   go.sum. The sandbox fills its module cache from it with
   GOPROXY=file:///opt/go-proxy and no network.
 
-Both downloads are pinned by sha256. The rule fails when go.mod names another
+All downloads are pinned by sha256. The rule fails when go.mod names another
 Go version than `go_version`. The proxy layer follows go.mod and go.sum, so
 the image changes with them; a deployed image older than go.sum only makes a
 reproduction that needs a newer module fail.
@@ -42,6 +44,9 @@ def _impl(rctx):
 
     rctx.download_and_extract(rctx.attr.go_url, output = "stage/go/usr/local", sha256 = rctx.attr.go_sha256)
     rctx.download_and_extract(rctx.attr.python_url, output = "stage/python/opt", sha256 = rctx.attr.python_sha256)
+    rctx.download_and_extract(rctx.attr.claude_url, output = "claude-pkg", sha256 = rctx.attr.claude_sha256)
+    _run(rctx, ["mkdir", "-p", "stage/claude/usr/local/bin"])
+    _run(rctx, ["mv", "claude-pkg/package/claude", "stage/claude/usr/local/bin/claude"])
 
     # Every module of go.mod's build list, checked against go.sum.
     rctx.file("mod/go.mod", rctx.read(go_mod))
@@ -66,13 +71,14 @@ def _impl(rctx):
     _run(rctx, ["find", "stage/goproxy/opt/go-proxy", "-name", "*.lock", "-delete"])
     _run(rctx, ["find", "stage/goproxy/opt/go-proxy", "-name", "*.partial", "-delete"])
     _run(rctx, ["chmod", "-R", "a+rX,go-w", "stage"])
+    _run(rctx, ["chmod", "0755", "stage/claude/usr/local/bin/claude"])
 
-    for name in ["go", "python", "goproxy"]:
+    for name in ["go", "python", "goproxy", "claude"]:
         _run(rctx, _TAR + ["-C", "stage/" + name, "-cf", name + ".tar", "."])
-    for path in ["stage", "mod", "modcache", "gopath", "gocache", "home"]:
+    for path in ["stage", "mod", "modcache", "gopath", "gocache", "home", "claude-pkg"]:
         rctx.delete(path)
     rctx.file("BUILD.bazel", """exports_files(
-    ["go.tar", "python.tar", "goproxy.tar"],
+    ["go.tar", "python.tar", "goproxy.tar", "claude.tar"],
     visibility = ["@@//projects/factory/harness/claude:__pkg__"],
 )
 """)
@@ -87,5 +93,7 @@ intsec_toolchain_layers = repository_rule(
         "go_sha256": attr.string(mandatory = True),
         "python_url": attr.string(mandatory = True),
         "python_sha256": attr.string(mandatory = True),
+        "claude_url": attr.string(mandatory = True),
+        "claude_sha256": attr.string(mandatory = True),
     },
 )

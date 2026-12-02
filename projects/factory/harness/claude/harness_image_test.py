@@ -47,8 +47,8 @@ def test_image_keeps_the_pinned_harness_and_adds_the_audit_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    # mandoline, factory-mandoline, Python, Go and the Go module proxy.
-    assert len(image) == len(base) + 5
+    # mandoline, factory-mandoline, Python, Go, the Go module proxy and Claude Code.
+    assert len(image) == len(base) + 6
 
 
 def _names(layer: Path) -> set[str]:
@@ -71,11 +71,23 @@ def test_image_holds_python_go_and_the_module_proxy() -> None:
     )
     assert not any(n.endswith(".lock") for n in proxy)
     # The image carries these layers in this order.
-    for i, env in enumerate(["PYTHON_LAYER", "GO_LAYER", "GOPROXY_LAYER"], start=2):
+    for i, env in enumerate(
+        ["PYTHON_LAYER", "GO_LAYER", "GOPROXY_LAYER", "CLAUDE_LAYER"], start=2
+    ):
         blob = _added(i).read_bytes()
         if blob[:2] == b"\x1f\x8b":
             blob = gzip.decompress(blob)
         assert blob == Path(os.environ[env]).read_bytes(), env
+
+
+def test_image_replaces_claude_code() -> None:
+    # The base image's Claude Code rejects the audit model; the top layer
+    # replaces it at the same path with an executable file.
+    with tarfile.open(Path(os.environ["CLAUDE_LAYER"])) as tar:
+        (member,) = [m for m in tar.getmembers() if m.isfile()]
+    assert member.name.removeprefix("./") == "usr/local/bin/claude"
+    assert member.mode & 0o111 == 0o111
+    assert member.size > 1_000_000
 
 
 def test_image_runs_the_pinned_mandoline() -> None:
