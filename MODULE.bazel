@@ -76,6 +76,13 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
 http_file(
+    name = "cilium_chart_1_20_4",
+    downloaded_file_path = "cilium-1.20.4.tgz",
+    sha256 = "505abff8385811df1a949776fc42e9f10697989a332acc86d6e8933efcb855ed",
+    urls = ["https://raw.githubusercontent.com/cilium/charts/fcb6f96cc96bc6de68fa2e02fb5cbb5f1b4b700b/cilium-1.20.4.tgz"],
+)
+
+http_file(
     name = "cloudnative_pg_chart_0_29_0",
     downloaded_file_path = "cloudnative-pg-0.29.0.tgz",
     sha256 = "668e065ff53508d58238788fd35b355a925060843629a951df0e6a9362e6d32f",
