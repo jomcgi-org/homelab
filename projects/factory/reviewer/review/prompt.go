@@ -438,6 +438,11 @@ func Prompt(in PromptInput) string {
 	}
 	writeUntrusted(&b, "content", in.SHA, fb.String())
 
+	b.WriteString(findingClasses)
+	if slices.ContainsFunc(in.Files, changesSQL) {
+		b.WriteString(rowSecurityChecklist)
+	}
+
 	b.WriteString("## Report\n\n")
 	b.WriteString("Assess activation from this head's full commit message and the change itself. If the head ends with a pending Activation: trailer, " +
 		"independently verify the remaining action and its precondition against the diff and trusted main context. Include both in the report's activation string, " +
@@ -470,6 +475,55 @@ func Prompt(in PromptInput) string {
 	b.WriteString("- summary: what you read; findings: an empty list when there are none.\n")
 	b.WriteString("- Declare no verdict: the reviewer service decides it from the severities.\n")
 	return b.String()
+}
+
+// findingClasses asks for every instance of a finding's class in one report
+// (HOME-1308). On #9098 each of about eight rounds found one or two more
+// tables or links that a row policy missed; a test run as the reader found
+// the rest in one pass.
+const findingClasses = "## Finding classes\n\n" +
+	"A finding often belongs to a class: the same mistake in more places, such as one more table without a row policy, " +
+	"one more caller of a changed function or one more template that renders a changed value. " +
+	"When you raise a finding, search the diff and the code it reaches for every other instance of its class before you report. " +
+	"Name each instance in that finding's detail, by path and symbol, table, column or key, so that one fix covers the whole class. " +
+	"Give an instance its own finding only when its severity differs, with an id that adds its symbol or key. " +
+	"End the detail with \"Other instances:\" and the list, or \"Other instances: none in\" and what you searched. " +
+	"On a later head, check each fix against every instance of its class, and report all the instances that remain in one finding.\n\n"
+
+// rowSecurityChecklist is the prompt's checklist for a PR that changes SQL.
+// The reviewer cannot apply the migrations: it executes nothing from the PR
+// (REVIEW.md "The PR is data"), its sandbox has no PostgreSQL and its egress
+// reaches GitHub only. CI runs the PR's own database tests on a scratch
+// PostgreSQL, so the checklist asks for a test that enumerates the class.
+const rowSecurityChecklist = "## Row security and grants\n\n" +
+	"This PR changes SQL files. You cannot apply them: you execute nothing from the PR, and your sandbox has no PostgreSQL. " +
+	"If the change adds or changes row security, a policy, a role, a login or a grant, check each item below by reading " +
+	"the migrations in order, those on `main/` too, and report each gap with all its instances:\n\n" +
+	"- Relations: every table, view, materialized view and sequence the role can read after all migrations, in every schema, " +
+	"through direct, schema-wide, column, inherited and PUBLIC grants. Each has row security with a policy for the role, " +
+	"or holds no protected row: read the code that writes it to learn which rows it can hold. " +
+	"`has_table_privilege` is false for a table the role reads through a column grant only.\n" +
+	"- Link columns: every foreign key or ID column that names a protected row, in both directions. A visible row must not show " +
+	"the ID or key of a hidden row, and a join through the link must not return one.\n" +
+	"- Views: a view reads with its owner's rights and skips row security unless it sets `security_invoker`. " +
+	"The table owner skips policies unless the table forces row security, and a superuser or `BYPASSRLS` role always skips them.\n" +
+	"- Policies: a policy for UPDATE or DELETE only does not restrict SELECT, and permissive policies combine with OR. " +
+	"Check that the predicate restricts SELECT for the role.\n" +
+	"- Default privileges: `ALTER DEFAULT PRIVILEGES` gives the role tables that later migrations create.\n" +
+	"- Statistics: `pg_class.reltuples`, `pg_stats` and `EXPLAIN` estimates can show counts or common values of hidden rows. " +
+	"Rate such a leak by what it exposes.\n" +
+	"- Functions: a `SECURITY DEFINER` function runs with its owner's rights. PUBLIC can execute a new function unless " +
+	"a migration revokes it. Check what each one the role can call returns or reveals, and that it sets `search_path`.\n\n" +
+	"A database test that enumerates the class is the evidence: run as the role, it lists every relation the role can read " +
+	"(for example `has_any_column_privilege` over `pg_class` in every schema) and checks each one, with a hidden fixture row behind each link column. " +
+	"CI runs such a test on a scratch PostgreSQL, so it catches the next instance before review does. " +
+	"If the PR has no such test, name the missing test in the finding.\n\n"
+
+// changesSQL reports a changed file that holds SQL: a .sql file or a file
+// under a migrations directory.
+func changesSQL(f github.PullRequestFile) bool {
+	p := strings.ToLower(f.Path)
+	return strings.HasSuffix(p, ".sql") || strings.HasPrefix(p, "migrations/") || strings.Contains(p, "/migrations/")
 }
 
 // laterRule is REVIEW.md "Later heads" as the service enforces it.
