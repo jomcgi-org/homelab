@@ -25,6 +25,7 @@ type fakeCleaner struct {
 	endless   bool
 	lists     int
 	deleted   []string
+	forced    []string
 	deleteErr map[string]error
 	names     map[string]string
 }
@@ -60,6 +61,16 @@ func (c *fakeCleaner) DeleteSession(_ context.Context, id string) (*kagent.Sessi
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.deleted = append(c.deleted, id)
+	if err := c.deleteErr[id]; err != nil {
+		return nil, err
+	}
+	return &kagent.Session{ID: id, State: kagent.RuntimeDeleting}, nil
+}
+
+func (c *fakeCleaner) ForceDeleteSession(_ context.Context, id string) (*kagent.Session, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.forced = append(c.forced, id)
 	if err := c.deleteErr[id]; err != nil {
 		return nil, err
 	}
@@ -207,6 +218,42 @@ func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 		if got := testutil.ToFloat64(m.KagentErrors.WithLabelValues("homelab", call)); got != n {
 			t.Errorf("kagent %s errors = %v, want %v", call, got, n)
 		}
+	}
+}
+
+// TestSweepForceDeletesSessionsWithAStuckTask deletes with force a session
+// whose open tasks have not changed for stuckAfter, whatever made it a
+// candidate. A recent open task keeps the session, and a stuck session that
+// is not a candidate stays.
+func TestSweepForceDeletesSessionsWithAStuckTask(t *testing.T) {
+	name := func(n int) string { return SessionName(testRepo, n) }
+	c := &fakeCleaner{pages: [][]*kagent.Session{{
+		sess("pr20-stuck", name(20), 4*time.Hour),
+		sess("pr21-closed-stuck", name(21), 4*time.Hour),
+		sess("pr22-working", name(22), 3*time.Hour),
+		sess("pr23-closed-working", name(23), 3*time.Hour),
+		sess("pr24-young", name(24), 30*time.Minute),
+		sess("pr25-mixed", name(25), 4*time.Hour),
+	}}}
+	tasks := &sweepTasks{pages: map[string]*kagent.TaskPage{
+		"pr20-stuck":          tasksAt(kagent.StateCompleted, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-2*time.Hour)),
+		"pr21-closed-stuck":   tasksAt(kagent.StateSubmitted, sweepNow.Add(-2*time.Hour)),
+		"pr22-working":        tasksAt(kagent.StateWorking, sweepNow.Add(-30*time.Minute)),
+		"pr23-closed-working": tasksAt(kagent.StateWorking, sweepNow.Add(-10*time.Minute)),
+		"pr24-young":          tasksAt(kagent.StateWorking, sweepNow.Add(-29*time.Minute)),
+		"pr25-mixed":          tasksAt(kagent.StateWorking, sweepNow.Add(-3*time.Hour), kagent.StateWorking, sweepNow.Add(-5*time.Minute)),
+	}}
+	e, m := sweepEngine(c, tasks)
+	e.sweep(context.Background(), &e.cfg.Bindings[0], map[int]bool{20: true, 22: true, 24: true, 25: true}, e.log)
+
+	if got, want := slices.Sorted(slices.Values(c.forced)), []string{"pr20-stuck", "pr21-closed-stuck"}; !slices.Equal(got, want) {
+		t.Fatalf("force-deleted %v, want %v", got, want)
+	}
+	if len(c.deleted) != 0 {
+		t.Fatalf("deleted without force %v, want none", c.deleted)
+	}
+	if got := testutil.ToFloat64(m.SessionsDeleted.WithLabelValues("homelab", cleanupStuck)); got != 2 {
+		t.Fatalf("deleted stuck = %v, want 2", got)
 	}
 }
 
