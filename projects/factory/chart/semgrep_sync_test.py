@@ -140,7 +140,7 @@ def test_mirror(sync):
         assert params["dedup"] == ["true"] and params["page_size"] == ["3000"]
         return {"findings": data[product]}
 
-    counts = dict(findings=3, created=3, updated=0, unchanged=0)
+    counts = dict(findings=3, created=3, updated=0, unchanged=0, removed=0)
     assert sync(get, "org", board, alert) == counts
     assert [i["title"] for i in board.issues[1:]] == [
         "Semgrep sast/1",
@@ -438,3 +438,46 @@ def test_failing_write_for_another_finding_does_not_hold_an_alert(sync):
         Board.__call__ = real
     assert alerts == ["SemgrepNewSecret"]
     assert len(board.issues) == 2
+
+
+def test_missing_and_unqualified_findings_close_their_issues(sync):
+    board = Board()
+    for number, key, column in [
+        (1, "sast/1", 1),
+        (2, "sast/2", 1),
+        (3, "sast/3", 2),
+        (4, "sast/4", 1),
+        (5, "secrets/gone", 1),
+    ]:
+        board.issues.append(
+            {
+                "id": number,
+                "title": "Semgrep " + key,
+                "description": f"Semgrep finding ID: {key}\n",
+                "labelIds": [5],
+                "columnId": column,
+            }
+        )
+    # Issue 1 has a human creator in Board, so it is not owned; give the
+    # present finding its own owned issue instead.
+    board.issues[0]["description"] = "Semgrep finding ID: sast/9\n"
+
+    def get(path):
+        query = parse_qs(urlsplit(path).query)
+        if query.get("page", ["0"]) != ["0"]:
+            return {"findings": []}
+        product = query.get("issue_type", ["secrets"])[0]
+        if product == "sast":
+            # sast/2 is removed (omitted by the API); sast/4 is now low.
+            return {"findings": [row(1), row(4, severity="low")]}
+        return {"findings": []}
+
+    counts = sync(get, "org", board)
+    assert counts["removed"] == 2
+    columns = {i["id"]: i["columnId"] for i in board.issues}
+    # sast/2 and sast/4 close; sast/3 stays done; the secret stays open
+    # because the Secrets API returned no rows at all.
+    assert columns[2] == 2 and columns[4] == 2
+    assert columns[3] == 2 and columns[5] == 1
+    assert counts["created"] == 1  # sast/1 has no owned issue yet
+    assert sync(get, "org", board)["removed"] == 0
