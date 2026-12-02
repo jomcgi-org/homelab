@@ -81,7 +81,10 @@ spec:
           args:
             - --transport=streamable-http
             - --address=0.0.0.0:8000
-            - --allowed-hosts=mcp-grafana.grafana.svc.cluster.local:8000
+            # Exact Host header values. Direct callers send the port. The Substrate
+            # egress gateway sends the name without it (X5 run -5 got "forbidden:
+            # host not allowed" through the gateway, HOME-924).
+            - --allowed-hosts=mcp-grafana.grafana.svc.cluster.local:8000,mcp-grafana.grafana.svc.cluster.local
             - --enabled-tools=search,dashboard,prometheus,datasource,alerting
             - --disable-write
           env:
