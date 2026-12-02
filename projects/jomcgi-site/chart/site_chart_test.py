@@ -381,3 +381,24 @@ def test_stage_guard(extra, error):
     result = render(*extra)
     assert result.returncode != 0
     assert error in result.stderr
+
+
+def test_preview_uploader_is_opt_in_and_dev_only():
+    def statefulsets(result):
+        assert result.returncode == 0, result.stderr
+        return [
+            obj
+            for obj in yaml.safe_load_all(result.stdout)
+            if obj and obj["kind"] == "StatefulSet"
+        ]
+
+    assert not statefulsets(render())
+    (uploader,) = statefulsets(render("--set", "previewUploader.enabled=true"))
+    pod = uploader["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["containers"][0]["command"] == [
+        "/app/projects/jomcgi-site/uploader/server"
+    ]
+    prod = render("--set", "previewUploader.enabled=true,stage=prod,edge.enabled=true")
+    assert prod.returncode != 0
+    assert "preview uploader requires dev" in prod.stderr

@@ -43,6 +43,7 @@ apko_image(
         "//projects/jomcgi-site/check:layers",
         "//projects/jomcgi-site/data:layers",
         "//projects/jomcgi-site/edge:layers",
+        "//projects/jomcgi-site/uploader:layers",
         "//projects/jomcgi-site/wrangler:layers",
     ],
 )

@@ -167,3 +167,8 @@ secrets:
       itemPath: vaults/k8s-homelab/items/r2-s3-public-read
 
 exceptions: []
+
+# Enable after Access protects version and alias hostnames and the uploader
+# Secret and named-pod port-forward permissions are provisioned.
+previewUploader:
+  enabled: false
