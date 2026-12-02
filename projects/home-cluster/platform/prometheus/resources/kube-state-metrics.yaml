@@ -85,6 +85,7 @@ spec:
       labels:
         app.kubernetes.io/name: kube-state-metrics
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: kube-state-metrics
       securityContext:
         runAsNonRoot: true

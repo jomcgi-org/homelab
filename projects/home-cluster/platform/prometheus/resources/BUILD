@@ -107,7 +107,10 @@ filegroup(
         "cloudflare_exporter.py",
         "health_exporter.py",
     ],
-    visibility = ["//projects/home-cluster/platform/prometheus/stack:__pkg__"],
+    visibility = [
+        "//projects/home-cluster/platform/priority:__pkg__",
+        "//projects/home-cluster/platform/prometheus/stack:__pkg__",
+    ],
 )
 
 exports_files(

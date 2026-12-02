@@ -41,6 +41,7 @@ spec:
       labels:
         app.kubernetes.io/name: alert-relay
     spec:
+      priorityClassName: factory-platform
       imagePullSecrets:
         - name: ghcr-imagepull-secret
       nodeSelector:

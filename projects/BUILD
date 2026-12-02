@@ -174,3 +174,9 @@ filegroup(
     ],
     visibility = ["//projects/factory/reviewer/review:__pkg__"],
 )
+
+filegroup(
+    name = "cnpg_resources",
+    srcs = glob(["home-cluster/platform/cloudnative-pg/resources/**/*.yaml"]),
+    visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
+)

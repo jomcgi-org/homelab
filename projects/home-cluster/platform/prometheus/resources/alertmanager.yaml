@@ -50,6 +50,7 @@ spec:
       labels:
         app.kubernetes.io/name: alertmanager
     spec:
+      priorityClassName: factory-platform
       automountServiceAccountToken: false
       # node-1 is the operator's workstation.
       affinity:

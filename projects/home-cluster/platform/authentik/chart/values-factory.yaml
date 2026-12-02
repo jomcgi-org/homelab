@@ -59,6 +59,7 @@ authentik:
   # average stayed under 0.1 core. A null limit is not an option: Argo CD
   # rendered it as a zero limit, which the API rejects (HOME-131).
   server:
+    priorityClassName: factory-platform
     replicas: 2
     topologySpreadConstraints:
       - topologyKey: kubernetes.io/hostname
@@ -79,6 +80,7 @@ authentik:
         # The route is in the edge namespace (projects/home-cluster/platform/edge/).
         enabled: false
   worker:
+    priorityClassName: factory-platform
     # Missing OAuth material delays only the social blueprint. Kubernetes
     # refreshes this directory when the operator creates or updates a Secret.
     volumeMounts:
