@@ -3590,6 +3590,7 @@ func TestCIStatusRoundNamesFailingTargetsAndTests(t *testing.T) {
 		`Target: "//projects/factory/chart:package_test"`,
 		`Test: "projects/factory/chart/package_test.py::test_packaged_render"`,
 		"<untrusted_ci_failures>", "</untrusted_ci_failures>",
+		"If your tools include ci_log, call it with invocation " + invocation,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("round prompt lacks %q:\n%s", want, text)

@@ -3678,6 +3678,46 @@ def test_observe_reads_only_allowlisted_kinds_through_the_gateway() -> None:
     ]
 
 
+def test_coder_reads_ci_logs_with_an_actor_jwt() -> None:
+    # HOME-566: repositories[].ciLog binds factory-observe to the coder with
+    # an actor JWT and the ci_log tool only; the server admits the coder's
+    # atespace for ci_log alone.
+    with pytest.raises(RuntimeError, match="ciLog needs"):
+        _render(_OBSERVE + ["observe.enabled=true", "repositories[0].ciLog=true"])
+    docs = _render(
+        _OBSERVE
+        + [
+            "observe.enabled=true",
+            "observe.buildbuddy.enabled=true",
+            "connector.buildbuddy.host=example.buildbuddy.io",
+            "repositories[0].ciLog=true",
+        ]
+    )
+    server = _in(docs, "RemoteMCPServer", "factory-r-homelab", "observe")["spec"]
+    assert server["url"] == (
+        "http://factory-observe.factory-discord.svc.cluster.local:8080/mcp"
+    )
+    assert server["actorJwt"] == {"audiences": ["factory-observe"]}
+    assert "headersFrom" not in server
+    agents = [
+        d
+        for d in docs
+        if d["kind"] == "Agent" and d["metadata"]["namespace"] == "factory-r-homelab"
+    ]
+    assert agents
+    for agent in agents:
+        tools = agent["spec"]["template"]["inline"]["tools"]
+        (observe,) = [t for t in tools if t["mcp"]["server"]["name"] == "observe"]
+        assert observe["mcp"]["tools"] == ["ci_log"]
+    pod = _in(docs, "Deployment", "factory-discord", "factory-observe")["spec"][
+        "template"
+    ]["spec"]
+    (container,) = pod["containers"]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert env["CI_LOG_ATESPACES"] == "factory-r-homelab"
+    assert "factory-r-homelab" not in env["ACTOR_JWT_ATESPACES"].split(",")
+
+
 def test_observe_reads_ci_logs_only_when_asked() -> None:
     # HOME-566: ci_log uses connector.buildbuddy's host and item. Off by
     # default; on, the key is the pod's only new Secret and the host its
