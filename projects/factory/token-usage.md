@@ -159,6 +159,33 @@ ORDER BY a.run_id;
 An HTTP refusal, replay or interrupted stream may have no new completion usage. The
 broker counts only usage the provider reports, without estimating it.
 
+## Daily tokens by agent namespace in Honeycomb
+
+Run this query specification against the `factory-broker` dataset. It sums
+reported usage on retained relay spans over the preceding 24 hours. The
+collector samples fast successful calls, so these sums can undercount usage.
+Cached input is a subset of input.
+
+```json
+{
+  "time_range": 86400,
+  "breakdowns": ["binding.namespace"],
+  "calculations": [
+    {"op": "SUM", "column": "gen_ai.usage.input_tokens"},
+    {"op": "SUM", "column": "gen_ai.usage.cache_read.input_tokens"},
+    {"op": "SUM", "column": "gen_ai.usage.output_tokens"}
+  ],
+  "filters": [
+    {"column": "gen_ai.usage.input_tokens", "op": ">=", "value": 0},
+    {"column": "gen_ai.usage.cache_read.input_tokens", "op": ">=", "value": 0},
+    {"column": "gen_ai.usage.output_tokens", "op": ">=", "value": 0}
+  ]
+}
+```
+
+Add `gen_ai.request.model` or `factory.session.id` to the breakdowns to
+inspect the calls contributing to a namespace's totals.
+
 ## Tokens per review step in Honeycomb
 
 The broker's `codex.relay` and `claude.relay` spans (dataset `factory-broker`)
