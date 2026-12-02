@@ -15,6 +15,7 @@ package review
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1517,13 +1518,17 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		}
 		if !rec.QuotaSince.IsZero() {
 			l := e.prLog(b, pr)
-			files, err := e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
-			if err != nil {
-				e.ghError(ctx, l, b, "files", err)
-				return false, false, true
-			}
-			if e.requestSplit(ctx, b, pr, run, measure(b, files), l) {
-				return false, false, false
+			digest := quotaDiffDigest(b, pr)
+			if digest == "" || rec.QuotaDiff != digest {
+				files, err := e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
+				if err != nil {
+					e.ghError(ctx, l, b, "files", err)
+					return false, false, true
+				}
+				if e.requestSplit(ctx, b, pr, run, measure(b, files), l) {
+					return false, false, false
+				}
+				rec.QuotaDiff = digest
 			}
 			if e.waitForQuota(ctx, b, run, rec, l) {
 				return false, true, false
@@ -1670,6 +1675,7 @@ type recorded struct {
 	Issues          string
 	// QuotaRetry gives a resumed send a new identity without spending an
 	// attempt. QuotaSince persists the wait across service restarts.
+	QuotaDiff  string
 	QuotaRetry int
 	QuotaSince time.Time
 	Semgrep    string
@@ -1679,7 +1685,7 @@ type recorded struct {
 // from every text the agent or the PR supplies, and the last marker counts.
 var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))? -->`)
 
-var quotaMarker = regexp.MustCompile(`<!-- factory-review:quota retry=([0-9]+) since=([0-9]+) -->`)
+var quotaMarker = regexp.MustCompile(`<!-- factory-review:quota retry=([0-9]+) since=([0-9]+) -->(?:\n<!-- factory-review:sized ([a-f0-9]{64}) -->)?`)
 
 // RecordedTask is the attempt and kagent task an in-progress review check
 // run records.
@@ -1697,6 +1703,7 @@ func RecordedTask(summary string) recorded {
 	}
 	if all := quotaMarker.FindAllStringSubmatch(summary, -1); len(all) > 0 {
 		m := all[len(all)-1]
+		rec.QuotaDiff = m[3]
 		rec.QuotaRetry, _ = strconv.Atoi(m[1])
 		if ns, err := strconv.ParseInt(m[2], 10, 64); err == nil && ns > 0 {
 			rec.QuotaSince = time.Unix(0, ns)
@@ -1745,8 +1752,20 @@ func progressSummary(b *Binding, gate *Gate, rec recorded, note string) string {
 			since = rec.QuotaSince.UnixNano()
 		}
 		s += fmt.Sprintf("\n\n<!-- factory-review:quota retry=%d since=%d -->", rec.QuotaRetry, since)
+		if !rec.QuotaSince.IsZero() && rec.QuotaDiff != "" {
+			s += "\n<!-- factory-review:sized " + rec.QuotaDiff + " -->"
+		}
 	}
 	return s
+}
+
+// quotaDiffDigest identifies the inputs to a successful size check across polls and restarts.
+func quotaDiffDigest(b *Binding, pr github.PullRequest) string {
+	if pr.HeadSHA == "" || pr.BaseSHA == "" {
+		return ""
+	}
+	inputs := fmt.Sprintf("%d %q %q %q %d %d %q", pr.Number, pr.HeadSHA, pr.BaseRef, pr.BaseSHA, b.MaxDiffLines, b.MaxDiffFiles, b.GeneratedPaths)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(inputs)))
 }
 
 // requestSplit reports whether the diff is over budget. Its check can
@@ -2026,9 +2045,12 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				e.sleep(ctx, e.cfg.Reissue)
 				continue
 			}
-			if rec.ID == "" && e.requestSplit(ctx, b, pr, run, in.size, l) {
-				codeExit = "split_requested"
-				return
+			if rec.ID == "" {
+				if e.requestSplit(ctx, b, pr, run, in.size, l) {
+					codeExit = "split_requested"
+					return
+				}
+				rec.QuotaDiff = quotaDiffDigest(b, pr)
 			}
 		}
 		if b.ItsaplanProject != "" && len(in.issues.Pending) > 0 {
@@ -3402,14 +3424,19 @@ func (e *Engine) recordProgress(ctx context.Context, b *Binding, run *github.Che
 			st.Trace.Round = r.round
 		}
 	}
+	previousText := run.Text
 	run.Text = encodeState(st)
 	title := "Review in progress"
 	if !rec.QuotaSince.IsZero() {
 		title = "Waiting for Codex quota"
 	}
+	summary := keepEnqueueHistory(progressSummary(b, gate, rec, note), run)
+	if !rec.QuotaSince.IsZero() && run.Title == title && run.Summary == summary && previousText == run.Text {
+		return
+	}
 	_, err := e.gh.UpdateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
 		ExternalID: run.ExternalID,
-		Output:     &github.CheckRunOutput{Title: title, Summary: keepEnqueueHistory(progressSummary(b, gate, rec, note), run), Text: run.Text},
+		Output:     &github.CheckRunOutput{Title: title, Summary: summary, Text: run.Text},
 	})
 	if err != nil {
 		e.ghError(ctx, l, b, "update_check", err)
