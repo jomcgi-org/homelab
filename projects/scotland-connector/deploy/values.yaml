@@ -8,7 +8,9 @@ autoscaling:
   enabled: false
 
 config:
-  warningsEnabled: false
+  # Met Office warnings in plan, check and light (HOME-1081). The reader
+  # reads warnings.json from config.warningsBucket (factory/values.yaml).
+  warningsEnabled: true
   ukvEnabled: false
   roadworksEnabled: false
   roadworksKey: roadworks.json
