@@ -83,6 +83,16 @@ def test_ukv_consumer_defaults_off(deployed):
     assert env["UKV_CONSUMER_ENABLED"] == "true"
 
 
+def test_factory_copy_reads_ukv_samples():
+    # HOME-1118: the factory copy reads the Hikes ukv snapshot.
+    deployment = _one(_render(values=[_DEPLOY_VALUES, _FACTORY_VALUES]), "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["UKV_CONSUMER_ENABLED"] == "true"
+    assert env["UKV_SUMMITS_BUCKET"] == "factory-public"
+    assert env["UKV_SUMMITS_KEY"] == "ukv-summits/latest.json"
+
+
 def test_aurora_source_and_older_chart_compatibility() -> None:
     assert yaml.safe_load(_DEPLOY_VALUES.read_text())["config"]["auroraEnabled"] is True
     docs = _render([])

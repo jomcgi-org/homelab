@@ -842,10 +842,12 @@ representative terrain and nodata coverage; separately authorized producer and
 existing-storage publication with refresh/replacement/expiry checks; separately
 authorized rollout and public MCP/REST smoke tests, plan/check and accounting.
 
-## UKV support is staged off (#7525)
+## UKV support (#7525)
 
-`config.ukvEnabled=false` in chart defaults and deployment values renders
-`UKV_CONSUMER_ENABLED=false` on Deployment `scotland-connector`. The independent
+`config.ukvEnabled=false` in chart defaults and the hub deployment values
+renders `UKV_CONSUMER_ENABLED=false`. The factory copy sets it true
+(HOME-1118) and reads `ukv-summits/latest.json` from R2 `factory-public`,
+which the Hikes `hikes-ukv` job publishes through the factory-public mirror. The independent
 `SummitStore` fetches `UKV_SUMMITS_KEY=summits.json` from `UKV_SUMMITS_BUCKET`
 (default `STARS_BUCKET`) only when explicitly enabled. Direct refresh and current-data calls also check
 enablement. UKV never gates readiness or fetches a provider during a request.
