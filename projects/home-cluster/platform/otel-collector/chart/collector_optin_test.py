@@ -932,7 +932,7 @@ def test_factory_audit_export_after_offline_rotation(tmp_path):
         assert exported.count(event_id) == 1
 
 
-@pytest.mark.parametrize("service_name", ["factory-reviewer", "homelab-codex"])
+@pytest.mark.parametrize("service_name", ["factory-reviewer", "kagent-harness"])
 def test_factory_trace_content_removed_before_sampling(tmp_path, service_name):
     config = _named_collector_config(_render_overlay("values-factory"), RELEASE)
     processors = config["service"]["pipelines"]["traces"]["processors"]

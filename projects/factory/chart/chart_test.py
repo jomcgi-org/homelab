@@ -505,6 +505,10 @@ def test_controller_admits_only_bearer_paths() -> None:
             "8443",
         ),
         to([{ns: "kagent-pg", "cnpg.io/cluster": "kagent-pg"}], "5432"),
+        # The trace relay's exporter (HOME-862).
+        to(
+            [{ns: "otel-collector", "app.kubernetes.io/name": "otel-collector"}], "4317"
+        ),
     ]
 
 
@@ -1171,9 +1175,23 @@ def test_binding_worker_pool_sets_resources_and_concurrency() -> None:
     config = yaml.safe_load(
         _one(docs, "ConfigMap", "kagent-controller")["data"]["controller.yaml"]
     )
-    # Actor pods get no collector route until HOME-544 adds a producer-only path.
+    # Actor pods get no collector route: runtime telemetry stays empty, and
+    # the controller relays Codex harness spans to the gateway (HOME-862).
     assert config["runtimeDefaults"]["telemetry"] == {}
     assert config["telemetry"] == {}
+    assert config["runtimeDefaults"]["traceRelay"] == {
+        "enabled": True,
+        "exporter": {
+            "endpoint": "http://otel-collector.otel-collector.svc.cluster.local:4317",
+            "protocol": "grpc",
+        },
+        "serviceName": "kagent-harness",
+    }
+    # No actor namespace policy names the collector.
+    for doc in docs:
+        namespace = doc["metadata"].get("namespace", "")
+        if doc["kind"] == "CiliumNetworkPolicy" and namespace.startswith("factory-r-"):
+            assert "otel-collector" not in yaml.safe_dump(doc), doc["metadata"]["name"]
     assert config["runtimeDefaults"]["cpu"] == "4"
     assert config["runtimeDefaults"]["memory"] == "8Gi"
 
