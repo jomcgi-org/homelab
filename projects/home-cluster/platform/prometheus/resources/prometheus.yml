@@ -223,6 +223,50 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
 
+  - job_name: atelet
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [ate-system]
+        selectors:
+          - role: pod
+            label: app=atelet
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
+        regex: prometheus;9090
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: ate_actor_restore_duration_seconds_count
+        action: keep
+
+  - job_name: ate-api-server
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [ate-system]
+        selectors:
+          - role: pod
+            label: app=ate-api-server
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
+        regex: prometheus;9090
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: ate_actor_lifecycle_operation_duration_seconds_count
+        action: keep
+
   # The private native Mandoline server is discovered when deployed.
   - job_name: mandoline
     kubernetes_sd_configs:
