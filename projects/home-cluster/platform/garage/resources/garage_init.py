@@ -294,19 +294,27 @@ def s3_time(value):
 SAFE_KEY = re.compile(r"[A-Za-z0-9._/-]+")
 
 
-def expire_by_receipt(name, days, prefixes, key_id, secret, now=None):
+SWEEP_BUDGET = 60  # seconds for all expiry sweeps in one run
+
+
+def expire_by_receipt(name, days, prefixes, key_id, secret, now=None, deadline=None):
     """Delete each object first received `days` ago or more.
 
     The consumer writes its first receipt time as x-amz-meta-created-at; a
     copy or rewrite moves the upload time, not that. An object last written
     before the cutoff is older still and needs no metadata read. An object
-    without the metadata is left to the lifecycle rule."""
+    without readable metadata is logged and left to the lifecycle rule, so
+    one odd object cannot fail the run. It stops at `deadline` (a
+    time.monotonic() value); the next run continues. Returns (deleted,
+    skipped, complete)."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     cutoff = now - datetime.timedelta(days=days)
-    deleted = 0
+    deleted = skipped = 0
     for prefix in prefixes:
         token = None
         while True:
+            if deadline is not None and time.monotonic() > deadline:
+                return deleted, skipped, False
             query = {"list-type": "2", "prefix": prefix, "max-keys": "1000"}
             if token:
                 query["continuation-token"] = token
@@ -314,35 +322,47 @@ def expire_by_receipt(name, days, prefixes, key_id, secret, now=None):
             root = ET.fromstring(body)
             ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
             for item in root.iter(f"{ns}Contents"):
+                if deadline is not None and time.monotonic() > deadline:
+                    return deleted, skipped, False
                 key = item.findtext(f"{ns}Key", "")
                 if not SAFE_KEY.fullmatch(key) or ".." in key:
+                    skipped += 1
                     continue
-                expired = s3_time(item.findtext(f"{ns}LastModified", "")) <= cutoff
-                if not expired:
-                    head = s3("HEAD", f"/{name}/{key}", {}, b"", key_id, secret)
-                    created = head and head[1].get("x-amz-meta-created-at")
-                    expired = bool(created) and s3_time(created) <= cutoff
-                if expired:
-                    s3("DELETE", f"/{name}/{key}", {}, b"", key_id, secret)
-                    deleted += 1
+                try:
+                    expired = s3_time(item.findtext(f"{ns}LastModified", "")) <= cutoff
+                    if not expired:
+                        head = s3("HEAD", f"/{name}/{key}", {}, b"", key_id, secret)
+                        created = head and head[1].get("x-amz-meta-created-at")
+                        expired = bool(created) and s3_time(created) <= cutoff
+                    if expired:
+                        s3("DELETE", f"/{name}/{key}", {}, b"", key_id, secret)
+                        deleted += 1
+                except (Exception, SystemExit) as e:
+                    print(
+                        f"WARNING: expiry {name}/{key}: {e}; left to the lifecycle rule"
+                    )
+                    skipped += 1
             if root.findtext(f"{ns}IsTruncated", "false") != "true":
                 break
             token = root.findtext(f"{ns}NextContinuationToken")
             if not token:
                 raise SystemExit(f"S3 list {name}: truncated with no token")
-    return deleted
+    return deleted, skipped, True
 
 
-def ensure_expiry(bucket_id, name, days, prefixes):
-    """Set the bucket's expiration rules and delete objects past retention,
-    with a short-lived key.
-
-    Consumer keys never hold owner rights, so garage-init creates its own key
-    for this run and deletes it after."""
+def temp_key(bucket_id):
+    """A key for this run only, with full rights on one bucket. Consumer keys
+    never hold owner rights. It expires in an hour if a run dies before
+    deleting it, and a key left by an earlier run is deleted first."""
     for key in garage("GET", "ListKeys") or []:
-        if key.get("name") == LIFECYCLE_KEY:  # Left by an interrupted run.
+        if key.get("name") == LIFECYCLE_KEY:
             garage("POST", "DeleteKey", query={"id": key["id"]})
-    key = garage("POST", "CreateKey", {"name": LIFECYCLE_KEY})
+    expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    key = garage(
+        "POST",
+        "CreateKey",
+        {"name": LIFECYCLE_KEY, "expiration": expires.strftime("%Y-%m-%dT%H:%M:%SZ")},
+    )
     try:
         garage(
             "POST",
@@ -353,6 +373,17 @@ def ensure_expiry(bucket_id, name, days, prefixes):
                 "permissions": {"read": True, "write": True, "owner": True},
             },
         )
+    except BaseException:
+        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+        raise
+    return key
+
+
+def ensure_rule(bucket_id, name, days, prefixes):
+    """Set the bucket's lifecycle rule: the backstop that holds if garage-init
+    stops."""
+    key = temp_key(bucket_id)
+    try:
         body = lifecycle_xml(days, prefixes)
         md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
         s3(
@@ -364,17 +395,31 @@ def ensure_expiry(bucket_id, name, days, prefixes):
             key["secretAccessKey"],
             {"Content-MD5": md5, "Content-Type": "application/xml"},
         )
-        print(
-            f"bucket {name}: objects under {', '.join(prefixes)} expire after {days} days"
-        )
-        deleted = expire_by_receipt(
-            name, days, prefixes, key["accessKeyId"], key["secretAccessKey"]
-        )
-        print(
-            f"bucket {name}: deleted {deleted} objects first received {days} days ago"
+    finally:
+        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+    print(
+        f"bucket {name}: objects under {', '.join(prefixes)} expire after {days} days"
+    )
+
+
+def sweep(bucket_id, name, days, prefixes, deadline):
+    key = temp_key(bucket_id)
+    try:
+        deleted, skipped, complete = expire_by_receipt(
+            name,
+            days,
+            prefixes,
+            key["accessKeyId"],
+            key["secretAccessKey"],
+            deadline=deadline,
         )
     finally:
         garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+    more = "" if complete else "; stopped at the time budget, next run continues"
+    print(
+        f"bucket {name}: deleted {deleted} objects first received {days} days ago, "
+        f"skipped {skipped}{more}"
+    )
 
 
 def wait_for_nodes(timeout=600):
@@ -622,9 +667,9 @@ def bootstrap():
     except (Exception, SystemExit) as e:
         print(f"ERROR: claim discovery: {e}")
         failed.append("claim discovery")
-    # Expiry first, and for every listed bucket that exists, with or without
-    # a claim: a bucket gets no grant until its rule is in place, and a
-    # bucket whose claim was rolled back still has its rule kept.
+    # The rule first, for every listed bucket that exists, with or without a
+    # claim: a bucket gets no grant until its rule is in place, and a bucket
+    # whose claim was rolled back keeps its rule and sweep.
     expiring = set()
     for name, (days, prefixes) in LIFECYCLE.items():
         try:
@@ -641,7 +686,7 @@ def bootstrap():
                     ids[name] = info["id"]
                 else:
                     ids[name] = ensure_bucket(name)
-            ensure_expiry(ids[name], name, days, prefixes)
+            ensure_rule(ids[name], name, days, prefixes)
             expiring.add(name)
         except (Exception, SystemExit) as e:
             print(f"ERROR: lifecycle {name}: {e}")
@@ -657,6 +702,16 @@ def bootstrap():
         except (Exception, SystemExit) as e:
             print(f"ERROR: {namespace}/{name}: {e}")
             failed.append(f"{namespace}/{name}")
+    # Sweeps last, within one time budget, so a slow Garage never delays a
+    # grant or a key import.
+    deadline = time.monotonic() + SWEEP_BUDGET
+    for name in sorted(expiring):
+        days, prefixes = LIFECYCLE[name]
+        try:
+            sweep(ids[name], name, days, prefixes, deadline)
+        except (Exception, SystemExit) as e:
+            print(f"ERROR: expiry sweep {name}: {e}")
+            failed.append(f"expiry sweep {name}")
     health = garage("GET", "GetClusterHealth")
     print(
         f"cluster {health['status']}: {health['storageNodesUp']}/{health['storageNodes']} "
