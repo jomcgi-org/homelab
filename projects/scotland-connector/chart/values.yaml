@@ -93,8 +93,13 @@ config:
   warningsKey: warnings.json
   ukvEnabled: false
   summitsKey: summits.json
+  # Empty reads summitsKey from bucket. Set it to read a factory writer's
+  # snapshot from another bucket, for example factory-public.
+  summitsBucket: ""
   roadworksEnabled: false
   roadworksKey: roadworks.json
+  # Empty reads roadworksKey from bucket, as for summitsBucket.
+  roadworksBucket: ""
   hillsEnabled: false
   hillsKey: hills.json
   auroraKey: aurora.json
