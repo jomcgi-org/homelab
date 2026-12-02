@@ -340,7 +340,14 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 		if err := e.st.DB.QueryRowContext(ctx, "SELECT triage_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
 			return err
 		}
-		if raw == nil {
+		// Unversioned snapshots predate the eligibility fields in ActionFormat.
+		var header struct{ FormatVersion int }
+		if raw != nil {
+			if err := json.Unmarshal(raw, &header); err != nil {
+				return err
+			}
+		}
+		if header.FormatVersion != triageFormatVersion {
 			if err := e.guard(ctx); err != nil {
 				return err
 			}
@@ -672,6 +679,8 @@ type triagePR struct {
 	Checks string
 }
 
+const triageFormatVersion = 1
+
 // triageSnapshot is one bounded batch of the open HOME board. Board holds
 // at most the schedule's batch of open issues; State and PRs cover only them.
 // OpenIssues counts the whole open board, and Index gives every open issue
@@ -679,14 +688,15 @@ type triagePR struct {
 // holds Joe's latest decision per open issue and field, with its rationale
 // and age: the strongest evidence (joe_decisions.go).
 type triageSnapshot struct {
-	Columns      map[int64]string
-	Labels       map[int64]string
-	Index        []indexRow
-	JoeDecisions []joeDecisionRow
-	Board        map[string]json.RawMessage
-	OpenIssues   int
-	State        json.RawMessage
-	PRs          []triagePR
+	FormatVersion int
+	Columns       map[int64]string
+	Labels        map[int64]string
+	Index         []indexRow
+	JoeDecisions  []joeDecisionRow
+	Board         map[string]json.RawMessage
+	OpenIssues    int
+	State         json.RawMessage
+	PRs           []triagePR
 	// Delivery lists the work items at the review-round or rebase bound
 	// (HOME-566), then the work items stalled under it (HOME-386), each with
 	// its reason; State and PRs cover them too.
@@ -706,10 +716,10 @@ func (item *triageDelivery) UnmarshalJSON(raw []byte) error {
 // for a work item at its bound, or a store.Stalled* reason. Hours is how
 // long a stalled work item has waited.
 type triageDelivery struct {
- Ops []string `json:"ops"`
-	Key    string  `json:"key"`
-	Reason string  `json:"reason"`
-	Hours  float64 `json:"hours,omitempty"`
+	Ops    []string `json:"ops"`
+	Key    string   `json:"key"`
+	Reason string   `json:"reason"`
+	Hours  float64  `json:"hours,omitempty"`
 }
 
 // triageDeliveryRows bounds the capped work items one snapshot adds, and
@@ -881,7 +891,7 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 }
 
 func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) (triageSnapshot, error) {
-	s := triageSnapshot{Board: map[string]json.RawMessage{}}
+	s := triageSnapshot{FormatVersion: triageFormatVersion, Board: map[string]json.RawMessage{}}
 	b := e.binding("homelab")
 	if b == nil || b.ItsaplanProject != "HOME" {
 		return s, errors.New("missing HOME triage binding")
