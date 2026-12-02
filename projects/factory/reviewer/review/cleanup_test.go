@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -284,6 +285,10 @@ func TestTaskCreated(t *testing.T) {
 		{"t0", sweepNow},
 		{"", sweepNow},
 		{"zza1e805-92ed-73f7-a74b-5eb4100480f3", sweepNow},
+		{"01a1e805-92ed-73f7-c74b-5eb4100480f3", sweepNow}, // variant 110
+		{"01a1e80592ed-73f7-a74b-5eb4100480f3-", sweepNow}, // dashes moved
+		{"01a1e805-92ed-73f7-a74b-5eb4100480zz", sweepNow}, // not hex
+		{strings.ToUpper(uuidV7(at)), at},                  // upper case
 	} {
 		if got := taskCreated(c.id, sweepNow); !got.Equal(c.want) {
 			t.Errorf("taskCreated(%q) = %v, want %v", c.id, got, c.want)

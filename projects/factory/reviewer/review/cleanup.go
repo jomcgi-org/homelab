@@ -317,9 +317,18 @@ func (e *Engine) sessionActivity(ctx context.Context, b *Binding, s *kagent.Sess
 // now, so an idle check keeps the session and an open task counts as
 // running.
 func taskCreated(id string, now time.Time) time.Time {
-	hex := strings.ReplaceAll(id, "-", "")
-	if len(id) != 36 || len(hex) != 32 || hex[12] != '7' {
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
 		return now
+	}
+	hex := strings.ReplaceAll(id, "-", "")
+	// Version 7, RFC 9562 variant (10xx).
+	if len(hex) != 32 || hex[12] != '7' || !strings.ContainsRune("89abAB", rune(hex[16])) {
+		return now
+	}
+	for _, c := range hex {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return now
+		}
 	}
 	ms, err := strconv.ParseUint(hex[:12], 16, 64)
 	if err != nil {
