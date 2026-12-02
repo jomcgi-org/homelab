@@ -2,6 +2,8 @@ package intsectriage
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +31,8 @@ type Tracker interface {
 // Fixes is the itsaplan client with the HOME key (homelab-intsec-fix).
 type Fixes interface {
 	GetProject(ctx context.Context, key string) (*itsaplan.Project, error)
+	ProjectIssues(ctx context.Context, key string) ([]itsaplan.Issue, error)
+	ArchivedIssues(ctx context.Context, key string) ([]itsaplan.Issue, error)
 	CreateIssue(ctx context.Context, project string, in itsaplan.NewIssue) (*itsaplan.Issue, error)
 }
 
@@ -37,9 +41,10 @@ type Semgrep interface {
 	// Deployment returns the deployment slug, or an error when the API is
 	// unavailable.
 	Deployment(ctx context.Context) (string, error)
-	// Ignore marks one finding Ignored and reports whether Semgrep confirmed
-	// exactly that finding.
-	Ignore(ctx context.Context, org, issueType string, id int64, reason, note string) bool
+	// Ignore marks one finding Ignored. It returns the IDs Semgrep triaged,
+	// and true when they include the requested ID: Semgrep also triages the
+	// same-fingerprint findings on other branches.
+	Ignore(ctx context.Context, org, issueType string, id int64, reason, note string) ([]int64, bool)
 }
 
 // Job is one run.
@@ -55,6 +60,17 @@ type Job struct {
 	Poll  time.Duration
 	Log   *slog.Logger
 	Now   func() time.Time
+	// Ref returns a fresh random intent reference (t- and 16 hex digits).
+	Ref func() string
+	// homeIssues caches the HOME issues for intent lookups in one run.
+	homeIssues []itsaplan.Issue
+	homeRead   bool
+}
+
+func randomRef() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails
+	return "t-" + hex.EncodeToString(b[:])
 }
 
 // ErrUnavailable marks a run that could not read itsaplan or Semgrep.
@@ -84,6 +100,9 @@ func (j *Job) Run(ctx context.Context) error {
 	if j.Poll <= 0 {
 		j.Poll = 30 * time.Second
 	}
+	if j.Ref == nil {
+		j.Ref = randomRef
+	}
 	deadline := j.Now().Add(timeout)
 	// Without INTSEC the job has nowhere to write; the failed Job reports it.
 	t, issues, err := j.intsec(ctx)
@@ -110,15 +129,15 @@ func (j *Job) Run(ctx context.Context) error {
 	if err := j.home(ctx, &t); err != nil {
 		return unavailable("the "+j.Config.FixProject+" project could not be read", err)
 	}
-	pending, err := j.pending(ctx, t, issues)
+	pending, skipped, err := j.pending(ctx, t, issues)
 	if err != nil {
 		return unavailable("the INTSEC issues could not be read", err)
 	}
 	if len(pending) == 0 {
-		j.Log.InfoContext(ctx, "intsec-triage: no INTSEC issue changed; the model did not run")
+		j.Log.InfoContext(ctx, "intsec-triage: no INTSEC issue changed; the model did not run", "skipped", skipped)
 		return nil
 	}
-	counts := Counts{Changed: len(pending)}
+	counts := Counts{Changed: len(pending), Skipped: skipped}
 	batch := pending
 	if len(batch) > j.Config.MaxIssues {
 		batch = batch[:j.Config.MaxIssues]
@@ -152,8 +171,22 @@ func (j *Job) Run(ctx context.Context) error {
 	counts.Rejected = len(result.Rejected)
 	counts.Stray = result.Stray
 	counts.Missing = len(batch) - len(result.Verdicts) - len(result.Rejected)
-	for id, reason := range result.Rejected {
-		j.Log.InfoContext(ctx, "intsec-triage verdict rejected", "issue", id, "reason", reason)
+	// Each issue without a usable verdict gets a fixed rejection comment;
+	// the third one makes later runs skip it.
+	judged := map[int64]bool{}
+	for _, v := range result.Verdicts {
+		judged[v.Issue] = true
+	}
+	for _, f := range batch {
+		if judged[f.IssueID] {
+			continue
+		}
+		reason, rejected := result.Rejected[f.IssueID]
+		j.Log.InfoContext(ctx, "intsec-triage no usable verdict", "issue", f.IssueID, "reason", reason)
+		if err := j.Tracker.Comment(ctx, f.IssueID, RejectedComment(f, !rejected)); err != nil {
+			counts.Failed++
+			j.Log.WarnContext(ctx, "intsec-triage rejection comment", "issue", f.IssueID, "error", err)
+		}
 	}
 	for _, v := range result.Verdicts {
 		outcome, err := j.apply(ctx, t, org, byID[v.Issue], v)
@@ -302,11 +335,13 @@ func (j *Job) parent(ctx context.Context, t targets, issues []itsaplan.Issue) (i
 }
 
 // pending is every open issue that the sync created and the job has not
-// recorded for its current finding key, oldest first. Each issue's author
+// recorded for its current finding key, oldest first, and the count of
+// issues skipped after maxAttempts rejection comments. Each issue's author
 // comes from its creation event: a marker in another author's issue never
 // maps to a Semgrep finding.
-func (j *Job) pending(ctx context.Context, t targets, issues []itsaplan.Issue) ([]Finding, error) {
+func (j *Job) pending(ctx context.Context, t targets, issues []itsaplan.Issue) ([]Finding, int, error) {
 	var out []Finding
+	skipped := 0
 	sort.Slice(issues, func(a, b int) bool { return issues[a].ID < issues[b].ID })
 	for _, issue := range issues {
 		if issue.ArchivedAt != nil || !t.open[issue.ColumnID] || !hasLabel(issue, t.syncLabel) {
@@ -318,23 +353,36 @@ func (j *Job) pending(ctx context.Context, t targets, issues []itsaplan.Issue) (
 		}
 		author, err := j.Tracker.IssueAuthor(ctx, issue.ID)
 		if err != nil {
-			return nil, fmt.Errorf("read the author of issue %d: %w", issue.ID, err)
+			return nil, 0, fmt.Errorf("read the author of issue %d: %w", issue.ID, err)
 		}
 		if author != t.sync {
 			continue
 		}
+		// One pass over the comments: stop at a record, count rejections.
+		attempts := 0
 		done, err := j.Tracker.FindComment(ctx, issue.ID, func(c itsaplan.FeedItem) bool {
+			if c.ActorUserID != t.me {
+				return false
+			}
+			if key, ok := RejectedKey(c.Body); ok && key == f.Key {
+				attempts++
+				return false
+			}
 			key, ok := RecordKey(c.Body)
-			return ok && c.ActorUserID == t.me && key == f.Key
+			return ok && key == f.Key
 		})
 		if err != nil {
-			return nil, fmt.Errorf("read the comments of issue %d: %w", issue.ID, err)
+			return nil, 0, fmt.Errorf("read the comments of issue %d: %w", issue.ID, err)
 		}
-		if done == nil {
+		switch {
+		case done != nil:
+		case attempts >= maxAttempts:
+			skipped++
+		default:
 			out = append(out, f)
 		}
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 func hasLabel(issue itsaplan.Issue, id int64) bool {
@@ -349,30 +397,56 @@ func hasLabel(issue itsaplan.Issue, id int64) bool {
 // apply acts on one checked verdict and records it on the INTSEC issue. The
 // Semgrep finding ID comes from the sync's marker line (f), never from v.
 func (j *Job) apply(ctx context.Context, t targets, org string, f Finding, v Verdict) (string, error) {
+	// A HOME issue that an earlier run filed without its record: record it
+	// now and create nothing.
+	if in, ticket, err := j.unrecorded(ctx, t.me, f); err != nil {
+		return "", err
+	} else if ticket != "" {
+		outcome := OutcomeFiled
+		if in.Verdict == Secret {
+			outcome = OutcomeRotate
+		}
+		v.Verdict = in.Verdict
+		if err := j.Tracker.Comment(ctx, f.IssueID, RecordComment(f, v, outcome, ticket, nil)); err != nil {
+			return "", fmt.Errorf("record the verdict: %w", err)
+		}
+		return outcome, nil
+	}
 	var outcome, ticket string
+	var also []int64
 	switch {
-	case v.Verdict == Real:
-		created, err := j.Fixes.CreateIssue(ctx, j.Config.FixProject, itsaplan.NewIssue{
-			Title: intsecaudit.Plain(v.Title, maxTitleChars), Description: FixDescription(),
+	case v.Verdict == Real || v.Verdict == Secret:
+		ref := j.Ref()
+		if err := j.Tracker.Comment(ctx, f.IssueID, IntentComment(f, v.Verdict, ref)); err != nil {
+			return "", fmt.Errorf("record the intent: %w", err)
+		}
+		in := itsaplan.NewIssue{
+			Title: intsecaudit.Plain(v.Title, maxTitleChars), Description: FixDescription(ref),
 			Priority: "high", ColumnID: t.fixBacklog,
-		})
-		if err != nil {
-			return "", fmt.Errorf("file the fix ticket: %w", err)
 		}
-		outcome, ticket = OutcomeFiled, created.Identifier
-	case v.Verdict == Secret:
-		// Assigned to Joe with no delegate: his "Needs Joe" view.
-		created, err := j.Fixes.CreateIssue(ctx, j.Config.FixProject, itsaplan.NewIssue{
-			Title: RotateTitle, Description: RotateDescription(f),
-			Priority: "urgent", ColumnID: t.todo, AssigneeUserID: t.assignee,
-		})
-		if err != nil {
-			return "", fmt.Errorf("file the rotation task: %w", err)
+		outcome = OutcomeFiled
+		if v.Verdict == Secret {
+			// Assigned to Joe with no delegate: his "Needs Joe" view.
+			in = itsaplan.NewIssue{
+				Title: RotateTitle, Description: RotateDescription(f, ref),
+				Priority: "urgent", ColumnID: t.todo, AssigneeUserID: t.assignee,
+			}
+			outcome = OutcomeRotate
 		}
-		outcome, ticket = OutcomeRotate, created.Identifier
+		created, err := j.Fixes.CreateIssue(ctx, j.Config.FixProject, in)
+		if err != nil {
+			return "", fmt.Errorf("file the %s issue: %w", outcome, err)
+		}
+		ticket = created.Identifier
 	case v.Verdict == FalsePositive && (f.Product == "sast" || f.Product == "sca"):
-		if !j.Semgrep.Ignore(ctx, org, f.Product, f.SemgrepID, v.Reason, "INTSEC triage (HOME-86): "+v.Note) {
-			return "", errors.New("Semgrep did not confirm the ignore of exactly this finding")
+		ids, ok := j.Semgrep.Ignore(ctx, org, f.Product, f.SemgrepID, v.Reason, "INTSEC triage (HOME-86): "+v.Note)
+		if !ok {
+			return "", errors.New("Semgrep did not confirm the ignore of this finding")
+		}
+		for _, id := range ids {
+			if id != f.SemgrepID {
+				also = append(also, id)
+			}
 		}
 		outcome = OutcomeIgnored
 	case v.Verdict == FalsePositive:
@@ -383,8 +457,46 @@ func (j *Job) apply(ctx context.Context, t targets, org string, f Finding, v Ver
 	default:
 		return "", fmt.Errorf("unchecked verdict %q", v.Verdict)
 	}
-	if err := j.Tracker.Comment(ctx, f.IssueID, RecordComment(f, v, outcome, ticket)); err != nil {
+	if err := j.Tracker.Comment(ctx, f.IssueID, RecordComment(f, v, outcome, ticket, also)); err != nil {
 		return "", fmt.Errorf("record the verdict: %w", err)
 	}
 	return outcome, nil
+}
+
+// unrecorded finds the job's newest intent for the finding and the HOME
+// issue that carries its reference, if one exists. pending already showed
+// that the finding has no record.
+func (j *Job) unrecorded(ctx context.Context, me string, f Finding) (Intent, string, error) {
+	var in Intent
+	found, err := j.Tracker.FindComment(ctx, f.IssueID, func(c itsaplan.FeedItem) bool {
+		parsed, ok := ParseIntent(c.Body)
+		if !ok || c.ActorUserID != me || parsed.Key != f.Key {
+			return false
+		}
+		in = parsed
+		return true
+	})
+	if err != nil {
+		return Intent{}, "", fmt.Errorf("read the intents: %w", err)
+	}
+	if found == nil {
+		return Intent{}, "", nil
+	}
+	if !j.homeRead {
+		active, err := j.Fixes.ProjectIssues(ctx, j.Config.FixProject)
+		if err != nil {
+			return Intent{}, "", fmt.Errorf("read %s: %w", j.Config.FixProject, err)
+		}
+		archived, err := j.Fixes.ArchivedIssues(ctx, j.Config.FixProject)
+		if err != nil {
+			return Intent{}, "", fmt.Errorf("read archived %s: %w", j.Config.FixProject, err)
+		}
+		j.homeIssues, j.homeRead = append(active, archived...), true
+	}
+	for _, issue := range j.homeIssues {
+		if HasRef(issue.Description, in.Ref) {
+			return in, issue.Identifier, nil
+		}
+	}
+	return in, "", nil
 }

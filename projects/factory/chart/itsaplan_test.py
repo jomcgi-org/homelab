@@ -768,7 +768,11 @@ def test_audit_bootstrap_grants_create_and_comment_in_intsec_only(
         return original_call(method, path, body)
 
     bootstrap.CONFIG["agents"] = [
-        {"username": "homelab-intsec", "name": "Weekly INTSEC audit"}
+        {
+            "username": "homelab-intsec",
+            "name": "Weekly INTSEC audit",
+            "labels": ["needs-dismissal"],
+        }
     ]
     monkeypatch.setattr(api, "call", call)
     published = []
@@ -790,7 +794,7 @@ def test_audit_bootstrap_grants_create_and_comment_in_intsec_only(
         if allowed
     } == {("work_items", "read"), ("work_items", "create"), ("work_items", "edit")}
     assert {"name": "intsec"} in labels
-    # The daily triage (HOME-86) labels false positives only Joe can dismiss.
+    # The chart passes the daily triage's (HOME-86) dismiss label.
     assert {"name": "needs-dismissal"} in labels
 
 

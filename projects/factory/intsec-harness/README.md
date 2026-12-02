@@ -150,7 +150,9 @@ flowchart LR
 - **Input.** An issue is pending when the sync created it (its creation
   event names `intsec-sync`), it is open, and the job has no verdict comment
   for its finding key. With no pending issue, the model does not run. One
-  session judges at most `maxIssues` issues; the rest wait.
+  session judges at most `maxIssues` issues; the rest wait. An issue
+  without a usable verdict gets a fixed rejection comment; after three, the
+  job skips it and the run comment counts it for Joe.
 - **Sandbox.** The Agent shares the audit's namespace, model and broker
   entry, with its own WorkerPool and Harness. Its only egress is github.com,
   with no credential. It holds no Semgrep, itsaplan or GitHub key.
@@ -158,14 +160,21 @@ flowchart LR
   verdict, title, reason and note for each finding. The job checks each
   verdict against an allowlist for its product. A bad entry stays pending.
 - **Real.** The job files a HOME ticket in Backlog. The title is the
-  model's, checked to be a short hardening instruction with no rule, file,
-  package, line or bug-class word. The description is fixed text.
+  model's, checked to be a short hardening instruction with no dot, no
+  rule, rule word, file, package or line, no path outside the repository
+  directories and no bug-class word. The description is fixed text.
+- **No duplicates.** Before it creates a HOME issue, the job writes an
+  intent comment in INTSEC with a random reference. The HOME description
+  carries `Triage ref t-<hex>`. If the record comment is lost, the next run
+  finds the HOME issue by that reference and records it.
 - **Secret.** The job files a fixed rotation task in HOME Todo, assigned to
   Joe with no delegate. It names the INTSEC issue only.
 - **False positive.** For SAST and Supply Chain, the job marks the finding
   Ignored in Semgrep with the reason and note (`connector/semgreptriage`,
   shared with the reviewer). The finding ID comes from the sync's marker
-  line, never from model text. The next sync run closes the issue. For
+  line, never from model text. Semgrep also ignores the same-fingerprint
+  findings on other branches; the verdict comment lists their IDs. The next
+  sync run closes the issue. For
   Semgrep Secrets and Dependabot, the job adds the `needs-dismissal` label
   for Joe.
 - **Reporting.** Each run with work adds a run comment to the job's parent

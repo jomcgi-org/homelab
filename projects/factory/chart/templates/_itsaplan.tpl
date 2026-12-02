@@ -58,7 +58,12 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- end -}}
 {{- /* INTSEC only, with create and comment (files/itsaplan/bootstrap.py, INTSEC_AGENTS). */ -}}
 {{- if .Values.intsecAudit.enabled -}}
-{{- $agents = append $agents (dict "username" (include "factory.intsecAuditAgentKey" .) "name" "Weekly INTSEC audit") -}}
+{{- $audit := dict "username" (include "factory.intsecAuditAgentKey" .) "name" "Weekly INTSEC audit" -}}
+{{- if .Values.intsecTriage.enabled -}}
+{{- /* The triage's dismiss label: the one source for the bootstrap and the job. */ -}}
+{{- $_ := set $audit "labels" (list .Values.intsecTriage.dismissLabel) -}}
+{{- end -}}
+{{- $agents = append $agents $audit -}}
 {{- end -}}
 {{- /* HOME read and create only, for neutral fix tickets (bootstrap.py, FIX_AGENT). */ -}}
 {{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled -}}

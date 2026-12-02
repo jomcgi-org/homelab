@@ -38,6 +38,8 @@ type fakeTracker struct {
 	created  []itsaplan.NewIssue
 	labelled []int64
 	down     bool
+	// failRecords fails this many record comments.
+	failRecords int
 }
 
 func (f *fakeTracker) Me(context.Context) (string, error) {
@@ -85,6 +87,10 @@ func (f *fakeTracker) CreateIssue(_ context.Context, project string, in itsaplan
 }
 
 func (f *fakeTracker) Comment(_ context.Context, id int64, body string) error {
+	if f.failRecords > 0 && strings.HasPrefix(body, recordMarker) {
+		f.failRecords--
+		return errors.New("itsaplan down")
+	}
 	f.comments[id] = append([]itsaplan.FeedItem{{Kind: "comment", IssueID: id, ActorUserID: me, Body: body}}, f.comments[id]...)
 	return nil
 }
@@ -99,7 +105,16 @@ func (f *fakeTracker) AddIssueLabels(_ context.Context, project string, id int64
 
 type fakeFixes struct {
 	created []itsaplan.NewIssue
+	issues  []itsaplan.Issue
 	down    bool
+}
+
+func (f *fakeFixes) ProjectIssues(context.Context, string) ([]itsaplan.Issue, error) {
+	return f.issues, nil
+}
+
+func (f *fakeFixes) ArchivedIssues(context.Context, string) ([]itsaplan.Issue, error) {
+	return nil, nil
 }
 
 func (f *fakeFixes) GetProject(context.Context, string) (*itsaplan.Project, error) {
@@ -118,7 +133,9 @@ func (f *fakeFixes) CreateIssue(_ context.Context, project string, in itsaplan.N
 		return nil, errors.New("the fix key writes HOME only")
 	}
 	f.created = append(f.created, in)
-	return &itsaplan.Issue{ID: int64(900 + len(f.created)), Identifier: fmt.Sprintf("HOME-%d", 900+len(f.created))}, nil
+	issue := itsaplan.Issue{ID: int64(900 + len(f.created)), Identifier: fmt.Sprintf("HOME-%d", 900+len(f.created)), Description: in.Description}
+	f.issues = append(f.issues, issue)
+	return &issue, nil
 }
 
 type ignore struct {
@@ -128,8 +145,10 @@ type ignore struct {
 }
 
 type fakeSemgrep struct {
-	down    bool
-	refuse  bool
+	down   bool
+	refuse bool
+	// also are the other-branch findings Semgrep triages with each ignore.
+	also    []int64
 	ignored []ignore
 }
 
@@ -140,9 +159,12 @@ func (s *fakeSemgrep) Deployment(context.Context) (string, error) {
 	return "org", nil
 }
 
-func (s *fakeSemgrep) Ignore(_ context.Context, org, kind string, id int64, reason, note string) bool {
+func (s *fakeSemgrep) Ignore(_ context.Context, org, kind string, id int64, reason, note string) ([]int64, bool) {
 	s.ignored = append(s.ignored, ignore{org, kind, id, reason, note})
-	return !s.refuse
+	if s.refuse {
+		return s.also, false
+	}
+	return append([]int64{id}, s.also...), true
 }
 
 type fakeKagent struct {
@@ -207,8 +229,11 @@ func (w *world) job() *Job {
 	return &Job{
 		Config: testConfig(), Tracker: w.tr, Fixes: w.fix, Semgrep: w.sg, Sessions: w.k, Tasks: w.k,
 		RunID: "intsec-triage-1", Poll: time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Ref: func() string { refs++; return fmt.Sprintf("t-%016x", refs) },
 	}
 }
+
+var refs int
 
 func parentComments(w *world) []string {
 	var out []string
@@ -236,12 +261,12 @@ func TestRunActsOnEachVerdictWithTheFindingFromTheMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Only the sync's open, untriaged issues reach the model.
-	for _, want := range []string{`"issue":1,`, `"issue":2,`, `"issue":3,`, `"issue":4,`} {
+	for _, want := range []string{`{"issue":1,"kind"`, `{"issue":2,"kind"`, `{"issue":3,"kind"`, `{"issue":4,"kind"`} {
 		if !strings.Contains(w.k.prompt, want) {
 			t.Errorf("prompt lacks %s", want)
 		}
 	}
-	for _, not := range []string{`"issue":5,`, `"issue":6,`, `"issue":7,`} {
+	for _, not := range []string{`{"issue":5,"kind"`, `{"issue":6,"kind"`, `{"issue":7,"kind"`} {
 		if strings.Contains(w.k.prompt, not) {
 			t.Errorf("prompt has %s", not)
 		}
@@ -272,7 +297,7 @@ func TestRunActsOnEachVerdictWithTheFindingFromTheMarker(t *testing.T) {
 		t.Fatalf("labelled %v", w.tr.labelled)
 	}
 	for id, outcome := range map[int64]string{1: "outcome=filed", 2: "outcome=ignored", 3: "outcome=rotate", 4: "outcome=needs-dismissal"} {
-		if len(w.tr.comments[id]) != 1 || !strings.Contains(w.tr.comments[id][0].Body, outcome) {
+		if !strings.Contains(w.tr.comments[id][0].Body, outcome) {
 			t.Errorf("issue %d comments %+v", id, w.tr.comments[id])
 		}
 	}
@@ -368,10 +393,116 @@ func TestTheBatchIsCapped(t *testing.T) {
 	if err := j.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(w.k.prompt, `"issue":2,`) || strings.Contains(w.k.prompt, `"issue":3,`) {
+	if !strings.Contains(w.k.prompt, `{"issue":2,"kind"`) || strings.Contains(w.k.prompt, `{"issue":3,"kind"`) {
 		t.Fatalf("prompt %s", w.k.prompt)
 	}
 	if runs := parentComments(w); len(runs) != 1 || !strings.Contains(runs[0], "2 issues wait for the next run") {
+		t.Fatalf("runs %q", runs)
+	}
+}
+
+func TestAnIgnoreThatAlsoCoversOtherBranchesIsRecorded(t *testing.T) {
+	w := newWorld()
+	w.sg.also = []int64{71, 72}
+	w.k.answer = line(`{"issue":2,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`)
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	record := w.tr.comments[2][0].Body
+	if !strings.Contains(record, "outcome=ignored") || !strings.Contains(record, "same fingerprint: 71, 72.") {
+		t.Fatalf("record %q", record)
+	}
+}
+
+func TestALostRecordNeverFilesASecondHomeIssue(t *testing.T) {
+	w := newWorld()
+	w.tr.failRecords = 2
+	w.k.answer = line(
+		`{"issue":1,"verdict":"real","title":"Use argument lists in projects/svc","reason":"","note":"n"}`,
+		`{"issue":3,"verdict":"secret","title":"","reason":"","note":"n"}`,
+	)
+	if err := w.job().Run(context.Background()); err == nil || !strings.Contains(err.Error(), "2 writes failed") {
+		t.Fatalf("err %v", err)
+	}
+	if len(w.fix.created) != 2 {
+		t.Fatalf("HOME issues %+v", w.fix.created)
+	}
+	// Each HOME issue carries the reference from its intent, and nothing else
+	// from the finding.
+	for i, id := range []int64{1, 3} {
+		in, ok := ParseIntent(w.tr.comments[id][0].Body)
+		if !ok || !HasRef(w.fix.created[i].Description, in.Ref) {
+			t.Fatalf("issue %d: intent %+v description %q", id, in, w.fix.created[i].Description)
+		}
+	}
+	// The next run gets other verdicts, but records the filed issues and
+	// creates nothing.
+	w.k.answer = line(
+		`{"issue":1,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`,
+		`{"issue":3,"verdict":"secret","title":"","reason":"","note":"n"}`,
+	)
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.fix.created) != 2 || len(w.sg.ignored) != 0 {
+		t.Fatalf("second run created %d, ignored %d", len(w.fix.created), len(w.sg.ignored))
+	}
+	if r := w.tr.comments[1][0].Body; !strings.Contains(r, "verdict=real outcome=filed") || !strings.Contains(r, "HOME-901") {
+		t.Fatalf("issue 1 record %q", r)
+	}
+	if r := w.tr.comments[3][0].Body; !strings.Contains(r, "outcome=rotate") || !strings.Contains(r, "HOME-902") {
+		t.Fatalf("issue 3 record %q", r)
+	}
+}
+
+func TestAnIssueWithoutAUsableVerdictIsSkippedAfterThreeRuns(t *testing.T) {
+	w := newWorld()
+	bad := `{"issue":1,"verdict":"real","title":"Fix dangerous-subprocess-use","reason":"","note":"n"}`
+	for run := 1; run <= maxAttempts; run++ {
+		w.k.answer = line(bad)
+		if err := w.job().Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(w.k.prompt, `{"issue":1,"kind"`) {
+			t.Fatalf("run %d: issue 1 not in the batch", run)
+		}
+	}
+	rejections := 0
+	for _, c := range w.tr.comments[1] {
+		if key, ok := RejectedKey(c.Body); ok && key == "sast/10" {
+			rejections++
+		}
+	}
+	if rejections != maxAttempts {
+		t.Fatalf("rejections %d", rejections)
+	}
+	// Issues 2 to 4 got no verdict in three runs too, so every issue is
+	// skipped and the model does not run.
+	w.k.sessions = 0
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.k.sessions != 0 || len(w.fix.created) != 0 {
+		t.Fatalf("sessions %d created %d", w.k.sessions, len(w.fix.created))
+	}
+	// A new issue runs again, and the run comment counts the skipped ones.
+	w.tr.issues = append(w.tr.issues, itsaplan.Issue{ID: 8, Identifier: "INTSEC-8", ColumnID: 31, LabelIDs: []int64{5}, Description: syncDescription("sast/80", sastData)})
+	w.tr.authors[8] = syncUser
+	w.k.answer = line()
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(w.k.prompt, `{"issue":1,"kind"`) || !strings.Contains(w.k.prompt, `{"issue":8,"kind"`) {
+		t.Fatalf("prompt %s", w.k.prompt)
+	}
+	runs := parentComments(w)
+	var last string
+	for _, r := range runs {
+		if strings.Contains(r, "1 changed issues") {
+			last = r
+		}
+	}
+	if !strings.Contains(last, "4 issues are skipped") {
 		t.Fatalf("runs %q", runs)
 	}
 }
