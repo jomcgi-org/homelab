@@ -107,12 +107,12 @@ func (w joeWriteError) Error() string { return "write as joesessions: " + w.err.
 func (w joeWriteError) Unwrap() error { return w.err }
 
 type joeDecision struct {
-	ID                                int64
-	Key, Field, Value, Rationale      string
-	Guild, Channel, Message, Author   string
-	Old, Words                        sql.NullString
-	IssueID                           sql.NullInt64
-	Verified, Confirmed, FieldWritten bool
+	ID                                         int64
+	Key, Field, Value, Rationale               string
+	Guild, Channel, Message, Author            string
+	Old, Words                                 sql.NullString
+	IssueID                                    sql.NullInt64
+	NoteQuoteVerified, Confirmed, FieldWritten bool
 	// Fresh: the message may still reach the archive; Live: Joe may
 	// still confirm.
 	Fresh, Live bool
@@ -132,7 +132,7 @@ func (e *Engine) stepJoeDecisions(ctx context.Context) error {
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT d.id,d.issue_key,d.field,d.new_value,d.rationale,d.guild_id,d.channel_id,d.message_id,d.author_id,
  d.old_value,d.joe_words,coalesce(d.issue_id,(SELECT issue_id FROM triage_index WHERE issue_key=d.issue_key)),
- d.verified_at IS NOT NULL,d.confirmed_at IS NOT NULL,d.field_written_at IS NOT NULL,
+ d.note_quote_verified,d.confirmed_at IS NOT NULL,d.field_written_at IS NOT NULL,
  d.created_at>now()-$3*interval '1 second',d.created_at>now()-$4*interval '1 second',d.retries
  FROM joe_decision d WHERE d.state='pending' AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=$2)
  ORDER BY d.next_attempt_at NULLS FIRST,d.id LIMIT $1`,
@@ -144,7 +144,7 @@ func (e *Engine) stepJoeDecisions(ctx context.Context) error {
 		for rows.Next() {
 			var d joeDecision
 			if err := rows.Scan(&d.ID, &d.Key, &d.Field, &d.Value, &d.Rationale, &d.Guild, &d.Channel, &d.Message, &d.Author,
-				&d.Old, &d.Words, &d.IssueID, &d.Verified, &d.Confirmed, &d.FieldWritten, &d.Fresh, &d.Live, &d.Retries); err != nil {
+				&d.Old, &d.Words, &d.IssueID, &d.NoteQuoteVerified, &d.Confirmed, &d.FieldWritten, &d.Fresh, &d.Live, &d.Retries); err != nil {
 				return err
 			}
 			due = append(due, d)
@@ -258,7 +258,7 @@ func (e *Engine) verifyJoeDecision(ctx context.Context, d *joeDecision) (string,
 	if d.Field == "note" {
 		// The text Joe confirmed is the note; source edits change nothing.
 		// The source must still be Joe's turn in the claimed place.
-		if !d.Verified {
+		if !d.NoteQuoteVerified {
 			if err := e.leaseJoeLookup(ctx, d); err != nil {
 				return "", "", err
 			}
@@ -270,12 +270,12 @@ func (e *Engine) verifyJoeDecision(ctx context.Context, d *joeDecision) (string,
 				return "refused", "The confirmed note is not a quote from Joe’s message.", nil
 			}
 			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `UPDATE joe_decision SET joe_words=new_value,verified_at=$2 WHERE id=$1 AND state='pending'`, d.ID, e.cfg.Now())
+				_, err := tx.ExecContext(ctx, `UPDATE joe_decision SET joe_words=new_value,note_quote_verified=true,verified_at=$2 WHERE id=$1 AND state='pending'`, d.ID, e.cfg.Now())
 				return err
 			}); err != nil {
 				return "", "", err
 			}
-			d.Verified = true
+			d.NoteQuoteVerified = true
 		}
 		d.Words = sql.NullString{String: d.Value, Valid: true}
 		return "", "", nil
@@ -320,7 +320,7 @@ func (e *Engine) verifyJoeMessage(ctx context.Context, d *joeDecision) (string, 
 	}); err != nil {
 		return "", "", err
 	}
-	d.Verified, d.Words = true, sql.NullString{String: words, Valid: true}
+	d.Words = sql.NullString{String: words, Valid: true}
 	return "", "", nil
 }
 

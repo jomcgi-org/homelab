@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
-	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/lib/pq"
@@ -18,14 +17,9 @@ import (
 // start date, brief, workflow state), because admit checks the queue last.
 // The pass orders indexed runs by rank (admission_order.go), so the best
 // ready runs take the places. A run whose issue is not in the index (new
-// since the last snapshot) and a run with a due date inside the due window
-// are never held by the queue. An index that is empty, has no ranking or was
-// refreshed more than triageQueueStale ago turns the queue off: admission
-// then works as before.
-const (
-	defaultTriageQueue = 15
-	triageQueueStale   = 24 * time.Hour
-)
+// since the last snapshot) passes outside the window. Use the last saved
+// ranking until replaced.
+const defaultTriageQueue = 15
 
 type triageQueueKey struct{}
 
@@ -63,13 +57,11 @@ func (e *Engine) triageQueue(ctx context.Context, runs []*store.Run) (*triageWin
 	if n <= 0 || len(runs) == 0 {
 		return nil, nil, nil
 	}
-	now := e.cfg.Now()
-	var refreshed sql.NullTime
-	var ranked int
-	if err := e.st.DB.QueryRowContext(ctx, `SELECT max(refreshed_at),count(rank) FROM triage_index`).Scan(&refreshed, &ranked); err != nil {
+	var ranked bool
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM triage_index WHERE rank IS NOT NULL)`).Scan(&ranked); err != nil {
 		return nil, nil, err
 	}
-	if !refreshed.Valid || ranked == 0 || now.Sub(refreshed.Time) > triageQueueStale {
+	if !ranked {
 		return nil, nil, nil
 	}
 	keys := make([]string, 0, len(runs))
@@ -125,11 +117,7 @@ func (e *Engine) triageQueue(ctx context.Context, runs []*store.Run) (*triageWin
 	places := map[int64]int{}
 	for i, r := range listed {
 		places[r.ID] = i + 1
-		c := admissionCandidate{id: r.ID, created: r.CreatedAt}
-		if rk, ok := e.admissionRanks.Load(r.ID); ok {
-			c.rank = rk.(admissionRank)
-		}
-		w.member[r.ID] = admissionTier(c, now, e.cfg.DueWindow, e.cfg.StarveAfter) != 0
+		w.member[r.ID] = true
 	}
 	return w, places, nil
 }

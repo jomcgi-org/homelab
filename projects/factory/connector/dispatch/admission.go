@@ -89,14 +89,11 @@ func (e *Engine) stepAdmissions(ctx context.Context) error {
 				}
 			}
 			// The triage queue holds ready runs past the top N of the triage
-			// rank. A failed read leaves it off for this pass.
+			// rank. Retry a failed ranking read on the next pass.
 			window, places, err := e.triageQueue(e.admissionCtx, queue)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("triage queue: %w", err))
-				if fatal(err) {
-					return
-				}
-				window, places = nil, nil
+				return
 			}
 			ctx = context.WithValue(ctx, triageQueueKey{}, window)
 			e.orderAdmissions(queue, places)

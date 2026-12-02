@@ -7,7 +7,7 @@ import (
 
 // TestTriageQueueAdmitsTopRankedReadyRuns bounds first admissions to the
 // top ranked ready runs, counting only runs that pass every other check,
-// and falls back to the HOME-822 order when the index is stale.
+// including when the index is stale.
 func TestTriageQueueAdmitsTopRankedReadyRuns(t *testing.T) {
 	for _, stale := range []bool{false, true} {
 		t.Run(fmt.Sprint("stale=", stale), func(t *testing.T) {
@@ -35,7 +35,7 @@ func TestTriageQueueAdmitsTopRankedReadyRuns(t *testing.T) {
 				// Blocked runs take no place; once the blocker is done, only
 				// the top ranked ready run passes and the rest wait.
 				if len(order) == 0 {
-					if r := v.run(2); stale == (r.HoldReason == "Waiting for a place in the top 1 ready issues of the triage rank.") {
+					if r := v.run(2); r.HoldReason != "Waiting for a place in the top 1 ready issues of the triage rank." {
 						t.Fatalf("run 2 hold = %q", r.HoldReason)
 					}
 				}
@@ -49,9 +49,6 @@ func TestTriageQueueAdmitsTopRankedReadyRuns(t *testing.T) {
 				rest = left
 			}
 			want := "[3 1 2]"
-			if stale {
-				want = "[1 2 3]"
-			}
 			if fmt.Sprint(order) != want {
 				t.Fatalf("order = %v, want %s", order, want)
 			}
