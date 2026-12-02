@@ -67,6 +67,13 @@ spec:
         - name: webhook
           image: {{ include "factory.connectorImage" . | quote }}
           args: [runbook-deadline]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          readinessProbe:
+            tcpSocket: {port: 8443}
+          livenessProbe:
+            tcpSocket: {port: 8443}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
       volumes:

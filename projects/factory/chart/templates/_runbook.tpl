@@ -2,6 +2,9 @@
 - name: runbook-owner
   image: {{ include "factory.connectorImage" .root | quote }}
   args: ["runbook-kagent-revert"]
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
   env:
     - {name: RUNBOOK_OWNER, value: {{ .owner }}}
     - {name: KAGENT_AUTHORITY, value: {{ .root.Values.kagent.config.server.auth.serviceAccount.authority | quote }}}
