@@ -761,11 +761,15 @@ func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
 	if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
 		t.Fatal(err)
 	}
-	// Align the database stop timestamp with the dispatcher's test clock.
-	if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = $1`, v.cfg.Now()); err != nil {
+	// A rolled-back connector stopped this PR after the migration ran.
+	if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = NULL`); err != nil {
 		t.Fatal(err)
 	}
 	v.poll()
+	var since time.Time
+	if err := v.st.DB.QueryRowContext(v.ctx, `SELECT stopped_grace_since FROM pull_request`).Scan(&since); err != nil || !since.Equal(v.cfg.Now()) {
+		t.Fatalf("recovered grace start %v, want %v: %v", since, v.cfg.Now(), err)
+	}
 	v.clk.Advance(72 * time.Hour)
 	v.gh.push("factory/HL-7", "sha-2", "fix: updated head")
 	v.poll()
@@ -784,6 +788,8 @@ func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
 		return context.DeadlineExceeded
 	}
 	v.poll()
+	// An operator reopens the PR before the replacement writer observes it.
+	v.gh.byNumber(1).pr.State = "open"
 	v.e.Release()
 	v.e = v.engine("connector-b")
 	v.poll()
@@ -792,7 +798,7 @@ func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
-	if err != nil || pr == nil || pr.State != "closed" || attempts != 1 || v.gh.stopCommentCount != 1 {
+	if err != nil || pr == nil || pr.State != "open" || attempts != 1 || v.gh.stopCommentCount != 1 {
 		t.Fatalf("attempts %d, comments %d, PR %+v, error %v", attempts, v.gh.stopCommentCount, pr, err)
 	}
 }
@@ -3587,7 +3593,7 @@ func TestCanceledIssueIsDequeuedAndNotMovedToDone(t *testing.T) {
 	for _, c := range v.its.Comments() {
 		said = said || strings.Contains(c.body, "left the issue where it is")
 	}
-	if !said || v.work(101).State != store.WorkStopped {
+	if said || v.work(101).State != store.WorkStopped {
 		t.Fatalf("comments = %+v state = %s", v.its.Comments(), v.work(101).State)
 	}
 }

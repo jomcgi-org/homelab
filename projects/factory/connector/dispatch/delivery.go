@@ -420,6 +420,9 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		if err := e.commentOnStoppedPR(ctx, b.repo(), pr.Number, d.Author, id+"/comment", "Closing this factory PR because delivery stopped and the grace period elapsed."); err != nil {
 			return err
 		}
+		if _, err := e.stoppedPRCall(ctx, id+"/revalidate"); err != nil {
+			return err
+		}
 		fresh, err := e.deliveryDetail(ctx, b.repo(), pr.Number)
 		if err != nil {
 			return err
@@ -427,7 +430,18 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		if fresh.State != "open" || fresh.Merged || fresh.HeadSHA != d.HeadSHA || fresh.MergeQueueState != "" || b.Review.held(fresh.Labels) != "" {
 			return nil
 		}
-		if _, err := e.stoppedPRCall(ctx, id+"/close"); err != nil {
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+		// Commit the reservation independently: GitHub may close the PR even
+		// when the response is lost and the surrounding transaction rolls back.
+		var claimed int
+		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id)
+			VALUES ($1) ON CONFLICT DO NOTHING RETURNING 1`, id+"/close").Scan(&claimed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		closed := "closed"
@@ -2647,15 +2661,11 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err != nil {
 			return err
 		}
+		if !done {
+			return nil
+		}
 		if err := e.enqueueDeferred(ctx, tx, b, wi.ID, d.PullRequest, deferredCheck(b, d.PullRequest, checks)); err != nil {
 			return err
-		}
-		if !done {
-			// Delivery was stopped: the person's decision on the issue stands.
-			return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/merged-stopped/%d", wi.ID), 0, "",
-				commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-					"PR #%d (%s) merged as %s although delivery of %s was stopped (%s). "+
-						"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
 		}
 		if err := e.st.Enqueue(ctx, tx, store.OutboxComment, commentKey, 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: body}); err != nil {

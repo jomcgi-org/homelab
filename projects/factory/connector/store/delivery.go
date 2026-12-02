@@ -147,7 +147,8 @@ func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueSt
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE pull_request SET head_sha = $2, state = $3, merge_queue_state = nullif($4, ''), polled_at = $5,
 			title = coalesce(nullif($8, ''), title),
-			stopped_grace_since = CASE WHEN head_sha <> $2 AND stopped_grace_since IS NOT NULL
+			stopped_grace_since = CASE WHEN $3 = 'open' AND (stopped_grace_since IS NULL OR head_sha <> $2)
+				AND EXISTS (SELECT 1 FROM work_item WHERE id = pull_request.work_item_id AND state = 'stopped')
 				THEN $5 ELSE stopped_grace_since END,
             held_duration = held_duration + CASE WHEN NOT $7 AND held_since IS NOT NULL
                 THEN greatest($5::timestamptz - held_since, interval '0') ELSE interval '0' END,
