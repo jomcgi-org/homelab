@@ -277,11 +277,11 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	if cmp.AheadBy == 0 {
 		e.m.PullRequests.WithLabelValues("no_commits").Inc()
-		awaits, err := e.st.AwaitsActivation(ctx, wi.IssueID)
+		followup, err := e.st.ActivationFollowup(ctx, wi.IssueID)
 		if err != nil {
 			return nil, err
 		}
-		if awaits {
+		if followup {
 			// An activation follow-up observes live state and needs no PR. Its
 			// tracker completion completes the parent, so it must not stop.
 			return nil, e.st.Tx(ctx, func(tx *sql.Tx) error {
