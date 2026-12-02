@@ -1961,3 +1961,54 @@ tests:
       - eval_time: 1m
         alertname: FactoryPlannerBreakerOpen
         exp_alerts: []
+
+  # The scan loop succeeds every minute and never fires. The census loop's
+  # last success stays at 0, so its age passes 900 s after 15 min.
+  - interval: 1m
+    input_series:
+      - series: 'factory_reaper_last_success_timestamp_seconds{job="factory-reaper",loop="scan"}'
+        values: "0+60x30"
+      - series: 'factory_reaper_last_success_timestamp_seconds{job="factory-reaper",loop="census"}'
+        values: "0x30"
+      - series: 'up{job="factory-reaper"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryReaperFailing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryReaperFailing
+        exp_alerts:
+          - exp_labels:
+              loop: census
+              severity: warning
+            exp_annotations:
+              summary: "The worker reaper's census loop has not succeeded for 15 minutes"
+              action: "Read the factory-reaper log for the loop's error and fix it. Until then, check wedged workers by hand (KagentSuspendTimedOut runbook)."
+              threshold: "900"
+              graph: 'time() - max(factory_reaper_last_success_timestamp_seconds{loop="census"})'
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"
+      - eval_time: 16m
+        alertname: FactoryReaperMissing
+        exp_alerts: []
+
+  # No reaper target up fires after 15 min.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-reaper"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryReaperMissing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryReaperMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No worker reaper has reported for 15 minutes"
+              action: "Check the factory-reaper Deployment in namespace factory: pod status, events and log."
+              threshold: "absent"
+              graph: 'max(up{job="factory-reaper"})'
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"

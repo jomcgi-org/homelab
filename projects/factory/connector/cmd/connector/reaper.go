@@ -70,8 +70,10 @@ func runReaper(log *slog.Logger) error {
 	for p := range pools {
 		poolList = append(poolList, p)
 	}
+	health := newPassHealth(time.Now())
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), demand)
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), demand,
+		health.passes, health.last)
 	addr := os.Getenv("FACTORY_REAPER_METRICS_ADDR")
 	if addr == "" {
 		addr = ":9090"
@@ -125,7 +127,7 @@ func runReaper(log *slog.Logger) error {
 	defer stop()
 	// The census runs on its own timer, so a slow scan cannot let the census
 	// age past the point where the series disappear.
-	go runCensus(ctx, log, actors, demand)
+	go runCensus(ctx, log, actors, demand, health)
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	var schemaReady bool
@@ -144,10 +146,13 @@ func runReaper(log *slog.Logger) error {
 		switch {
 		case err != nil:
 			log.Error("worker reaper lease", "error", err)
+			health.observe("scan", "error", time.Now())
 		case !schemaReady:
 			log.Info("worker reaper waiting for connector migration")
+			health.observe("scan", "waiting", time.Now())
 		case lease == nil:
 			log.Info("worker reaper lease held elsewhere")
+			health.observe("scan", "standby", time.Now())
 		default:
 			err = reaper.Scan(pass, actors, st.DB, client, lease)
 			if errors.Is(err, reaper.ErrNotLeader) {
@@ -156,6 +161,9 @@ func runReaper(log *slog.Logger) error {
 			}
 			if err != nil {
 				log.Error("worker reaper scan", "error", err)
+				health.observe("scan", "error", time.Now())
+			} else {
+				health.observe("scan", "ok", time.Now())
 			}
 			if lease != nil {
 				lease = lease.ApplyCensus(pass, log, client, poolList, demand)
@@ -173,7 +181,7 @@ func runReaper(log *slog.Logger) error {
 
 // runCensus counts the busy workers of every pool each 15 s and publishes them.
 // It only reads. A failed or unreadable census drops the published series.
-func runCensus(ctx context.Context, log *slog.Logger, actors *sql.DB, demand *reaper.Demand) {
+func runCensus(ctx context.Context, log *slog.Logger, actors *sql.DB, demand *reaper.Demand, health passHealth) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -183,13 +191,57 @@ func runCensus(ctx context.Context, log *slog.Logger, actors *sql.DB, demand *re
 		if err != nil {
 			demand.Invalidate()
 			log.Error("worker pool census", "error", err)
+			health.observe("census", "error", time.Now())
 		} else {
 			demand.Observe(snap)
+			health.observe("census", "ok", time.Now())
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// passHealth counts each reaper loop's passes by result and records the
+// loop's last successful pass, so FactoryReaperFailing pages when a loop
+// keeps failing (HOME-1150). Before this a failed pass only logged: from
+// 2026-11-21 every scan failed for 14 h and no one knew. The last-success
+// time starts at the process start, which gives a new pod 15 minutes.
+type passHealth struct {
+	passes *prometheus.CounterVec
+	last   *prometheus.GaugeVec
+}
+
+var (
+	reaperLoops   = []string{"scan", "census"}
+	reaperResults = []string{"ok", "error", "waiting", "standby"}
+)
+
+func newPassHealth(start time.Time) passHealth {
+	h := passHealth{
+		passes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_reaper_passes_total",
+			Help: "Worker reaper loop passes, by loop (scan, census) and result (ok, error, waiting, standby).",
+		}, []string{"loop", "result"}),
+		last: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "factory_reaper_last_success_timestamp_seconds",
+			Help: "Unix time of each reaper loop's last successful pass; the process start until the first one.",
+		}, []string{"loop"}),
+	}
+	for _, loop := range reaperLoops {
+		h.last.WithLabelValues(loop).Set(float64(start.Unix()))
+		for _, result := range reaperResults {
+			h.passes.WithLabelValues(loop, result)
+		}
+	}
+	return h
+}
+
+func (h passHealth) observe(loop, result string, now time.Time) {
+	h.passes.WithLabelValues(loop, result).Inc()
+	if result == "ok" {
+		h.last.WithLabelValues(loop).Set(float64(now.Unix()))
 	}
 }
