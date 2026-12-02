@@ -4427,3 +4427,15 @@ def test_coder_explorer_url_requires_opt_in() -> None:
         {"name": key, "value": url} in doc.get("spec", {}).get("env", [])
         for doc in docs
     )
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_escalation_buttons(enabled: bool) -> None:
+    settings = ["discord.bridge.escalationButtons=true"] if enabled else []
+    docs = _render(_DISCORD + settings)
+    pod = _in(docs, "Deployment", "factory-discord", "discord-bridge")["spec"][
+        "template"
+    ]["spec"]
+    env = {entry["name"] for entry in pod["containers"][0]["env"]}
+    assert ("DISCORD_DECISION_CONNECTOR" in env) == enabled
+    assert ("factory-decide" in str(pod["volumes"])) == enabled

@@ -384,6 +384,10 @@ spec:
           env:
             - name: DISCORD_POLICY_FILE
               value: /etc/discord-bridge/policy.json
+            {{- if $b.escalationButtons }}
+            - name: DISCORD_DECISION_CONNECTOR
+              value: http://factory-connector-status.{{ .Values.broker.namespace }}:8082
+            {{- end }}
             - name: DISCORD_TOKEN_FILE
               value: /var/run/secrets/discord/token
             - name: HINDSIGHT_URL
@@ -446,7 +450,7 @@ spec:
             - name: DISCORD_OPERATOR_AGENT
               value: {{ printf "%s/%s" $o.namespace $o.name | quote }}
             {{- end }}
-            {{- if $operatorUser }}
+            {{- if or $operatorUser $b.escalationButtons }}
             - name: DISCORD_OPERATOR_USER_FILE
               value: /var/run/secrets/discord-operator/user-id
             {{- end }}
@@ -506,7 +510,7 @@ spec:
               mountPath: /var/run/secrets/discord-archive
               readOnly: true
             {{- end }}
-            {{- if $operatorUser }}
+            {{- if or $operatorUser $b.escalationButtons }}
             - name: operator
               mountPath: /var/run/secrets/discord-operator
               readOnly: true
@@ -517,7 +521,7 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
-        {{- if $operatorUser }}
+        {{- if or $operatorUser $b.escalationButtons }}
         # Joe's Discord user ID. Optional: without the field the bridge
         # starts, keeps the operator channels closed and, under
         # users: operator, answers nobody.
@@ -556,6 +560,12 @@ spec:
                   audience: kagent-invocation
                   expirationSeconds: 3600
                   path: token
+              {{- if $b.escalationButtons }}
+              - serviceAccountToken:
+                  audience: factory-decide
+                  expirationSeconds: 3600
+                  path: decide
+              {{- end }}
         - name: policy
           configMap:
             name: {{ $name }}-policy

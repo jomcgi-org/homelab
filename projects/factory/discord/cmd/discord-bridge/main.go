@@ -302,6 +302,15 @@ func run(log *slog.Logger) error {
 		Log:        log,
 		Intents:    intents,
 	}
+	if base := os.Getenv("DISCORD_DECISION_CONNECTOR"); base != "" {
+		user, err := fileValue(os.Getenv("DISCORD_OPERATOR_USER_FILE"))()
+		if err != nil || user == "" {
+			log.Error("escalation recipient unavailable")
+		} else {
+			gateway.Decisions = &discord.Decisions{REST: rest, Base: base, Operator: user, Token: fileValue("/var/run/secrets/kagent/decide")}
+			go gateway.Decisions.Run(ctx, log)
+		}
+	}
 	if archiver != nil {
 		gateway.OnArchive = archiver.Event
 	}

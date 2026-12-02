@@ -70,6 +70,7 @@ type Gateway struct {
 	Token     func() (string, error)
 	OnReady   func(User)
 	OnMessage func(Message)
+	Decisions *Decisions
 	// OnReaction gets each MESSAGE_REACTION_ADD (share confirmations); it
 	// must not block.
 	OnReaction func(ReactionAdd)
@@ -288,6 +289,15 @@ func (g *Gateway) dispatch(ctx context.Context, s *session, p payload) {
 		}
 	case "RESUMED":
 		g.Log.InfoContext(ctx, "gateway resumed")
+	case "INTERACTION_CREATE":
+		var tap interaction
+		if g.Decisions != nil && json.Unmarshal(p.D, &tap) == nil && tap.Type == 3 && strings.HasPrefix(tap.Data.CustomID, "pick:") {
+			go func() {
+				if err := g.Decisions.handle(ctx, tap); err != nil {
+					g.Log.Warn("escalation interaction failed")
+				}
+			}()
+		}
 	case "MESSAGE_CREATE":
 		var m Message
 		if err := json.Unmarshal(p.D, &m); err != nil {
