@@ -539,7 +539,8 @@ stateDiagram-v2
 - A confirmed `lease_expired` cancellation closes the attempt as
   `abandoned`, unless the turn ended on its own. A stop or a reassignment
   that joined it wins, as for `quota_stall`. The run then spends one
-  engineering retry, or reports the existing exhausted failure. After a
+  engineering retry, or reports the existing exhausted failure. Each round
+  and re-cut starts with a fresh budget (HOME-1149). After a
   deleted session or an unstarted send, the retry opens a fresh session
   with the work item's recorded brief and a fixed replacement note. After a
   confirmed `CancelTask` it stays in the session.

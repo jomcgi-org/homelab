@@ -48,6 +48,7 @@ go_test(
         "recovery_test.go",
         "renovate_test.go",
         "reviewer_provenance_test.go",
+        "rounds_test.go",
         "status_test.go",
         "store_test.go",
         "storyboard_messages_test.go",
