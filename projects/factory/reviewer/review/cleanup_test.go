@@ -182,6 +182,7 @@ func TestSweepDeletesSessionsNoReviewResumes(t *testing.T) {
 			"unnamed-idle":   tasksAt(kagent.StateCompleted, sweepNow.Add(-13*time.Hour)),
 			"unnamed-recent": tasksAt(kagent.StateCompleted, sweepNow.Add(-15*time.Hour), kagent.StateCompleted, sweepNow.Add(-time.Hour)),
 			"pr10-busy":      tasksAt(kagent.StateCompleted, sweepNow.Add(-time.Hour), kagent.StateWorking, sweepNow.Add(-time.Minute)),
+			"pr7-new":        tasksAt(kagent.StateCompleted, sweepNow.Add(-10*time.Minute)),
 			"pr13-only":      tasksAt(kagent.StateCompleted, sweepNow.Add(-30*time.Minute)),
 			"pr14-stale":     tasksAt(kagent.StateCompleted, sweepNow.Add(-2*time.Hour)),
 		},
