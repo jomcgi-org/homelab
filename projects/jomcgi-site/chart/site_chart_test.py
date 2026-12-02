@@ -383,6 +383,44 @@ def test_stage_guard(extra, error):
     assert error in result.stderr
 
 
+PREVIEW = "previewUploader.enabled=true,previewUploader.workersSubdomain=example"
+
+
+def test_preview_uploader_has_its_secret_and_only_its_egress():
+    off = docs(render())
+    assert "OnePasswordItem/site-preview-uploader" not in off
+    assert "CiliumNetworkPolicy/site-preview" not in off
+    on = docs(render("--set", PREVIEW))
+    item = on["OnePasswordItem/site-preview-uploader"]
+    # The same vault as the chart's other items.
+    pull = on["OnePasswordItem/ghcr-imagepull-secret"]["spec"]["itemPath"]
+    assert item["spec"]["itemPath"] == (
+        pull.rsplit("/", 1)[0] + "/jomcgi-site-preview-uploader"
+    )
+    policy = on["CiliumNetworkPolicy/site-preview"]["spec"]
+    assert policy["endpointSelector"] == {"matchLabels": {"app": "site-preview"}}
+    assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
+    assert "ingress" not in policy
+    hosts = [
+        {"matchName": "api.github.com"},
+        {"matchName": "api.cloudflare.com"},
+        {"matchPattern": "*-jomcgi-site-dev.example.workers.dev"},
+    ]
+    web, dns = policy["egress"]
+    assert web == {
+        "toFQDNs": hosts,
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    }
+    assert dns["toPorts"][0]["rules"] == {"dns": hosts}
+    for extra, error in [
+        ("", "previewUploader.workersSubdomain required"),
+        (",previewUploader.workersSubdomain=a.b", "one DNS label"),
+    ]:
+        result = render("--set", "previewUploader.enabled=true" + extra)
+        assert result.returncode != 0
+        assert error in result.stderr
+
+
 def test_preview_uploader_is_opt_in_and_dev_only():
     def statefulsets(result):
         assert result.returncode == 0, result.stderr
@@ -393,22 +431,20 @@ def test_preview_uploader_is_opt_in_and_dev_only():
         ]
 
     assert not statefulsets(render())
-    (uploader,) = statefulsets(render("--set", "previewUploader.enabled=true"))
+    (uploader,) = statefulsets(render("--set", PREVIEW))
     pod = uploader["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
     assert pod["containers"][0]["command"] == [
         "/app/projects/jomcgi-site/uploader/server"
     ]
-    prod = render("--set", "previewUploader.enabled=true,stage=prod,edge.enabled=true")
+    prod = render("--set", PREVIEW + ",stage=prod,edge.enabled=true")
     assert prod.returncode != 0
     assert "preview uploader requires dev" in prod.stderr
 
 
 def test_dev_sync_and_refresh_preserve_preview_withdrawal():
-    rendered = docs(
-        render("--set", "previewUploader.enabled=true,refresh.enabled=true")
-    )
+    rendered = docs(render("--set", PREVIEW + ",refresh.enabled=true"))
     sync = rendered["Job/jomcgi-site-deploy"]["spec"]
     refresh = rendered["CronJob/jomcgi-site-refresh"]["spec"]["jobTemplate"]["spec"]
     for workload in [sync, refresh]:

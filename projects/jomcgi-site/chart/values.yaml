@@ -172,3 +172,11 @@ exceptions: []
 # Secret and named-pod port-forward permissions are provisioned.
 previewUploader:
   enabled: false
+  # The 1Password item the uploader Secret (site-preview-uploader) comes
+  # from, in the vault of ghcr-imagepull-secret below. Its fields are the env
+  # names in the README, "PR fixture uploads".
+  onePasswordItem: jomcgi-site-preview-uploader
+  # The account's workers.dev subdomain (the Secret's WORKERS_SUBDOMAIN). The
+  # uploader's egress admits only the dev Worker's version and alias hosts
+  # under it. Required when enabled.
+  workersSubdomain: ""
