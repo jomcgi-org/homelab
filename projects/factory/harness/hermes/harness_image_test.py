@@ -445,16 +445,6 @@ _MEMORY = "Joe runs the homelab\n§\nThe factory runs on node-1"
 _USER = "Joe prefers short answers"
 
 
-@pytest.fixture(scope="module")
-def gateway(rootfs):
-    yield from _gateway(rootfs, memory=False)
-
-
-@pytest.fixture(scope="module")
-def memory_gateway(rootfs):
-    yield from _gateway(rootfs, memory=True)
-
-
 def _gateway(rootfs, memory: bool):
     _FakeModel.calls.clear()
     model = ThreadingHTTPServer(("127.0.0.1", 0), _FakeModel)
@@ -523,7 +513,9 @@ def _gateway(rootfs, memory: bool):
             proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
         model.shutdown()
+        model.server_close()
         log.close()
 
 
@@ -723,43 +715,97 @@ def test_runner_check_finds_hermes_in_the_image(rootfs, command, ok) -> None:
         assert "find Hermes gateway executable" in out.stderr
 
 
-def test_gateway_answers_the_runner_turns(gateway) -> None:
-    session = "kagent-" + secrets.token_hex(16)
-    first = _respond(gateway, session, "Who runs the factory?")
-    assert _answer(first) == "Hermes answer 1"
+class TestGateway:
+    @pytest.fixture(scope="class")
+    def gateway(self, rootfs):
+        yield from _gateway(rootfs, memory=False)
 
-    # The next turn on the same session key and conversation carries the first.
-    second = _respond(gateway, session, "And who reviews it?")
-    assert _answer(second) == "Hermes answer 2"
-    turns = [c for c in _FakeModel.calls if c["path"].endswith("/chat/completions")]
-    assert len(turns) == 2, "one model call per turn and no title call"
-    history = [
-        m["content"]
-        for m in turns[1]["body"]["messages"]
-        if m["role"] in ("user", "assistant")
-    ]
-    assert history == [
-        "Who runs the factory?",
-        "Hermes answer 1",
-        "And who reviews it?",
-    ]
-    assert turns[1]["auth"] == "Bearer kagent-credential-injected"
+    def test_gateway_answers_the_runner_turns(self, gateway) -> None:
+        session = "kagent-" + secrets.token_hex(16)
+        first = _respond(gateway, session, "Who runs the factory?")
+        assert _answer(first) == "Hermes answer 1"
 
-    # A different session is a different conversation.
-    other = _respond(gateway, "kagent-" + secrets.token_hex(16), "Hello?")
-    assert _answer(other) == "Hermes answer 1"
+        # The next turn on the same session key and conversation carries the first.
+        second = _respond(gateway, session, "And who reviews it?")
+        assert _answer(second) == "Hermes answer 2"
+        turns = [c for c in _FakeModel.calls if c["path"].endswith("/chat/completions")]
+        assert len(turns) == 2, "one model call per turn and no title call"
+        history = [
+            m["content"]
+            for m in turns[1]["body"]["messages"]
+            if m["role"] in ("user", "assistant")
+        ]
+        assert history == [
+            "Who runs the factory?",
+            "Hermes answer 1",
+            "And who reviews it?",
+        ]
+        assert turns[1]["auth"] == "Bearer kagent-credential-injected"
 
+        # A different session is a different conversation.
+        other = _respond(gateway, "kagent-" + secrets.token_hex(16), "Hello?")
+        assert _answer(other) == "Hermes answer 1"
 
-def test_model_calls_carry_no_tools(gateway) -> None:
-    if not _FakeModel.calls:
-        _respond(gateway, "kagent-" + secrets.token_hex(16), "What tools do you have?")
-    for call in _FakeModel.calls:
-        body = call["body"]
-        assert not body.get("tools"), (
-            f"tools reached the model: {[t['function']['name'] for t in body['tools']]}"
+    def test_model_calls_carry_no_tools(self, gateway) -> None:
+        if not _FakeModel.calls:
+            _respond(
+                gateway, "kagent-" + secrets.token_hex(16), "What tools do you have?"
+            )
+        for call in _FakeModel.calls:
+            body = call["body"]
+            assert not body.get("tools"), (
+                f"tools reached the model: {[t['function']['name'] for t in body['tools']]}"
+            )
+            system = body["messages"][0]["content"]
+            assert "Platform: api_server" in system
+
+    def test_a_refused_turn_leaves_the_chain(self, gateway) -> None:
+        """Hermes stores a refused turn and moves the conversation name to it.
+
+        kagent-hermes chains to the last answered response and deletes a refused
+        one, so one refused message does not refuse every later turn.
+        """
+        # By conversation name alone, the refusal blocks the next turn.
+        stuck = "kagent-" + secrets.token_hex(16)
+        _answer(_respond(gateway, stuck, "Hello"))
+        assert _respond(gateway, stuck, f"A {BLOCKED} joke")["status"] == "failed"
+        assert _respond(gateway, stuck, "Can't or won't?")["status"] == "failed"
+
+        session = "kagent-" + secrets.token_hex(16)
+        head = _respond(gateway, session, "Hello")
+        _answer(head)
+        refused = _respond(gateway, session, f"A {BLOCKED} joke", previous=head["id"])
+        assert refused["status"] == "failed"
+        # driver.TurnError.Reason reads this prefix.
+        assert refused["error"]["message"].startswith("content_policy_blocked:")
+        assert _forget(gateway, refused["id"]) == 200
+
+        key = "kagent-task-" + secrets.token_hex(8)
+        after = _respond(
+            gateway, session, "Can't or won't?", previous=head["id"], key=key
         )
-        system = body["messages"][0]["content"]
-        assert "Platform: api_server" in system
+        assert _answer(after) == "Hermes answer 2"
+        assert _last_users() == ["Hello", "Can't or won't?"]
+        # A retry of the same task replays the first answer.
+        retry = _respond(
+            gateway, session, "Can't or won't?", previous=head["id"], key=key
+        )
+        assert retry["id"] == after["id"]
+
+        # An older session that chained by name only: deleting the refused turn
+        # frees the name, and the next turn starts again.
+        legacy = "kagent-" + secrets.token_hex(16)
+        _answer(_respond(gateway, legacy, "Hello"))
+        refused = _respond(gateway, legacy, f"A {BLOCKED} joke")
+        assert _forget(gateway, refused["id"]) == 200
+        assert (
+            _answer(_respond(gateway, legacy, "Can't or won't?")) == "Hermes answer 1"
+        )
+
+
+@pytest.fixture
+def memory_gateway(rootfs):
+    yield from _gateway(rootfs, memory=True)
 
 
 def test_memory_config_gives_only_the_memory_tool_and_loads_the_files(
@@ -783,44 +829,6 @@ def test_memory_config_gives_only_the_memory_tool_and_loads_the_files(
     memory = (memory_gateway["home"] / "memories" / "MEMORY.md").read_text()
     assert memory == _MEMORY + "\n§\nJoe walks the Cuillin"
     assert (memory_gateway["home"] / "memories" / "USER.md").read_text() == _USER
-
-
-def test_a_refused_turn_leaves_the_chain(gateway) -> None:
-    """Hermes stores a refused turn and moves the conversation name to it.
-
-    kagent-hermes chains to the last answered response and deletes a refused
-    one, so one refused message does not refuse every later turn.
-    """
-    # By conversation name alone, the refusal blocks the next turn.
-    stuck = "kagent-" + secrets.token_hex(16)
-    _answer(_respond(gateway, stuck, "Hello"))
-    assert _respond(gateway, stuck, f"A {BLOCKED} joke")["status"] == "failed"
-    assert _respond(gateway, stuck, "Can't or won't?")["status"] == "failed"
-
-    session = "kagent-" + secrets.token_hex(16)
-    head = _respond(gateway, session, "Hello")
-    _answer(head)
-    refused = _respond(gateway, session, f"A {BLOCKED} joke", previous=head["id"])
-    assert refused["status"] == "failed"
-    # driver.TurnError.Reason reads this prefix.
-    assert refused["error"]["message"].startswith("content_policy_blocked:")
-    assert _forget(gateway, refused["id"]) == 200
-
-    key = "kagent-task-" + secrets.token_hex(8)
-    after = _respond(gateway, session, "Can't or won't?", previous=head["id"], key=key)
-    assert _answer(after) == "Hermes answer 2"
-    assert _last_users() == ["Hello", "Can't or won't?"]
-    # A retry of the same task replays the first answer.
-    retry = _respond(gateway, session, "Can't or won't?", previous=head["id"], key=key)
-    assert retry["id"] == after["id"]
-
-    # An older session that chained by name only: deleting the refused turn
-    # frees the name, and the next turn starts again.
-    legacy = "kagent-" + secrets.token_hex(16)
-    _answer(_respond(gateway, legacy, "Hello"))
-    refused = _respond(gateway, legacy, f"A {BLOCKED} joke")
-    assert _forget(gateway, refused["id"]) == 200
-    assert _answer(_respond(gateway, legacy, "Can't or won't?")) == "Hermes answer 1"
 
 
 class _TaskStore:
