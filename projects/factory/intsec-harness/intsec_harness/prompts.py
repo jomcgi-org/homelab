@@ -146,7 +146,10 @@ and the harness deletes it after the run. Do not use the network.
 3. Run it three times. All three runs must exit 0.
 
 The harness writes your test file into another fresh snapshot and runs your
-command there. The finding passes only if that run also exits 0.
+command there. That run must exit 0. The harness also runs the same command
+in a snapshot without your test file, and that run must fail. So the command
+must depend on the test file. For Go, `go test` exits 0 when no test matches,
+so use `go test -v -run '^TestName$' ./pkg/ | grep -- '--- PASS: TestName'`.
 
 ## Output
 

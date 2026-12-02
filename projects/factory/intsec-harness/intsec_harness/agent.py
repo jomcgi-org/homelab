@@ -18,12 +18,52 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
-import sys
 from typing import Protocol
 
 SANDBOX_ENV = "INTSEC_SANDBOX"
 DEFAULT_TOOLS = ["Read", "Grep", "Glob", "Bash", "Write", "Edit"]
+
+# The agents run with Bash, so they get only these variables: the model
+# credential and endpoint, the proxy and CA settings, and the toolchains.
+AGENT_ENV_KEEP = {
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CONFIG_DIR",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "TMPDIR",
+    "CGO_ENABLED",
+    "GOROOT",
+    "GOPATH",
+    "GOMODCACHE",
+    "GOFLAGS",
+    "GOCACHE",
+    "GOTOOLCHAIN",
+    "GOPROXY",
+}
+
+
+class AgentError(RuntimeError):
+    """An agent run failed. The pipeline must not report it as a clean run."""
+
+
+def agent_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k in AGENT_ENV_KEEP}
+    env.update(CLAUDECODE="", **({SANDBOX_ENV: "1"} if sandboxed() else {}))
+    return env
 
 
 class Backend(Protocol):
@@ -74,9 +114,13 @@ def find_tagged_message(messages: list[dict], tag: str) -> str:
     return last
 
 
+def sandboxed() -> bool:
+    return os.environ.get(SANDBOX_ENV) == "1"
+
+
 def permission_mode() -> str:
-    """bypassPermissions inside the sandbox pod, else the auto classifier."""
-    return "bypassPermissions" if os.environ.get(SANDBOX_ENV) else "auto"
+    """bypassPermissions only when INTSEC_SANDBOX=1, else the auto classifier."""
+    return "bypassPermissions" if sandboxed() else "auto"
 
 
 class ClaudeCLI:
@@ -131,8 +175,9 @@ class ClaudeCLI:
             os.makedirs(self.transcript_dir, exist_ok=True)
             path = os.path.join(self.transcript_dir, f"{self._runs:03d}-{role}.jsonl")
             transcript = open(path, "w")
-        env = {**os.environ, "CLAUDECODE": ""}
+        env = agent_env()
         messages: list[dict] = []
+        result: dict | None = None
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -158,15 +203,17 @@ class ClaudeCLI:
                 if msg.get("type") == "result":
                     # Background tasks can keep the stream open after the
                     # result, so stop on the first result.
-                    if msg.get("is_error"):
-                        print(
-                            f"[{role}] agent error: {msg.get('subtype')}",
-                            file=sys.stderr,
-                        )
+                    result = msg
                     proc.terminate()
                     break
-            proc.wait()
+            rc = proc.wait()
         finally:
             if transcript:
                 transcript.close()
+        if result is None:
+            raise AgentError(f"{role} agent exited rc={rc} without a result")
+        if result.get("is_error"):
+            raise AgentError(f"{role} agent failed: {result.get('subtype')}")
+        if rc not in (0, -signal.SIGTERM):
+            raise AgentError(f"{role} agent exited rc={rc}")
         return find_tagged_message(messages, tag)

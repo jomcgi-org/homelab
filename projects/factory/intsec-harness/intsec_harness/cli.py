@@ -14,7 +14,7 @@ import sys
 from collections.abc import Sequence
 
 from . import pipeline, skills
-from .agent import Backend, ClaudeCLI
+from .agent import AgentError, Backend, ClaudeCLI
 from .prompts import SYSTEM_PROMPT
 
 
@@ -30,7 +30,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--find-runs", type=int, default=1)
     p.add_argument("--known", help="file with one known fingerprint per line")
     p.add_argument("--transcript-dir", help="write agent transcripts here")
-    p.add_argument("--skills-dir", help="checkout of trailofbits/skills to use or fill")
+    p.add_argument(
+        "--skills-dir",
+        help="cache dir for trailofbits/skills; replaced if it is not the clean pinned checkout",
+    )
     p.add_argument(
         "--no-skills", action="store_true", help="do not load trailofbits/skills"
     )
@@ -62,13 +65,18 @@ def main(argv: Sequence[str] | None = None, backend: Backend | None = None) -> i
     if args.known:
         with open(args.known) as f:
             known = [line.strip() for line in f if line.strip()]
-    records = pipeline.run(
-        scope,
-        backend,
-        find_runs=args.find_runs,
-        mandoline=False if args.no_mandoline else None,
-        known_fingerprints=known,
-    )
+    try:
+        records = pipeline.run(
+            scope,
+            backend,
+            find_runs=args.find_runs,
+            mandoline=False if args.no_mandoline else None,
+            known_fingerprints=known,
+        )
+    except AgentError as e:
+        # A failed run writes no records: an empty array would read as clean.
+        print(f"intsec-harness: run failed: {e}", file=sys.stderr)
+        return 1
     out = json.dumps(records, indent=2) + "\n"
     if args.out:
         with open(args.out, "w") as f:

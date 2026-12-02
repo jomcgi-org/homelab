@@ -109,7 +109,8 @@ GRADES = {
     "svc/files/files.go": (
         "svc/files/files_intsec_test.go",
         GO_TEST,
-        "go test ./svc/files/",
+        "go test -v -run '^TestReadLeavesRoot$' ./svc/files/"
+        " | grep -- '--- PASS: TestReadLeavesRoot'",
     ),
     "svc/runner/runner.py": (
         "svc/runner/intsec_repro.py",
@@ -277,41 +278,184 @@ def test_bad_scope_is_rejected(tmp_path):
             pipeline.resolve_scope(str(repo), bad_range, sub)
 
 
-def test_claude_cli_backend_returns_the_tagged_message(tmp_path):
-    from intsec_harness.agent import ClaudeCLI
+def _assistant(text: str) -> dict:
+    return {
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": text}]},
+    }
 
-    argv_file = tmp_path / "argv"
+
+OK_RESULT = {"type": "result", "subtype": "success", "is_error": False}
+
+
+def _fake_claude(tmp_path: Path, lines: list[dict], rc: int = 0) -> Path:
+    """A fake `claude` that records argv and env, then prints a stream."""
     fake = tmp_path / "claude"
-    lines = [
-        {"type": "system", "subtype": "init", "session_id": "s"},
-        {
-            "type": "assistant",
-            "message": {
-                "content": [{"type": "text", "text": "<verdict>PASS</verdict>"}]
-            },
-        },
-        {
-            "type": "assistant",
-            "message": {"content": [{"type": "text", "text": "Done."}]},
-        },
-        {"type": "result", "subtype": "success", "is_error": False},
-    ]
     stream = "\n".join(json.dumps(m) for m in lines)
     fake.write_text(
-        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {argv_file}\ncat <<'EOF'\n{stream}\nEOF\n"
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$@\" > {tmp_path}/argv\n"
+        f"env > {tmp_path}/env\n"
+        f"cat <<'EOF'\n{stream}\nEOF\n"
+        f"exit {rc}\n"
     )
     fake.chmod(0o755)
-    backend = ClaudeCLI(
+    return fake
+
+
+def _cli(tmp_path: Path, fake: Path):
+    from intsec_harness.agent import ClaudeCLI
+
+    return ClaudeCLI(
         "claude-mythos-5-2",
         system_prompt="sys",
         plugin_dirs=["/skills/a"],
         transcript_dir=str(tmp_path / "t"),
         claude_bin=str(fake),
     )
+
+
+def test_claude_cli_backend_returns_the_tagged_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://broker.invalid")
+    monkeypatch.setenv("INTSEC_TEST_SECRET", "do-not-pass")
+    lines = [
+        {"type": "system", "subtype": "init", "session_id": "s"},
+        _assistant("<verdict>PASS</verdict>"),
+        _assistant("Done."),
+        OK_RESULT,
+    ]
+    backend = _cli(tmp_path, _fake_claude(tmp_path, lines))
     text = backend("grade", "the prompt", str(tmp_path), "verdict")
     assert text == "<verdict>PASS</verdict>"
-    argv = argv_file.read_text().splitlines()
+    argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[argv.index("--model") + 1] == "claude-mythos-5-2"
     assert argv[argv.index("--plugin-dir") + 1] == "/skills/a"
     assert argv[-1] == "the prompt"
     assert len(list((tmp_path / "t").iterdir())) == 1
+    # The agent gets only the allowlisted environment.
+    env = (tmp_path / "env").read_text()
+    assert "ANTHROPIC_BASE_URL=http://broker.invalid" in env
+    assert "INTSEC_TEST_SECRET" not in env
+
+
+@pytest.mark.parametrize(
+    ("lines", "rc", "why"),
+    [
+        ([_assistant("<verdict>PASS</verdict>")], 0, "without a result"),
+        (
+            [{"type": "result", "subtype": "error_max_turns", "is_error": True}],
+            0,
+            "failed",
+        ),
+        ([_assistant("<verdict>PASS</verdict>")], 3, "rc=3"),
+    ],
+)
+def test_claude_cli_backend_raises_on_a_failed_run(tmp_path, lines, rc, why):
+    from intsec_harness.agent import AgentError
+
+    backend = _cli(tmp_path, _fake_claude(tmp_path, lines, rc))
+    with pytest.raises(AgentError, match=why):
+        backend("grade", "p", str(tmp_path), "verdict")
+
+
+@pytest.mark.parametrize(
+    "find_text",
+    [
+        "Done, nothing to report.",
+        "<findings>not json</findings>",
+        '<findings>{"a": 1}</findings>',
+    ],
+)
+def test_failed_find_exits_non_zero_and_writes_nothing(tmp_path, capsys, find_text):
+    repo = _fixture_repo(tmp_path, "planted")
+    out = tmp_path / "records.json"
+    rc = cli.main(
+        [
+            "--repo",
+            str(repo),
+            "--range",
+            "main~1..main",
+            "--subsystem",
+            "svc",
+            "--out",
+            str(out),
+        ],
+        backend=lambda role, prompt, workdir, tag: find_text,
+    )
+    assert rc == 1
+    assert not out.exists()
+    assert "[]" not in capsys.readouterr().out
+
+
+def test_grader_without_verdict_fails_the_run(tmp_path):
+    repo = _fixture_repo(tmp_path, "planted")
+
+    def backend(role, prompt, workdir, tag):
+        if role == "find":
+            return f"<findings>{json.dumps(CANDIDATES[:1])}</findings>"
+        return "I ran out of turns."
+
+    rc = cli.main(
+        ["--repo", str(repo), "--range", "main~1..main", "--subsystem", "svc"],
+        backend=backend,
+    )
+    assert rc == 1
+
+
+def test_negative_control_rejects_a_test_that_always_passes(tmp_path):
+    repo = _fixture_repo(tmp_path, "planted")
+    scope = pipeline.resolve_scope(str(repo), "main~1..main", "svc")
+    ok, why = pipeline.rerun_test(
+        scope, "svc/noop_test.sh", "exit 0\n", "true", str(tmp_path)
+    )
+    assert not ok and "without the test file" in why
+    ok, _ = pipeline.rerun_test(
+        scope, "svc/noop_test.sh", "exit 0\n", "sh svc/noop_test.sh", str(tmp_path)
+    )
+    assert ok
+
+
+def test_rerun_timeout_kills_the_process_group(tmp_path, monkeypatch):
+    repo = _fixture_repo(tmp_path, "planted")
+    scope = pipeline.resolve_scope(str(repo), "main~1..main", "svc")
+    monkeypatch.setattr(pipeline, "TEST_TIMEOUT_S", 1)
+    marker = tmp_path / "survived"
+    # The background child keeps the output pipe open. Without the group kill,
+    # communicate() would wait for it.
+    command = f"(sleep 3; touch {marker}) & sleep 30"
+    ok, why = pipeline.rerun_test(scope, "svc/t.sh", "", command, str(tmp_path))
+    assert not ok and "timed out" in why
+    import time
+
+    time.sleep(3.5)
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "mode"), [("1", "bypassPermissions"), ("true", "auto"), ("", "auto")]
+)
+def test_bypass_only_for_sandbox_value_1(monkeypatch, value, mode):
+    from intsec_harness.agent import permission_mode
+
+    monkeypatch.setenv("INTSEC_SANDBOX", value)
+    assert permission_mode() == mode
+
+
+def test_dirty_skills_cache_is_fetched_again(tmp_path, monkeypatch):
+    from intsec_harness import skills
+
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _git(upstream, "init", "-q")
+    (upstream / "f").write_text("pinned\n")
+    _git(upstream, "add", ".")
+    _git(upstream, "commit", "-q", "-m", "pin")
+    commit = _git(upstream, "rev-parse", "HEAD")
+    monkeypatch.setattr(skills, "SKILLS_URL", str(upstream))
+    dest = tmp_path / "cache"
+    skills.fetch(str(dest), commit)
+    (dest / "f").write_text("tampered\n")
+    (dest / "extra").write_text("planted\n")
+    skills.fetch(str(dest), commit)
+    assert (dest / "f").read_text() == "pinned\n"
+    assert not (dest / "extra").exists()
