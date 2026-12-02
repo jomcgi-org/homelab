@@ -1,11 +1,24 @@
-# CloudNativePG render baseline
+# CloudNativePG operator
 
-Run this command from the repository root with Helm 3.16.4 to reproduce the factory operator manifests.
+The `cloudnative-pg` Application applies `resources/` from Git: the vendored
+render of the upstream 0.29.0 chart and this cluster's network policy.
+
+Run this command from the repository root with Helm 3.16.4 to reproduce the render.
 
 ```sh
 projects/home-cluster/platform/cloudnative-pg/render.sh > /tmp/cloudnative-pg-0.29.0.yaml
 ```
 
-The script checks the 0.29.0 release archive, renders with the Application's release name, namespace and ordered values files, and checks the resulting digest before writing the manifests to standard output. The Kubernetes version follows `projects/home-cluster/nodes/install-node.sh`.
+The script checks the 0.29.0 release archive, renders with release name `cnpg`, namespace `cnpg-system` and the ordered values files `deploy/values.yaml` and `values.yaml`, and checks the resulting digest before writing the manifests to standard output. The Kubernetes version follows `projects/home-cluster/nodes/install-node.sh`.
 
-The non-CRD objects from that render are staged in `resources/upstream/operator.yaml`. To reproduce the file, pipe the full render through `awk -f projects/home-cluster/platform/cloudnative-pg/tests/operator-objects.awk`. The Bazel target `//projects/home-cluster/platform/cloudnative-pg/tests:render_test` compares those objects byte for byte with the pinned archive. The Application continues to use Helm until its CRDs are vendored.
+`tests/crd-objects.awk` writes the CRDs to `resources/upstream/crds.yaml`. `tests/operator-objects.awk` writes the other objects to `resources/upstream/operator.yaml`. The Bazel target `//projects/home-cluster/platform/cloudnative-pg/tests:render_test` compares both files byte for byte with the pinned archive.
+
+## CRDs
+
+A deleted CRD deletes every object of its kind, including each database `Cluster`. `resources/kustomization.yaml` annotates every CRD with `argocd.argoproj.io/sync-options: Prune=false,Delete=false`, so ArgoCD never prunes them and never deletes them with the Application. The Application uses server-side apply. Never add `Replace=true` or `Force=true`: both delete and recreate an object.
+
+## Upgrade
+
+1. Change the chart URL and both digests in `render.sh`, and the archive in `MODULE.bazel`.
+2. Write the two files again from the new render.
+3. Check the CRD diff for removed versions or fields that existing objects use.
