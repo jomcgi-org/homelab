@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: capacity-forecast
-    targetRevision: 0.47.38
+    targetRevision: 0.48.37
   destination:
     server: https://kubernetes.default.svc
     namespace: capacity-forecast

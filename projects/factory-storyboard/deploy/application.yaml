@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: factory-storyboard
-    targetRevision: 0.63.38
+    targetRevision: 0.64.37
     helm:
       releaseName: factory-storyboard
       valuesObject:
