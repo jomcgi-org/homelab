@@ -44,7 +44,7 @@ data:
           hostnames:
           - factory-push-guard.factory-r-homelab.svc.cluster.local
           backends:
-          - host: factory-push-guard.factory-r-homelab.svc.cluster.local:443
+          - dynamic: {}
             policies:
               backendTLS:
                 hostname: factory-push-guard.factory-r-homelab.svc.cluster.local
