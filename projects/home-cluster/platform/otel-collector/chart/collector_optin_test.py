@@ -1094,7 +1094,12 @@ def _audit(user, verb, resource=None, sub=None, **fields):
         event["impersonatedUser"] = {"username": fields.pop("impersonate")}
     assert not fields, fields
     what = " ".join([user, verb, "/".join(filter(None, [resource, sub]))])
-    return what + (" dry-run" if "dryRun=All" in query else ""), event
+    dry_run = (
+        verb in ("create", "update", "patch")
+        and sub is None
+        and re.search(r"^[^?]*\?([^&]*&)*dryRun=All(&|$)", event["requestURI"])
+    )
+    return what + (" dry-run" if dry_run else ""), event
 
 
 DRY_RUN = "?dryRun=All&fieldManager=argocd-controller&force=true"
@@ -1285,13 +1290,35 @@ AUDIT_CASES = [
         None,
         _audit("system:serviceaccount:garage:garage", "update", "garagenodes"),
     ),
-    ("routine-broker-grant", None, _audit(BROKER, "get", "secrets")),
     ("routine-broker-quota", None, _audit(BROKER, "update", "configmaps")),
+    # Secret reads by the broker and garage-init stay exported.
+    ("secret-broker-grant", "secret", _audit(BROKER, "get", "secrets")),
     (
-        "routine-garage-init",
-        None,
+        "secret-garage-init",
+        "secret",
         _audit("system:serviceaccount:garage:garage-init", "get", "secrets"),
     ),
+    # A dryRun=All that is not a whole query segment, a delete, or a
+    # subresource is a real request and stays a change.
+    (
+        "spoof-dry-run-segment",
+        "change",
+        _audit(ARGOCD, "create", "clusterrolebindings", query="?fieldManager=x?dryRun=All"),
+    ),
+    (
+        "spoof-dry-run-delete",
+        "change",
+        _audit(ARGOCD, "delete", "rolebindings", query="?dryRun=All"),
+    ),
+    (
+        "spoof-dry-run-token",
+        "change",
+        _audit(KAGENT, "create", "serviceaccounts", "token", query="?dryRun=All"),
+    ),
+    # Endpoints written by any other identity, and self reviews, stay
+    # exported.
+    ("endpoints-other-writer", "change", _audit(KAGENT, "update", "endpointslices")),
+    ("access-review-self", "change", _audit(KAGENT, "create", "selfsubjectrulesreviews")),
 ]
 
 
@@ -1350,6 +1377,9 @@ def test_factory_audit_filter_exports_security_events_only(tmp_path):
     }
     assert exported["user-impersonated"]["audit.impersonated_user"] == "system:admin"
     assert exported["secret-dry-run"]["audit.path"].endswith("/secrets/example")
+    assert exported["secret-dry-run"]["audit.dry_run"] is True
+    assert "audit.dry_run" not in exported["spoof-dry-run-segment"]
+    assert "audit.dry_run" not in exported["spoof-dry-run-delete"]
     assert "audit.resource" not in exported["refused-anonymous"]
 
 

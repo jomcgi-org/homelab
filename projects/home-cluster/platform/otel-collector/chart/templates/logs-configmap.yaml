@@ -168,7 +168,8 @@ data:
       #   (dropped)    /healthz, /livez and /readyz, unless refused
       #
       # A dry run changes nothing and returns the object, so it counts as a
-      # read. collector_optin_test.py runs the collector on one audit line
+      # read. Only a create, update or patch with no subresource and a whole
+      # dryRun=All query segment is a dry run; audit.dry_run marks it. collector_optin_test.py runs the collector on one audit line
       # for each rule.
       transform/audit:
         error_mode: propagate
@@ -198,7 +199,14 @@ data:
               - set(cache["target"], "")
               - set(cache["target"], attributes["audit.resource"]) where IsString(attributes["audit.resource"])
               - set(cache["target"], Concat([cache["target"], attributes["audit.subresource"]], "/")) where IsString(attributes["audit.subresource"])
-              - 'set(cache["dry_run"], IsMatch(cache["event"]["requestURI"], "{{ include "otel-collector.ottlString" `[?&]dryRun=All(&|$)` }}"))'
+              # A dry run is a create, update or patch with no subresource
+              # whose query string holds a whole dryRun=All segment. A
+              # delete ignores the query when it has a body, and a
+              # subresource such as serviceaccounts/token can still act, so
+              # neither counts.
+              - set(cache["dry_run"], false)
+              - 'set(cache["dry_run"], IsMatch(cache["event"]["requestURI"], "{{ include "otel-collector.ottlString" `^[^?]*\?([^&]*&)*dryRun=All(&|$)` }}")) where IsMatch(cache["verb"], "{{ include "otel-collector.ottlString" `^(create|update|patch)$` }}") and attributes["audit.subresource"] == nil'
+              - set(attributes["audit.dry_run"], true) where cache["dry_run"] == true
               - set(cache["what"], Concat([cache["user"], cache["verb"], cache["target"]], " "))
               - set(cache["what"], Concat([cache["what"], "dry-run"], " ")) where cache["dry_run"] == true
               - 'set(cache["machine"], IsMatch(cache["user"], "{{ include "otel-collector.ottlString" $af.machineUsers }}"))'
