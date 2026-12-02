@@ -186,9 +186,13 @@ func TestATurnFinishesItsLiveMessage(t *testing.T) {
 	if len(rep.posts) != 1 || len(rep.deletes) != 0 || len(rep.sent) != 0 {
 		t.Fatalf("posts %d deletes %v sends %d", len(rep.posts), rep.deletes, len(rep.sent))
 	}
-	for _, r := range append(append([]Reply{}, rep.posts...), rep.edits...) {
+	versions := append(append([]Reply{}, rep.posts...), rep.edits[:len(rep.edits)-1]...)
+	for _, r := range versions {
 		if strings.Contains(replyText(r), "```") || strings.Contains(replyText(r), "emo") {
 			t.Errorf("a live version shows a block: %q", replyText(r))
+		}
+		if !IsLiveReply(replyText(r)) {
+			t.Errorf("a live version without the writing marker: %q", replyText(r))
 		}
 	}
 	last := rep.edits[len(rep.edits)-1]
@@ -244,8 +248,8 @@ func TestAGlovesOffLiveMessageCarriesItsFooter(t *testing.T) {
 		t.Fatalf("versions %d", len(all))
 	}
 	for _, r := range all {
-		if !IsUnsafeReply(replyText(r)) {
-			t.Errorf("version without the footer: %q", replyText(r))
+		if !IsUnsafeReply(replyText(r)) || !IsLiveReply(replyText(r)) {
+			t.Errorf("version without the footer or the writing marker: %q", replyText(r))
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // StreamEvent is one event of a task subscription: a task snapshot, a
@@ -37,12 +38,30 @@ type ArtifactUpdateEvent struct {
 // ErrStreamEnded means a subscription ended before its task settled.
 var ErrStreamEnded = errors.New("kagent: task stream ended before the task settled")
 
+// ErrStreamIdle means a subscription sent nothing for StreamIdle. The
+// gateway sends no keep-alives, so a silently lost connection would
+// otherwise hold the turn until TCP notices.
+var ErrStreamIdle = errors.New("kagent: task stream idle")
+
+// DefaultStreamIdle bounds the silence on a task stream. A tool call can
+// send nothing for a while; the caller then polls, which still answers.
+const DefaultStreamIdle = 90 * time.Second
+
 // Subscribe follows a task with SubscribeToTask over Server-Sent Events. It
 // calls onEvent for each event and returns the task when kagent sends it
 // settled: the gateway ends each subscription with the persisted task. It
 // sends nothing, so a failed subscription changes no task: the caller can
-// still poll GetTask. Only ctx bounds the stream.
+// still poll GetTask. ctx bounds the stream, and StreamIdle (else
+// DefaultStreamIdle) bounds each silence on it.
 func (c *A2A) Subscribe(ctx context.Context, agent AgentRef, taskID string, onEvent func(StreamEvent)) (*Task, error) {
+	idle := c.StreamIdle
+	if idle <= 0 {
+		idle = DefaultStreamIdle
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(idle, func() { cancel(ErrStreamIdle) })
+	defer timer.Stop()
 	rpcSeq.Lock()
 	rpcSeq.n++
 	id := fmt.Sprintf("c%d", rpcSeq.n)
@@ -92,7 +111,26 @@ func (c *A2A) Subscribe(ctx context.Context, agent AgentRef, taskID string, onEv
 		}
 		return nil, fmt.Errorf("kagent: task stream answered %q", resp.Header.Get("Content-Type"))
 	}
-	return readTaskStream(bufio.NewReader(resp.Body), onEvent)
+	task, err := readTaskStream(bufio.NewReader(&idleReader{r: resp.Body, timer: timer, idle: idle}), onEvent)
+	if err != nil && errors.Is(context.Cause(ctx), ErrStreamIdle) {
+		return nil, ErrStreamIdle
+	}
+	return task, err
+}
+
+// idleReader restarts the idle timer on each read that returns bytes.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.idle)
+	}
+	return n, err
 }
 
 // readTaskStream reads JSON-RPC responses from SSE data lines until a

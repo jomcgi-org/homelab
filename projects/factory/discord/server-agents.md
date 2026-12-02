@@ -1471,7 +1471,11 @@ final: edit the live message into the finished reply
   refused turn's live message also leaves the archive.
 - A gloves-off live message carries the gloves-off footer in every
   version, so history readers and the archive skip it (one-way rule).
-- A failed stream falls back to polling `GetTask`. The `discord turn` log
+- Each live version ends with a `-# writing…` line; the finished reply has
+  none. After a crash, restart catch-up deletes a message that still has
+  it and answers the tag again.
+- A failed stream, or one silent for 90 s (the gateway sends no
+  keep-alives), falls back to polling `GetTask`. The `discord turn` log
   line has `stream` (`live` or `fallback`), `live` and `live_edits`.
 
 ### Gloves off (HOME-938)
