@@ -13,6 +13,8 @@ manifest:
     certifi: certifi
     colorama: colorama
     dateutil: python_dateutil
+    google.protobuf: protobuf
+    grpc: grpcio
     iniconfig: iniconfig
     jmespath: jmespath
     jsonschema: jsonschema
@@ -30,9 +32,10 @@ manifest:
     rpds: rpds_py
     s3transfer: s3transfer
     six: six
+    typing_extensions: typing_extensions
     tzdata: tzdata
     urllib3: urllib3
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 3fcb41f58803a80a8fd3d200c7ac1a5fabb8e4a73aea99d383e278adbd4a49bf
+integrity: 76868281f333e5a1b08d62ddcf077e68e55e75f8534697f47b4e1471e4825ac3
