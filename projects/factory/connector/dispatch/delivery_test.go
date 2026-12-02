@@ -4568,6 +4568,8 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 	v.delivered()
 	head := capRounds(v, 1)
 	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "medium")
+	v.poll()
 	v.gh.reviewerState(head, true, "high")
 	v.poll()
 
@@ -4607,6 +4609,8 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 
 	head = capRounds(v, 10)
 	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "medium")
+	v.poll()
 	v.gh.reviewerState(head, true, "high")
 	v.poll()
 	if w := v.work(101); w.State != store.WorkStopped || w.Recuts != 1 || w.RecutPR != 2 || !w.RecutClosed {
@@ -4614,6 +4618,23 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 	}
 	if prs := v.gh.PRs(); prs[1].pr.State != "closed" {
 		t.Fatalf("PR past the re-cut bound = %s", prs[1].pr.State)
+	}
+	for _, key := range []string{fmt.Sprintf("comment/round/%d/1", w.ID), fmt.Sprintf("comment/round-limit/%d", w.ID)} {
+		var exists bool
+		if err := v.st.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM outbox WHERE dedupe_key = $1)`, key).Scan(&exists); err != nil || !exists {
+			t.Fatalf("legacy outbox key %s: exists=%v err=%v", key, exists, err)
+		}
+	}
+	for _, want := range []string{"started review round 1 of 2 for HL-7 on PR #2", "bound of 2 review rounds on PR #2"} {
+		count := 0
+		for _, c := range v.its.Comments() {
+			if strings.Contains(c.body, want) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("got %d comments containing %q, want one", count, want)
+		}
 	}
 	var stopped bool
 	for _, c := range v.its.Comments() {
