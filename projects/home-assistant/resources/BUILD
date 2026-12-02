@@ -56,3 +56,10 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+py_test(
+    name = "heating_dashboard_test",
+    srcs = ["heating_dashboard_test.py"],
+    data = ["heating-dashboard.yaml"],
+    deps = ["@pip//pyyaml"],
+)
