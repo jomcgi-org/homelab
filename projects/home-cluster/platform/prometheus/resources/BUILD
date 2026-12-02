@@ -69,10 +69,7 @@ py_test(
         "network-policy.yaml",
         "prometheus.yaml",
     ],
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
+    deps = ["@pip//pyyaml"],
 )
 
 filegroup(
