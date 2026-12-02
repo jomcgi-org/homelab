@@ -75,6 +75,12 @@ func TestGoalReasonsReachTheRoundAndTheIssueOnce(t *testing.T) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}
 	}
+	_, afterReasons, _ := strings.Cut(p, "</untrusted_goal_reasons>")
+	if !strings.HasPrefix(afterReasons, "\nFix each valid finding in the diff and complete the missing work in this PR. "+
+		"Use an evidence-only reply only when you can show the code already meets the criterion. Sending the same evidence twice changes nothing. "+
+		"Include a plain-text line Goal evidence for <40-character pushed commit SHA>") {
+		t.Errorf("unexpected instructions after goal reasons: %q", afterReasons)
+	}
 	if strings.Count(p, "</untrusted_goal_reasons>") != 1 || strings.Contains(p, "@homelab-codex") {
 		t.Fatalf("the reasons escaped their block:\n%s", p)
 	}

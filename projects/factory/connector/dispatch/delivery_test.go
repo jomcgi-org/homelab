@@ -926,7 +926,8 @@ func TestRequestedChangesResumeTheSameSession(t *testing.T) {
 	for _, want := range []string{
 		"Review round 1 for HL-7", "Please rename the helper.", "Review thread (file path omitted)", "This name hides",
 		"The reviewer reads the PR's commit messages, not your reply.", `add a "Review response" to the commit message`,
-		"evidence the reviewer can check (file:line, a test, a CI run or an issue)", "`git commit --allow-empty`",
+		"evidence the reviewer can check (file:line, a test, a CI run or an issue)",
+		"Only if you can show every finding is wrong and no fix is needed, record the responses in an empty commit (`git commit --allow-empty`)",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("revision text lacks %q:\n%s", want, text)
