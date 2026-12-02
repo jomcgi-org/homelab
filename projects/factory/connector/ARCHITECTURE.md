@@ -326,10 +326,8 @@ required status linked to `https://<host>/invocation/<uuid>` makes the
 connector page BuildBuddy's GetLog API; each page is untrusted output. Only
 names that exist at the PR's `baseRefOid` on `main` pass. The prompt quotes
 verified names inside an untrusted evidence block, with at most 20 targets
-and 30 tests. A PR content scan (`bazel/tools/ci/pr_content_scan.py`) fails
-before the build and names no target, so the connector also passes up to
-20 of its findings: a rule from a fixed list and a path that GitHub lists
-for the PR (or a commit name), with how to fix them. A merge-queue ejection uses the same path
+and 30 tests, plus up to 20 PR content scan findings: a fixed rule name and
+a path GitHub lists for the PR (HOME-893 never saw them). A merge-queue ejection uses the same path
 and PR base, never the synthetic commit. Missing base evidence adds only
 `base_read`; GitHub credential refusals use the dispatch retry path.
 `factory_connector_ci_log_reads_total` counts invocation outcomes.
@@ -337,8 +335,6 @@ and PR base, never the synthetic commit. Missing base evidence adds only
 **Why.** HOME-15 and HOME-18 could see only a link and "Failed in 43s".
 PR #8038 added names, but code under test could print a forged label.
 [HOME-49](https://factory-plan.jomcgi.dev/factory/issue/HOME-49) requires base-tree membership as well as syntax checks.
-On 2026-12-02 HOME-893 used 12 review rounds on two PRs that failed this scan,
-because each round said only that no failing target was named.
 Only the connector mounts the read-only 1Password key `k8s-homelab/buildbuddy`.
 
 ## Human approval
