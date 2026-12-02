@@ -524,6 +524,7 @@ connector:
       # blocking findings, each waiting for a person, and a busy main spends
       # rebase rounds quickly.
       maxReviewRounds: 6
+      deferAtReviewCap: true
       maxRebaseRounds: 6
       reviewerCheck:
         name: factory review

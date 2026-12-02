@@ -631,6 +631,7 @@ def test_bindings_derive_from_repositories() -> None:
             ],
             "reviewerCheck": {"name": "semgrep", "appId": 12345},
             "maxReviewRounds": 6,
+            "deferAtReviewCap": True,
             "maxRebaseRounds": 5,
             "maxSplitRounds": 2,
         }
