@@ -198,6 +198,11 @@ func ruleName(seg string) string {
 	return seg
 }
 
+// protectedMedium identifies medium findings that must keep blocking even at the round cap.
+func protectedMedium(f Finding) bool {
+	return f.Verdict == goalNotMet || exposureFinding(f) || slices.Contains(ruleSegments(f.ID), "silent-failure")
+}
+
 // isGate reports a finding only Joe's approval of the head clears: any rule
 // segment of its ID starting with human-gate, whatever symbol follows. It
 // matches generously, since a missed gate is a merge without Joe.
@@ -744,6 +749,8 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 		switch {
 		case exposureFinding(f) && r.acknowledged[f.ID] == f.Title && f.Title != "":
 			a.Accepted = append(a.Accepted, Blocked{Finding: f, Repeated: priorByID[f.ID].ID != "", Note: "Trusted issue evidence acknowledges this exposure."})
+		case f.Severity == SeverityMedium && f.Defer && !protectedMedium(f) && reason[f.ID] == "" && reauthorizeAfter[f.ID] == 0:
+			a.Deferred = append(a.Deferred, f)
 		case f.Severity == SeverityLow && (f.Lowered != "" || f.Verdict == goalOwned):
 			a.Deferred = append(a.Deferred, f)
 		case f.Severity == SeverityLow:
@@ -877,7 +884,7 @@ const (
 func (a *Assessment) AtCap() {
 	var keep []Blocked
 	for _, b := range a.Blocking {
-		if isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
+		if protectedMedium(b.Finding) || isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
 			keep = append(keep, b)
 			continue
 		}
@@ -1095,7 +1102,7 @@ func (s *Scope) Lower(r *Report, prior []Finding, cleared []Cleared) *Report {
 	out.Findings = slices.Clone(r.Findings)
 	for i := range out.Findings {
 		f := &out.Findings[i]
-		if f.Severity != SeverityMedium || isGate(*f) || known[f.ID] ||
+		if f.Severity != SeverityMedium || isGate(*f) || protectedMedium(*f) || known[f.ID] ||
 			f.Line <= 0 || strings.TrimSpace(f.Path) == "" || !lowerable(*f) || s.touched(f.Path, f.Line) {
 			continue
 		}

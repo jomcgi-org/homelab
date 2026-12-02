@@ -148,6 +148,25 @@ func TestAssessDecidesFromSeveritiesOnly(t *testing.T) {
 	}
 }
 
+func TestMediumFollowup(t *testing.T) {
+	for _, f := range []Finding{
+		{ID: "HOME-1:goal:criterion-1", Verdict: goalNotMet},
+		{ID: "config:unverified:exposure"},
+		{ID: "write.go:silent-failure"},
+		{ID: "read.go:missing-test"},
+	} {
+		f.Severity, f.Defer = SeverityMedium, true
+		a := Assess(&Report{Findings: []Finding{f}}, nil)
+		wantDeferred := f.ID == "read.go:missing-test"
+		for round := 0; round < 2; round++ {
+			if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
+				t.Fatalf("%s round %d: %v", f.ID, round, a)
+			}
+			a.AtCap()
+		}
+	}
+}
+
 func TestNamesIDMatchesWholeIDs(t *testing.T) {
 	for _, c := range []struct {
 		text, id string
