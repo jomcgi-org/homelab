@@ -13,7 +13,10 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
-const activationFeedback = "The head commit must end with exactly one git trailer: Activation: none if nothing remains to make the issue's goal live, or Activation: <what must still happen, and its precondition>. Add the trailer and push a new head. Default-off flags and suspended schedules must be recorded here even when documented elsewhere."
+const activationFeedback = "End the head commit with exactly one Activation trailer. Use Activation: none if nothing remains to make the issue's goal live. " +
+	"Use a pending Activation: step only when the diff implements the criterion behind a switch it ships off by default, such as a disabled flag or suspended schedule. " +
+	"Name the switch, who or what turns it on, and the check to run afterward. Record the enabling precondition even when documented elsewhere. " +
+	"Unfinished implementation is never an activation step. Report each unmet \"Done when\" line in the final message. Add the trailer and push a new head."
 
 // Commit authors are not trusted instruction sources. A pending step needs an
 // independent assessment from the configured reviewer before delegation.
