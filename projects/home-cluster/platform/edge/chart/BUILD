@@ -46,11 +46,13 @@ py_test(
         ":chart",
         "//projects/home-cluster/platform/edge-admission/resources:policies.yaml",
         "//projects/home-cluster/platform/edge-tunnel/resources:route.yaml",
+        "//projects/home-cluster/platform/factory-edge/resources:cloudflared-pdb.yaml",
         "//projects/home-cluster/platform/grafana/resources:runbooks-route.yaml",
         "@multitool//tools/helm",
     ],
     env = {
         "EDGE_ADMISSION": "$(rootpath //projects/home-cluster/platform/edge-admission/resources:policies.yaml)",
+        "CLOUDFLARED_PDB": "$(rootpath //projects/home-cluster/platform/factory-edge/resources:cloudflared-pdb.yaml)",
         "EDGE_TUNNEL": "$(rootpath //projects/home-cluster/platform/edge-tunnel/resources:route.yaml)",
         "RUNBOOKS_ROUTE": "$(rootpath //projects/home-cluster/platform/grafana/resources:runbooks-route.yaml)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",

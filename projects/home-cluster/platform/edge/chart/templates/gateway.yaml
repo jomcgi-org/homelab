@@ -46,6 +46,8 @@ spec:
       envoyService:
         name: {{ .Values.proxy.serviceName }}
         type: ClusterIP
+      envoyPDB:
+        maxUnavailable: 1
       envoyDeployment:
         replicas: {{ .Values.proxy.replicas }}
         pod:

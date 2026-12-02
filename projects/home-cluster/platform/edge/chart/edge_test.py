@@ -934,3 +934,27 @@ def test_edge_access_log(docs):
             }
         ]
     }
+
+
+def test_envoy_disruption_budget(docs):
+    provider = docs["EnvoyProxy", "edge"]["spec"]["provider"]["kubernetes"]
+    assert provider["envoyPDB"] == {"maxUnavailable": 1}
+
+
+def test_cloudflared_disruption_budget():
+    platform = Path(__file__).resolve().parents[2]
+    path = Path(
+        os.environ.get(
+            "CLOUDFLARED_PDB", platform / "factory-edge/resources/cloudflared-pdb.yaml"
+        )
+    )
+    budget = yaml.safe_load(path.read_text())
+    assert budget["kind"] == "PodDisruptionBudget"
+    assert budget["metadata"]["namespace"] == "cfgate-system"
+    assert budget["spec"]["maxUnavailable"] == 1
+    assert budget["spec"]["selector"] == {
+        "matchLabels": {
+            "app.kubernetes.io/name": "cloudflared",
+            "app.kubernetes.io/instance": "factory",
+        }
+    }
