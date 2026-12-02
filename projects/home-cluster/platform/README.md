@@ -44,7 +44,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [priority](priority/) | The factory-platform PriorityClass. |
 | [pod-host-access](pod-host-access/) | Warns and audits when application pods request host access or privilege. |
 | [cloudnative-pg](cloudnative-pg/) | Postgres operator. Every database is a CNPG `Cluster`. |
-| [garage](garage/) | S3 object store, three-way replicated. Workload buckets and WAL archives. |
+| [garage](garage/) | S3 object store with two copies per object. Workload buckets and WAL archives. |
 
 ## Observability
 
