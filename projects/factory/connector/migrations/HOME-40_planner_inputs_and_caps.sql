@@ -1,3 +1,8 @@
+-- HOME-40: the connector-generated input a planner run received, such as
+-- the delivery-metrics snapshot. A retried send reuses it, and an operator
+-- can read what the planner saw. Triage keeps its own triage_snapshot.
+ALTER TABLE planner_run ADD COLUMN input_snapshot jsonb;
+
 -- HOME-40: optional proposal caps per planner schedule. A schedule that sets
 -- its caps counts only its own proposals against them. Schedules without
 -- caps keep the shared caps of 4 a day, 6 a week and 2 delegated a day, and
