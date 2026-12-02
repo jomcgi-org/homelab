@@ -44,3 +44,27 @@ for (const [status, host, expected] of [
     ),
     expected,
   );
+
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { verifiedBundle } from "./policy.mjs";
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const bytes = Buffer.from('[["index.html","YQ=="]]');
+const digest = createHash("sha256").update(bytes).digest("hex");
+const signature = sign(
+  null,
+  Buffer.from(`jomcgi-site-preview-v1 1 ${sha} ${digest}`),
+  privateKey,
+).toString("base64");
+assert.deepEqual(
+  verifiedBundle(bytes, "1", sha, signature, publicKey),
+  JSON.parse(bytes),
+);
+for (const [body, pr, head] of [
+  [Buffer.from("[]"), "1", sha],
+  [bytes, "2", sha],
+  [bytes, "1", "b".repeat(40)],
+])
+  assert.throws(
+    () => verifiedBundle(body, pr, head, signature, publicKey),
+    /unverified build/,
+  );

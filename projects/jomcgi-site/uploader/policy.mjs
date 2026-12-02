@@ -1,3 +1,4 @@
+import { createHash, verify } from "node:crypto";
 const repo = "jomcgi-org/homelab";
 
 export function trustedHead(pr, sha) {
@@ -43,4 +44,14 @@ export function accessDenied(response, team) {
   } catch {
     return false;
   }
+}
+
+export function verifiedBundle(bytes, pr, sha, signature, key) {
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const statement = Buffer.from(
+    `jomcgi-site-preview-v1 ${pr} ${sha} ${digest}`,
+  );
+  if (!verify(null, statement, key, Buffer.from(signature ?? "", "base64")))
+    throw Error("unverified build");
+  return JSON.parse(bytes);
 }
