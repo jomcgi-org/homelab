@@ -472,6 +472,31 @@ test("the sync key can restore and update only its own INTSEC finding", async ()
   expect((await createFinding(description.padEnd(50001, "x"))).status).toBe(
     400,
   );
+  // Dependabot advisories (HOME-1161) take only a strict GHSA ID.
+  for (const [key, status] of [
+    ["dependabot/GHSA-2222-3333-4444", 201],
+    ["dependabot/GHSA-aaaa-3333-4444", 400],
+    ["dependabot/GHSA-2222-3333-444", 400],
+    ["dependabot/CVE-2026-0001", 400],
+    ["dependabot/GHSA-2222-3333-4444/x", 400],
+  ] as const)
+    expect(
+      (
+        await app.handle(
+          new Request("http://localhost/projects/INTSEC/factory-semgrep", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-api-key": agent.apiKey!,
+            },
+            body: JSON.stringify({
+              finding: key,
+              description: `Semgrep finding ID: ${key}\n\nOriginal`,
+            }),
+          }),
+        )
+      ).status,
+    ).toBe(status);
   const own = await createFinding(description);
   const owned = await own.json();
   const human = await setup.issues.post(fields);

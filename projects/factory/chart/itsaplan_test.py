@@ -929,6 +929,30 @@ def test_semgrep_sync_schedule_and_token():
     )
 
 
+def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
+    name = "factory-semgrep-sync"
+    for flag, on in (([], False), (["semgrepSync.dependabot.enabled=true"], True)):
+        docs = _render(["semgrepSync.enabled=true", *flag])
+        spec = _one(docs, "CronJob", name)["spec"]["jobTemplate"]["spec"]
+        (container,) = spec["template"]["spec"]["containers"]
+        tokens = [v for v in container["env"] if v["name"] == "DEPENDABOT_TOKEN"]
+        policy = _one(docs, "CiliumNetworkPolicy", name)
+        fqdns = [
+            n["matchName"]
+            for r in policy["spec"]["egress"]
+            for n in r.get("toFQDNs", [])
+        ]
+        if on:
+            (token,) = tokens
+            assert token["valueFrom"]["secretKeyRef"] == {
+                "name": name,
+                "key": "github-token",
+            }
+            assert fqdns == ["semgrep.dev", "api.github.com"]
+        else:
+            assert tokens == [] and fqdns == ["semgrep.dev"]
+
+
 def test_semgrep_sync_key_limit_without_connector():
     docs = _render(
         [

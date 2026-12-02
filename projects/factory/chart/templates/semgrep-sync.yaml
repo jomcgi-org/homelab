@@ -1,5 +1,6 @@
 {{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled }}
 {{- $ns := .Values.itsaplan.namespace }}
+{{- $dependabot := .Values.semgrepSync.dependabot.enabled }}
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
@@ -79,6 +80,13 @@ spec:
                 - name: SEMGREP_KEY
                   valueFrom:
                     secretKeyRef: {name: factory-semgrep-sync, key: token}
+                {{- if $dependabot }}
+                # A read-only GitHub token (Dependabot alerts read) in field
+                # github-token of the same 1Password item.
+                - name: DEPENDABOT_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: factory-semgrep-sync, key: github-token}
+                {{- end }}
               volumeMounts:
                 - {name: state, mountPath: /state}
                 - {name: scripts, mountPath: /scripts, readOnly: true}
@@ -112,6 +120,9 @@ spec:
         - ports: [{port: "9093", protocol: TCP}]
     - toFQDNs:
         - matchName: semgrep.dev
+        {{- if $dependabot }}
+        - matchName: api.github.com
+        {{- end }}
       toPorts:
         - ports: [{port: "443", protocol: TCP}]
 {{- end }}
