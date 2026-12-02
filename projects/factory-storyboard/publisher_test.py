@@ -40,6 +40,18 @@ def test_private_and_security_labels_withhold_the_issue(label):
     )
 
 
+def test_rule_cases_match_the_connector():
+    """publishrule/cases.json is the connector's test too (rule_test.go), so
+    its withheld flag and this publisher agree on every case."""
+    cases = json.loads(
+        (Path(__file__).parent / "publishrule" / "cases.json").read_text()
+    )
+    assert cases
+    for case in cases:
+        issue = {"project": case["project"], "labels": case["labels"]}
+        assert public_issue(issue) is not case["withheld"], case
+
+
 def test_redaction_and_whole_turn_withholding():
     turn = dict(number=2, role="assistant", at="2026-11-18T09:00:00Z")
     complete = dict(turn, text="a@test.dev user-7", toolCalls=[], diff="secret")

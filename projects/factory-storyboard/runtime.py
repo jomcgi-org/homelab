@@ -100,11 +100,12 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
     for item in sorted(board, key=lambda row: row["identifier"]):
         if item["projectId"] != project["project"]["id"] or item.get("archivedAt"):
             continue
-        # The store holds no labels. A private or security issue stops here,
-        # before any connector read, so a newly labelled issue stops
-        # publishing on the next cycle.
+        # The publish rule (publishrule/rule.json) runs here on the board's
+        # live labels, before any connector read, so a newly labelled issue
+        # stops publishing on the next cycle. A board outside the rule's
+        # projects publishes nothing.
         if not public_issue(
-            {"project": key, "labels": [labels[i] for i in item["labelIds"]]}, {key}
+            {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
         ):
             continue
         row = delivery(cursor, key, item["id"])

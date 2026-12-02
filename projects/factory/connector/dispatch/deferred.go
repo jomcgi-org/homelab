@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory-storyboard/publishrule"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
@@ -49,6 +52,26 @@ func (e *Engine) deferProject(ctx context.Context, b Binding) error {
 	if err != nil {
 		return err
 	}
+	if err := e.BeginStatusRead(ctx, "deferred/board/"+b.Name); err != nil {
+		return err
+	}
+	issues, err := e.its.ProjectIssues(ctx, b.ItsaplanProject)
+	if err != nil {
+		return err
+	}
+	// A failed flag update is reported, and never stops deferred starts.
+	withheldErr := e.recordWithheld(ctx, b, project, issues)
+	if fatal(withheldErr) {
+		return withheldErr
+	}
+	if withheldErr != nil {
+		withheldErr = fmt.Errorf("withheld flags: %w", withheldErr)
+	}
+	return errors.Join(withheldErr, e.enqueueDeferredStarts(ctx, b, project, issues))
+}
+
+// enqueueDeferredStarts admits each due deferred issue of the board read.
+func (e *Engine) enqueueDeferredStarts(ctx context.Context, b Binding, project *itsaplan.Project, issues []itsaplan.Issue) error {
 	p := deferredStart{Binding: b.Name, ProjectKey: b.ItsaplanProject, ProjectID: project.Project.ID}
 	for _, label := range project.Labels {
 		if label.Name == "deferred" {
@@ -79,13 +102,6 @@ func (e *Engine) deferProject(ctx context.Context, b Binding) error {
 	if p.BacklogID == 0 || p.TodoID == 0 || p.DelegateID == "" {
 		return errors.New("deferred project lacks Backlog, Todo, coding agent")
 	}
-	if err := e.BeginStatusRead(ctx, "deferred/board/"+b.Name); err != nil {
-		return err
-	}
-	issues, err := e.its.ProjectIssues(ctx, b.ItsaplanProject)
-	if err != nil {
-		return err
-	}
 	today := e.cfg.Now().UTC().Format(time.DateOnly)
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		for _, issue := range issues {
@@ -100,6 +116,113 @@ func (e *Engine) deferProject(ctx context.Context, b Binding) error {
 		}
 		return nil
 	})
+}
+
+// archiveReadEvery bounds how long a label change on an archived issue
+// goes unseen.
+const archiveReadEvery = time.Hour
+
+// recordWithheld keeps each issue's storyboard withheld flag current for
+// factory-db row security (HOME-1169) from the board read. The board's flags
+// are written first, in their own transaction, so a new label is recorded
+// even when the archive read fails. The project's archived issues are then
+// read when the board no longer holds a published key, and at least hourly:
+// an archived issue keeps its flag under the reason "archived", and a key
+// in neither list, such as an issue moved to another project, is withheld
+// as "absent". An empty board read changes nothing.
+func (e *Engine) recordWithheld(ctx context.Context, b Binding, project *itsaplan.Project, board []itsaplan.Issue) error {
+	rows := withheldIssues(b.ItsaplanProject, project, board)
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return e.st.RecordIssueWithheld(ctx, tx, rows)
+	}); err != nil {
+		return err
+	}
+	keys := make([]string, len(rows))
+	for i, r := range rows {
+		keys[i] = r.Key
+	}
+	missing, err := e.st.UnseenIssueKeys(ctx, b.ItsaplanProject, keys)
+	if err != nil {
+		return err
+	}
+	now := e.cfg.Now()
+	if len(missing) == 0 && now.Sub(e.archiveReadAt[b.Name]) < archiveReadEvery {
+		return nil
+	}
+	if err := e.BeginStatusRead(ctx, "deferred/archived/"+b.Name); err != nil {
+		return err
+	}
+	archived, err := e.its.ArchivedIssues(ctx, b.ItsaplanProject)
+	if err != nil {
+		return err
+	}
+	var archivedRows []store.IssueWithheld
+	found := map[string]bool{}
+	for _, r := range withheldIssues(b.ItsaplanProject, project, archived) {
+		if !r.Withheld {
+			r.Reason = "archived"
+		}
+		found[r.Key] = true
+		archivedRows = append(archivedRows, r)
+	}
+	var absent []string
+	for _, key := range missing {
+		if !found[key] {
+			absent = append(absent, key)
+		}
+	}
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if err := e.st.RecordIssueWithheld(ctx, tx, archivedRows); err != nil {
+			return err
+		}
+		return e.st.WithholdAbsentIssues(ctx, tx, absent)
+	}); err != nil {
+		return err
+	}
+	if e.archiveReadAt == nil {
+		e.archiveReadAt = map[string]time.Time{}
+	}
+	e.archiveReadAt[b.Name] = now
+	return nil
+}
+
+var issueKey = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+
+// withheldIssues applies the storyboard's publish rule to each issue of the
+// project on its board. An unknown label ID withholds the issue, as it stops
+// the publisher's cycle.
+func withheldIssues(projectKey string, project *itsaplan.Project, issues []itsaplan.Issue) []store.IssueWithheld {
+	names := make(map[int64]string, len(project.Labels))
+	for _, label := range project.Labels {
+		names[label.ID] = label.Name
+	}
+	var rows []store.IssueWithheld
+	for _, issue := range issues {
+		key := strings.ToUpper(issue.Identifier)
+		// The store keeps only key-shaped identifiers; a row security
+		// lookup matches them as text.
+		if issue.ProjectID != project.Project.ID || !issueKey.MatchString(key) {
+			continue
+		}
+		labels := make([]string, 0, len(issue.LabelIDs))
+		unknown := false
+		for _, id := range issue.LabelIDs {
+			name, ok := names[id]
+			unknown = unknown || !ok
+			labels = append(labels, name)
+		}
+		withheld, reason := publishrule.Withheld(projectKey, labels)
+		if !withheld && unknown {
+			withheld, reason = true, "label:unknown"
+		}
+		rows = append(rows, store.IssueWithheld{
+			Key: key, ID: issue.ID, Withheld: withheld, Reason: reason,
+		})
+	}
+	return rows
 }
 
 // deliverDeferred always resends the same server-side receipt key. The API

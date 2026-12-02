@@ -208,6 +208,14 @@ var coveredByOwnSet = map[string]bool{
 	"delivery_attempt.run_id":     true,
 }
 
+// notAFactoryLink are integer columns named like a link that point at no
+// factory table: planner_run.itsaplan_run_id is itsaplan's agent run ID
+// (HOME-1169). TestEveryLinkUsesTheVisibilityPredicate checks that each has
+// no foreign key.
+var notAFactoryLink = map[string]bool{
+	"planner_run.itsaplan_run_id": true,
+}
+
 // splitTop splits s at sep where no parenthesis is open.
 func splitTop(s, sep string) []string {
 	var out []string
@@ -292,6 +300,9 @@ func unguardedLinks(t *testing.T, q querier) ([]string, int) {
 		if coveredByOwnSet[table+"."+column] && guarded(qual, "id", linkCheck[table]) {
 			continue
 		}
+		if notAFactoryLink[table+"."+column] && target == "run" {
+			continue
+		}
 		check, ok := linkCheck[target]
 		if !ok || !guarded(qual, column, check) {
 			bad = append(bad, table+"."+column+" needs the "+target+" check")
@@ -319,6 +330,14 @@ func TestEveryLinkUsesTheVisibilityPredicate(t *testing.T) {
 	bad, seen := unguardedLinks(t, db)
 	if len(bad) != 0 {
 		t.Errorf("policies that skip a visibility check: %v", bad)
+	}
+	for link := range notAFactoryLink {
+		table, column, _ := strings.Cut(link, ".")
+		if got := names(t, db, `SELECT k.conname::text FROM pg_constraint AS k
+ JOIN pg_attribute AS a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
+ WHERE k.contype = 'f' AND k.conrelid = ('public.' || $1)::regclass AND a.attname = $2`, table, column); len(got) != 0 {
+			t.Errorf("%s has foreign keys %v; it is a factory link", link, got)
+		}
 	}
 	// The links this store has today: work_item.id, turn and synced
 	// attempts; run.id, work_item_id; delivery_attempt.id, run_id;
@@ -368,15 +387,21 @@ var reviewedColumns = map[string]string{
 	"joe_decision":     "id issue_key field new_value rationale old_value guild_id channel_id message_id author_id joe_words verified_at confirmed_at proposal_message_id issue_id field_written_at state refusal attempts retries next_attempt_at proposed_at created_at applied_at note_quote_verified",
 	"merge_lesson":     "work_item_id head_sha lesson",
 	"planner_proposal": "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at",
-	"planner_schedule": "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day decay_enabled",
-	"pull_request":     "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title",
-	"repo_binding":     "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
-	"review_event":     "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id",
-	"review_verdict":   "pull_request_id head_sha number conclusion title summary completed_at",
-	"run":              "id agent_key work_item_id issue_id issue_key trigger prompt system_prompt attempt state event_attempt event_offset event_task_id event_task_base last_heartbeat_at seen_visible closed_reason created_at updated_at origin round_head_sha stopped_reason hold_reason hold_since admission_stops input_tokens cached_input_tokens output_tokens provenance_required guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class reviewer_message_id outcome_node queue_ci_fix admission_held reviewer_context_id reviewer_task_id",
-	"triage_action":    "id run_id op target args reason state_before result attempts applied_at overrides",
-	"triage_index":     "issue_key issue_id title priority status blocked_by description_sha256 size summary summary_sha256 rank refreshed_at",
-	"work_item":        "id binding_name issue_id issue_key branch agent_key kagent_namespace kagent_agent session_id session_generation epoch engineering_retries state blocked_class blocked_reason created_at updated_at review_rounds turn_attempt_id synced_attempt_id stopped_reason stopped_by stops caller_identity rebase_rounds split_rounds first_arm ci_fix_rounds escalated pr_create_check_at recuts recut_pr recut_head recut_closed granted_rounds",
+	// HOME-1169: free text is final_message (a row with it is hidden),
+	// failure (shown only as the connector's own message) and the snapshots
+	// (copies without entries that name a hidden issue; every key they
+	// still name is checked on each read).
+	"planner_run":             "run_id schedule started_at finished_at input_tokens output_tokens dropped deduplicated final_message processed itsaplan_run_id itsaplan_attempt trigger message_id context_id task_id send_started_at send_attempts heartbeat_at failure report_status reported_at report_attempts report_after session_deleted_at delete_attempts triage_snapshot named_keys input_snapshot",
+	"planner_tracker_attempt": "run_id fingerprint operation resource writer_epoch attempts last_attempt refusals",
+	"planner_schedule":        "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day decay_enabled",
+	"pull_request":            "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title",
+	"repo_binding":            "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
+	"review_event":            "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id",
+	"review_verdict":          "pull_request_id head_sha number conclusion title summary completed_at",
+	"run":                     "id agent_key work_item_id issue_id issue_key trigger prompt system_prompt attempt state event_attempt event_offset event_task_id event_task_base last_heartbeat_at seen_visible closed_reason created_at updated_at origin round_head_sha stopped_reason hold_reason hold_since admission_stops input_tokens cached_input_tokens output_tokens provenance_required guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class reviewer_message_id outcome_node queue_ci_fix admission_held reviewer_context_id reviewer_task_id",
+	"triage_action":           "id run_id op target args reason state_before result attempts applied_at overrides",
+	"triage_index":            "issue_key issue_id title priority status blocked_by description_sha256 size summary summary_sha256 rank refreshed_at",
+	"work_item":               "id binding_name issue_id issue_key branch agent_key kagent_namespace kagent_agent session_id session_generation epoch engineering_retries state blocked_class blocked_reason created_at updated_at review_rounds turn_attempt_id synced_attempt_id stopped_reason stopped_by stops caller_identity rebase_rounds split_rounds first_arm ci_fix_rounds escalated pr_create_check_at recuts recut_pr recut_head recut_closed granted_rounds",
 }
 
 // TestReadableColumnsAreReviewed is the column snapshot for factory_reader
@@ -564,5 +589,36 @@ func TestAMigrationMayDropAColumnAPolicyNames(t *testing.T) {
 	}
 	if strings.Contains(qual, "hold_reason") || !strings.Contains(qual, "closed_reason") {
 		t.Errorf("run policy after the migration = %s", qual)
+	}
+}
+
+// TestFactoryReaderReadsNoPrivateRelation covers HOME-1169's private
+// schema, which TestEveryRelationIsClassified does not list because it is
+// outside public: the withheld flags and the full planner snapshots. No
+// factory_sql login may use the schema or hold a privilege on any relation
+// in it.
+func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, login := range []string{"factory_reader", "bosun_reader", "bosun_gloves_reader"} {
+		got := names(t, db, `SELECT c.relname FROM pg_class c
+ WHERE c.relnamespace = 'factory_private'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+   AND (has_any_column_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        OR has_table_privilege($1, c.oid, 'DELETE, TRUNCATE, TRIGGER')) ORDER BY 1`, login)
+		if len(got) != 0 {
+			t.Errorf("%s holds privileges on factory_private relations %v", login, got)
+		}
+		var usage bool
+		if err := db.QueryRow(`SELECT has_schema_privilege($1, 'factory_private', 'USAGE')`, login).Scan(&usage); err != nil || usage {
+			t.Errorf("%s uses factory_private: %v, %v", login, usage, err)
+		}
+	}
+	private := names(t, db, `SELECT c.relname FROM pg_class c
+ WHERE c.relnamespace = 'factory_private'::regnamespace AND c.relkind = 'r' ORDER BY 1`)
+	if strings.Join(private, ",") != "issue_withheld,planner_snapshot" {
+		t.Errorf("factory_private tables = %v", private)
 	}
 }

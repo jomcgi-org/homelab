@@ -139,13 +139,20 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   and get no other factory-observe tool. `factory_reader` reads only the
   reviewed allowlist `factory_reader_relations`, each relation with its
   rule; it never reads itsaplan, the Discord archive, Discord requests, a
-  view, or rows of INTSEC or HUB issues or of `factory-intsec`. A row
-  policy checks every column that ties its row to an issue, a binding, a
-  namespace, an agent, a run or an attempt; a relation whose links no
-  cheap rule checks is withheld. factory-observe refuses calls unless each
-  readable embargo-policy table has the rule's restrictive SELECT policy
-  for the login (`factory_reader_policy_effective`)
+  view, `factory_private`, or rows of an issue the storyboard withholds or
+  of `factory-intsec`. The connector records each issue's withheld flag
+  from the storyboard's publish rule
+  (`projects/factory-storyboard/publishrule`); an issue with no flag is
+  withheld when it is INTSEC or HUB
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18491)).
+  A row policy checks every column that ties its row to an issue, a
+  binding, a namespace, an agent, a run or an attempt; a relation whose
+  links no cheap rule checks is withheld. factory-observe refuses calls
+  unless each readable embargo-policy table has the rule's restrictive
+  SELECT policy for the login (`factory_reader_policy_effective`)
   (`TestFactoryReaderHidesEmbargoedSecurityWork`,
+  `TestWithheldFlagFollowsTheStoryboard`,
+  `TestFactoryReaderReadsNoPrivateRelation`,
   `TestEveryLinkUsesTheVisibilityPredicate`,
   `TestFactorySQLRefusesWithoutEveryEmbargoPolicy`,
   `TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned`,
