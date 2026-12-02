@@ -22,6 +22,8 @@ spec:
         metadata:
           labels:
             app.kubernetes.io/component: warnings-producer
+            # Garage admits S3 traffic only from labelled clients.
+            factory.jomcgi.dev/garage-client: "true"
         spec:
           automountServiceAccountToken: false
           enableServiceLinks: false

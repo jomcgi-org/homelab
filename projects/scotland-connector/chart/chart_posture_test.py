@@ -464,11 +464,14 @@ def test_warning_producer_publishes_to_its_garage_claim(docs) -> None:
         assert env[key]["valueFrom"]["secretKeyRef"] == {"name": secret, "key": key}
     policy = _one(docs, "CiliumNetworkPolicy")
     labels = job["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
-    assert (
-        policy["spec"]["endpointSelector"]["matchLabels"]
-        == labels
-        == {"app.kubernetes.io/component": "warnings-producer"}
-    )
+    assert policy["spec"]["endpointSelector"]["matchLabels"] == {
+        "app.kubernetes.io/component": "warnings-producer"
+    }
+    # Garage's ingress policy admits port 3900 only from labelled clients.
+    assert labels == {
+        "app.kubernetes.io/component": "warnings-producer",
+        "factory.jomcgi.dev/garage-client": "true",
+    }
     assert policy["spec"]["egress"] == [
         {
             "toFQDNs": [{"matchName": "www.metoffice.gov.uk"}],
