@@ -89,7 +89,7 @@ them.
 ### Results
 
 TLC 2.19 (`tla2tools.jar` 1.7.4), Temurin 21, symmetry over runs and
-sessions, node-1, 2026-12-02. Every config has two epochs, two runs, two
+sessions, a shared 4-core host, 2026-12-02. Every config has two epochs, two runs, two
 sessions and two attempts a run.
 
 | Config | Bound | Expect | Distinct states | Wall time |
