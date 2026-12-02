@@ -51,6 +51,7 @@ type GitHub interface {
 	ListCheckRuns(ctx context.Context, repo, sha string, f github.CheckRunFilter) ([]github.CheckRun, error)
 	CreateCheckRun(ctx context.Context, repo string, w github.CheckRunWrite) (*github.CheckRun, error)
 	UpdateCheckRun(ctx context.Context, repo string, id int64, w github.CheckRunWrite) (*github.CheckRun, error)
+	PullRequestSizeFiles(ctx context.Context, repo string, pr github.PullRequest) ([]github.PullRequestFile, error)
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
 	PullRequestHeads(ctx context.Context, repo string, number int, f github.CheckRunFilter) (*github.HeadHistory, error)
 	PullRequestHeadsBefore(ctx context.Context, repo string, number int, f github.CheckRunFilter, before string) (*github.HeadHistory, error)
@@ -1525,18 +1526,12 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 					e.ghError(ctx, l, b, "files", err)
 					return false, false, true
 				}
-				files := comparison.Files
-				if comparison.Truncated {
-					// The live PR listing extends past the compare API's limit.
-					// It cannot establish a reusable result for these commits.
-					digest = ""
-					files, err = e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
-					if err != nil {
-						e.ghError(ctx, l, b, "files", err)
-						return false, false, true
-					}
+				size, err := e.comparisonSize(ctx, b, pr, comparison)
+				if err != nil {
+					e.ghError(ctx, l, b, "files", err)
+					return false, false, true
 				}
-				if e.requestSplit(ctx, b, pr, run, measure(b, files), l) {
+				if e.requestSplit(ctx, b, pr, run, size, l) {
 					return false, false, false
 				}
 				rec.QuotaDiff = digest
@@ -2401,6 +2396,18 @@ func (e *Engine) prComparison(ctx context.Context, b *Binding, pr github.PullReq
 	return comparison, nil
 }
 
+func (e *Engine) comparisonSize(ctx context.Context, b *Binding, pr github.PullRequest, comparison *github.CommitComparison) (DiffSize, error) {
+	files := comparison.Files
+	if comparison.Truncated {
+		full, err := e.gh.PullRequestSizeFiles(ctx, b.repo(), pr)
+		if err != nil {
+			return DiffSize{}, err
+		}
+		files = full
+	}
+	return measure(b, files), nil
+}
+
 // gather reads the PR's changed files and the previous round's state.
 func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, l *slog.Logger) (*inputs, error) {
 	files, err := e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
@@ -2420,11 +2427,9 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		return nil, err
 	}
 	base := comparison.MergeBase
-	size := measure(b, files)
-	var quotaDiff string
-	if !comparison.Truncated {
-		size = measure(b, comparison.Files)
-		quotaDiff = quotaDiffDigest(b, pr)
+	size, err := e.comparisonSize(ctx, b, pr, comparison)
+	if err != nil {
+		return nil, err
 	}
 	scopes := make(map[string]*RuleFile)
 	for _, f := range files {
@@ -2456,7 +2461,7 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 	}
 	return &inputs{
 		invariantScopes: scopes, invariantBase: base, issues: e.issueContext(ctx, b, pr, files),
-		files: files, size: size, quotaDiff: quotaDiff, gate: gate,
+		files: files, size: size, quotaDiff: quotaDiffDigest(b, pr), gate: gate,
 		prior: prior, priorHead: head, priorUnknown: unknown,
 	}, nil
 }

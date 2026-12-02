@@ -158,6 +158,10 @@ func TestExhaustedBrokerPreventsSendUntilUsable(t *testing.T) {
 func TestQuotaReadFailureWaitsWithoutSending(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)
+	// Removed files exceed the comparison limit while staying within budget.
+	for i := range github.MaxCompareFiles {
+		h.gh.prs[7].Files = append(h.gh.prs[7].Files, github.PullRequestFile{Path: fmt.Sprintf("old/%d.go", i), Status: "removed", Deletions: 10})
+	}
 	q := &fakeQuota{err: errors.New("broker unavailable")}
 	h.cfg.Quota = q
 	e, ctx, _ := h.start()
@@ -166,10 +170,15 @@ func TestQuotaReadFailureWaitsWithoutSending(t *testing.T) {
 	files := "GET /repos/" + testRepo + "/pulls/7/files"
 	check := fmt.Sprintf("PATCH /repos/%s/check-runs/%d", testRepo, h.gh.check(shaA).ID)
 	reads, writes := h.gh.countCalls(files), h.gh.countCalls(check)
+	compare := "GET /repos/" + testRepo + "/compare/base-1..." + shaA
+	comparisons, pages := h.gh.countCalls(compare), h.gh.graphqlCalls("size_files")
+	if comparisons == 0 || pages != 4 {
+		t.Fatalf("initial sizing used %d comparisons and %d file pages", comparisons, pages)
+	}
 	for range 3 {
 		e.Tick(ctx)
 	}
-	if h.gh.countCalls(files) != reads || h.gh.countCalls(check) != writes {
+	if h.gh.countCalls(compare) != comparisons || h.gh.graphqlCalls("size_files") != pages || h.gh.countCalls(files) != reads || h.gh.countCalls(check) != writes {
 		t.Fatal("unchanged quota wait repeated a file listing or check write")
 	}
 	h.gh.mu.Lock()
