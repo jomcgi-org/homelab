@@ -302,6 +302,7 @@ func run(log *slog.Logger) error {
 				MaxEngineeringRetries: *b.MaxEngineeringRetries,
 			},
 			ComplexityMap:     b.ComplexityMap,
+			CriteriaHoldFrom:  b.CriteriaHoldFrom,
 			Arms:              b.Arms,
 			Runtime:           b.Runtime,
 			Agents:            b.Agents,

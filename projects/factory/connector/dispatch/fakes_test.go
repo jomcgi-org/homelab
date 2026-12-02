@@ -70,6 +70,7 @@ type fakeItsaplan struct {
 	archived       []itsaplan.Issue
 	archivedReads  int
 	archivedErr    error
+	criteriaEditor string
 	reviewReceipts map[string]bool
 	// requestKeys maps FileRequest keys to issues; requestErr fails them.
 	requestKeys map[string]int64

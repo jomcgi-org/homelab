@@ -35,6 +35,7 @@ import (
 
 // Itsaplan is the subset of the itsaplan client dispatch uses.
 type Itsaplan interface {
+	IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error)
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
@@ -98,9 +99,10 @@ type Agent struct {
 // Binding is a repository binding, the agent keys that may deliver it and
 // its review policy.
 type Binding struct {
-	ComplexityMap provenance.ComplexityMap
-	Arms          []provenance.Arm
-	Runtime       *provenance.Runtime
+	ComplexityMap    provenance.ComplexityMap
+	CriteriaHoldFrom time.Time
+	Arms             []provenance.Arm
+	Runtime          *provenance.Runtime
 	store.Binding
 	Agents            []string
 	Review            ReviewPolicy

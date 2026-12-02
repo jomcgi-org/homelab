@@ -1152,6 +1152,7 @@
                 "type": "string",
                 "pattern": "^[A-Za-z0-9._/-]+/$"
               },
+              "criteriaHoldFrom": { "type": "string", "format": "date-time" },
               "maxEngineeringRetries": { "type": "integer", "minimum": 0 },
               "maxReviewRounds": { "type": "integer", "minimum": 0 },
               "maxRebaseRounds": { "type": "integer", "minimum": 0 },
