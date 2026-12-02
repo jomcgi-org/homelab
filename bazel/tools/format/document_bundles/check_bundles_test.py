@@ -126,6 +126,9 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
     project = checkout / "projects/sample"
     project.mkdir(parents=True)
     (project / "main.py").touch()
+    (project / "deployment.yaml").write_text(
+        "apiVersion: argoproj.io/v1alpha1\nkind: Application\n"
+    )
     subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
     subprocess.run(["git", "add", "."], cwd=checkout, check=True)
     subprocess.run(
@@ -161,6 +164,9 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
     assert missing.returncode != 0
     assert "projects/sample/README.md: missing required file" in missing.stdout
     (project / "README.md").touch()
+    include = "Includes: projects/home-cluster/platform/REVIEW.md"
+    assert f"projects/sample/REVIEW.md: missing {include}" in missing.stdout
+    (project / "REVIEW.md").write_text(include + "\n")
     subprocess.run(["git", "add", "."], cwd=checkout, check=True)
     subprocess.run(
         [
