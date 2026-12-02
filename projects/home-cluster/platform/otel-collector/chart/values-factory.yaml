@@ -102,6 +102,9 @@ logs:
     - factory-discord-operator
     - discord-explorer
     - discord-unsafe
+    - factory-intsec
+    - substrate-gvisor-fork
+    - substrate-microvm-spike
     - factory-discord-agent
     - factory-discord
     - discord-1501965852042330302

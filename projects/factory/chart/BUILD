@@ -53,6 +53,8 @@ helm_chart(
     ],
 )
 
+# The collector's worker log boundary test renders the package. The chart
+# sources would add this directory's tests to that pytest run.
 alias(
     name = "collector_test_chart",
     actual = ":chart.package",

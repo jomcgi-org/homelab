@@ -30,6 +30,7 @@ import json
 import os
 import re
 import subprocess
+import tarfile
 import time
 from pathlib import Path
 
@@ -599,18 +600,53 @@ def test_factory_renders_gateway():
     assert ("Deployment", CLUSTER) in kinds
 
 
+# WorkerPools that the platform declares outside the factory chart
+# (projects/home-cluster/platform/substrate). The factory render cannot find
+# them, so the test names them.
+PLATFORM_WORKER_NAMESPACES = {"substrate-gvisor-fork", "substrate-microvm-spike"}
+
+
+def _unstamped_tag_pins(chart: Path) -> list[str]:
+    """A PR build does not stamp chart.package, so each image tag stays the
+    "{STABLE_IMAGE_TAG}" placeholder. YAML reads that as a mapping and the
+    chart schema rejects it. Pin each such tag to a string. A stamped package
+    and the chart sources have string tags and get no pin."""
+    if not chart.is_file():
+        return []
+    with tarfile.open(chart) as archive:
+        member = archive.extractfile("factory/values.yaml")
+        assert member is not None, "package is missing values.yaml"
+        values = yaml.safe_load(member.read())
+    pins: list[str] = []
+
+    def walk(node, path):
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            here = [*path, str(key).replace(".", r"\.")]
+            if key == "tag" and isinstance(value, dict):
+                pins.extend(["--set-json", ".".join(here) + '="unstamped"'])
+            else:
+                walk(value, here)
+
+    walk(values, [])
+    return pins
+
+
 def test_factory_worker_log_boundary():
     factory = _chart_dir().parents[3] / "factory"
+    chart = Path(os.environ.get("FACTORY_CHART", factory / "chart"))
     manifests = subprocess.check_output(
         [
             os.environ.get("HELM_BIN", "helm"),
             "template",
             "factory",
-            os.environ.get("FACTORY_CHART", str(factory / "chart")),
+            str(chart),
             "--namespace",
             "kagent",
             "--values",
             os.environ.get("DEPLOY_VALUES", str(factory / "deploy/values.yaml")),
+            *_unstamped_tag_pins(chart),
         ],
         text=True,
         timeout=120,
@@ -620,7 +656,13 @@ def test_factory_worker_log_boundary():
         for doc in yaml.safe_load_all(manifests)
         if doc and doc["kind"] == "WorkerPool"
     }
-    assert namespaces
+    # Each enabled pool must appear, or an empty render would pass the test.
+    assert {
+        "factory-r-homelab",
+        "factory-r-homelab-review",
+        "factory-intsec",
+    } <= namespaces
+    namespaces |= PLATFORM_WORKER_NAMESPACES
     config = _named_collector_config(_render_overlay("values-factory"), LOGS)
     receiver = config["receivers"]["file_log"]
 
@@ -700,6 +742,9 @@ def test_factory_node_agent_pipelines():
             "factory-discord-operator",
             "discord-explorer",
             "discord-unsafe",
+            "factory-intsec",
+            "substrate-gvisor-fork",
+            "substrate-microvm-spike",
             "factory-discord-agent",
             "factory-discord",
             "discord-1501965852042330302",
