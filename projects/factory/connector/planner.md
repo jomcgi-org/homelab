@@ -77,7 +77,7 @@ SELECT reset_planner_breaker('delivery-health');
 Schedules default to the four-run stop. With per-schedule decay enabled,
 only admissions in the trailing 24 hours count toward the stop. The stored
 streak is retained, so disabling decay restores the original policy immediately.
-Migration `HOME-993_planner_decay_pilots` enabled decay for the three pilots
+Migration `HOME-1176_planner_decay_pilots` enabled decay for the three pilots
 and reset the delivery-health breaker
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
 FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours.

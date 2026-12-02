@@ -9,9 +9,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/migrations"
 )
 
-// TestDecayPilotsMigration applies HOME-993_planner_decay_pilots to synced
-// schedules whose breakers are open: decay turns on for the three pilots
-// only, and only delivery-health's streak resets (HOME-993).
+// TestDecayPilotsMigration applies HOME-1176_planner_decay_pilots to synced
+// schedules whose breakers are open, as on the live connector where
+// HOME-993_planner_decay is already applied: decay turns on for the three
+// pilots only, and only delivery-health's streak resets. The template
+// database covers a new database, where it applies first and changes nothing.
 func TestDecayPilotsMigration(t *testing.T) {
 	ctx := context.Background()
 	db, err := sql.Open("postgres", pgtest.NewDB(t))
@@ -23,7 +25,7 @@ func TestDecayPilotsMigration(t *testing.T) {
 		INSERT INTO planner_schedule(name, namespace, ceiling, min_interval, cooldown, per_run, low_yield, enabled)
 		SELECT name, 'homelab:docs', 'delegate', interval '1 hour', interval '1 day', 1, 4, true
 		FROM unnest(ARRAY['delivery-health', 'trust-drift', 'documentation-drift', 'triage']) AS name;
-		DELETE FROM schema_migrations WHERE version = 'HOME-993_planner_decay_pilots'`); err != nil {
+		DELETE FROM schema_migrations WHERE version = 'HOME-1176_planner_decay_pilots'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrations.Apply(ctx, db); err != nil {
