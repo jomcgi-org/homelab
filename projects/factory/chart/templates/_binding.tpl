@@ -27,11 +27,11 @@
 {{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (list "recall")) }}
 {{- end }}
 {{- $servers = concat $servers ($r.mcpServers | default list) }}
-{{- if and .coder $r.ciLog }}
-{{- if not (and $.Values.observe.enabled $.Values.discord.bridge.enabled ($.Values.observe.buildbuddy | default dict).enabled) }}
-{{- fail "repositories[].ciLog needs observe.enabled, discord.bridge.enabled and observe.buildbuddy.enabled" }}
-{{- end }}
-{{- /* factory-observe admits this atespace for ci_log only (CI_LOG_ATESPACES). */}}
+{{- /* factory-observe admits this atespace for ci_log only (CI_LOG_ATESPACES).
+The server is bound only where observe.yaml renders factory-observe with
+BuildBuddy; otherwise ciLog adds nothing. */}}
+{{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled ($.Values.observe.buildbuddy | default dict).enabled (include "factory.discordToolAtespaces" $ | fromJsonArray) }}
+{{- if and .coder $r.ciLog $observed }}
 {{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" (list "ci_log")) }}
 {{- end }}
 {{- $names := dict }}

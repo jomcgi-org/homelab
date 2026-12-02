@@ -3700,8 +3700,13 @@ def test_coder_reads_ci_logs_with_an_actor_jwt() -> None:
     # HOME-566: repositories[].ciLog binds factory-observe to the coder with
     # an actor JWT and the ci_log tool only; the server admits the coder's
     # atespace for ci_log alone.
-    with pytest.raises(RuntimeError, match="ciLog needs"):
-        _render(_OBSERVE + ["observe.enabled=true", "repositories[0].ciLog=true"])
+    # Without factory-observe's BuildBuddy read, ciLog binds nothing.
+    off = _render(_OBSERVE + ["observe.enabled=true", "repositories[0].ciLog=true"])
+    assert not [
+        d
+        for d in off
+        if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "observe"
+    ]
     docs = _render(
         _OBSERVE
         + [
