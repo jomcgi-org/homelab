@@ -11,7 +11,7 @@
 # If python3 is available it is used for richer per-character diagnostics.
 #
 # Usage (commit-msg hook):  check-commit-msg-ascii.sh <commit-msg-file>
-# Usage (CI, all commits):  check-commit-msg-ascii.sh --all [base-ref]
+# Usage (CI, all commits):  check-commit-msg-ascii.sh --all [base-ref] [head-ref]
 #
 # Exit 0: all clear
 # Exit 1: non-ASCII characters detected in a commit title
@@ -53,7 +53,7 @@ explain_chars() {
 	local text="$1"
 	command -v python3 >/dev/null 2>&1 || return 0
 
-	printf '%s' "$text" | python3 - <<-'PYEOF'
+	python3 - "$text" <<-'PYEOF'
 		import sys, unicodedata
 
 		HINTS = {
@@ -73,7 +73,7 @@ explain_chars() {
 		    '\u200b': "zero-width space — remove it",
 		}
 
-		text = sys.stdin.read()
+		text = sys.argv[1]
 		seen = set()
 		for c in text:
 		    if ord(c) <= 127 or c in seen:
@@ -148,7 +148,7 @@ if [[ "${1-}" == "--all" ]]; then
 	# CI workspaces are often recycled; a stale origin/main makes
 	# "BASE_REF..HEAD" walk back into commits that are already on main
 	# (e.g. a docs commit merged just before this branch was pushed).
-	if [[ "$BASE_REF" == */* ]]; then
+	if [[ $# -lt 3 && "$BASE_REF" == */* ]]; then
 		_remote="${BASE_REF%%/*}"
 		_branch="${BASE_REF#*/}"
 		git fetch "$_remote" "$_branch" 2>/dev/null || true
@@ -159,9 +159,14 @@ if [[ "${1-}" == "--all" ]]; then
 	# unique to this PR.  "BASE_REF..HEAD" alone can stray into commits
 	# that have since landed on main when origin/main was stale at fetch
 	# time; merge-base pins the lower bound to the actual fork point.
-	_merge_base=$(git merge-base HEAD "${BASE_REF}" 2>/dev/null || true)
-	_range="${_merge_base:-${BASE_REF}}..HEAD"
-	unset _merge_base
+	if [[ $# -ge 3 ]]; then
+		# The shared ratchet runner already resolved the base.
+		_range="$2..$3"
+	else
+		_merge_base=$(git merge-base HEAD "${BASE_REF}" 2>/dev/null || true)
+		_range="${_merge_base:-${BASE_REF}}..HEAD"
+		unset _merge_base
+	fi
 
 	echo "Checking commit titles for non-ASCII characters (commits since ${BASE_REF})..."
 
@@ -176,6 +181,7 @@ if [[ "${1-}" == "--all" ]]; then
 		subject=$(git log -1 --format="%s" "$hash")
 		short="${hash:0:8}"
 		if ! check_message "$subject" "commit ${short} title"; then
+			echo "Reword commit ${short} to use an ASCII title. Adding a new commit leaves the original title in history."
 			FAILED=1
 		fi
 	done <<<"$COMMITS"
@@ -190,7 +196,7 @@ else
 	MSG_FILE="${1:-}"
 	if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
 		echo "Usage: $0 <commit-msg-file>" >&2
-		echo "       $0 --all [base-ref]" >&2
+		echo "       $0 --all [base-ref] [head-ref]" >&2
 		exit 1
 	fi
 

@@ -8,6 +8,8 @@ tmp="$(mktemp -d "${TEST_TMPDIR:-/tmp}/shared-runners.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/work/bazel/tools/ci" "$tmp/bin"
 cp "$tools/ratchets.sh" "$tools/local-affected-test.sh" "$tmp/work/bazel/tools/ci/"
+mkdir -p "$tmp/work/bazel/tools/git"
+printf '[[ "$*" == "--all frozen-base HEAD" ]]\n' >"$tmp/work/bazel/tools/git/check-commit-msg-ascii.sh"
 awk '
     /base_ref="origin\/\$\{GIT_REPO_DEFAULT_BRANCH/ { capture=1 }
     /commit_format_drift\(\)/ { capture=0 }

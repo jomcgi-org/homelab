@@ -9,6 +9,7 @@ Root merge authority applies throughout these procedures.
 ci              # lint changed files + selective regen + remote Linux test
 ci lint         # format only files changed vs origin/main
 ci regen        # generators only, and only when inputs changed
+ci ratchet      # check branch commit titles, chart versions and source patterns
 ci test         # affected tests on one hosted Linux runner
 ci test -- //...  # explicit full-suite escape hatch
 
