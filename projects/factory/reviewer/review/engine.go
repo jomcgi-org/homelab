@@ -1520,10 +1520,21 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 			l := e.prLog(b, pr)
 			digest := quotaDiffDigest(b, pr)
 			if digest == "" || rec.QuotaDiff != digest {
-				files, err := e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
+				comparison, err := e.prComparison(ctx, b, pr)
 				if err != nil {
 					e.ghError(ctx, l, b, "files", err)
 					return false, false, true
+				}
+				files := comparison.Files
+				if comparison.Truncated {
+					// The live PR listing extends past the compare API's limit.
+					// It cannot establish a reusable result for these commits.
+					digest = ""
+					files, err = e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
+					if err != nil {
+						e.ghError(ctx, l, b, "files", err)
+						return false, false, true
+					}
 				}
 				if e.requestSplit(ctx, b, pr, run, measure(b, files), l) {
 					return false, false, false
@@ -1764,7 +1775,7 @@ func quotaDiffDigest(b *Binding, pr github.PullRequest) string {
 	if pr.HeadSHA == "" || pr.BaseSHA == "" {
 		return ""
 	}
-	inputs := fmt.Sprintf("%d %q %q %q %d %d %q", pr.Number, pr.HeadSHA, pr.BaseRef, pr.BaseSHA, b.MaxDiffLines, b.MaxDiffFiles, b.GeneratedPaths)
+	inputs := fmt.Sprintf("compare %d %q %q %q %d %d %q", pr.Number, pr.HeadSHA, pr.BaseRef, pr.BaseSHA, b.MaxDiffLines, b.MaxDiffFiles, b.GeneratedPaths)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(inputs)))
 }
 
@@ -1812,6 +1823,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 
 // inputs are what a review is judged with, read before its task is sent.
 type inputs struct {
+	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string
 	issues          *IssueContext
@@ -2050,7 +2062,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 					codeExit = "split_requested"
 					return
 				}
-				rec.QuotaDiff = quotaDiffDigest(b, pr)
+				rec.QuotaDiff = in.quotaDiff
 			}
 		}
 		if b.ItsaplanProject != "" && len(in.issues.Pending) > 0 {
@@ -2374,19 +2386,19 @@ func (e *Engine) sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-// invariantMergeBase resolves the common ancestor of the PR snapshot's two commits.
-func (e *Engine) invariantMergeBase(ctx context.Context, b *Binding, pr github.PullRequest) (string, error) {
+// prComparison reads the diff between the two commits observed in the PR snapshot.
+func (e *Engine) prComparison(ctx context.Context, b *Binding, pr github.PullRequest) (*github.CommitComparison, error) {
 	if pr.BaseSHA == "" || pr.HeadSHA == "" {
-		return "", errors.New("missing pull request commit for invariant policy")
+		return nil, errors.New("missing pull request commit for invariant policy")
 	}
 	comparison, err := e.gh.CompareCommits(ctx, b.repo(), pr.BaseSHA, pr.HeadSHA)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if comparison.MergeBase == "" {
-		return "", errors.New("comparison missing merge base for invariant policy")
+		return nil, errors.New("comparison missing merge base for invariant policy")
 	}
-	return comparison.MergeBase, nil
+	return comparison, nil
 }
 
 // gather reads the PR's changed files and the previous round's state.
@@ -2403,9 +2415,16 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 	if unknown != "" {
 		l.WarnContext(ctx, "previous review state is incomplete; retaining the hold and asking for a full review", "reason", unknown)
 	}
-	base, err := e.invariantMergeBase(ctx, b, pr)
+	comparison, err := e.prComparison(ctx, b, pr)
 	if err != nil {
 		return nil, err
+	}
+	base := comparison.MergeBase
+	size := measure(b, files)
+	var quotaDiff string
+	if !comparison.Truncated {
+		size = measure(b, comparison.Files)
+		quotaDiff = quotaDiffDigest(b, pr)
 	}
 	scopes := make(map[string]*RuleFile)
 	for _, f := range files {
@@ -2437,7 +2456,7 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 	}
 	return &inputs{
 		invariantScopes: scopes, invariantBase: base, issues: e.issueContext(ctx, b, pr, files),
-		files: files, size: measure(b, files), gate: gate,
+		files: files, size: size, quotaDiff: quotaDiff, gate: gate,
 		prior: prior, priorHead: head, priorUnknown: unknown,
 	}, nil
 }
@@ -3825,9 +3844,10 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	}
 	// Recompute the path decision against current base policy before trusting a saved pass.
 	const policyWait = "Waiting for invariant policy"
-	base, err := e.invariantMergeBase(ctx, b, pr)
+	comparison, err := e.prComparison(ctx, b, pr)
 	pathsChanged := false
-	if err == nil && st.InvariantBase != base {
+	if err == nil && st.InvariantBase != comparison.MergeBase {
+		base := comparison.MergeBase
 		var policy invariantPolicy
 		policy, err = loadInvariantPolicy(ctx, e.gh, b.repo(), base)
 		var files []github.PullRequestFile

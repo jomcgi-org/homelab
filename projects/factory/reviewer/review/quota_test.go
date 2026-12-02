@@ -176,7 +176,7 @@ func TestQuotaReadFailureWaitsWithoutSending(t *testing.T) {
 	h.gh.baseHead = "base-2"
 	h.gh.mu.Unlock()
 	e.Tick(ctx)
-	if h.gh.countCalls(files) != reads+1 {
+	if h.gh.countCalls("GET /repos/"+testRepo+"/compare/base-2..."+shaA) != 1 {
 		t.Fatal("changed base did not trigger a fresh size check")
 	}
 	snapshot := e.QueueSnapshot()
@@ -271,11 +271,29 @@ func TestOversizedDiffSplitsWhileQuotaExhausted(t *testing.T) {
 	}
 }
 
+// The live PR files may belong to a transient force-push. The pinned
+// comparison still identifies the oversized revision that the poll saw.
+func TestQuotaSplitUsesPolledRevision(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	h.cfg.Quota = &fakeQuota{reading: github.QuotaReading{Exhausted: true}}
+	h.gh.compares = map[string]map[string]any{
+		"base-1..." + shaA: {"merge_base_commit": map[string]string{"sha": "base-1"}, "files": []github.PullRequestFile{{Path: "large.go", Status: "modified", Additions: 501}}},
+	}
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	eventually(t, "split pinned revision", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Title == "Split this PR"
+	})
+}
+
 func TestQuotaWaitReleasesWorkerWhenDiffUnreadable(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)
 	h.cfg.Quota = &fakeQuota{reading: github.QuotaReading{Exhausted: true}}
 	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7/files", 502)
+	h.gh.failWith("GET /repos/"+testRepo+"/compare/base-1..."+shaA, 502)
 	e, ctx, _ := h.start()
 	e.Tick(ctx)
 	rec := waitForQuotaCheck(t, h)
