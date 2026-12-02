@@ -208,6 +208,9 @@ type Binding struct {
 	KagentAgent           string   `yaml:"kagentAgent"`
 	MaxEngineeringRetries *int     `yaml:"maxEngineeringRetries"`
 
+	// A zero cutoff disables the hold. Keep the activation timestamp stable across restarts.
+	CriteriaHoldFrom time.Time `yaml:"criteriaHoldFrom"`
+
 	// Review policy: who and what the connector trusts on the binding's PRs.
 	TrustedReviewers []string `yaml:"trustedReviewers"`
 	RequiredChecks   []Check  `yaml:"requiredChecks"`

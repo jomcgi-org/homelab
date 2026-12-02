@@ -66,6 +66,15 @@ Argo CD installs the factory chart with the homelab binding in `deploy/values.ya
 
 Before removing the Git values source in #7909, render both the published cutover chart and its rollback target with each archive’s own `values-homelab.yaml`. A release without the bundled file cannot render after the switch.
 
+A binding can hold new coder claims until the issue description contains a
+countable Done when list. After the hold policy is approved, set
+`connector.bindings.<name>.criteriaHoldFrom` to the UTC activation timestamp.
+The connector checks claims at or after that timestamp using the reviewer's
+parser and verifies the description editor against itsaplan history. Recorded
+activation follow-ups and planner filings bypass this check. Removing the
+setting releases criteria holds at the next admission poll subject to the
+other admission checks. Existing tracker comments and run journals persist.
+
 **Repository bindings.** kagent runs an Agent's actors in the atespace
 named after its namespace, so the binding namespace is also the atespace that
 Substrate's credential provider grants. A Harness needs a Substrate
