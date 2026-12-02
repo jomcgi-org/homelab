@@ -273,6 +273,23 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	if cmp.AheadBy == 0 {
 		e.m.PullRequests.WithLabelValues("no_commits").Inc()
+		awaits, err := e.st.AwaitsActivation(ctx, wi.IssueID)
+		if err != nil {
+			return nil, err
+		}
+		if awaits {
+			// An activation follow-up observes live state and needs no PR. Its
+			// tracker completion completes the parent, so it must not stop.
+			return nil, e.st.Tx(ctx, func(tx *sql.Tx) error {
+				if err := e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/no-commits/%d/%d", wi.ID, a.ID), 0, "",
+					commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
+						"The factory's turn on %s finished without commits on %s ahead of %s, so there is no pull request yet.",
+						wi.IssueKey, wi.Branch, b.BaseBranch)}); err != nil {
+					return err
+				}
+				return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
+			})
+		}
 		return nil, e.stopWithoutPR(ctx, wi, a.ID, fmt.Sprintf(
 			"its turn finished without commits on %s ahead of %s, so no pull request opened",
 			wi.Branch, b.BaseBranch))
