@@ -146,6 +146,16 @@ func TestAuthorizationRulesReportAndOthersBlock(t *testing.T) {
 		Name: Name, Mode: detect.ModeEnforce, FailureMode: detect.FailDeny,
 		Limits: detect.Limits{MaxInputBytes: 512 << 10, Deadline: 5 * time.Second},
 	})
+	const placeholder = "Authorization: Bearer kagent-credential-injected"
+	if v := h.Scan(context.Background(), detect.Input{Bytes: []byte(placeholder)}); v.Deny || len(v.Findings) != 0 {
+		t.Errorf("kagent placeholder: want no finding or denial, got %s", v)
+	}
+	for _, header := range []string{placeholder + "X", "Authorization: Basic factory-placeholder\n" + placeholder + "X"} {
+		v := h.Scan(context.Background(), detect.Input{Bytes: []byte(header)})
+		if len(v.Findings) != 1 || v.Findings[0].RuleID != "egress-authorization-bearer" {
+			t.Errorf("extended token: want one bearer finding, got %s", v)
+		}
+	}
 	byName := map[string]detecttest.Sample{}
 	for _, s := range detecttest.Corpus(20261124) {
 		byName[s.Name] = s
