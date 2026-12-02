@@ -159,7 +159,7 @@ is unavailable. Separating numerical geometry, hourly sample support and night
 suitability preserves that distinction without extending producers or fetching
 another forecast.
 
-**Why.** Light reuses plan's browser and Cloudflare cache headers, with a
+**Why.** With warning screening off, light reuses plan's browser and Cloudflare cache headers, with a
 snapshot-version, as-of-hour, freshness-state and canonical-query ETag.
 Night explanations use the as-of hour; exact site expiry is included in the
 ETag even when it falls inside that hour. Forecast-backed support can change
@@ -259,7 +259,7 @@ the wide question, and a check is the close look.
 
 **Why.** `check` is a POST with a JSON body over REST because its input is a
 list of items. Its answers are not cached (`no-store`); `plan`, the open
-question an assistant asks first, is a GET and caches at the edge. A CORS
+question an assistant asks first, is a GET and permits edge caching under the conditions below. A CORS
 preflight answer lets browser callers POST.
 
 **Why.** No live weather call: every answer comes from the in-memory
@@ -595,7 +595,9 @@ radius, and can search for anything obscure. A gazetteer here would be a
 dataset to license and maintain, and the 50-place seed it replaced answered
 "Skye" with nothing, which reads to a model as "not covered".
 
-plan answers carry `Cache-Control: public, max-age=60, s-maxage=600,
+With warning screening on, successful plan and light answers send `no-store` in both
+cache headers and skip ETag validation. Walk plans do the same whenever the
+roadworks feed is enabled. Other successful plan and light answers carry `Cache-Control: public, max-age=60, s-maxage=600,
 stale-while-revalidate=3600, stale-if-error=86400` plus
 `Cloudflare-CDN-Cache-Control: public, max-age=600, stale-while-revalidate=3600,
 stale-if-error=86400`, and a strong ETag over the dataset version, the as-of
@@ -684,7 +686,7 @@ grid before the moon added about 13%), so the full assistant MCP budget across b
 400 requests a second on average, is a fraction of one core; a burst of the
 whole minute's budget queues briefly rather than failing. The ceiling is the shared
 hub (one core node, two Envoy replicas, the tunnel), not this service, and
-REST answers are edge-cached; MCP calls are POSTs and always reach the
+cacheable REST answers can be served at the edge; MCP calls are POSTs and always reach the
 origin.
 
 **Why.** The pods hold no state and start in seconds, so the cheapest
