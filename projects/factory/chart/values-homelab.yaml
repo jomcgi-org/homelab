@@ -902,13 +902,14 @@ edge:
 # The weekly INTSEC audit (HOME-235, chart templates/intsec-audit.yaml):
 # Mondays 04:17 UTC, Mythos through the broker, egress to github.com only,
 # findings to INTSEC as homelab-intsec. The image is the Claude+mandoline
-# harness from #9142's merge (8f341454c1), on the fork claude-harness with
-# Claude Code 2.1.329 (Mythos 5-2 needs >= 2.1.290). It holds Python, Go
+# harness from #9259's merge (9e1f5d4699), on the fork claude-harness with
+# Claude Code 2.1.329 (Mythos 5-2 needs >= 2.1.290) from jomcgi-org/kagent#17,
+# which logs the cause of a failed Claude result. It holds Python, Go
 # 1.26.0 and the Go module proxy for go.sum. Rebuild and bump it when go.sum
 # changes: the run comment flags a stale image.
 intsecAudit:
   enabled: true
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:2f25f1a3ed3321ae228eb0985fefa7940c348d64d5335aca61357c7545283990 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:dce7ab6c6285534b4cdbbbf06dcbde1fea7d9ed644ba709ace0aa09d39d890b0 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The daily INTSEC triage (HOME-86, chart templates/intsec-triage.yaml):
 # 05:41 UTC, Mythos on the audit's image and namespace. Real findings become
