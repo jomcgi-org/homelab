@@ -1480,7 +1480,7 @@ func TestPullRequestHeadsChunkEdges(t *testing.T) {
 		for i := from; i < from+headsChunk; i++ {
 			nodes = append(nodes, fmt.Sprintf(`{"__typename":"PullRequestCommit","commit":{"oid":"s%d"}}`, i))
 		}
-		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasPreviousPage":true,"startCursor":"c%d"},"nodes":[%s]}}}}}`, from, strings.Join(nodes, ","))
+		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":"head-first","timelineItems":{"pageInfo":{"hasPreviousPage":true,"startCursor":"c%d"},"nodes":[%s]}}}}}`, from, strings.Join(nodes, ","))
 	}
 	older := `{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasPreviousPage":false,"startCursor":"c1"},"nodes":[
 		{"__typename":"HeadRefForcePushedEvent","beforeCommit":{"oid":"gone","checkSuites":{"pageInfo":{"hasNextPage":true},"nodes":[]}},"afterCommit":{"oid":"s1"}}]}}}}}`
@@ -1529,6 +1529,10 @@ func TestPullRequestHeadsChunkEdges(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.want) || h.Heads[len(h.Heads)-headsChunk].SHA != "s2" || h.StartCursor != tc.cursor || h.Truncated != tc.truncated {
 				t.Fatalf("heads %v, cursor %q, truncated %v", h.Heads, h.StartCursor, h.Truncated)
+			}
+			// Older chunks carry no head here: HeadSHA stays the first chunk's.
+			if h.HeadSHA != "head-first" {
+				t.Fatalf("HeadSHA = %q, want the first chunk's head", h.HeadSHA)
 			}
 		})
 	}
