@@ -83,11 +83,13 @@ spec:
   endpointSelector:
     matchLabels: {app.kubernetes.io/name: factory-github-receiver}
   ingress:
+    # Only the edge proxy, which admits POST to the webhook path from
+    # GitHub's hook ranges (projects/home-cluster/platform/edge/chart/templates/github-hooks-route.yaml).
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: cfgate-system
-            app.kubernetes.io/name: cloudflared
-            app.kubernetes.io/managed-by: cfgate
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
   egress:
     - toEndpoints:

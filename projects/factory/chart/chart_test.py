@@ -4137,6 +4137,36 @@ def test_github_receiver_projects_only_webhook_secret():
     assert [m["mountPath"] for m in mounts] == ["/etc/factory-github-webhook"]
 
 
+def test_github_receiver_admits_only_the_edge_proxy():
+    # The public route (HOME-1096) reaches the receiver through the edge
+    # proxy, which checks method, path and GitHub's source ranges. Both item
+    # keys are set so the test holds before and after the repository-webhook
+    # switch (#9312).
+    docs = _render(
+        [
+            "githubReceiver.enabled=true",
+            "githubReceiver.reviewSigningItem=example",
+            "githubReceiver.webhookItem=example",
+            "string:githubReceiver.repositoryIds[0]=123",
+        ]
+    )
+    policy = _one(docs, "CiliumNetworkPolicy", "factory-github-receiver")
+    assert policy["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
 def test_github_receiver_prints_repository_ids_as_integers(tmp_path: Path):
     # A values file gives Helm a bare number as a float64, which join would
     # print as 8.47803371e+08 and the receiver would refuse.
