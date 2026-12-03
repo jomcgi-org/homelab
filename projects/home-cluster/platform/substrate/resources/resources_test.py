@@ -80,7 +80,9 @@ def test_worker_certificates_use_p384() -> None:
     controller = _one(_docs(), "Deployment", "ate-controller")["spec"]["template"][
         "spec"
     ]
-    (container,) = [c for c in controller["containers"] if c["name"] == "ate-controller"]
+    (container,) = [
+        c for c in controller["containers"] if c["name"] == "ate-controller"
+    ]
     assert [
         arg
         for arg in container["args"]
