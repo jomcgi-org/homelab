@@ -293,9 +293,66 @@ func run(log *slog.Logger) error {
 		}()
 		defer pin.Close()
 	}
+	if snap := openETagSnapshot(); snap != nil {
+		restoreETags(ctx, snap, etags, log)
+		saved := make(chan struct{})
+		go func() { defer close(saved); keepETags(ctx, snap, etags, log) }()
+		defer func() { <-saved }()
+	}
 	log.Info("reviewer started", "bindings", names, "check", cfg.CheckName, "app_id", cfg.AppID, "comment_author", cfg.CommentAuthor,
 		"concurrency", cfg.Concurrency, "poll", time.Duration(cfg.Intervals.Poll).String())
 	return eng.Run(ctx, time.Duration(cfg.Intervals.Poll))
+}
+
+// openETagSnapshot keeps the GitHub ETag cache in the goal audit bucket
+// when the reviewer has its key (HOME-1411): a restart then revalidates
+// its reads (304s are free) instead of reading about 700 paths cold.
+func openETagSnapshot() *review.ETagSnapshot {
+	switch os.Getenv("FACTORY_REVIEWER_GOAL_AUDIT") {
+	case "bucket", "mirror":
+		return review.OpenBucketETagSnapshot(goalAuditKeyDir())
+	}
+	return nil
+}
+
+// restoreETags loads the last snapshot. The bucket never stops a start: a
+// slow or failed read starts with an empty cache.
+func restoreETags(ctx context.Context, snap *review.ETagSnapshot, etags *github.ETagCache, log *slog.Logger) {
+	lctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	entries, err := snap.Load(lctx)
+	if err != nil {
+		log.Warn("github etag cache not restored", "error", err)
+		return
+	}
+	log.Info("github etag cache restored", "entries", etags.Restore(entries))
+}
+
+// keepETags saves the cache every 10 minutes and once on shutdown, while
+// the reviews drain, so a rollout's next process starts warm.
+func keepETags(ctx context.Context, snap *review.ETagSnapshot, etags *github.ETagCache, log *slog.Logger) {
+	save := func(final bool) {
+		sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		kept, err := snap.Save(sctx, etags.Entries())
+		switch {
+		case err != nil:
+			log.Warn("github etag cache not saved", "error", err)
+		case final:
+			log.Info("github etag cache saved", "entries", kept)
+		}
+	}
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			save(true)
+			return
+		case <-t.C:
+			save(false)
+		}
+	}
 }
 
 // goalAuditStore is every goal audit store's surface the reviewer uses.
