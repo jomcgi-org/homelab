@@ -524,7 +524,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		options = append(options, day.Walks...)
 	}
 	hillMeta(&meta, wk, options)
-	parts := []string{"plan-v4", meta.DataVersion, meta.AsOf, canonical(q)}
+	parts := []string{"plan-v5", meta.DataVersion, meta.AsOf, canonical(q)}
 	if wk != nil && s.RoadworksData != nil {
 		parts = append(parts, roads.Validator(now))
 	}

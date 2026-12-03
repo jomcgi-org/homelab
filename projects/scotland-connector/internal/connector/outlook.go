@@ -115,7 +115,7 @@ func (s *Service) Outlook(p LightParams) (*Envelope, error) {
 	if res.SiteID != "" {
 		meta.Sources = append(meta.Sources, sourceFalchi)
 	}
-	return &Envelope{Data: res, Meta: meta, ETag: etag("outlook-v2", meta.DataVersion, meta.AsOf, canonical(q)), Results: len(res.Months)}, nil
+	return &Envelope{Data: res, Meta: meta, ETag: etag("outlook-v3", meta.DataVersion, meta.AsOf, canonical(q)), Results: len(res.Months)}, nil
 }
 
 func (res *outlookResult) rankMonths(site *stars.Site, from, to time.Time) {
