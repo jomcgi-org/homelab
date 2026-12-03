@@ -219,3 +219,53 @@ func TestPushContinuity(t *testing.T) {
 	push(3, "a", "b")
 	check("c", true)
 }
+
+// A CI run sends a burst of check and status events at once. GitHub does not
+// retry a failed delivery, so a burst that stays under the memory budget
+// must be stored in full.
+func TestBurstIsStored(t *testing.T) {
+	const body = "{\"repository\":{\"id\":9},\"state\":\"success\",\"context\":\"ci\",\"id\":6,\"sender\":{\"login\":\"checks\"},\"sha\":\"abcdefabcdefabcdefabcdefabcdefabcdefabcd\"}"
+	secret := []byte("test")
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(body))
+	signed := fmt.Sprintf("sha256=%x", mac.Sum(nil))
+	var mu sync.Mutex
+	stored, inside, peak := 0, 0, 0
+	h := receiver(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error {
+		mu.Lock()
+		inside++
+		peak = max(peak, inside)
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		inside--
+		stored++
+		mu.Unlock()
+		return nil
+	})
+	const burst = 64
+	codes := make([]int, burst)
+	var wg sync.WaitGroup
+	for i := range burst {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
+			req.Header.Set("X-Hub-Signature-256", signed)
+			req.Header.Set("X-GitHub-Delivery", fmt.Sprintf("00000000-0000-0000-0000-%012d", i))
+			req.Header.Set("X-GitHub-Event", "status")
+			w := httptest.NewRecorder()
+			h(w, req)
+			codes[i] = w.Code
+		}()
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != 204 {
+			t.Fatalf("delivery %d: status %d", i, code)
+		}
+	}
+	if stored != burst || peak < 4 {
+		t.Fatalf("stored %d of %d, peak concurrency %d", stored, burst, peak)
+	}
+}

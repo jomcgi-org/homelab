@@ -18,9 +18,19 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"golang.org/x/sync/semaphore"
 )
 
 const limit = 25 << 20
+
+// budget bounds the request bytes held at once. GitHub sends a burst of
+// check and status events for each CI run and does not retry a failed
+// delivery, so a request waits up to wait for room instead of failing.
+// Most payloads are under 100 KiB, so 512 MiB admits hundreds at once.
+const (
+	budget = 512 << 20
+	wait   = 5 * time.Second
+)
 
 var (
 	guid = regexp.MustCompile("^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$")
@@ -145,7 +155,7 @@ type saveFunc func(context.Context, int64, string, int64, string, fact) error
 
 func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFunc {
 	// Bound aggregate memory as well as the bytes read from each request.
-	slots := make(chan struct{}, 3)
+	held := semaphore.NewWeighted(budget)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/webhooks/github" || r.Method != "POST" {
 			w.WriteHeader(404)
@@ -155,13 +165,18 @@ func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFu
 			w.WriteHeader(413)
 			return
 		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
+		size := r.ContentLength
+		if size <= 0 {
+			size = limit
+		}
+		admit, cancel := context.WithTimeout(r.Context(), wait)
+		err := held.Acquire(admit, size)
+		cancel()
+		if err != nil {
 			w.WriteHeader(503)
 			return
 		}
+		defer held.Release(size)
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			var size *http.MaxBytesError
@@ -297,7 +312,9 @@ func main() {
 	if err != nil {
 		log.Fatal("database configuration failed")
 	}
-	db.SetMaxOpenConns(4)
+	// Saves serialize on one advisory lock; spare connections let a burst
+	// queue there instead of in the HTTP handlers.
+	db.SetMaxOpenConns(16)
 	server := http.Server{Addr: ":8080", Handler: receiver(secret, repos, store(db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
