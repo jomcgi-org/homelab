@@ -1,3 +1,4 @@
+import { LIMITS } from "./filters";
 import {
   act,
   fireEvent,
@@ -31,10 +32,11 @@ const advance = async (age: number, elapsed = age) => {
   vi.mocked(Date.now).mockReturnValue(FIXTURE_NOW + age);
   await act(() => vi.advanceTimersByTimeAsync(elapsed));
 };
-const near = () =>
-  screen.getByRole("combobox", { name: "Near" }) as HTMLSelectElement;
-const chooseNear = (value: string) =>
-  fireEvent.change(near(), { target: { value } });
+const near = () => screen.getByRole("button", { name: /^Near ·/ });
+const chooseNear = (label: string) => {
+  if (near().getAttribute("aria-expanded") !== "true") fireEvent.click(near());
+  fireEvent.click(screen.getByRole("button", { name: label }));
+};
 const getLocation = () => {
   const request = vi.fn();
   vi.stubGlobal("navigator", {
@@ -103,7 +105,7 @@ it("opens a shared page link without a click, restores its walk and filters, sho
   ).toBe(FIXTURE_WALK.url);
   expect(screen.getByRole("columnheader", { name: "Rain" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Mon 15 Jun" })).toBeTruthy();
-  expect(near().value).toBe("loch-lomond");
+  expect(near().textContent).toContain("Loch Lomond");
   fireEvent.click(screen.getByRole("button", { name: "Limits" }));
   expect(input("Max duration (h)").value).toBe("6");
   expect(container.querySelector("[style]")).toBeNull();
@@ -120,6 +122,19 @@ it("opens a shared page link without a click, restores its walk and filters, sho
   expect(screen.getByText(/No walks match/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Reset" }));
   expect(button()).toBeTruthy();
+});
+it("writes every limit verbatim on change and removes cleared limits", async () => {
+  mockData();
+  visit("?keep=yes");
+  mount();
+  await screen.findByRole("button", { name: FIXTURE_WALK.name });
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+  for (const [key, label] of LIMITS) {
+    fireEvent.change(input(label), { target: { value: "1.50" } });
+    expect(new URLSearchParams(window.location.search).get(key)).toBe("1.50");
+    fireEvent.change(input(label), { target: { value: "" } });
+    expect(window.location.search).toBe("?keep=yes");
+  }
 });
 it("keeps the last forecast through failed refreshes and rolls away elapsed hours", async () => {
   const fetch = mockData();
@@ -182,9 +197,9 @@ it.each(["denied", "missing"])(
           : "Geolocation not available",
       ),
     );
-    expect(near().value).toBe("");
+    expect(near().textContent).toContain("Anywhere");
     expect(new URLSearchParams(window.location.search).has("near")).toBe(false);
-    chooseNear("loch-lomond");
+    chooseNear("Loch Lomond");
     expect(activeAlerts()).toEqual([]);
   },
 );
@@ -261,14 +276,14 @@ it("ignores a location callback after the reader changes region", async () => {
   const location = getLocation();
   mount();
   await screen.findByRole("button", { name: FIXTURE_WALK.name });
-  chooseNear("__me__");
+  chooseNear("My location");
   expect(button()).toBeNull();
-  chooseNear("loch-lomond");
+  chooseNear("Loch Lomond");
   act(() => {
     location.succeed(0, 0);
     location.fail();
   });
-  expect(near().value).toBe("loch-lomond");
+  expect(near().textContent).toContain("Loch Lomond");
   expect(button()).toBeTruthy();
   expect(activeAlerts()).toEqual([]);
 });
