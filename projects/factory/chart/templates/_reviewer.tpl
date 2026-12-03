@@ -93,6 +93,9 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- with $c.commentAuthor }}
 {{- $_ := set $config "commentAuthor" . }}
 {{- end }}
+{{- if $c.modelChecks }}
+{{- $_ := set $config "modelChecks" true }}
+{{- end }}
 {{- if $c.reuseUnchangedTree }}
 {{- $_ := set $config "reuseUnchangedTree" true }}
 {{- end }}

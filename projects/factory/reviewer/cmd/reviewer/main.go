@@ -257,6 +257,7 @@ func run(log *slog.Logger) error {
 		CheckName:          cfg.CheckName,
 		AppID:              cfg.AppID,
 		Concurrency:        cfg.Concurrency,
+		ModelChecks:        cfg.ModelChecks,
 		ReuseUnchangedTree: cfg.ReuseUnchangedTree,
 		TaskPoll:           time.Duration(cfg.Intervals.TaskPoll),
 		Reissue:            time.Duration(cfg.Intervals.Reissue),

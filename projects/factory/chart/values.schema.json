@@ -694,6 +694,9 @@
         "commentContentsWrite": {
           "type": "boolean"
         },
+        "modelChecks": {
+          "type": "boolean"
+        },
         "reuseUnchangedTree": {
           "type": "boolean"
         },

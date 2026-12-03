@@ -43,12 +43,12 @@ def _member(layer: tarfile.TarFile, name: str) -> tarfile.TarInfo:
     return next(m for m in layer.getmembers() if m.name.removeprefix("./") == name)
 
 
-def test_image_keeps_the_pinned_harness_and_adds_four_analysis_layers() -> None:
+def test_image_keeps_the_pinned_harness_and_adds_five_analysis_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
     # The explorer, real binary, factory-mandoline and the wrapper.
-    assert len(image) == len(base) + 4
+    assert len(image) == len(base) + 5
 
 
 def test_image_runs_the_pinned_mandoline() -> None:
@@ -194,3 +194,46 @@ test ! -e probe
             ["unshare", "-Urm", "sh", "-c", script, "sh", str(tmp_path)], check=True
         )
         relay.shutdown()
+
+
+def test_fixture_head_replays_invariant_from_installed_checker(tmp_path: Path) -> None:
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    with tarfile.open(_blob(layout, _layers(layout)[-5])) as layer:
+        layer.extractall(tmp_path, filter="data")
+    tools = tmp_path / "usr/local/bin"
+    version = subprocess.run([tools / "everystate", "-help"], capture_output=True)
+    assert b"everystate 0.4.6 " in version.stdout + version.stderr
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    specs = tmp_path / "projects/factory/connector/specs"
+    specs.mkdir(parents=True)
+    model = specs / "work_item_writer.tla"
+    model.write_text(
+        "---- MODULE work_item_writer ----\nVARIABLE x\nInit == x = 0\n"
+        "Next == x' = x\nSafe == x = 0\n====\n"
+    )
+    (specs / "work_item_writer.cfg").write_text(
+        "INIT Init\nNEXT Next\nINVARIANT Safe\n"
+    )
+    git("add", "projects")
+    commit = [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.com",
+        "commit",
+    ]
+    git(*commit, "-qm", "base")
+    model.write_text(model.read_text().replace("Next == x' = x", "Next == x' = 1"))
+    git(*commit, "-qam", "break invariant")
+    command = [str(tools / "factory-model"), git("rev-parse", "HEAD"), "check"]
+    for _ in range(2):
+        run = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+        assert run.returncode == 12, run.stderr
+        evidence, replay = run.stdout.splitlines()
+        result = json.loads(evidence)
+        assert result["name"] == "Safe" and result["trace"]
+        assert replay.endswith(" ".join(["factory-model", *command[1:]]))

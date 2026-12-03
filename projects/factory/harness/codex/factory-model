@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Run the image's checker against immutable model blobs from a review checkout."""
+
+import argparse
+import json
+import re
+import resource
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("head")
+parser.add_argument("mode", choices=("check", "simulate", "conform"))
+parser.add_argument("--config", default="work_item_writer.cfg")
+parser.add_argument("--trace")
+args = parser.parse_args()
+if not re.fullmatch(r"[0-9a-f]{40}", args.head):
+    parser.error("expected a full commit SHA")
+if not re.fullmatch(r"work_item_writer(?:_[a-z0-9_]+)?\.cfg", args.config):
+    parser.error("expected a writer model config")
+if bool(args.trace) != (args.mode == "conform") or (
+    args.trace and not re.fullmatch(r"[a-zA-Z0-9_-]+\.jsonl?", args.trace)
+):
+    parser.error("conform requires a trace filename from the specs directory")
+
+spec = "work_item_writer.tla"
+command = [str(Path(__file__).resolve().with_name("everystate"))]
+if args.mode == "simulate":
+    command += ["-simulate", "num=100", "-seed", "1"]
+elif args.mode == "conform":
+    command += ["conform", "-trace", args.trace]
+command += ["-json", "-config", args.config, spec]
+resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
+resource.setrlimit(resource.RLIMIT_FSIZE, (4 << 20, 4 << 20))
+try:
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in [spec, args.config] + ([args.trace] if args.trace else []):
+            blob = f"{args.head}:projects/factory/connector/specs/{name}"
+            with (Path(tmp) / name).open("wb") as dest:
+                subprocess.run(
+                    ["git", "cat-file", "blob", blob],
+                    stdout=dest,
+                    check=True,
+                    timeout=5,
+                )
+        with tempfile.TemporaryFile() as output:
+            run = subprocess.run(command, cwd=tmp, stdout=output, timeout=60)
+            output.seek(0)
+            result = json.load(output)
+        if args.mode == "conform" and run.returncode in (12, 20):
+            # The immutable observations are the replay input for a mismatch.
+            result["trace"] = (Path(tmp) / args.trace).read_text()
+except (OSError, ValueError, subprocess.SubprocessError) as err:
+    raise SystemExit(f"Incomplete model run: {err}")
+
+if run.returncode in (12, 20) and result.get("trace"):
+    print(json.dumps(result))
+    print(
+        "Replay from the review checkout:",
+        shlex.join(["factory-model", *sys.argv[1:]]),
+    )
+    raise SystemExit(run.returncode)
+if run.returncode or not (
+    (args.mode == "check" and result.get("status") == "ok" and result.get("queue") == 0)
+    or (
+        args.mode == "simulate"
+        and result.get("status") == "ok"
+        and result.get("traces") == 100
+    )
+    or (args.mode == "conform" and result.get("status") == "conforms")
+):
+    raise SystemExit(
+        f"Incomplete model run: exit {run.returncode}, {result.get('status')}"
+    )
+print(json.dumps(result))

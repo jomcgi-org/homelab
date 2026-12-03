@@ -1,4 +1,5 @@
 load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
+load("@aspect_bazel_lib//lib:tar.bzl", "tar")
 load("@rules_go//go:def.bzl", "go_binary")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
@@ -41,10 +42,23 @@ genrule(
     ],
 )
 
+tar(
+    name = "model_layer",
+    srcs = [
+        "factory-model",
+        "@everystate_linux_amd64//:everystate",
+    ],
+    mtree = [
+        "./usr/local/bin/everystate type=file mode=0755 content=$(execpath @everystate_linux_amd64//:everystate)",
+        "./usr/local/bin/factory-model type=file mode=0755 content=$(execpath factory-model)",
+    ],
+)
+
 oci_image(
     name = "image",
     base = "@codex_harness_linux_amd64",
     tars = [
+        ":model_layer",
         ":explorer_layer",
         "//bazel/tools/mandoline:libexec_layer",
         "//projects/factory/mandoline/cmd/factory-mandoline:diff_layer",
