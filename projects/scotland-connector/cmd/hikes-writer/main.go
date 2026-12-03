@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
+
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
 )
@@ -356,6 +358,7 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 		w.Hours = keep
 		// Every write derives the region from the start point, so a seeded
 		// or merged walk never keeps a stale one.
+		w.Membership = camping.Lookup(w.Lat, w.Lon)
 		w.WarningRegion = warnregion.Lookup(w.Lat, w.Lon)
 		if i > 0 {
 			buf.WriteByte(',')

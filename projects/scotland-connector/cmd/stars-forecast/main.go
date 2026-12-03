@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
+
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
@@ -162,6 +164,7 @@ type window struct {
 	Dark  bool    `json:"dark"`
 }
 type result struct {
+	*camping.Membership
 	site
 	NearbyPlace string `json:"nearby_place,omitempty"`
 	// WarningRegion is the Met Office warning region of the site's council
@@ -175,7 +178,7 @@ type result struct {
 // newResult starts a site's row. The warning region comes from the embedded
 // council table, so every refresh assigns it, whatever the forecast fetch did.
 func newResult(s site) result {
-	return result{site: s, WarningRegion: warnregion.Lookup(s.Lat, s.Lon), Best: []window{}}
+	return result{site: s, Membership: camping.Lookup(s.Lat, s.Lon), WarningRegion: warnregion.Lookup(s.Lat, s.Lon), Best: []window{}}
 }
 
 type (

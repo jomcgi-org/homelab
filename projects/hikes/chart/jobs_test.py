@@ -293,3 +293,9 @@ def test_hill_source_must_be_https_and_pinned():
         except subprocess.CalledProcessError:
             continue
         raise AssertionError(f"{value} rendered")
+
+
+def test_camping_membership_flag():
+    for values, enabled in [((), False), (("campingMembership.enabled=true",), True)]:
+        workload = render(*values)[0]
+        assert ("CAMPING_MEMBERSHIP_ENABLED" in workload) == enabled

@@ -241,3 +241,6 @@ secrets:
     workload: grid
     onePassword:
       itemPath: vaults/k8s-homelab/items/r2-s3-public-read
+
+campingMembership:
+  enabled: false
