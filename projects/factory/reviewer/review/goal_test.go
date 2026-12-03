@@ -614,6 +614,7 @@ func TestGoalConfirmationMustCoverInitialCriteria(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := issueHarness(t)
+			h.cfg.GoalCheckMode = "observe"
 			h.k.goalReplies = []string{
 				goalReply(`{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"not_met"}],"overall":"not_met"}`),
 				goalReply(`{"criteria":` + criteria + `,"overall":"met"}`),
@@ -1181,6 +1182,26 @@ func TestGoalGateModes(t *testing.T) {
 			}
 			if got := h.gh.check(shaA).Conclusion; got != want {
 				t.Fatalf("conclusion = %s, want %s", got, want)
+			}
+			if mode == "observe" {
+				binding := &e.cfg.Bindings[0]
+				run, err := e.reviewCheck(ctx, binding, shaA)
+				if err != nil || run == nil {
+					t.Fatalf("read review check: %v", err)
+				}
+				st, ok := LoadState(run.Text)
+				if !ok || len(st.Blocking) != 1 || st.Blocking[0].ID != "HOME-58:goal" || !reviewPassed(run) {
+					t.Fatalf("advisory finding lost or queue pass rejected: %+v", st)
+				}
+				e.cfg.GoalCheckMode = "enforce"
+				prs, complete, err := e.gh.ListPullRequests(ctx, binding.repo(), binding.BaseBranch)
+				if err != nil || !complete || len(prs) != 1 {
+					t.Fatalf("read reviewed PR: %v", err)
+				}
+				cur, pending, ready := e.reconcileIssues(ctx, binding, prs[0], run)
+				if !pending || !ready || reviewPassed(cur) {
+					t.Fatal("advisory pass survived restoration of enforcement")
+				}
 			}
 			count := testutil.ToFloat64(h.m.WouldBlock.WithLabelValues("goal"))
 			wantCount := 0.0

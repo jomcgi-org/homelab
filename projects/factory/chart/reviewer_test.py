@@ -1489,6 +1489,8 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
 
 
 def test_goal_gate_mode_reaches_reviewer_config() -> None:
+    defaults = yaml.safe_load((_CHART / "values.yaml").read_text())
+    assert defaults["reviewer"]["goalCheckMode"] == "enforce"
     for mode in ("off", "observe", "enforce"):
         docs = _render([f"reviewer.goalCheckMode={mode}"])
         config = _in(docs, "ConfigMap", "factory", "factory-reviewer")

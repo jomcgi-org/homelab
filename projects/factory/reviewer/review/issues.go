@@ -571,6 +571,9 @@ func (e *Engine) holdIssues(ctx context.Context, b *Binding, pr github.PullReque
 	// reference. Keep the reference in the state, so recovery can replay it.
 	st.TaskID = e.sourceTask(b, run, st)
 	why := "The issue evidence changed after the review read it."
+	if st.GoalMode != e.cfg.GoalCheckMode {
+		why = "The configured goal gate mode changed since the review."
+	}
 	if unauditedGoal(st) {
 		why = "The goal check's verdict names no audit record, so its reasons cannot reach the next revision round."
 	}
@@ -638,7 +641,7 @@ func (e *Engine) reconcileIssues(ctx context.Context, b *Binding, pr github.Pull
 		unread = fresh.Pending
 	}
 	ready = len(unread) == 0
-	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) {
+	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) && st.GoalMode == e.cfg.GoalCheckMode {
 		return run, false, false
 	}
 	if st.IssuesPending && run.Conclusion == ConclusionFailure {

@@ -2094,6 +2094,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 					// Preserve the exhausted attempt bound while both evidence
 					// snapshots stay unchanged. NoReport still forbids a pass.
 					st.IssueDigest = issueDigest(in.issues)
+					st.GoalMode = e.cfg.GoalCheckMode
 				}
 				if in.semgrep.Unavailable != "" {
 					root.SetAttributes(attribute.Int("review.findings.medium", 1))
@@ -3437,7 +3438,7 @@ heads:
 	prior.IssueDigest, prior.IssuesPending = saved.IssueDigest, saved.IssuesPending
 	prior.PendingResolutions = saved.PendingResolutions
 	prior.Round = saved.Round
-	prior.Goal, prior.GoalKey = saved.Goal, saved.GoalKey
+	prior.Goal, prior.GoalKey, prior.GoalMode = saved.Goal, saved.GoalKey, saved.GoalMode
 	prior.Semgrep = saved.Semgrep
 	prior.ModelDigest = saved.ModelDigest
 	if b.ItsaplanProject != "" && issueReader(b, pr) {
@@ -3852,22 +3853,6 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		if capped == capApplied {
 			a.AtCap()
 		}
-		if b.ItsaplanProject != "" && (e.cfg.GoalCheckMode == "observe" || e.cfg.GoalCheckMode == "off") {
-			goalIDs := regexp.MustCompile(`^` + regexp.QuoteMeta(b.ItsaplanProject) + `-[1-9][0-9]*:goal(:|$)`)
-			a.Blocking = slices.DeleteFunc(a.Blocking, func(f Blocked) bool {
-				if !goalIDs.MatchString(f.ID) {
-					return false
-				}
-				if e.cfg.GoalCheckMode == "observe" {
-					l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", f.ID)
-					e.m.WouldBlock.WithLabelValues("goal").Inc()
-				}
-				return true
-			})
-			if len(a.Blocking) == 0 {
-				a.Conclusion = ConclusionSuccess
-			}
-		}
 		for _, f := range a.Deferred {
 			if f.Lowered != "" {
 				l.InfoContext(ctx, "lowered a new finding outside the interdiff", "id", f.ID, "severity", f.Lowered)
@@ -3878,7 +3863,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// Include the binding before Render decides whether the complete
 		// state fits. The task's recorded digest was checked against this input.
 		a.IssueDigest, a.Goal = issueDigest(in.issues), in.goal
-		a.GoalKey = key
+		a.GoalKey = goalKey(in.issues)
 		gate := &Gate{ObservedLabels: []string{}}
 		if in.gate != nil {
 			*gate = *in.gate
@@ -3911,6 +3896,19 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		st := stateOf(a, r, gate)
 		if e.cfg.ModelChecks && modelPaths(in.files) {
 			st.ModelDigest = modelDigest(r.ModelRuns)
+		}
+		st.GoalMode = e.cfg.GoalCheckMode
+		if e.cfg.GoalCheckMode == "observe" && in.goal != nil {
+			// Only a finding produced by this valid answer is advisory.
+			// Carried findings without a resolution and unavailable holds still block.
+			a.Blocking = slices.DeleteFunc(a.Blocking, func(f Blocked) bool {
+				if !st.observedGoal(f.ID) {
+					return false
+				}
+				l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", f.ID)
+				e.m.WouldBlock.WithLabelValues("goal").Inc()
+				return true
+			})
 		}
 		st.OptionalIDs = optionalReviewIDs(in.prior.OptionalIDs, r, a)
 		// Comments shown in this review already had their opportunity.
@@ -4200,20 +4198,21 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		}
 		return run, true
 	}
+	blocking := st.hasEnforcedBlocker()
 	if !gate.Needed() {
 		// Complete label history ends a wait for it; a confirmed context
 		// ends a hold an earlier process placed only for its restart.
 		history := strings.Contains(run.Summary, labelHistoryMarker) || run.Title == policyWait
 		if !recovered && !history && (!recovery || run.Conclusion == ConclusionSuccess) &&
-			!(len(st.Blocking) > 0 && run.Conclusion != ConclusionFailure) {
-			return run, len(st.Blocking) > 0
+			!(blocking && run.Conclusion != ConclusionFailure) {
+			return run, blocking
 		}
 		title, why := "Hold history checked", "The complete label history contains no human hold."
 		if !history {
 			title, why = "Review context recovered", "The reviewer confirmed this PR's context from GitHub after its restart, so no human hold remains."
 		}
 		st.Gate = gate
-		if len(st.Blocking) > 0 {
+		if blocking {
 			return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, "Blocking findings remain",
 				why+" The review's other blocking findings still need to be resolved.",
 				&CommentUpdate{Verdict: VerdictChanges, Headline: "Blocking findings remain"}, e.prLog(b, pr)), true
@@ -4244,13 +4243,13 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 			u.Note = acknowledgeNote(gate)
 		}
 	}
-	if len(st.Blocking) > 0 {
+	if blocking {
 		conclusion, title = ConclusionFailure, "Blocking findings remain"
 		summary = strings.ReplaceAll(summary, gateOnlyMarker, "") + "\n\nThe review's other blocking findings still need to be resolved."
 		u.Verdict, u.Headline = VerdictChanges, title
 	}
 	if !changed && conclusion == run.Conclusion {
-		return run, !gate.approved() || len(st.Blocking) > 0
+		return run, !gate.approved() || blocking
 	}
 	l := e.prLog(b, pr)
 	st.Gate = gate // Keep the cleared record, session and both evidence bindings.
@@ -4448,7 +4447,7 @@ func reviewPassed(run *github.CheckRun) bool {
 		return false
 	}
 	st, ok := LoadState(run.Text)
-	return ok && !st.Incomplete && !st.IssuesPending && len(st.Blocking) == 0 &&
+	return ok && !st.Incomplete && !st.IssuesPending && !st.hasEnforcedBlocker() &&
 		(st.Semgrep == nil || st.Semgrep.Verified && !st.Semgrep.NoReport)
 }
 
