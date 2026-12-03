@@ -903,6 +903,85 @@ keeps the check blocked and carries every known finding. No review or
 approval clears it; open a new PR from commits no review has seen, such
 as a rebase or squash onto main (#8009).
 
+The reviewer records spec fidelity in observe mode
+([HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459)). A head
+is in scope when it changes a TLA+ module, a TLC config, a `BUILD` file
+beside a module, a `tla-manifest` file or a file that a
+`tla-manifest.lock.json` anchors. The service compares the merge base with
+the head (`reviewer/review/fidelity.go`) and reports each weakened model
+check as a delta.
+
+```mermaid
+flowchart LR
+  gather["gather: read merge base and head"] -->|bounded file reads| audit["FidelityAudit"]
+  audit -->|kinds and paths| state["review state"]
+  audit -->|kinds and paths| comment["PR comment, collapsed block"]
+  audit -->|log line and counter| metric["factory_reviewer_observed_blocks_total"]
+  gather -->|unchanged| verdict["human gate, findings, check conclusion"]
+```
+
+The delta kinds are `invariant_removed`, `property_removed`,
+`invariant_changed`, `tlc_test_removed`, `tlc_test_changed`,
+`expect_fail_dropped`, `config_removed`, `spec_removed`, `bounds_shrunk`,
+`constraint_added` and `anchored_file_touched`. All but the last are a
+shared contract with the deterministic tier of the Python tool that agents
+run in sandboxes. That tool (`preflight/fidelity_audit.py`), the
+`tla_spec_tests` macro and the lock file arrive with #9342, #9343 and #9351.
+Until they land, the fixtures in `reviewer/review/fidelity_test.go` are the
+contract, and a repository with no lock file anchors nothing.
+
+The record changes no verdict
+(`TestFidelityObservationLeavesTheVerdictUnchanged`). It is `unavailable`,
+never clean, in these cases:
+
+- a failed read, more than 80 file reads, more than 2 MiB read or more than
+  20 locks;
+- an input over a budget (`over_budget`).
+
+Any PR author controls the parsed text, and the reviewer cannot recover from
+an out-of-memory kill. So one allowance of 1,000,000 units covers a whole
+audit. The audit charges each byte it parses and each byte or element it
+keeps before it takes the memory. These caps apply too:
+
+| Input | Cap |
+| --- | --- |
+| `.tla` module | 128 KiB |
+| `.cfg` config, lock file | 64 KiB |
+| `BUILD` file | 8 KiB, lines of 2 KiB, 64 bracket levels, 500 targets, 200 bytes of each attribute |
+| Locks in one audit | 40, with 2,000 anchors in total |
+| Deltas in one audit | 1,000 |
+
+The audits of concurrent reviews run one at a time (`fidelityGate`), so one
+audit's worst case is the service's. The `BUILD` parser's time is quadratic
+in the length of an operator chain, so a file with a long line is never
+parsed (`TestFidelityNeverParsesAHostileBuildShape`). Review of the audit
+measured a peak RSS of 20 MiB for one audit and 50 MiB for eight concurrent
+reviews. One audit can allocate about 40 MiB in total, for seven modules of
+128 KiB; that is garbage, and the live heap stays under 2.3 MiB. The tests
+assert the Go heap (`TestFidelityRetainedInputIsBounded`,
+`TestFidelityLargestAcceptedInputsAreBounded`,
+`TestFidelityBuildEvaluatorIsBounded`). The reviewer's memory limit is
+256Mi. When the locks cannot be read and the head changes no model file, the
+service cannot decide the scope: it logs the failure and keeps no record.
+
+The record does not cover these, so enforcement must close them first:
+
+| Gap | Why it is open |
+| --- | --- |
+| A head that passes as "Review skipped: author approves", exceeds the diff budget, or spends its attempts with no report | `outcome` does not run, so the head gets no record and the count of observed PRs misses it. |
+| A changed `Next` or other operator that no invariant reaches | The audit compares only the operators that an invariant or property reaches. |
+| An invariant operator in a module whose configs sit in another directory | The audit takes invariant names from the module's own directory. |
+| A deleted lock, or anchors removed from a lock | A changed lock is in scope and gives no delta. |
+| A `tla_spec_tests` list that the evaluator cannot read | The audit compares counts of `tlc_test(` and `expect = "fail"` only. |
+| A symlinked model file | The Contents API follows the link. Enforcement must read the head tree's file modes. |
+
+**Why.** A new gate starts in [observe mode](../../docs/agents/evolution.md#learn-without-growing-the-instructions):
+it records what it would block and blocks nothing until it saw 10 PRs. The
+reviewer service runs no Python, so it has a Go port of the deterministic
+tier. Enforcement is a later change to the verdict logic, which the human
+gate holds, and it must fail closed on `unavailable`
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+
 The connector checks for holds before enqueue. Other authors can request
 auto-merge on their own PRs. The reviewer checks the queued head again
 when reporting on the merge group. If the head loses its passing verdict,
@@ -1077,6 +1156,7 @@ state remain in factory-db for inspection.
 | Move CI and the registry into the cluster and scope the chart write-back identity. | [#7922](https://github.com/jomcgi-org/homelab/issues/7922) | designed |
 | Give each Discord server its own persistent Hermes agent with server-locked memory ([design](discord/server-agents.md)). | [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905) | designed |
 | Isolate fork PRs. Agents preview pages locally (HOME-877), so no public preview host is planned. | [#7923](https://github.com/jomcgi-org/homelab/issues/7923) | designed |
+| Enforce the spec fidelity gate after it observed 10 PRs. | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | observe mode |
 
 ### Discord operator session
 
