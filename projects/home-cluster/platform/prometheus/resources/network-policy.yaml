@@ -31,9 +31,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-connector
+        # The reviewer's runbook owner reads alerts before a revert (HOME-1411).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reviewer
+            app.kubernetes.io/name: factory-reviewer-runbook
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: capacity-forecast
             app.kubernetes.io/name: capacity-forecast

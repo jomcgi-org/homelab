@@ -1238,6 +1238,31 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
             "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
         },
     ]
+    # The peers outside the chart admit the owner pod and no longer the
+    # reviewer: ate-system Postgres (fence) and Prometheus (alert reads).
+    platform = _CHART.parent.parent / "home-cluster/platform"
+    for path, name in (
+        ("substrate/resources/network-policy.yaml", "postgres-reaper"),
+        ("prometheus/resources/network-policy.yaml", "prometheus"),
+    ):
+        (peer,) = [
+            d
+            for d in yaml.safe_load_all((platform / path).read_text())
+            if d and d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == name
+        ]
+        admitted = [
+            endpoint.get("matchLabels")
+            for entry in peer["spec"]["ingress"]
+            for endpoint in entry.get("fromEndpoints", [])
+        ]
+        assert {
+            "k8s:io.kubernetes.pod.namespace": "factory",
+            "app.kubernetes.io/name": "factory-reviewer-runbook",
+        } in admitted, path
+        assert {
+            "k8s:io.kubernetes.pod.namespace": "factory",
+            "app.kubernetes.io/name": "factory-reviewer",
+        } not in admitted, path
     kagent = _in(docs, "CiliumNetworkPolicy", "kagent", "kagent-controller")["spec"]
     assert owner["egress"][3]["toEndpoints"] == [
         {

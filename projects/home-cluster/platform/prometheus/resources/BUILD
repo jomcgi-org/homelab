@@ -95,7 +95,10 @@ filegroup(
 
 exports_files(
     ["network-policy.yaml"],
-    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
+    visibility = [
+        "//projects/factory/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
+    ],
 )
 
 # The image audit renders this directory with kustomize

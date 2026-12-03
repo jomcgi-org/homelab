@@ -242,6 +242,8 @@ py_test(
         "//projects/factory/deploy:deploy_values",
         "//projects/home-cluster/platform/garage/resources:garage_init.py",
         "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "charts/**",
