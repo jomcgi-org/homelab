@@ -1213,7 +1213,10 @@ kubectl get deploy -A -l ate.dev/worker-pool -o jsonpath='{range .items[*]}{.met
 
 Then check that an existing actor still starts (the smoke test in "Agent
 Substrate"). To roll back, revert the PR: the images return to
-`fork-c7f37a993862` and the workers to `ECDSAP256`.
+`fork-c7f37a993862` and the workers to `ECDSAP256`. Do not lower only the
+atecontroller pin: the older binary does not know
+`--worker-certificate-key-type` and crashloops, so remove the flag patch in
+the same change.
 
 #### Isolation gates
 
