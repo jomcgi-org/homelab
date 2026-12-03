@@ -1,5 +1,14 @@
+# Hand-managed Python targets (same convention as bazel/helm/content_rules).
+# gazelle:exclude lint_spec.py
+# gazelle:exclude lint_spec_test.py
+# gazelle:exclude manifest.py
+# gazelle:exclude testdata
+
+load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # TLC model checker for the factory TLA+ specs. See repositories.bzl for why a
 # prebuilt jar and a vendored JRE are used, and defs.bzl for the test macro.
@@ -7,6 +16,8 @@ exports_files(
     [
         "defs.bzl",
         "everystate.sh",
+        "lint.bzl",
+        "lint_spec_test.sh",
         "tlc.sh",
     ],
     visibility = ["//visibility:public"],
@@ -36,4 +47,47 @@ bzl_library(
     visibility = ["//visibility:public"],
     # keep: Gazelle mis-resolves @rules_shell//shell:sh_test.bzl
     deps = ["@rules_shell//shell:rules_bzl"],  # keep
+)
+
+bzl_library(
+    name = "lint",
+    srcs = ["lint.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":defs",
+        "@rules_shell//shell:rules_bzl",  # keep
+    ],
+)
+
+# Spec linter (lint_spec.py) and the tla-manifest.toml parser (manifest.py).
+# tla_spec_lint_test (lint.bzl) runs the binary. Both files use only the
+# standard library.
+py_library(
+    name = "lint_spec_lib",
+    srcs = [
+        "lint_spec.py",
+        "manifest.py",
+    ],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+py_venv_binary(
+    name = "lint_spec",
+    srcs = ["lint_spec.py"],  # keep
+    main = "lint_spec.py",
+    visibility = ["//visibility:public"],
+    deps = [":lint_spec_lib"],  # keep
+)
+
+py_test(
+    name = "lint_spec_test",
+    srcs = ["lint_spec_test.py"],
+    data = glob(["testdata/**"]) + [
+        "//projects/factory/connector/specs:lint_inputs",
+    ],
+    deps = [
+        ":lint_spec_lib",
+        "@pip//pytest",
+    ],
 )
