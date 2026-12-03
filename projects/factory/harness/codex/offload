@@ -26,9 +26,21 @@ for tools in "${XDG_CACHE_HOME:-$HOME/.cache}"/homelab-sandbox-tools/*; do
 		break
 	fi
 done
-/opt/explorer/musl --library-path /opt/explorer /opt/explorer/bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --new-session --die-with-parent \
+bwrap=(/opt/explorer/musl --library-path /opt/explorer /opt/explorer/bwrap)
+proc=(--proc /proc)
+# A container with masked proc entries can deny a fresh procfs mount. Probe
+# before starting Pi so a failed model request is never replayed.
+if ! "${bwrap[@]}" --unshare-user --unshare-pid --clearenv --ro-bind / / --proc /proc /bin/true 2>/dev/null; then
+	# Bun reads its executable and memory maps at startup. With --as-pid-1
+	# the process setting up these mounts execs Pi. Expose only the files it
+	# needs, keeping the caller's processes and file descriptors inaccessible.
+	proc=(--as-pid-1 --symlink /opt/pi/pi /proc/self/exe
+		--ro-bind /proc/self/maps /proc/self/maps --ro-bind /proc/self/stat /proc/self/stat
+		--ro-bind /proc/stat /proc/stat --ro-bind /proc/meminfo /proc/meminfo)
+fi
+"${bwrap[@]}" --unshare-user --unshare-pid --unshare-ipc --unshare-uts --new-session --die-with-parent \
 	--cap-drop ALL --clearenv --setenv HOME /home/pi --setenv PATH "$path" \
-	--setenv FACTORY_EXPLORER_URL "$url" "${mounts[@]}" --dev /dev --proc /proc --tmpfs /tmp \
+	--setenv FACTORY_EXPLORER_URL "$url" "${mounts[@]}" --dev /dev "${proc[@]}" --tmpfs /tmp \
 	--dir /home/pi --ro-bind "$config" /home/pi/.pi/agent/models.json --ro-bind "$checkout" /checkout \
 	--overlay-src "$checkout" --tmp-overlay /work --chdir /work \
 	/usr/local/bin/pi --no-session --no-extensions --no-skills --no-prompt-templates --provider relay --model explorer \

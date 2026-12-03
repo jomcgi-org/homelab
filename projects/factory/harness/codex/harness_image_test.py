@@ -131,6 +131,8 @@ set -eu
 mount --make-rprivate /
 mount --bind "$1/opt" /opt
 mount --bind "$1/usr/local/bin" /usr/local/bin
+# Reproduce the masked procfs submount of a nested CI container.
+mount -t tmpfs tmpfs /proc/sys/net
 cd "$1/repo"
 test "$(/usr/local/bin/pi --version)" = 0.62.0
 unset FACTORY_EXPLORER_URL
@@ -139,6 +141,11 @@ status=0
 test "$status" = 2
 export FACTORY_EXPLORER_URL=https://relay.test/v1
 export CREDENTIAL_CANARY=private
+mv /usr/local/bin/pi /usr/local/bin/pi-launcher
+printf '#!/bin/sh\nexec /usr/local/bin/pi-launcher --version\n' > /usr/local/bin/pi
+chmod +x /usr/local/bin/pi
+test "$(/usr/local/bin/offload question)" = 0.62.0
+mv /usr/local/bin/pi-launcher /usr/local/bin/pi
 cat > /opt/pi/pi <<'PROBE'
 #!/bin/sh
 set -eu
