@@ -164,7 +164,6 @@ def _pod(docs: list[dict[str, Any]], name: str, ns: str = "factory") -> dict[str
 
 
 def _reviewer(docs: list[dict[str, Any]]) -> dict[str, Any]:
-    # The pod also runs the runbook owner sidecar (HOME-597).
     pod = _pod(docs, "factory-reviewer")
     (container,) = [c for c in pod["containers"] if c["name"] == "reviewer"]
     return container
@@ -286,16 +285,38 @@ def test_one_kept_identity_and_private_image() -> None:
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
     _in(docs, "OnePasswordItem", "factory", "ghcr-imagepull-secret")
-    assert [c["name"] for c in pod["containers"]] == ["runbook-owner", "reviewer"]
-    # The sidecar holds the kagent token, the fence certificate and its own
+    # The runbook owner runs in its own pod, so a connector image update
+    # does not restart the reviewer (HOME-1411).
+    assert [c["name"] for c in pod["containers"]] == ["reviewer"]
+    runbook = _in(docs, "Deployment", "factory", "factory-reviewer-runbook")
+    assert runbook["spec"]["replicas"] == 1
+    assert runbook["spec"]["strategy"] == {"type": "Recreate"}
+    owner_pod = runbook["spec"]["template"]["spec"]
+    # It keeps the reviewer's identity: the kagent principal, the Substrate
+    # certificate mapping and the journal RBAC name that ServiceAccount.
+    assert owner_pod["serviceAccountName"] == "factory-reviewer"
+    assert owner_pod["automountServiceAccountToken"] is False
+    assert owner_pod["securityContext"]["fsGroup"] == 65532
+    assert (
+        runbook["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"]
+        == "factory-reviewer-runbook"
+    )
+    # The owner holds the kagent token, the fence certificate and its own
     # API token, and no other reviewer credential.
-    owner = pod["containers"][0]
+    (owner,) = owner_pod["containers"]
+    assert owner["name"] == "runbook-owner"
     assert [m["name"] for m in owner["volumeMounts"]] == [
         "kagent-token",
         "ate",
         "runbook-api",
     ]
+    assert sorted(v["name"] for v in owner_pod["volumes"]) == [
+        "ate",
+        "kagent-token",
+        "runbook-api",
+    ]
     assert [e["name"] for e in owner["env"]] == ["RUNBOOK_OWNER", "KAGENT_AUTHORITY"]
+    assert owner["env"][0]["value"] == "factory-reviewer"
     container = _reviewer(docs)
     assert (
         container["image"]
@@ -1119,7 +1140,7 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         broker["reviewTaskPinOwnerUrl"]
         == "http://factory-reviewer-task-pin.factory.svc.cluster.local:8086"
     )
-    assert len(spec["egress"]) == 11
+    assert len(spec["egress"]) == 8
     assert spec["egress"][0] == {
         "toEndpoints": [
             {
@@ -1131,8 +1152,63 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
     }
-    # The runbook owner sidecar's journal, fence and alert reads (HOME-597).
-    assert spec["egress"][1:4] == [
+    assert spec["egress"][1] == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "otel-collector",
+                    "app.kubernetes.io/name": "otel-collector",
+                    "app.kubernetes.io/instance": "otel-collector",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "4317", "protocol": "TCP"}]}],
+    }
+    for rule, ns, name, port in (
+        (spec["egress"][2], "factory", "factory-broker", "8081"),
+        (spec["egress"][3], "factory-review-broker", "factory-review-broker", "8081"),
+        (spec["egress"][4], "kagent", "kagent-controller", "8083"),
+        (spec["egress"][5], "factory", "factory-itsaplan-api", "3000"),
+    ):
+        assert rule["toPorts"] == [{"ports": [{"port": port, "protocol": "TCP"}]}]
+        peer = _in(docs, "CiliumNetworkPolicy", ns, name)["spec"]
+        assert rule["toEndpoints"] == [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": ns,
+                    **peer["endpointSelector"]["matchLabels"],
+                }
+            }
+        ]
+        assert any(
+            entry["toPorts"] == rule["toPorts"]
+            and any(
+                endpoint.get("matchLabels")
+                == {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    **spec["endpointSelector"]["matchLabels"],
+                }
+                for endpoint in entry["fromEndpoints"]
+            )
+            for entry in peer["ingress"]
+        )
+    # The goal audit bucket (HOME-1164).
+    assert spec["egress"][6] == _GARAGE_EGRESS
+    assert spec["egress"][7] == {
+        "toFQDNs": [{"matchName": "api.github.com"}],
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    }
+    # The runbook owner's own pod keeps the journal, fence and alert reads
+    # (HOME-597) and its kagent calls; the reviewer no longer has them.
+    owner_deploy = _in(docs, "Deployment", "factory", "factory-reviewer-runbook")
+    owner = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer-runbook")["spec"]
+    assert "ingress" not in owner
+    assert (
+        owner["endpointSelector"]["matchLabels"].items()
+        <= owner_deploy["spec"]["template"]["metadata"]["labels"].items()
+    )
+    assert len(owner["egress"]) == 4
+    assert owner["egress"][0:3] == [
         {
             "toEntities": ["kube-apiserver"],
             "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
@@ -1160,52 +1236,24 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
             "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
         },
     ]
-    assert spec["egress"][4] == {
-        "toEndpoints": [
-            {
-                "matchLabels": {
-                    "k8s:io.kubernetes.pod.namespace": "otel-collector",
-                    "app.kubernetes.io/name": "otel-collector",
-                    "app.kubernetes.io/instance": "otel-collector",
-                }
+    kagent = _in(docs, "CiliumNetworkPolicy", "kagent", "kagent-controller")["spec"]
+    assert owner["egress"][3]["toEndpoints"] == [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "kagent",
+                **kagent["endpointSelector"]["matchLabels"],
             }
-        ],
-        "toPorts": [{"ports": [{"port": "4317", "protocol": "TCP"}]}],
-    }
-    for rule, ns, name, port in (
-        (spec["egress"][5], "factory", "factory-broker", "8081"),
-        (spec["egress"][6], "factory-review-broker", "factory-review-broker", "8081"),
-        (spec["egress"][7], "kagent", "kagent-controller", "8083"),
-        (spec["egress"][8], "factory", "factory-itsaplan-api", "3000"),
-    ):
-        assert rule["toPorts"] == [{"ports": [{"port": port, "protocol": "TCP"}]}]
-        peer = _in(docs, "CiliumNetworkPolicy", ns, name)["spec"]
-        assert rule["toEndpoints"] == [
-            {
-                "matchLabels": {
-                    "k8s:io.kubernetes.pod.namespace": ns,
-                    **peer["endpointSelector"]["matchLabels"],
-                }
-            }
-        ]
-        assert any(
-            entry["toPorts"] == rule["toPorts"]
-            and any(
-                endpoint.get("matchLabels")
-                == {
-                    "k8s:io.kubernetes.pod.namespace": "factory",
-                    **spec["endpointSelector"]["matchLabels"],
-                }
-                for endpoint in entry["fromEndpoints"]
-            )
-            for entry in peer["ingress"]
-        )
-    # The goal audit bucket (HOME-1164).
-    assert spec["egress"][9] == _GARAGE_EGRESS
-    assert spec["egress"][10] == {
-        "toFQDNs": [{"matchName": "api.github.com"}],
-        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
-    }
+        }
+    ]
+    assert any(
+        endpoint.get("matchLabels")
+        == {
+            "k8s:io.kubernetes.pod.namespace": "factory",
+            **owner["endpointSelector"]["matchLabels"],
+        }
+        for entry in kagent["ingress"]
+        for endpoint in entry.get("fromEndpoints", [])
+    )
     off = _render(
         [
             "networkPolicy.cilium=false",

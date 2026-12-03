@@ -1378,7 +1378,7 @@ def test_runbook_container_resources_and_probes() -> None:
     for namespace, deployment, name in (
         ("grafana", "runbook-deadline", "webhook"),
         (_NS, "factory-connector", "runbook-owner"),
-        (_NS, "factory-reviewer", "runbook-owner"),
+        (_NS, "factory-reviewer-runbook", "runbook-owner"),
     ):
         pod = _in(docs, "Deployment", namespace, deployment)["spec"]["template"]["spec"]
         (container,) = [c for c in pod["containers"] if c["name"] == name]

@@ -146,9 +146,10 @@ def test_packaged_render_matches_the_source_with_published_images(
             c["name"]: c["image"]
             for c in deployment["spec"]["template"]["spec"]["containers"]
         }
-        # The connector and reviewer pods also run the runbook owner sidecar
-        # from the connector image (HOME-597).
-        if service in ("connector", "reviewer"):
+        # The connector pod also runs the runbook owner sidecar from the
+        # connector image (HOME-597); the reviewer's runs in its own pod
+        # (HOME-1411).
+        if service == "connector":
             owner = published["connector"][_IMAGES["connector"]]
             assert containers.pop("runbook-owner") == (
                 f"{owner['repository']}@{owner['digest']}"
@@ -160,6 +161,17 @@ def test_packaged_render_matches_the_source_with_published_images(
             assert deployment["spec"]["template"]["spec"]["imagePullSecrets"] == [
                 {"name": published["imagePullSecret"]["name"]}
             ]
+    # The reviewer's runbook owner runs the published connector image.
+    (runbook,) = [
+        doc
+        for doc in docs
+        if doc["kind"] == "Deployment"
+        and doc["metadata"]["name"] == "factory-reviewer-runbook"
+    ]
+    owner = published["connector"][_IMAGES["connector"]]
+    assert [c["image"] for c in runbook["spec"]["template"]["spec"]["containers"]] == [
+        f"{owner['repository']}@{owner['digest']}"
+    ]
     # The homelab server agent's Hermes Harness runs the published digest,
     # the only form the Harness CRD admits.
     (harness,) = [

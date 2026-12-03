@@ -1,3 +1,7 @@
+{{- define "factory.reviewerRunbookSelector" -}}
+app.kubernetes.io/name: factory-reviewer-runbook
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
 {{- define "runbook.ownerContainer" -}}
 - name: runbook-owner
   image: {{ include "factory.connectorImage" .root | quote }}

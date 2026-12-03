@@ -1,0 +1,99 @@
+{{- if and .Values.reviewer.enabled .Values.runbookRevert.enabled }}
+{{- $ns := .Values.broker.namespace }}
+# The reviewer's runbook owner (HOME-339) runs in its own pod. It uses the
+# connector image, and as a reviewer sidecar each connector image update
+# restarted the reviewer, which then read every open PR again (HOME-1411).
+# It keeps the reviewer's ServiceAccount: the kagent principal, the
+# Substrate certificate mapping (factory/factory-reviewer=factory_reaper)
+# and the journal RBAC all name that identity.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: factory-reviewer-runbook
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # One owner loop, as when it shared the reviewer's Recreate pod.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "factory.reviewerRunbookSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "factory.reviewerRunbookSelector" . | nindent 8 }}
+        app.kubernetes.io/part-of: factory
+    spec:
+      priorityClassName: factory-control
+      serviceAccountName: {{ include "factory.reviewerName" . }}
+      automountServiceAccountToken: false
+      {{- include "factory.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # The projected credentials are 0440: the group must be the user's.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        {{- include "runbook.ownerContainer" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
+      volumes:
+        {{- include "runbook.ownerVolumes" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
+        - name: kagent-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: kagent-invocation
+                  expirationSeconds: 3600
+                  path: token
+{{- if .Values.networkPolicy.cilium }}
+---
+# The egress the sidecar had in the reviewer's policy. The cluster baseline
+# (default-deny) admits no ingress and allows DNS.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-reviewer-runbook
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "factory.reviewerRunbookSelector" . | nindent 6 }}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: postgres
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ include "factory.kagentNamespace" . }}
+            {{- include "factory.kagentSelector" (dict "root" . "component" "controller") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.kagent.controller.service.ports.targetPort | default 8083 | quote }}
+              protocol: TCP
+{{- end }}
+{{- end }}
