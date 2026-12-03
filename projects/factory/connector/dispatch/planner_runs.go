@@ -841,12 +841,8 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 				if b == nil || b.ItsaplanProject != "HOME" {
 					return "", errors.New("missing HOME binding for delivery metrics")
 				}
-				pools := map[string]int{}
-				for _, agent := range b.Agents {
-					pools[agent] = e.concurrency(agent)
-				}
 				m, err := e.st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{
-					Project: b.ItsaplanProject, Now: e.cfg.Now(), CoderPools: pools,
+					Project: b.ItsaplanProject, Now: e.cfg.Now(), CoderPools: e.deliveryCoderPools(),
 					MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds,
 				})
 				if err != nil {
