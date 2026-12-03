@@ -887,7 +887,9 @@ def test_the_snapshot_garage_keeps_one_copy_and_its_own_rbac():
         if d["kind"] != "Namespace"
     )
     role = next(
-        d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "garage-init"
+        d
+        for d in docs
+        if d["kind"] == "Role" and d["metadata"]["name"] == "garage-init"
     )
     assert not any("configmaps" in rule["resources"] for rule in role["rules"])
     profiles = [
