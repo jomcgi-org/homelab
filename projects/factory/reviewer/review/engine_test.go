@@ -3294,6 +3294,26 @@ func TestMergeGroupWaitsForAReadableReviewState(t *testing.T) {
 		group := h.gh.check("mg-7")
 		failIf(t, group == nil || group.Conclusion != ConclusionFailure || group.Title != "Queued PR not reviewed", "a confirmed failing review did not fail its merge group: %+v", group)
 	})
+	t.Run("hold while reads fail", func(t *testing.T) {
+		// Joe's 2026-12-03 decision: a posted pass stays until a readable
+		// poll; that poll then fails the group on the hold.
+		h := newPR7Harness(t)
+		e, ctx, _ := startPassedReview(t, h)
+		queue(h)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "initial merge group = %+v", group)
+		read := "GET /repos/" + testRepo + "/commits/" + shaA + "/check-runs"
+		h.gh.label(7, "needs-human")
+		h.gh.failWith(read, 502)
+		n := h.gh.checkCount()
+		e.Tick(ctx)
+		failIf(t, h.gh.checkCount() != n || h.gh.check("mg-7").Conclusion != ConclusionSuccess, "an unreadable poll changed the passed group: %+v", h.gh.check("mg-7"))
+		h.gh.failWith(read, 0)
+		e.Tick(ctx)
+		group = h.gh.check("mg-7")
+		failIf(t, group.Conclusion != ConclusionFailure || group.Title != "Queued PR no longer passes", "the readable poll kept the pass after a hold: %+v", group)
+	})
 	t.Run("listing fails", func(t *testing.T) {
 		h := newPR7Harness(t)
 		e, ctx, _ := startPassedReview(t, h)
