@@ -12,6 +12,7 @@ go_library(
         "deferred.go",
         "delivery.go",
         "engine.go",
+        "github_facts.go",
         "goal_reasons.go",
         "human_gate.go",
         "issue_brief.go",

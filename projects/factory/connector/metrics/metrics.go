@@ -48,6 +48,11 @@ type Metrics struct {
 	PlannerLastTokens   *prometheus.GaugeVec   // schedule, direction
 	PlannerBreakerOpen  *prometheus.GaugeVec   // schedule
 	PlannerSessionError *prometheus.CounterVec // step
+
+	// GitHub webhook facts (HOME-1096).
+	GitHubFacts    prometheus.Counter
+	GitHubWoken    prometheus.Counter
+	GitHubEventLag prometheus.Histogram
 }
 
 // DispatchSnapshot holds the queue gauges for a single scrape.
@@ -219,6 +224,19 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_planner_step_errors_total",
 			Help: "Planner runtime step failures by step: claim, session, send, read, report, delete.",
 		}, []string{"step"}),
+		GitHubFacts: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "factory_connector_github_facts_total",
+			Help: "GitHub webhook facts the connector read above its checkpoint.",
+		}),
+		GitHubWoken: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "factory_connector_github_prs_woken_total",
+			Help: "Owned PRs that GitHub webhook facts made due for a poll.",
+		}),
+		GitHubEventLag: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "factory_connector_github_event_lag_seconds",
+			Help:    "Time from the receiver's commit of a GitHub fact to the connector tick that made its PR due.",
+			Buckets: []float64{0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600},
+		}),
 	}
 	// Establish the counter baseline before the first successful dispatch.
 	m.Sends.WithLabelValues("initial", "accepted")
@@ -227,7 +245,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
 			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
-			m.HeldRuns, m.OldestHold)
+			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag)
 	}
 	return m
 }

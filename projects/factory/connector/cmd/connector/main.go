@@ -29,6 +29,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lib/pq"
+
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -154,6 +156,7 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 }
 
 func run(log *slog.Logger) error {
+	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tp, err := tracing.Init(ctx)
@@ -367,6 +370,7 @@ func run(log *slog.Logger) error {
 		ReissueInterval: time.Duration(cfg.File.Intervals.ReissueInterval),
 		DispatchWindow:  time.Duration(cfg.File.Intervals.DispatchWindow),
 		ReviewPoll:      time.Duration(cfg.File.Intervals.ReviewPoll),
+		GitHubFacts:     githubWakeups,
 		Quota:           quota,
 		QuotaStall:      time.Duration(cfg.File.Intervals.QuotaStall),
 		TaskLease:       time.Duration(cfg.File.Intervals.TaskLease),
@@ -661,6 +665,23 @@ func run(log *slog.Logger) error {
 		cancel(err)
 	}()
 
+	// With GitHub webhook wakeups, a committed fact starts a tick at once
+	// instead of at the next poll (HOME-1096).
+	var wake <-chan *pq.Notification
+	if githubWakeups {
+		listener := pq.NewListener(cfg.DatabaseURL, time.Second, time.Minute, func(_ pq.ListenerEventType, err error) {
+			if err != nil {
+				log.Warn("GitHub state listener", "error", err)
+			}
+		})
+		defer listener.Close()
+		go func() {
+			if err := listener.Listen("github_state"); err != nil {
+				log.Warn("cannot listen for GitHub state", "error", err)
+			}
+		}()
+		wake = listener.Notify
+	}
 	tick := time.NewTicker(time.Duration(cfg.File.Intervals.Poll))
 	defer tick.Stop()
 	smokeDone := false
@@ -688,6 +709,19 @@ func run(log *slog.Logger) error {
 			}
 			return context.Canceled
 		case <-tick.C:
+		case <-wake:
+			// Gather the rest of a CI burst into one tick.
+			gather := time.After(250 * time.Millisecond)
+		burst:
+			for {
+				select {
+				case <-wake:
+				case <-gather:
+					break burst
+				case <-ctx.Done():
+					break burst
+				}
+			}
 		}
 	}
 }

@@ -975,6 +975,21 @@ and 45 s later. One reviewer replica consumes facts; its engine state is
 in memory ([HOME-1435](https://factory-plan.jomcgi.dev/factory/issue/HOME-1435)
 tracks sharing work across replicas).
 
+### Connector wakeups
+
+With `connector.githubStateWakeups`, a NOTIFY on `github_state` starts a
+connector tick at once (after 250 ms for the rest of a burst). The tick's
+first GitHub phase reads facts above the `connector` row in
+`github_consumer_checkpoint`. In one transaction it makes each open owned
+PR that a fact names due for its delivery and human-gate polls, and moves
+the checkpoint. PR, review, comment and merge group facts name a PR by
+number; check and status facts name its head or merge group SHA. The polls
+then read GitHub and apply the existing gates in the same tick, so a fact
+schedules work and never acts by itself. `connector.intervals.reviewPoll`
+stays as the reconcile for missed deliveries. The connector stays a
+single writer; [HOME-1435](https://factory-plan.jomcgi.dev/factory/issue/HOME-1435)
+tracks consumers that share work across replicas.
+
 ### Routing and recovery
 
 Stage through GitOps under the [repository boundaries](../../AGENTS.md#boundaries).

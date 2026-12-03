@@ -11,6 +11,7 @@ go_library(
         "deferred.go",
         "delivery.go",
         "delivery_metrics.go",
+        "github_facts.go",
         "human_gate.go",
         "notify.go",
         "planner.go",

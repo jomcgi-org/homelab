@@ -842,6 +842,7 @@
           "type": "string",
           "pattern": "^https?://[^/]+/.+"
         },
+        "githubStateWakeups": { "type": "boolean" },
         "traceEndpoint": { "type": "string" },
         "notify": {
           "type": "object",

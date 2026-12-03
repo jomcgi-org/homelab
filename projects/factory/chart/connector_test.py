@@ -1387,3 +1387,17 @@ def test_runbook_container_resources_and_probes() -> None:
         if name == "webhook":
             for probe in ("readinessProbe", "livenessProbe"):
                 assert container[probe]["tcpSocket"]["port"] == 8443
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_github_state_wakeups(enabled: bool) -> None:
+    # HOME-1096: the connector wakes on GitHub webhook facts only when asked.
+    docs = _render(["connector.githubStateWakeups=true"] if enabled else [])
+    connector = _in(docs, "Deployment", "factory", "factory-connector")
+    (container,) = [
+        c
+        for c in connector["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "connector"
+    ]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert (env.get("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true") == enabled
