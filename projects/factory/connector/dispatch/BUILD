@@ -72,6 +72,7 @@ go_test(
         "engine_test.go",
         "export_test.go",
         "fakes_test.go",
+        "fault_simulation_test.go",
         "github_facts_test.go",
         "goal_reasons_test.go",
         "human_gate_commit_test.go",
