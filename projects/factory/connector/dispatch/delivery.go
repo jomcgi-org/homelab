@@ -436,8 +436,10 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		// Commit the reservation independently: GitHub may close the PR even
 		// when the response is lost and the surrounding transaction rolls back.
 		var claimed int
-		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id)
-			VALUES ($1) ON CONFLICT DO NOTHING RETURNING 1`, id+"/close").Scan(&claimed)
+		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome)
+			VALUES ($1, 'pending') ON CONFLICT (message_id) DO UPDATE
+			SET attempts = stopped_pr_attempt.attempts + 1, close_outcome = 'pending'
+			WHERE stopped_pr_attempt.close_outcome = 'rejected' RETURNING attempts`, id+"/close").Scan(&claimed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -446,7 +448,15 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		closed := "closed"
 		_, err = e.gh.UpdatePullRequest(ctx, b.repo(), pr.Number, github.PullRequestUpdate{State: &closed})
-		return err
+		outcome := "closed"
+		if githubWriteRejected(err) {
+			outcome = "rejected"
+		} else if err != nil {
+			outcome = "unknown"
+		}
+		_, recordErr := e.st.DB.ExecContext(ctx, `UPDATE stopped_pr_attempt SET close_outcome = $2
+			WHERE message_id = $1 AND attempts = $3`, id+"/close", outcome, claimed)
+		return errors.Join(err, recordErr)
 	})
 }
 
@@ -679,10 +689,7 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 		e.m.PullRequests.WithLabelValues("created").Inc()
 		return created, nil
 	}
-	var rejected *github.HTTPError
-	var unsent *github.RequestNotSentError
-	if errors.As(err, &unsent) || errors.Is(err, github.ErrPRExists) || errors.Is(err, github.ErrNotFound) ||
-		(errors.As(err, &rejected) && rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 408) {
+	if githubWriteRejected(err) {
 		if _, clearErr := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_create_check_at = NULL WHERE id = $1`, wi.ID); clearErr != nil {
 			return nil, errors.Join(err, clearErr)
 		}
@@ -696,6 +703,13 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 		return nil, err
 	}
 	return e.adoptPR(ctx, repo, b, found, body)
+}
+
+func githubWriteRejected(err error) bool {
+	var rejected *github.HTTPError
+	var unsent *github.RequestNotSentError
+	return errors.As(err, &unsent) || errors.Is(err, github.ErrPRExists) || errors.Is(err, github.ErrNotFound) ||
+		(errors.As(err, &rejected) && rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 408)
 }
 
 var errDeliverySource = errors.New("refused PR delivery source")

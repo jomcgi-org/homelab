@@ -64,6 +64,7 @@ type fakeGitHub struct {
 	delayedComment   string
 	stopCommentCount int
 	failClose        bool
+	rejectClose      error
 	onClose          func() error
 	loseCreate       bool
 	findErr          []error
@@ -413,6 +414,9 @@ func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, 
 		p.body = *u.Body
 	}
 	if u.State != nil && !p.pr.Merged {
+		if g.rejectClose != nil {
+			return nil, g.rejectClose
+		}
 		if g.failClose {
 			g.failClose = false
 			return nil, context.DeadlineExceeded
@@ -749,6 +753,45 @@ func TestStrandedReviewWithoutPRStops(t *testing.T) {
 	v.tick(v.e)
 	if w := v.work(101); w.State != store.WorkStopped || !strings.Contains(w.StoppedReason, "without a pull request") {
 		t.Fatalf("work item = %s (%q), want the stranded item stopped", w.State, w.StoppedReason)
+	}
+}
+
+func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
+	for name, rejection := range map[string]error{
+		"remote":    &github.HTTPError{Status: 429},
+		"preflight": &github.RequestNotSentError{Cause: errors.New("installation rate limited")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = $1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			v.gh.rejectClose = rejection
+			v.poll()
+			check := func(wantAttempts int, wantOutcome, wantState string) {
+				t.Helper()
+				var attempts int
+				var outcome string
+				if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts, close_outcome FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts, &outcome); err != nil {
+					t.Fatal(err)
+				}
+				if attempts != wantAttempts || outcome != wantOutcome || v.gh.byNumber(1).pr.State != wantState || v.gh.stopCommentCount != 1 {
+					t.Fatalf("attempts %d, outcome %q, state %q, comments %d", attempts, outcome, v.gh.byNumber(1).pr.State, v.gh.stopCommentCount)
+				}
+			}
+			check(1, "rejected", "open")
+			v.gh.rejectClose = nil
+			v.poll()
+			check(2, "closed", "closed")
+		})
 	}
 }
 

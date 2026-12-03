@@ -2,3 +2,5 @@ ALTER TABLE pull_request ADD COLUMN stopped_grace_since timestamptz;
 
 UPDATE pull_request p SET stopped_grace_since = w.updated_at
 FROM work_item w WHERE p.work_item_id = w.id AND w.state = 'stopped' AND p.state = 'open';
+
+ALTER TABLE stopped_pr_attempt ADD COLUMN close_outcome text;
