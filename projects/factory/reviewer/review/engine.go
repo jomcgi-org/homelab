@@ -562,8 +562,10 @@ func (e *Engine) Tick(ctx context.Context) { e.tick(ctx, nil) }
 // can advance a checkpoint past the changes it covered.
 func (e *Engine) Reconcile(ctx context.Context) bool { return e.tick(ctx, nil) }
 
-// OpenPRs lists the open PR numbers of every binding, for a reconcile in
-// chunks. ok is false when a listing failed or was incomplete.
+// OpenPRs lists the open PR numbers of every binding, newest first, for a
+// reconcile in chunks: after a restart the PRs most likely waiting on a
+// review are reread first. ok is false when a listing failed or was
+// incomplete.
 func (e *Engine) OpenPRs(ctx context.Context) (numbers []int, ok bool) {
 	ok = true
 	for i := range e.cfg.Bindings {
@@ -578,7 +580,9 @@ func (e *Engine) OpenPRs(ctx context.Context) (numbers []int, ok bool) {
 		}
 	}
 	slices.Sort(numbers)
-	return slices.Compact(numbers), ok
+	numbers = slices.Compact(numbers)
+	slices.Reverse(numbers)
+	return numbers, ok
 }
 
 // TickFocus is a Tick that re-examines only the focused PRs. It still lists

@@ -971,7 +971,7 @@ unreadable PR never hides newer facts. The reconcile runs at start and
 every `reviewer.intervals.poll`; it repairs missed deliveries and covers
 unread PRs after a restart. A full pass over 100+ open PRs takes minutes,
 and the engine runs one pass at a time, so the reconcile rereads the open
-PRs in chunks of 10 and handles new facts between chunks. Every sixth
+PRs in chunks of 10, newest first, and handles new facts between chunks. Every sixth
 reconcile is one full pass, which also refreshes the queue snapshot. GitHub's merge queue read can lag
 a `merge_group` event, so the group's PR gets two more focused ticks 15 s
 and 45 s later. One reviewer replica consumes facts; its engine state is
