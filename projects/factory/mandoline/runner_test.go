@@ -306,3 +306,9 @@ func git(t *testing.T, dir string, args ...string) string {
 	}
 	return strings.TrimSpace(string(result))
 }
+
+func TestBrokerOriginIsTheTaskPinOrigin(t *testing.T) {
+	if BrokerOrigin+"/v1/task-analysis-pin" != taskPinURL || strings.HasSuffix(BrokerOrigin, "/") || strings.Contains(BrokerOrigin, "/v1") {
+		t.Fatalf("origin %q", BrokerOrigin)
+	}
+}

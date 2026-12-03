@@ -28,7 +28,7 @@ var (
 
 // The broker route for call counts (HOME-1461). MANDOLINE_BROKER_TELEMETRY_URL
 // overrides it; an empty value turns posting off.
-const brokerTelemetryURL = "http://factory-broker.factory.svc.cluster.local" + telemetry.Path // ratchet-allow: svc-url (the wrapper must use the fixed broker origin the egress gateway binds to the actor JWT)
+var brokerTelemetryURL = mandoline.BrokerOrigin + telemetry.Path
 
 func main() {
 	buildReadOnly, err := strconv.ParseBool(readOnly)

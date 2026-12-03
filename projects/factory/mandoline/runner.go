@@ -30,6 +30,10 @@ const (
 // ToolVersion is the pinned Mandoline version.
 const ToolVersion = toolVersion
 
+// BrokerOrigin is factory-broker's fixed origin, where the egress gateway
+// binds the actor JWT. The wrapper posts its telemetry there.
+var BrokerOrigin = strings.TrimSuffix(taskPinURL, "/v1/task-analysis-pin")
+
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // mainRemote is where a missing assigned main commit is fetched from. Tests
