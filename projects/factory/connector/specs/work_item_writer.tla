@@ -50,10 +50,11 @@ VARIABLES
     task,       \* task[a]: kagent task holding a's message
     taskSess,   \* taskSess[a]: that task's session
     windowOver, \* windowOver[a]: DispatchWindow elapsed since a's sent_at
-    sentLog     \* history: every <<attempt, bytes>> put on the wire
+    sentLog,    \* history: every <<attempt, bytes>> put on the wire
+    turnLog     \* history: the send that started each task (witness only)
 
 vars == <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text, net,
-          replies, task, taskSess, windowOver, sentLog>>
+          replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 NoAttempt == [state |-> "none", wep |-> 0, sess |-> NoSession, bytes |-> 0,
               refused |-> FALSE]
@@ -74,6 +75,7 @@ TypeOK ==
     /\ task \in [Attempts -> {"none", "working", "done"}]
     /\ taskSess \in [Attempts -> Sessions \cup {NoSession}]
     /\ windowOver \in [Attempts -> BOOLEAN]
+    /\ \A t \in turnLog : t.id \in Attempts /\ t.ep \in Epochs /\ t.afterClose \in BOOLEAN
 
 Init ==
     /\ epoch = 1
@@ -90,6 +92,7 @@ Init ==
     /\ taskSess = [a \in Attempts |-> NoSession]
     /\ windowOver = [a \in Attempts |-> FALSE]
     /\ sentLog = {}
+    /\ turnLog = {}
 
 -----------------------------------------------------------------------------
 (* Helpers *)
@@ -119,6 +122,18 @@ Stopped(a) ==
           /\ att[a].state = "ambiguous" /\ windowOver[a]
     \/ Bug = "close_on_timeout" /\ att[a].state = "ambiguous"
 
+\* Another run on the work item had a turn and closed: a's run replaced a
+\* superseded run.
+SupersededClosed(a) ==
+    \E q \in Runs :
+        /\ q # a[1]
+        /\ runState[q] = "closed"
+        /\ \E b \in Attempts : b[1] = q /\ task[b] # "none"
+
+\* The witness record of a task that message m started: the epoch of the
+\* process that sent m, and whether the superseded run had closed by then.
+TurnOf(m) == [id |-> m.id, ep |-> m.to, afterClose |-> m.afterClose]
+
 \* A closed attempt stops recording a session; a finished turn keeps it.
 SessionAfterClose(a) ==
     IF att[a].wep # wiEpoch THEN wiSession
@@ -143,7 +158,7 @@ Claim(e, r) ==
        ELSE /\ runState' = [runState EXCEPT ![r] = "dispatched"]
             /\ UNCHANGED wiEpoch
     /\ UNCHANGED <<epoch, alive, sendQ, wiSession, att, text, net, replies,
-                   task, taskSess, windowOver, sentLog>>
+                   task, taskSess, windowOver, sentLog, turnLog>>
 
 \* recordNext: record the next attempt, message ID and bytes before any send.
 \* It continues in the recorded session, or opens a new one.
@@ -158,7 +173,7 @@ RecordNext(e, r) ==
                                      sess |-> wiSession, bytes |-> text,
                                      refused |-> FALSE]]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, text,
-                   net, replies, task, taskSess, windowOver, sentLog>>
+                   net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 \* store.MarkIssued: sending -> ambiguous under the epoch, the work item
 \* epoch and no pending cancellation, committed before the call. sent_at
@@ -174,7 +189,7 @@ Issue(e, a) ==
     /\ windowOver' = [windowOver EXCEPT ![a] = FALSE]
     /\ sendQ' = [sendQ EXCEPT ![e] = @ \cup {a}]
     /\ UNCHANGED <<epoch, alive, wiEpoch, wiSession, runState, text, net,
-                   replies, task, taskSess, sentLog>>
+                   replies, task, taskSess, sentLog, turnLog>>
 
 \* tasks.Send after the commit. Not fenced: a process that lost the lock
 \* can still be inside this call. It can also stall (GC, a paused pod)
@@ -184,11 +199,12 @@ Wire(e, a) ==
     /\ a \in sendQ[e]
     /\ LET bytes == IF Bug = "rerender_retry" /\ att[a].refused
                     THEN text ELSE att[a].bytes
-       IN /\ net' = net \cup {[id |-> a, bytes |-> bytes, sess |-> att[a].sess, to |-> e]}
+       IN /\ net' = net \cup {[id |-> a, bytes |-> bytes, sess |-> att[a].sess, to |-> e,
+                                afterClose |-> SupersededClosed(a)]}
           /\ sentLog' = sentLog \cup {<<a, bytes>>}
     /\ sendQ' = [sendQ EXCEPT ![e] = @ \ {a}]
     /\ UNCHANGED <<epoch, alive, wiEpoch, wiSession, runState, att, text,
-                   replies, task, taskSess, windowOver>>
+                   replies, task, taskSess, windowOver, turnLog>>
 
 \* The sender reads kagent's answer: attach on acceptance (attach, in a
 \* fenced Writer.Tx), back to sending on a definitive refusal
@@ -207,7 +223,7 @@ HandleReply(e, rep) ==
        ELSE /\ att' = [att EXCEPT ![rep.id].state = "sending", ![rep.id].refused = TRUE]
             /\ UNCHANGED wiSession
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, runState, text, net, task,
-                   taskSess, windowOver, sentLog>>
+                   taskSess, windowOver, sentLog, turnLog>>
 
 \* unresolved: a read-only lookup by message ID adopts the original task.
 Reconcile(e, a) ==
@@ -217,7 +233,7 @@ Reconcile(e, a) ==
     /\ att' = [att EXCEPT ![a].state = "accepted", ![a].sess = taskSess[a]]
     /\ wiSession' = IF att[a].wep = wiEpoch THEN taskSess[a] ELSE wiSession
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, runState, text, net, replies,
-                   task, taskSess, windowOver, sentLog>>
+                   task, taskSess, windowOver, sentLog, turnLog>>
 
 \* The run's open attempt ends: a finished turn, a refusal budget spent, or
 \* a send that DispatchWindow and a task scan prove never started. The run
@@ -230,7 +246,7 @@ CloseAttempt(e, a) ==
     /\ att' = [att EXCEPT ![a].state = "closed"]
     /\ wiSession' = SessionAfterClose(a)
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, runState, text, net, replies,
-                   task, taskSess, windowOver, sentLog>>
+                   task, taskSess, windowOver, sentLog, turnLog>>
 
 \* confirmCancel: the superseded run closes once its attempt has stopped.
 ConfirmCancel(e, r) ==
@@ -241,7 +257,7 @@ ConfirmCancel(e, r) ==
                  IF a \in OpenOf(r) THEN [att[a] EXCEPT !.state = "closed"] ELSE att[a]]
     /\ runState' = [runState EXCEPT ![r] = "closed"]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, text, net, replies,
-                   task, taskSess, windowOver, sentLog>>
+                   task, taskSess, windowOver, sentLog, turnLog>>
 
 \* A waiting run continues once no cancellation is pending.
 Resume(e, r) ==
@@ -250,7 +266,7 @@ Resume(e, r) ==
     /\ ~Canceling
     /\ runState' = [runState EXCEPT ![r] = "dispatched"]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, att, text, net,
-                   replies, task, taskSess, windowOver, sentLog>>
+                   replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 -----------------------------------------------------------------------------
 (* Environment: kagent, the network, time, restarts and itsaplan edits. *)
@@ -263,29 +279,31 @@ Deliver(m) ==
     /\ net' = net \ {m}
     /\ \/ /\ task[m.id] # "none"
           /\ replies' = replies \cup {[id |-> m.id, ok |-> TRUE, sess |-> taskSess[m.id], to |-> m.to]}
-          /\ UNCHANGED <<task, taskSess>>
+          /\ UNCHANGED <<task, taskSess, turnLog>>
        \/ /\ task[m.id] = "none"
           /\ m.sess = NoSession
           /\ \E s \in FreeSessions :
                 /\ task' = [task EXCEPT ![m.id] = "working"]
                 /\ taskSess' = [taskSess EXCEPT ![m.id] = s]
                 /\ replies' = replies \cup {[id |-> m.id, ok |-> TRUE, sess |-> s, to |-> m.to]}
+                /\ turnLog' = turnLog \cup {TurnOf(m)}
        \/ /\ task[m.id] = "none"
           /\ m.sess # NoSession
           /\ Working(m.sess)
           /\ replies' = replies \cup {[id |-> m.id, ok |-> FALSE, sess |-> m.sess, to |-> m.to]}
-          /\ UNCHANGED <<task, taskSess>>
+          /\ UNCHANGED <<task, taskSess, turnLog>>
        \/ /\ task[m.id] = "none"
           /\ m.sess # NoSession
           /\ ~Working(m.sess)
           /\ task' = [task EXCEPT ![m.id] = "working"]
           /\ taskSess' = [taskSess EXCEPT ![m.id] = m.sess]
           /\ replies' = replies \cup {[id |-> m.id, ok |-> TRUE, sess |-> m.sess, to |-> m.to]}
+          /\ turnLog' = turnLog \cup {TurnOf(m)}
        \* No worker capacity, or a session that refuses every send until
        \* RevertSession: KAGENT_SEND_NOT_ACCEPTED saves no task.
        \/ /\ task[m.id] = "none"
           /\ replies' = replies \cup {[id |-> m.id, ok |-> FALSE, sess |-> m.sess, to |-> m.to]}
-          /\ UNCHANGED <<task, taskSess>>
+          /\ UNCHANGED <<task, taskSess, turnLog>>
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
                    text, windowOver, sentLog>>
 
@@ -294,14 +312,14 @@ Finish(a) ==
     /\ task[a] = "working"
     /\ task' = [task EXCEPT ![a] = "done"]
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   text, net, replies, taskSess, windowOver, sentLog>>
+                   text, net, replies, taskSess, windowOver, sentLog, turnLog>>
 
 \* A reply times out or the connection resets.
 LoseReply(rep) ==
     /\ rep \in replies
     /\ replies' = replies \ {rep}
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   text, net, task, taskSess, windowOver, sentLog>>
+                   text, net, task, taskSess, windowOver, sentLog, turnLog>>
 
 Queued(a) == \E e \in Epochs : a \in sendQ[e]
 
@@ -315,7 +333,7 @@ SendDeadline(a) ==
     /\ Queued(a)
     /\ sendQ' = [e \in Epochs |-> sendQ[e] \ {a}]
     /\ UNCHANGED <<epoch, alive, wiEpoch, wiSession, runState, att, text,
-                   net, replies, task, taskSess, windowOver, sentLog>>
+                   net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 \* Timing assumption T1: DispatchWindow after sent_at, every copy of a
 \* that reached kagent before the send deadline has had its dispatch
@@ -329,7 +347,7 @@ WindowElapse(a) ==
     /\ windowOver' = [windowOver EXCEPT ![a] = TRUE]
     /\ net' = {m \in net : m.id # a}
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   text, replies, task, taskSess, sentLog>>
+                   text, replies, task, taskSess, sentLog, turnLog>>
 
 \* A new connector process takes the advisory lock. The old process can
 \* keep running until it observes the lost lock.
@@ -338,7 +356,7 @@ Takeover ==
     /\ epoch' = epoch + 1
     /\ alive' = [alive EXCEPT ![epoch + 1] = TRUE]
     /\ UNCHANGED <<sendQ, wiEpoch, wiSession, runState, att, text, net,
-                   replies, task, taskSess, windowOver, sentLog>>
+                   replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 \* A process exits and loses its memory.
 Crash(e) ==
@@ -346,14 +364,14 @@ Crash(e) ==
     /\ alive' = [alive EXCEPT ![e] = FALSE]
     /\ sendQ' = [sendQ EXCEPT ![e] = {}]
     /\ UNCHANGED <<epoch, wiEpoch, wiSession, runState, att, text, net,
-                   replies, task, taskSess, windowOver, sentLog>>
+                   replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 \* Someone edits the issue in itsaplan.
 EditIssue ==
     /\ text < MaxText
     /\ text' = text + 1
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
-                   net, replies, task, taskSess, windowOver, sentLog>>
+                   net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 Next ==
     \/ \E e \in Epochs :
@@ -372,6 +390,15 @@ Spec == Init /\ [][Next]_vars
 \* Runs and sessions are interchangeable model values. Symmetry is sound
 \* for these safety invariants; no config checks liveness.
 Symmetry == Permutations(Runs) \cup Permutations(Sessions)
+
+\* The safety configs fingerprint states without the witness-only history
+\* (turnLog and each message's afterClose). Neither field enables or
+\* changes any action, so the view is sound for the invariants below,
+\* which never read them.
+SafetyView ==
+    <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text,
+      {[id |-> m.id, bytes |-> m.bytes, sess |-> m.sess, to |-> m.to] : m \in net},
+      replies, task, taskSess, windowOver, sentLog>>
 
 -----------------------------------------------------------------------------
 (* Invariants. README.md states each in plain English. *)
@@ -394,12 +421,9 @@ ClosedMeansStopped ==
         /\ \A m \in net : m.id # a
         /\ \A e \in Epochs : a \notin sendQ[e]
 
-\* Non-vacuity witness, expected to be VIOLATED: after a takeover, a
-\* reassigned run's turn ran after the superseded run closed.
+\* Non-vacuity witness, expected to be VIOLATED: a replacement run's send
+\* started a task, and that send followed both the takeover (the process
+\* of the last epoch sent it) and the superseded run's close.
 NoReassignedTurnAfterTakeover ==
-    ~ /\ epoch = MaxEpoch
-      /\ \E r, q \in Runs :
-            /\ r # q
-            /\ runState[r] = "closed"
-            /\ \E a \in Attempts : a[1] = q /\ task[a] # "none"
+    ~ \E t \in turnLog : t.ep = MaxEpoch /\ t.afterClose
 =============================================================================
