@@ -31,9 +31,9 @@
 # the diff of upstream/. Needs git, helm and crane.
 set -euo pipefail
 
-# Keep VERSION in step with SUBSTRATE_VERSION in
-# projects/home-cluster/bootstrap-substrate.sh and the Agent Substrate row of
-# projects/home-cluster/README.md.
+# Keep VERSION in step with the Agent Substrate row of
+# projects/home-cluster/README.md, and FORK_COMMIT with FORK_COMMIT in
+# projects/home-cluster/bootstrap-substrate.sh (its fork kubectl-ate).
 VERSION="1.0.1"
 COMMIT="7ce6f439239c568285f6d897aaa4afd47752c775"
 CHARTS="oci://ghcr.io/kagent-dev/substrate/helm"
@@ -46,13 +46,13 @@ declare -A CHART_DIGEST=(
 )
 
 FORK_REPO="https://github.com/jomcgi-org/substrate.git"
-FORK_COMMIT="51d92eb8fdc8f78b930e5a78d6b034f724a0343e"
+FORK_COMMIT="8aafbf76824720abb3de915653df15b35ea620ce"
 FORK_IMAGES="ghcr.io/jomcgi-org/homelab/substrate-fork"
 FORK_TAG="fork-${FORK_COMMIT:0:12}"
 declare -A FORK_DIGEST=(
-	["ateapi"]="sha256:0210b12eeb92949d70842cb597e780f88073b4dab4953f1a9ca3809c9c56f27c"
-	["atecontroller"]="sha256:f9603754ce98f245e6f40ca30ae6520c0aa0fd12fb50a313b8bd8b9ea033b035"
-	["atelet"]="sha256:4a9c1be9dc45f16cdf6fe16a6dfd1ca78b384234e4318f94d4eea3ebe2164f96"
+	["ateapi"]="sha256:8bf0dc2f576944ce07e4f7fcb103baeda703ed4764ca5052ff6e1af1a0ee5926"
+	["atecontroller"]="sha256:a59731759dc1953eee5007078cd07e57ef871669541c0d7eb9a75ed6f62d5be8"
+	["atelet"]="sha256:deb62889b11ae8474a16747b1a397fbb2c07d84a8646f571bdefee4bbd911c0b"
 )
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -34,7 +34,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
           path: ca.pem
       - podCertificate:
           signerName: postgres.podcert.ate.dev/identity
-          keyType: ECDSAP256
+          keyType: ECDSAP384
           credentialBundlePath: client.pem
           userAnnotations:
             postgres.podcert.ate.dev/username: factory_reaper

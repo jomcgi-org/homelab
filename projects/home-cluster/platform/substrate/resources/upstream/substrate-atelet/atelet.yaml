@@ -1,6 +1,6 @@
 # Rendered by render-upstream.sh from oci://ghcr.io/kagent-dev/substrate/helm/substrate-atelet:1.0.1
 # (sha256:233e1ed8f74a202abca851c43adee88849482d8ce37760b8be65f4d96fbc8ca3) templates/atelet.yaml. Do not edit.
-# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate 51d92eb8fdc8f78b930e5a78d6b034f724a0343e (fork overlay).
+# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate 8aafbf76824720abb3de915653df15b35ea620ce (fork overlay).
 # The atelet image is the fork build.
 ---
 # Admit critical atelet pods on clusters that restrict system priority classes.
@@ -209,7 +209,7 @@ spec:
           readOnly: true
       containers:
       - name: atelet
-        image: ghcr.io/jomcgi-org/homelab/substrate-fork/atelet:fork-51d92eb8fdc8@sha256:4a9c1be9dc45f16cdf6fe16a6dfd1ca78b384234e4318f94d4eea3ebe2164f96
+        image: ghcr.io/jomcgi-org/homelab/substrate-fork/atelet:fork-8aafbf768247@sha256:deb62889b11ae8474a16747b1a397fbb2c07d84a8646f571bdefee4bbd911c0b
         args:
         - "--preview=PerTemplateSnapshotLocation,GoldenEgressPolicy,ForkSeed"
         - --objectstore-plugin-socket=/run/objectstore-plugin/node.sock

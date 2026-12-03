@@ -90,6 +90,40 @@ def test_worker_certificates_use_p384() -> None:
     ] == ["--worker-certificate-key-type=ECDSAP384"]
 
 
+# A completed Job's pod template cannot change, so it keeps the key type it ran
+# with.
+_COMPLETED_P256_JOBS = {"gvisor-fork-x5-6"}
+
+
+def test_pod_certificates_use_p384() -> None:
+    key_types = {}
+    for doc in _docs():
+        if doc["kind"] not in {"Deployment", "DaemonSet", "StatefulSet", "Job"}:
+            continue
+        for volume in doc["spec"]["template"]["spec"].get("volumes", []):
+            for source in volume.get("projected", {}).get("sources", []):
+                if "podCertificate" in source:
+                    key = (doc["kind"], doc["metadata"]["name"], volume["name"])
+                    key_types.setdefault(key, set()).add(
+                        source["podCertificate"]["keyType"]
+                    )
+    # Every chart workload that the kustomization patches is present.
+    workloads = {(kind, name) for kind, name, _ in key_types}
+    assert {
+        ("Deployment", "ate-api-server"),
+        ("Deployment", "ate-controller"),
+        ("Deployment", "ate-idp-server"),
+        ("Deployment", "atenet-egress"),
+        ("Deployment", "atenet-router"),
+        ("Deployment", "k8s-credential-provider"),
+        ("StatefulSet", "postgres"),
+        ("DaemonSet", "atelet"),
+    } <= workloads
+    for (kind, name, volume), types in key_types.items():
+        want = {"ECDSAP256"} if name in _COMPLETED_P256_JOBS else {"ECDSAP384"}
+        assert types == want, (kind, name, volume)
+
+
 def test_plugin_directory_is_an_emptydir_filled_from_the_pinned_image() -> None:
     pod = _atelet(_docs())
     (bin_volume,) = [
@@ -1291,15 +1325,16 @@ _KVM_ONLY_GATE_BUILDS = {
     "fork-8cf248b96e08",
     "fork-c7f37a993862",
     "fork-51d92eb8fdc8",
+    "fork-8aafbf768247",
 }
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-51d92eb8fdc8"
+_FORK_TAG = "fork-8aafbf768247"
 # The build the completed conformance Job ran with.
 _CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
 _FORK_DIGESTS = {
-    "ateapi": "0210b12eeb92949d70842cb597e780f88073b4dab4953f1a9ca3809c9c56f27c",
-    "atecontroller": "f9603754ce98f245e6f40ca30ae6520c0aa0fd12fb50a313b8bd8b9ea033b035",
-    "atelet": "4a9c1be9dc45f16cdf6fe16a6dfd1ca78b384234e4318f94d4eea3ebe2164f96",
+    "ateapi": "8bf0dc2f576944ce07e4f7fcb103baeda703ed4764ca5052ff6e1af1a0ee5926",
+    "atecontroller": "a59731759dc1953eee5007078cd07e57ef871669541c0d7eb9a75ed6f62d5be8",
+    "atelet": "deb62889b11ae8474a16747b1a397fbb2c07d84a8646f571bdefee4bbd911c0b",
 }
 
 
@@ -1356,7 +1391,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
     assert set(tags.values()) == {_FORK_TAG}, tags
     # The conformance Job ran once and is complete. A Job's pod template cannot
-    # change, so its CLI keeps the build it ran with. 51d92eb8fdc8 changes no
+    # change, so its CLI keeps the build it ran with. 8aafbf768247 changes no
     # API the CLI calls.
     job = _one(docs, "Job", "gvisor-fork-conformance-7")
     (cli,) = [

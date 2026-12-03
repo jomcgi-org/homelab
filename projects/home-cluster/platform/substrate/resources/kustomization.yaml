@@ -341,3 +341,165 @@ patches:
           local all all trust
           hostssl all postgres all reject
           hostssl atepg substrate_owner_user,substrate_readwrite_user,factory_reaper all cert
+  # Every podCertificate projection of the rendered Substrate workloads requests
+  # a P-384 key (HOME-1426). The charts hard-code keyType: ECDSAP256, so each
+  # patch tests the volume name and the old key type before it replaces it: a
+  # chart change that moves a source fails the build, not a wrong field.
+  # resources_test.py checks that no ECDSAP256 projection is left except in the
+  # completed Job gvisor-fork-x5-6, whose pod template cannot change. Keep these
+  # patches last: their indexes are those of the patched objects.
+  - target:
+      kind: Deployment
+      name: ate-api-server
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/6/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/6/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/6/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/7/name
+        value: postgres
+      - op: test
+        path: /spec/template/spec/volumes/7/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/7/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/7/projected/sources/1/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/7/projected/sources/1/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: ate-controller
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: ate-idp-server
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/0/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/0/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/0/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: atenet-egress
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/2/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/3/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: atenet-router
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/3/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: k8s-credential-provider
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/2/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/2/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: DaemonSet
+      name: atelet
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/9/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/9/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/9/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
