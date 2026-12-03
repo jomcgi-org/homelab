@@ -111,7 +111,7 @@ index 36c49ef..0252267 100644
        </ListColumn>
        {children}
 diff --git a/apps/web/src/features/runner-queue/RunnerQueueRunPage.test.tsx b/apps/web/src/features/runner-queue/RunnerQueueRunPage.test.tsx
-index ebb627f..0924442 100644
+index ebb627f..2f2b058 100644
 --- a/apps/web/src/features/runner-queue/RunnerQueueRunPage.test.tsx
 +++ b/apps/web/src/features/runner-queue/RunnerQueueRunPage.test.tsx
 @@ -62,7 +62,7 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
@@ -123,7 +123,15 @@ index ebb627f..0924442 100644
      sequenceNumber: null,
      issueTitle: null,
      scheduleId: null,
-@@ -133,6 +133,17 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
+@@ -88,6 +88,7 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
+       configurable: true,
+       value: async (input: RequestInfo | URL, init?: RequestInit) => {
+         requests.push(`${init?.method ?? 'GET'} ${String(input)}`);
++        if (String(input).includes('/agent-runs/queue?')) return Response.json(page);
+         return Response.json(null);
+       },
+     },
+@@ -133,6 +134,17 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
    };
    client.setQueryData(detailKey, page);
    client.setQueryData([...qk.externalRunTrace(1), null], null);
@@ -141,7 +149,7 @@ index ebb627f..0924442 100644
    const { default: RunnerQueueRunPage } = await import('./RunnerQueueRunPage');
    const { createRoot } = await import('react-dom/client');
    const root = createRoot(document.getElementById('root')!);
-@@ -154,6 +165,18 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
+@@ -154,6 +166,18 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
        ),
      );
      assert.ok(document.body.textContent?.includes('Selected result'));
@@ -160,7 +168,7 @@ index ebb627f..0924442 100644
      const stopButton = () =>
        [...document.querySelectorAll('button')].find((button) => button.textContent === 'Stop run');
      assert.equal(stopButton(), undefined);
-@@ -186,6 +209,7 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
+@@ -186,6 +210,7 @@ it('shows the run its URL names, stops it while it works, names who stopped it,
        await new Promise((resolve) => setTimeout(resolve, 10));
      });
      assert.ok(!document.body.textContent?.includes('Selected result'));
