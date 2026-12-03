@@ -43,7 +43,7 @@ those rows, not a second list.
 Mythos extends the INTSEC path that exists:
 
 1. The weekly audit (HOME-235) finds and proves a finding with a test and a
-   negative control. The daily triage (HOME-86) files a neutral HOME fix
+   negative control. The 15-minute triage (HOME-86) files a neutral HOME fix
    ticket.
 2. The fix PR adds the invariant row as `live`, with the test that proves
    the fix

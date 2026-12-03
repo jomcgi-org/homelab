@@ -1,4 +1,4 @@
-"""The daily INTSEC triage binding (HOME-86): its Agent, job and keys.
+"""The INTSEC triage binding (HOME-86): its Agent, job and keys.
 
 Off by default. These tests render the deploy values with the audit and the
 triage turned on. They check that the Semgrep key reaches only the job pod,
@@ -180,10 +180,10 @@ def test_semgrep_key_is_not_in_the_agent_pod_spec_or_sandbox():
     }
 
 
-def test_the_job_runs_daily_with_its_two_itsaplan_keys():
+def test_the_job_runs_every_15_minutes_with_its_two_itsaplan_keys():
     docs = _render()
     cron = _one(docs, "CronJob", _JOB, "factory")["spec"]
-    assert cron["schedule"] == "41 5 * * *"
+    assert cron["schedule"] == "7-59/15 * * * *"
     assert cron["concurrencyPolicy"] == "Forbid"
     job = cron["jobTemplate"]["spec"]
     assert job["backoffLimit"] == 0

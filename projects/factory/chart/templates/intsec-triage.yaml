@@ -1,5 +1,5 @@
 {{- /*
-The daily INTSEC triage (HOME-86). A CronJob runs `connector
+The INTSEC triage (HOME-86). A 15-minute CronJob runs `connector
 intsec-triage` as its own ServiceAccount: it lists the open INTSEC issues
 that the Semgrep sync owns and the job has not triaged, starts one session
 of the triage Agent below only when there is one, and acts on each verdict

@@ -149,10 +149,10 @@ flowchart LR
   HOME, and the reviewer and the connector get neither the key nor the
   session.
 
-## Daily triage
+## Triage
 
-The daily triage (HOME-86) judges the open INTSEC issues that the Semgrep
-sync owns. The chart's `intsecTriage` values turn it on
+The triage (HOME-86) runs every 15 minutes, 7 minutes after each Semgrep
+sync run. It judges the open INTSEC issues that the Semgrep sync owns. The chart's `intsecTriage` values turn it on
 (`templates/intsec-triage.yaml`, `connector/intsectriage`). It needs
 `intsecAudit` and `semgrepSync`.
 
@@ -171,6 +171,9 @@ flowchart LR
   session judges at most `maxIssues` issues; the rest wait. An issue
   without a usable verdict gets a fixed rejection comment; after three, the
   job skips it and the run comment counts it for Joe.
+- **Backoff.** A failed session records the pending issue IDs in its run
+  comment. For 24 hours, later runs do not start the model when every
+  pending issue is in that record. A new pending issue starts it at once.
 - **Sandbox.** The Agent shares the audit's namespace, model and broker
   entry, with its own WorkerPool and Harness. Its only egress is github.com,
   with no credential. It holds no Semgrep, itsaplan or GitHub key.
@@ -197,8 +200,8 @@ flowchart LR
   for Joe.
 - **Reporting.** Each run with work adds a run comment to the job's parent
   issue in INTSEC. If itsaplan, HOME or Semgrep does not answer, the run
-  writes an `unavailable` comment where it can and fails. It never reports
-  a clean run.
+  writes an `unavailable` comment where it can and fails. It writes the
+  same reason at most once in 24 hours. It never reports a clean run.
 - **Boundary.** `homelab-intsec-fix` has work_items read and create in HOME
   only. `homelab-intsec` keeps INTSEC only. Only the job pod mounts the
   Semgrep key.

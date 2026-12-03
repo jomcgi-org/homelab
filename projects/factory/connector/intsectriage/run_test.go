@@ -40,6 +40,8 @@ type fakeTracker struct {
 	down     bool
 	// failRecords fails this many record comments.
 	failRecords int
+	// clock stamps each new comment's createdAt.
+	clock *time.Time
 }
 
 func (f *fakeTracker) Me(context.Context) (string, error) {
@@ -91,7 +93,11 @@ func (f *fakeTracker) Comment(_ context.Context, id int64, body string) error {
 		f.failRecords--
 		return errors.New("itsaplan down")
 	}
-	f.comments[id] = append([]itsaplan.FeedItem{{Kind: "comment", IssueID: id, ActorUserID: me, Body: body}}, f.comments[id]...)
+	at := ""
+	if f.clock != nil {
+		at = f.clock.Format(time.RFC3339Nano)
+	}
+	f.comments[id] = append([]itsaplan.FeedItem{{Kind: "comment", IssueID: id, ActorUserID: me, Body: body, CreatedAt: at}}, f.comments[id]...)
 	return nil
 }
 
@@ -218,6 +224,7 @@ type world struct {
 	fix *fakeFixes
 	sg  *fakeSemgrep
 	k   *fakeKagent
+	now time.Time
 }
 
 // newWorld has four sync issues (one per product), one open issue with a
@@ -240,13 +247,16 @@ func newWorld() *world {
 			7: {{Kind: "comment", IssueID: 7, ActorUserID: me, Body: recordMarker + "finding=sast/70 verdict=real outcome=filed\n"}},
 		},
 	}
-	return &world{tr: tr, fix: &fakeFixes{}, sg: &fakeSemgrep{}, k: &fakeKagent{}}
+	w := &world{tr: tr, fix: &fakeFixes{}, sg: &fakeSemgrep{}, k: &fakeKagent{}, now: time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)}
+	tr.clock = &w.now
+	return w
 }
 
 func (w *world) job() *Job {
 	return &Job{
 		Config: testConfig(), Tracker: w.tr, Fixes: w.fix, Semgrep: w.sg, Sessions: w.k, Tasks: w.k,
 		RunID: "intsec-triage-1", Poll: time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now: func() time.Time { return w.now },
 		Ref: func() string { refs++; return fmt.Sprintf("t-%016x", refs) },
 	}
 }
@@ -534,5 +544,89 @@ func TestAClaudeTaskGivesTheTriageItsAnswer(t *testing.T) {
 	}
 	if len(w.sg.ignored) != 1 {
 		t.Fatalf("ignored %+v", w.sg.ignored)
+	}
+}
+
+func TestAFailedSessionWaitsUntilAnIssueChangesOrADayPasses(t *testing.T) {
+	w := newWorld()
+	w.k.answer = failedAnswer
+	if err := w.job().Run(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	runs := parentComments(w)
+	if w.k.sessions != 1 || len(runs) != 1 || !strings.HasPrefix(runs[0], runMarker+"status=failed issues=1,2,3,4\n") {
+		t.Fatalf("sessions %d runs %q", w.k.sessions, runs)
+	}
+	// The same pending issues 15 minutes later: no session, no comment.
+	w.now = w.now.Add(15 * time.Minute)
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.k.sessions != 1 || len(parentComments(w)) != 1 {
+		t.Fatalf("same set: sessions %d runs %d", w.k.sessions, len(parentComments(w)))
+	}
+	// A new finding starts the model at once.
+	w.tr.issues = append(w.tr.issues, itsaplan.Issue{ID: 8, Identifier: "INTSEC-8", ColumnID: 31, LabelIDs: []int64{5}, Description: syncDescription("sast/80", sastData)})
+	w.tr.authors[8] = syncUser
+	if err := w.job().Run(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	if w.k.sessions != 2 || !strings.Contains(w.k.prompt, `{"issue":8,"kind"`) {
+		t.Fatalf("new issue: sessions %d", w.k.sessions)
+	}
+	// That failure recorded issue 8 too; after 24 hours the model runs again.
+	w.now = w.now.Add(retryAfter - time.Minute)
+	if err := w.job().Run(context.Background()); err != nil || w.k.sessions != 2 {
+		t.Fatalf("before 24 h: sessions %d", w.k.sessions)
+	}
+	w.now = w.now.Add(time.Minute)
+	w.k.answer = line()
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.k.sessions != 3 {
+		t.Fatalf("after 24 h: sessions %d", w.k.sessions)
+	}
+}
+
+func TestAnUnavailableReasonIsCommentedOncePerDay(t *testing.T) {
+	w := newWorld()
+	w.sg.down = true
+	run := func() {
+		t.Helper()
+		if err := w.job().Run(context.Background()); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("err %v", err)
+		}
+	}
+	run()
+	w.now = w.now.Add(15 * time.Minute)
+	run()
+	if runs := parentComments(w); len(runs) != 1 {
+		t.Fatalf("runs %q", runs)
+	}
+	// Another reason gets its own comment.
+	w.sg.down, w.fix.down = false, true
+	run()
+	if runs := parentComments(w); len(runs) != 2 {
+		t.Fatalf("runs %q", runs)
+	}
+	// After 24 hours the same reason is commented again.
+	w.now = w.now.Add(retryAfter)
+	run()
+	if runs := parentComments(w); len(runs) != 3 {
+		t.Fatalf("runs %q", runs)
+	}
+}
+
+func TestParseRunReadsTheFailedIssues(t *testing.T) {
+	status, issues, ok := ParseRun(FailedComment("the session did not finish", []int64{4, 9}))
+	if !ok || status != "failed" || len(issues) != 2 || !issues[4] || !issues[9] {
+		t.Fatalf("status %q issues %v ok %v", status, issues, ok)
+	}
+	if status, _, ok := ParseRun(UnavailableComment("x")); !ok || status != "unavailable" {
+		t.Fatalf("status %q ok %v", status, ok)
+	}
+	if _, _, ok := ParseRun("not a run comment"); ok {
+		t.Fatal("parsed a foreign comment")
 	}
 }

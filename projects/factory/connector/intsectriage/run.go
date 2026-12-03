@@ -87,8 +87,10 @@ type targets struct {
 	open             map[int64]bool
 }
 
-// Run triages once. It starts the model only when an issue changed, and it
-// reports an unavailable dependency in a run comment and its exit status.
+// Run triages once. It starts the model only when an issue changed and no
+// session failed for the same issues in the last retryAfter. It reports an
+// unavailable dependency in its exit status, and in a run comment at most
+// once per reason in retryAfter.
 func (j *Job) Run(ctx context.Context) error {
 	timeout, err := j.Config.Validate()
 	if err != nil {
@@ -113,14 +115,22 @@ func (j *Job) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
+	last, lastErr := j.lastRun(ctx, parent, t.me)
 	unavailable := func(reason string, cause error) error {
 		j.Log.WarnContext(ctx, "intsec-triage unavailable", "reason", reason, "error", cause)
+		// One comment per reason in retryAfter: the job runs every 15 minutes.
+		if last != nil && last.recent(j.Now()) && last.body == UnavailableComment(reason) {
+			return fmt.Errorf("%w: %s", ErrUnavailable, reason)
+		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		if err := j.Tracker.Comment(cctx, parent, UnavailableComment(reason)); err != nil {
 			j.Log.WarnContext(ctx, "intsec-triage run comment", "error", err)
 		}
 		return fmt.Errorf("%w: %s", ErrUnavailable, reason)
+	}
+	if lastErr != nil {
+		return unavailable("the run comments could not be read", lastErr)
 	}
 	org, err := j.Semgrep.Deployment(ctx)
 	if err != nil {
@@ -135,6 +145,11 @@ func (j *Job) Run(ctx context.Context) error {
 	}
 	if len(pending) == 0 {
 		j.Log.InfoContext(ctx, "intsec-triage: no INTSEC issue changed; the model did not run", "skipped", skipped)
+		return nil
+	}
+	if last != nil && last.status == "failed" && last.recent(j.Now()) && last.covers(pending) {
+		j.Log.InfoContext(ctx, "intsec-triage: the last session failed for the same issues; the model did not run",
+			"changed", len(pending), "retry_after", last.at.Add(retryAfter))
 		return nil
 	}
 	counts := Counts{Changed: len(pending), Skipped: skipped}
@@ -163,7 +178,11 @@ func (j *Job) Run(ctx context.Context) error {
 	if failure != "" {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if err := j.Tracker.Comment(cctx, parent, FailedComment(failure)); err != nil {
+		ids := make([]int64, len(pending))
+		for i, f := range pending {
+			ids[i] = f.IssueID
+		}
+		if err := j.Tracker.Comment(cctx, parent, FailedComment(failure, ids)); err != nil {
 			j.Log.WarnContext(ctx, "intsec-triage failure comment", "error", err)
 		}
 		return errors.New("intsec-triage: " + failure)
@@ -271,6 +290,52 @@ func (j *Job) intsec(ctx context.Context) (targets, []itsaplan.Issue, error) {
 	}
 	issues, err := j.Tracker.ProjectIssues(ctx, j.Config.Project)
 	return t, issues, err
+}
+
+// runRecord is the job's newest run comment on the parent issue.
+type runRecord struct {
+	body, status string
+	issues       map[int64]bool
+	// at is zero when the API time does not parse; such a record is never
+	// recent.
+	at time.Time
+}
+
+func (r *runRecord) recent(now time.Time) bool {
+	return !r.at.IsZero() && now.Sub(r.at) < retryAfter
+}
+
+// covers is true when every pending issue was pending in the recorded run.
+func (r *runRecord) covers(pending []Finding) bool {
+	for _, f := range pending {
+		if !r.issues[f.IssueID] {
+			return false
+		}
+	}
+	return true
+}
+
+// lastRun reads the job's newest run comment, or nil when it has none.
+func (j *Job) lastRun(ctx context.Context, parent int64, me string) (*runRecord, error) {
+	var rec *runRecord
+	_, err := j.Tracker.FindComment(ctx, parent, func(c itsaplan.FeedItem) bool {
+		if c.ActorUserID != me {
+			return false
+		}
+		status, issues, ok := ParseRun(c.Body)
+		if !ok {
+			return false
+		}
+		rec = &runRecord{body: c.Body, status: status, issues: issues}
+		if at, err := time.Parse(time.RFC3339Nano, c.CreatedAt); err == nil {
+			rec.at = at
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
 }
 
 // home resolves the HOME columns and the rotation assignee.
