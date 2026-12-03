@@ -380,3 +380,23 @@ def test_an_exact_subject_key_cannot_widen_the_atespace():
             allowlist={**_base(), _SUBJECT: [_MODEL], exact: models},
         )
     _render(allowlist={**_base(), _SUBJECT: [_MODEL], exact: [_MODEL]})
+
+
+def test_a_planner_agent_entry_reaches_the_connector_exactly():
+    # HOME-1459: connector.plannerAgents becomes the connector's
+    # planner.agents, beside the planner Agent's own keys.
+    def planner(docs) -> dict:
+        connector = _one(docs, "ConfigMap", "factory-connector", "factory")
+        return yaml.safe_load(connector["data"]["config.yaml"])["planner"]
+
+    without = planner(_render())
+    assert "agents" not in without
+    docs = _render(
+        f"connector.plannerAgents.fable.kagentNamespace={_NS}",
+        "connector.plannerAgents.fable.kagentAgent=fable",
+    )
+    assert planner(docs) == {
+        **without,
+        "agents": {"fable": {"kagentNamespace": _NS, "kagentAgent": "fable"}},
+    }
+    _one(docs, "Agent", "fable", _NS)

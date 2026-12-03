@@ -638,6 +638,46 @@
             }
           }
         },
+        "arbiter": {
+          "description": "The reviewer's arbiter session (HOME-1445, reviewer/config Arbiter). Empty renders no reviewer config key.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "kagentNamespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+            },
+            "kagentAgent": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+            },
+            "timeout": {
+              "description": "Go duration: the wait for one answer.",
+              "type": "string",
+              "pattern": "^[0-9]+(ns|us|µs|ms|s|m|h)([0-9]+(ns|us|µs|ms|s|m|h))*$"
+            },
+            "vetoWindow": {
+              "description": "Go duration: how long Joe can veto an allowed weakening.",
+              "type": "string",
+              "pattern": "^[0-9]+(ns|us|µs|ms|s|m|h)([0-9]+(ns|us|µs|ms|s|m|h))*$"
+            },
+            "overturnThreshold": { "type": "integer", "minimum": 1 },
+            "overturnWindow": { "type": "integer", "minimum": 1 },
+            "proposerLogins": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "\\S" }
+            },
+            "proposerBranchPrefixes": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "\\S" }
+            },
+            "proposerIssueAuthors": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "\\S" }
+            }
+          }
+        },
         "commentAuthor": {
           "type": "string",
           "pattern": "^[^\\s/]*$"
@@ -953,7 +993,18 @@
                 "description": "Connector-generated data appended to the task as quoted evidence (connector/planner.md, Inputs).",
                 "type": "array",
                 "uniqueItems": true,
-                "items": { "enum": ["delivery-metrics"] }
+                "items": {
+                  "enum": ["delivery-metrics", "reliability-evidence"]
+                }
+              },
+              "agent": {
+                "description": "A connector.plannerAgents name: the Agent that runs this schedule's session. Unset selects the planner Agent.",
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+              },
+              "reproGate": {
+                "description": "Each proposal carries a verdict, and a confirmed bug its failing test and commit (HOME-1459).",
+                "type": "boolean"
               },
               "ceiling": { "type": "string" },
               "minInterval": { "type": "string", "minLength": 1 },
@@ -977,6 +1028,28 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 8000
+              }
+            }
+          }
+        },
+        "plannerAgents": {
+          "description": "More kagent Agents a planner schedule's `agent` can select, by name (HOME-1459). Empty renders no connector config key.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kagentNamespace", "kagentAgent"],
+            "properties": {
+              "kagentNamespace": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+              },
+              "kagentAgent": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
               }
             }
           }

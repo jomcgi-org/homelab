@@ -102,5 +102,9 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- with $c.semgrep }}
 {{- $_ := set $config "semgrep" . }}
 {{- end }}
+{{- /* The arbiter session (HOME-1445). Unset renders no key: a reviewer image without the field rejects it. */}}
+{{- with $c.arbiter }}
+{{- $_ := set $config "arbiter" . }}
+{{- end }}
 {{- $config | toYaml }}
 {{- end }}

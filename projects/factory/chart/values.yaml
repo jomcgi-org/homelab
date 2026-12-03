@@ -1549,10 +1549,16 @@ connector:
   # and `prompt` (the fixed task the connector sends to the planner) gets an
   # itsaplan cron schedule named planner-<name>. An entry with neither has no
   # trigger and never runs; setting only one fails the render.
-  # Optional `inputs: [delivery-metrics]` appends the connector's delivery
-  # metrics snapshot to the task as quoted data (connector/planner.md).
+  # Optional `inputs` appends connector data to the task as quoted data
+  # (connector/planner.md): delivery-metrics is the delivery metrics
+  # snapshot, reliability-evidence the week's reliability evidence.
   # Optional maxPerDay, maxPerWeek and maxDelegatedPerDay, set together, give
   # an entry its own proposal caps in place of the shared ones.
+  # Optional `agent` names a plannerAgents entry: that Agent runs the
+  # entry's session. Without it the planner Agent does. Optional
+  # `reproGate: true` makes each proposal carry a verdict, and a confirmed
+  # bug its failing test and commit (HOME-1459). The connector image must
+  # know `agent`, `reproGate` and reliability-evidence before values set them.
   plannerSchedules:
     - name: triage
       namespace: homelab:factory
@@ -1609,6 +1615,16 @@ connector:
       instructions: >-
         Check the cited claim against current code or rollout evidence. Correct
         the affected documentation and link the source that supports the change.
+  # More kagent Agents for planner schedules (HOME-1459), by the name that a
+  # schedule's `agent` selects: each {kagentNamespace, kagentAgent}. Empty
+  # renders no key. With planner.enabled, an entry reaches the connector's
+  # planner.agents; set one only when the connector image knows that field.
+  # The namespace must be in kagent.rbac.namespaces. An entry in namespace
+  # factory-fable needs fable.enabled. Before any schedule sets `agent`,
+  # "Planner exception" in projects/factory/REVIEW.md needs a change that
+  # Joe approves: today it names only homelab-planner.
+  # plannerAgents: {fable: {kagentNamespace: factory-fable, kagentAgent: fable}}
+  plannerAgents: {}
   # Per repository binding, by its `repositories` name; every binding needs
   # one. Owner, repository, base branch and the kagent Agent come from the
   # binding. Keys: itsaplanProject and agents (required); branchPrefix
@@ -1736,6 +1752,18 @@ reviewer:
   # Semgrep evidence and service-side triage. Unset is off; enabling follows chart write-back.
   # semgrep: {appId: 4746654, checkName: semgrep-cloud-platform/scan, wait: 10m}
   semgrep: null
+  # The arbiter session (HOME-1445): the service asks an independent Agent
+  # about a head that weakens a reliability or protocol invariant and
+  # records the answer. Empty is off and renders no key. Any key, including
+  # `enabled: false`, renders the block, and a reviewer image without it
+  # rejects the config: set nothing here before the #9356 image is live.
+  # Keys: enabled, kagentNamespace
+  # (factory-arbiter), kagentAgent (arbiter), timeout (15m), vetoWindow
+  # (24h), overturnThreshold (2), overturnWindow (10), proposerLogins,
+  # proposerBranchPrefixes and proposerIssueAuthors. `enabled` needs
+  # arbiter.enabled, the Agent, and at least one proposer entry.
+  # overturnThreshold is at most overturnWindow.
+  arbiter: {}
   # Enable only when Semgrep can confine an ignore to the selected finding ID.
   semgrepTriageEnabled: false
   concurrency: 2

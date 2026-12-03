@@ -153,6 +153,10 @@ GitHub tokens the broker mints for that ServiceAccount.
   "kagentAgent" (include "factory.plannerAgentName" .)
   "runTimeout" .Values.planner.runTimeout
 ) }}
+{{- /* More Agents that a schedule's `agent` can select (HOME-1459). Empty renders no key: a connector image without the field rejects it. */}}
+{{- with $c.plannerAgents }}
+{{- $_ := set $config.planner "agents" . }}
+{{- end }}
 {{- end }}
 {{- $bb := $c.buildbuddy | default dict }}
 {{- if $bb.enabled }}

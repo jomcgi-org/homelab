@@ -327,3 +327,58 @@ def test_an_exact_subject_key_cannot_widen_the_atespace():
             allowlist={**_base(), _SUBJECT: [_MODEL], exact: models},
         )
     _render(allowlist={**_base(), _SUBJECT: [_MODEL], exact: [_MODEL]})
+
+
+def _reviewer_config(docs) -> dict:
+    reviewer = _one(docs, "ConfigMap", "factory-reviewer", "factory")
+    return yaml.safe_load(reviewer["data"]["config.yaml"])
+
+
+def test_the_reviewers_arbiter_block_reaches_its_config_exactly():
+    # HOME-1459: reviewer.arbiter becomes the reviewer's `arbiter` config.
+    assert "arbiter" not in _reviewer_config(_render())
+    docs = _render(
+        "reviewer.arbiter.enabled=true",
+        f"reviewer.arbiter.kagentNamespace={_NS}",
+        "reviewer.arbiter.kagentAgent=arbiter",
+        "reviewer.arbiter.timeout=10m",
+        "reviewer.arbiter.vetoWindow=24h",
+        "reviewer.arbiter.overturnThreshold=2",
+        "reviewer.arbiter.overturnWindow=10",
+        "reviewer.arbiter.proposerLogins={fable-bot}",
+        "reviewer.arbiter.proposerBranchPrefixes={factory/fable-}",
+        "reviewer.arbiter.proposerIssueAuthors={homelab-planner}",
+    )
+    assert _reviewer_config(docs)["arbiter"] == {
+        "enabled": True,
+        "kagentNamespace": _NS,
+        "kagentAgent": "arbiter",
+        "timeout": "10m",
+        "vetoWindow": "24h",
+        "overturnThreshold": 2,
+        "overturnWindow": 10,
+        "proposerLogins": ["fable-bot"],
+        "proposerBranchPrefixes": ["factory/fable-"],
+        "proposerIssueAuthors": ["homelab-planner"],
+    }
+    _one(docs, "Agent", "arbiter", _NS)
+    # The service defaults the keys that values leave out.
+    docs = _render(
+        "reviewer.arbiter.enabled=true",
+        "reviewer.arbiter.proposerIssueAuthors={homelab-planner}",
+    )
+    assert _reviewer_config(docs)["arbiter"] == {
+        "enabled": True,
+        "proposerIssueAuthors": ["homelab-planner"],
+    }
+
+
+def test_an_enabled_reviewer_arbiter_needs_a_proposer_entry():
+    # An arbiter that can identify no proposer would judge its own proposals.
+    _fails("reviewer.arbiter.enabled=true", match="needs a proposerLogins")
+    _fails(
+        "reviewer.arbiter.enabled=true",
+        "reviewer.arbiter.kagentAgent=arbiter",
+        "reviewer.arbiter.overturnWindow=10",
+        match="needs a proposerLogins",
+    )
