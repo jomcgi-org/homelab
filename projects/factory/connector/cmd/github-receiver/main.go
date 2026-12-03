@@ -182,7 +182,8 @@ func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFu
 			w.WriteHeader(400)
 			return
 		}
-		if kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" {
+		// GitHub sends a signed ping when the webhook is created; accept it without storing.
+		if kind == "ping" || kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" {
 			w.WriteHeader(204)
 			return
 		}
