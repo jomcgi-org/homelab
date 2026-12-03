@@ -287,7 +287,14 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 	if len(owners) > 0 {
 		d.taskPin = taskpin.Broker(verifier, owners)
 	}
-	d.mandoline = toolmetrics.Handler(verifier, m.Mandoline)
+	var coding, review []string
+	for _, b := range cfg.Bindings {
+		coding = append(coding, b.Namespace)
+	}
+	for _, b := range cfg.ReviewBindings {
+		review = append(review, b.Namespace)
+	}
+	d.mandoline = toolmetrics.Handler(verifier, m.Mandoline, toolmetrics.RoleOf(coding, review))
 	if cfg.Claude.Enabled {
 		d.claude = &relay.Claude{
 			Verifier: verifier, TokenFile: cfg.Claude.TokenFile, ModelAllowlist: cfg.Claude.ModelAllowlist,

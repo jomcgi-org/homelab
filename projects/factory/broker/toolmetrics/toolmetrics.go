@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -60,12 +61,38 @@ func NewMetrics() *Metrics {
 
 var rejectReasons = []string{"method", "token", "busy", "actor", "body", "enum"}
 
+// RoleOf returns a role lookup for atespaces: coding binding namespaces are
+// "coder", review binding namespaces "reviewer", and names ending in
+// "-planner" or containing "intsec" are "planner" and "intsec".
+func RoleOf(coding, review []string) func(string) string {
+	roles := map[string]string{}
+	for _, ns := range coding {
+		roles[ns] = "coder"
+	}
+	for _, ns := range review {
+		roles[ns] = "reviewer"
+	}
+	return func(atespace string) string {
+		switch {
+		case roles[atespace] != "":
+			return roles[atespace]
+		case strings.HasSuffix(atespace, "-planner"):
+			return "planner"
+		case strings.Contains(atespace, "intsec"):
+			return "intsec"
+		}
+		return ""
+	}
+}
+
 func (m *Metrics) Register(r prometheus.Registerer) {
 	r.MustRegister(m.Calls, m.Duration, m.StdoutBytes, m.EmptyResults, m.Rejected)
 }
 
 // Handler serves POST telemetry.Path. It answers 204 for a counted event.
-func Handler(verifier Verifier, m *Metrics) http.Handler {
+// roleOf maps the verified actor's atespace to its role; when it returns
+// "", the event's own role, already checked against the enum, stays.
+func Handler(verifier Verifier, m *Metrics, roleOf func(atespace string) string) http.Handler {
 	active := make(chan struct{}, 32)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reject := func(status int, reason string) {
@@ -91,7 +118,8 @@ func Handler(verifier Verifier, m *Metrics) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if _, err := verifier.Verify(ctx, raw); err != nil {
+		id, err := verifier.Verify(ctx, raw)
+		if err != nil {
 			reject(http.StatusUnauthorized, "actor")
 			return
 		}
@@ -110,6 +138,11 @@ func Handler(verifier Verifier, m *Metrics) http.Handler {
 		if e.Validate() != nil {
 			reject(http.StatusBadRequest, "enum")
 			return
+		}
+		if roleOf != nil {
+			if role := roleOf(id.Atespace); role != "" {
+				e.Role = role
+			}
 		}
 		m.Calls.WithLabelValues(e.Role, e.Subcommand, e.Outcome, e.Lang).Inc()
 		m.Duration.WithLabelValues(e.Role, e.Subcommand).Observe(float64(e.DurationMS) / 1000)

@@ -549,3 +549,21 @@ def test_workers_ai_opt_in_gives_only_the_planner_the_route(on: list[dict]) -> N
     assert {d["metadata"]["namespace"] for d in named} == {"factory-r-homelab", _NS}
     reader = _in(docs, "RoleBinding", _NS, "substrate-credential-provider")
     assert reader["roleRef"]["kind"] == "ClusterRole"
+
+
+def test_deployed_planner_runs_the_mandoline_image() -> None:
+    # HOME-1460: the deploy values select the private Codex+mandoline image.
+    deployed = yaml.safe_load(_DEPLOY.read_text())["planner"]["harnessImage"]
+    assert deployed.startswith(
+        "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:"
+    )
+    docs = _helm(f"planner.harnessImage={deployed}")
+    [harness] = [
+        d for d in docs if d["kind"] == "Harness" and d["metadata"]["namespace"] == _NS
+    ]
+    assert harness["spec"]["workload"] == {"image": deployed}
+    [agent] = [
+        d for d in docs if d["kind"] == "Agent" and d["metadata"]["namespace"] == _NS
+    ]
+    prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
+    assert "\n" + prompt in agent["spec"]["template"]["inline"]["systemPrompt"]
