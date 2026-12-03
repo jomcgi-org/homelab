@@ -372,6 +372,12 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "sepa" {
+		if err := sepa(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "roadworks" {
 		if err := roadworks(); err != nil {
 			log.Fatal(err)
@@ -385,7 +391,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 2 {
-		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks or ukv")
+		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks, sepa or ukv")
 	}
 	if err := run(os.Args[1]); err != nil {
 		log.Fatal(err)

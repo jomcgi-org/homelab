@@ -126,6 +126,15 @@ func (c *Client) Put(ctx context.Context, bucket, key string, body []byte, cache
 
 // PutReader uploads an object with an already computed length and SHA-256.
 func (c *Client) PutReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache string) error {
+	return c.putReader(ctx, bucket, key, body, size, digest, cache, "application/json", false)
+}
+
+// PutParquet creates a private archive partition with a create-only precondition.
+func (c *Client) PutParquet(ctx context.Context, bucket, key string, body []byte) error {
+	return c.putReader(ctx, bucket, key, bytes.NewReader(body), int64(len(body)), fmt.Sprintf("%x", sha256.Sum256(body)), "private, immutable", "application/vnd.apache.parquet", true)
+}
+
+func (c *Client) putReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache, contentType string, createOnly bool) error {
 	u := *c.endpoint
 	u.Path = "/" + bucket + "/" + key
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), body)
@@ -133,7 +142,10 @@ func (c *Client) PutReader(ctx context.Context, bucket, key string, body io.Read
 		return err
 	}
 	req.ContentLength = size
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
+	if createOnly {
+		req.Header.Set("If-None-Match", "*")
+	}
 	req.Header.Set("Cache-Control", cache)
 	date := c.now().UTC().Format("20060102T150405Z")
 	req.Header.Set("X-Amz-Date", date)
@@ -144,6 +156,9 @@ func (c *Client) PutReader(ctx context.Context, bucket, key string, body io.Read
 		return err
 	}
 	defer resp.Body.Close()
+	if createOnly && resp.StatusCode == http.StatusPreconditionFailed {
+		return nil
+	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("put %s/%s: %s", bucket, key, resp.Status)
 	}

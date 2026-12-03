@@ -47,7 +47,12 @@ def assert_no_r2(result, documents):
     } == {"ghcr-imagepull-secret": "vaults/k8s-homelab/items/ghcr-read-permissions"}
     assert sorted(
         d["metadata"]["name"] for d in documents if d["kind"] == "Secret"
-    ) == ["hikes-hikes-s3", "hikes-roadworks-s3", "hikes-ukv-summits-s3"]
+    ) == [
+        "hikes-hikes-s3",
+        "hikes-roadworks-s3",
+        "hikes-sepa-s3",
+        "hikes-ukv-summits-s3",
+    ]
     for policy in (d for d in documents if d["kind"] == "CiliumNetworkPolicy"):
         for rule in policy["spec"].get("egress", []):
             assert "toCIDR" not in rule and "toEntities" not in rule
@@ -73,6 +78,7 @@ def test_writer_schedules_and_credentials():
     # namespace holds no R2 credential and runs no mirror.
     assert claims == {
         "hikes-hikes-s3": ("hikes", "readwrite"),
+        "hikes-sepa-s3": ("sepa", "readwrite"),
         "hikes-roadworks-s3": ("roadworks", "readwrite"),
         "hikes-ukv-summits-s3": ("ukv-summits", "readwrite"),
     }
@@ -299,3 +305,22 @@ def test_camping_membership_flag():
     for values, enabled in [((), False), (("campingMembership.enabled=true",), True)]:
         workload = render(*values)[0]
         assert ("CAMPING_MEMBERSHIP_ENABLED" in workload) == enabled
+
+
+def test_sepa_opt_in():
+    _, documents = render("sepa.enabled=true")
+    jobs = [
+        d
+        for d in documents
+        if d["kind"] == "CronJob" and d["metadata"]["name"] == "hikes-sepa"
+    ]
+    assert len(jobs) == 1
+    assert pod_of(jobs[0])["containers"][0]["args"] == ["sepa"]
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "CiliumNetworkPolicy" and "hikes-sepa" in d["metadata"]["name"]
+    )
+    assert [
+        fqdn for rule in policy["spec"]["egress"] for fqdn in rule.get("toFQDNs", [])
+    ] == [{"matchName": "timeseries.sepa.org.uk"}]

@@ -49,3 +49,25 @@ and shipping the refreshed image. A failed source download retains the packaged 
 - Scottish national park boundaries from maps.gov.scot. Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013. [Loch Lomond and The Trossachs](https://maps.gov.scot/ATOM/shapefiles/SG_LochLomondTrossachsNationalPark_2002.zip) and [Cairngorms](https://maps.gov.scot/ATOM/shapefiles/SG_CairngormsNationalPark_2010.zip).
 
 Both datasets use the [Open Government Licence v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+## SEPA river stage
+
+The opt-in `sepa` writer requests the preceding UTC calendar day from
+`https://timeseries.sepa.org.uk/KiWIS/KiWIS` using `getTimeseriesValues`.
+It collects stage in metres at 15-minute intervals with the SEPA quality code.
+
+| River | Station | Station number | SG 15m.Cmd series |
+| --- | --- | --- | --- |
+| Cree | Newton Stewart | 133171 | 54076010 |
+| Tweed | Norham | 9514 | 61557010 |
+
+Contains SEPA data, licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+The default schedule when enabled is 03:17 UTC daily. Each run makes one
+serial request per missing station partition, with one retry on a server
+error without Retry-After (four requests per scheduled run at most).
+
+Garage must provision the private sepa bucket and its scoped credential, and
+the shared writer lock claim must bind before collection. Under that lock the
+writer skips existing station/day keys and publishes each nonempty partition
+once. Missing readings remain gaps in that immutable snapshot. Disabling the
+job leaves the bucket and its historical Parquet objects in Garage.
