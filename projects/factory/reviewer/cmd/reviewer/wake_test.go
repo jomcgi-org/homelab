@@ -90,6 +90,14 @@ func (e *fakeEngine) Reconcile(context.Context) bool {
 	return true
 }
 
+// OpenPRs starts a reconcile in chunks; it counts as a reconcile.
+func (e *fakeEngine) OpenPRs(context.Context) ([]int, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reconciles++
+	return append([]int(nil), e.github...), true
+}
+
 func (e *fakeEngine) TickFocus(_ context.Context, f review.Focus) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -328,4 +336,17 @@ func TestMergeGroupFactRetriesItsPR(t *testing.T) {
 		}
 		return n == 3
 	})
+}
+
+func TestReconcileRunsInChunksWithFactsBetween(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	for n := 1; n <= 2*reconcileChunk+1; n++ {
+		eng.github = append(eng.github, n)
+	}
+	start(t, eng, st)
+	waitFor(t, "three chunks", func() bool { _, f, _ := eng.state(); return len(f) == 3 })
+	_, focused, seen := eng.state()
+	if len(focused[0].PRs) != reconcileChunk || len(focused[2].PRs) != 1 || len(seen) != 2*reconcileChunk+1 {
+		t.Fatalf("chunks %d/%d/%d, seen %d", len(focused[0].PRs), len(focused[1].PRs), len(focused[2].PRs), len(seen))
+	}
 }

@@ -38,6 +38,13 @@ var groupRetries = []time.Duration{15 * time.Second, 45 * time.Second}
 // unreadRetryAfter spaces retries of PRs a pass could not read.
 var unreadRetryAfter = 30 * time.Second
 
+// reconcileChunk is the PRs one reconcile chunk rereads; fullEvery is how
+// often a reconcile is one full pass instead.
+const (
+	reconcileChunk = 10
+	fullEvery      = 6
+)
+
 type fact struct {
 	Kind     string
 	Key      []any
@@ -55,14 +62,16 @@ type factStore interface {
 
 type waker interface {
 	Reconcile(ctx context.Context) bool
+	OpenPRs(ctx context.Context) ([]int, bool)
 	TickFocus(ctx context.Context, f review.Focus) bool
 	SlotFreed() <-chan struct{}
 	Freed() review.Focus
 }
 
 type wakeMetrics struct {
-	ticks *prometheus.CounterVec
-	lag   prometheus.Histogram
+	ticks  *prometheus.CounterVec
+	lag    prometheus.Histogram
+	passes *prometheus.HistogramVec
 }
 
 func newWakeMetrics(reg prometheus.Registerer) *wakeMetrics {
@@ -77,7 +86,12 @@ func newWakeMetrics(reg prometheus.Registerer) *wakeMetrics {
 			Buckets: []float64{0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600},
 		}),
 	}
-	reg.MustRegister(m.ticks, m.lag)
+	m.passes = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "factory_reviewer_github_pass_seconds",
+		Help:    "Duration of reviewer passes by kind: focused (named PRs), chunk (one reconcile chunk) or full.",
+		Buckets: []float64{0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600},
+	}, []string{"kind"})
+	reg.MustRegister(m.ticks, m.lag, m.passes)
 	return m
 }
 
@@ -180,12 +194,22 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		unreadRetry = nil
 		return into
 	}
+	timed := func(kind string, pass func() bool) bool {
+		start := time.Now()
+		defer func() { m.passes.WithLabelValues(kind).Observe(time.Since(start).Seconds()) }()
+		return pass()
+	}
 	focused := func(trigger string, f review.Focus) {
 		m.ticks.WithLabelValues(trigger).Inc()
-		if !eng.TickFocus(ctx, f) {
+		if !timed("focused", func() bool { return eng.TickFocus(ctx, f) }) {
 			keepUnread(f)
 		}
 	}
+	fullPass := func() bool {
+		return timed("full", func() bool { return eng.Reconcile(ctx) })
+	}
+	var drain func()
+	reconciles := 0
 	readCheckpoint := func() {
 		if known {
 			return
@@ -211,22 +235,49 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		}
 		cp = v
 	}
+	// reconcileNow rereads every open PR. A full pass takes minutes with
+	// 100+ open PRs and the engine runs one pass at a time, so most
+	// reconciles reread the PRs in chunks and handle new facts between
+	// chunks. Every fullEvery-th reconcile is one full pass, which also
+	// refreshes the queue snapshot and the comment-limit notices.
 	reconcileNow := func() {
 		readCheckpoint()
 		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		latest, err := st.latest(qctx)
 		cancel()
 		m.ticks.WithLabelValues("reconcile").Inc()
+		reconciles++
+		complete := false
+		prs, listed := eng.OpenPRs(ctx)
+		if reconciles%fullEvery == 0 || !listed {
+			complete = fullPass()
+		} else {
+			complete = true
+			for i := 0; i < len(prs) && ctx.Err() == nil; i += reconcileChunk {
+				chunk := review.Focus{PRs: map[int]bool{}}
+				for _, n := range prs[i:min(i+reconcileChunk, len(prs))] {
+					chunk.PRs[n] = true
+				}
+				if !timed("chunk", func() bool { return eng.TickFocus(ctx, chunk) }) {
+					complete = false
+				}
+				select {
+				case <-wake:
+					drain()
+				default:
+				}
+			}
+		}
 		// Facts committed before this pass are covered by it, or by the
 		// next one where it could not read a PR.
-		if eng.Reconcile(ctx) {
+		if complete {
 			takeUnread(review.Focus{})
 		}
 		if err == nil {
 			save(latest)
 		}
 	}
-	drain := func() {
+	drain = func() {
 		readCheckpoint()
 		for known && ctx.Err() == nil {
 			qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -249,7 +300,10 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 				}
 			}
 			if full {
-				reconcileNow()
+				m.ticks.WithLabelValues("reconcile").Inc()
+				if !fullPass() {
+					keepUnread(focus)
+				}
 			} else {
 				focused("fact", takeUnread(focus))
 			}

@@ -562,6 +562,25 @@ func (e *Engine) Tick(ctx context.Context) { e.tick(ctx, nil) }
 // can advance a checkpoint past the changes it covered.
 func (e *Engine) Reconcile(ctx context.Context) bool { return e.tick(ctx, nil) }
 
+// OpenPRs lists the open PR numbers of every binding, for a reconcile in
+// chunks. ok is false when a listing failed or was incomplete.
+func (e *Engine) OpenPRs(ctx context.Context) (numbers []int, ok bool) {
+	ok = true
+	for i := range e.cfg.Bindings {
+		b := &e.cfg.Bindings[i]
+		prs, complete, err := e.gh.ListPullRequests(ctx, b.repo(), b.BaseBranch)
+		if err != nil || !complete {
+			ok = false
+			continue
+		}
+		for _, pr := range prs {
+			numbers = append(numbers, pr.Number)
+		}
+	}
+	slices.Sort(numbers)
+	return slices.Compact(numbers), ok
+}
+
 // TickFocus is a Tick that re-examines only the focused PRs. It still lists
 // the open PRs, so shared heads and closed PRs are seen, but it reads no
 // other PR's review state. Merge groups of other PRs get no conclusion. It
