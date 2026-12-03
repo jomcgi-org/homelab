@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	blconfig "github.com/betterleaks/betterleaks/v2/config"
+	blscan "github.com/betterleaks/betterleaks/v2/scan"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/detect"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/detect/detecttest"
 )
@@ -136,6 +138,35 @@ func TestASecretAcrossAnInternalChunkBoundaryIsFound(t *testing.T) {
 			t.Errorf("secret at offset %d was missed (err %v)", offset, err)
 		}
 	}
+}
+
+func TestBearerFilterExcludesOnlyKagentPlaceholder(t *testing.T) {
+	cfg, err := blconfig.ParseTOMLString(extraRules, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range cfg.Rules {
+		if rule.ID != "egress-authorization-bearer" {
+			continue
+		}
+		// Feed both credentials to the embedded filter. The production bearer
+		// regex would discard the Basic header before its filter could run.
+		rule.Regex = `Authorization: (?:Bearer|Basic) ([a-z-]+)`
+		scanner, err := blscan.New(&blconfig.Config{Rules: []blconfig.Rule{rule}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for header, want := range map[string]int{
+			"Authorization: Bearer kagent-credential-injected": 0,
+			"Authorization: Basic factory-placeholder":         1,
+		} {
+			if got := len(scanner.ScanString(header)); got != want {
+				t.Errorf("%s: got %d findings, want %d", header, got, want)
+			}
+		}
+		return
+	}
+	t.Fatal("missing bearer rule")
 }
 
 // The two Authorization rules report for now: a finding is counted and does not
