@@ -1187,6 +1187,34 @@ Run `-1` (2026-11-28 10:42Z) failed before any seed: the API refuses a container
 remove `x5` from `gvisor-fork/kustomization.yaml`; the ate-client router grant
 stays.
 
+#### P-384 worker certificates (HOME-1425)
+
+Fork `51d92eb8fdc8` (on `fork/seed-slice1`) adds P-384 CA pools
+(`make-ca-pool --key-type ECDSAP384`), an RS256 key size option
+(`make-jwt-pool --rsa-bits`) and the atecontroller flag
+`--worker-certificate-key-type`. `resources/kustomization.yaml` sets the flag to
+`ECDSAP384`, so each worker pod requests its atunnel identity certificate on
+P-384. Every signer takes a P-384 leaf from any CA, so the CA pools stay as
+they are. HOME-1426 rotates them.
+
+The re-pin moves ateapi, atecontroller, atelet and the `gvisor-fork` worker
+to `fork-51d92eb8fdc8`. The completed Jobs `gvisor-fork-conformance-7` and
+`gvisor-fork-x5-6` keep their `fork-c7f37a993862` CLI: a Job's pod template
+cannot change. The new flag changes the worker pod template, so the controller
+rolls the workers of every WorkerPool.
+
+Verify, read-only:
+
+```sh
+kubectl get workerpools -A                     # every pool Ready
+kubectl -n ate-system get pods -l 'app in (ate-api-server,ate-controller,atelet)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].imageID}{"\n"}{end}'   # fork-51d92eb8fdc8 digests
+kubectl get deploy -A -l ate.dev/worker-pool -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.volumes[?(@.projected)].projected.sources[*].podCertificate.keyType}{"\n"}{end}'   # ECDSAP384
+```
+
+Then check that an existing actor still starts (the smoke test in "Agent
+Substrate"). To roll back, revert the PR: the images return to
+`fork-c7f37a993862` and the workers to `ECDSAP256`.
+
 #### Isolation gates
 
 X1 to X7 and X9 run in the cluster during the scanner's 7-day observe window

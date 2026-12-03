@@ -76,6 +76,18 @@ def test_atelet_checkpoint_delays() -> None:
         ]
 
 
+def test_worker_certificates_use_p384() -> None:
+    controller = _one(_docs(), "Deployment", "ate-controller")["spec"]["template"][
+        "spec"
+    ]
+    (container,) = [c for c in controller["containers"] if c["name"] == "ate-controller"]
+    assert [
+        arg
+        for arg in container["args"]
+        if arg.startswith("--worker-certificate-key-type=")
+    ] == ["--worker-certificate-key-type=ECDSAP384"]
+
+
 def test_plugin_directory_is_an_emptydir_filled_from_the_pinned_image() -> None:
     pod = _atelet(_docs())
     (bin_volume,) = [
@@ -1246,13 +1258,20 @@ def test_fork_seed_gate_is_on() -> None:
 
 # 8cf248b96e08 contains the earlier KVM-only ForkSeed patch (1e7a877d0ca3), so
 # both builds give the gate to KVM pools' workers only.
-_KVM_ONLY_GATE_BUILDS = {"fork-1e7a877d0ca3", "fork-8cf248b96e08", "fork-c7f37a993862"}
+_KVM_ONLY_GATE_BUILDS = {
+    "fork-1e7a877d0ca3",
+    "fork-8cf248b96e08",
+    "fork-c7f37a993862",
+    "fork-51d92eb8fdc8",
+}
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-c7f37a993862"
+_FORK_TAG = "fork-51d92eb8fdc8"
+# The build the completed conformance Job ran with.
+_CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
 _FORK_DIGESTS = {
-    "ateapi": "c8389dcf2f0d5229db59125a9a5a0d26cc284783b9a6dad772901471d8018a5b",
-    "atecontroller": "3750e645a59ba980bb3b4c502940f267060cb37157b980bca0eb69ca809992d1",
-    "atelet": "da40d52d3d83164d706c9278fb6cda8b9b3ef3bdb652946b3451a0541b39a736",
+    "ateapi": "0210b12eeb92949d70842cb597e780f88073b4dab4953f1a9ca3809c9c56f27c",
+    "atecontroller": "f9603754ce98f245e6f40ca30ae6520c0aa0fd12fb50a313b8bd8b9ea033b035",
+    "atelet": "4a9c1be9dc45f16cdf6fe16a6dfd1ca78b384234e4318f94d4eea3ebe2164f96",
 }
 
 
@@ -1290,8 +1309,7 @@ def test_control_plane_and_atelet_run_the_fork_images_by_digest() -> None:
 
 
 def test_fork_images_share_one_fork_commit_tag() -> None:
-    # The control plane, the pool's worker and the conformance Job's kubectl-ate
-    # are built from one fork commit. A worker and a controller from different
+    # The control plane and the pool's worker are built from one fork commit. A worker and a controller from different
     # commits can disagree on the preview gates or the fork wire (the
     # controller passes --preview to the worker).
     docs = _docs()
@@ -1307,15 +1325,19 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     refs["workerpool/gvisor-fork"] = _one(docs, "WorkerPool", "gvisor-fork")["spec"][
         "workerImage"
     ]
+    tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
+    assert set(tags.values()) == {_FORK_TAG}, tags
+    # The conformance Job ran once and is complete. A Job's pod template cannot
+    # change, so its CLI keeps the build it ran with. 51d92eb8fdc8 changes no
+    # API the CLI calls.
     job = _one(docs, "Job", "gvisor-fork-conformance-7")
     (cli,) = [
         v["image"]["reference"]
         for v in job["spec"]["template"]["spec"]["volumes"]
         if v["name"] == "cli"
     ]
+    assert cli.split("@")[0].rsplit(":", 1)[1] == _CONFORMANCE_CLI_TAG, cli
     refs["conformance/cli"] = cli
-    tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
-    assert set(tags.values()) == {_FORK_TAG}, tags
     for key, ref in refs.items():
         assert ref.startswith(_FORK_IMAGES), key
         assert re.search(r"@sha256:[0-9a-f]{64}$", ref), key
