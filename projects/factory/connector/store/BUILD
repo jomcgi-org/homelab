@@ -45,6 +45,7 @@ go_test(
     srcs = [
         "deferred_test.go",
         "delivery_metrics_test.go",
+        "github_facts_test.go",
         "planner_test.go",
         "poolcapacity_test.go",
         "pooldemand_test.go",
