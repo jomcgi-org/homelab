@@ -1387,9 +1387,77 @@ func TestTreeHeadsAndTruncatedCompare(t *testing.T) {
 	if !strings.Contains(query, "checkRuns(last: 5,") {
 		t.Fatalf("the query does not read the newest check runs:\n%s", query)
 	}
+	// GitHub prices the read by the nodes it asks for: one suite a commit
+	// and 25 events cost 2 points, where 5 suites and 100 events cost 22.
+	if !strings.Contains(query, "checkSuites(first: 1,") || gql["last"] != float64(headsChunk) {
+		t.Fatalf("the heads read asks for more than it needs: last %v\n%s", gql["last"], query)
+	}
 	cmp, err := c.CompareCommits(ctx, "example-org/homelab", "a", "c")
 	if err != nil || !cmp.Truncated || len(cmp.Files) != MaxCompareFiles || cmp.MergeBase != "mb-1" {
 		t.Fatalf("compare = %d files, truncated %v, err %v", len(cmp.Files), cmp.Truncated, err)
+	}
+}
+
+// A heads read in chunks gives the heads, cursor and truncation of one
+// read of the same events.
+func TestPullRequestHeadsReadsChunks(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		events, last        int
+		before              string
+		wantFirst, wantLast int
+		wantReads           []int
+		truncated           bool
+	}{
+		{name: "small PR", events: 5, last: 100, wantFirst: 1, wantLast: 5, wantReads: []int{25}},
+		{name: "one full chunk", events: 25, last: 100, wantFirst: 1, wantLast: 25, wantReads: []int{25}},
+		{name: "three chunks", events: 60, last: 100, wantFirst: 1, wantLast: 60, wantReads: []int{25, 25, 25}},
+		{name: "bounded by last", events: 130, last: 100, wantFirst: 31, wantLast: 130, wantReads: []int{25, 25, 25, 25}, truncated: true},
+		{name: "partial last chunk", events: 60, last: 30, wantFirst: 31, wantLast: 60, wantReads: []int{25, 5}, truncated: true},
+		{name: "small page", events: 60, last: 20, wantFirst: 41, wantLast: 60, wantReads: []int{20}, truncated: true},
+		{name: "before a cursor", events: 60, last: 100, before: "c41", wantFirst: 1, wantLast: 40, wantReads: []int{25, 25}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads []int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct{ Variables map[string]any }
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				last := int(req.Variables["last"].(float64))
+				reads = append(reads, last)
+				end := tc.events
+				if before, ok := req.Variables["before"].(string); ok {
+					end, _ = strconv.Atoi(strings.TrimPrefix(before, "c"))
+					end--
+				}
+				start := max(1, end-last+1)
+				nodes := []any{}
+				for i := start; i <= end; i++ {
+					nodes = append(nodes, map[string]any{"__typename": "PullRequestCommit", "commit": map[string]any{"oid": fmt.Sprintf("s%d", i)}})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
+					"timelineItems": map[string]any{
+						"pageInfo": map[string]any{"hasPreviousPage": start > 1, "startCursor": fmt.Sprintf("c%d", start)},
+						"nodes":    nodes,
+					},
+				}}}})
+			}))
+			defer srv.Close()
+			c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+			h, err := c.PullRequestHeadsPage(context.Background(), "example-org/homelab", 7, CheckRunFilter{Name: "factory review", AppID: 1}, tc.before, tc.last)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []Head
+			for i := tc.wantFirst; i <= tc.wantLast; i++ {
+				want = append(want, Head{SHA: fmt.Sprintf("s%d", i)})
+			}
+			if !reflect.DeepEqual(h.Heads, want) || h.Truncated != tc.truncated || h.StartCursor != fmt.Sprintf("c%d", tc.wantFirst) {
+				t.Fatalf("heads %v, truncated %v, cursor %q", h.Heads, h.Truncated, h.StartCursor)
+			}
+			if !reflect.DeepEqual(reads, tc.wantReads) {
+				t.Fatalf("reads = %v, want %v", reads, tc.wantReads)
+			}
+		})
 	}
 }
 
