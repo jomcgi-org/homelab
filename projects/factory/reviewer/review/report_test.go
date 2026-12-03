@@ -1632,3 +1632,32 @@ func TestFileListCountsBulkDeletionsPastTheLimit(t *testing.T) {
 		t.Fatalf("the rest are counted:\n%s", out)
 	}
 }
+
+func TestModelPassRequiresEachCompletedHeadRun(t *testing.T) {
+	files := []github.PullRequestFile{{Path: "projects/factory/connector/specs/work_item_writer_edits.cfg"}}
+	r := Report{SimulationHead: shaA}
+	for _, mode := range []string{"check", "simulate"} {
+		r.ModelRuns = append(r.ModelRuns, modelRun{Head: shaA, Mode: mode, Config: "work_item_writer.cfg", Status: "complete"})
+	}
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted missing touched config")
+	}
+	r.ModelRuns = append(r.ModelRuns, modelRun{Head: shaA, Mode: "check", Config: "work_item_writer_edits.cfg", Status: "complete"})
+	if err := r.applyModelRuns(shaA, files); err != nil {
+		t.Fatal(err)
+	}
+	r.SimulationHead = ""
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted missing simulation")
+	}
+	r.SimulationHead = shaA
+	r.ModelRuns[0].Status = "incomplete"
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted truncated run")
+	}
+	r.ModelRuns[0].Status = "complete"
+	r.ModelRuns[0].Head = "another head"
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted stale run")
+	}
+}

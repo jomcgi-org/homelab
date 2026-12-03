@@ -3,6 +3,8 @@
 package review
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -59,6 +61,8 @@ type InvariantScopeAnswer struct {
 // Report is the reviewer agent's findings and optional activation assessment.
 // The service decides the conclusion; any verdict the agent declares is ignored.
 type Report struct {
+	ModelRuns        []modelRun        `json:"model_runs,omitempty"`
+	SimulationHead   string            `json:"simulation_head,omitempty"`
 	SemgrepDecisions []semgrepDecision `json:"-"`
 	acknowledged     map[string]string
 	InvariantScopes  []InvariantScopeAnswer `json:"-"`
@@ -2122,4 +2126,87 @@ func optionalReviewIDs(prior []string, r *Report, a Assessment) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+type modelRun struct {
+	Head, Mode, Config, Input, Status, Trace, Invariant string
+}
+
+var (
+	modelConfig = regexp.MustCompile(`^work_item_writer(_[a-z0-9_]+)?\.cfg$`)
+	modelTrace  = regexp.MustCompile(`^[a-zA-Z0-9_-]+\.jsonl?$`)
+)
+
+// These negative controls must reach the named invariant (connector/specs/BUILD).
+var expectedWriterViolation = map[string]string{
+	"work_item_writer_bug_close_on_timeout.cfg":    "ClosedMeansStopped",
+	"work_item_writer_bug_expiry_without_scan.cfg": "ClosedMeansStopped",
+	"work_item_writer_bug_no_cancel_fence.cfg":     "OneActiveWriter",
+	"work_item_writer_bug_rerender_retry.cfg":      "RetransmitSameBytes",
+	"work_item_writer_bug_late_send.cfg":           "OneActiveWriter",
+	"work_item_writer_witness.cfg":                 "NoReassignedTurnAfterTakeover",
+}
+
+func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
+	const path = "projects/factory/connector/specs/work_item_writer.tla"
+	required := map[string]bool{"check/work_item_writer.cfg/": true, "simulate/work_item_writer.cfg/": true}
+	for _, f := range files {
+		name, ok := strings.CutPrefix(f.Path, "projects/factory/connector/specs/")
+		if !ok || f.Status == "removed" {
+			continue
+		}
+		switch {
+		case modelConfig.MatchString(name):
+			required["check/"+name+"/"] = true
+		case modelTrace.MatchString(name):
+			required["conform/work_item_writer.cfg/"+name] = true
+		}
+	}
+	var violated bool
+	for _, run := range r.ModelRuns {
+		if run.Head != head || !modelConfig.MatchString(run.Config) ||
+			(run.Mode != "check" && run.Mode != "simulate" && run.Mode != "conform") ||
+			(run.Mode == "conform" && !modelTrace.MatchString(run.Input)) || (run.Mode != "conform" && run.Input != "") {
+			return errors.New("invalid or stale model evidence")
+		}
+		key := run.Mode + "/" + run.Config + "/" + run.Input
+		delete(required, key)
+		expected := expectedWriterViolation[run.Config]
+		if run.Status == "violation" {
+			trace, err := base64.StdEncoding.DecodeString(run.Trace)
+			if err != nil || len(trace) == 0 || len(trace) > 32768 || !json.Valid(trace) {
+				return errors.New("incomplete model counterexample")
+			}
+			if expected != "" && run.Invariant == expected && run.Mode == "check" {
+				continue
+			}
+			replay := fmt.Sprintf("factory-model %s %s --config %s", head, run.Mode, run.Config)
+			if run.Input != "" {
+				replay += " --trace " + run.Input
+			}
+			id := path + ":" + run.Mode + "-" + strings.TrimSuffix(run.Config, ".cfg")
+			if run.Input != "" {
+				id += "-" + run.Input
+			}
+			detail := "Replay: " + replay + ". JSON trace (base64): " + run.Trace
+			if len(detail) > maxDetail {
+				var zipped bytes.Buffer
+				writer := gzip.NewWriter(&zipped)
+				_, _ = writer.Write(trace)
+				_ = writer.Close()
+				detail = "Replay: " + replay + ". JSON trace (gzip+base64): " + base64.StdEncoding.EncodeToString(zipped.Bytes())
+				if len(detail) > maxDetail {
+					return errors.New("incomplete model evidence: replay trace exceeds finding size")
+				}
+			}
+			r.Findings = append(r.Findings, Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Writer model counterexample", Detail: detail})
+			violated = true
+		} else if run.Status != "complete" || (expected != "" && run.Mode == "check") {
+			return errors.New("incomplete model run")
+		}
+	}
+	if !violated && (len(required) != 0 || r.SimulationHead != head) {
+		return errors.New("missing completed head-bound model or simulation evidence")
+	}
+	return nil
 }

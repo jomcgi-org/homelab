@@ -86,8 +86,17 @@ go_test(
         "semgrep_test.go",
         "session_test.go",
     ],
-    data = ["//projects:invariant_catalogues"],  # keep
+    data = [
+        # keep
+        "//projects:invariant_catalogues",
+        "//projects/factory/harness/codex:factory-model",
+        "@everystate_linux_amd64//:everystate",
+    ],
     embed = [":review"],
+    env = {
+        "MODEL_CHECKER": "$(rootpath @everystate_linux_amd64//:everystate)",
+        "MODEL_RUNNER": "$(rootpath //projects/factory/harness/codex:factory-model)",
+    },
     deps = [
         "//projects/factory/broker/config",
         "//projects/factory/broker/github",

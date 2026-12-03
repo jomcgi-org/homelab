@@ -12,6 +12,20 @@ _ANCHORED_SRCS = [
 # TLC checks of the connector work item writer model (README.md). The CI
 # bounds finish in under a minute on four cores. The large bound is the
 # scheduled run's (20 min, 2 GiB) and stays out of CI.
+filegroup(
+    name = "writer_model_inputs",
+    srcs = glob(
+        [
+            "*.tla",
+            "*.cfg",
+            "*.json",
+            "*.jsonl",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//projects/factory/connector/dispatch:__pkg__"],
+)
+
 #
 # One list declares the tlc_test targets and feeds work_item_writer_lint_test
 # (//bazel/tla:lint_spec.py), which needs the expectation of each config.

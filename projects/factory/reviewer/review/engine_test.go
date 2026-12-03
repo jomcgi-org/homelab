@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -5582,5 +5585,87 @@ func TestPreviousStateRejectsHeadChangedSinceListing(t *testing.T) {
 	_, _, _, err := e.previousState(context.Background(), &e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: sha40('b')})
 	if err == nil {
 		t.Fatal("accepted history for a different head")
+	}
+}
+
+// A real fixture head crosses the installed runner, report parser, assessment
+// and GitHub check publication. Only the external agent transport is faked.
+func TestWriterFixturePublishesReplay(t *testing.T) {
+	dir := t.TempDir()
+	for env, name := range map[string]string{"MODEL_CHECKER": "everystate", "MODEL_RUNNER": "factory-model"} {
+		src := os.Getenv(env)
+		if src == "" {
+			t.Skip("requires Bazel checker runfiles")
+		}
+		if !filepath.IsAbs(src) {
+			src = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), src)
+		}
+		bytes, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), bytes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git: %v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	const path = "projects/factory/connector/specs/work_item_writer.tla"
+	model := filepath.Join(dir, path)
+	if err := os.MkdirAll(filepath.Dir(model), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(file, body string) {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "---- MODULE work_item_writer ----\nVARIABLE x\nInit == x = 0\nNext == x' = x\nSafe == x = 0\n====\n"
+	write(model, body)
+	write(strings.TrimSuffix(model, ".tla")+".cfg", "INIT Init\nNEXT Next\nINVARIANT Safe\n")
+	git("init", "-q")
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.com")
+	git("add", "projects")
+	git("commit", "-qm", "base")
+	write(model, strings.Replace(body, "x' = x", "x' = 1", 1))
+	git("commit", "-qam", "break invariant")
+	head := git("rev-parse", "HEAD")
+	run := func(args ...string) modelRun {
+		cmd := exec.Command(filepath.Join(dir, "factory-model"), args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != 12 {
+			t.Fatalf("run: %v: %s", err, out)
+		}
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		var r modelRun
+		if len(lines) != 3 || json.Unmarshal([]byte(strings.TrimPrefix(lines[1], "> ")), &r) != nil {
+			t.Fatalf("receipt: %s", out)
+		}
+		return r
+	}
+	receipt := run(head, "check")
+	h := newHarness(t)
+	h.cfg.ModelChecks = true
+	h.gh.addPR(&fakePR{Number: 7, Head: head, Title: "Change writer", Files: []github.PullRequestFile{{Path: path, Status: "modified"}}})
+	e, ctx, _ := h.start()
+	task := runReview(t, h, e, ctx, 7, head)
+	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Checked model", "findings": []any{}, "model_runs": []modelRun{receipt}}))
+	eventually(t, "published counterexample", func() bool { return h.gh.check(head).Conclusion == ConclusionFailure })
+	summary := h.gh.check(head).Summary
+	replay := "factory-model " + head + " check --config work_item_writer.cfg"
+	if !strings.Contains(summary, replay) || !strings.Contains(summary, receipt.Trace) {
+		t.Fatal(summary)
+	}
+	if again := run(strings.Fields(replay)[1:]...); again.Trace != receipt.Trace {
+		t.Fatal("trace changed on replay")
 	}
 }
