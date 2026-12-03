@@ -20,7 +20,7 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 func TestAuthenticationBeforeWrite(t *testing.T) {
-	const body = "{\n\"repository\":{\"id\":9},\"installation\":{\"id\":7},\"state\":\"success\",\"context\":\"ci\",\"id\":6,\"creator\":{\"login\":\"checks\"},\"sha\":\"abcdefabcdefabcdefabcdefabcdefabcdefabcd\"}"
+	const body = "{\n\"repository\":{\"id\":9},\"state\":\"success\",\"context\":\"ci\",\"id\":6,\"creator\":{\"login\":\"checks\"},\"sha\":\"abcdefabcdefabcdefabcdefabcdefabcdefabcd\"}"
 	secret := []byte("test")
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(body))
@@ -33,7 +33,7 @@ func TestAuthenticationBeforeWrite(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			h := receiver([]app{{2, 7, secret}}, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { calls++; return nil })
+			h := receiver(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { calls++; return nil })
 			req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(test.body))
 			req.ContentLength = -1
 			req.Header.Set("X-Hub-Signature-256", test.signature)
