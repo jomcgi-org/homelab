@@ -171,7 +171,16 @@ func (c *Client) HasComment(ctx context.Context, issueID int64, body string, bef
 }
 
 func (c *Client) findComment(ctx context.Context, issueID int64, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {
-	q := url.Values{"filter": {"comments"}, "order": {"desc"}, "limit": {"100"}}
+	return c.findFeedItem(ctx, issueID, "comments", beforePage, func(item FeedItem) bool {
+		return item.Kind == "comment" && matches(item)
+	})
+}
+
+func (c *Client) findFeedItem(ctx context.Context, issueID int64, filter string, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {
+	q := url.Values{"order": {"desc"}, "limit": {"100"}}
+	if filter != "" {
+		q.Set("filter", filter)
+	}
 	for page := range 10 {
 		if beforePage != nil {
 			if err := beforePage(page); err != nil {
@@ -184,7 +193,7 @@ func (c *Client) findComment(ctx context.Context, issueID int64, beforePage func
 			return nil, err
 		}
 		for _, item := range out.Items {
-			if item.IssueID == issueID && item.Kind == "comment" && matches(item) {
+			if item.IssueID == issueID && matches(item) {
 				return &item, nil
 			}
 		}

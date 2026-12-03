@@ -20,6 +20,7 @@ import (
 
 // IssueSummary deliberately cannot hold an issue body or its activity.
 type IssueSummary struct {
+	HandoffID      int64    `json:"handoffId,omitempty"`
 	ChoiceRevision string   `json:"choiceRevision,omitempty"`
 	Choices        []string `json:"choices,omitempty"`
 	ID             int64    `json:"id"`
@@ -73,6 +74,17 @@ func (c *Client) NeedsYou(ctx context.Context, project, username string) ([]Issu
 			}
 			issue.Choices = parseChoices(detail.Description)
 			issue.ChoiceRevision = choiceRevision(issue.Choices)
+			if len(issue.Choices) > 0 {
+				event, err := c.findFeedItem(ctx, issue.ID, "", nil, func(item FeedItem) bool {
+					return item.Kind == "activity" && item.Action == "delegate"
+				})
+				if err != nil {
+					return nil, err
+				}
+				if event != nil {
+					issue.HandoffID = event.ID
+				}
+			}
 			out = append(out, issue)
 		}
 	}
