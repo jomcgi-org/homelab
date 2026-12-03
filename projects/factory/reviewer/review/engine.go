@@ -605,18 +605,19 @@ func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	e.endParked(func(p *parkedRoot) bool { return now.Sub(p.since) > parkedLimit && !p.usage.persisted }, "abandoned")
 	snapshot := QueueSnapshot{ObservedAt: now.UTC(), Complete: true, Waiting: []QueueEntry{}, QuotaHeld: []QueueEntry{}}
 	observed := map[queuePR]bool{}
+	unreadQueue := make(map[string]map[int]bool)
 	for i := range e.cfg.Bindings {
 		if ctx.Err() != nil {
 			return false
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed)
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed, unreadQueue)
 	}
 	e.startCleanupProbes(ctx)
 	if focus != nil {
 		// A partial pass replaces only its own PRs' queue entries, so a
 		// reconcile in chunks builds the whole queue after a restart.
 		e.mu.Lock()
-		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus, observed)
+		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus, observed, unreadQueue)
 		e.mu.Unlock()
 		return snapshot.Complete
 	}
@@ -648,7 +649,7 @@ type candidate struct {
 	run *github.CheckRun
 }
 
-func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool) {
+func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool, unreadQueue map[string]map[int]bool) {
 	repo := b.repo()
 	bl := e.log.With("binding", b.Name, "repo", repo)
 	if b.startupBefore == nil {
@@ -695,6 +696,17 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	// unknown lists PRs whose review state this poll could not read. Their
 	// merge groups get no conclusion this poll (HOME-751).
 	unknown := map[int]bool{}
+	// A complete listing accounts for closed and ineligible PRs too. Mark
+	// candidates unread until their queue disposition has been evaluated.
+	unreadPRs := make(map[int]bool)
+	if focus != nil && complete {
+		unreadQueue[repo] = unreadPRs
+		for _, pr := range prs {
+			if focus.covers(pr) && pr.BaseRef == b.BaseBranch && pr.HeadSHA != "" && !pr.Draft {
+				unreadPRs[pr.Number] = true
+			}
+		}
+	}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
 		if focus != nil && focus.Heads[pr.HeadSHA] {
@@ -717,6 +729,10 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			if !held {
 				// Await the worker so it cannot overwrite the hold.
 				if !e.stopSharedHead(ctx, b, pr.HeadSHA) {
+					// Earlier candidates have not reached scheduling yet.
+					for _, c := range append(attach, start...) {
+						unreadPRs[c.pr.Number] = true
+					}
 					snapshot.Complete = false
 					return
 				}
@@ -725,6 +741,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				}
 				heldHeads[pr.HeadSHA] = cur
 			}
+			delete(unreadPRs, pr.Number)
 			reviews[pr.Number] = cur
 			e.replayComment(ctx, b, pr, cur)
 			continue
@@ -734,6 +751,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			w.since, w.readySince, w.held = w.observed, w.observed, false
 		}
 		if b.skipped(&pr) || e.isRunning(headKey{b.Name, pr.HeadSHA}) {
+			delete(unreadPRs, pr.Number)
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			continue
 		}
@@ -744,12 +762,14 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			unknown[pr.Number] = true
 			continue
 		}
+		delete(unreadPRs, pr.Number)
 		reviews[pr.Number] = run
 		revoked, trigger, unread := e.decisionsChanged(ctx, b, pr, run)
 		foreign := run != nil && run.ExternalID != MessageID(repo, pr.Number, pr.HeadSHA)
 		recovered := e.recoverPR(ctx, b, pr, scan)
 		switch {
 		case !recovered && (sharedHeadHeld(run) || !foreign):
+			unreadPRs[pr.Number] = true
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed context must not authorize a queued group.
 			unknown[pr.Number] = true
@@ -772,6 +792,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			attach = append(attach, candidate{pr, run})
 		case unread:
+			unreadPRs[pr.Number] = true
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
 			unknown[pr.Number] = true
@@ -889,6 +910,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	for i, c := range waiting {
 		full, quotaHeld, incomplete := e.begin(ctx, b, c.pr, c.run)
 		if incomplete {
+			unreadPRs[c.pr.Number] = true
 			snapshot.Complete = false
 		}
 		if !full {
@@ -910,6 +932,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				Resume: i+j < len(attach), Priority: priorities[queued.pr.Number],
 			}
 			if j > 0 && quotaRecorded(queued) {
+				unreadPRs[queued.pr.Number] = true
 				// Capacity stopped this pass before checking this head's quota.
 				snapshot.Complete = false
 				continue
