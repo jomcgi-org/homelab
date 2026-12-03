@@ -2,6 +2,7 @@ package dispatch_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -85,6 +86,47 @@ var delaySave = replayStep{"Wire(delayed)", func(v *env) { v.kg.lateAccept = tru
 
 var deliver = replayStep{"Deliver", func(v *env) { v.kg.acceptPending() }}
 
+// kagent's task listing fails until listBack: the engine's read-only
+// lookups find nothing, so the attempt stays ambiguous.
+var listDown = replayStep{"ListUnavailable", func(v *env) {
+	v.kg.mu.Lock()
+	defer v.kg.mu.Unlock()
+	v.kg.listErr = errors.New("kagent: list tasks: unavailable")
+}}
+
+// listBack restores the listing, but the next task read fails once. In the
+// Tick that crosses TaskLease, the runs phase's lookup reads the task
+// first and fails; the lease cancellation's own scan then succeeds.
+var listBack = replayStep{"ListRestored", func(v *env) {
+	v.kg.mu.Lock()
+	defer v.kg.mu.Unlock()
+	v.kg.listErr = nil
+	setReadErr := func(err error) func() {
+		return func() {
+			v.kg.mu.Lock()
+			defer v.kg.mu.Unlock()
+			v.kg.taskReadErr = err
+		}
+	}
+	v.kg.getTaskHooks = []func(){setReadErr(errors.New("kagent: read task: reset")), setReadErr(nil)}
+}}
+
+// leaseReconciled asserts that the lease_expired cancellation adopted the
+// original task: the attempt holds the task kagent saved and is not closed.
+var leaseReconciled = replayStep{"AssertLeaseReconciled", func(v *env) {
+	v.t.Helper()
+	var reason, state, taskID string
+	err := v.st.DB.QueryRow(`
+		SELECT c.reason, a.state, coalesce(a.task_id, '')
+		FROM cancellation c JOIN delivery_attempt a ON a.id = c.delivery_attempt_id`).Scan(&reason, &state, &taskID)
+	if err != nil {
+		v.t.Fatalf("no lease cancellation: %v", err)
+	}
+	if want := v.kg.lastTask(); reason != store.CancelLeaseExpired || taskID != want || closedAttempt(state) {
+		v.t.Fatalf("cancellation %s: attempt %s holds task %q; want lease_expired, open, task %q", reason, state, taskID, want)
+	}
+}}
+
 // kagent refuses the next send without saving a task.
 var refuseNext = replayStep{"Deliver(refused)", func(v *env) { v.kg.notAccepted = 1 }}
 
@@ -166,14 +208,29 @@ func TestWriterModelReplay(t *testing.T) {
 		},
 		executions: 1, sends: 1,
 	}, {
-		// Broken protocol expiry_without_scan: a delayed save that kagent
-		// takes inside its reservation is adopted, never replaced.
-		name: "delayed save adopted after the dispatch window",
+		// A delayed save that kagent takes inside its reservation is adopted
+		// by the read-only lookup, never replaced.
+		name: "delayed save adopted by the lookup",
 		steps: []replayStep{
 			claimRun(1, "coder"), delaySave, tickAfter(0),
 			tickAfter(16 * time.Second), tickAfter(60 * time.Second),
 			deliver, tickAfter(16 * time.Second), tickAfter(16 * time.Second),
 		},
+		executions: 1, sends: 1,
+	}, {
+		// Broken protocol expiry_without_scan: kagent saves the delayed send
+		// inside its reservation, but no lookup sees the task before the
+		// clock crosses TaskLease (5 min). The lease cancellation must scan
+		// for the message and adopt the task; closing the attempt as
+		// not_started would leave the task running.
+		name: "delayed save reconciled by the lease cancellation",
+		steps: seq(
+			claimRun(1, "coder"), delaySave, tickAfter(0),
+			tickAfter(16*time.Second), tickAfter(60*time.Second),
+			deliver, listDown, ticks(3, 60*time.Second),
+			listBack, tickAfter(60*time.Second), leaseReconciled,
+			ticks(2, 30*time.Second),
+		),
 		executions: 1, sends: 1,
 	}, {
 		// Broken protocol no_cancel_fence: a reassignment while the first

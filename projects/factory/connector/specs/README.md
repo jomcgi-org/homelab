@@ -61,9 +61,17 @@ to this protocol updates the model and the replay traces in the same PR.
 | `ClosedMeansStopped` | A closed attempt has no running task, no copy in flight and no queued send. A timed-out reply or an expired reservation alone does not close an attempt. |
 | `TypeOK` | Variables stay in their domains. |
 
-`NoReassignedTurnAfterTakeover` is a non-vacuity witness: TLC must find a
-state where, after a takeover, a reassigned run's turn ran after the
-superseded run closed.
+`NoReassignedTurnAfterTakeover` is a non-vacuity witness. TLC must find a
+replacement run's send that started a task, where:
+
+- the process of the last epoch sent it, so the send follows the takeover;
+- the superseded run had a turn and closed before the send.
+
+The history variable `turnLog` records, for each task, the epoch of the
+sender and the `afterClose` flag of its message. A send before the takeover
+or before the close does not satisfy the witness. The safety configs use
+`VIEW SafetyView`, which leaves out these witness-only fields, so they add no
+states.
 
 ### Broken protocols
 
@@ -105,15 +113,15 @@ them.
 ### Results
 
 TLC 2.19 (`tla2tools.jar` 1.7.4), Temurin 21, symmetry over runs and
-sessions, 4 workers on a shared host, 2026-12-02. Every config has two
+sessions, 4 workers on a shared host, 2026-12-03. Every config has two
 epochs, two runs, two sessions and two attempts a run.
 
 | Config | Bound | Expect | Distinct states | Wall time |
 |---|---|---|---|---|
-| `work_item_writer.cfg` (CI) | 3 attempts, no edits | pass | 526,876, depth 43 | 22 s |
-| `work_item_writer_edits.cfg` (CI) | 2 attempts, 1 edit | pass | 197,398, depth 33 | 16 s |
-| `work_item_writer_witness.cfg` (CI) | 3 attempts | witness reached | 865 | 2 s |
-| `work_item_writer_bug_*.cfg` (CI) | 2 or 3 attempts | named violation | 61 to 2,908 | 2 to 3 s each |
+| `work_item_writer.cfg` (CI) | 3 attempts, no edits | pass | 526,876, depth 43 | 7 s, 0.97 GB RSS |
+| `work_item_writer_edits.cfg` (CI) | 2 attempts, 1 edit | pass | 197,398, depth 33 | 4 s |
+| `work_item_writer_witness.cfg` (CI) | 3 attempts | witness reached | 9,640, depth 16 | 1 s |
+| `work_item_writer_bug_*.cfg` (CI) | 2 or 3 attempts | named violation | 55 to 3,052 | 1 s each |
 | `work_item_writer_large.cfg` (scheduled) | 4 attempts, 1 edit | pass | 26,554,692, depth 56 | 20 min, 1.7 GB RSS |
 
 The large bound row is from the model before the send deadline (HOME-1392).
@@ -143,7 +151,9 @@ or disk is INCOMPLETE and fails. TLC output is in the test's
    `LoseReply`, `Finish`, `Takeover`, `EditIssue`) have their own steps.
    `Stall` advances the fake clock between `MarkIssued` and the wire, as a
    live process that stalls inside `Wire`. `Takeover` stops the old
-   process, so it never sends again.
+   process, so it never sends again. `ListUnavailable` and `ListRestored`
+   make kagent's task listing and reads fail, so an attempt stays ambiguous
+   until the clock crosses `TaskLease` and the lease cancellation decides.
 3. Add the trace to `TestWriterModelReplay` with the executions and sends it
    must end with. The harness checks the model's invariants after each step.
 
