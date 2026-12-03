@@ -582,7 +582,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		if err != nil {
 			e.ghError(ctx, bl, b, "creation_boundary", err)
 			snapshot.Complete = false
-			e.mergeGroups(ctx, b, nil, nil)
+			e.mergeGroups(ctx, b, nil, nil, nil)
 			return
 		}
 		b.startupBefore = &boundary
@@ -591,7 +591,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	if err != nil {
 		e.ghError(ctx, bl, b, "list_pulls", err)
 		snapshot.Complete = false
-		e.mergeGroups(ctx, b, nil, nil)
+		e.mergeGroups(ctx, b, nil, nil, nil)
 		return
 	}
 	if !complete {
@@ -612,6 +612,9 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 
 	var attach, start []candidate
 	reviews := map[int]*github.CheckRun{}
+	// unknown lists PRs whose review state this poll could not read. Their
+	// merge groups get no conclusion this poll (HOME-751).
+	unknown := map[int]bool{}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
 		if pr.BaseRef != b.BaseBranch || pr.HeadSHA == "" || pr.Draft {
@@ -649,7 +652,8 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		run, err := e.reviewCheck(ctx, b, pr.HeadSHA)
 		if err != nil {
 			snapshot.Complete = false
-			reviews[pr.Number] = nil // Unknown approval must also fail a queued group.
+			reviews[pr.Number] = nil // Unknown approval must not authorize a queued group.
+			unknown[pr.Number] = true
 			continue
 		}
 		reviews[pr.Number] = run
@@ -659,7 +663,8 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		switch {
 		case !recovered && (sharedHeadHeld(run) || !foreign):
 			snapshot.Complete = false
-			reviews[pr.Number] = nil // An unconfirmed context must also fail a queued group.
+			reviews[pr.Number] = nil // An unconfirmed context must not authorize a queued group.
+			unknown[pr.Number] = true
 		case sharedHeadHeld(run):
 			// A resolved duplicate needs its remaining PR reviewed afresh.
 			start = append(start, candidate{pr, run})
@@ -681,6 +686,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		case unread:
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
+			unknown[pr.Number] = true
 		case revoked:
 			// Joe edited or deleted a decision this review relied on: withdraw
 			// the pass, and review the head again until a review runs. Its
@@ -748,7 +754,9 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			// A failed write returns nil; do not refetch the stale pass.
 			reviews[pr.Number] = cur
 			if !held && cur != nil && cur.Conclusion == ConclusionSuccess {
-				reviews[pr.Number] = e.maybeEnqueue(ctx, b, pr, cur)
+				var unread bool
+				reviews[pr.Number], unread = e.maybeEnqueue(ctx, b, pr, cur)
+				unknown[pr.Number] = unread
 			}
 			e.replayComment(ctx, b, pr, reviews[pr.Number])
 		}
@@ -812,7 +820,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		}
 		break
 	}
-	e.mergeGroups(ctx, b, prs, reviews)
+	e.mergeGroups(ctx, b, prs, reviews, unknown)
 }
 
 // quotaRecorded reports the pause recorded on this head's current check.
@@ -4272,7 +4280,8 @@ func ownedSection(st State) string {
 // base branch, and it is not queued. Other authors' PRs get the check only.
 // The check run records the enqueue, so a head the queue sends back is not
 // enqueued again; a new push starts over.
-func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (current *github.CheckRun) {
+// unread reports that a failed read left the PR's state unknown.
+func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (current *github.CheckRun, unread bool) {
 	current = run
 	if !reviewPassed(run) || strings.Contains(run.Summary, enqueuedMarker) || !containsFold(b.EnqueueAuthors, pr.Author) {
 		return
@@ -4289,13 +4298,13 @@ func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullReq
 	q, err := e.gh.PullRequestQueue(ctx, b.repo(), pr.Number)
 	if err != nil {
 		e.ghError(ctx, l, b, "pull_request", err)
-		return nil
+		return nil, true
 	}
 	switch {
 	case q.State != "open" || q.Draft || q.BaseRef != b.BaseBranch || q.HeadSHA != pr.HeadSHA:
 		l.InfoContext(ctx, "not enqueuing: the PR changed since it was listed",
 			"state", q.State, "draft", q.Draft, "base", q.BaseRef, "head", q.HeadSHA)
-		return nil
+		return nil, false
 	case !slices.Equal(gateLabels(b, pr.Labels), gateLabels(b, q.Labels)):
 		pr.Labels = q.Labels
 		current, _ = e.reconcileGate(ctx, b, pr, run)
@@ -4389,7 +4398,16 @@ type queuePollPR struct {
 // review), the group gets a failing check, so the queue cannot merge it on
 // the earlier pass. The group's other PRs are ahead of it in the queue and
 // carry their own groups.
-func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun) {
+//
+// A PR in unknown, or every PR when reviews is nil, has no readable review
+// state this poll (for example a GitHub rate limit). Its group gets no
+// conclusion and the next poll tries again. It never passes on a pass that
+// this poll did not confirm; if no poll confirms, the queue's own check
+// timeout removes it.
+func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun, unknown map[int]bool) {
+	if reviews == nil {
+		return // The PR listing failed: no review state was read.
+	}
 	stamp := make(map[int]queuePollPR, len(prs))
 	for _, pr := range prs {
 		run := reviews[pr.Number]
@@ -4403,7 +4421,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 	repo := b.repo()
 	heads, refErr := e.gh.MergeGroupHeads(ctx, repo, b.BaseBranch)
 	entries := b.queueEntries
-	if refErr != nil || reviews == nil || !now.Before(b.queueRefreshAt) || !maps.Equal(stamp, b.queuePRs) || !maps.Equal(heads, b.queueHeads) {
+	if refErr != nil || !now.Before(b.queueRefreshAt) || !maps.Equal(stamp, b.queuePRs) || !maps.Equal(heads, b.queueHeads) {
 		var err error
 		entries, err = e.gh.MergeQueueEntries(ctx, repo, b.BaseBranch)
 		b.queueRefreshAt = time.Time{}
@@ -4449,6 +4467,10 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 					continue
 				}
 			}
+		}
+		if unknown[en.Number] {
+			l.DebugContext(ctx, "merge group check deferred: the queued PR's review state is unread this poll")
+			continue
 		}
 		review := reviews[en.Number] // Only this poll can authorize the queued head.
 		passed := reviewPassed(review) && review.HeadSHA == en.PRHeadSHA
