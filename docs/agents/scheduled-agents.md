@@ -280,9 +280,11 @@ authority text must link Joe's decision and receives the existing human gate.
 ### 4. Check state machines and hostile parsers
 
 Use one weekly analyst for new counterexamples and risk-weighted coverage
-gaps. The Fable reliability job owns this role
-([invariant agents](invariant-agents.md), HOME-1442). It reads pinned main, test/model inventory, minimized failing corpora
-and sanitized state snapshots. It gets no production execution tools.
+gaps. The Fable reliability job owns this role on its own actor and model
+([invariant agents](invariant-agents.md), HOME-1442). It reads pinned
+main, test/model inventory, minimized failing corpora, sanitized state
+snapshots, incidents, alerts, failed deliveries and conform divergences. It
+gets no production execution tools.
 The connector and reviewer defects above justify the initial scope.
 Existing regression tests already cover many individual failures; extend
 their sequences rather than proposing a rewrite
@@ -291,7 +293,7 @@ their sequences rather than proposing a rewrite
 
 | Surface | Invariant to check | Technique and schedule value |
 | --- | --- | --- |
-| Connector work item, run and attempt | At most one non-quiescent writer across sessions, redelivery and epochs. Every send has a durable attempt; retransmission preserves ID and bytes. A timed-out response or expired reservation does not prove an accepted task stopped. | TLA+/TLC with two epochs, two runs and two sessions, lost/delayed replies, restart and reassignment. Replay counterexamples in Go state-machine/property tests using the fake clock and Postgres fixtures. Small exhaustive bounds in CI; larger bounds weekly. |
+| Connector work item, run and attempt | At most one non-quiescent writer across sessions, redelivery and epochs. Every send has a durable attempt; retransmission preserves ID and bytes. A timed-out response or expired reservation does not prove an accepted task stopped. | TLA+/TLC with two epochs, two runs and two sessions, lost/delayed replies, restart and reassignment. Replay counterexamples in Go state-machine/property tests using the fake clock and Postgres fixtures. Small exhaustive bounds in CI; larger bounds daily ([HOME-1382](https://factory-plan.jomcgi.dev/factory/issue/HOME-1382#comment-20503)). |
 | Stop and completion | Lost writer ownership permits no new side effect. Cancellation cannot send work; replacement requires proven cessation. Done requires observed merge. Stale attempts cannot advance current work. | Generated event sequences across guard/write/call/acknowledgement boundaries. Weekly read-only join of connector state and kagent inventories detects stopped-but-active work and multiple live generations. |
 | Reviewer verdict and human gate | Success needs a usable report, no retained blocking finding, and required approval on the exact head. Dismissal, a later hold or a superseding review invalidates stale approval. Unknown severity/parse failure never passes. | Truth tables and property tests for report/gate logic; state model for head, labels, approvals and restart. Weekly comparison of live records catches changed external state beyond CI's fixtures. |
 | ALLGREEN merge groups | Every queued prefix member remains eligible. A held earlier PR cannot ride a later passing group. An incomplete reread after a hold cannot post a new success. A group check that already passed stays until the next readable poll, also after a restart whose recovery read fails (HOME-751, Joe's 2026-12-03 decision). | Three-PR model with prefix groups, ejection/rebuild and API errors; a negative configuration without ALLGREEN must fail. Trust drift checks the actual ruleset daily. |

@@ -51,8 +51,10 @@ Mythos extends the INTSEC path that exists:
    `INVARIANTS.yaml` is public, so a row for an open finding is never added.
    The fix ticket stays neutral; the row arrives with the fix (HOME-1439).
 3. A second mode reads one subsystem and its `unproven` security rows. It
-   writes the missing proof, or a ticket for a guarantee that the code claims
-   and no test proves (HOME-1440).
+   proposes the missing proof as test text, and a coder lands it (HOME-1440).
+   When the guarantee does not hold, the gap is an open finding: it goes to
+   the private INTSEC record and the neutral triage path, never to a public
+   ticket.
 
 Mythos stays on the INTSEC actor only. The chart refuses any other
 allowlist entry for it.
@@ -64,7 +66,8 @@ Fable runs as a weekly job on its own broker actor (HOME-1442). Its inputs:
 - incidents and alerts of the week;
 - failed deliveries and stuck work;
 - failures from the scheduled TLA+ check of `main` (HOME-1382);
-- divergences from `everystate conform` on live logs (HOME-1379);
+- divergences from `everystate conform`, which checks live logs against a
+  spec (HOME-1379);
 - hazards in the STPA `logic` lens.
 
 For each input, Fable asks what must never happen again. It produces one of:
@@ -94,8 +97,10 @@ The expensive model only judges. Ordinary coders build the PRs.
 | A new proof turns PRs already in flight red. | The adding PR fixes all of `main`. Queued PRs rebase as usual. |
 | The count of rows looks like success. | Yield is the count of PRs that an invariant proof turned red for a real defect, and of incident types that came back after their row landed. |
 
-Each job stops after four runs with no accepted row and no caught defect,
-the same breaker as in [scheduled agents](scheduled-agents.md#ranked-portfolio).
+Each job stops after four runs with neither an accepted row nor a
+reproducer for a real defect. This replaces job 4's criterion in
+[scheduled agents](scheduled-agents.md#4-check-state-machines-and-hostile-parsers)
+and keeps its four-run breaker.
 
 ## Order
 
@@ -115,20 +120,27 @@ Joe accepted these on 2026-12-03 ([record](https://factory-plan.jomcgi.dev/facto
 1. **Removal of agent-added rows.** For 30 days after an agent-added row
    lands, normal review can change or remove it. After that, the gate in
    `REVIEW.md` applies. A security row stays gated at all times (HOME-1444).
+   A row is agent-added when the factory App or a session agent authored the
+   PR that added it. Inside the window this rule wins over the tiers below.
 2. **Weakening a model or a row.** The need is weighed against the risk:
 
    | Change | Need signal | Who decides |
    | --- | --- | --- |
    | Fix a model assumption, or tighten an invariant | any | normal review |
    | Weaken or remove a reliability or protocol invariant | red `main`, a stuck queue or a recorded counterexample | an arbiter agent, then Joe can veto |
-   | Weaken a security invariant, the gate or anything public | any | Joe |
+   | Weaken a security invariant, the gate, or a public exposure (routes, authentication, data boundaries) | any | Joe |
 
    The arbiter (HOME-1445) is an independent high-effort model. It never
    decides on its own proposal. It must show that the invariant is wrong, not
    the code: a counterexample, a conform divergence or incident evidence. It
    records its reason, and Joe gets a notice with a veto window; a veto
    reverts the change. Changes to the arbiter's own policy stay gated. The
-   arbiter loses its authority when Joe's overturn rate rises.
+   arbiter loses its authority when Joe's overturn rate rises. HOME-1445
+   sets the notice channel, the veto window and the overturn threshold.
+
+   A row is a security row when `docs/THREAT-MODEL.md` cites its ID, or when
+   it guards the gate, merge, review, authentication, credentials or a
+   network boundary. When the class is not clear, Joe decides.
 3. **Fable's actor.** Fable gets its own broker actor, with a Fable model
    allowlist entry for that actor only (HOME-1442).
 
