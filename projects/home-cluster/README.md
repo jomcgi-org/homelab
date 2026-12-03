@@ -613,6 +613,80 @@ to `cluster_layout.rf3`, all three pods restarted together
 unavailable for about 14 seconds. Each node kept its data, and deletes the
 copies it no longer owns.
 
+### Snapshot store
+
+Substrate's actor snapshots use a second Garage with one copy of each
+object (HOME-136). It runs in the `garage-snapshots` namespace, from the
+same Application as `garage`
+([garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml)).
+All other buckets stay in the two-copy Garage.
+
+```mermaid
+flowchart LR
+  A[atelet and ate-api-server snapshot sidecars] -->|S3, key ate-snapshots-rf1-s3| S[garage.garage-snapshots.svc:3900]
+  S --> N1[node A: about 1/3 of objects]
+  S --> N2[node B: about 1/3 of objects]
+  S --> N3[node C: about 1/3 of objects]
+  DB[Database archives and other buckets] --> G[garage.garage.svc:3900, two copies]
+```
+
+- **Copies.** `replication_factor = 1`. If a node is down, the snapshots on
+  that node are not available, and uploads to its partitions fail. The
+  affected sessions start again.
+- **Expiry.** garage-init sets one lifecycle rule on `ate-snapshots`:
+  objects under `<ns>/atespaces/<ns>/actors/` for `factory-r-homelab` and
+  `factory-r-homelab-review` expire after 1 day. Garage runs the rule at
+  00:00 UTC, so an object goes 24 to 48 hours after its upload.
+- **Why 1 day.** A session writes a new snapshot each time it suspends
+  after a turn. The connector deletes a stopped or reviewed work
+  item's session after 1 hour, and the reviewer deletes an idle review
+  session after 1 hour. A worker session that waits more than a day (for
+  example, the factory is paused) loses its snapshot, and its next run opens
+  a new session.
+- **Not expired.** Golden tags (`.../tags/`), staged assets
+  (`microvm-assets/`, `gvisor-fork-assets/`) and the actors of other agents
+  (Discord, INTSEC, Fable, Arbiter, planner). kagent deletes their idle
+  sessions after 7 days, and Substrate then deletes the actor's prefix. A
+  new repository binding gets no rule until it is added to
+  `SNAPSHOT_BINDINGS` in `garage_init.py`.
+- **Credentials.** garage-init makes the RPC secret, the admin token
+  (`garage-snapshots/garage-secrets`) and the bucket key
+  (`ate-system/ate-snapshots-rf1-s3`). No 1Password item is necessary.
+
+Check the snapshot Garage:
+
+```bash
+kubectl -n garage-snapshots exec garage-0 -- /garage -c /etc/garage/garage.toml status
+kubectl -n garage-snapshots logs job/garage-bootstrap
+kubectl -n ate-system get secret ate-snapshots-rf1-s3 -o jsonpath='{.data.AWS_ENDPOINT_URL}' | base64 -d
+```
+
+The status shows three nodes with a role. The log ends with
+`cluster healthy` and `ate-system/ate-snapshots-rf1-s3 has readwrite on
+ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
+
+#### Cutover
+
+1. Merge the store PR. ArgoCD starts the snapshot Garage, and garage-init
+   applies its layout and fills `ate-snapshots-rf1-s3`. Do the check above.
+2. Merge the cutover PR. It points the snapshot sidecars and the asset Jobs
+   at the snapshot Garage. Before the change, its PreSync Job
+   `snapshot-store-copy` copies golden tags, staged assets and the actors of
+   other agents to the new bucket. The keys stay the same, so snapshot URIs
+   stay valid. It does not copy coder and reviewer actor snapshots: those
+   suspended sessions start again.
+3. After two days without restore errors, open a PR that removes the copy
+   Job and adds a 1-day expiry for `ate-snapshots` in the two-copy Garage.
+   A later PR removes that bucket and its grant. No step deletes objects by
+   hand.
+
+#### Rollback
+
+Revert the cutover PR. The sidecars use the two-copy Garage again. Sessions
+that suspended after the cutover start again. If a golden tag made after the
+cutover is missing there, add the copy Job back in the revert with
+`SOURCE` and `TARGET` swapped.
+
 ## Postgres
 
 If `kagent-postgres-owner` or `kagent-postgres-readwrite` in the `kagent`
