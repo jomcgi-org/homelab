@@ -84,6 +84,8 @@ py_test(
     name = "lint_spec_test",
     srcs = ["lint_spec_test.py"],
     data = glob(["testdata/**"]) + [
+        "//bazel/tla/packs",
+        "//bazel/tla/packs/selftest:lint_inputs",
         "//projects/factory/connector/specs:lint_inputs",
     ],
     deps = [
