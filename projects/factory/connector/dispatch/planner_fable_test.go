@@ -119,7 +119,7 @@ func TestReproGateFilesEachVerdictAndRejectsTheRest(t *testing.T) {
 	}
 	const title = "Check a reliability finding"
 	want := map[string]struct{ title, instruction string }{
-		fableNS + ":lease:bug":    {"Confirmed bug: " + title, "Verdict CONFIRMED_BUG. Failing test: " + fableTest + " at main commit " + fableSHA + ". The fix PR must contain that failing test."},
+		fableNS + ":lease:bug":    {"Confirmed bug: " + title, "Verdict CONFIRMED_BUG. The failing test and its commit on main are in the Repro field of the evidence block below."},
 		fableNS + ":lease:intent": {"Model-assumption fix: " + title, "Verdict FALSE_POSITIVE_OR_INTENT: the code is correct and the model is not."},
 		fableNS + ":lease:seam":   {"Test seam: " + title, "Verdict MODEL_ONLY: a model or a rule has no test that reaches the code."},
 	}
@@ -136,6 +136,16 @@ func TestReproGateFilesEachVerdictAndRejectsTheRest(t *testing.T) {
 			if is.Title != w.title || !strings.HasPrefix(is.Description, w.instruction) || open < 0 ||
 				!strings.Contains(is.Description[:open], "\n\nVerify the finding on main.") || strings.Count(is.Description, planner.EvidenceClose) != 1 {
 				t.Errorf("%s: title %q, description %q", fp, is.Title, is.Description)
+			}
+			// The model chose the test label and the commit: both stay in
+			// the quoted block, and the trusted text names neither.
+			end := strings.Index(is.Description, planner.EvidenceClose)
+			trusted := is.Title + is.Description[:open] + is.Description[end:]
+			if strings.Contains(trusted, fableTest) || strings.Contains(trusted, fableSHA) {
+				t.Errorf("%s: the reproducer is outside the evidence block: %q", fp, trusted)
+			}
+			if fp == fableNS+":lease:bug" && (!strings.Contains(is.Description[open:end], fableTest) || !strings.Contains(is.Description[open:end], fableSHA)) {
+				t.Errorf("%s: the evidence block lacks the reproducer: %q", fp, is.Description)
 			}
 			delete(want, fp)
 		}

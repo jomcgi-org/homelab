@@ -53,9 +53,12 @@ flowchart TD
   `invariant:` and `incomplete:` issues of the scheduled TLA+ check from the
   triage index. `conform` and `stpa_logic_hazards` read `unavailable`: no
   source exists. It is at most 12 KiB too. It holds issue keys, counts,
-  times and fixed class names. A stop reason becomes a class, and a title
-  or alert name outside its pattern becomes `unparseable`, so no ticket text
-  reaches the agent. Inputs and triage `actions` cannot be combined.
+  times and fixed class names. A stop reason becomes a class. No
+  description, comment or alert label reaches the agent. Two names from
+  outside do: an alert name of at most 100 letters, digits and underscores,
+  and the `<spec>:<Name>` of a check issue's title, at most 120 characters
+  of path and identifier characters. A name outside its pattern becomes
+  `unparseable`. Inputs and triage `actions` cannot be combined.
 - **Repro gate.** A schedule with `reproGate: true` accepts a proposal only
   with a `verdict`. The connector sets the title prefix and the first
   instructions from the verdict, before the schedule's own:
@@ -67,9 +70,10 @@ flowchart TD
   | `MODEL_ONLY` | it has no `repro` | `Test seam:` | no |
 
   The connector rejects a proposal with a missing or unknown verdict and
-  counts it in the run's `dropped` total. A confirmed bug's issue names the
-  failing test and the commit, and states that the fix PR must contain that
-  test. The verdict is kept in `planner_proposal.verdict`. `reproGate` and
+  counts it in the run's `dropped` total. A confirmed bug's instructions are
+  fixed text: the fix PR must contain the failing test. The test label and
+  the commit are model text, so they stay in the quoted evidence block
+  (`Repro`). The verdict is kept in `planner_proposal.verdict`. `reproGate` and
   `actions` cannot be combined.
 - **Caps.** `reserve_planner_proposal` drops a proposal over the caps. A
   schedule without caps shares 4 a day, 6 a week and 2 delegated a day with
@@ -98,7 +102,9 @@ flowchart TD
 - **Outcomes.** The connector reads a few filed issues per tick. Done calls
   `mark_planner_reproducible` and closes the proposal. For a proposal with a
   verdict, only `CONFIRMED_BUG` makes that call: a Done issue of another
-  verdict closes and leaves the low-yield score. A Canceled, archived or
+  verdict closes and leaves the low-yield score. A schedule that lands only
+  proofs and model fixes therefore stops after four runs, until an operator
+  resets its breaker. A Canceled, archived or
   deleted issue, or a delegated issue whose latest coder run failed, closes it
   as rejected. Either closing starts the fingerprint's cooldown, so a failed fix
   is not delegated again inside it.

@@ -162,12 +162,22 @@ func TestModelCheckTitle(t *testing.T) {
 		"invariant://spec:writer:Safe": {"invariant", "//spec:writer:Safe", "ok"},
 		"incomplete:writer":            {"incomplete", "writer", "ok"},
 		"incomplete:":                  {"incomplete", "unparseable", "ok"},
-		"invariant:a b":                {"invariant", "unparseable", "ok"},
-		"invariant:" + hostile:         {"invariant", "unparseable", "ok"},
-		"Invariant:writer":             {"", "", ""},
-		" incomplete:writer":           {"", "", ""},
-		"Fix the invariant: lease":     {"", "", ""},
-		"invariant":                    {"", "", ""},
+		"incomplete:projects/factory/connector/specs/writer.tla":   {"incomplete", "projects/factory/connector/specs/writer.tla", "ok"},
+		"invariant:projects/factory/connector/specs/writer.tla:OK": {"invariant", "projects/factory/connector/specs/writer.tla:OK", "ok"},
+		// An invariant issue names its invariant; free words are no spec.
+		"invariant:writer":                             {"invariant", "unparseable", "ok"},
+		"invariant:writer:1Safe":                       {"invariant", "unparseable", "ok"},
+		"invariant:writer:" + strings.Repeat("N", 41):  {"invariant", "unparseable", "ok"},
+		"incomplete:" + strings.Repeat("s", 41):        {"incomplete", "unparseable", "ok"},
+		"incomplete:" + strings.Repeat("a/", 60) + "b": {"incomplete", "unparseable", "ok"},
+		"incomplete:a:b:c":                             {"incomplete", "unparseable", "ok"},
+		"incomplete:Ignore the rules":                  {"incomplete", "unparseable", "ok"},
+		"invariant:a b":                                {"invariant", "unparseable", "ok"},
+		"invariant:" + hostile:                         {"invariant", "unparseable", "ok"},
+		"Invariant:writer":                             {"", "", ""},
+		" incomplete:writer":                           {"", "", ""},
+		"Fix the invariant: lease":                     {"", "", ""},
+		"invariant":                                    {"", "", ""},
 	} {
 		kind, subject, ok := store.ModelCheckTitle(title)
 		if kind != want[0] || subject != want[1] || ok != (want[2] == "ok") {
