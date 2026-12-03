@@ -97,35 +97,21 @@ type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// ProvisionReaders runs, for factory_reader, factory_reader_provision_withheld
-// (HOME-1169) and then factory_reader_provision (HOME-1163), once the
-// migrations that define them have run, and returns the number of changes
-// they made. applyOne runs it in each migration's transaction and
-// GrantReaders after Apply and every 5 minutes, for a role that
-// CloudNativePG makes later. In steady state both read the catalog only.
-// Bosun's logins keep their own grants (grant_factory_sql_readers).
+// ProvisionReaders runs factory_reader_provision for factory_reader
+// (HOME-1163), once the migration that defines it has run, and returns the
+// number of changes it made. applyOne runs it in each migration's
+// transaction and GrantReaders after Apply and every 5 minutes, for a role
+// that CloudNativePG makes later.
 func ProvisionReaders(ctx context.Context, q rowQuerier) (int, error) {
-	var withheld, embargo bool
+	var defined bool
 	if err := q.QueryRowContext(ctx,
-		`SELECT to_regprocedure('public.factory_reader_provision_withheld(name)') IS NOT NULL,
-		        to_regprocedure('public.factory_reader_provision(name)') IS NOT NULL`,
-	).Scan(&withheld, &embargo); err != nil || !embargo {
+		`SELECT to_regprocedure('public.factory_reader_provision(name)') IS NOT NULL`,
+	).Scan(&defined); err != nil || !defined {
 		return 0, err
 	}
-	provisions := []string{"factory_reader_provision"}
-	if withheld {
-		// Its policies first, so the login's grants never precede them.
-		provisions = append([]string{"factory_reader_provision_withheld"}, provisions...)
-	}
 	var made int
-	for _, provision := range provisions {
-		var n int
-		if err := q.QueryRowContext(ctx, `SELECT public.`+provision+`('factory_reader')`).Scan(&n); err != nil {
-			return made, fmt.Errorf("%s: %w", provision, err)
-		}
-		made += n
-	}
-	return made, nil
+	err := q.QueryRowContext(ctx, `SELECT public.factory_reader_provision('factory_reader')`).Scan(&made)
+	return made, err
 }
 
 // execQuerier is a *sql.DB or a *sql.Tx.

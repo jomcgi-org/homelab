@@ -553,9 +553,12 @@ func TestDeferredUnknownStopOrderNotifiesOnceAcrossRestart(t *testing.T) {
 	}
 }
 
-// TestBoardReadRecordsTheStoryboardWithheldFlag covers HOME-1163: each board
-// read records the storyboard's publish rule per issue, follows label
-// changes, withholds an unknown label, and rewrites no unchanged row.
+// TestBoardReadRecordsTheStoryboardWithheldFlag covers HOME-1163 and
+// HOME-1169: each board read records the storyboard's publish rule per
+// issue, follows label changes, withholds an unknown label, and rewrites no
+// unchanged row. Each archive read reconciles every recorded key: a
+// published or archived key on neither list, an empty board included, is
+// withheld as absent, and factory_reader stops reading it.
 // archiveEvery matches dispatch's hourly archive read.
 const archiveEvery = time.Hour
 
@@ -586,24 +589,6 @@ func TestBoardReadRecordsTheStoryboardWithheldFlag(t *testing.T) {
 	if _, _, again := flag(); again != version {
 		t.Fatalf("an unchanged board rewrote the row: %s -> %s", version, again)
 	}
-	// A triage run whose index lists HOME-118 (HOME-1169): the sweep that
-	// records a flag change redacts its copy again after the write commits.
-	if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule (name, namespace, ceiling, min_interval, cooldown, per_run)
- VALUES ('triage', 'homelab:triage', 'backlog', '1h', '1h', 5);
-INSERT INTO planner_run (run_id, schedule, finished_at, triage_snapshot)
- VALUES ('r1', 'triage', now(), '{"Index":[["HOME-118","t","Todo"],["HOME-7","t","Todo"]],"Board":{"HOME-7":{}}}')`); err != nil {
-		t.Fatal(err)
-	}
-	copyNames := func() (bool, int) {
-		t.Helper()
-		var names bool
-		var stale int
-		if err := v.st.DB.QueryRow(`SELECT (SELECT triage_snapshot::text ~ 'HOME-118' FROM planner_run WHERE run_id = 'r1'),
- (SELECT count(*) FROM factory_private.planner_snapshot WHERE stale)`).Scan(&names, &stale); err != nil {
-			t.Fatal(err)
-		}
-		return names, stale
-	}
 	for _, tc := range []struct {
 		labels   []int64
 		withheld bool
@@ -617,9 +602,6 @@ INSERT INTO planner_run (run_id, schedule, finished_at, triage_snapshot)
 		v.tick(v.e)
 		if withheld, reason, _ := flag(); withheld != tc.withheld || reason != tc.reason {
 			t.Errorf("labels %v = %v %q, want %v %q", tc.labels, withheld, reason, tc.withheld, tc.reason)
-		}
-		if names, stale := copyNames(); names == tc.withheld || stale != 0 {
-			t.Errorf("labels %v: triage copy names HOME-118 = %v, %d stale copies", tc.labels, names, stale)
 		}
 	}
 	// An archived issue keeps its flag, and the archive is read once, not
@@ -646,15 +628,70 @@ INSERT INTO planner_run (run_id, schedule, finished_at, triage_snapshot)
 	v.its.archived[0].LabelIDs = []int64{8}
 	v.clk.Advance(archiveEvery)
 	v.tick(v.e)
-	// An issue on neither list, such as one moved to INTSEC, is withheld;
-	// it is published again once the board holds it.
+	// factory_reader reads a key's triage row only while it is published.
+	if _, err := v.st.DB.Exec(`INSERT INTO triage_index (issue_key, issue_id, title, status, description_sha256)
+ VALUES ('HOME-118', 118, 't', 'Todo', 'x'), ('HOME-120', 120, 't', 'Todo', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sql.Open("postgres", strings.Replace(v.dsn, "user=factory_connector", "user=factory_reader", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	readable := func(key string) bool {
+		t.Helper()
+		var n int
+		if err := reader.QueryRow(`SELECT count(*) FROM triage_index WHERE issue_key = $1`, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	flagOf := func(key string) (bool, string) {
+		t.Helper()
+		var withheld bool
+		var reason string
+		if err := v.st.DB.QueryRow(`SELECT withheld, reason FROM factory_private.issue_withheld WHERE issue_key = $1`, key).Scan(&withheld, &reason); err != nil {
+			t.Fatal(err)
+		}
+		return withheld, reason
+	}
+	if !readable("HOME-118") {
+		t.Fatal("archived published HOME-118 is not readable")
+	}
+	// An archived issue that leaves the archive too, such as one deleted,
+	// is withheld as absent at the next hourly read.
+	v.its.archived = nil
+	v.clk.Advance(archiveEvery)
+	v.tick(v.e)
+	if withheld, reason := flagOf("HOME-118"); !withheld || reason != "absent" || readable("HOME-118") {
+		t.Errorf("archived issue gone from the archive = %v %q, readable %v", withheld, reason, readable("HOME-118"))
+	}
+	// Back on the board, it is published again.
 	v.its.issues[118] = issue
 	v.tick(v.e)
-	v.its.archived = nil
+	if withheld, reason := flagOf("HOME-118"); withheld || reason != "" || !readable("HOME-118") {
+		t.Errorf("issue back on the board = %v %q, readable %v", withheld, reason, readable("HOME-118"))
+	}
+	// A published issue on neither list, such as one moved to INTSEC, is
+	// withheld at once.
 	delete(v.its.issues, 118)
 	v.tick(v.e)
-	if withheld, reason, _ := flag(); !withheld || reason != "absent" {
-		t.Errorf("issue off the board = %v %q, want withheld absent", withheld, reason)
+	if withheld, reason := flagOf("HOME-118"); !withheld || reason != "absent" || readable("HOME-118") {
+		t.Errorf("issue off the board = %v %q, readable %v", withheld, reason, readable("HOME-118"))
+	}
+	v.its.issues[118] = issue
+	v.tick(v.e)
+	// An empty board read reconciles every key too.
+	if !readable("HOME-120") {
+		t.Fatal("published HOME-120 is not readable")
+	}
+	delete(v.its.issues, 118)
+	delete(v.its.issues, 120)
+	v.tick(v.e)
+	for _, key := range []string{"HOME-118", "HOME-120"} {
+		if withheld, reason := flagOf(key); !withheld || reason != "absent" || readable(key) {
+			t.Errorf("%s after an empty board = %v %q, readable %v", key, withheld, reason, readable(key))
+		}
 	}
 	v.its.issues[118] = issue
 	v.tick(v.e)

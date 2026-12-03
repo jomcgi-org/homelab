@@ -64,11 +64,6 @@ func (e *Engine) deferProject(ctx context.Context, b Binding) error {
 	if fatal(withheldErr) {
 		return withheldErr
 	}
-	// After the flag writes commit, outside the writer's transaction.
-	withheldErr = errors.Join(withheldErr, e.redactStalePlannerSnapshots(ctx))
-	if fatal(withheldErr) {
-		return withheldErr
-	}
 	if withheldErr != nil {
 		withheldErr = fmt.Errorf("withheld flags: %w", withheldErr)
 	}
@@ -127,54 +122,30 @@ func (e *Engine) enqueueDeferredStarts(ctx context.Context, b Binding, project *
 // goes unseen.
 const archiveReadEvery = time.Hour
 
-// Redaction of stale planner snapshots runs in batches of redactBatch
-// runs, for at most redactBudget per sweep. A run with 600 open issues takes
-// 30 to 100 ms; the rest waits for the next sweep, and those runs fail
-// closed meanwhile (HOME-1169_withheld_issues.sql).
-const (
-	redactBatch  = 10
-	redactBudget = 3 * time.Second
-)
-
-// redactStalePlannerSnapshots redacts again the planner snapshots that name
-// an issue whose withheld flag changed (HOME-1169).
-func (e *Engine) redactStalePlannerSnapshots(ctx context.Context) error {
-	start := time.Now()
-	for time.Since(start) < redactBudget {
-		n, err := e.st.RedactStalePlannerSnapshots(ctx, redactBatch)
-		if err != nil {
-			return fmt.Errorf("redact planner snapshots: %w", err)
-		}
-		if n < redactBatch {
-			return nil
-		}
-	}
-	return nil
-}
-
 // recordWithheld keeps each issue's storyboard withheld flag current for
-// factory-db row security (HOME-1169) from the board read. The board's flags
-// are written first, in their own transaction, so a new label is recorded
-// even when the archive read fails. The project's archived issues are then
-// read when the board no longer holds a published key, and at least hourly:
-// an archived issue keeps its flag under the reason "archived", and a key
-// in neither list, such as an issue moved to another project, is withheld
-// as "absent". An empty board read changes nothing.
+// factory-db row security (HOME-1169) from a successful board read, an
+// empty one included. The board's flags are written first, in their own
+// transaction, so a new label is recorded even when the archive read
+// fails. The project's archived issues are then read when the board no
+// longer holds a published key, and at least hourly. Each read reconciles
+// every recorded key of the project: an archived issue keeps its flag
+// under the reason "archived", and a key on neither list, such as an issue
+// moved to another project or deleted, is withheld as "absent", whatever
+// it was before.
 func (e *Engine) recordWithheld(ctx context.Context, b Binding, project *itsaplan.Project, board []itsaplan.Issue) error {
 	rows := withheldIssues(b.ItsaplanProject, project, board)
-	if len(rows) == 0 {
-		return nil
+	if len(rows) > 0 {
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			return e.st.RecordIssueWithheld(ctx, tx, rows)
+		}); err != nil {
+			return err
+		}
 	}
-	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		return e.st.RecordIssueWithheld(ctx, tx, rows)
-	}); err != nil {
-		return err
-	}
-	keys := make([]string, len(rows))
+	seen := make([]string, len(rows))
 	for i, r := range rows {
-		keys[i] = r.Key
+		seen[i] = r.Key
 	}
-	missing, err := e.st.UnseenIssueKeys(ctx, b.ItsaplanProject, keys)
+	missing, err := e.st.UnseenIssueKeys(ctx, b.ItsaplanProject, seen)
 	if err != nil {
 		return err
 	}
@@ -189,6 +160,12 @@ func (e *Engine) recordWithheld(ctx context.Context, b Binding, project *itsapla
 	if err != nil {
 		return err
 	}
+	// Every recorded key off the board, read after the archive, so a key
+	// first recorded meanwhile is not withheld by mistake.
+	recorded, err := e.st.RecordedIssueKeys(ctx, b.ItsaplanProject, seen)
+	if err != nil {
+		return err
+	}
 	var archivedRows []store.IssueWithheld
 	found := map[string]bool{}
 	for _, r := range withheldIssues(b.ItsaplanProject, project, archived) {
@@ -199,7 +176,7 @@ func (e *Engine) recordWithheld(ctx context.Context, b Binding, project *itsapla
 		archivedRows = append(archivedRows, r)
 	}
 	var absent []string
-	for _, key := range missing {
+	for _, key := range recorded {
 		if !found[key] {
 			absent = append(absent, key)
 		}

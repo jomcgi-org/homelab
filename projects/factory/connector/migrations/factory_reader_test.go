@@ -208,16 +208,6 @@ var coveredByOwnSet = map[string]bool{
 	"delivery_attempt.run_id":     true,
 }
 
-// notAFactoryLink is the reviewed allowlist of integer columns, by exact
-// table.column, whose name matches a run link but that point at no factory
-// table, each with its reason. Only these skip the run check; any other
-// column named like a run link still needs it.
-// TestEveryLinkUsesTheVisibilityPredicate checks that each entry exists
-// and has no foreign key.
-var notAFactoryLink = map[string]string{
-	"planner_run.itsaplan_run_id": "itsaplan's agent run ID (HOME-1169), not a factory run",
-}
-
 // splitTop splits s at sep where no parenthesis is open.
 func splitTop(s, sep string) []string {
 	var out []string
@@ -302,9 +292,6 @@ func unguardedLinks(t *testing.T, q querier) ([]string, int) {
 		if coveredByOwnSet[table+"."+column] && guarded(qual, "id", linkCheck[table]) {
 			continue
 		}
-		if _, ok := notAFactoryLink[table+"."+column]; ok && target == "run" {
-			continue
-		}
 		check, ok := linkCheck[target]
 		if !ok || !guarded(qual, column, check) {
 			bad = append(bad, table+"."+column+" needs the "+target+" check")
@@ -333,35 +320,6 @@ func TestEveryLinkUsesTheVisibilityPredicate(t *testing.T) {
 	if len(bad) != 0 {
 		t.Errorf("policies that skip a visibility check: %v", bad)
 	}
-	for link, reason := range notAFactoryLink {
-		table, column, _ := strings.Cut(link, ".")
-		if reason == "" {
-			t.Errorf("%s has no reason", link)
-		}
-		if got := names(t, db, `SELECT a.attname::text FROM pg_attribute AS a
- WHERE a.attrelid = ('public.' || $1)::regclass AND a.attname = $2 AND NOT a.attisdropped
-   AND a.atttypid IN ('int8'::regtype, 'int4'::regtype)`, table, column); len(got) != 1 {
-			t.Errorf("%s is no integer column; remove it from notAFactoryLink", link)
-		}
-		if got := names(t, db, `SELECT k.conname::text FROM pg_constraint AS k
- JOIN pg_attribute AS a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
- WHERE k.contype = 'f' AND k.conrelid = ('public.' || $1)::regclass AND a.attname = $2`, table, column); len(got) != 0 {
-			t.Errorf("%s has foreign keys %v; it is a factory link", link, got)
-		}
-	}
-	// Another run link on the same table still needs the run check: the
-	// allowlist names exact columns.
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(`ALTER TABLE public.planner_run ADD COLUMN retry_run_id bigint`); err != nil {
-		t.Fatal(err)
-	}
-	if bad, _ := unguardedLinks(t, tx); strings.Join(bad, ",") != "planner_run.retry_run_id needs the run check" {
-		t.Errorf("guard with a new planner_run run link = %v", bad)
-	}
-	_ = tx.Rollback()
 	// The links this store has today: work_item.id, turn and synced
 	// attempts; run.id, work_item_id; delivery_attempt.id, run_id;
 	// codex_call.delivery_attempt_id; codex_usage.call_id; the work_item_id
@@ -410,21 +368,15 @@ var reviewedColumns = map[string]string{
 	"joe_decision":     "id issue_key field new_value rationale old_value guild_id channel_id message_id author_id joe_words verified_at confirmed_at proposal_message_id issue_id field_written_at state refusal attempts retries next_attempt_at proposed_at created_at applied_at note_quote_verified",
 	"merge_lesson":     "work_item_id head_sha lesson",
 	"planner_proposal": "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at",
-	// HOME-1169: free text is final_message (a row with it is hidden),
-	// failure (shown only as the connector's own message) and the snapshots
-	// (copies without entries that name a hidden issue; every key they
-	// still name is checked on each read).
-	"planner_run":             "run_id schedule started_at finished_at input_tokens output_tokens dropped deduplicated final_message processed itsaplan_run_id itsaplan_attempt trigger message_id context_id task_id send_started_at send_attempts heartbeat_at failure report_status reported_at report_attempts report_after session_deleted_at delete_attempts triage_snapshot named_keys input_snapshot",
-	"planner_tracker_attempt": "run_id fingerprint operation resource writer_epoch attempts last_attempt refusals",
-	"planner_schedule":        "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day decay_enabled",
-	"pull_request":            "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title",
-	"repo_binding":            "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
-	"review_event":            "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id",
-	"review_verdict":          "pull_request_id head_sha number conclusion title summary completed_at",
-	"run":                     "id agent_key work_item_id issue_id issue_key trigger prompt system_prompt attempt state event_attempt event_offset event_task_id event_task_base last_heartbeat_at seen_visible closed_reason created_at updated_at origin round_head_sha stopped_reason hold_reason hold_since admission_stops input_tokens cached_input_tokens output_tokens provenance_required guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class reviewer_message_id outcome_node queue_ci_fix admission_held reviewer_context_id reviewer_task_id",
-	"triage_action":           "id run_id op target args reason state_before result attempts applied_at overrides",
-	"triage_index":            "issue_key issue_id title priority status blocked_by description_sha256 size summary summary_sha256 rank refreshed_at",
-	"work_item":               "id binding_name issue_id issue_key branch agent_key kagent_namespace kagent_agent session_id session_generation epoch engineering_retries state blocked_class blocked_reason created_at updated_at review_rounds turn_attempt_id synced_attempt_id stopped_reason stopped_by stops caller_identity rebase_rounds split_rounds first_arm ci_fix_rounds escalated pr_create_check_at recuts recut_pr recut_head recut_closed granted_rounds",
+	"planner_schedule": "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day decay_enabled",
+	"pull_request":     "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title",
+	"repo_binding":     "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
+	"review_event":     "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id",
+	"review_verdict":   "pull_request_id head_sha number conclusion title summary completed_at",
+	"run":              "id agent_key work_item_id issue_id issue_key trigger prompt system_prompt attempt state event_attempt event_offset event_task_id event_task_base last_heartbeat_at seen_visible closed_reason created_at updated_at origin round_head_sha stopped_reason hold_reason hold_since admission_stops input_tokens cached_input_tokens output_tokens provenance_required guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class reviewer_message_id outcome_node queue_ci_fix admission_held reviewer_context_id reviewer_task_id",
+	"triage_action":    "id run_id op target args reason state_before result attempts applied_at overrides",
+	"triage_index":     "issue_key issue_id title priority status blocked_by description_sha256 size summary summary_sha256 rank refreshed_at",
+	"work_item":        "id binding_name issue_id issue_key branch agent_key kagent_namespace kagent_agent session_id session_generation epoch engineering_retries state blocked_class blocked_reason created_at updated_at review_rounds turn_attempt_id synced_attempt_id stopped_reason stopped_by stops caller_identity rebase_rounds split_rounds first_arm ci_fix_rounds escalated pr_create_check_at recuts recut_pr recut_head recut_closed granted_rounds",
 }
 
 // TestReadableColumnsAreReviewed is the column snapshot for factory_reader
@@ -471,10 +423,8 @@ func TestReadableColumnsAreReviewed(t *testing.T) {
 
 // scaleSeed is a factory-db of today's size and more: 5,000 work items (one
 // in fifty INTSEC), 15,000 runs, 30,000 attempts (one in ten with an error
-// that names version strings), 30,000 Codex calls with usage, a PR per
-// work item, and (HOME-1169) 600 triage planner runs, each with an Index of
-// 588 open issues, one in sixty about INTSEC-50, and a proposal with a
-// GetIssue call per run.
+// that names version strings), 30,000 Codex calls with usage, and a PR per
+// work item.
 const scaleSeed = `
 INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project, kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
  VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
@@ -501,31 +451,7 @@ INSERT INTO codex_usage (call_id, response_id, input_tokens, cached_input_tokens
  SELECT id, 'r' || id, 100, 50, 10, 'gpt' FROM codex_call;
 INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, created_at, title)
  SELECT id, id, id, 'n' || id, 'h', 'merged', now(), 'feat: change ' || id FROM work_item;
-` + plannerScaleSeed + `
-ANALYZE work_item, run, delivery_attempt, codex_call, codex_usage, pull_request, repo_binding, planner_run, planner_tracker_attempt;
-`
-
-// plannerScaleSeed records 600 planner runs as the trigger leaves them
-// after redaction, with the trigger off: redacting each copy at insert
-// would make the seed slow. Each Index lists HOME-1 to HOME-600 but the
-// INTSEC work items' numbers.
-const plannerScaleSeed = `
-ALTER TABLE planner_run DISABLE TRIGGER planner_run_named_keys;
-INSERT INTO planner_schedule (name, namespace, ceiling, min_interval, cooldown, per_run) VALUES ('triage', 'homelab:triage', 'backlog', '1h', '1h', 5);
-INSERT INTO planner_run (run_id, schedule, started_at, finished_at, triage_snapshot, named_keys)
- SELECT 'p' || g, 'triage', now() - make_interval(hours => g), now() - make_interval(hours => g),
-        jsonb_build_object('Index', (SELECT jsonb_agg(jsonb_build_array('HOME-' || k, 'title ' || k, 'Todo'))
-                                     FROM generate_series(1, 600) AS k WHERE k % 50 <> 0),
-                           'Board', jsonb_build_object(CASE WHEN g % 60 = 0 THEN 'INTSEC-50' ELSE 'HOME-' || (1 + g % 49) END, '{}'::jsonb)),
-        ARRAY(SELECT 'HOME-' || k FROM generate_series(1, 600) AS k WHERE k % 50 <> 0)
-          || CASE WHEN g % 60 = 0 THEN 'INTSEC-50' ELSE 'HOME-' || (1 + g % 49) END
- FROM generate_series(1, 600) AS g;
-INSERT INTO factory_private.planner_snapshot (run_id, triage, keys) SELECT run_id, triage_snapshot, named_keys FROM planner_run;
-ALTER TABLE planner_run ENABLE TRIGGER planner_run_named_keys;
-INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title)
- SELECT 'p' || g, 'homelab:triage:fp' || g, 'backlog', 'HOME-' || (10000 + g), 'proposal' FROM generate_series(1, 600) AS g;
-INSERT INTO planner_tracker_attempt (run_id, fingerprint, operation, resource, writer_epoch)
- SELECT 'p' || g, 'homelab:triage:fp' || g, 'GetIssue', g::text, 1 FROM generate_series(1, 600) AS g;
+ANALYZE work_item, run, delivery_attempt, codex_call, codex_usage, pull_request, repo_binding;
 `
 
 // TestFactoryReaderQueriesFinishWithinTheTimeout covers the row policies'
@@ -533,8 +459,7 @@ INSERT INTO planner_tracker_attempt (run_id, fingerprint, operation, resource, w
 // and day aggregates an agent runs on run, delivery_attempt and
 // codex_usage finish within factory-observe's 10 s statement timeout. The
 // visibility sets are built once per statement; a per-row check took 35 s
-// for the run count, and the planner set took 34 s before its CTEs were
-// materialized. Measured on a loaded factory node: each under 2 s.
+// for the run count. Measured on a loaded factory node: each under 2 s.
 func TestFactoryReaderQueriesFinishWithinTheTimeout(t *testing.T) {
 	dsn := pgtest.NewDB(t)
 	owner, err := sql.Open("postgres", dsn)
@@ -559,10 +484,6 @@ func TestFactoryReaderQueriesFinishWithinTheTimeout(t *testing.T) {
 		`SELECT count(*) FROM delivery_attempt`: 29400,
 		`SELECT count(*) FROM codex_usage`:      29400,
 		`SELECT count(*) FROM work_item`:        4900,
-		// HOME-1169: not the 10 runs about INTSEC-50; and of the GetIssue
-		// calls, also not those for an INTSEC work item's issue ID.
-		`SELECT count(*) FROM planner_run`:                                                                             590,
-		`SELECT count(*) FROM planner_tracker_attempt`:                                                                 580,
 		`SELECT count(*) FROM (SELECT date_trunc('hour', created_at), count(*) FROM run GROUP BY 1) AS h`:              -1,
 		`SELECT count(*) FROM (SELECT date_trunc('day', finished_at), count(*) FROM delivery_attempt GROUP BY 1) AS d`: -1,
 		`SELECT count(*) FROM (SELECT date_trunc('day', c.started_at), sum(u.input_tokens), sum(u.cached_input_tokens)
@@ -648,9 +569,8 @@ func TestAMigrationMayDropAColumnAPolicyNames(t *testing.T) {
 
 // TestFactoryReaderReadsNoPrivateRelation covers HOME-1169's private
 // schema, which TestEveryRelationIsClassified does not list because it is
-// outside public: the withheld flags and the full planner snapshots. No
-// factory_sql login may use the schema or hold a privilege on any relation
-// in it.
+// outside public: the withheld flags. No factory_sql login may use the
+// schema or hold a privilege on any relation in it.
 func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
 	db, err := sql.Open("postgres", pgtest.NewDB(t))
 	if err != nil {
@@ -672,77 +592,7 @@ func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
 	}
 	private := names(t, db, `SELECT c.relname FROM pg_class c
  WHERE c.relnamespace = 'factory_private'::regnamespace AND c.relkind = 'r' ORDER BY 1`)
-	if strings.Join(private, ",") != "issue_withheld,planner_snapshot" {
+	if strings.Join(private, ",") != "issue_withheld" {
 		t.Errorf("factory_private tables = %v", private)
-	}
-}
-
-// TestAFlagChangeOnlyMarksSnapshotsStale covers the cost of a flag write
-// (HOME-1169): the connector writes flags in its writer transaction, so a
-// write must not redact planner history there. With 600 triage runs, each
-// naming 600 issues, a first published sync, a reason or issue ID change,
-// and a flag on a key no run names (HOME-1, a prefix of the named keys)
-// mark nothing; a flag on a named key marks the runs that name it, and
-// each statement takes well under a second. The connector then redacts
-// them in batches (factory_reader_redact_stale).
-func TestAFlagChangeOnlyMarksSnapshotsStale(t *testing.T) {
-	db, err := sql.Open("postgres", pgtest.NewDB(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`
-ALTER TABLE planner_run DISABLE TRIGGER planner_run_named_keys;
-INSERT INTO planner_schedule (name, namespace, ceiling, min_interval, cooldown, per_run) VALUES ('triage', 'homelab:triage', 'backlog', '1h', '1h', 5);
-INSERT INTO planner_run (run_id, schedule, started_at, finished_at, triage_snapshot, named_keys)
- SELECT 'p' || g, 'triage', now(), now(),
-        jsonb_build_object('Index', (SELECT jsonb_agg(jsonb_build_array('HOME-' || k, 'title ' || k, 'Todo')) FROM generate_series(1000, 1599) AS k)),
-        ARRAY(SELECT 'HOME-' || k FROM generate_series(1000, 1599) AS k)
- FROM generate_series(1, 600) AS g;
-INSERT INTO factory_private.planner_snapshot (run_id, triage, keys) SELECT run_id, triage_snapshot, named_keys FROM planner_run;
-ALTER TABLE planner_run ENABLE TRIGGER planner_run_named_keys;
-ANALYZE factory_private.planner_snapshot`); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		what, query string
-		stale       int
-	}{
-		{"first sync, all published", `INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
- SELECT 'HOME-' || k, k, false FROM generate_series(1, 1599) AS k`, 0},
-		{"reason only", `UPDATE factory_private.issue_withheld SET reason = 'archived'`, 0},
-		{"issue ID only", `UPDATE factory_private.issue_withheld SET issue_id = issue_id + 1`, 0},
-		{"flag on a key no run names", `UPDATE factory_private.issue_withheld SET withheld = true WHERE issue_key = 'HOME-1'`, 0},
-		{"flag on a named key", `UPDATE factory_private.issue_withheld SET withheld = true WHERE issue_key = 'HOME-1100'`, 600},
-	} {
-		start := time.Now()
-		if _, err := db.Exec(c.query); err != nil {
-			t.Fatalf("%s: %v", c.what, err)
-		}
-		took := time.Since(start)
-		t.Logf("%s: %s", c.what, took)
-		if took > time.Second {
-			t.Errorf("%s took %s", c.what, took)
-		}
-		var stale int
-		if err := db.QueryRow(`SELECT count(*) FROM factory_private.planner_snapshot WHERE stale`).Scan(&stale); err != nil || stale != c.stale {
-			t.Errorf("%s: %d stale snapshots, want %d: %v", c.what, stale, c.stale, err)
-		}
-	}
-	// One batch redacts ten runs from their full copies.
-	start := time.Now()
-	var done int
-	if err := db.QueryRow(`SELECT public.factory_reader_redact_stale(10)`).Scan(&done); err != nil || done != 10 {
-		t.Fatalf("redacted %d: %v", done, err)
-	}
-	t.Logf("redact 10 runs: %s", time.Since(start))
-	var named, copied, stale int
-	if err := db.QueryRow(`SELECT count(*) FILTER (WHERE 'HOME-1100' = ANY (p.named_keys)),
- count(*) FILTER (WHERE p.triage_snapshot::text ~ 'HOME-1100'), count(*) FILTER (WHERE s.stale)
- FROM planner_run AS p JOIN factory_private.planner_snapshot AS s ON s.run_id = p.run_id`).Scan(&named, &copied, &stale); err != nil {
-		t.Fatal(err)
-	}
-	if named != 590 || copied != 590 || stale != 590 {
-		t.Errorf("after one batch: %d runs name HOME-1100, %d copies hold it, %d stale; want 590 each", named, copied, stale)
 	}
 }

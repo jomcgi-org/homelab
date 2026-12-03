@@ -309,10 +309,7 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 	prompt := plannerTask(r)
 	if ops := e.scheduleActions(r.Schedule); len(ops) > 0 && !r.SendStarted.Valid {
 		var raw []byte
-		// The full snapshot; planner_run keeps a copy without withheld issues
-		// for factory_sql readers (HOME-1169).
-		if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(s.triage, r.triage_snapshot) FROM planner_run r
- LEFT JOIN factory_private.planner_snapshot s ON s.run_id = r.run_id WHERE r.run_id=$1`, r.ID).Scan(&raw); err != nil {
+		if err := e.st.DB.QueryRowContext(ctx, "SELECT triage_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
 			return err
 		}
 		if raw == nil {
@@ -766,10 +763,7 @@ func (e *Engine) scheduleInputs(name string) []string {
 // and are bounded (MaxDeliveryMetricsBytes); the block is still data.
 func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []string) (string, error) {
 	var raw []byte
-	// The full inputs; planner_run keeps a copy without withheld issues for
-	// factory_sql readers (HOME-1169).
-	if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(s.input, r.input_snapshot) FROM planner_run r
- LEFT JOIN factory_private.planner_snapshot s ON s.run_id = r.run_id WHERE r.run_id=$1`, r.ID).Scan(&raw); err != nil {
+	if err := e.st.DB.QueryRowContext(ctx, "SELECT input_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
 		return "", err
 	}
 	if raw == nil {
