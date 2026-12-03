@@ -89,6 +89,7 @@ go_test(
         "task_metadata_test.go",
         "task_output_test.go",
         "transcript_test.go",
+        "transitions_test.go",
         "triage_delivery_test.go",
         "triage_index_test.go",
         "triage_queue_test.go",
