@@ -79,7 +79,8 @@ func TestETagSnapshotBoundsAndVersions(t *testing.T) {
 		t.Fatalf("missing snapshot: %v, %v", entries, err)
 	}
 
-	// Random bodies do not compress: 16 of 1/8 the limit each cannot fit.
+	// Random bodies do not compress: 16 of 1/8 the compressed limit each
+	// cannot fit.
 	var big []github.ETagEntry
 	for i := range 16 {
 		body := make([]byte, etagSnapshotLimit/8)
@@ -94,11 +95,25 @@ func TestETagSnapshotBoundsAndVersions(t *testing.T) {
 	if err != nil || len(entries) != kept || entries[len(entries)-1].Path != "/p/15" {
 		t.Fatalf("loaded %d, %v: the most recently used entries must stay", len(entries), err)
 	}
-	// One entry too large alone is dropped rather than looping.
-	huge := make([]byte, etagSnapshotLimit+1024)
-	_, _ = rand.Read(huge)
+	// One entry too large alone is dropped, and the good snapshot stays.
+	huge := make([]byte, etagSnapshotBytes+1024)
 	if kept, err := snap.Save(ctx, []github.ETagEntry{{Path: "/h", ETag: "e", Body: huge}}); err != nil || kept != 0 {
 		t.Fatalf("huge entry kept %d, %v", kept, err)
+	}
+	if entries, err := snap.Load(ctx); err != nil || len(entries) != kept {
+		t.Fatalf("an empty save replaced the snapshot: %d entries, %v", len(entries), err)
+	}
+	// Bodies that compress well are bounded before compression too, so a
+	// restore cannot decode more than etagSnapshotBytes.
+	var plain []github.ETagEntry
+	for i := range 8 {
+		plain = append(plain, github.ETagEntry{Path: fmt.Sprintf("/z/%d", i), ETag: "e", Body: make([]byte, etagSnapshotBytes/4)})
+	}
+	if kept, err := snap.Save(ctx, plain); err != nil || kept != 3 {
+		t.Fatalf("kept %d of 8 quarter-limit bodies, %v; want the newest 3", kept, err)
+	}
+	if entries, err := snap.Load(ctx); err != nil || len(entries) != 3 || entries[2].Path != "/z/7" {
+		t.Fatalf("loaded %d, %v", len(entries), err)
 	}
 
 	var buf bytes.Buffer

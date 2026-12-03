@@ -24,6 +24,12 @@ const etagSnapshotVersion = 1
 // etagSnapshotLimit leaves room under maxObject for the compressed snapshot.
 const etagSnapshotLimit = maxObject * 3 / 4
 
+// etagSnapshotBytes bounds the stored paths, ETags and bodies before
+// compression. gob reads the whole message before it decodes it, so a
+// restore needs about twice this; the reviewer's limit is 256 MiB. On
+// 2026-12-03 its whole heap was about 41 MiB with 707 cached responses.
+const etagSnapshotBytes = 24 << 20
+
 type etagSnapshot struct {
 	Version int
 	Entries []github.ETagEntry
@@ -58,7 +64,7 @@ func (s *ETagSnapshot) Load(ctx context.Context) ([]github.ETagEntry, error) {
 		return nil, fmt.Errorf("etag snapshot: %w", err)
 	}
 	var snap etagSnapshot
-	if err := gob.NewDecoder(io.LimitReader(zr, 8*maxObject)).Decode(&snap); err != nil {
+	if err := gob.NewDecoder(io.LimitReader(zr, etagSnapshotBytes+(1<<20))).Decode(&snap); err != nil {
 		return nil, fmt.Errorf("etag snapshot: %w", err)
 	}
 	if snap.Version != etagSnapshotVersion {
@@ -67,11 +73,24 @@ func (s *ETagSnapshot) Load(ctx context.Context) ([]github.ETagEntry, error) {
 	return snap.Entries, nil
 }
 
-// Save stores entries, least recently used first. When the compressed
-// snapshot is too large, it drops the older half until it fits, and
-// reports how many entries it kept.
+// Save stores entries, least recently used first. It drops the least
+// recently used entries until the rest hold etagSnapshotBytes or less, and
+// halves them again while the compressed snapshot is too large. It reports
+// how many entries it kept, and writes nothing when it keeps none, so a
+// good snapshot stays.
 func (s *ETagSnapshot) Save(ctx context.Context, entries []github.ETagEntry) (int, error) {
+	size := 0
+	for _, e := range entries {
+		size += len(e.Path) + len(e.ETag) + len(e.Body)
+	}
+	for len(entries) > 0 && size > etagSnapshotBytes {
+		size -= len(entries[0].Path) + len(entries[0].ETag) + len(entries[0].Body)
+		entries = entries[1:]
+	}
 	for {
+		if len(entries) == 0 {
+			return 0, nil
+		}
 		var buf bytes.Buffer
 		zw := gzip.NewWriter(&buf)
 		if err := gob.NewEncoder(zw).Encode(etagSnapshot{Version: etagSnapshotVersion, Entries: entries}); err != nil {

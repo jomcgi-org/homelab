@@ -297,7 +297,8 @@ func run(log *slog.Logger) error {
 		restoreETags(ctx, snap, etags, log)
 		saved := make(chan struct{})
 		go func() { defer close(saved); keepETags(ctx, snap, etags, log) }()
-		defer func() { <-saved }()
+		// Cancel first: an early return must start the final save, not wait.
+		defer func() { stop(); <-saved }()
 	}
 	log.Info("reviewer started", "bindings", names, "check", cfg.CheckName, "app_id", cfg.AppID, "comment_author", cfg.CommentAuthor,
 		"concurrency", cfg.Concurrency, "poll", time.Duration(cfg.Intervals.Poll).String())
