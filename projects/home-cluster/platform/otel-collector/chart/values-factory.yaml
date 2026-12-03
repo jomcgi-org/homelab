@@ -137,6 +137,7 @@ logs:
     - discord-explorer
     - discord-unsafe
     - factory-intsec
+    - factory-fable
     - substrate-gvisor-fork
     - substrate-microvm-spike
     - factory-discord-agent

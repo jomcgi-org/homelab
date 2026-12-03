@@ -1620,9 +1620,9 @@ connector:
   # renders no key. With planner.enabled, an entry reaches the connector's
   # planner.agents; set one only when the connector image knows that field.
   # The namespace must be in kagent.rbac.namespaces. An entry in namespace
-  # factory-fable needs fable.enabled. Before any schedule sets `agent`,
-  # "Planner exception" in projects/factory/REVIEW.md needs a change that
-  # Joe approves: today it names only homelab-planner.
+  # factory-fable needs fable.enabled. "Planner exception" in
+  # projects/factory/REVIEW.md names each Agent a schedule may select:
+  # homelab-planner and fable. Another Agent needs a change Joe approves.
   # plannerAgents: {fable: {kagentNamespace: factory-fable, kagentAgent: fable}}
   plannerAgents: {}
   # Per repository binding, by its `repositories` name; every binding needs

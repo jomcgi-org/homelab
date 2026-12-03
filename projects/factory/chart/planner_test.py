@@ -83,6 +83,13 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        # fable_test.py renders the deploy values' Fable Agent and its
+        # planner Agent entry.
+        "--set",
+        "fable.enabled=false",
+        # --set-json, so a test's own --set-json map replaces it.
+        "--set-json",
+        "connector.plannerAgents=null",
         "--set",
         f"planner.enabled={str(planner).lower()}",
     ]

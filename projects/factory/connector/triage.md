@@ -28,9 +28,15 @@ column, priority, position, assignee, delegate, labels, links, title, a
 description cut to 2 KiB and `needsSummary`. For the batch only, the snapshot adds the
 connector's work items, runs, attempts, rounds, stops and holds, and the
 newest `factory review` and `pr-checks` conclusion on each owned PR.
-`OpenIssues` gives the open board size. `Delivery` lists up to 20 work items
-at the review-round or rebase bound, whatever the batch; the work items, runs,
-attempts and PR checks cover them too.
+`OpenIssues` gives the open board size. `Delivery` lists work items,
+whatever the batch, as `{key, reason, hours}`: up to 20 at the review-round
+or rebase bound (`round_cap`, `rebase_cap`), then up to 15 stalled under it
+for more than an hour (`idle_round`: the latest round closed and the PR is
+still at that round's head; `refused_sends`: kagent refused every send of
+the open run). The work items, runs, attempts and PR checks cover them too.
+No op restarts an idle round under the bound, so the job files a factory
+proposal for a stalled work item, or re-cuts a PR that lost its review
+history.
 
 **Index.** `Index` lists every open HOME issue in short form, so a run can
 weigh the whole board (about 15k tokens for 350 issues). Each row is

@@ -98,6 +98,8 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
     ]
     for override in overrides or []:
         argv += ["--set", override]

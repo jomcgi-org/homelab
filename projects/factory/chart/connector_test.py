@@ -91,6 +91,8 @@ def _render(
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
         # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
         "--set",
         "observe.buildbuddy.enabled=false",
@@ -174,14 +176,15 @@ def test_deploy_values_turn_the_connector_on() -> None:
     ]
     # The smoke job (HOME-40) files to Backlog and delegates nothing. The
     # triage job (HOME-564) only records the actions it would take. The three
-    # pilots Joe approved (#7935, decision 6891325789) and the delivery
-    # metrics agent may delegate a fix.
+    # pilots Joe approved (#7935, decision 6891325789), the delivery metrics
+    # agent and the Fable job (HOME-1442) may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
         "triage": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
         "delivery-metrics": "delegate",
+        "fable": "delegate",
         "smoke": "backlog",
     }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
@@ -341,6 +344,8 @@ def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
             "intsecAudit.enabled=false",
             "--set",
             "intsecTriage.enabled=false",
+            "--set",
+            "fable.enabled=false",
         ]
         assert _helm(_CHART_DIR, off) == _helm(bare, off)
 

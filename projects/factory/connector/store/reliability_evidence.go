@@ -29,6 +29,7 @@ type ReliabilityEvidence struct {
 	Alerts      AlertEvidence      `json:"alerts"`
 	Failed      FailedDeliveries   `json:"failed_deliveries"`
 	Stuck       StuckDeliveries    `json:"stuck_deliveries"`
+	Stalled     StalledEvidence    `json:"stalled_deliveries"`
 	ModelChecks ModelCheckEvidence `json:"model_check_failures"`
 	// Conform and STPALogicHazards are "unavailable": no source exists yet.
 	Conform          string `json:"conform"`
@@ -91,6 +92,15 @@ type StuckRow struct {
 	AtCap        bool    `json:"at_cap,omitempty"`
 }
 
+// StalledEvidence holds the work items stalled now under their round caps
+// (StalledDeliveries): an idle round or refused sends for more than
+// StalledAfterHours.
+type StalledEvidence struct {
+	StalledAfterHours int               `json:"stalled_after_hours"`
+	Count             int               `json:"count"`
+	Rows              []StalledDelivery `json:"rows"`
+}
+
 // ModelCheckEvidence lists the open issues that the scheduled TLA+ check of
 // main files (HOME-1382): the title is "invariant:<spec>:<name>" or
 // "incomplete:<spec>". Status is "listed", "none" when the index has open
@@ -143,6 +153,7 @@ var evidenceDefinitions = map[string]string{
 	"stopped":                  "work items now stopped whose last update is in the window; reason_class and stopped_by_class are fixed classes of the connector's stop reason",
 	"failed_attempts_by_class": "delivery attempts that failed in the window, by the connector's error class",
 	"stuck_deliveries":         "open work items older than stuck_after_hours, oldest first; at_cap is the review-round or rebase-round cap",
+	"stalled_deliveries":       "work items stalled now under their round caps for more than stalled_after_hours, longest first; reason idle_round is a revision round that closed with no new commit on the PR, refused_sends a run whose kagent sends were all refused",
 	"model_check_failures":     "open issues the scheduled TLA+ check of main filed; kind invariant has subject <spec>:<invariant>, kind incomplete has subject <spec>",
 }
 
@@ -225,6 +236,17 @@ func (s *Store) ReliabilityEvidence(ctx context.Context, q ReliabilityEvidenceQu
 	}
 	if e.Stuck, err = s.stuckDeliveries(ctx, q, now); err != nil {
 		return nil, fmt.Errorf("reliability evidence: stuck: %w", err)
+	}
+	e.Stalled = StalledEvidence{StalledAfterHours: int(StalledAfter / time.Hour)}
+	if e.Stalled.Rows, e.Stalled.Count, err = s.StalledDeliveries(ctx, StalledDeliveryQuery{
+		Project: q.Project, Now: now, MaxReviewRounds: q.MaxReviewRounds, MaxRebaseRounds: q.MaxRebaseRounds, Limit: evidenceRows,
+	}); err != nil {
+		return nil, fmt.Errorf("reliability evidence: stalled: %w", err)
+	}
+	for i := range e.Stalled.Rows {
+		if !evidenceIssueKey.MatchString(e.Stalled.Rows[i].Issue) {
+			e.Stalled.Rows[i].Issue = subjectUnparseable
+		}
 	}
 	if e.ModelChecks, err = s.modelCheckEvidence(ctx); err != nil {
 		return nil, fmt.Errorf("reliability evidence: model checks: %w", err)
@@ -402,6 +424,7 @@ func (e *ReliabilityEvidence) Encode(max int) ([]byte, error) {
 		func() bool { return dropLast(&c.Alerts.Rows) },
 		func() bool { return dropLast(&c.Failed.Stopped) },
 		func() bool { return dropLast(&c.Stuck.Rows) },
+		func() bool { return dropLast(&c.Stalled.Rows) },
 		func() bool { return dropLast(&c.ModelChecks.Rows) },
 	}
 	for {
