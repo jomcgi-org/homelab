@@ -37,7 +37,7 @@ func post(t *testing.T, h http.Handler, method, body string, headers map[string]
 
 func TestCountsAValidEventFromEitherHeader(t *testing.T) {
 	m := NewMetrics()
-	h := Handler(verifier{}, m)
+	h := Handler(verifier{}, m, nil)
 	for _, headers := range []map[string]string{
 		{"Authorization": "Bearer good-jwt"}, // Codex actors
 		{"X-Api-Key": "good-jwt"},            // Claude actors
@@ -59,7 +59,7 @@ func TestCountsAValidEventFromEitherHeader(t *testing.T) {
 
 func TestRejectsWithoutCounting(t *testing.T) {
 	m := NewMetrics()
-	h := Handler(verifier{}, m)
+	h := Handler(verifier{}, m, nil)
 	good := map[string]string{"Authorization": "Bearer good-jwt"}
 	cases := []struct {
 		name, method, body string
@@ -97,4 +97,32 @@ func TestRejectsWithoutCounting(t *testing.T) {
 
 func TestRegisters(t *testing.T) {
 	NewMetrics().Register(prometheus.NewRegistry())
+}
+
+func TestRoleComesFromTheVerifiedAtespace(t *testing.T) {
+	roleOf := RoleOf([]string{"factory-r-homelab"}, []string{"factory-r-homelab-review"})
+	for atespace, want := range map[string]string{
+		"factory-r-homelab":         "coder",
+		"factory-r-homelab-review":  "reviewer",
+		"factory-r-homelab-planner": "planner",
+		"factory-intsec":            "intsec",
+		"factory-other":             "",
+	} {
+		if got := roleOf(atespace); got != want {
+			t.Errorf("%s: %q, want %q", atespace, got, want)
+		}
+	}
+	// The verifier stub's actor is in factory-r-homelab: a coder that
+	// claims to be the reviewer is counted as the coder.
+	m := NewMetrics()
+	h := Handler(verifier{}, m, roleOf)
+	if code := post(t, h, http.MethodPost, event, map[string]string{"Authorization": "Bearer good-jwt"}); code != http.StatusNoContent {
+		t.Fatal(code)
+	}
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("coder", "find", "empty_result", "go")); got != 1 {
+		t.Fatalf("coder calls %v", got)
+	}
+	if n := testutil.CollectAndCount(m.Calls); n != 1 {
+		t.Fatalf("series %d", n)
+	}
 }

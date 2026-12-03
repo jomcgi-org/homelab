@@ -940,6 +940,14 @@ intsecTriage:
 # harness image (agents.planner).
 planner:
   enabled: true
+  # The private Codex+mandoline image built at 297369c50 (tag
+  # 2026.12.03.21.55.25-297369c50), on the same base as
+  # kagent.config.harnessImages.codex. It adds `mandoline` and
+  # factory-mandoline; the broker counts its calls as "planner" by atespace.
+  # The planner's GitHub token is read-only, so the read-write wrapper
+  # cannot publish anything. Joe asked for it on 2026-12-03 (HOME-1460). An
+  # empty value returns the planner to kagent's Codex harness image.
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:b6a207e5b1e05b345bfd0701fd537c687a6cc575c828f942f54934128135f341 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The GitHub webhook receiver (HOME-1096): one plain repository webhook on
 # jomcgi-org/homelab, Joe's choice on 2026-12-03. It stays private: no public
