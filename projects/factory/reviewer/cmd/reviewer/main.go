@@ -146,9 +146,25 @@ func run(log *slog.Logger) error {
 	requests := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "factory_reviewer_github_requests_total",
 		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, " +
-			"graphql, error). Every kind but not_modified spends quota; first_read is a read with a cold ETag cache.",
+			"graphql, error). graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; " +
+			"not_modified and a 401 error are free. first_read is a read with no cached ETag (a restart or an eviction).",
 	}, []string{"operation", "kind"})
 	reg.MustRegister(requests)
+	etags := &github.ETagCache{Observe: func(notModified bool) {
+		if notModified {
+			m.Conditional.WithLabelValues("not_modified").Inc()
+		} else {
+			m.Conditional.WithLabelValues("changed").Inc()
+		}
+	}}
+	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "factory_reviewer_github_etag_entries",
+		Help: "GitHub responses held in the reviewer's ETag cache.",
+	}, func() float64 { return float64(etags.Len()) }))
+	reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+		Name: "factory_reviewer_github_etag_evictions_total",
+		Help: "ETag cache entries dropped to stay within its bound; the next read of each is a first_read.",
+	}, func() float64 { return float64(etags.Evictions()) }))
 	gh := &github.Client{
 		ObserveRequest: func(o github.RequestObservation) { requests.WithLabelValues(o.Operation, o.Kind).Inc() },
 		ObserveQuota: func(repo, resource string, remaining, limit int) {
@@ -159,13 +175,7 @@ func run(log *slog.Logger) error {
 		Tokens: &github.BrokerTokens{
 			URL: cfg.ReviewBrokerURL, Path: reviewerTokenPath, Bearer: fileToken(cfg.ReviewBrokerTokenFile),
 		},
-		ETags: &github.ETagCache{Observe: func(notModified bool) {
-			if notModified {
-				m.Conditional.WithLabelValues("not_modified").Inc()
-			} else {
-				m.Conditional.WithLabelValues("changed").Inc()
-			}
-		}},
+		ETags: etags,
 	}
 	kagentTokens := &kagent.TokenSource{Path: cfg.KagentTokenFile}
 	a2a := &kagent.A2A{BaseURL: cfg.KagentURL, Tokens: kagentTokens}

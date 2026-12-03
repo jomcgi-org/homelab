@@ -2030,10 +2030,18 @@ func TestConditionalPRStateAndQuota(t *testing.T) {
 func TestObserveRequestReportsKind(t *testing.T) {
 	const repo = "example-org/homelab"
 	srv := &conditionalServer{body: `{"number":7,"state":"open","head":{"sha":"a"},"user":{"login":"joe"}}`, version: 1}
+	unauthorized, limited := true, false
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/graphql" && limited:
+			_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMITED","message":"limited"}]}`))
 		case r.URL.Path == "/graphql":
 			_, _ = w.Write([]byte(`{"data":{}}`))
+		case r.URL.Path == "/repos/"+repo+"/pulls/9" && unauthorized:
+			unauthorized = false
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/repos/"+repo+"/pulls/9":
+			_, _ = w.Write([]byte(`{"number":9,"state":"open","head":{"sha":"b"},"user":{"login":"joe"}}`))
 		case r.Method == http.MethodPatch:
 			_, _ = w.Write([]byte(`{"id":1,"head_sha":"a"}`))
 		case r.URL.Path == "/repos/"+repo+"/pulls/8":
@@ -2063,6 +2071,16 @@ func TestObserveRequestReportsKind(t *testing.T) {
 	if err := c.graphql(ctx, repo, "query Probe($n: Int) { viewer { login } }", nil, &struct{}{}); err != nil {
 		t.Fatal(err)
 	}
+	// A GraphQL error in a 200 spends the GraphQL budget like any query.
+	limited = true
+	if err := c.graphql(ctx, repo, "query Probe($n: Int) { viewer { login } }", nil, &struct{}{}); err == nil {
+		t.Fatal("a GraphQL error was not returned")
+	}
+	limited = false
+	// A 401 drops the token and the retry is a separate, cold read.
+	if _, err := c.GetPullRequest(ctx, repo, 9); err != nil {
+		t.Fatal(err)
+	}
 	want := []RequestObservation{
 		{"pulls", "first_read"},
 		{"pulls", "not_modified"},
@@ -2070,6 +2088,9 @@ func TestObserveRequestReportsKind(t *testing.T) {
 		{"pulls", "error"},
 		{"check-runs", "write"},
 		{"graphql/Probe", "graphql"},
+		{"graphql/Probe", "graphql"},
+		{"pulls", "error"},
+		{"pulls", "first_read"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("observed %v, want %v", got, want)
@@ -2081,5 +2102,14 @@ func TestObserveRequestReportsKind(t *testing.T) {
 		if k := requestKind(http.MethodGet, "/repos/o/r/activity", tc.cache, tc.conditional, false, 200); k != tc.want {
 			t.Fatalf("kind = %q, want %q", k, tc.want)
 		}
+	}
+	// A cache at its bound counts each eviction; the evicted path's next
+	// read is a first_read.
+	small := &ETagCache{Max: 1}
+	small.put("a", "e1", nil)
+	small.put("b", "e2", nil)
+	small.put("b", "e3", nil)
+	if small.Evictions() != 1 || small.Len() != 1 {
+		t.Fatalf("evictions %d, entries %d", small.Evictions(), small.Len())
 	}
 }
