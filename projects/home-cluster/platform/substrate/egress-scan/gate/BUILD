@@ -1,11 +1,13 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
-# The spec's lint test reads the files that its manifest anchors.
-exports_files(
-    [
-        "config.go",
-        "pool.go",
-    ],
+# The package sources, for the spec drift check: specs/tla-manifest.toml
+# anchors symbols here, and //bazel/tla:drift.py reads their callees.
+filegroup(
+    name = "tla_anchored_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
     visibility = ["//projects/home-cluster/platform/substrate/egress-scan/gate/specs:__pkg__"],
 )
 

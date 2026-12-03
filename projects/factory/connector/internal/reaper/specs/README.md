@@ -72,9 +72,16 @@ Go symbol, and `reaper_lease_lint_test` checks that the symbols exist.
 | ID | Assumption | Code |
 | --- | --- | --- |
 | S1 | A `Lease` keeps one `*sql.Conn`, and that is one PostgreSQL session until the pool closes it. | `Lease` |
-| S2 | The unlock runs on the lease's session, with its own 5-second context. A cancelled scan context does not stop it. | `release` |
+| S2 | The unlock runs on the lease's session, with its own 5-second context. A cancelled scan context does not stop it. | `release`, `releaseTimeout` |
 | S3 | `conn.Raw` with `driver.ErrBadConn` makes the pool close the session, and PostgreSQL then frees its locks. | `discard` |
 | E1 | A write under the lease checks the epoch in its transaction. This covers a session that the server ends while the owner still has its `Lease`. | `Lease.begin` |
+
+## Code anchors
+
+[`tla-manifest.lock.json`](tla-manifest.lock.json) holds the hashes of the
+symbols that [`tla-manifest.toml`](tla-manifest.toml) anchors, and
+`reaper_lease_drift_test` prints each anchor that changed
+([procedure](../../../specs/README.md#code-anchors)).
 
 ## Not modelled
 
