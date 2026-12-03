@@ -4392,18 +4392,19 @@ type queuePollPR struct {
 }
 
 // mergeGroups posts the review check on each merge group commit, whose
-// required checks GitHub evaluates again: success when the queued PR's head
-// passed review, failure otherwise. A group posted as passing is checked on
-// every poll: once its PR's head stops passing (a hold label or a newer
-// review), the group gets a failing check, so the queue cannot merge it on
-// the earlier pass. The group's other PRs are ahead of it in the queue and
-// carry their own groups.
+// required checks GitHub evaluates again: success when this poll read a
+// pass on the queued PR's head, failure when it read a non-pass. A group
+// posted as passing is checked on every readable poll: once its PR's head
+// stops passing (a hold label or a newer review), the group gets a failing
+// check, so the queue cannot merge it on the earlier pass. The group's
+// other PRs are ahead of it in the queue and carry their own groups.
 //
 // A PR in unknown, or every PR when reviews is nil, has no readable review
-// state this poll (for example a GitHub rate limit). Its group gets no
-// conclusion and the next poll tries again. It never passes on a pass that
-// this poll did not confirm; if no poll confirms, the queue's own check
-// timeout removes it.
+// state this poll (for example a GitHub rate limit). Its group gets no new
+// conclusion and the next poll tries again (HOME-751, Joe's 2026-12-03
+// decision). A group with no posted check never passes on an unread state;
+// if no poll reads it, the queue's own check timeout removes it. A group
+// that already passed keeps its pass until the next readable poll.
 func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun, unknown map[int]bool) {
 	if reviews == nil {
 		return // The PR listing failed: no review state was read.

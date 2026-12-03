@@ -859,8 +859,11 @@ auto-merge on their own PRs. The reviewer checks the queued head again
 when reporting on the merge group. If the head loses its passing verdict,
 the reviewer fails the group on its next poll and the queue drops it.
 A poll that cannot read the queued PR's review state, for example at the
-GitHub rate limit, posts no group conclusion and the next poll tries again.
-If no poll can read it, the queue's own check timeout drops the PR (HOME-751).
+GitHub rate limit, posts no group conclusion and the next poll tries again
+(HOME-751). A group with no posted check waits; if no poll can read the
+state, the queue's own check timeout drops the PR. A group that already
+passed keeps its pass while reads fail, and the next readable poll fails it
+if the head stopped passing.
 The organization-admin bypass covers Joe's emergency access and the chart
 version write-back.
 
