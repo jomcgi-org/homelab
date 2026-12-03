@@ -261,6 +261,7 @@ type Config struct {
 	// comment on each PR showing its review; either unset posts none.
 	Comments      Comments
 	CommentAuthor string
+	ModelChecks   bool
 	// ReuseUnchangedTree keeps the earlier reviewed head's code review for a
 	// head with the same tree (reuse.go), instead of starting a new task.
 	ReuseUnchangedTree bool
@@ -3564,7 +3565,7 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 		return nil, err
 	}
 	in.promptVersions, in.decisionComment = decisionPrompt(b, pr, comments)
-	in.basis = reviewBasis(b, pr, comments, rules, e.promptRevision(ctx, b, l))
+	in.basis = reviewBasis(b, pr, comments, rules, e.promptRevision(ctx, b, l), e.cfg.ModelChecks)
 	cited := e.citedEvidence(ctx, b, pr, l)
 	interdiff, err := e.interdiff(ctx, b, pr, in, l)
 	if err != nil {
@@ -3584,7 +3585,8 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 		return nil, errUnsettledTurn
 	}
 	pin := PromptInput{
-		Repo: repo, Number: pr.Number, URL: pr.URL, Base: b.BaseBranch, SHA: pr.HeadSHA,
+		ModelChecks: e.cfg.ModelChecks,
+		Repo:        repo, Number: pr.Number, URL: pr.URL, Base: b.BaseBranch, SHA: pr.HeadSHA,
 		Title: pr.Title, Body: pr.Body, Author: pr.Author, Files: in.files, Rules: rules,
 		OptionalIDs: in.prior.OptionalIDs, Previous: in.prior.Previous(), Cleared: joeDecisions(b, pr, comments).Revalidate(in.prior.Cleared), PreviousHead: in.priorHead, Interdiff: interdiff, Scope: scope, PreviousUnknown: in.priorUnknown,
 		Resumed: plan.resume != nil, RulesHeld: plan.resume != nil && plan.rules != "" && plan.resume.Rules == plan.rules,

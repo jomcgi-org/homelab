@@ -1900,3 +1900,9 @@ def test_a_block_that_is_not_enabled_still_reaches_the_reviewer() -> None:
 def test_arbiter_config_fails_closed(overrides: list[str], message: str) -> None:
     with pytest.raises(RuntimeError, match=re.escape(message)):
         _render(overrides)
+
+
+def test_model_checks_require_opt_in() -> None:
+    assert "modelChecks" not in _config(_render(), "factory-reviewer")
+    enabled = _render(["reviewer.modelChecks=true"])
+    assert _config(enabled, "factory-reviewer")["modelChecks"] is True

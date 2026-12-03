@@ -414,26 +414,26 @@ func TestReviewBasisCoversThePrompts(t *testing.T) {
 	b := &Binding{Name: "homelab", Agent: testAgent, Runtime: &provenance.Runtime{Model: "m", ReasoningEffort: "high", Arm: "control", SystemPrompt: "p"}}
 	pr := github.PullRequest{Number: 7, Title: "t", Body: "b"}
 	rules := &Rules{Commit: "c", Files: []RuleFile{{Path: "REVIEW.md", Digest: "d"}}}
-	was := reviewBasis(b, pr, nil, rules, "rev-1")
-	if was == "" || reviewBasis(b, pr, nil, rules, "rev-1") != was {
+	was := reviewBasis(b, pr, nil, rules, "rev-1", false)
+	if was == "" || reviewBasis(b, pr, nil, rules, "rev-1", false) != was {
 		t.Fatalf("basis = %q is not stable", was)
 	}
-	if reviewBasis(b, pr, nil, rules, "rev-2") == was {
+	if reviewBasis(b, pr, nil, rules, "rev-2", false) == was {
 		t.Error("a new Agent revision kept the basis")
 	}
-	if reviewBasis(b, pr, nil, rules, "") != "" {
+	if reviewBasis(b, pr, nil, rules, "", false) != "" {
 		t.Error("an unread revision gave a basis")
 	}
-	if reviewBasis(&Binding{Name: "homelab", Agent: testAgent}, pr, nil, rules, "rev-1") != "" {
+	if reviewBasis(&Binding{Name: "homelab", Agent: testAgent}, pr, nil, rules, "rev-1", false) != "" {
 		t.Error("a binding without a runtime gave a basis")
 	}
 	other := *b.Runtime
 	other.SystemPrompt = "q"
-	if reviewBasis(&Binding{Name: "homelab", Agent: testAgent, Runtime: &other}, pr, nil, rules, "rev-1") == was {
+	if reviewBasis(&Binding{Name: "homelab", Agent: testAgent, Runtime: &other}, pr, nil, rules, "rev-1", false) == was {
 		t.Error("a new system prompt kept the basis")
 	}
 	setPromptVersion(t, reviewPromptVersion+"-next")
-	if reviewBasis(b, pr, nil, rules, "rev-1") == was {
+	if reviewBasis(b, pr, nil, rules, "rev-1", false) == was {
 		t.Error("a new reviewer prompt version kept the basis")
 	}
 	// The binary's own prompt text, laterRule among it, is in the fingerprint.

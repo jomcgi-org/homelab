@@ -717,3 +717,19 @@ func TestPromptAsksForEveryInstanceOfAClass(t *testing.T) {
 		})
 	}
 }
+
+func TestModelCheckDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		path     string
+		on, want bool
+	}{
+		{"README.md", true, false},
+		{"projects/factory/connector/specs/work_item_writer.cfg", false, false},
+		{"projects/factory/connector/specs/work_item_writer.cfg", true, true},
+	} {
+		p := Prompt(PromptInput{ModelChecks: tc.on, SHA: shaA, Files: []github.PullRequestFile{{Path: tc.path}}})
+		if strings.Contains(p, "factory-model "+shaA+" check") != tc.want {
+			t.Errorf("model check dispatch for %s, enabled=%v", tc.path, tc.on)
+		}
+	}
+}
