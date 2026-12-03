@@ -72,6 +72,23 @@ function mockData(walks = [FIXTURE_WALK]) {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+it("keeps published walks open until a planner retry succeeds", async () => {
+  mockData();
+  const loadPlanner = vi
+    .fn(() => import("./planner"))
+    .mockRejectedValueOnce(new Error("offline"));
+  mount(<HikesPage loadPlanner={loadPlanner} />);
+  const retry = await screen.findByRole("button", { name: "Retry planner" });
+  const disclosure = screen.getByRole("button", { name: "Published walks" });
+  expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false"),
+  );
+  expect(loadPlanner).toHaveBeenCalledTimes(2);
+  fireEvent.click(disclosure);
+  expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+});
 it("loads the planner on arrival and retains a published summary on failure", async () => {
   visit("?ref=shared&walk=invalid");
   const fetch = vi.fn().mockRejectedValue(new Error("offline"));
