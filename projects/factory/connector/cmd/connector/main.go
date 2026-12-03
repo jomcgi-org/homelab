@@ -14,11 +14,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -549,6 +552,8 @@ func run(log *slog.Logger) error {
 		decision.Projects = append(decision.Projects, b.ItsaplanProject)
 	}
 	statusMux := http.NewServeMux()
+	storyReviewer := auth.Reviewer{Client: kube, Audience: "factory-storyboard-narrative"}
+	statusMux.Handle("POST /storyboard/narrative", storyReviewer.Require([]string{"system:serviceaccount:factory:factory-storyboard"}, storyboardNarrative(cfg.KagentURL, tokens)))
 	statusMux.Handle("/status", statusHandler)
 	statusMux.Handle("POST /decide", decisionAccess(kube, decision))
 	statusServer := &http.Server{
@@ -735,6 +740,57 @@ func run(log *slog.Logger) error {
 				}
 			}
 		}
+	}
+}
+
+// storyboardNarrative accepts facts only. The connector owns the destination,
+// operation, message identity and credentials used at the trusted listener.
+func storyboardNarrative(base string, tokens *kagent.TokenSource) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		facts, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil || !json.Valid(facts) {
+			http.Error(w, "invalid narrative input", http.StatusBadRequest)
+			return
+		}
+		id := rand.Text()
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": "SendMessage", "params": map[string]any{
+			"configuration": map[string]bool{"returnImmediately": false},
+			"message":       map[string]any{"messageId": id, "role": "ROLE_USER", "parts": []map[string]string{{"text": string(facts)}}},
+		}})
+		if err != nil {
+			http.Error(w, "encoding failed", 500)
+			return
+		}
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, base+"/agents/storyboard-agent/storyboard", bytes.NewReader(body))
+		if err != nil {
+			http.Error(w, "invalid upstream", 500)
+			return
+		}
+		token, err := tokens.Token()
+		if err != nil {
+			http.Error(w, "upstream credential unavailable", 503)
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("A2A-Version", "1.0")
+		client := http.Client{Timeout: 95 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second)); err != nil {
+			http.Error(w, "deadline unavailable", 500)
+			return
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			http.Error(w, "agent unavailable", 502)
+			return
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			http.Error(w, "agent request failed", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.Copy(w, io.LimitReader(res.Body, 131073))
 	}
 }
 

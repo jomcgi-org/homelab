@@ -292,7 +292,10 @@ across public shipped issues.
 
 With `narrative.enabled` on, the publisher sends the tool-free kagent agent a JSON
 object containing public statistics, project summaries and up to twenty recent
-shipments and twenty active issues. The agent uses the broker model relay.
+shipments and twenty active issues. The publisher posts these facts to the factory connector. Kubernetes TokenReview
+checks the dedicated audience and the publisher service account. The connector
+quotes the facts in a new SendMessage to the storyboard Agent, which uses the
+broker model relay. Deploy the updated connector before enabling generation.
 The scheduled writer records the input digest and attempt time in
 `narrative-attempt.json` before dispatch. It sends changed inputs at most once
 per hour. A valid answer supplies the headline and paragraphs for the story

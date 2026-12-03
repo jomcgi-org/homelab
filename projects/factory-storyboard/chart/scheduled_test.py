@@ -148,6 +148,27 @@ def test_narrative_agent():
         "--set-string",
         "narrative.relayURL=https://relay.example",
     )
+    policies = {
+        d["metadata"]["name"]: d["spec"]
+        for d in enabled
+        if d["kind"] == "CiliumNetworkPolicy"
+    }
+    for direction in ("ingress", "egress"):
+        (rule,) = policies["storyboard-invoke-" + direction][direction]
+        assert rule["toPorts"] == [
+            {
+                "ports": [{"port": "8082", "protocol": "TCP"}],
+                "rules": {
+                    "http": [{"method": "POST", "path": "^/storyboard/narrative$"}]
+                },
+            }
+        ]
+    assert (
+        policies["storyboard-invoke-egress"]["egress"][0]["toEndpoints"][0][
+            "matchLabels"
+        ]["app.kubernetes.io/name"]
+        == "factory-connector"
+    )
     docs = {doc["kind"]: doc for doc in enabled if doc["kind"] in kinds}
     assert set(docs) == kinds - {"EgressPolicy"}
     agent = docs["Agent"]["spec"]

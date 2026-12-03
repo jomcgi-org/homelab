@@ -11,9 +11,9 @@ automountServiceAccountToken: false
 {{- if $.Values.narrative.enabled }}
 {{- $pod := $resource.spec.jobTemplate.spec.template.spec }}
 {{- $container := first $pod.containers }}
-{{- $_ := set $container "env" (append $container.env (dict "name" "STORYBOARD_AGENT_URL" "value" "http://kagent-controller.kagent.svc:8083/agents/storyboard-agent/storyboard")) }}
+{{- $_ := set $container "env" (append $container.env (dict "name" "STORYBOARD_AGENT_URL" "value" "http://factory-connector-status.factory.svc:8082/storyboard/narrative")) }}
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "invocation" "mountPath" "/var/run/storyboard" "readOnly" true)) }}
-{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "invocation" "projected" (dict "sources" (list (dict "serviceAccountToken" (dict "audience" "kagent-invocation" "expirationSeconds" 600 "path" "token")))))) }}
+{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "invocation" "projected" (dict "sources" (list (dict "serviceAccountToken" (dict "audience" "factory-storyboard-narrative" "expirationSeconds" 600 "path" "token")))))) }}
 {{- end }}
 {{- end }}
 ---

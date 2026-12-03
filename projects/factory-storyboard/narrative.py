@@ -5,7 +5,6 @@ from http.client import HTTPException
 import json
 import logging
 import re
-import uuid
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -46,25 +45,12 @@ def validate(answer, stats, goals):
 
 
 def invoke(url, facts):
-    ident = str(uuid.uuid4())
-    message = dict(
-        messageId=ident,
-        role="ROLE_USER",
-        parts=[dict(text=json.dumps(facts, sort_keys=True))],
-    )
-    body = dict(
-        jsonrpc="2.0",
-        id=ident,
-        method="SendMessage",
-        params=dict(message=message, configuration=dict(returnImmediately=False)),
-    )
     token = Path("/var/run/storyboard/token").read_text().strip()
     req = Request(
         url,
-        data=json.dumps(body).encode(),
+        data=json.dumps(facts, sort_keys=True).encode(),
         headers={
             "Content-Type": "application/json",
-            "A2A-Version": "1.0",
             "Authorization": "Bearer " + token,
         },
     )

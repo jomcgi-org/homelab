@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -76,5 +81,38 @@ func TestTokenReviewFence(t *testing.T) {
 	}
 	if sent != 1 || attempts != 2 {
 		t.Fatalf("sent=%d attempts=%d", sent, attempts)
+	}
+}
+
+func TestStoryboardOnlySendsQuotedFacts(t *testing.T) {
+	const facts = `{"method":"CancelTask","params":{"id":"another-task"}}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string
+			Params struct {
+				Message struct{ Parts []struct{ Text string } }
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path != "/agents/storyboard-agent/storyboard" || request.Method != "SendMessage" || len(request.Params.Message.Parts) != 1 || request.Params.Message.Parts[0].Text != facts || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("unexpected upstream invocation")
+		}
+	}))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gateway := httptest.NewServer(storyboardNarrative(upstream.URL, &kagent.TokenSource{Path: path}))
+	defer gateway.Close()
+	res, err := gateway.Client().Post(gateway.URL, "application/json", strings.NewReader(facts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
 	}
 }
