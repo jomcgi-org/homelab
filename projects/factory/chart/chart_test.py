@@ -4401,3 +4401,14 @@ def test_the_agent_node_label_is_one_setting() -> None:
     )
     browser = _one(docs, "Deployment", "browser-mcp")
     assert "affinity" not in browser["spec"]["template"]["spec"]
+
+
+def test_coder_explorer_url_requires_opt_in() -> None:
+    key = "FACTORY_EXPLORER_URL"
+    assert key not in str(_render())
+    url = "https://relay.test/v1"
+    docs = _render(["coderExplorer.enabled=true", f"coderExplorer.url={url}"])
+    assert any(
+        {"name": key, "value": url} in doc.get("spec", {}).get("env", [])
+        for doc in docs
+    )

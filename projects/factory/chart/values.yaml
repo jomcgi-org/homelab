@@ -2264,3 +2264,7 @@ githubReceiver:
   # vault (the PR content scan refuses new vault item paths). It holds
   # webhook-secret only.
   webhookItem: ""
+
+coderExplorer:
+  enabled: false
+  url: ""

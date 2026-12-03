@@ -13,10 +13,27 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # push guard (HOME-651) land.
 # gazelle:ignore
 
+genrule(
+    name = "explorer_layer",
+    srcs = [
+        "offload",
+        "pi",
+        "@factory_bwrap//file",
+        "@factory_libcap//file",
+        "@factory_pi//file",
+        "@factory_musl//file",
+        "@python_base_linux_amd64",
+    ],
+    outs = ["explorer.tar"],
+    cmd = "python3 $(location build_layer.py) $@ $(location @factory_pi//file) $(location @python_base_linux_amd64) $(location @factory_bwrap//file) $(location @factory_libcap//file) $(location @factory_musl//file) $(location pi) $(location offload)",
+    tools = ["build_layer.py"],
+)
+
 oci_image(
     name = "image",
     base = "@codex_harness_linux_amd64",
     tars = [
+        ":explorer_layer",
         "//bazel/tools/mandoline:libexec_layer",
         "//projects/factory/mandoline/cmd/factory-mandoline:diff_layer",
         "//projects/factory/mandoline/wrapper/cmd/mandoline:rw_layer",

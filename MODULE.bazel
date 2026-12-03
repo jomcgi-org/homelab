@@ -557,6 +557,31 @@ private_oci_layer(
     visibility_to = ["//bazel/tools/mandoline:__pkg__"],
 )
 
+# Standalone @mariozechner/pi-coding-agent and the Alpine sandbox launcher.
+http_file(
+    name = "factory_pi",
+    sha256 = "ebd457b17d572794371af2b764e5f2c9819b01b21f91dc77f0cc793bf0147e28",
+    urls = ["https://github.com/badlogic/pi-mono/releases/download/v0.62.0/pi-linux-x64.tar.gz"],
+)
+
+http_file(
+    name = "factory_bwrap",
+    sha256 = "614479055804640f5f161358ec9d2043f6bb332776facdce8d9b630bfbeea2e5",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/bubblewrap-0.12.0-r0.apk"],
+)
+
+http_file(
+    name = "factory_musl",
+    sha256 = "359890bc7c4dc5fee7a85192de60a471c987e4664767288578beca60a44db2c8",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/musl-1.2.5-r13.apk"],
+)
+
+http_file(
+    name = "factory_libcap",
+    sha256 = "9850759bbb16f1ff6d1a49dc99947ef1401e1c10e5ca24f8380e69ba19f077c9",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libcap2-2.78-r0.apk"],
+)
+
 # Base of the private Codex+mandoline harness image (projects/factory/harness/codex).
 # Keep the digest equal to kagent.config.harnessImages.codex in
 # projects/factory/deploy/values.yaml; harness_image_test checks it.

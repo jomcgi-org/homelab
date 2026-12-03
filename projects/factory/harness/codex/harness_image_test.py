@@ -40,12 +40,12 @@ def _member(layer: tarfile.TarFile, name: str) -> tarfile.TarInfo:
     return next(m for m in layer.getmembers() if m.name.removeprefix("./") == name)
 
 
-def test_image_keeps_the_pinned_harness_and_adds_three_analysis_layers() -> None:
+def test_image_keeps_the_pinned_harness_and_adds_four_analysis_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    # The real binary, factory-mandoline and the wrapper.
-    assert len(image) == len(base) + 3
+    # The explorer, real binary, factory-mandoline and the wrapper.
+    assert len(image) == len(base) + 4
 
 
 def test_image_runs_the_pinned_mandoline() -> None:
@@ -92,7 +92,7 @@ def test_image_installs_the_read_write_wrapper(tmp_path: Path) -> None:
         assert member.isfile() and member.mode & 0o111
         layer.extract(member, tmp, filter="data")
         telemetry = tmp_path / "t.jsonl"
-        # The real binary is not in this temporary root, so the coder's
+        # The explorer, real binary is not in this temporary root, so the coder's
         # edit gets past the wrapper and fails to start.
         done = subprocess.run(
             [str(Path(tmp) / _WRAPPER), "edit-file", "a.go"],
@@ -116,3 +116,45 @@ def test_base_digest_matches_the_deployed_codex_harness() -> None:
     image = re.search(r'image = "([^"]+)"', pull.group(1)).group(1)
     digest = re.search(r'digest = "([^"]+)"', pull.group(1)).group(1)
     assert deployed == f"{image}@{digest}"
+
+
+def test_explorer_image_and_offload_sandbox(tmp_path: Path) -> None:
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    with tarfile.open(_blob(layout, _layers(layout)[-4])) as layer:
+        layer.extractall(tmp_path, filter="data")
+    checkout = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", checkout], check=True)
+    # Exercise the installed launcher twice, substituting a probe for Pi on
+    # the second invocation so no model endpoint or credential is needed.
+    script = """
+set -eu
+mount --make-rprivate /
+mount --bind "$1/opt" /opt
+mount --bind "$1/usr/local/bin" /usr/local/bin
+cd "$1/repo"
+test "$(/usr/local/bin/pi --version)" = 0.62.0
+unset FACTORY_EXPLORER_URL
+status=0
+/usr/local/bin/offload question || status=$?
+test "$status" = 2
+export FACTORY_EXPLORER_URL=https://relay.test/v1
+export CREDENTIAL_CANARY=private
+cat > /opt/pi/pi <<'PROBE'
+#!/bin/sh
+set -eu
+env | cut -d= -f1 | sort > /tmp/vars
+# sh can initialize PWD, SHLVL and _ after exec.
+test -z "$(grep -Ev '^(FACTORY_EXPLORER_URL|HOME|LD_LIBRARY_PATH|PATH|PWD|SHLVL|_)$' /tmp/vars)"
+test "$FACTORY_EXPLORER_URL" = https://relay.test/v1
+test "$LD_LIBRARY_PATH" = /opt/pi
+test "$HOME" = /home/pi
+if touch /checkout/probe; then exit 1; fi
+touch /work/probe
+echo probe-ok
+PROBE
+test "$(/usr/local/bin/offload question)" = probe-ok
+test ! -e probe
+"""
+    subprocess.run(
+        ["unshare", "-Urm", "sh", "-c", script, "sh", str(tmp_path)], check=True
+    )
