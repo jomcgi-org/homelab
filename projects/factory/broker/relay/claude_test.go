@@ -566,16 +566,27 @@ func TestClaudeQuotaRecovery(t *testing.T) {
 	reset := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	var calls atomic.Int32
 	h := newClaudeHarness(t, func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
+		switch calls.Add(1) {
+		case 1:
 			w.Header().Set("Retry-After", reset.Format(http.TimeFormat))
+			fallthrough
+		case 2:
 			w.WriteHeader(429)
 		}
 	})
 	h.Quota = quota.NewStore()
-	for i, code := range []int{429, 200} {
+	for _, want := range []struct {
+		code      int
+		exhausted bool
+		reset     string
+	}{
+		{429, true, reset.Format(time.RFC3339)},
+		{429, true, ""},
+		{200, false, ""},
+	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
-		if rec.Code != code {
+		if rec.Code != want.code {
 			t.Fatalf("response %d: %s", rec.Code, rec.Body)
 		}
 		rec = httptest.NewRecorder()
@@ -584,8 +595,8 @@ func TestClaudeQuotaRecovery(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
 			t.Fatal(err)
 		}
-		if status.ReceivedAt == "" || status.Exhausted != (i == 0) || (i == 0 && status.ResetsAt != reset.Format(time.RFC3339)) || (i == 1 && status.ResetsAt != "") {
-			t.Fatalf("after %d: %+v", code, status)
+		if status.ReceivedAt == "" || status.Exhausted != want.exhausted || status.ResetsAt != want.reset {
+			t.Fatalf("after %d: %+v", want.code, status)
 		}
 	}
 }
