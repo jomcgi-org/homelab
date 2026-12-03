@@ -86,3 +86,26 @@ Match the next scheduled timestamp after label verification and the CronJob UID
 to the Job, then match that Job UID to a Running or Succeeded Pod. Record the
 namespace, CronJob, Job, Pod and UTC observation time. Keep missing starts
 pending and inspect Job events for admission failures.
+
+### Roll back capacity-forecast namespace labels
+
+Before rollout, save the four current label values (an empty object means all
+four are absent). If the namespace has yet to be created, save `{}` instead.
+
+```bash
+kubectl get namespace capacity-forecast -o json | jq '.metadata.labels // {} |
+  with_entries(select(.key | test("^pod-security\\.kubernetes\\.io/(enforce|enforce-version|warn|audit)$")))' > capacity-forecast-labels.json
+```
+
+After the parent Application syncs the revert, confirm the capacity-forecast
+Application no longer declares `managedNamespaceMetadata`. The namespace
+persists and Argo CD leaves its existing labels in place. Restore the saved
+values, removing any of the four keys absent before rollout.
+
+```bash
+patch=$(jq -ce '{metadata:{labels:({"pod-security.kubernetes.io/enforce":null,
+  "pod-security.kubernetes.io/enforce-version":null,"pod-security.kubernetes.io/warn":null,
+  "pod-security.kubernetes.io/audit":null} + .)}}' capacity-forecast-labels.json) &&
+  kubectl patch namespace capacity-forecast --type=merge -p "$patch"
+kubectl get namespace capacity-forecast --show-labels
+```
