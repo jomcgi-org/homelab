@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,4 +183,48 @@ func TestFocusedHeadUpdateAcrossRepositories(t *testing.T) {
 	check(false, second.repo(), otherHead, testRepo, newHead)
 	e.Tick(ctx)
 	check(true, testRepo, newHead, second.repo(), otherHead)
+}
+
+func TestServedQueueAcrossReconcileRetry(t *testing.T) {
+	h := newPR7Harness(t)
+	h.cfg.Concurrency = 1
+	h.cfg.Timeout = time.Hour
+	e, ctx, stop := h.start()
+	task := runReview(t, h, e, ctx, 7, shaA)
+	eventually(t, "task recorded for restart", func() bool { return RecordedTask(h.gh.check(shaA).Summary).ID == task })
+	stop()
+	e, ctx, _ = h.start()
+	addPR8(h)
+	serve := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		e.ServeQueue(w, httptest.NewRequest(http.MethodGet, QueuePath, nil))
+		return w
+	}
+	check := func(head string, complete bool) {
+		t.Helper()
+		w := serve()
+		var q QueueSnapshot
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &q) != nil {
+			t.Fatalf("queue HTTP %d: %s", w.Code, w.Body)
+		}
+		if q.Complete != complete || len(q.Waiting) != 1 || len(q.QuotaHeld) != 0 || q.Waiting[0].PullRequest != 8 || q.Waiting[0].Head != head || (complete && q.Waiting[0].Position != 1) {
+			t.Fatalf("queue = %+v, want PR 8 at %s, complete=%t", q, head, complete)
+		}
+	}
+	if w := serve(); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("cold queue status = %d", w.Code)
+	}
+	focus := Focus{PRs: map[int]bool{7: true, 8: true}}
+	failIf(t, !e.TickFocus(ctx, focus), "restart pass failed")
+	check(sha8, false)
+	call := "GET /repos/" + testRepo + "/commits/" + sha8 + "/check-runs"
+	h.gh.failWith(call, http.StatusForbidden)
+	failIf(t, e.TickFocus(ctx, Focus{PRs: map[int]bool{8: true}}), "failed read acknowledged")
+	check(sha8, false)
+	h.gh.failWith(call, 0)
+	h.gh.withLock(func() { h.gh.prs[8].Head = shaB })
+	failIf(t, !e.TickFocus(ctx, Focus{Heads: map[string]bool{shaB: true}}), "retry failed")
+	check(shaB, false)
+	e.Tick(ctx)
+	check(shaB, true)
 }
