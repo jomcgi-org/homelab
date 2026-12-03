@@ -332,6 +332,7 @@ func TestNameMatching(t *testing.T) {
 		{"Glenashdale Falls and Giants Graves", "gf"},
 		{"Old Man of Storr", "st"},
 		{"ben nevs", "bn,cmd"},
+		{"Ben Nevis Nevise", ""},
 		{"ben nevxx", ""},
 		{"bin nevis", ""},
 	} {
