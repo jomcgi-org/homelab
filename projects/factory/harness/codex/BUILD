@@ -25,8 +25,11 @@ genrule(
         "@python_base_linux_amd64",
     ],
     outs = ["explorer.tar"],
-    cmd = "python3 $(location build_layer.py) $@ $(location @factory_pi//file) $(location @python_base_linux_amd64) $(location @factory_bwrap//file) $(location @factory_libcap//file) $(location @factory_musl//file) $(location pi) $(location offload)",
-    tools = ["build_layer.py"],
+    cmd = "python3 $(location build_layer.py) $@ $(location @factory_pi//file) $(location @python_base_linux_amd64) $(location @factory_bwrap//file) $(location @factory_libcap//file) $(location @factory_musl//file) $(location pi) $(location offload) $(location @factory_patchelf//:bin/patchelf)",
+    tools = [
+        "build_layer.py",
+        "@factory_patchelf//:bin/patchelf",
+    ],
 )
 
 oci_image(

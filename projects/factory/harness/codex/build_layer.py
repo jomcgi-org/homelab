@@ -2,12 +2,14 @@
 
 import io
 import json
+import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 
-def build(output, release, ubuntu, bwrap, libcap, musl, launcher, offload):
+def build(output, release, ubuntu, bwrap, libcap, musl, launcher, offload, patchelf):
     layout = Path(ubuntu)
 
     def blob(entry):
@@ -28,10 +30,23 @@ def build(output, release, ubuntu, bwrap, libcap, musl, launcher, offload):
                 if member.isfile() and not member.name.startswith("pi/examples/"):
                     data = archive.extractfile(member).read()
                     if member.name == "pi/pi":
-                        old = b"/lib64/ld-linux-x86-64.so.2\0"
-                        new = b"/opt/pi/ld.so\0"
-                        assert old in data[:4096]
-                        data = data.replace(old, new.ljust(len(old), b"\0"), 1)
+                        # Scope library lookup to this ELF. Exporting a library
+                        # path also changes the libc loaded by Pi's subprocesses.
+                        with tempfile.TemporaryDirectory() as tmp:
+                            binary = Path(tmp) / "pi"
+                            binary.write_bytes(data)
+                            subprocess.run(
+                                [
+                                    patchelf,
+                                    "--set-interpreter",
+                                    "/opt/pi/ld.so",
+                                    "--set-rpath",
+                                    "/opt/pi",
+                                    str(binary),
+                                ],
+                                check=True,
+                            )
+                            data = binary.read_bytes()
                     add("opt/" + member.name, data, member.mode)
 
         manifest = json.loads((layout / "index.json").read_text())
