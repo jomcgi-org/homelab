@@ -2,13 +2,13 @@
 # projects/home-cluster/README.md, "Snapshot store").
 #
 # A PreSync hook: it runs before the sync points the snapshot sidecars at
-# TARGET, so new actors find the golden tags they start from. It copies each
-# key of SOURCE's ate-snapshots bucket that TARGET does not have, with the
-# same name, so snapshot URIs stay valid. It skips the coder and reviewer
-# actor snapshots: those sessions start again, and the copy stays small.
-# It writes MARKER in TARGET when it is done, and a later sync copies
-# nothing. If the copy fails, the sync fails and Substrate stays on SOURCE;
-# a retry copies only the keys that are missing.
+# the target, so new actors find the golden tags they start from. rclone
+# copies each key of the source's ate-snapshots bucket that the target does
+# not have, with the same name, so snapshot URIs stay valid. It skips the
+# coder and reviewer actor snapshots: those sessions start again, and the
+# copy stays small. It writes MARKER in the target when it is done, and a
+# later sync copies nothing. If the copy fails, the sync fails and Substrate
+# stays on the source; a retry copies only the keys that are missing.
 #
 # Its egress policy is in network-policy.yaml, which a sync before this one
 # applied. Remove this Job when the old bucket goes (README step 3).
@@ -38,91 +38,81 @@ spec:
           type: RuntimeDefault
       containers:
         - name: copy
-          image: amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+          image: rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
           env:
             - name: HOME
               value: /tmp
-            - name: AWS_REGION
-              value: garage
+            - name: RCLONE_CONFIG
+              value: /tmp/rclone.conf
             - name: BUCKET
               value: ate-snapshots
-            # Written last in TARGET; outside every snapshot and asset prefix.
+            # Written last in the target; outside every snapshot and asset prefix.
             - name: MARKER
               value: cutover/copy-done
-            # To copy back after a rollback, swap SOURCE and TARGET with
-            # their key Secrets.
-            - name: SOURCE
+            # The two-copy Garage. To copy back after a rollback, swap the
+            # endpoints and the key Secrets of source and target.
+            - name: RCLONE_CONFIG_SOURCE_TYPE
+              value: s3
+            - name: RCLONE_CONFIG_SOURCE_PROVIDER
+              value: Other
+            - name: RCLONE_CONFIG_SOURCE_REGION
+              value: garage
+            - name: RCLONE_CONFIG_SOURCE_ENDPOINT
               value: http://garage.garage.svc:3900
-            - name: SOURCE_KEY_ID
+            - name: RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
                   name: ate-snapshots-s3
                   key: AWS_ACCESS_KEY_ID
-            - name: SOURCE_SECRET
+            - name: RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
                   name: ate-snapshots-s3
                   key: AWS_SECRET_ACCESS_KEY
-            - name: TARGET
+            # The snapshot Garage.
+            - name: RCLONE_CONFIG_TARGET_TYPE
+              value: s3
+            - name: RCLONE_CONFIG_TARGET_PROVIDER
+              value: Other
+            - name: RCLONE_CONFIG_TARGET_REGION
+              value: garage
+            - name: RCLONE_CONFIG_TARGET_ENDPOINT
               value: http://garage.garage-snapshots.svc:3900
-            - name: TARGET_KEY_ID
+            - name: RCLONE_CONFIG_TARGET_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
                   name: ate-snapshots-rf1-s3
                   key: AWS_ACCESS_KEY_ID
-            - name: TARGET_SECRET
+            - name: RCLONE_CONFIG_TARGET_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
                   name: ate-snapshots-rf1-s3
                   key: AWS_SECRET_ACCESS_KEY
-            # The worker actor prefixes garage_init.py expires
-            # (SNAPSHOT_BINDINGS): not copied.
-            - name: SKIP
-              value: >-
-                factory-r-homelab/atespaces/factory-r-homelab/actors/
-                factory-r-homelab-review/atespaces/factory-r-homelab-review/actors/
           command:
-            - /bin/bash
+            - /bin/sh
             - -c
+            # Once only: a later run would bring back actors Substrate
+            # deleted from the target after the cutover. The excluded
+            # prefixes are the worker actors garage_init.py expires
+            # (SNAPSHOT_BINDINGS).
             - |
-              set -euo pipefail
-              src() { AWS_ACCESS_KEY_ID="$SOURCE_KEY_ID" AWS_SECRET_ACCESS_KEY="$SOURCE_SECRET" aws --endpoint-url "$SOURCE" "$@"; }
-              dst() { AWS_ACCESS_KEY_ID="$TARGET_KEY_ID" AWS_SECRET_ACCESS_KEY="$TARGET_SECRET" aws --endpoint-url "$TARGET" "$@"; }
-              # A failed listing fails the Job; an empty bucket lists "None".
-              list() {
-                "$1" s3api list-objects-v2 --bucket "$BUCKET" \
-                  --query 'Contents[].[Key,Size]' --output text >"$2.raw"
-                while IFS=$'\t' read -r key size; do
-                  if [[ -n "${size:-}" ]]; then printf '%s\t%s\n' "$key" "$size"; fi
-                done <"$2.raw" >"$2"
-              }
-              # Once only: a later run would bring back actors Substrate
-              # deleted from TARGET after the cutover.
-              if dst s3api head-object --bucket "$BUCKET" --key "$MARKER" >/dev/null 2>&1; then
+              set -eu
+              # A missing prefix is an error in rclone; the copy below still
+              # fails on a real listing error.
+              if [ -n "$(rclone lsf "target:$BUCKET/$MARKER" 2>/dev/null || true)" ]; then
                 echo "$MARKER exists: the copy ran before"; exit 0
               fi
-              list src /tmp/source.txt
-              list dst /tmp/target.txt
-              declare -A have
-              while IFS=$'\t' read -r key size; do have["$key"]=1; done </tmp/target.txt
-              copied=0 skipped=0 present=0
-              while IFS=$'\t' read -r key size <&3; do
-                for prefix in $SKIP; do
-                  case "$key" in "$prefix"*) skipped=$((skipped + 1)); continue 2 ;; esac
-                done
-                if [[ -n "${have[$key]:-}" ]]; then
-                  present=$((present + 1)); continue
-                fi
-                src s3 cp --only-show-errors "s3://$BUCKET/$key" - </dev/null |
-                  dst s3 cp --only-show-errors --expected-size "$size" - "s3://$BUCKET/$key"
-                copied=$((copied + 1))
-              done 3</tmp/source.txt
-              dst s3 cp --only-show-errors - "s3://$BUCKET/$MARKER" </dev/null
-              echo "copied $copied, already present $present, skipped $skipped worker actor objects"
+              rclone copy "source:$BUCKET" "target:$BUCKET" \
+                --ignore-existing --s3-no-check-bucket \
+                --exclude '/factory-r-homelab/atespaces/factory-r-homelab/actors/**' \
+                --exclude '/factory-r-homelab-review/atespaces/factory-r-homelab-review/actors/**' \
+                --transfers 2 --checkers 4 --stats-one-line --stats 30s -v
+              rclone touch --s3-no-check-bucket "target:$BUCKET/$MARKER"
+              echo "copy done"
           resources:
             requests:
               cpu: 100m
-              memory: 256Mi
+              memory: 128Mi
             limits:
               memory: 512Mi
           securityContext:

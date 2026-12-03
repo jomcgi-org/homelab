@@ -687,7 +687,7 @@ ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
 Revert the cutover PR. The sidecars use the two-copy Garage again. Sessions
 that suspended after the cutover start again. If a golden tag made after the
 cutover is missing there, add the copy Job back in the revert with
-`SOURCE` and `TARGET` swapped.
+the endpoints and key Secrets of its `source` and `target` remotes swapped.
 
 ## Postgres
 
