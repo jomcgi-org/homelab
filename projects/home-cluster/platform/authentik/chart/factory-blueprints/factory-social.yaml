@@ -220,7 +220,9 @@ entries:
       name: factory-social-mfa
     attrs:
       not_configured_action: configure
+      # A user without a device chooses a passkey or a TOTP code (HOME-1434).
       configuration_stages:
+        - !Find [authentik_stages_authenticator_webauthn.authenticatorwebauthnstage, [name, default-authenticator-webauthn-setup]]
         - !Find [authentik_stages_authenticator_totp.authenticatortotpstage, [name, default-authenticator-totp-setup]]
   - model: authentik_flows.flowstagebinding
     id: validate-binding

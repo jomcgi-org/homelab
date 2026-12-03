@@ -135,7 +135,7 @@ an enrolled device. A new user without a device sees a pending-access message.
 An invitation whose fixed data holds `household_email` admits that
 provider-verified email to MFA, then adds `household` and deletes the
 invitation (`factory-social-household-invite`, HOME-1433).
-After a group grant, a user without a device sets up TOTP before receiving a session.
+After a group grant, a user without a device sets up a passkey or TOTP before receiving a session.
 The validate stage keeps `not_configured_action: configure`, so social sign-in
 keeps the second factor.
 One exception: a Discord user ID listed in the `discord_ids` attribute of the
