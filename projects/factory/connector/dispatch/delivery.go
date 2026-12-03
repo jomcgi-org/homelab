@@ -1040,7 +1040,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return err
 	}
 	if d.Mergeable == "UNKNOWN" {
-		return nil // GitHub is still computing mergeability; poll again
+		// GitHub is still computing mergeability, and no webhook says when
+		// it ends. Poll again soon, not after the reconcile interval.
+		return e.st.RepollSoon(ctx, pr.ID, e.cfg.Now(), e.cfg.ReviewPoll, githubFactGap)
 	}
 	if err := e.guard(ctx); err != nil {
 		return err

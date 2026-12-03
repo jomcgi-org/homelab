@@ -1789,10 +1789,13 @@ func TestUnknownMergeabilityWaits(t *testing.T) {
 			if len(v.rounds()) != 0 || len(v.gh.Enqueues()) != 0 || len(v.events()) != 0 {
 				t.Fatal("unknown mergeability acted")
 			}
+			// No webhook says when mergeability is known: the PR is polled
+			// again 15 s later, well before the review poll interval.
 			v.gh.conflict(1)
-			v.poll()
+			v.clk.Advance(16 * time.Second)
+			v.tick(v.e)
 			if len(v.rounds()) != 1 {
-				t.Fatal("known conflict did not start a round on the next poll")
+				t.Fatal("known conflict did not start a round 16 s later")
 			}
 		})
 	}
