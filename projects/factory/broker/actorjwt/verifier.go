@@ -11,6 +11,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -357,16 +358,31 @@ func audienceContains(raw json.RawMessage, want string) bool {
 	return false
 }
 
+// minRSABits is the least RSA modulus size accepted. CNSA 2.0 interim
+// guidance (NSA, 2026-12-01) sets RSA-3072 as the floor.
+const minRSABits = 3072
+
+// digest hashes the signing input with the hash the algorithm names.
+func digest(alg string, input []byte) []byte {
+	if alg == "ES384" {
+		d := sha512.Sum384(input)
+		return d[:]
+	}
+	d := sha256.Sum256(input)
+	return d[:]
+}
+
 func verifySignature(k publicKey, digest, sig []byte) bool {
 	switch pub := k.key.(type) {
 	case *ecdsa.PublicKey:
-		if len(sig) != 64 {
+		size := (pub.Curve.Params().BitSize + 7) / 8
+		if len(sig) != 2*size {
 			return false
 		}
-		r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])
+		r, s := new(big.Int).SetBytes(sig[:size]), new(big.Int).SetBytes(sig[size:])
 		return ecdsa.Verify(pub, digest, r, s)
 	case *rsa.PublicKey:
-		return rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest, sig) == nil
+		return k.alg == "RS256" && rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest, sig) == nil
 	}
 	return false
 }
@@ -392,22 +408,36 @@ func (k jsonKey) parse() (publicKey, error) {
 	}
 	switch k.Kty {
 	case "EC":
-		if k.Crv != "P-256" || (k.Alg != "" && k.Alg != "ES256") {
-			return publicKey{}, errors.New("unsupported EC key")
+		// The curve fixes the algorithm, and a JWK alg must agree with it.
+		// ES256 (P-256) stays only for the rotation window to RS256; it is
+		// removed after HOME-1426.
+		var curve elliptic.Curve
+		var alg string
+		switch k.Crv {
+		case "P-256":
+			curve, alg = elliptic.P256(), "ES256"
+		case "P-384":
+			curve, alg = elliptic.P384(), "ES384"
+		default:
+			return publicKey{}, errors.New("unsupported EC curve")
 		}
+		if k.Alg != "" && k.Alg != alg {
+			return publicKey{}, errors.New("EC key alg does not match its curve")
+		}
+		size := (curve.Params().BitSize + 7) / 8
 		x, errX := base64.RawURLEncoding.DecodeString(k.X)
 		y, errY := base64.RawURLEncoding.DecodeString(k.Y)
-		if errX != nil || errY != nil || len(x) != 32 || len(y) != 32 {
+		if errX != nil || errY != nil || len(x) != size || len(y) != size {
 			return publicKey{}, errors.New("invalid EC coordinates")
 		}
 		point := append(append([]byte{4}, x...), y...)
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+		pub, err := ecdsa.ParseUncompressedPublicKey(curve, point)
 		if err != nil {
 			return publicKey{}, err
 		}
-		return publicKey{alg: "ES256", key: pub}, nil
+		return publicKey{alg: alg, key: pub}, nil
 	case "RSA":
-		if k.Alg != "" && k.Alg != "RS256" {
+		if k.Crv != "" || (k.Alg != "" && k.Alg != "RS256") {
 			return publicKey{}, errors.New("unsupported RSA algorithm")
 		}
 		n, errN := base64.RawURLEncoding.DecodeString(k.N)
@@ -416,7 +446,7 @@ func (k jsonKey) parse() (publicKey, error) {
 			return publicKey{}, errors.New("invalid RSA key")
 		}
 		pub := &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())}
-		if pub.N.BitLen() < 2048 || pub.E < 3 {
+		if pub.N.BitLen() < minRSABits || pub.E < 3 {
 			return publicKey{}, errors.New("weak RSA key")
 		}
 		return publicKey{alg: "RS256", key: pub}, nil
@@ -448,7 +478,8 @@ func (v *Verifier) verifiedClaims(ctx context.Context, raw string, skew time.Dur
 	if err := decodeSegment(parts[0], &h); err != nil {
 		return claims{}, reject(ReasonMalformed)
 	}
-	if h.Alg != "ES256" && h.Alg != "RS256" {
+	// The accepted algorithms. ES256 is removed after HOME-1426.
+	if h.Alg != "RS256" && h.Alg != "ES384" && h.Alg != "ES256" {
 		return claims{}, reject(ReasonAlgorithm)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -462,8 +493,7 @@ func (v *Verifier) verifiedClaims(ctx context.Context, raw string, skew time.Dur
 	if key.alg != h.Alg {
 		return claims{}, reject(ReasonAlgorithm)
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if !verifySignature(key, digest[:], sig) {
+	if !verifySignature(key, digest(h.Alg, []byte(parts[0]+"."+parts[1])), sig) {
 		return claims{}, reject(ReasonSignature)
 	}
 	var c claims

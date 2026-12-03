@@ -84,10 +84,16 @@ ca_pool "${PODCERT_NS}" postgres-ca-pool ED25519
 ca_pool "${ATE_NS}" actor-id-ca-pool ECDSAP256
 ca_pool "${ATE_NS}" egress-mitm-ca-pool ECDSAP256
 
+# RS256 per the CNSA 2.0 interim floor (RSA-3072 or P-384, HOME-1424).
+# kubectl-ate makes RS256 keys at a fixed 4096 bits and has no ES384, so this
+# is the supported choice above the floor. This only makes a missing pool; a
+# live pool changes algorithm by rotation (add-jwt-key --alg RS256, wait for
+# the key set, activate-jwt-key, then remove-jwt-key after an hour). See the
+# Substrate guide docs/guides/actor-jwt-key-rotation.md.
 if exists "${ATE_NS}" actor-id-jwt-pool; then
 	echo "kept ${ATE_NS}/actor-id-jwt-pool"
 else
-	ate admin make-jwt-pool --secret-namespace "${ATE_NS}" --name actor-id-jwt-pool --alg ES256
+	ate admin make-jwt-pool --secret-namespace "${ATE_NS}" --name actor-id-jwt-pool --alg RS256
 fi
 
 # The actor identity roots without their keys: every CA in the pool, as
