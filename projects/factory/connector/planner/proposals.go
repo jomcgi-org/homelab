@@ -20,6 +20,9 @@ type Proposal struct {
 	Fingerprint string
 	Priority    string
 	Fix         string
+	// Verdict and Repro are set only for a schedule with reproGate.
+	Verdict string `json:",omitempty"`
+	Repro   *Repro `json:",omitempty"`
 }
 
 var (
@@ -51,6 +54,18 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 
 // Parse rejects malformed envelopes and counts invalid individual proposals.
 func Parse(message []byte, namespace string) ([]Proposal, int, error) {
+	return parse(message, namespace, false)
+}
+
+// ParseGated is Parse for a schedule with reproGate. It also drops a
+// proposal with a missing or unknown verdict, a CONFIRMED_BUG without a
+// valid Bazel test label and 40-hex commit, and another verdict with a
+// repro.
+func ParseGated(message []byte, namespace string) ([]Proposal, int, error) {
+	return parse(message, namespace, true)
+}
+
+func parse(message []byte, namespace string, gated bool) ([]Proposal, int, error) {
 	var items []json.RawMessage
 	if len(message) > MaxMessageBytes || !utf8.Valid(message) || json.Unmarshal(message, &items) != nil || items == nil {
 		return nil, 0, invalid
@@ -58,7 +73,7 @@ func Parse(message []byte, namespace string) ([]Proposal, int, error) {
 	var accepted []Proposal
 	dropped := 0
 	for _, item := range items {
-		p, ok := parseItem(item, namespace)
+		p, ok := parseProposal(item, namespace, gated)
 		if !ok {
 			dropped++
 			continue
@@ -69,8 +84,16 @@ func Parse(message []byte, namespace string) ([]Proposal, int, error) {
 }
 
 func parseItem(raw []byte, namespace string) (Proposal, bool) {
+	return parseProposal(raw, namespace, false)
+}
+
+func parseProposal(raw []byte, namespace string, gated bool) (Proposal, bool) {
 	var p Proposal
+	var repro json.RawMessage
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "fingerprint": &p.Fingerprint, "fix": &p.Fix, "priority": &p.Priority, "evidence": &p.Evidence}
+	if gated {
+		fields["verdict"], fields["repro"] = &p.Verdict, &repro
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if t, _ := d.Token(); t != json.Delim('{') {
 		return p, false
@@ -83,6 +106,11 @@ func parseItem(raw []byte, namespace string) (Proposal, bool) {
 			return p, false
 		}
 		delete(fields, k)
+	}
+	// Only repro is optional, and only until the verdict is known.
+	delete(fields, "repro")
+	if gated && !p.gate(repro) {
+		return p, false
 	}
 	if len(fields) != 0 || strings.TrimSpace(p.Title) == "" || len(p.Title) > 200 || strings.TrimSpace(p.Body) == "" || len(p.Body) > 2000 || len(p.Fingerprint) > 256 || !fingerprint.MatchString(p.Fingerprint) || strings.Count(namespace, ":") != 1 || !strings.HasPrefix(p.Fingerprint, namespace+":") {
 		return p, false

@@ -389,6 +389,66 @@ plannerTracked:
 	}
 }
 
+func TestParsePlannerAgents(t *testing.T) {
+	const runtime = `planner:
+  agentKey: homelab-planner
+  apiKeyFile: /keys/planner
+  kagentNamespace: factory-r-homelab-planner
+  kagentAgent: homelab-planner
+`
+	const agents = `  agents:
+    fable:
+      kagentNamespace: factory-fable
+      kagentAgent: fable
+`
+	const schedule = `plannerSchedules:
+  - name: fable-reliability
+    namespace: homelab:fable
+    minInterval: 144h
+    cooldown: 720h
+    perRun: 5
+    issueTitle: Check a reliability finding
+    instructions: Verify the finding on main.
+    inputs: [reliability-evidence]
+    reproGate: true
+`
+	// Without agents, the planner block and its schedules parse as before.
+	f, err := Parse([]byte(sample + runtime + schedule))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Planner.Agents != nil || f.PlannerSchedules[0].Agent != "" || !f.PlannerSchedules[0].ReproGate {
+		t.Fatalf("planner = %+v, schedules = %+v", f.Planner, f.PlannerSchedules)
+	}
+	f, err = Parse([]byte(sample + runtime + agents + schedule + "    agent: fable\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Planner.Agents["fable"]; got != (PlannerAgent{KagentNamespace: "factory-fable", KagentAgent: "fable"}) || f.PlannerSchedules[0].Agent != "fable" {
+		t.Fatalf("agents = %+v, schedules = %+v", f.Planner.Agents, f.PlannerSchedules)
+	}
+	for name, input := range map[string]string{
+		"unknown agent":        runtime + agents + schedule + "    agent: mythos\n",
+		"agent with no map":    runtime + schedule + "    agent: fable\n",
+		"agent of wrong case":  runtime + agents + schedule + "    agent: Fable\n",
+		"agent no namespace":   runtime + strings.Replace(agents, "      kagentNamespace: factory-fable\n", "", 1) + schedule,
+		"agent no name":        runtime + strings.Replace(agents, "      kagentAgent: fable\n", "", 1) + schedule,
+		"agent key shape":      runtime + strings.Replace(agents, "    fable:", "    Fable/x:", 1) + schedule,
+		"agent unknown field":  runtime + agents + "      model: claude\n" + schedule,
+		"gate of another type": runtime + strings.Replace(schedule, "reproGate: true", "reproGate: strict", 1),
+		"unknown input":        runtime + strings.Replace(schedule, "reliability-evidence", "reliability", 1),
+	} {
+		if _, err := Parse([]byte(sample + input)); err == nil {
+			t.Errorf("%s: invalid planner config accepted", name)
+		}
+	}
+	// With the runtime off no schedule runs, so the chart's rendering of a
+	// schedule that names an agent still parses.
+	if _, err := Parse([]byte(sample + schedule + "    agent: fable\n")); err != nil {
+		t.Fatalf("schedule with an agent and no planner block: %v", err)
+	}
+}
+
 func TestParseDrainAgent(t *testing.T) {
 	drain := strings.Replace(sample, "agents:\n  - key: coder\n", "agents:\n  - key: retired\n    apiKeyFile: /keys/retired\n    drain: true\n  - key: coder\n", 1)
 	f, err := Parse([]byte(drain))

@@ -61,14 +61,27 @@ allowlist entry for it.
 
 ## Reliability: Fable
 
-Fable runs as a weekly job on its own broker actor (HOME-1442). Its inputs:
+Fable runs as a weekly job on its own broker actor (HOME-1442). It is a
+planner schedule with its own Agent, and
+[`fable.md`](../../projects/factory/connector/fable.md) is its prompt
+contract (HOME-1459). The connector builds its `reliability-evidence` input:
 
-- incidents and alerts of the week;
-- failed deliveries and stuck work;
-- failures from the scheduled TLA+ check of `main` (HOME-1382);
-- divergences from `everystate conform`, which checks live logs against a
-  spec (HOME-1379);
-- hazards in the STPA `logic` lens.
+| Input | Today |
+| --- | --- |
+| Alerts of the week that have a ticket | from the connector's database |
+| Failed deliveries and stuck work | from the connector's database |
+| Failures from the scheduled TLA+ check of `main` (HOME-1382) | open `invariant:` and `incomplete:` issues; none until the check runs |
+| Divergences from `everystate conform`, which checks live logs against a spec (HOME-1379) | `unavailable`: not built |
+| Hazards in the STPA `logic` lens | `unavailable`: no file exists |
+
+`unavailable` means that no one looked. Fable never reads it as a pass.
+
+Before it reads code, Fable runs the preflight tools in
+`projects/factory/preflight`. `surface_scan` ranks stateful files that no
+model and no `live` row covers. `preload_protocol` collects one file's call
+graph, sentinels, packs and open rows. The tools use cheap models. They label
+a model result `unavailable` when the route is missing, which means "no
+model opinion".
 
 For each input, Fable asks what must never happen again. It produces one of:
 
@@ -79,6 +92,21 @@ For each input, Fable asks what must never happen again. It produces one of:
   caught it.
 
 The expensive model only judges. Ordinary coders build the PRs.
+
+The connector's parser enforces a repro gate on each proposal:
+
+```
+proposal ──► verdict?
+   ├─ CONFIRMED_BUG + Bazel test label + 40-hex main commit
+   │      ──► "Confirmed bug" ticket: the fix PR must contain that failing test
+   ├─ FALSE_POSITIVE_OR_INTENT ──► "Model-assumption fix" ticket, normal review
+   ├─ MODEL_ONLY ──► "Test seam" ticket: add the test, change no behaviour
+   └─ missing, unknown, or a bug without its reproducer ──► rejected
+```
+
+A model fix is `FALSE_POSITIVE_OR_INTENT`. A code bug is `CONFIRMED_BUG`. A
+new model, or a new invariant that `main` holds with no proof, is
+`MODEL_ONLY`.
 
 ## How it fails
 
@@ -100,18 +128,24 @@ The expensive model only judges. Ordinary coders build the PRs.
 Each job stops after four runs with neither an accepted row nor a
 reproducer for a real defect. This replaces job 4's criterion in
 [scheduled agents](scheduled-agents.md#4-check-state-machines-and-hostile-parsers)
-and keeps its four-run breaker.
+and keeps its four-run breaker. For Fable the connector counts only a
+`CONFIRMED_BUG` issue that reaches Done. A `MODEL_ONLY` or
+`FALSE_POSITIVE_OR_INTENT` issue never clears the count.
 
 ## Order
 
 ```
 Mythos rows in fix PRs ──► Mythos proofs for unproven rows      (now)
-HOME-1379 everystate ──► HOME-1382 daily check ──► Fable job     (after)
+Fable job on alerts and deliveries (HOME-1442, HOME-1459)       (now)
+   ▲ later inputs: HOME-1382 daily check, HOME-1379 conform, STPA logic
 TLA+ rows in INVARIANTS.yaml ──► HOME-1385 registry as a view
 ```
 
-Mythos starts now because its path works. Fable waits for conform output and
-the daily check, so it has evidence to read.
+Mythos starts now because its path works. Joe decided on 2026-12-03 to start
+Fable before the daily check of HOME-1382
+([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+Fable starts with alerts, failed deliveries and stuck work. The check
+failures and conform divergences join its evidence when they exist.
 
 ## Gate decisions
 
