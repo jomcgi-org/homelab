@@ -1,4 +1,5 @@
-// Package intsectriage is the daily INTSEC triage job (HOME-86). One kagent
+// Package intsectriage is the INTSEC triage job (HOME-86). It runs every
+// 15 minutes. One kagent
 // session judges the open INTSEC issues that the Semgrep sync (HOME-329)
 // owns and that the job has not triaged yet. The job then acts on each
 // verdict itself:
@@ -106,8 +107,11 @@ const (
 	rejectedMarker = "INTSEC triage rejected v1 "
 	// maxAttempts is the number of runs without a usable verdict after
 	// which the job skips an issue, so it cannot block the oldest-first batch.
-	maxAttempts   = 3
-	runMarker     = "INTSEC triage run v1 "
+	maxAttempts = 3
+	runMarker   = "INTSEC triage run v1 "
+	// retryAfter is how long a failed session blocks a new session for the
+	// same pending issues, and how long one unavailable reason stays recorded.
+	retryAfter    = 24 * time.Hour
 	resultPrefix  = "INTSEC-TRIAGE "
 	failedAnswer  = "INTSEC-TRIAGE-FAILED"
 	maxNoteBytes  = 1000
@@ -575,10 +579,40 @@ func UnavailableComment(reason string) string {
 	return fmt.Sprintf("%sstatus=unavailable\n\nThe run triaged nothing: %s. This is not a clean run.\n", runMarker, reason)
 }
 
-// FailedComment records a run whose session failed. reason is one of this
-// package's fixed texts.
-func FailedComment(reason string) string {
-	return fmt.Sprintf("%sstatus=failed\n\nThe run triaged nothing: %s.\n", runMarker, reason)
+// FailedComment records a run whose session failed and the issues that were
+// pending. reason is one of this package's fixed texts.
+func FailedComment(reason string, pending []int64) string {
+	ids := make([]string, len(pending))
+	for i, id := range pending {
+		ids[i] = strconv.FormatInt(id, 10)
+	}
+	return fmt.Sprintf("%sstatus=failed issues=%s\n\nThe run triaged nothing: %s. The model starts again for these issues after %d hours, or when another issue changes.\n",
+		runMarker, strings.Join(ids, ","), reason, int(retryAfter.Hours()))
+}
+
+// ParseRun reads the status and the recorded pending issues from the first
+// line of a run comment.
+func ParseRun(body string) (status string, issues map[int64]bool, ok bool) {
+	line, _, _ := strings.Cut(body, "\n")
+	rest, ok := strings.CutPrefix(line, runMarker)
+	if !ok {
+		return "", nil, false
+	}
+	issues = map[int64]bool{}
+	for _, field := range strings.Fields(rest) {
+		key, value, _ := strings.Cut(field, "=")
+		switch key {
+		case "status":
+			status = value
+		case "issues":
+			for _, s := range strings.Split(value, ",") {
+				if id, err := strconv.ParseInt(s, 10, 64); err == nil && id > 0 {
+					issues[id] = true
+				}
+			}
+		}
+	}
+	return status, issues, status != ""
 }
 
 // Prompt is the session's one message. The findings block holds only the

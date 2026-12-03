@@ -920,8 +920,8 @@ intsecAudit:
   enabled: true
   harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:dce7ab6c6285534b4cdbbbf06dcbde1fea7d9ed644ba709ace0aa09d39d890b0 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
-# The daily INTSEC triage (HOME-86, chart templates/intsec-triage.yaml):
-# 05:41 UTC, Mythos on the audit's image and namespace. Real findings become
+# The INTSEC triage (HOME-86, chart templates/intsec-triage.yaml): every
+# 15 minutes, Mythos on the audit's image and namespace. Real findings become
 # neutral HOME tickets as homelab-intsec-fix; Semgrep false positives are set
 # Ignored by the job with the sync's key, which never enters the sandbox.
 intsecTriage:

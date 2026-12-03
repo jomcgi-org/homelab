@@ -46,7 +46,9 @@ type FeedItem struct {
 	ActorUserID string          `json:"actorUserId"`
 	Body        string          `json:"body"`
 	EditedAt    json.RawMessage `json:"editedAt"`
-	Payload     struct {
+	// CreatedAt is an RFC 3339 time from the API.
+	CreatedAt string `json:"createdAt"`
+	Payload   struct {
 		From *struct {
 			ID json.RawMessage `json:"id"`
 		} `json:"from"`

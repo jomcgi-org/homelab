@@ -75,7 +75,7 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{/* The itsaplan agent of the weekly INTSEC audit (HOME-235). */}}
 {{- define "factory.intsecAuditAgentKey" -}}homelab-intsec{{- end }}
 
-{{/* The HOME itsaplan agent of the daily INTSEC triage (HOME-86). */}}
+{{/* The HOME itsaplan agent of the INTSEC triage (HOME-86). */}}
 {{- define "factory.intsecTriageFixAgentKey" -}}homelab-intsec-fix{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
