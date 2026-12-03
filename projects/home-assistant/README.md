@@ -49,11 +49,27 @@ first sign-in creates the person's HA user: `authentik Admins` become admins,
 HA sets the role only at that first sign-in. To change it later, edit the
 user in Settings → People.
 
-To add a person:
+To add a person, invite their email
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1433#comment-21475)):
 
-1. In Authentik, add their account to the `household` group.
-2. On their phone, open home.jomcgi.dev, sign in, open **Heating** and add it
-   to the home screen. Profile → **Dashboard** sets it as their default.
+1. In the Authentik admin interface, open **Directory → Invitations** and
+   create an invitation. Set an expiry, leave **Flow** empty, and set
+   **Fixed data** to `{"household_email": "<their email>"}`.
+2. Ask them to open home.jomcgi.dev and sign in with Google, Discord or
+   GitHub, using that verified email. After they set up a TOTP code,
+   Authentik adds them to `household` and deletes the invitation.
+3. On their phone, open **Heating** and add it to the home screen.
+   Profile → **Dashboard** sets it as their default.
+
+```mermaid
+flowchart LR
+  I[Invitation: household_email] --> S[Social sign-in, verified email]
+  S -->|email matches| M[TOTP setup]
+  M --> G[household + invitation deleted]
+  S -->|no match| P[Pending access]
+```
+
+To add an existing account by hand, add it to the `household` group.
 
 The owner's password login is the break-glass:
 `https://home.jomcgi.dev/?skip_oidc_redirect=true`.

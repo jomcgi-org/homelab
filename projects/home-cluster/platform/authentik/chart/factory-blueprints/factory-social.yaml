@@ -189,6 +189,19 @@ entries:
         # Source groups sync after this check, at the end of the flow.
         if user.groups.exists() or request.context.get("source_groups") or any(devices_for_user(user)):
             return True
+        # A household invitation for this sign-in's verified email lets the
+        # person through to MFA; factory-social-household-invite grants the
+        # group after MFA. An error here means no invitation.
+        try:
+            from authentik.stages.invitation.models import Invitation
+            info = request.context.get("oauth_userinfo") or {}
+            source = request.context["source"].slug
+            email = ((request.context.get("prompt_data") or {}).get("email") or "").strip()
+            verified = source == "github" or (source == "google" and info.get("verified_email") is True) or (source == "discord" and info.get("verified") is True)
+            if email and verified and Invitation.objects.filter(fixed_data__household_email__iexact=email).exists():
+                return True
+        except Exception:
+            pass
         ak_message("Your account is registered. Factory access is pending a group grant.")
         return False
   - model: authentik_policies.policybinding
@@ -279,6 +292,43 @@ entries:
       target: !KeyOf social-login-binding
       policy: !KeyOf record-application
       order: 0
+  # Household invitations (HOME-1433). Joe creates an Authentik invitation
+  # whose fixed data is {"household_email": "<address>"}. When a person signs
+  # in through GitHub, Google or Discord with that provider-verified address,
+  # this policy adds them to household after MFA and deletes the invitation.
+  # Google and Discord report the verified flag; the GitHub mapping returns
+  # only a verified address. It always returns True so the login stage runs;
+  # an error grants nothing.
+  - model: authentik_policies_expression.expressionpolicy
+    id: household-invite
+    identifiers:
+      name: factory-social-household-invite
+    attrs:
+      expression: |
+        from django.db import transaction
+        from authentik.core.models import Group
+        from authentik.stages.invitation.models import Invitation
+        user = request.context["pending_user"]
+        info = request.context.get("oauth_userinfo") or {}
+        source = request.context["source"].slug
+        email = ((request.context.get("prompt_data") or {}).get("email") or "").strip()
+        verified = source == "github" or (source == "google" and info.get("verified_email") is True) or (source == "discord" and info.get("verified") is True)
+        if not email or not verified:
+            return True
+        with transaction.atomic():
+            # The default manager leaves out expired invitations.
+            invitations = Invitation.objects.select_for_update().filter(
+                fixed_data__household_email__iexact=email,
+            )
+            if list(invitations):
+                user.groups.add(Group.objects.get(name="household"))
+                invitations.delete()
+        return True
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf social-login-binding
+      policy: !KeyOf household-invite
+      order: 5
   - model: authentik_sources_oauth.oauthsourcepropertymapping
     id: github-properties
     identifiers:
