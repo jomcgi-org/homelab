@@ -15,8 +15,10 @@ import (
 // ReliabilityEvidence is a bounded, read-only snapshot of the week's
 // reliability signals for the reliability-evidence planner input (HOME-1459).
 // The agent reads it as quoted data. Every string in it is an issue key, a
-// timestamp, a name that matches a fixed pattern or a fixed class name: no
-// free text from a ticket, an alert label or a stop reason reaches it.
+// timestamp, a fixed class name or a name that matches a fixed pattern. No
+// description, comment, alert label or stop reason reaches it. Two names
+// come from outside: an alert name, and the spec and invariant name in the
+// title of a model check issue (ModelCheckTitle).
 type ReliabilityEvidence struct {
 	CapturedAt  time.Time         `json:"captured_at"`
 	Project     string            `json:"project"`
@@ -102,7 +104,9 @@ type ModelCheckEvidence struct {
 }
 
 // ModelCheckRow is one open failure. Subject is the spec, and the invariant
-// name after the last colon, or "unparseable".
+// name after the last colon, or "unparseable". It is the one value an
+// issue author sets: at most 120 characters of path and identifier
+// characters, in the shape the scheduled check files.
 type ModelCheckRow struct {
 	Issue   string `json:"issue"`
 	Kind    string `json:"kind"`
@@ -128,6 +132,8 @@ const (
 	stuckAfter     = 24 * time.Hour
 	// ValueUnavailable marks an input with no source.
 	ValueUnavailable = "unavailable"
+	// maxModelSubject bounds a model check subject.
+	maxModelSubject = 120
 	// subjectUnparseable replaces a title, alert or key outside its pattern.
 	subjectUnparseable = "unparseable"
 )
@@ -146,9 +152,16 @@ var evidenceUnavailable = map[string]string{
 }
 
 var (
-	alertNameShape    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
-	evidenceIssueKey  = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
-	modelSubjectShape = regexp.MustCompile(`^[A-Za-z0-9_./:@-]{1,160}$`)
+	alertNameShape   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
+	evidenceIssueKey = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+	// The scheduled check files "invariant:<spec>:<Name>" and
+	// "incomplete:<spec>". The spec is a runfiles path or a Bazel label,
+	// and the name a TLA+ identifier.
+	modelSpecShape = `(//)?[A-Za-z0-9_.-]{1,40}(/[A-Za-z0-9_.-]{1,40}){0,9}(:[A-Za-z0-9_.-]{1,40})?`
+	modelSubject   = map[string]*regexp.Regexp{
+		"invariant":  regexp.MustCompile(`^` + modelSpecShape + `:[A-Za-z][A-Za-z0-9_]{0,39}$`),
+		"incomplete": regexp.MustCompile(`^` + modelSpecShape + `$`),
+	}
 )
 
 // ModelCheckTitle splits the title of a scheduled TLA+ check issue. ok is
@@ -157,7 +170,7 @@ var (
 func ModelCheckTitle(title string) (kind, subject string, ok bool) {
 	for _, k := range []string{"invariant", "incomplete"} {
 		if rest, found := strings.CutPrefix(title, k+":"); found {
-			if !modelSubjectShape.MatchString(rest) {
+			if len(rest) > maxModelSubject || !modelSubject[k].MatchString(rest) {
 				rest = subjectUnparseable
 			}
 			return k, rest, true

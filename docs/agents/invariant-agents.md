@@ -77,7 +77,7 @@ contract (HOME-1459). The connector builds its `reliability-evidence` input:
 `unavailable` means that no one looked. Fable never reads it as a pass.
 
 Before it reads code, Fable runs the preflight tools in
-`projects/factory/preflight`. `surface_scan` ranks stateful files that no
+`projects/factory/preflight` (#9342). `surface_scan` ranks stateful files that no
 model and no `live` row covers. `preload_protocol` collects one file's call
 graph, sentinels, packs and open rows. The tools use cheap models. They label
 a model result `unavailable` when the route is missing, which means "no
@@ -128,9 +128,13 @@ new model, or a new invariant that `main` holds with no proof, is
 Each job stops after four runs with neither an accepted row nor a
 reproducer for a real defect. This replaces job 4's criterion in
 [scheduled agents](scheduled-agents.md#4-check-state-machines-and-hostile-parsers)
-and keeps its four-run breaker. For Fable the connector counts only a
-`CONFIRMED_BUG` issue that reaches Done. A `MODEL_ONLY` or
-`FALSE_POSITIVE_OR_INTENT` issue never clears the count.
+and keeps its four-run breaker. Under Fable's repro gate the connector
+counts only a `CONFIRMED_BUG` issue that reaches Done. A `MODEL_ONLY` or
+`FALSE_POSITIVE_OR_INTENT` issue never clears the count, so an accepted row
+alone does not. A Fable that lands only proofs stops after four runs, and an
+operator resets its breaker
+([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
+[reset](../../projects/factory/connector/planner.md)).
 
 ## Order
 
