@@ -170,9 +170,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        {{- if .Values.runbookRevert.enabled }}
-        {{- include "runbook.ownerContainer" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
-        {{- end }}
+        # The runbook owner runs in reviewer-runbook.yaml (HOME-1411).
         - name: reviewer
           image: {{ include "factory.reviewerImage" . | quote }}
           imagePullPolicy: {{ $c.image.pullPolicy }}
@@ -251,9 +249,6 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
-        {{- if .Values.runbookRevert.enabled }}
-        {{- include "runbook.ownerVolumes" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
-        {{- end }}
         {{- if ne $c.goalAudit.storage "bucket" }}
         - name: goal-audit
           persistentVolumeClaim:

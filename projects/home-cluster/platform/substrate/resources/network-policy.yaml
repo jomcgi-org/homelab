@@ -592,6 +592,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-reviewer
+        # The reviewer's runbook owner, moved out of the reviewer pod (HOME-1411).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-reviewer-runbook
       toPorts:
         - ports:
             - port: "5432"
