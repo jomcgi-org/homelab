@@ -1,0 +1,97 @@
+load("//bazel/tla:lint.bzl", "tla_spec_tests")
+
+# Model checks of the packs in //bazel/tla/packs. Each pack has a clean
+# config, a non-vacuity witness and one config for each broken protocol. Each
+# check ends in about one second, inside a 30-second bound. The pack is a
+# module from another package, as it is for a spec that uses it.
+
+# pack: (witness invariant, [(broken config, invariant it must violate)])
+_PACKS = {
+    "GitHubPR": (
+        "NoMergeAfterPush",
+        [
+            ("approval_binds_latest", "ApprovalNamesItsHead"),
+            ("check_binds_latest", "PassNamesItsHead"),
+            ("push_clears_hold", "HoldBlocksMerge"),
+            ("stale_queue_entry", "MergedHeadGated"),
+        ],
+    ),
+    "GoSqlAdvisoryLock": (
+        "NoLeaseBesideIdleSession",
+        [
+            ("bare_close", "IdleConnHoldsNoLock"),
+            ("bare_close_stacked", "LockDepthAtMostOne"),
+            ("bare_close_unacquirable", "LeaseAcquirableWhenUnowned"),
+        ],
+    ),
+    "K8sController": (
+        "NoSecondGenerationReady",
+        [
+            ("alias_already_exists", "AdoptedIsCurrent"),
+            ("delete_without_uid", "AdoptedIsCurrent"),
+            ("partial_status", "StatusConsistent"),
+        ],
+    ),
+    "PostgresTx": (
+        "NoDeduplicatedRetry",
+        [
+            ("fresh_key_retry", "EffectAtMostOnce"),
+            ("rpc_before_commit", "EffectImpliesCommitted"),
+            ("split_commit", "CommittedHasJournal"),
+        ],
+    ),
+    "SubstratePool": (
+        "NoGoneChildPruned",
+        [
+            ("prune_without_grace", "NoLostChild"),
+            ("prune_without_grace_capacity", "CapacityRespected"),
+            ("short_grace", "NoLostChild"),
+        ],
+    ),
+}
+
+[
+    tla_spec_tests(
+        name = "%s_lint_test" % pack,
+        modules = ["//bazel/tla/packs:%s.tla" % pack],
+        spec = "%sSelfTest.tla" % pack,
+        tests = [
+            {
+                "name": "%s_test" % pack,
+                "cfg": "%s.cfg" % pack,
+                "size": "small",
+                "stop_after": 30,
+            },
+            {
+                "name": "%s_witness_test" % pack,
+                "cfg": "%s_witness.cfg" % pack,
+                "expect": "fail",
+                "invariant": witness,
+                "witness": True,
+                "size": "small",
+                "stop_after": 30,
+            },
+        ] + [
+            {
+                "name": "%s_bug_%s_test" % (pack, bug),
+                "cfg": "%s_bug_%s.cfg" % (pack, bug),
+                "expect": "fail",
+                "invariant": invariant,
+                "size": "small",
+                "stop_after": 30,
+            }
+            for bug, invariant in bugs
+        ],
+    )
+    for pack, (witness, bugs) in _PACKS.items()
+]
+
+# The linter's own tests read these files (//bazel/tla:lint_spec_test).
+filegroup(
+    name = "lint_inputs",
+    srcs = glob([
+        "*.cfg",
+        "*.tla",
+    ]),
+    visibility = ["//bazel/tla:__pkg__"],
+)

@@ -73,6 +73,32 @@ def test_work_item_writer_has_no_findings():
     assert lint(f"{SPECS}/work_item_writer.tla", [], WRITER_TESTS, root=ROOT) == []
 
 
+@pytest.mark.parametrize(
+    "pack",
+    ["GoSqlAdvisoryLock", "PostgresTx", "GitHubPR", "SubstratePool", "K8sController"],
+)
+def test_pack_has_no_findings(pack):
+    packs = "bazel/tla/packs"
+    tests = []
+    for path in sorted((ROOT / packs / "selftest").glob(f"{pack}*.cfg")):
+        cfg = str(path.relative_to(ROOT))
+        # Each failing config checks the type invariant, then its target.
+        target = lint_spec.parse_cfg(cfg, path.read_text()).invariants[-1]
+        if path.stem == pack:
+            tests.append(TlcTest(cfg))
+        else:
+            tests.append(TlcTest(cfg, "fail", target, witness="_witness" in path.stem))
+    assert len(tests) >= 5
+    findings = lint(
+        f"{packs}/selftest/{pack}SelfTest.tla",
+        [],
+        tests,
+        module_paths=[f"{packs}/{pack}.tla"],
+        root=ROOT,
+    )
+    assert findings == []
+
+
 # --- Check a: bug toggles ----------------------------------------------------
 
 
