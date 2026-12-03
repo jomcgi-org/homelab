@@ -57,6 +57,7 @@ go_test(
         "convergence_test.go",
         "engine_test.go",
         "fakes_test.go",
+        "focus_test.go",
         "goal_activation_test.go",
         "goal_class_test.go",
         "goal_test.go",
