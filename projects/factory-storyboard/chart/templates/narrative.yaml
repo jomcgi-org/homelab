@@ -37,7 +37,8 @@ spec:
   kagent: {}
   substrate:
     workerPoolRef: {name: storyboard}
-    snapshotPolicy: {location: "s3://ate-snapshots/storyboard-agent/"}
+    snapshotPolicy:
+      location: {{ required "set narrative.snapshotLocation when enabling the agent" .Values.narrative.snapshotLocation | quote }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
@@ -46,7 +47,7 @@ spec:
   provider: Anthropic
   model: {{ .Values.narrative.model | quote }}
   anthropic:
-    baseUrl: http://factory-broker.factory.svc.cluster.local/anthropic
+    baseUrl: {{ required "set narrative.relayURL when enabling the agent" .Values.narrative.relayURL | quote }}
   actorJwt: {audiences: [factory-broker]}
 ---
 apiVersion: api.kagent.dev/v1alpha3
