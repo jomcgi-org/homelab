@@ -18,7 +18,7 @@ func TestRunPinsAndCachesTheDiff(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "mandoline")
 	if err := os.WriteFile(program, []byte(`#!/bin/sh
 if [ "$1" = --version ]; then
-    echo 'mandoline 0.25.0 fixture'
+    echo 'mandoline 0.27.1 fixture'
     exit 0
 fi
 if [ "$1 $2" = 'pack list' ]; then
@@ -246,7 +246,7 @@ func TestRunCompletesWithFetchedAssignedMain(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "mandoline")
 	if err := os.WriteFile(program, []byte(`#!/bin/sh
 if [ "$1" = --version ]; then
-    echo 'mandoline 0.25.0 fixture'
+    echo 'mandoline 0.27.1 fixture'
     exit 0
 fi
 if [ "$1 $2" = 'pack list' ]; then
