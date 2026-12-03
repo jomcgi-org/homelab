@@ -23,11 +23,12 @@ func TestGitHubFactWakesTheDeliveryPoll(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v.clk.Advance(5 * time.Second)
+			// A fact-driven poll waits at least 15 s after the PR's last poll.
+			v.clk.Advance(16 * time.Second)
 			v.tick(v.e)
 			want := map[bool]int{false: 0, true: 1}[on]
 			if n := len(v.rounds()); n != want {
-				t.Fatalf("rounds = %d 5 s after the fact, want %d", n, want)
+				t.Fatalf("rounds = %d 16 s after the last poll, want %d", n, want)
 			}
 		})
 	}

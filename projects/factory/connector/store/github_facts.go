@@ -22,12 +22,15 @@ func (w GitHubFactsWoken) More() bool { return w.more }
 
 // WakeFromGitHubFacts reads the GitHub webhook facts above the connector's
 // checkpoint (HOME-1096) and makes each open owned PR they name due for its
-// delivery and human-gate polls no later than due. A PR is named by number
+// delivery and human-gate polls at once, but no sooner than gap after its
+// last poll, so a burst of facts about one
+// PR costs one poll per gap. A PR is named by number
 // (PR, review, comment and merge group facts) or by head or merge group SHA
 // (check and status facts). The facts only schedule polls: the poll reads
 // GitHub and applies the existing gates. The checkpoint moves in the same
 // transaction, so a crash replays the batch, which is idempotent.
-func (s *Store) WakeFromGitHubFacts(ctx context.Context, due time.Time, limit int) (GitHubFactsWoken, error) {
+func (s *Store) WakeFromGitHubFacts(ctx context.Context, now time.Time, reviewPoll, gap time.Duration, limit int) (GitHubFactsWoken, error) {
+	due := now.Add(-reviewPoll) // a poll time at or before due is due
 	var w GitHubFactsWoken
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -90,12 +93,16 @@ func (s *Store) WakeFromGitHubFacts(ctx context.Context, due time.Time, limit in
 	}
 	w.more = w.Facts == limit
 	if len(numbers)+len(shas) > 0 {
+		// A time after $4 (due + gap) is a poll not yet moved: move it to
+		// gap after that poll. A moved time is at or before $4, so a second
+		// fact does not move it again.
 		res, err := tx.ExecContext(ctx, `UPDATE pull_request SET
-				polled_at = CASE WHEN polled_at IS NULL THEN NULL ELSE LEAST(polled_at, $3) END,
-				human_gate_polled_at = CASE WHEN human_gate_polled_at IS NULL THEN NULL ELSE LEAST(human_gate_polled_at, $3) END
+				polled_at = CASE WHEN polled_at > $4 THEN GREATEST($3, polled_at - $5 * interval '1 microsecond') ELSE polled_at END,
+				human_gate_polled_at = CASE WHEN human_gate_polled_at > $4
+					THEN GREATEST($3, human_gate_polled_at - $5 * interval '1 microsecond') ELSE human_gate_polled_at END
 			WHERE state = 'open' AND (number = ANY($1) OR head_sha = ANY($2) OR merge_group_sha = ANY($2))
-				AND (polled_at > $3 OR human_gate_polled_at > $3)`,
-			pq.Array(numbers), pq.Array(shas), due)
+				AND (polled_at > $4 OR human_gate_polled_at > $4)`,
+			pq.Array(numbers), pq.Array(shas), due, due.Add(gap), (reviewPoll - gap).Microseconds())
 		if err != nil {
 			return w, err
 		}

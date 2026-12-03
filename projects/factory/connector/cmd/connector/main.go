@@ -693,6 +693,7 @@ func run(log *slog.Logger) error {
 	}
 	tick := time.NewTicker(time.Duration(cfg.File.Intervals.Poll))
 	defer tick.Stop()
+	var lastTick time.Time
 	smokeDone := false
 	for {
 		if !smokeDone {
@@ -702,6 +703,7 @@ func run(log *slog.Logger) error {
 				smokeDone = true
 			}
 		}
+		lastTick = time.Now()
 		if err := eng.Tick(ctx); err != nil {
 			if errors.Is(err, store.ErrNotWriter) {
 				// Another process took over; exit so nothing writes twice.
@@ -719,8 +721,9 @@ func run(log *slog.Logger) error {
 			return context.Canceled
 		case <-tick.C:
 		case <-wake:
-			// Gather the rest of a CI burst into one tick.
-			gather := time.After(250 * time.Millisecond)
+			// Gather the rest of a CI burst into one tick, and start wake
+			// ticks at least 2 s apart: every phase runs on each tick.
+			gather := time.After(max(250*time.Millisecond, 2*time.Second-time.Since(lastTick)))
 		burst:
 			for {
 				select {
