@@ -487,6 +487,14 @@ workers:
   sandboxConfig: gvisor-default
   # Harness snapshots go to <prefix><namespace>/ in Substrate's snapshot store.
   snapshotLocationPrefix: s3://ate-snapshots/
+  # Agent nodes (projects/home-cluster/README.md, "Agent nodes"; Joe,
+  # 2026-12-03). Each WorkerPool and agent sandbox that this chart renders
+  # gets a required node affinity for this node label. Thus it runs only on
+  # agent nodes, never on the operator workstation node. null removes the
+  # affinity.
+  agentNodeLabel:
+    key: factory.jomcgi.dev/agents
+    value: "true"
 
 discordRender:
   image:

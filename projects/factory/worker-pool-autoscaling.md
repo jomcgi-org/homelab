@@ -114,7 +114,8 @@ room", in only these cases:
   leader. The HPA has no value then either, because its `actors` series comes
   from the same census, so a pool at zero stays at zero. Fix the reaper first.
 - `workerWait` passed with no worker: the pool could not start in time (no
-  node fits the pod, or the metric has no value).
+  agent node fits the pod, or the metric has no value). Workers run only on
+  agent nodes ([ARCHITECTURE.md](ARCHITECTURE.md#agent-nodes)).
 
 Known limit: the reservation counts only the sends of one connector process.
 An actor that another caller places in the same 15 s window can still take the

@@ -155,6 +155,121 @@ Kubernetes Secrets are encrypted at rest (`secrets-encryption: true` in
 on each server (`/var/lib/rancher/k3s/server/token`); keeping a copy off the nodes is part of
 the [backup plan](ARCHITECTURE.md#direction).
 
+## Agent nodes
+
+Agent workloads run only on agent nodes, the nodes with the label
+`factory.jomcgi.dev/agents=true`. Joe asked for this on 2026-12-03. On that
+day, coder and reviewer workers, atelet snapshot uploads and session
+restores ran on the operator workstation node. They filled the I/O of its
+single NVMe disk, which also serves etcd, a two-copy Garage replica and a
+Postgres replica. etcd slowed, and `kubectl exec`, `port-forward` and
+API-to-kubelet calls failed.
+
+The agent nodes are the joining servers. The first server, the operator
+workstation node, is not an agent node. All three nodes stay k3s servers and
+etcd members.
+
+```mermaid
+flowchart LR
+  subgraph WS["operator workstation node (no label)"]
+    ws1[k3s server + etcd]
+    ws2[Garage two-copy replica, Postgres replicas]
+    ws3[T3 relay, operator sessions]
+    ws4[DaemonSets: Cilium, collector, ate-exporter]
+  end
+  subgraph AG["agent nodes: factory.jomcgi.dev/agents=true"]
+    ag1[k3s server + etcd]
+    ag2[WorkerPool workers: coder, reviewer, planner, Bosun, Discord, INTSEC, Fable, Arbiter, spikes]
+    ag3[atelet DaemonSet, Bosun browser]
+    ag4[snapshot Garage, one pod per node]
+    ag5[Garage two-copy replicas, Postgres replicas, DaemonSets]
+  end
+  CP[Substrate API, controller, PostgreSQL; factory services] -.->|any node| WS
+  CP -.->|any node| AG
+```
+
+| Workload | Placement | Set in |
+| --- | --- | --- |
+| Factory WorkerPools and the Bosun browser | required label | `workers.agentNodeLabel` in the [factory chart](../factory/chart/values.yaml) |
+| Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
+| atelet DaemonSet | required label | [substrate kustomization](platform/substrate/resources/kustomization.yaml) |
+| Snapshot Garage (`garage-snapshots`) | required label, one pod per agent node | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
+| ate-api-server, ate-controller, Substrate PostgreSQL, kagent, factory services | any node | no change |
+| ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
+
+A label, not a taint on the workstation node: a taint keeps out every pod
+without a toleration, so the Garage and Postgres replicas and each
+DaemonSet there would need one. The label limits only the agent workloads,
+which this repository owns. The affinity is
+`requiredDuringSchedulingIgnoredDuringExecution`: with no agent node, agent
+pods stay Pending; they never fall back to the workstation node.
+
+The label in Git: `nodes/k3s-agent-pool.yaml` is a k3s drop-in.
+`install-node.sh` installs it to `/etc/rancher/k3s/config.yaml.d/` when
+`FACTORY_AGENT_NODE=true`, and `bootstrap-nodes.sh` sets that on each
+joining server. k3s applies `node-label` only when a node registers, so a
+node that is already in the cluster gets the live label from `kubectl`.
+
+Make the live labels match Git. Run this on the operator workstation node,
+with a kubeconfig that can patch nodes:
+
+```bash
+ws="$(hostname -s)"
+kubectl get nodes -o name | grep -vx "node/${ws}" |
+  xargs -I{} kubectl label {} factory.jomcgi.dev/agents=true --overwrite
+kubectl label node "${ws}" factory.jomcgi.dev/agents-
+kubectl get nodes -L factory.jomcgi.dev/agents
+```
+
+### First rollout
+
+1. Label the agent nodes (the command above). Without the label, every
+   agent pod and the atelet stay Pending after the sync.
+2. Sync. Each WorkerPool rolls its workers onto agent nodes. The DaemonSet
+   controller deletes the atelet pod on the workstation node. Sessions on a
+   worker that is replaced crash and recover through the reaper (factory
+   ARCHITECTURE.md, "Worker reaper").
+3. The snapshot Garage goes from three pods to two. Its PVCs use
+   `local-path`, so a PV stays on the node that first ran the pod. If a pod
+   stays Pending because its PV is on the workstation node, delete that
+   pod's two PVCs and then the pod. The StatefulSet makes new volumes on an
+   agent node. Also delete the PVCs of `garage-2`, which no pod uses now:
+
+   ```bash
+   kubectl -n garage-snapshots get pod,pvc -o wide
+   kubectl -n garage-snapshots delete pvc meta-garage-<n> data-garage-<n>
+   kubectl -n garage-snapshots delete pod garage-<n>
+   kubectl -n garage-snapshots delete pvc meta-garage-2 data-garage-2
+   ```
+
+   No snapshot is lost: Substrate does not use this Garage before its
+   cutover. If `garage status` shows a layout that names a node that is
+   gone, replace that node as [Object storage](#object-storage) describes.
+4. Check: `kubectl get pods -A -o wide -l ate.dev/worker-pool` and
+   `kubectl -n ate-system get pods -l app=atelet -o wide` show only agent
+   nodes.
+
+The `/var/lib/ate` image on the workstation node stays mounted. It keeps
+the old snapshots and actor state, and no atelet uses them. To free the
+space is a separate step.
+
+### Join or leave the pool
+
+- **Join.** Label the node (`kubectl label node <name>
+  factory.jomcgi.dev/agents=true`). For a rebuilt joining server,
+  `bootstrap-nodes.sh` adds the label. Then set the snapshot Garage's
+  `replicas` and `NODES` in `garage_init.py` to the new number of agent
+  nodes, and assign the new Garage node in its layout (garage-init does not
+  change an existing layout).
+- **Leave.** Remove the label (`kubectl label node <name>
+  factory.jomcgi.dev/agents-`). The DaemonSet controller deletes the
+  atelet there at once, so the workers on that node lose their sandboxes.
+  Delete those worker pods
+  (`kubectl delete pod -A -l ate.dev/worker-pool --field-selector spec.nodeName=<name>`):
+  their pools start them on the other agent nodes. Running pods otherwise
+  stay, because the affinity is checked only at scheduling. To keep a
+  joining server out after a rebuild, change `bootstrap-nodes.sh`.
+
 ## Retire a lost factory node
 
 Before fencing, open an authorized SSH session on a surviving factory k3s
@@ -626,9 +741,8 @@ All other buckets stay in the two-copy Garage.
 ```mermaid
 flowchart LR
   A[atelet and ate-api-server snapshot sidecars] -->|S3, key ate-snapshots-rf1-s3| S[garage.garage-snapshots.svc:3900]
-  S --> N1[node A: about 1/3 of objects]
-  S --> N2[node B: about 1/3 of objects]
-  S --> N3[node C: about 1/3 of objects]
+  S --> N1[agent node A: about 1/2 of objects]
+  S --> N2[agent node B: about 1/2 of objects]
   DB[Database archives and other buckets] --> G[garage.garage.svc:3900, two copies]
 ```
 
@@ -663,7 +777,8 @@ kubectl -n garage-snapshots logs job/garage-bootstrap
 kubectl -n ate-system get secret ate-snapshots-rf1-s3 -o jsonpath='{.data.AWS_ENDPOINT_URL}' | base64 -d
 ```
 
-The status shows three nodes with a role. The log ends with
+The status shows two nodes with a role, one on each agent node
+([Agent nodes](#agent-nodes)). The log ends with
 `cluster healthy` and `ate-system/ate-snapshots-rf1-s3 has readwrite on
 ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
 
@@ -969,7 +1084,7 @@ flowchart LR
    | --- | --- | --- | --- |
    | limits | 2 CPU, 1280Mi | 9 CPU, 2Gi | seed (1000m, 512 MiB cap) and 8 children (1000m, 144 MiB booked each) |
    | requests | 100m, 256Mi | 4 CPU, 1Gi (memory resized 2026-11-24 to 640Mi) | a scheduling reservation. 4 CPU matches the in-flight cap of 4: a 500m request would give four scans half a core's shares under contention. 640Mi covers the measured peak of 592 MiB |
-   | `nodeAffinity` | none | prefer `kubernetes.io/hostname: node-1`, weight 100 | Joe asked that the pool land on node-1 (the design has no selector): it has the most request room, and one node keeps latency runs comparable. Soft, so a drained node-1 does not leave the pod pending |
+   | `nodeAffinity` | none | require `factory.jomcgi.dev/agents=true` | Since 2026-12-03 ([Agent nodes](#agent-nodes)). Before, a soft preference put the pool on the operator workstation node, which had the most request room. The atelet no longer runs there |
 
    Request room on 2026-11-23, after the re-pin (allocatable minus requests,
    from `kubectl describe nodes`):
@@ -980,7 +1095,7 @@ flowchart LR
    | node-2 | 1981Mi | 957Mi | 6925m | 2925m |
    | node-3 | 2857Mi | 1833Mi | 6210m | 2210m |
 
-   The pod fits every node, so the preference never blocks it. The scheduler
+   The pod fits each node, so the required agent label alone decides where it runs. The scheduler
    starts one pod and nothing rolls: no WorkerPool is edited but this one. Read
    the room again before you merge. `kvm-pool.yaml` states the same numbers.
 
@@ -1001,7 +1116,7 @@ flowchart LR
    Verify, read-only:
 
    ```sh
-   kubectl -n substrate-gvisor-fork get pod -o wide     # 1 pod, Running, on node-1
+   kubectl -n substrate-gvisor-fork get pod -o wide     # 1 pod, Running, on an agent node
    kubectl -n substrate-gvisor-fork get deploy gvisor-fork -o jsonpath='{.spec.template.spec.containers[0].args}'   # --preview=GoldenEgressPolicy,PerTemplateSnapshotLocation: no ForkSeed
    kubectl get workerpools -A                           # gvisor-fork READY 1; the others unchanged
    kubectl -n substrate-gvisor-fork get pod -o jsonpath='{.items[0].spec.containers[0].resources}'

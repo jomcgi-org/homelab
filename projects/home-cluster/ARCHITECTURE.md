@@ -67,13 +67,13 @@ flowchart TD
   Apps[Factory workloads and Authentik] --> PG[CloudNativePG instances on node-local volumes]
   PG -->|continuous WAL and daily base backups| Garage[Garage on three node-local disks]
   Objects[Workload S3 objects] --> Garage
-  Snapshots[Substrate actor snapshots] --> SnapGarage[Snapshot Garage: one copy on three node-local disks]
+  Snapshots[Substrate actor snapshots] --> SnapGarage[Snapshot Garage: one copy on the agent nodes' local disks]
   Substrate[Substrate database] --> Local[Single-node local-path volumes]
 ```
 
 Each server retains 20 etcd snapshots. Recovery of encrypted cluster state also requires the server token. Garage keeps two copies of each object across the three nodes in `dangerous` consistency mode ([replication decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)). The [Grimoire cluster](../grimoire/data/resources/database.yaml) archives to its own Garage bucket for 3 days. CloudNativePG also uses separate buckets for `kagent-pg`, `factory-db` and `authentik-pg`, with 3 days of archives for `factory-db` and `authentik-pg` and 1 day for `kagent-pg`, whose WAL volume would otherwise fill the nodes ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-450#comment-4597)). Losing the whole cluster can take both the databases and these archives. Substrate's own database depends on its node.
 
-Substrate's actor snapshots go to a second Garage in the `garage-snapshots` namespace, with one copy of each object (`replication_factor = 1`). Its layout spreads the objects over the three nodes. Garage's replication factor applies to a whole cluster, so the two-copy Garage keeps every other bucket. In the snapshot Garage, a lifecycle rule expires coder and reviewer actor snapshots 24 to 48 hours after upload. It never expires golden tags or staged assets. [Snapshot store](README.md#snapshot-store) · [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-136)
+Substrate's actor snapshots go to a second Garage in the `garage-snapshots` namespace, with one copy of each object (`replication_factor = 1`). Its layout spreads the objects over the agent nodes. Garage's replication factor applies to a whole cluster, so the two-copy Garage keeps every other bucket. In the snapshot Garage, a lifecycle rule expires coder and reviewer actor snapshots 24 to 48 hours after upload. It never expires golden tags or staged assets. [Snapshot store](README.md#snapshot-store) · [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-136)
 
 **Why.** On 2026-12-03, Garage's second copy of snapshot writes (about 21 MB/s) and a PostgreSQL replica catch-up saturated one node's NVMe and stalled its kubelet. Snapshots let an autoscaled worker restore a session on any node. A second copy protects only against node loss, and a lost session is cheap: the connector or the reviewer opens a new one. The connector and the reviewer delete idle sessions after one hour, so a live worker session rarely has a snapshot older than a day.
 
@@ -138,5 +138,6 @@ This table lists live controls only. **On** describes the checked-in configurati
 | Use the rebuilt home nodes for the factory with Authentik sign-in and replicated Garage storage | November 2026 | [Factory cluster checklist #7817](https://github.com/jomcgi-org/homelab/issues/7817) |
 | Use short-lived service account tokens for local node-1 operator sessions with the existing session RBAC | 2026-11-21 | [HOME-710](https://factory-plan.jomcgi.dev/factory/issue/HOME-710#comment-9315) |
 | Keep Substrate snapshots in a one-copy Garage with a one-day expiry. Other buckets keep two copies | 2026-12-03 | [HOME-136](https://factory-plan.jomcgi.dev/factory/issue/HOME-136) |
+| Run agent workloads (workers, atelet, snapshot Garage) only on labelled agent nodes, never on the operator workstation node | 2026-12-03 | Joe's request in a session, no comment link; [Agent nodes](README.md#agent-nodes) |
 
 See [Platform architecture §1, Clusters](platform/ARCHITECTURE.md#1-clusters) for how the factory and hub divide workloads, and the [agent reference](../../docs/agents/reference.md) for the operator documentation index.

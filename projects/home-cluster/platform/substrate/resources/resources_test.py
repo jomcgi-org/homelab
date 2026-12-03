@@ -76,6 +76,41 @@ def test_atelet_checkpoint_delays() -> None:
         ]
 
 
+# Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+_AGENT_NODES = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    }
+                ]
+            }
+        ]
+    }
+}
+
+
+def test_atelet_and_every_worker_pool_run_only_on_agent_nodes() -> None:
+    docs = _docs()
+    assert _atelet(docs)["affinity"] == {"nodeAffinity": _AGENT_NODES}
+    pools = [d for d in docs if d["kind"] == "WorkerPool"]
+    assert {p["metadata"]["name"] for p in pools} >= {"microvm-spike", "gvisor-fork"}
+    for pool in pools:
+        assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
+    # The control plane of Substrate stays on any node.
+    for kind, name in [
+        ("Deployment", "ate-api-server"),
+        ("Deployment", "ate-controller"),
+        ("StatefulSet", "postgres"),
+    ]:
+        pod = _one(docs, kind, name)["spec"]["template"]["spec"]
+        assert "nodeAffinity" not in pod.get("affinity", {}), name
+
+
 def test_worker_certificates_use_p384() -> None:
     controller = _one(_docs(), "Deployment", "ate-controller")["spec"]["template"][
         "spec"

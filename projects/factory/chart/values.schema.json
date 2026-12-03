@@ -1504,6 +1504,15 @@
         "snapshotLocationPrefix": {
           "type": "string",
           "pattern": "^s3://.+/$"
+        },
+        "agentNodeLabel": {
+          "type": ["object", "null"],
+          "required": ["key", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "key": { "type": "string", "minLength": 1 },
+            "value": { "type": "string", "minLength": 1 }
+          }
         }
       }
     },

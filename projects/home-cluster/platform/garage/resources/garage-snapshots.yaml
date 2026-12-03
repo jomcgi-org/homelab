@@ -8,6 +8,11 @@
 #
 # Snapshots are cheap to lose: a session whose snapshot is gone starts again.
 # The two-copy Garage keeps the database archives and every other bucket.
+#
+# It runs only on agent nodes (projects/home-cluster/README.md, "Agent
+# nodes"), one pod on each: the snapshot traffic stays off the operator
+# workstation node and its etcd disk. replicas and NODES in garage_init.py
+# PROFILES["snapshots"] equal the number of agent nodes.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -51,7 +56,7 @@ rules:
   # Restart a node whose metadata database fails (restart_broken_node).
   - apiGroups: [""]
     resources: [pods]
-    resourceNames: [garage-0, garage-1, garage-2]
+    resourceNames: [garage-0, garage-1]
     verbs: [delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -322,8 +327,8 @@ metadata:
   name: garage
   namespace: garage-snapshots
 spec:
-  # Each object has one copy: drain one node at a time, so that two thirds
-  # of the objects stay available.
+  # Each object has one copy: drain one node at a time, so that the objects
+  # on the other node stay available.
   maxUnavailable: 1
   selector:
     matchLabels:
@@ -336,7 +341,8 @@ metadata:
   namespace: garage-snapshots
 spec:
   serviceName: garage-headless
-  replicas: 3
+  # One pod on each agent node.
+  replicas: 2
   # All nodes start together: none is ready for S3 until the layout exists.
   podManagementPolicy: Parallel
   # PVCs outlive scale-down and StatefulSet deletion.
@@ -354,6 +360,13 @@ spec:
       priorityClassName: factory-platform
       serviceAccountName: garage
       affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: factory.jomcgi.dev/agents
+                    operator: In
+                    values: ["true"]
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - topologyKey: kubernetes.io/hostname
@@ -392,7 +405,7 @@ spec:
             - name: admin
               containerPort: 3903
           # /health answers 503 until a layout exists, which garage-init
-          # applies only once all three pods run, so readiness is the port.
+          # applies only once all pods run, so readiness is the port.
           readinessProbe:
             tcpSocket:
               port: s3

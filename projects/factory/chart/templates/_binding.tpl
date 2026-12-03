@@ -142,6 +142,10 @@ spec:
         name: {{ $.Values.workers.sandboxConfig }}
   template:
     serviceAccountName: {{ $worker }}
+    {{- with include "factory.agentNodeAffinity" $ }}
+    nodeAffinity:
+      {{- . | nindent 6 }}
+    {{- end }}
     resources:
       {{- toYaml $a.worker.resources | nindent 6 }}
 {{- include "factory.workerPoolAutoscaler" (dict "root" $ "agent" $a "key" $r.agent "binding" $r.name "namespace" $ns "pool" $agent) }}
