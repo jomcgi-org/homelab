@@ -249,26 +249,9 @@ mention-run: itsaplan v1.10.0 starts no run for an agent's comment.
 The round is a connector run (negative id, message IDs
 `factory-review/<n>/<decision>`) that dispatch sends like any other
 continuation in the mapped session, with no lease, transcript or result in
-itsaplan; its record lives in the connector database and on the issue. A
-round holds a slot of its agent key's concurrency and waits for one. A
-failed round returns the work item to review.
-
-**Idle rounds.** A round can close with the PR still at the head it was
-asked to change. Its events are then consumed, so no event starts another
-round on that head. When the head's checks finish or it still conflicts,
-the connector repeats the round once per PR head (`idleRetry`, default
-true). The retry uses the same prompt in a new session and spends no round
-from any bound. Its prompt says that the last round pushed nothing and asks
-the coder to confirm its push with `git ls-remote`. An activation follow-up
-and a held PR get no retry. If the retry is also idle, the PR parks: one
-issue comment says it waits for new feedback or a person, and
-`factory_connector_idle_review_rounds_total` counts it.
-`FactoryIdleRoundsParked` fires at more than 3 parked rounds in 1 h
-([runbook](../deploy/notify.md#factoryidleroundsparked)).
-
-**Why.** On 2026-12-03 a push guard refused coder pushes for 12 h. The
-coders reported success, and 83 PRs parked after one idle round each with
-no alert.
+itsaplan; its record lives in the connector database and on the issue. A round
+waits for a slot of its agent key's concurrency. A failed round returns the
+work item to review. An [idle round](idle-rounds.md) repeats once.
 
 ## Conflicts and size limits
 
