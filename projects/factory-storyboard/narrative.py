@@ -24,6 +24,7 @@ def validate(answer, stats, goals):
     def line(value, limit):
         if not isinstance(value, str) or not value.strip() or len(value) > limit:
             raise ValueError("invalid text length")
+        value.encode("utf-8")
         if any(key not in stats for key in TOKEN.findall(value)) or UNSAFE.search(
             TOKEN.sub("", value)
         ):

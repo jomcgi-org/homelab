@@ -562,6 +562,7 @@ def test_cycle_with_itsaplan_key_reads_the_board(monkeypatch):
         "<b>Ready</b>",
         "x" * 401,
         "Shipped 2 changes",
+        "\ud800",
     ],
 )
 def test_generated_prose_survives_invalid_update(bad):
@@ -602,6 +603,9 @@ def test_generated_prose_survives_invalid_update(bad):
         runtime.narrative.refresh(store, "bucket", now, story, goals, response)
         runtime.publish(store, "bucket", now, story, goals, {}, {}, scan=no_secrets)
         manifest = json.loads(store.data["manifest.json"])
+        assert manifest["generatedAt"] == now.isoformat(timespec="seconds").replace(
+            "+00:00", "Z"
+        )
         public = json.loads(store.data[manifest["story"]])
         assert public["headline"] == answer["headline"]
         assert public["narrative"] == answer["narrative"]

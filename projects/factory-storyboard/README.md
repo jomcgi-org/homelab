@@ -302,7 +302,9 @@ one to four paragraphs of up to 400 characters. Numbers require known
 If generation fails, the publisher reuses compatible prose from the committed
 manifest, or the static headline and empty paragraphs on first install.
 
-Set `narrative.relayURL` to the broker model relay and `narrative.snapshotLocation` in the deployment configuration to the workerx27s snapshot storage location before enabling generation.
+Set `narrative.harnessDigest` to the published storyboard harness digest.
+Its Claude Code launcher supplies an empty tool set.
+Set `narrative.relayURL` to the broker Claude Code relay and `narrative.snapshotLocation` in the deployment configuration to the worker's snapshot storage location before enabling generation.
 
 The value defaults to off. Activation requires kagent, Substrate and broker
 model access for the storyboard-agent namespace. Turning it off restores the

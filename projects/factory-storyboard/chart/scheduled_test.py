@@ -142,6 +142,8 @@ def test_narrative_agent():
         "--set",
         "narrative.enabled=true",
         "--set-string",
+        "narrative.harnessDigest=sha256:" + "a" * 64,
+        "--set-string",
         "narrative.snapshotLocation=test-location",
         "--set-string",
         "narrative.relayURL=https://relay.example",
@@ -152,7 +154,16 @@ def test_narrative_agent():
     assert not agent.get("egressPolicyRefs") and not agent["template"]["inline"].get(
         "tools"
     )
-    assert docs["Harness"]["spec"]["kagent"] == {}
+    assert docs["Harness"]["spec"]["claude"] == {}
+    assert (
+        docs["Harness"]["spec"]["workload"]["image"]
+        == "ghcr.io/jomcgi/homelab/projects/factory-storyboard/harness@sha256:"
+        + "a" * 64
+    )
+    assert docs["Harness"]["spec"]["env"] == [
+        {"name": "PATH", "value": "/opt/storyboard/bin:/usr/local/bin:/usr/bin:/bin"}
+    ]
+    assert docs["ModelConfig"]["spec"]["actorJwt"]["audiences"] == ["factory-broker"]
     assert (
         docs["Harness"]["spec"]["substrate"]["snapshotPolicy"]["location"]
         == "test-location"

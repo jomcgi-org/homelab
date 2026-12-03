@@ -34,7 +34,12 @@ apiVersion: api.kagent.dev/v1alpha3
 kind: Harness
 metadata: {name: storyboard, namespace: storyboard-agent}
 spec:
-  kagent: {}
+  claude: {}
+  workload:
+    image: "ghcr.io/jomcgi/homelab/projects/factory-storyboard/harness@{{ required "set narrative.harnessDigest to the published storyboard harness digest" .Values.narrative.harnessDigest }}"
+  env:
+    - name: PATH
+      value: /opt/storyboard/bin:/usr/local/bin:/usr/bin:/bin
   substrate:
     workerPoolRef: {name: storyboard}
     snapshotPolicy:
