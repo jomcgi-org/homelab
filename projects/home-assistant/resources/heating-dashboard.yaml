@@ -158,7 +158,7 @@ views:
       show_empty: false
       conditions:
       - condition: state
-        state_not: "none"
+        state_not: ["none", "unknown", "unavailable"]
       entities:
       - entity: sensor.0xa4c13805e32c55b5_fault_status
         name: Living room, sofa
