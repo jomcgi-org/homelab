@@ -62,3 +62,13 @@ filegroup(
     ]),
     visibility = ["//bazel/tla:__pkg__"],
 )
+
+# The preflight fidelity audit test parses this package as a real fixture.
+filegroup(
+    name = "fidelity_fixtures",
+    srcs = ["BUILD"] + glob([
+        "*.cfg",
+        "*.tla",
+    ]),
+    visibility = ["//projects/factory/preflight:__pkg__"],
+)
