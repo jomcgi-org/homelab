@@ -653,7 +653,7 @@ def test_bindings_derive_from_repositories() -> None:
         "quotaStall": "15m",
         "progressLease": "25m",
         "toolLease": "90m",
-        "reviewPoll": "120s",  # from deploy/values.yaml
+        "reviewPoll": "10m",  # from deploy/values.yaml
         "workerWait": "5m",  # from deploy/values.yaml
         "forceDelete": "3m",  # from deploy/values.yaml
     }
