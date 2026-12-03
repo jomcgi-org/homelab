@@ -214,6 +214,36 @@ Coders can only recall from Hindsight. When the submitted head merges, the
 connector retains its lesson. [Factory memory](memory.md) covers the coding
 binding, bank configuration and recovery procedure.
 
+### Invariant agents
+
+**Staged: off in the chart defaults.** Three Claude Code agents work on the
+invariant catalogue ([design](../../docs/agents/invariant-agents.md)). Each
+has its own namespace, atespace and broker actor, and reads the public
+repository from `github.com` with no credential.
+
+| Agent | Values key | Namespace | Model | Started by |
+| --- | --- | --- | --- | --- |
+| INTSEC audit and triage (Mythos) | `intsecAudit`, `intsecTriage` | `factory-intsec` | `claude-mythos-5-2` | Their CronJobs |
+| Fable, reliability | `fable` | `factory-fable` | `claude-fable-5-2` | A connector planner schedule (HOME-1442) |
+| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `max` | A later reviewer change, in observe mode (HOME-1445) |
+
+The render fails unless the actor's `broker.claude.modelAllowlist` entry lists
+only the agent's model. It also fails when another actor lists the Mythos or
+the Fable model, or when `arbiter.model` equals `fable.model`. The broker
+admits an atespace only while its agent is enabled. The Arbiter holds no
+GitHub or itsaplan token, so the chart gives it no merge, approval or write
+authority. `fable.workersAI` and `arbiter.workersAI` add the
+[Workers AI](#workers-ai) route to that Agent. [Fable](chart/templates/fable.yaml),
+[Arbiter](chart/templates/arbiter.yaml) and their
+[shared template](chart/templates/_invariant-agent.tpl).
+
+**Why.** Joe decided on 2026-12-03 to build Fable and the Arbiter now
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+Fable gets its own actor so that the Fable model stays with that actor
+([gate decision 3](../../docs/agents/invariant-agents.md#gate-decisions)).
+The Arbiter uses a different model because it never decides on its own
+proposal.
+
 ### Discord bot
 
 Bosun answers mentions in the configured Discord servers. The bridge passes messages to a separate kagent agent. The agent uses a dedicated model credential and has no coding tools. [Isolation decision](https://github.com/jomcgi-org/homelab/pull/8188#issuecomment-6960669519)
@@ -1040,6 +1070,7 @@ state remain in factory-db for inspection.
 | Build the factory-landing control centre in single-PR steps. | [HOME-957](https://factory-plan.jomcgi.dev/factory/issue/HOME-957) | designed |
 | Let Joe triage from Discord or start urgent work on reserved capacity. | [HOME-314](https://factory-plan.jomcgi.dev/factory/issue/HOME-314) | step 1 enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L479-L480) (`discord.operator.enabled: true`) |
 | Deliver private goal-assessment reasons to the delivery owner. | [HOME-251](https://factory-plan.jomcgi.dev/factory/issue/HOME-251) | private reasons enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L403-L404) (`reviewer.goalReasons.enabled: true`) |
+| Run the Fable reliability agent and the Arbiter on their own broker actors. | [HOME-1442](https://factory-plan.jomcgi.dev/factory/issue/HOME-1442), [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | chart fields off by default |
 | Verify the factory App author when adopting a PR. | [#7920](https://github.com/jomcgi-org/homelab/issues/7920) | live |
 | Remove third-party Apps from the merge trust path. | [#7921](https://github.com/jomcgi-org/homelab/issues/7921) | designed |
 | Move CI and the registry into the cluster and scope the chart write-back identity. | [#7922](https://github.com/jomcgi-org/homelab/issues/7922) | designed |

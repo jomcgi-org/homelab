@@ -1438,6 +1438,84 @@
       "type": "string",
       "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
     },
+    "fable": {
+      "description": "The Fable reliability agent (HOME-1442): a Claude Code Agent in namespace factory-fable, off until deploy values enable it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "model": {
+          "description": "The exact model ID, the only one the actor's broker.claude.modelAllowlist entry lists.",
+          "type": "string",
+          "minLength": 1
+        },
+        "harnessImage": {
+          "description": "A Claude harness image, pinned by digest. Required when enabled.",
+          "type": "string",
+          "pattern": "^(|[^\\s@]+@sha256:[0-9a-f]{64})$"
+        },
+        "workersAI": {
+          "description": "Gives the Agent the Workers AI route (EgressPolicy workers-ai). Off by default.",
+          "type": "boolean"
+        },
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resources": {
+              "type": "object"
+            }
+          }
+        },
+        "systemPrompt": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "arbiter": {
+      "description": "The Arbiter (HOME-1445): a Claude Code Agent in namespace factory-arbiter with no write authority, off until deploy values enable it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "model": {
+          "description": "The exact model ID, the only one the actor's broker.claude.modelAllowlist entry lists.",
+          "type": "string",
+          "minLength": 1
+        },
+        "effort": {
+          "description": "Claude Code's effort level (CLAUDE_CODE_EFFORT_LEVEL).",
+          "enum": ["low", "medium", "high", "xhigh", "max"]
+        },
+        "harnessImage": {
+          "description": "A Claude harness image, pinned by digest. Required when enabled.",
+          "type": "string",
+          "pattern": "^(|[^\\s@]+@sha256:[0-9a-f]{64})$"
+        },
+        "workersAI": {
+          "description": "Gives the Agent the Workers AI route (EgressPolicy workers-ai). Off by default.",
+          "type": "boolean"
+        },
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resources": {
+              "type": "object"
+            }
+          }
+        },
+        "systemPrompt": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "imagePullSecret": {
       "description": "GHCR pull credentials for first-party images in the factory namespace.",
       "type": "object",

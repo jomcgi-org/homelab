@@ -1,0 +1,19 @@
+{{- /*
+The Fable reliability agent (HOME-1442, docs/agents/invariant-agents.md
+"Reliability: Fable"): a Claude Code Agent in its own namespace and
+atespace. A connector planner schedule starts its sessions; this template
+renders no job. Gate decision 3 gives Fable its own broker actor, with a
+Fable model allowlist entry for that actor only.
+*/}}
+{{- $f := .Values.fable }}
+{{- if $f.enabled }}
+{{- $ns := include "factory.fableNamespace" . }}
+{{- /* The Fable model is for this actor only: no other entry lists it. */}}
+{{- $subject := printf "actor/%s/session-*" $ns }}
+{{- range $key, $models := (.Values.broker.claude.modelAllowlist | default dict) }}
+{{- if and (ne $key $subject) (has $f.model $models) }}
+{{- fail (printf "fable: %s is for the Fable actor only; remove it from broker.claude.modelAllowlist %s" $f.model $key) }}
+{{- end }}
+{{- end }}
+{{- include "factory.invariantAgent" (dict "root" $ "key" "fable" "namespace" $ns "name" "fable" "values" $f "description" "Judges the week's reliability evidence for the homelab invariant catalogue (HOME-1442)") }}
+{{- end }}

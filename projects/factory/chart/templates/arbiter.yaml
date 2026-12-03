@@ -1,0 +1,15 @@
+{{- /*
+The Arbiter (HOME-1445, docs/agents/invariant-agents.md gate decision 2): a
+Claude Code Agent in its own namespace and atespace, at `effort`. It judges a
+proposal to weaken or remove a reliability or protocol invariant. This chart
+gives it no merge, approval or write authority: it holds no GitHub or
+itsaplan token, and a later reviewer change records its answer. It never
+judges with the proposer's model, so `model` must differ from fable.model.
+*/}}
+{{- $a := .Values.arbiter }}
+{{- if $a.enabled }}
+{{- if eq $a.model .Values.fable.model }}
+{{- fail (printf "arbiter.model must differ from fable.model (%s): the arbiter never judges with the proposer's model" .Values.fable.model) }}
+{{- end }}
+{{- include "factory.invariantAgent" (dict "root" $ "key" "arbiter" "namespace" (include "factory.arbiterNamespace" .) "name" "arbiter" "values" $a "description" "Judges proposals to weaken a reliability or protocol invariant (HOME-1445)") }}
+{{- end }}
