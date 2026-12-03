@@ -22,7 +22,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: egress-scan
-      targetRevision: 0.54.53
+      targetRevision: 0.55.9
       helm:
         releaseName: egress-scan
         # The one detector of the scanner. Joe chose Betterleaks on 2026-11-24
