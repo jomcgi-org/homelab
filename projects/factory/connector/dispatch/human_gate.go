@@ -40,6 +40,11 @@ func (e *Engine) stepHumanGates(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if pr == nil {
+			// Only a recut pull request remains: there is no live head to
+			// gate. HumanGateWork still lists its row until the gate is Done.
+			continue
+		}
 		if err := e.pollHumanGate(ctx, b, pr); err != nil {
 			if fatal(err) {
 				return err
