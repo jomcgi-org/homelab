@@ -171,7 +171,7 @@ def test_images_are_upstream_by_digest() -> None:
         image = _one(docs, "Deployment", f"factory-itsaplan-{component}")["spec"][
             "template"
         ]["spec"]["containers"][0]["image"]
-        assert image.startswith(f"ghcr.io/croffasia/itsaplan-{component}:1.10.0@")
+        assert image.startswith(f"ghcr.io/croffasia/itsaplan-{component}:1.13.0@")
 
 
 @pytest.mark.parametrize("broker_enabled", [True, False])
