@@ -23,13 +23,16 @@ const visit = (query: string) =>
   window.history.replaceState(null, "", "/hikes" + query);
 const button = (name = FIXTURE_WALK.name) =>
   screen.queryByRole("button", { name });
+const activeAlerts = () =>
+  screen.queryAllByRole("alert").filter((alert) => alert.textContent?.trim());
 const input = (label: string) =>
   screen.getByLabelText(label) as HTMLInputElement;
 const advance = async (age: number, elapsed = age) => {
   vi.mocked(Date.now).mockReturnValue(FIXTURE_NOW + age);
   await act(() => vi.advanceTimersByTimeAsync(elapsed));
 };
-const near = () => screen.getByLabelText("Near") as HTMLSelectElement;
+const near = () =>
+  screen.getByRole("combobox", { name: "Near" }) as HTMLSelectElement;
 const chooseNear = (value: string) =>
   fireEvent.change(near(), { target: { value } });
 const getLocation = () => {
@@ -96,7 +99,12 @@ it("loads the planner on arrival and retains a published summary on failure", as
   const published =
     '<p>Data as of <time datetime="2026-06-15T06:00:00Z">2026-06-15T06:00:00Z</time></p><ul><li>Published Ben Vorlich</li></ul>';
   mount(<HikesPage published={published} />);
-  await screen.findByRole("button", { name: "Retry data" });
+  const retry = await screen.findByRole("button", { name: "Retry data" });
+  const attempts = fetch.mock.calls.length;
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(fetch.mock.calls.length).toBeGreaterThan(attempts),
+  );
   expect(screen.getByText("Published Ben Vorlich")).toBeTruthy();
   expect(document.body.textContent).not.toContain("unavailable");
 });
@@ -113,6 +121,7 @@ it("opens a shared page link without a click, restores its walk and filters, sho
   expect(screen.getByRole("columnheader", { name: "Rain" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Mon 15 Jun" })).toBeTruthy();
   expect(near().value).toBe("loch-lomond");
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
   expect(input("Max duration (h)").value).toBe("6");
   expect(container.querySelector("[style]")).toBeNull();
   expect(
@@ -123,6 +132,7 @@ it("opens a shared page link without a click, restores its walk and filters, sho
     ).violations,
   ).toEqual([]);
   fireEvent.change(input("Max ascent (m)"), { target: { value: "100" } });
+  fireEvent.blur(input("Max ascent (m)"));
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByText(/No walks match/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Reset" }));
@@ -183,7 +193,7 @@ it.each(["denied", "missing"])(
     mount();
     if (location) act(() => location.fail());
     await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toContain(
+      expect(activeAlerts()[0]?.textContent).toContain(
         mode === "denied"
           ? "Location permission denied"
           : "Geolocation not available",
@@ -192,7 +202,7 @@ it.each(["denied", "missing"])(
     expect(near().value).toBe("");
     expect(new URLSearchParams(window.location.search).has("near")).toBe(false);
     chooseNear("loch-lomond");
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(activeAlerts()).toEqual([]);
   },
 );
 
@@ -201,6 +211,7 @@ it("loads shared filters alone and restores a shared query on browser navigation
   visit("?near=loch-lomond&dmax=6");
   mount(<HikesPage />);
   await screen.findByRole("button", { name: FIXTURE_WALK.name });
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
   expect(input("Max duration (h)").value).toBe("6");
   act(() => {
     visit(`?walk=${FIXTURE_WALK.id}`);
@@ -276,7 +287,7 @@ it("ignores a location callback after the reader changes region", async () => {
   });
   expect(near().value).toBe("loch-lomond");
   expect(button()).toBeTruthy();
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(activeAlerts()).toEqual([]);
 });
 it("marks a missed site refresh stale after 90 minutes without marking normal weather stale", async () => {
   mockData();
@@ -286,7 +297,8 @@ it("marks a missed site refresh stale after 90 minutes without marking normal we
   });
   await advance(SNAPSHOT_STALE_MS);
   // The warning is where the reader sees it, and the details keep the line.
-  expect(screen.getByRole("alert").textContent).toMatch(/Stale site snapshot/);
+  expect(activeAlerts()[0]?.textContent).toMatch(/Stale site snapshot/);
+  fireEvent.click(screen.getByRole("button", { name: "Data freshness" }));
   expect(screen.getAllByText(/Stale site snapshot/)).toHaveLength(2);
   expect(screen.queryByText(/Stale forecast/)).toBeNull();
   expect(button()).toBeTruthy();
@@ -298,13 +310,14 @@ it("keeps on-schedule data quiet: one summary line, no per-walk timestamps", asy
     mount();
   });
   expect(button()).toBeTruthy();
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(activeAlerts()).toEqual([]);
   const summary = document.querySelector(".hikes-summary")!;
   expect(summary.textContent).toMatch(/^1 walk · 1 viable today · updated /);
   // The walk row carries its numbers and nothing about forecast age.
   const row = document.querySelector(".hikes-results li")!;
   expect(row.textContent).not.toMatch(/Forecast|T\d\d:\d\d/);
   // The detail is still one click away, in readable UK time.
+  fireEvent.click(screen.getByRole("button", { name: "Data freshness" }));
   const details = document.querySelector(".hikes-freshness")!;
   expect(details.textContent).toContain("Forecast refreshes every 2 hours");
   expect(details.textContent).not.toMatch(/\d{4}-\d\d-\d\dT/);
@@ -345,3 +358,42 @@ it.each([
     expect(screen.getByText("Published Ben Vorlich")).toBeTruthy();
   },
 );
+
+it("retries a failed map import", async () => {
+  vi.doMock("./map", () => {
+    throw new Error("offline");
+  });
+  try {
+    mockData();
+    mount();
+    const retry = await screen.findByRole("button", { name: "Retry map" });
+    vi.doMock("./map", () => ({ HikesMap: () => <div>Recovered map</div> }));
+    fireEvent.click(retry);
+    expect(await screen.findByText("Recovered map")).toBeTruthy();
+  } finally {
+    vi.doUnmock("./map");
+  }
+});
+
+it("toggles the day, results and selected walk from their controls", async () => {
+  mockData();
+  mount();
+  const walk = await screen.findByRole("button", { name: FIXTURE_WALK.name });
+  fireEvent.click(walk);
+  expect(new URLSearchParams(location.search).get("walk")).toBe(
+    FIXTURE_WALK.id,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Close walk card" }));
+  expect(new URLSearchParams(location.search).has("walk")).toBe(false);
+  const day = screen.getByRole("button", { name: "Mon 15 Jun" });
+  fireEvent.click(day);
+  expect(day.getAttribute("aria-pressed")).toBe("true");
+  expect(new URLSearchParams(location.search).get("day")).toBe("2026-06-15");
+  fireEvent.click(day);
+  expect(new URLSearchParams(location.search).has("day")).toBe(false);
+  const results = screen.getByRole("button", {
+    name: /Walks with a weather window/,
+  });
+  fireEvent.click(results);
+  expect(results.getAttribute("aria-expanded")).toBe("false");
+});
