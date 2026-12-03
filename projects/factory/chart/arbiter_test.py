@@ -244,6 +244,8 @@ def test_the_arbiter_actor_lists_only_its_model():
 
 
 def test_render_refuses_unsafe_values():
+    # Empty passes the schema pattern, so the template guard refuses it.
+    _fails("arbiter.harnessImage=", match="arbiter.harnessImage: set a digest-pinned")
     _fails("arbiter.harnessImage=ghcr.io/x/claude:latest", match="arbiter.harnessImage")
     _fails(match=f"arbiter: add namespace {_NS}", watch=False)
     out = _helm("arbiter.effort=extreme")
@@ -314,3 +316,14 @@ def test_workers_ai_opt_in_adds_one_destination_and_one_readable_secret():
         ("OnePasswordItem", _NS),
         ("Role", _NS),
     ]
+
+
+def test_an_exact_subject_key_cannot_widen_the_atespace():
+    # The broker prefers an exact subject key to the session-* entry.
+    exact = "actor/{}/session-x".format(_NS)
+    for models in (["claude-sonnet-5-5"], [_MODEL, "claude-sonnet-5-5"], []):
+        _fails(
+            match=f"{exact} must list only {_MODEL}",
+            allowlist={**_base(), _SUBJECT: [_MODEL], exact: models},
+        )
+    _render(allowlist={**_base(), _SUBJECT: [_MODEL], exact: [_MODEL]})

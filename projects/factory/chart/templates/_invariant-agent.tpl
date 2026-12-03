@@ -12,11 +12,11 @@ the broker must admit only `model` for this atespace. Its egress is the relay
 and github.com with no credential, so it reads the public repository and can
 push nothing. It holds no GitHub or itsaplan token and no MCP server.
 
-values.workersAI adds the Workers AI route for Clef and Clairic, in the shape
-of intsecAudit.workersAI (HOME-1458): the token item, EgressPolicy
-`workers-ai`, and a Role that lets Substrate's credential provider read only
-that Secret. The egress gateway injects the token; the sandbox holds a
-placeholder.
+values.workersAI adds the Workers AI route for Clef and Clairic, as
+intsecAudit.workersAI does (HOME-1458): the token item and EgressPolicy
+`workers-ai` (factory.workersAIEgress), and a Role that lets Substrate's
+credential provider read only that Secret. The egress gateway injects the
+token; the sandbox holds a placeholder.
 */}}
 {{- define "factory.invariantAgent" -}}
 {{- $ := .root }}
@@ -33,14 +33,21 @@ placeholder.
 {{- if not (regexMatch "@sha256:[0-9a-f]{64}$" ($v.harnessImage | default "")) }}
 {{- fail (printf "%s.harnessImage: set a digest-pinned Claude harness image" .key) }}
 {{- end }}
-{{- /* This actor's allowlist entry is its own, with its one model. */}}
+{{- /*
+Each allowlist entry of this atespace lists its one model. The broker prefers
+an exact subject key to the session-* entry (broker/relay/claude.go,
+allowedModels), so the rule covers every actor/<namespace>/ key.
+*/}}
 {{- $subject := printf "actor/%s/session-*" $ns }}
 {{- $allowlist := $.Values.broker.claude.modelAllowlist | default dict }}
 {{- if not (hasKey $allowlist $subject) }}
 {{- fail (printf "%s: add %s with %s to broker.claude.modelAllowlist" .key $subject $v.model) }}
 {{- end }}
-{{- if ne (toJson (index $allowlist $subject)) (toJson (list $v.model)) }}
-{{- fail (printf "%s: broker.claude.modelAllowlist %s must list only %s" .key $subject $v.model) }}
+{{- $key := .key }}
+{{- range $entry, $models := $allowlist }}
+{{- if and (hasPrefix (printf "actor/%s/" $ns) $entry) (ne (toJson $models) (toJson (list $v.model))) }}
+{{- fail (printf "%s: broker.claude.modelAllowlist %s must list only %s" $key $entry $v.model) }}
+{{- end }}
 {{- end }}
 ---
 # Kept: deleting it would take the WorkerPool and the session snapshots.
@@ -165,45 +172,7 @@ spec:
   destinations:
     - origin: https://github.com
 {{- if $v.workersAI }}
----
-# The Workers AI token for Clef and Clairic calls (HOME-926). The label lets
-# Substrate's credential provider inject its `api-token` field at the egress
-# gateway; no pod mounts the Secret. The item is in the vault that holds the
-# image pull secret.
-apiVersion: onepassword.com/v1
-kind: OnePasswordItem
-metadata:
-  name: factory-workers-ai
-  namespace: {{ $ns }}
-  labels:
-    {{- include "factory.labels" $ | nindent 4 }}
-    substrate.ate.dev/injectable: "true"
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-spec:
-  itemPath: {{ printf "%s/factory-workers-ai" (dir $.Values.imagePullSecret.itemPath) | quote }}
----
-# The gateway refuses every request to this origin except a POST to a Clef or
-# Clairic run path
-# (projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml).
-apiVersion: api.kagent.dev/v1alpha3
-kind: EgressPolicy
-metadata:
-  name: workers-ai
-  namespace: {{ $ns }}
-  labels:
-    {{- include "factory.labels" $ | nindent 4 }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "2"
-spec:
-  destinations:
-    - origin: https://api.cloudflare.com
-      authentication:
-        header: Authorization
-        prefix: "Bearer "
-        secretKeyRef:
-          name: factory-workers-ai
-          key: api-token
+{{ include "factory.workersAIEgress" (dict "root" $ "namespace" $ns "granted" true) }}
 {{- if $.Values.substrate.credentialProvider.secretReaderBinding }}
 ---
 # Substrate's credential provider reads this one Secret, to inject it at the

@@ -254,6 +254,8 @@ def test_the_fable_model_is_allowlisted_for_the_fable_actor_only():
 
 
 def test_render_refuses_unsafe_values():
+    # Empty passes the schema pattern, so the template guard refuses it.
+    _fails("fable.harnessImage=", match="fable.harnessImage: set a digest-pinned")
     _fails("fable.harnessImage=ghcr.io/x/claude:latest", match="fable.harnessImage")
     _fails(match=f"fable: add namespace {_NS}", watch=False)
     # The schema admits only the documented keys.
@@ -367,3 +369,14 @@ def test_mythos_stays_with_the_audit_actor_when_both_agents_are_on():
             _EXPLORER: ["claude-opus-5-5", mythos],
         },
     )
+
+
+def test_an_exact_subject_key_cannot_widen_the_atespace():
+    # The broker prefers an exact subject key to the session-* entry.
+    exact = "actor/{}/session-x".format(_NS)
+    for models in (["claude-sonnet-5-5"], [_MODEL, "claude-sonnet-5-5"], []):
+        _fails(
+            match=f"{exact} must list only {_MODEL}",
+            allowlist={**_base(), _SUBJECT: [_MODEL], exact: models},
+        )
+    _render(allowlist={**_base(), _SUBJECT: [_MODEL], exact: [_MODEL]})

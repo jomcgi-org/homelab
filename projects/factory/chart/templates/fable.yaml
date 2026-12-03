@@ -8,10 +8,9 @@ Fable model allowlist entry for that actor only.
 {{- $f := .Values.fable }}
 {{- if $f.enabled }}
 {{- $ns := include "factory.fableNamespace" . }}
-{{- /* The Fable model is for this actor only: no other entry lists it. */}}
-{{- $subject := printf "actor/%s/session-*" $ns }}
+{{- /* The Fable model is for this atespace only: no other atespace's entry lists it. */}}
 {{- range $key, $models := (.Values.broker.claude.modelAllowlist | default dict) }}
-{{- if and (ne $key $subject) (has $f.model $models) }}
+{{- if and (not (hasPrefix (printf "actor/%s/" $ns) $key)) (has $f.model $models) }}
 {{- fail (printf "fable: %s is for the Fable actor only; remove it from broker.claude.modelAllowlist %s" $f.model $key) }}
 {{- end }}
 {{- end }}
