@@ -23,6 +23,13 @@ _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
 )
+_SUBSTRATE_EGRESS_CONFIG = Path(
+    os.environ.get(
+        "SUBSTRATE_EGRESS_CONFIG",
+        _CHART_DIR.parents[2]
+        / "projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml",
+    )
+)
 _SUBSTRATE_NETWORK_POLICY = Path(
     os.environ.get(
         "SUBSTRATE_NETWORK_POLICY",
@@ -1076,7 +1083,9 @@ def test_binding_relays_through_the_broker_with_an_actor_jwt() -> None:
 
 
 def test_binding_workspace_holds_only_placeholders() -> None:
-    docs = _render()
+    # The guarded origin's placeholders are reviewer_test.py's
+    # test_a_mandoline_coding_binding_requires_guarded_push.
+    docs = _render(["repositories[0].guardedPush=false"])
     ns = "factory-r-homelab"
     env = {
         e["name"]: e["value"] for e in _in(docs, "Harness", ns, "codex")["spec"]["env"]
@@ -1115,6 +1124,16 @@ def test_egress_gateway_admits_every_rendered_egress_origin() -> None:
         if {"port": "443", "protocol": "TCP"}
         in [p for t in rule.get("toPorts", []) for p in t["ports"]]
         for fqdn in rule.get("toFQDNs", [])
+    }
+    # In-cluster origins, such as the push receiver, take a gateway route
+    # with the same hostname instead of an FQDN rule.
+    config = yaml.safe_load(_SUBSTRATE_EGRESS_CONFIG.read_text())
+    allowed |= {
+        host
+        for bind in config.get("binds", [])
+        for listener in bind.get("listeners", [])
+        for route in listener.get("routes", [])
+        for host in route.get("hostnames", [])
     }
     origins = {
         dest["origin"]

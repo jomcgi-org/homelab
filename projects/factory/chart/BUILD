@@ -109,6 +109,7 @@ py_test(
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
+        "//projects/home-cluster/platform/substrate/resources:atenet-egress-config.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
@@ -120,6 +121,7 @@ py_test(
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "SUBSTRATE_EGRESS_CONFIG": "$(rootpath //projects/home-cluster/platform/substrate/resources:atenet-egress-config.yaml)",
         "SUBSTRATE_NETWORK_POLICY": "$(rootpath //projects/home-cluster/platform/substrate/resources:network-policy.yaml)",
     },
     deps = [

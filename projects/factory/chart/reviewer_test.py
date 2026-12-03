@@ -976,7 +976,13 @@ def test_a_coding_binding_takes_its_own_harness_image() -> None:
             "pushGuard.indexSHA256=" + "a" * 64,
         ],
     ):
-        docs = _render(["repositories[0].harnessImage=" + image] + receiver)
+        docs = _render(
+            [
+                "repositories[0].harnessImage=" + image,
+                "repositories[0].guardedPush=false",
+            ]
+            + receiver
+        )
         harness = _in(docs, "Harness", "factory-r-homelab", "codex")
         assert harness["spec"]["workload"] == {"image": image}
         policy = _in(docs, "EgressPolicy", "factory-r-homelab", "github-git")
@@ -988,7 +994,12 @@ def test_a_coding_binding_takes_its_own_harness_image() -> None:
 def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     image = "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:" + "e" * 64
     with pytest.raises(RuntimeError, match="require guardedPush"):
-        _render(["repositories[0].harnessImage=" + image])
+        _render(
+            [
+                "repositories[0].harnessImage=" + image,
+                "repositories[0].guardedPush=false",
+            ]
+        )
     with pytest.raises(RuntimeError, match="require the private receiver"):
         _render(["repositories[0].guardedPush=true", "pushGuard.enabled=false"])
     index = "a" * 64
@@ -1382,6 +1393,8 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
     )
     off = _render(
         [
+            # The receiver needs Cilium; this render turns both off.
+            "repositories[0].guardedPush=false",
             "networkPolicy.cilium=false",
             "connector.triageDigestWebhook.enabled=false",
             "pushGuard.enabled=false",
@@ -1560,6 +1573,7 @@ def test_long_default_namespace_requires_an_explicit_review_namespace() -> None:
         "repositories[0].agent=codex",
         f"kagent.rbac.namespaces={{kagent,{coding_namespace},short-review}}",
         "pushGuard.enabled=false",
+        "repositories[0].guardedPush=false",
     ]
     with pytest.raises(RuntimeError, match="at most 63 characters"):
         _render(overrides)
