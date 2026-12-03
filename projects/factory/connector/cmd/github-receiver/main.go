@@ -213,7 +213,9 @@ func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFu
 			w.WriteHeader(400)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		// A save that GitHub stops waiting for still commits: GitHub does
+		// not retry, and the receipt makes a redelivery a no-op.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 		defer cancel()
 		if save(ctx, source, id, p.Repository.ID, kind, f) != nil {
 			w.WriteHeader(503)
@@ -313,9 +315,9 @@ func main() {
 	if err != nil {
 		log.Fatal("database configuration failed")
 	}
-	// Saves serialize on one advisory lock; spare connections let a burst
-	// queue there instead of in the HTTP handlers.
-	db.SetMaxOpenConns(16)
+	// Saves serialize on one advisory lock, so a few connections serve a
+	// burst. The factory_webhook role allows 18: 3 for each of up to 6 pods.
+	db.SetMaxOpenConns(3)
 	server := http.Server{Addr: ":8080", Handler: receiver(secret, repos, store(db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
