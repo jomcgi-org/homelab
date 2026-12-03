@@ -752,6 +752,9 @@ func quotaHandler(read func() quota.View) http.Handler {
 		view := read()
 		until := quotaReset(view)
 		var out QuotaStatus
+		if view.Provider == ClaudeQuotaProvider && view.Observed && view.Status == "rejected" && len(view.Windows) == 0 {
+			out.Exhausted = true
+		}
 		if !until.IsZero() {
 			out.Exhausted, out.ResetsAt = true, until.UTC().Format(time.RFC3339)
 		}
