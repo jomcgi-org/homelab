@@ -712,6 +712,10 @@ func (c *Client) PullRequestHeadsPage(ctx context.Context, repo string, number i
 			return nil, err
 		}
 		h.Heads = append(page.Heads, h.Heads...) // The chunk is older than the heads read before it.
+		if events == 0 && read > 0 {
+			// An empty older chunk adds nothing: keep the oldest cursor read.
+			return h, nil
+		}
 		h.StartCursor, h.Truncated = page.StartCursor, page.Truncated
 		read += events
 		// A short chunk or a chunk with no cursor ends the read as it is.
