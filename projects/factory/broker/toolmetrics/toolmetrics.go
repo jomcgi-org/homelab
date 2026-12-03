@@ -1,0 +1,122 @@
+// Package toolmetrics counts agents' Mandoline calls (HOME-1461). The
+// wrapper in each actor pod posts one enum-only event per call; actor pods
+// never send OTLP (HOME-544-1).
+package toolmetrics
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/broker/auth"
+	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// Verifier checks an actor JWT.
+type Verifier interface {
+	Verify(context.Context, string) (actorjwt.Identity, error)
+}
+
+// Metrics are the Mandoline families. Every label value comes from an enum
+// in the telemetry package.
+type Metrics struct {
+	Calls        *prometheus.CounterVec
+	Duration     *prometheus.HistogramVec
+	StdoutBytes  *prometheus.HistogramVec
+	EmptyResults *prometheus.CounterVec
+	Rejected     *prometheus.CounterVec
+}
+
+func NewMetrics() *Metrics {
+	m := &Metrics{
+		Calls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_mandoline_calls_total", Help: "Agents' Mandoline calls by role, subcommand, outcome and target language.",
+		}, []string{"role", "subcommand", "outcome", "lang"}),
+		Duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "factory_mandoline_duration_seconds", Help: "Mandoline call wall-clock time.",
+			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600},
+		}, []string{"role", "subcommand"}),
+		StdoutBytes: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "factory_mandoline_stdout_bytes", Help: "Mandoline call output size in bytes.",
+			Buckets: prometheus.ExponentialBuckets(64, 4, 10), // 64 B to 16 MiB
+		}, []string{"role", "subcommand"}),
+		EmptyResults: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_mandoline_empty_results_total", Help: "Successful Mandoline calls that found nothing.",
+		}, []string{"role", "subcommand", "lang"}),
+		Rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_mandoline_telemetry_rejected_total", Help: "Rejected Mandoline telemetry posts by reason.",
+		}, []string{"reason"}),
+	}
+	for _, reason := range rejectReasons {
+		m.Rejected.WithLabelValues(reason)
+	}
+	return m
+}
+
+var rejectReasons = []string{"method", "token", "busy", "actor", "body", "enum"}
+
+func (m *Metrics) Register(r prometheus.Registerer) {
+	r.MustRegister(m.Calls, m.Duration, m.StdoutBytes, m.EmptyResults, m.Rejected)
+}
+
+// Handler serves POST telemetry.Path. It answers 204 for a counted event.
+func Handler(verifier Verifier, m *Metrics) http.Handler {
+	active := make(chan struct{}, 32)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reject := func(status int, reason string) {
+			m.Rejected.WithLabelValues(reason).Inc()
+			http.Error(w, http.StatusText(status), status)
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			reject(http.StatusMethodNotAllowed, "method")
+			return
+		}
+		raw, ok := auth.ActorToken(r)
+		if !ok {
+			reject(http.StatusUnauthorized, "token")
+			return
+		}
+		select {
+		case active <- struct{}{}:
+			defer func() { <-active }()
+		default:
+			reject(http.StatusServiceUnavailable, "busy")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if _, err := verifier.Verify(ctx, raw); err != nil {
+			reject(http.StatusUnauthorized, "actor")
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, telemetry.MaxBytes+1))
+		if err != nil || len(body) > telemetry.MaxBytes || r.URL.RawQuery != "" {
+			reject(http.StatusBadRequest, "body")
+			return
+		}
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.DisallowUnknownFields()
+		var e telemetry.Event
+		if decoder.Decode(&e) != nil || decoder.Decode(new(any)) != io.EOF {
+			reject(http.StatusBadRequest, "body")
+			return
+		}
+		if e.Validate() != nil {
+			reject(http.StatusBadRequest, "enum")
+			return
+		}
+		m.Calls.WithLabelValues(e.Role, e.Subcommand, e.Outcome, e.Lang).Inc()
+		m.Duration.WithLabelValues(e.Role, e.Subcommand).Observe(float64(e.DurationMS) / 1000)
+		m.StdoutBytes.WithLabelValues(e.Role, e.Subcommand).Observe(float64(e.StdoutBytes))
+		if e.EmptyResult {
+			m.EmptyResults.WithLabelValues(e.Role, e.Subcommand, e.Lang).Inc()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+}

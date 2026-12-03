@@ -5,24 +5,21 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
 )
 
-// Commands of the pinned Mandoline CLI (`mandoline agent-context`). A
+// Commands of the pinned Mandoline CLI, shared with the broker. A
 // subcommand outside this set is recorded as "unknown".
-var commands = map[string]bool{
-	"agent-context": true, "ast": true, "audit": true, "cache": true, "completions": true,
-	"config": true, "control-deps": true, "dataflow": true, "debug": true, "deps": true,
-	"diff": true, "edit-file": true, "explore": true, "export": true, "feedback": true,
-	"find": true, "goto": true, "help": true, "hir-dump": true, "identify": true,
-	"image": true, "impact": true, "install-skill": true, "login": true, "logout": true,
-	"lsp": true, "mcp": true, "memsafety": true, "mir-dump": true, "note": true,
-	"outline": true, "output-schema": true, "pack": true, "points-to": true, "profile": true,
-	"query": true, "reach": true, "reduce": true, "reindex": true, "rml": true, "run": true,
-	"server": true, "slice": true, "summarize": true, "supplychain": true, "surface": true,
-	"taint": true, "whoami": true,
-	// Wrapper names for the version and help flags without a subcommand.
-	"version": true,
-}
+var commands = func() map[string]bool {
+	m := map[string]bool{}
+	for _, name := range telemetry.Subcommands {
+		if name != "unknown" {
+			m[name] = true
+		}
+	}
+	return m
+}()
 
 // Global options that take a separate value. The parser skips that value
 // when it looks for the subcommand.
