@@ -138,18 +138,24 @@ const (
 
 // redactStalePlannerSnapshots redacts again the planner snapshots that name
 // an issue whose withheld flag changed (HOME-1169).
+// A run that fails is deferred (HOME-1408) and reported; the sweep goes on
+// with the others.
 func (e *Engine) redactStalePlannerSnapshots(ctx context.Context) error {
 	start := time.Now()
+	var errs []error
 	for time.Since(start) < redactBudget {
 		n, err := e.st.RedactStalePlannerSnapshots(ctx, redactBatch)
 		if err != nil {
-			return fmt.Errorf("redact planner snapshots: %w", err)
+			errs = append(errs, fmt.Errorf("redact planner snapshots: %w", err))
+			if ctx.Err() != nil {
+				break
+			}
 		}
 		if n < redactBatch {
-			return nil
+			break
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // recordWithheld keeps each issue's storyboard withheld flag current for

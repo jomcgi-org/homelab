@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -83,12 +86,68 @@ func (s *Store) WithholdAbsentIssues(ctx context.Context, tx *sql.Tx, keys []str
 	return err
 }
 
-// RedactStalePlannerSnapshots redacts up to batch planner snapshots again
-// whose issues' withheld flags changed, and returns how many. It runs
-// outside the writer's transaction: each call is its own short
-// transaction, and concurrent calls skip each other's rows.
+// PlannerRedactTimeout bounds one run's redaction (HOME-1408). A run with
+// 600 open issues takes 30 to 100 ms.
+var PlannerRedactTimeout = 5 * time.Second
+
+// PlannerRedactRetry is how long a run whose redaction failed waits before
+// the sweep tries it again; the other stale runs go first meanwhile.
+const PlannerRedactRetry = 15 * time.Minute
+
+// RedactStalePlannerSnapshots redacts up to batch due planner snapshots
+// again whose issues' withheld flags changed (HOME-1169, HOME-1408), and
+// returns how many runs it tried. Each run is its own short transaction
+// with a statement timeout, outside the writer's transaction, and takes
+// the planner_run row lock before the snapshot's. A run that fails is
+// deferred for PlannerRedactRetry and its error returned; the rest go on.
 func (s *Store) RedactStalePlannerSnapshots(ctx context.Context, batch int) (int, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT public.factory_reader_redact_stale($1)`, batch).Scan(&n)
-	return n, err
+	rows, err := s.DB.QueryContext(ctx, `SELECT public.factory_reader_stale_runs($1)`, batch)
+	if err != nil {
+		return 0, err
+	}
+	var runs []string
+	for rows.Next() {
+		var run string
+		if err := rows.Scan(&run); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		runs = append(runs, run)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var errs []error
+	for _, run := range runs {
+		if err := s.redactPlannerRun(ctx, run); err != nil {
+			if ctx.Err() != nil {
+				return len(runs), ctx.Err()
+			}
+			errs = append(errs, fmt.Errorf("planner run %s: %w", run, err))
+			if _, err := s.DB.ExecContext(ctx, `UPDATE factory_private.planner_snapshot
+				SET redact_after = now() + make_interval(secs => $2) WHERE run_id = $1`,
+				run, PlannerRedactRetry.Seconds()); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return len(runs), errors.Join(errs...)
+}
+
+func (s *Store) redactPlannerRun(ctx context.Context, run string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, PlannerRedactTimeout.Milliseconds())); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT public.factory_reader_redact_run($1)`, run); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
