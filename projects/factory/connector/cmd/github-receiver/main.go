@@ -59,8 +59,9 @@ type (
 		Suite               check `json:"check_suite"`
 		ID                  int64
 		SHA, Context, State string
-		Creator             struct{ Login string }
-		Group               struct {
+		// A status event has no creator field; its sender is the status creator.
+		Sender struct{ Login string }
+		Group  struct {
 			Head string `json:"head_sha"`
 			Base string `json:"base_ref"`
 		} `json:"merge_group"`
@@ -113,10 +114,10 @@ func project(kind string, p payload) (fact, bool) {
 			f.version = t.UnixMicro()
 		}
 	case "status":
-		if !sha.MatchString(p.SHA) || p.Context == "" || p.Creator.Login == "" || p.State == "" || p.ID <= 0 {
+		if !sha.MatchString(p.SHA) || p.Context == "" || p.Sender.Login == "" || p.State == "" || p.ID <= 0 {
 			return f, false
 		}
-		f = fact{key: []any{p.SHA, p.Context, p.Creator.Login}, data: map[string]any{"state": p.State, "id": p.ID}, version: p.ID}
+		f = fact{key: []any{p.SHA, p.Context, p.Sender.Login}, data: map[string]any{"state": p.State, "id": p.ID}, version: p.ID}
 	case "merge_group":
 		if !sha.MatchString(p.Group.Head) || p.Group.Base == "" || (p.Action != "checks_requested" && p.Action != "destroyed") {
 			return f, false
