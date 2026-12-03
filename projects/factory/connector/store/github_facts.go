@@ -8,6 +8,14 @@ import (
 	"github.com/lib/pq"
 )
 
+// RepollSoon makes a PR's delivery poll due gap after now, for a state that
+// no GitHub webhook announces, such as mergeability still being computed.
+func (s *Store) RepollSoon(ctx context.Context, prID int64, now time.Time, reviewPoll, gap time.Duration) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE pull_request SET polled_at = LEAST(polled_at, $2) WHERE id = $1`,
+		prID, now.Add(gap-reviewPoll))
+	return err
+}
+
 // GitHubFactsWoken reports one WakeFromGitHubFacts call.
 type GitHubFactsWoken struct {
 	Facts    int         // facts read above the checkpoint

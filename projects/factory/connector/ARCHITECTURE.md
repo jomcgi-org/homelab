@@ -220,8 +220,9 @@ sequenceDiagram
     C->>G: Poll current head for checks and review
 ```
 
-**Review.** Poll each owned PR every `reviewPoll` (120 s in the homelab
-deploy; no public webhook): GraphQL for the PR, reviews and threads, and
+**Review.** Poll each owned PR when a GitHub webhook fact names it (at most
+once per 15 s) and every `reviewPoll` (10 min in the homelab deploy) to
+reconcile missed deliveries: GraphQL for the PR, reviews and threads, and
 conditional REST reads (a 304 is free) of the head's check runs and statuses.
 Delivery and status share the installation cooldown, per REST and GraphQL
 limit, and honor `Retry-After`. Each GitHub response is logged with its
