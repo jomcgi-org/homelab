@@ -58,7 +58,7 @@ func TestUnusedEventsStoreNothing(t *testing.T) {
 		kind, signature string
 		status          int
 	}{
-		{"ping", signed, 204}, {"issues", signed, 204}, {"workflow_job", signed, 204}, {"issues", "", 401},
+		{"ping", signed, 204}, {"issues", signed, 204}, {"workflow_job", signed, 204}, {"issues", "", 401}, {"issue_comment", signed, 204},
 	} {
 		t.Run(test.kind+test.signature, func(t *testing.T) {
 			calls := 0
@@ -159,6 +159,11 @@ func TestCommittedState(t *testing.T) {
 	if v, s, n := read(); v <= first || s != "failure" || n != 4 {
 		t.Fatal(v, s, n)
 	}
+	// Consumers measure event-to-action time from the last change.
+	var fresh bool
+	if err := owner.QueryRow("SELECT received_at > now() - interval '1 minute' FROM github_fact").Scan(&fresh); err != nil || !fresh {
+		t.Fatal("received_at not set", err)
+	}
 }
 
 func TestEventKeys(t *testing.T) {
@@ -171,6 +176,7 @@ func TestEventKeys(t *testing.T) {
 		{"status", `{"sha":"HEAD","id":5,"context":"ci","sender":{"login":"builder"},"state":"pending"}`, `["HEAD","ci","builder"]`},
 		{"merge_group", `{"action":"destroyed","merge_group":{"base_ref":"refs/heads/main","head_sha":"HEAD"}}`, `["HEAD"]`},
 		{"push", `{"ref":"refs/heads/main","before":"HEAD","after":"HEAD"}`, `["refs/heads/main"]`},
+		{"issue_comment", `{"action":"created","issue":{"number":3,"pull_request":{}},"comment":{"id":4,"user":{"login":"jomcgi"},"updated_at":"2026-11-01T12:30:00Z"}}`, `[3,4]`},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			var p payload
@@ -267,5 +273,38 @@ func TestBurstIsStored(t *testing.T) {
 	}
 	if stored != burst || peak < 4 {
 		t.Fatalf("stored %d of %d, peak concurrency %d", stored, burst, peak)
+	}
+}
+
+// Consumers act on the fields that gate a review, so a change to any of them
+// must change the stored fact.
+func TestGatingFields(t *testing.T) {
+	const head = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	read := func(kind, body string) map[string]any {
+		t.Helper()
+		var p payload
+		if err := json.Unmarshal([]byte(strings.ReplaceAll(body, "HEAD", head)), &p); err != nil {
+			t.Fatal(err)
+		}
+		f, ok := project(kind, p)
+		if !ok {
+			t.Fatalf("%s not projected", kind)
+		}
+		b, _ := json.Marshal(f.data)
+		var out map[string]any
+		_ = json.Unmarshal(b, &out)
+		return out
+	}
+	pr := read("pull_request", `{"pull_request":{"number":3,"state":"open","draft":true,"labels":[{"name":"needs-human"},{"name":"bug"}],"head":{"sha":"HEAD"},"base":{"ref":"main"},"updated_at":"2026-11-01T12:30:00Z"}}`)
+	if fmt.Sprint(pr["labels"]) != "[bug needs-human]" || pr["draft"] != true {
+		t.Fatalf("pull_request fact = %v", pr)
+	}
+	group := read("merge_group", `{"action":"checks_requested","merge_group":{"base_ref":"refs/heads/main","head_sha":"HEAD","head_ref":"refs/heads/gh-readonly-queue/main/pr-9316-HEAD"}}`)
+	if group["pr"] != float64(9316) {
+		t.Fatalf("merge_group fact = %v", group)
+	}
+	gone := read("issue_comment", `{"action":"deleted","issue":{"number":3,"pull_request":{}},"comment":{"id":4,"user":{"login":"jomcgi"},"updated_at":"2026-11-01T12:30:00Z"}}`)
+	if gone["deleted"] != true || gone["author"] != "jomcgi" {
+		t.Fatalf("issue_comment fact = %v", gone)
 	}
 }
