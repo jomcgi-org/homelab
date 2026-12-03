@@ -75,12 +75,23 @@ def summarize(rows, rates, source, unassigned):
 
 
 def compare(quota, rates, factory, t3):
+    start = quota.get("start_at")
     reset = quota["reset_at"]
-    if type(reset) is not int or not 0 < reset <= time.time():
+    if (
+        type(start) is not int
+        or type(reset) is not int
+        or not 0 <= start < reset <= time.time()
+    ):
         raise ValueError("expected a completed reset window")
+    if factory is not None and (factory.get("start_at"), factory.get("reset_at")) != (
+        start,
+        reset,
+    ):
+        raise ValueError("factory window differs from quota window")
     if rates is not None and not rates.get("version"):
         raise ValueError("rate table requires a version")
     report = dict(
+        start_at=start,
         reset_at=reset,
         provider_used_percent=quota.get("used_percent"),
         rate_version=rates["version"] if rates else None,
