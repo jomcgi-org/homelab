@@ -791,7 +791,9 @@ ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
    `snapshot-store-copy` copies golden tags, staged assets and the actors of
    other agents to the new bucket. The keys stay the same, so snapshot URIs
    stay valid. It does not copy coder and reviewer actor snapshots: those
-   suspended sessions start again.
+   suspended sessions start again. It writes `cutover/copy-done` in the new
+   bucket when it is done, and later syncs copy nothing. If the copy fails,
+   the sync fails and Substrate stays on the two-copy Garage.
 3. After two days without restore errors, open a PR that removes the copy
    Job and adds a 1-day expiry for `ate-snapshots` in the two-copy Garage.
    A later PR removes that bucket and its grant. No step deletes objects by

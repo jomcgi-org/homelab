@@ -175,7 +175,7 @@ def test_asset_job_reaches_only_garage_and_github_releases() -> None:
     assert garage["toEndpoints"] == [
         {
             "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "garage",
+                "k8s:io.kubernetes.pod.namespace": "garage-snapshots",
                 "app.kubernetes.io/name": "garage",
             }
         }

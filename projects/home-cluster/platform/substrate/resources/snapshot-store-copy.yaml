@@ -1,0 +1,138 @@
+# The cutover copy into the one-copy snapshot Garage (HOME-136,
+# projects/home-cluster/README.md, "Snapshot store").
+#
+# A PreSync hook: it runs before the sync points the snapshot sidecars at
+# TARGET, so new actors find the golden tags they start from. It copies each
+# key of SOURCE's ate-snapshots bucket that TARGET does not have, with the
+# same name, so snapshot URIs stay valid. It skips the coder and reviewer
+# actor snapshots: those sessions start again, and the copy stays small.
+# It writes MARKER in TARGET when it is done, and a later sync copies
+# nothing. If the copy fails, the sync fails and Substrate stays on SOURCE;
+# a retry copies only the keys that are missing.
+#
+# Its egress policy is in network-policy.yaml, which a sync before this one
+# applied. Remove this Job when the old bucket goes (README step 3).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: snapshot-store-copy
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        app: snapshot-store-copy
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: copy
+          image: amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+          env:
+            - name: HOME
+              value: /tmp
+            - name: AWS_REGION
+              value: garage
+            - name: BUCKET
+              value: ate-snapshots
+            # Written last in TARGET; outside every snapshot and asset prefix.
+            - name: MARKER
+              value: cutover/copy-done
+            # To copy back after a rollback, swap SOURCE and TARGET with
+            # their key Secrets.
+            - name: SOURCE
+              value: http://garage.garage.svc:3900
+            - name: SOURCE_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: SOURCE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-s3
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: TARGET
+              value: http://garage.garage-snapshots.svc:3900
+            - name: TARGET_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-rf1-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: TARGET_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-rf1-s3
+                  key: AWS_SECRET_ACCESS_KEY
+            # The worker actor prefixes garage_init.py expires
+            # (SNAPSHOT_BINDINGS): not copied.
+            - name: SKIP
+              value: >-
+                factory-r-homelab/atespaces/factory-r-homelab/actors/
+                factory-r-homelab-review/atespaces/factory-r-homelab-review/actors/
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              src() { AWS_ACCESS_KEY_ID="$SOURCE_KEY_ID" AWS_SECRET_ACCESS_KEY="$SOURCE_SECRET" aws --endpoint-url "$SOURCE" "$@"; }
+              dst() { AWS_ACCESS_KEY_ID="$TARGET_KEY_ID" AWS_SECRET_ACCESS_KEY="$TARGET_SECRET" aws --endpoint-url "$TARGET" "$@"; }
+              # A failed listing fails the Job; an empty bucket lists "None".
+              list() {
+                "$1" s3api list-objects-v2 --bucket "$BUCKET" \
+                  --query 'Contents[].[Key,Size]' --output text >"$2.raw"
+                while IFS=$'\t' read -r key size; do
+                  if [[ -n "${size:-}" ]]; then printf '%s\t%s\n' "$key" "$size"; fi
+                done <"$2.raw" >"$2"
+              }
+              # Once only: a later run would bring back actors Substrate
+              # deleted from TARGET after the cutover.
+              if dst s3api head-object --bucket "$BUCKET" --key "$MARKER" >/dev/null 2>&1; then
+                echo "$MARKER exists: the copy ran before"; exit 0
+              fi
+              list src /tmp/source.txt
+              list dst /tmp/target.txt
+              declare -A have
+              while IFS=$'\t' read -r key size; do have["$key"]=1; done </tmp/target.txt
+              copied=0 skipped=0 present=0
+              while IFS=$'\t' read -r key size <&3; do
+                for prefix in $SKIP; do
+                  case "$key" in "$prefix"*) skipped=$((skipped + 1)); continue 2 ;; esac
+                done
+                if [[ -n "${have[$key]:-}" ]]; then
+                  present=$((present + 1)); continue
+                fi
+                src s3 cp --only-show-errors "s3://$BUCKET/$key" - </dev/null |
+                  dst s3 cp --only-show-errors --expected-size "$size" - "s3://$BUCKET/$key"
+                copied=$((copied + 1))
+              done 3</tmp/source.txt
+              dst s3 cp --only-show-errors - "s3://$BUCKET/$MARKER" </dev/null
+              echo "copied $copied, already present $present, skipped $skipped worker actor objects"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

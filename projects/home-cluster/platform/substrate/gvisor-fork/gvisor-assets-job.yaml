@@ -49,7 +49,7 @@ spec:
             - name: AWS_REGION
               value: garage
             - name: AWS_ENDPOINT_URL
-              value: http://garage.garage.svc:3900
+              value: http://garage.garage-snapshots.svc:3900
             - name: BUCKET
               value: ate-snapshots
             - name: PREFIX
@@ -58,7 +58,7 @@ spec:
               value: amd64
           envFrom:
             - secretRef:
-                name: ate-snapshots-s3
+                name: ate-snapshots-rf1-s3
           command:
             - /bin/sh
             - -c
@@ -129,7 +129,7 @@ spec:
             - name: AWS_REGION
               value: garage
             - name: AWS_ENDPOINT_URL
-              value: http://garage.garage.svc:3900
+              value: http://garage.garage-snapshots.svc:3900
             - name: BUCKET
               value: ate-snapshots
             - name: PREFIX
@@ -138,7 +138,7 @@ spec:
               value: amd64
           envFrom:
             - secretRef:
-                name: ate-snapshots-s3
+                name: ate-snapshots-rf1-s3
           command:
             - /bin/sh
             - -c
@@ -207,7 +207,7 @@ spec:
               - matchName: objects.githubusercontent.com
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: garage
+            k8s:io.kubernetes.pod.namespace: garage-snapshots
             app.kubernetes.io/name: garage
       toPorts:
         - ports:

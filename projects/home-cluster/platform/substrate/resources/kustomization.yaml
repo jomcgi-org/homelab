@@ -39,6 +39,8 @@ resources:
   - api-server-config.yaml
   - snapshot-store.yaml
   - garage-snapshots.yaml
+  # The PreSync copy into the snapshot Garage at the cutover (HOME-136).
+  - snapshot-store-copy.yaml
   - sandboxconfig-microvm.yaml
   - microvm-assets.yaml
   - microvm-actor-spike.yaml
