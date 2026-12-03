@@ -3,13 +3,14 @@
 From this directory, use Python 3.9+ and private files for one shared allowance
 and one window duration. Record the previous and next provider reset instants
 in Unix seconds. Save the provider's last observed used percentage **before**
-reset and that reading's next reset in quota.json, for example
-`{"reset_at":1700000000,"used_percent":37}`. Run the comparison after reset.
+reset and both window bounds in quota.json, for example
+`{"start_at":1699395200,"reset_at":1700000000,"used_percent":37}`. Run the comparison after reset.
 
 1. Export normalized T3 turn deltas as described in [Local T3 Codex export](../token-usage.md#local-t3-codex-export).
    Run `python3 reader.py < turns.jsonl > t3.json`.
 2. On a restored private connector ledger snapshot with the model and
    service_tier migration, use the two accounting namespaces for the allowance.
+   Set START and RESET to the quota file's start_at and reset_at.
    Export calls started in the half-open window with
    `psql -XAt -v ON_ERROR_STOP=1 -v start_at="$START" -v reset_at="$RESET" -v coding="$CODING_NAMESPACE" -v review="$REVIEW_NAMESPACE" -f export.sql > factory.json`.
    Calls without completions count toward unknown usage.

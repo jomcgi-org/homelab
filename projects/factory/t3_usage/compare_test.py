@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from compare import compare
 from reader import aggregate
 
@@ -15,9 +17,13 @@ def test_completed_window():
     )
     t3 = aggregate(json.dumps(row | dict(session_kind=k)) for k in ("goal", "ordinary"))
     factory = dict(
-        aggregates=[row | dict(session_kind=k, records=1) for k in ("coding", "review")]
+        start_at=10,
+        reset_at=100,
+        aggregates=[
+            row | dict(session_kind=k, records=1) for k in ("coding", "review")
+        ],
     )
-    quota = dict(reset_at=100, used_percent=37)
+    quota = dict(start_at=10, reset_at=100, used_percent=37)
     rates = dict(version="synthetic", models={"gpt-6.2-sol": {"fast": [2, 1, 4]}})
     report = compare(quota, rates, factory, t3)
     for name, kinds in (
@@ -44,3 +50,12 @@ def test_completed_window():
     assert compare(quota, None, factory, t3)["t3"]["weighted_usage"] is None
     factory["aggregates"].append(row | dict(reset_at=101, records=1))
     assert compare(quota, rates, factory, t3)["factory"]["tokens"] == 24
+
+
+@pytest.mark.parametrize("bound", ["start_at", "reset_at"])
+def test_mismatched_factory_window(bound):
+    quota = dict(start_at=1000, reset_at=10000)
+    factory = dict(**quota, aggregates=[])
+    factory[bound] += 3600
+    with pytest.raises(ValueError, match="factory window"):
+        compare(quota, None, factory, None)
