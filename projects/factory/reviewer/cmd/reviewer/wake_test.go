@@ -211,6 +211,9 @@ func TestRestartReplaysFromTheCheckpoint(t *testing.T) {
 }
 
 func TestReplayAfterAnIncompletePass(t *testing.T) {
+	saved := unreadRetryAfter
+	unreadRetryAfter = time.Hour // only the next fact retries
+	t.Cleanup(func() { unreadRetryAfter = saved })
 	eng, st := newFakeEngine(), &memStore{}
 	r := start(t, eng, st)
 	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
@@ -220,13 +223,8 @@ func TestReplayAfterAnIncompletePass(t *testing.T) {
 	st.add("pull_request_review", []any{float64(7), "aa", float64(3)}, nil)
 	r.wake <- nil
 	waitFor(t, "a focused pass", func() bool { _, f, _ := eng.state(); return len(f) == 1 })
-	time.Sleep(2 * debounce)
-	if v := st.checkpointNow(); v != 0 {
-		t.Fatalf("an incomplete pass saved checkpoint %d", v)
-	}
-	eng.mu.Lock()
-	eng.incomplete = false
-	eng.mu.Unlock()
+	// The checkpoint moves on; PR 7 waits in memory.
+	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 1 })
 	st.add("pull_request", []any{float64(8)}, nil)
 	r.wake <- nil
 	waitFor(t, "the replay", func() bool { _, f, _ := eng.state(); return len(f) == 2 })
@@ -234,7 +232,31 @@ func TestReplayAfterAnIncompletePass(t *testing.T) {
 	if !focused[1].PRs[7] || !focused[1].PRs[8] {
 		t.Fatalf("the replay focused %+v, want PRs 7 and 8", focused[1])
 	}
-	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
+	// A PR that stays unreadable never hides newer facts.
+	waitFor(t, "the checkpoint past the new fact", func() bool { return st.checkpointNow() == 2 })
+}
+
+func TestUnreadPRsAreRetried(t *testing.T) {
+	saved := unreadRetryAfter
+	unreadRetryAfter = 20 * time.Millisecond
+	t.Cleanup(func() { unreadRetryAfter = saved })
+	eng, st := newFakeEngine(), &memStore{}
+	r := start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	eng.mu.Lock()
+	eng.incomplete = true
+	eng.mu.Unlock()
+	st.add("pull_request", []any{float64(7)}, nil)
+	r.wake <- nil
+	waitFor(t, "the first pass", func() bool { _, f, _ := eng.state(); return len(f) == 1 })
+	eng.mu.Lock()
+	eng.incomplete = false
+	eng.mu.Unlock()
+	waitFor(t, "a retry of PR 7", func() bool { _, f, _ := eng.state(); return len(f) == 2 && f[1].PRs[7] })
+	time.Sleep(100 * time.Millisecond)
+	if _, f, _ := eng.state(); len(f) != 2 {
+		t.Fatalf("a complete retry was retried again: %d passes", len(f))
+	}
 }
 
 func TestReconcileRecoversAMissedDelivery(t *testing.T) {
