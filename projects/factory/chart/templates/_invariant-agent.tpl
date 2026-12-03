@@ -1,0 +1,308 @@
+{{/* The Fable and Arbiter atespaces (docs/agents/invariant-agents.md). */}}
+{{- define "factory.fableNamespace" -}}factory-fable{{- end }}
+{{- define "factory.arbiterNamespace" -}}factory-arbiter{{- end }}
+
+{{/*
+factory.invariantAgent: one Claude Code Agent in its own namespace and
+atespace, for templates/fable.yaml and templates/arbiter.yaml. Takes root,
+key (the values key), namespace, name, description and values.
+
+Its model calls go through the broker's Claude relay with an actor JWT, and
+the broker must admit only `model` for this atespace. Its egress is the relay
+and github.com with no credential, so it reads the public repository and can
+push nothing. It holds no GitHub or itsaplan token and no MCP server.
+
+values.workersAI adds the Workers AI route for Clef and Clairic, in the shape
+of intsecAudit.workersAI (HOME-1458): the token item, EgressPolicy
+`workers-ai`, and a Role that lets Substrate's credential provider read only
+that Secret. The egress gateway injects the token; the sandbox holds a
+placeholder.
+*/}}
+{{- define "factory.invariantAgent" -}}
+{{- $ := .root }}
+{{- $v := .values }}
+{{- $ns := .namespace }}
+{{- $worker := printf "%s-worker" .name }}
+{{- $reader := printf "%s-secret-reader" $ns }}
+{{- if not (and $.Values.broker.enabled $.Values.broker.claude.enabled) }}
+{{- fail (printf "%s needs broker.enabled and broker.claude.enabled: its model calls go to the broker's Claude relay" .key) }}
+{{- end }}
+{{- if not (has $ns $.Values.kagent.rbac.namespaces) }}
+{{- fail (printf "%s: add namespace %s to kagent.rbac.namespaces so the controller watches it" .key $ns) }}
+{{- end }}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" ($v.harnessImage | default "")) }}
+{{- fail (printf "%s.harnessImage: set a digest-pinned Claude harness image" .key) }}
+{{- end }}
+{{- /* This actor's allowlist entry is its own, with its one model. */}}
+{{- $subject := printf "actor/%s/session-*" $ns }}
+{{- $allowlist := $.Values.broker.claude.modelAllowlist | default dict }}
+{{- if not (hasKey $allowlist $subject) }}
+{{- fail (printf "%s: add %s with %s to broker.claude.modelAllowlist" .key $subject $v.model) }}
+{{- end }}
+{{- if ne (toJson (index $allowlist $subject)) (toJson (list $v.model)) }}
+{{- fail (printf "%s: broker.claude.modelAllowlist %s must list only %s" .key $subject $v.model) }}
+{{- end }}
+---
+# Kept: deleting it would take the WorkerPool and the session snapshots.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+    # Substrate's worker egress policy selects worker pods only in namespaces
+    # with this label (projects/home-cluster/platform/substrate).
+    factory.jomcgi.dev/substrate-workers: "true"
+    # gVisor workers need SYS_ADMIN and no seccomp profile, which the cluster
+    # default (projects/home-cluster/nodes/pod-security.yaml) forbids.
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" $ | nindent 4 }}
+---
+# Worker pods run as this account, with no API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# One worker: one session at a time.
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+    kagent.dev/worker-pool-name: {{ .name }}
+    kagent.dev/worker-pool-namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1
+  workerImage: {{ $.Values.workers.image | quote }}
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: {{ $.Values.workers.sandboxConfig }}
+  template:
+    serviceAccountName: {{ $worker }}
+    resources:
+      {{- toYaml $v.worker.resources | nindent 6 }}
+---
+# The broker's Claude relay (HOME-232). kagent binds the base URL's x-api-key
+# header to an actor JWT for audience factory-broker; Claude Code holds only
+# a placeholder ANTHROPIC_API_KEY.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  provider: Anthropic
+  model: {{ $v.model | quote }}
+  anthropic:
+    baseUrl: {{ include "factory.brokerClaudeRelayURL" $ | quote }}
+  actorJwt:
+    audiences: [factory-broker]
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  claude: {}
+  workload:
+    image: {{ $v.harnessImage | quote }}
+  env:
+    {{- with $v.effort }}
+    # Claude Code's reasoning effort for every turn of the session.
+    - name: CLAUDE_CODE_EFFORT_LEVEL
+      value: {{ . | quote }}
+    {{- end }}
+    # No credential helper or prompt: git has no credential to send, so it
+    # reads only the public repository.
+    - name: GIT_TERMINAL_PROMPT
+      value: "0"
+    - name: GIT_CONFIG_COUNT
+      value: "1"
+    - name: GIT_CONFIG_KEY_0
+      value: credential.helper
+    - name: GIT_CONFIG_VALUE_0
+      value: ""
+  substrate:
+    workerPoolRef:
+      name: {{ .name }}
+    snapshotPolicy:
+      location: {{ printf "%s%s/" $.Values.workers.snapshotLocationPrefix $ns | quote }}
+---
+# The public repository only, with no credential.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: {{ .name }}-sources
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  destinations:
+    - origin: https://github.com
+{{- if $v.workersAI }}
+---
+# The Workers AI token for Clef and Clairic calls (HOME-926). The label lets
+# Substrate's credential provider inject its `api-token` field at the egress
+# gateway; no pod mounts the Secret. The item is in the vault that holds the
+# image pull secret.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-workers-ai
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+    substrate.ate.dev/injectable: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ printf "%s/factory-workers-ai" (dir $.Values.imagePullSecret.itemPath) | quote }}
+---
+# The gateway refuses every request to this origin except a POST to a Clef or
+# Clairic run path
+# (projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml).
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: workers-ai
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  destinations:
+    - origin: https://api.cloudflare.com
+      authentication:
+        header: Authorization
+        prefix: "Bearer "
+        secretKeyRef:
+          name: factory-workers-ai
+          key: api-token
+{{- if $.Values.substrate.credentialProvider.secretReaderBinding }}
+---
+# Substrate's credential provider reads this one Secret, to inject it at the
+# egress gateway. The namespace also needs its entry in Substrate's
+# credentialProvider.namespacePolicies.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $reader }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [factory-workers-ai]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $reader }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $reader }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.substrate.credentialProvider.serviceAccount }}
+    namespace: {{ $.Values.substrate.namespace }}
+{{- end }}
+{{- end }}
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  template:
+    inline:
+      description: {{ .description | quote }}
+      modelConfig:
+        name: {{ .name }}
+      systemPrompt: {{ $v.systemPrompt | quote }}
+  harnessRef:
+    name: claude
+  egressPolicyRefs:
+    - name: {{ .name }}-sources
+    {{- if $v.workersAI }}
+    - name: workers-ai
+    {{- end }}
+{{- if $.Values.networkPolicy.cilium }}
+---
+# Worker pods: kagent's A2A calls reach the actor only through Substrate's
+# router, and actor traffic leaves only through its egress gateway, which
+# admits only the relay and the EgressPolicy origins for this actor.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.substrate.namespace }}
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.substrate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+{{- end }}
+{{- end }}
