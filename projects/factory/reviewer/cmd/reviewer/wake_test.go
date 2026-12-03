@@ -67,6 +67,7 @@ func (s *memStore) checkpointNow() int64 {
 // fakeEngine records passes. github is state only a full pass reads, like
 // a change whose webhook delivery was lost.
 type fakeEngine struct {
+	onTick     func(review.Focus)
 	mu         sync.Mutex
 	reconciles int
 	focused    []review.Focus
@@ -99,6 +100,9 @@ func (e *fakeEngine) OpenPRs(context.Context) ([]int, bool) {
 }
 
 func (e *fakeEngine) TickFocus(_ context.Context, f review.Focus) bool {
+	if e.onTick != nil {
+		e.onTick(f)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.focused = append(e.focused, f)
@@ -349,4 +353,33 @@ func TestReconcileRunsInChunksWithFactsBetween(t *testing.T) {
 	if len(focused[0].PRs) != reconcileChunk || len(focused[2].PRs) != 1 || len(seen) != 2*reconcileChunk+1 {
 		t.Fatalf("chunks %d/%d/%d, seen %d", len(focused[0].PRs), len(focused[1].PRs), len(focused[2].PRs), len(seen))
 	}
+}
+
+func TestFactsAreHandledBetweenReconcileChunks(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	for n := 1; n <= 2*reconcileChunk; n++ {
+		eng.github = append(eng.github, n)
+	}
+	// Facts committed before the reconcile are covered by it, not replayed.
+	st.add("pull_request", []any{float64(5)}, nil)
+	var r wakeRun
+	var once sync.Once
+	ready := make(chan struct{})
+	eng.onTick = func(f review.Focus) {
+		if f.PRs[1] {
+			once.Do(func() {
+				<-ready
+				st.add("pull_request", []any{float64(99)}, nil)
+				r.wake <- nil
+			})
+		}
+	}
+	r = start(t, eng, st)
+	close(ready)
+	waitFor(t, "two chunks and a fact pass", func() bool { _, f, _ := eng.state(); return len(f) == 3 })
+	_, focused, _ := eng.state()
+	if !focused[1].PRs[99] || len(focused[1].PRs) != 1 || !focused[2].PRs[reconcileChunk+1] {
+		t.Fatalf("passes %v, want chunk 1, the new fact alone, then chunk 2", focused)
+	}
+	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
 }

@@ -606,7 +606,11 @@ func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	}
 	e.startCleanupProbes(ctx)
 	if focus != nil {
-		// A partial pass keeps the last full queue snapshot.
+		// A partial pass replaces only its own PRs' queue entries, so a
+		// reconcile in chunks builds the whole queue after a restart.
+		e.mu.Lock()
+		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus)
+		e.mu.Unlock()
 		return snapshot.Complete
 	}
 	e.mu.Lock()

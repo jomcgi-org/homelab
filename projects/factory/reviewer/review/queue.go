@@ -79,3 +79,26 @@ func (e *Engine) ServeQueue(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(snapshot)
 }
+
+// mergeSnapshot replaces the focused PRs' entries of old with those of a
+// focused pass. Positions follow the merged order. The merged snapshot is
+// complete only when both parts are.
+func mergeSnapshot(old, part QueueSnapshot, focus *Focus) QueueSnapshot {
+	keep := func(entries []QueueEntry) []QueueEntry {
+		out := make([]QueueEntry, 0, len(entries))
+		for _, en := range entries {
+			if !focus.PRs[en.PullRequest] && !focus.Heads[en.Head] {
+				out = append(out, en)
+			}
+		}
+		return out
+	}
+	// Only a full pass observes the whole queue.
+	merged := QueueSnapshot{ObservedAt: part.ObservedAt, Complete: part.Complete && old.Complete}
+	merged.Waiting = append(keep(old.Waiting), part.Waiting...)
+	merged.QuotaHeld = append(keep(old.QuotaHeld), part.QuotaHeld...)
+	for i := range merged.Waiting {
+		merged.Waiting[i].Position = i + 1
+	}
+	return merged
+}

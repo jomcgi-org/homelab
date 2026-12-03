@@ -3,6 +3,7 @@ package review
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
@@ -78,4 +79,22 @@ func TestFreedSlotStartsTheWaitingHead(t *testing.T) {
 	e.TickFocus(ctx, f)
 	eventually(t, "the waiting head's review task", func() bool { return h.taskOn(waiting, waitingSHA, 1) != "" })
 	failIf(t, e.Freed().Heads[waitingSHA], "a started head stayed in the backlog")
+}
+
+func TestFocusedPassMergesItsQueueEntries(t *testing.T) {
+	old := QueueSnapshot{ObservedAt: time.Unix(1, 0), Complete: true, Waiting: []QueueEntry{
+		{PullRequest: 1, Head: "a", Position: 1}, {PullRequest: 2, Head: "b", Position: 2},
+	}, QuotaHeld: []QueueEntry{{PullRequest: 2, Head: "b"}}}
+	part := QueueSnapshot{ObservedAt: time.Unix(2, 0), Complete: true, Waiting: []QueueEntry{{PullRequest: 3, Head: "c", Position: 1}}}
+	got := mergeSnapshot(old, part, &Focus{PRs: map[int]bool{2: true, 3: true}})
+	if len(got.Waiting) != 2 || got.Waiting[0].PullRequest != 1 || got.Waiting[1].PullRequest != 3 || got.Waiting[1].Position != 2 {
+		t.Fatalf("waiting = %+v", got.Waiting)
+	}
+	if len(got.QuotaHeld) != 0 || !got.ObservedAt.Equal(part.ObservedAt) || !got.Complete {
+		t.Fatalf("merged = %+v", got)
+	}
+	// A first focused pass after a restart observes, but not completely.
+	if first := mergeSnapshot(QueueSnapshot{}, part, &Focus{PRs: map[int]bool{3: true}}); first.ObservedAt.IsZero() || first.Complete {
+		t.Fatalf("first = %+v", first)
+	}
 }
