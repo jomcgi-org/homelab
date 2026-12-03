@@ -49,6 +49,7 @@ func simulateDispatch(t *testing.T, seed int, fault string, mutant bool, sample 
 		v.cfg.ProgressLease = 365 * 24 * time.Hour
 		v.e = v.engine("connector-a")
 	}
+	var wedgedSession string
 	if fault == "dropped_pr_webhook" {
 		v.delivered()
 		v.gh.close(1) // No event is delivered. Polling must discover the close.
@@ -64,6 +65,10 @@ func simulateDispatch(t *testing.T, seed int, fault string, mutant bool, sample 
 			v.kg.tool(task, "build", kagent.PartToolCall)
 			v.kg.hung = true
 		case "suspend_wedge":
+			wedgedSession = v.latest(1).ContextID
+			if wedgedSession == "" {
+				t.Fatal("suspend wedge requires an accepted session")
+			}
 			v.kg.hung = true
 			v.kg.forceErr = kagent.ErrSessionUnrecoverable
 		case "tracker_rate_limit":
@@ -82,7 +87,7 @@ func simulateDispatch(t *testing.T, seed int, fault string, mutant bool, sample 
 			}
 			if fault == "suspend_wedge" && v.kg.hung && v.clk.Now().Sub(start) >= recovery {
 				v.kg.hung = false
-				v.kg.crash(v.work(101).SessionID)
+				v.kg.crash(wedgedSession)
 			}
 			if v.kg.Executions() > 1 || fault == "tracker_rate_limit" || fault == "lost_reply" {
 				if v.kg.state(task) == kagent.StateWorking {
