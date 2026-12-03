@@ -127,10 +127,10 @@ main() {
 	# ── Configuration ──────────────────────────────────────────────────
 	COMMENT_MARKER="<!-- helm-manifest-diff -->"
 	# GitHub rejects a comment over 65536 characters. Each app's diff is cut
-	# at MAX_APP_DIFF_CHARS, and apps after MAX_BODY_CHARS are only named.
+	# at MAX_APP_DIFF_CHARS, and apps exceeding MAX_BODY_CHARS are counted.
 	MAX_APP_DIFF_CHARS=10000
 	MAX_BODY_CHARS=50000
-	OMITTED=""
+	OMITTED=0
 	MAIN_REF="origin/main"
 
 	TMPDIR_BASE=$(mktemp -d)
@@ -275,6 +275,13 @@ main() {
 			"$f"
 	}
 
+	append_section() {
+		if ((${#DIFF_BODY} + ${#1} <= MAX_BODY_CHARS)); then
+			DIFF_BODY+="$1"
+		else
+			OMITTED=$((OMITTED + 1))
+		fi
+	}
 	while IFS= read -r filename; do
 		release_name=${filename%.yaml}
 
@@ -294,13 +301,13 @@ main() {
 
 		if [ ! -f "$main_file" ]; then
 			CHANGED_COUNT=$((CHANGED_COUNT + 1))
-			DIFF_BODY+="<details>
+			append_section "<details>
 <summary><code>${release_name}</code> — new application</summary>
 
 \`\`\`yaml
-$(head -50 "$pr_file")
+$(head -n 50 "$pr_file" | head -c "$MAX_APP_DIFF_CHARS")
 \`\`\`
-*(truncated — showing first 50 lines)*
+*(truncated — showing up to 50 lines)*
 
 </details>
 
@@ -310,7 +317,7 @@ $(head -50 "$pr_file")
 
 		if [ ! -f "$pr_file" ]; then
 			CHANGED_COUNT=$((CHANGED_COUNT + 1))
-			DIFF_BODY+="<details>
+			append_section "<details>
 <summary><code>${release_name}</code> — removed application</summary>
 
 Application was removed or failed to render on the PR branch.
@@ -333,11 +340,7 @@ Application was removed or failed to render on the PR branch.
 				local_diff="${local_diff:0:$MAX_APP_DIFF_CHARS}
 ... (truncated: the pr-checks log has the full diff)"
 			fi
-			if [ "${#DIFF_BODY}" -gt "$MAX_BODY_CHARS" ]; then
-				OMITTED="${OMITTED:+$OMITTED, }${release_name}"
-				continue
-			fi
-			DIFF_BODY+="<details>
+			append_section "<details>
 <summary><code>${release_name}</code></summary>
 
 \`\`\`diff
@@ -366,8 +369,8 @@ No manifest changes detected across $TOTAL_COUNT application(s)."
 **$CHANGED_COUNT** of **$TOTAL_COUNT** application(s) have manifest changes.
 
 ${DIFF_BODY}"
-		if [ -n "$OMITTED" ]; then
-			COMMENT+="Not shown (comment size limit; the pr-checks log has them): ${OMITTED}
+		if ((OMITTED)); then
+			COMMENT+="Not shown (comment size limit; the pr-checks log has them): ${OMITTED} application(s)
 "
 		fi
 	fi

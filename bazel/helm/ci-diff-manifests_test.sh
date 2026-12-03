@@ -13,17 +13,18 @@ mkdir -p "$PR_RENDER_DIR" "$MAIN_RENDER_DIR"
 for app in helm registry overlay unsupported; do
 	project="$root/projects/$app"
 	mkdir -p "$project/deploy"
+	repo=https://github.com/jomcgi-org/homelab.git
 	src="path: projects/$app"
 	case "$app" in
 	helm | registry)
 		chart="$project"
 		if [[ $app == registry ]]; then
 			chart="$project/chart"
-			src="chart: demo"
-			echo 'label: from-deploy' >"$project/deploy/values.yaml"
+			src="chart: registry"
+			repo=ghcr.io/jomcgi/homelab/charts
 		fi
 		mkdir -p "$chart/templates"
-		printf 'apiVersion: v2\nname: demo\nversion: 1.0.0\n' >"$chart/Chart.yaml"
+		printf 'apiVersion: v2\nname: %s\nversion: 1.0.0\n' "$app" >"$chart/Chart.yaml"
 		printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: {{ .Values.label | default "fixture" }}}\n' >"$chart/templates/config.yaml"
 		;;
 	overlay)
@@ -46,16 +47,28 @@ kind: Application
 metadata: {name: $app}
 spec:
   source:
-    repoURL: https://github.com/jomcgi-org/homelab.git
+    repoURL: $repo
     $src
   destination: {namespace: test}
 EOF
 done
+mv "$root/projects/overlay/deploy/application.yaml" "$root/projects/overlay/deploy/application-agents.yaml"
+cat >"$root/projects/registry/deploy/application-mixed.yaml" <<'EOF'
+kind: Application
+metadata: {name: mixed}
+spec:
+  sources:
+    - {path: remote, repoURL: https://external.invalid}
+    - {chart: registry, repoURL: ghcr.io/jomcgi/homelab/charts}
+  destination: {namespace: test}
+EOF
 render_tree "$root" "$PR_RENDER_DIR" >"$root/log" 2>&1
-grep -F '3 rendered, 1 skipped' "$root/log"
+grep -F '4 rendered, 1 skipped' "$root/log"
 grep -F 'SKIP unsupported' "$root/log"
 if grep -F 'Chart.yaml file is missing' "$root/log"; then exit 1; fi
-grep -F 'from-deploy' "$PR_RENDER_DIR/registry.yaml"
+grep -F 'fixture' "$PR_RENDER_DIR/registry.yaml"
+grep -F 'fixture' "$PR_RENDER_DIR/mixed.yaml"
+grep -F 'SKIP mixed source (external source)' "$root/log"
 grep -F 'fixture' "$PR_RENDER_DIR/helm.yaml"
 if (check_duplicate_envs) >"$root/guard"; then exit 1; fi
 grep -F 'duplicated: MODE' "$root/guard"
