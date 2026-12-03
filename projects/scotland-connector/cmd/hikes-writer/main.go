@@ -172,6 +172,9 @@ func run(mode string) error {
 		return err
 	}
 	bucket := os.Getenv("BUCKET")
+	if mode == "transport" {
+		return publishTransport(ctx, c, bucket)
+	}
 	if mode == "bootstrap" {
 		// Argo CD runs this hook on every sync. After the first generation
 		// it stops here, without the lock, so a sync never waits on a writer.
@@ -401,7 +404,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 2 {
-		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks, sepa or ukv")
+		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks, sepa, transport or ukv")
 	}
 	if err := run(os.Args[1]); err != nil {
 		log.Fatal(err)

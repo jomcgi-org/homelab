@@ -45,6 +45,11 @@ writer uses that bucket. */}}
 {{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "8Mi")) "env" $env "schedule" .Values.roadworks.schedule "args" (list "roadworks") "resources" (dict "requests" (dict "cpu" "50m" "memory" "128Mi") "limits" (dict "memory" "384Mi")) "network" (dict "egress" $egress) }}
 {{- $_ := set $writers "hikes-roadworks" (include "factory-library.cronjob" (dict "root" . "name" "hikes-roadworks" "workload" $workload)) }}
 {{- end }}
+{{- if and .Values.transport.enabled (not .Values.suspendWriters) }}
+{{- $egress := list (dict "peer" "bods" "fqdn" "data.bus-data.dft.gov.uk" "port" 443) }}
+{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "1Gi")) "env" $garage "schedule" .Values.transport.schedule "args" (list "transport") "resources" (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "512Mi")) "network" (dict "egress" $egress) }}
+{{- $_ := set $writers "hikes-transport" (include "factory-library.cronjob" (dict "root" . "name" "hikes-transport" "workload" $workload)) }}
+{{- end }}
 {{- if and .Values.ukv.enabled (not .Values.suspendWriters) }}
 {{- /* Samples the newest complete UKV run at each walk start and publishes
 latest.json to Garage bucket ukv-summits. It reads the walk starts from Garage
@@ -104,7 +109,7 @@ succeeds. */}}
 {{- else }}
 {{- $pod = $resource.spec.template.spec }}
 {{- end }}
-{{- if not (has $name (list "hikes-roadworks" "hikes-ukv")) }}
+{{- if not (has $name (list "hikes-roadworks" "hikes-ukv" "hikes-transport")) }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "writer-lock" "persistentVolumeClaim" (dict "claimName" "hikes-writer-lock"))) }}
 {{- $container := first $pod.containers }}
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "writer-lock" "mountPath" "/var/lock/hikes" "readOnly" true)) }}
