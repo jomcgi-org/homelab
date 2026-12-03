@@ -143,6 +143,26 @@ ci test -- //projects/factory/connector/specs:work_item_writer_large_test
 or disk is INCOMPLETE and fails. TLC output is in the test's
 `test.outputs/outputs.zip`.
 
+Each config also has a sibling test with the suffix `_everystate`.
+Both checkers must reproduce the same expected verdict during the 14-day
+cross-check. Everystate uses four workers, the same model bounds, and a
+240-second CI timeout (1200 seconds for the manual large config). Its JSON
+result, including the state trace for a violation, is in the sibling test's
+`test.outputs/outputs.zip`.
+
+The shared Linux x64 binary is everystate 0.4.6, pinned by SHA-256 in
+[repositories.bzl](../../../../bazel/tla/repositories.bzl). To replay a
+simulation from the repository root, repeat the command with the same seed,
+config, depth and behavior count:
+
+```sh
+bazel build @everystate_linux_amd64//:everystate
+checker=$(bazel info execution_root)/$(bazel cquery --output=files @everystate_linux_amd64//:everystate)
+"$checker" -simulate num=100 -seed 42 -depth 100 -json \
+  -config projects/factory/connector/specs/work_item_writer.cfg \
+  projects/factory/connector/specs/work_item_writer.tla
+```
+
 ## Replaying a counterexample in Go
 
 1. Read the TLC trace. Each state names its action.

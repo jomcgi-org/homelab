@@ -51,6 +51,12 @@ exports_files(["bin/java"], visibility = ["//visibility:public"])
 """
 
 def _tla_impl(_ctx):
+    http_archive(
+        name = "everystate_linux_amd64",
+        urls = ["https://github.com/mattzcarey/everystate/releases/download/v0.4.6/everystate-linux-x64.tar.gz"],
+        sha256 = "aa98e9503c5f44e75746a0cbe6521a17f1f31537fef62820beb4550db4d12c9f",
+        build_file_content = 'exports_files(["everystate"], visibility = ["//visibility:public"])',
+    )
     http_file(
         name = "tla2tools",
         urls = ["https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"],

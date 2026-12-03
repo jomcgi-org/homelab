@@ -63,3 +63,20 @@ def tlc_test(
         },
         **kwargs
     )
+
+    checker = "@everystate_linux_amd64//:everystate"
+    sh_test(
+        name = name + "_everystate",
+        size = size,
+        srcs = ["//bazel/tla:everystate.sh"],
+        args = [
+            "$(rootpath %s)" % checker,
+            "$(rootpath %s)" % spec,
+            "$(rootpath %s)" % cfg,
+            expect,
+            invariant or "-",
+            str(stop_after),
+        ] + ["$(rootpath %s)" % m for m in modules],
+        data = [checker, spec, cfg] + modules,
+        **kwargs
+    )
