@@ -182,3 +182,13 @@ def test_story_index_of_issues_is_optional_and_closed():
     assert not validator("story").is_valid(
         {**story, "issues": [{**entry, "mergedAt": "yesterday"}]}
     )
+
+
+def test_story_accepts_delivery_metrics():
+    story = read(MANIFEST["story"])
+    story["stats"].update(
+        deployFrequency=dict(label="Deploy frequency", value=2 / 7, unit="PRs/day"),
+        changeFailureRate=dict(label="Change failure rate", value=50, unit="%"),
+        restoreHours=dict(label="Time to restore", value=10, unit="hours"),
+    )
+    validator("story").validate(story)

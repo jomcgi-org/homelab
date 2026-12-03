@@ -66,6 +66,14 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
             container.querySelectorAll(".dashboard-chart-plot svg"),
           ).toHaveLength(4),
         );
+        for (const label of [
+          "Deploy frequency",
+          "Change failure rate",
+          "Time to restore",
+        ]) {
+          expect(screen.getByText(label)).toBeTruthy();
+        }
+        expect(screen.getAllByText("no data")).toHaveLength(3);
         const bar = screen
           .getByRole("img", { name: /^Merged per week\./ })
           .querySelector("svg path[fill]");

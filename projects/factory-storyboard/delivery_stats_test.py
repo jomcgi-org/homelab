@@ -24,7 +24,11 @@ def test_statistics_include_idle_weeks_and_weight_each_merge_once():
             ]
         )
     ]
-    stats, charts = delivery_statistics(reversed(rows))
+    rows[0]["reverted_at"] = created + timedelta(hours=12)
+    stats, charts = delivery_statistics(reversed(rows), created + timedelta(days=1))
+    assert stats["deployFrequency"]["value"] == 2 / 7
+    assert stats["changeFailureRate"]["value"] == 50
+    assert stats["restoreHours"]["value"] == 10
     assert [p["value"] for p in charts["shippedPerWeek"]] == [2, 0, 1]
     assert [p["value"] for p in charts["firstPassReviewRate"]] == [100, 0]
     assert stats["mergeHours"]["value"] == 114
@@ -35,6 +39,6 @@ def test_statistics_include_idle_weeks_and_weight_each_merge_once():
 
 
 def test_empty_public_issue_set():
-    stats, charts = delivery_statistics([])
+    stats, charts = delivery_statistics([], datetime.now(timezone.utc))
     assert set(stats) == {"active", "shipped"}
     assert all(not points for points in charts.values())
