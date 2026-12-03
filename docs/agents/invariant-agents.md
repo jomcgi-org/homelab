@@ -4,8 +4,7 @@ Two agents grow the invariant catalogue with rules that make the homelab
 more secure or more reliable. Mythos owns security. Fable owns reliability,
 and formal models are its main tool. This design records
 [Joe's direction of 2026-12-03](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21577).
-HOME-1438 and its children carry the work, and HOME-1443 holds the open
-decisions.
+HOME-1438 and its children carry the work.
 
 ## The value is in the proof
 
@@ -82,13 +81,13 @@ The expensive model only judges. Ordinary coders build the PRs.
 
 | Failure | Guard |
 | --- | --- |
-| A wrong or too-broad row is cheap to add and costs Joe a gated approval to remove. | Decision 1 below. |
+| A wrong or too-broad row is cheap to add and costs Joe a gated approval to remove. | Gate decision 1 below. |
 | Rows without proofs accumulate. | Agents add `live` rows only. No new `designed` rows from agents. |
 | A test proves nothing: it fails only when a string changes. | The negative control must fail when the mechanism is removed. |
 | A reliability rule cannot be tested in CI. | Proof kinds are limited to the three above. |
 | A row discloses an open security finding. | Security rows land only in the fix PR. |
 | One incident gives a rule that blocks legitimate work. | The row names its source incident and scope. |
-| An agent weakens a model to match buggy code. | Decision 2 below. |
+| An agent weakens a model to match buggy code. | Gate decision 2 below. |
 | A model proves itself, not the code. | A model counts only with a replay test or a conform check. |
 | A model never fails, so it proves nothing. | Each model has a witness and at least one broken config that must fail. |
 | Large state spaces cost too much. | PR CI runs small bounds. The daily runner (HOME-1382) runs large bounds. |
@@ -109,16 +108,14 @@ TLA+ rows in INVARIANTS.yaml ──► HOME-1385 registry as a view
 Mythos starts now because its path works. Fable waits for conform output and
 the daily check, so it has evidence to read.
 
-## Decisions for Joe
+## Gate decisions
 
-HOME-1443 records Joe's choices.
+Joe accepted these on 2026-12-03 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1443#comment-21578)).
 
-1. **Removal of agent-added rows.** Today a change or removal of a row needs
-   Joe's approval of the head (`REVIEW.md`). Options: a 30-day window in
-   which an agent-added row can be removed with normal review (recommended);
-   always gated; never gated for agent-added rows.
-2. **Weakening a model or a row.** Joe asked for a balance between need and
-   risk, with an escalation path ([direction](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21577)). Proposed tiers:
+1. **Removal of agent-added rows.** For 30 days after an agent-added row
+   lands, normal review can change or remove it. After that, the gate in
+   `REVIEW.md` applies. A security row stays gated at all times (HOME-1444).
+2. **Weakening a model or a row.** The need is weighed against the risk:
 
    | Change | Need signal | Who decides |
    | --- | --- | --- |
@@ -126,14 +123,14 @@ HOME-1443 records Joe's choices.
    | Weaken or remove a reliability or protocol invariant | red `main`, a stuck queue or a recorded counterexample | an arbiter agent, then Joe can veto |
    | Weaken a security invariant, the gate or anything public | any | Joe |
 
-   The arbiter is an independent high-effort model. It never decides on its
-   own proposal. It must show that the invariant is wrong, not the code: a
-   counterexample, a conform divergence or incident evidence. It records its
-   reason, and Joe gets a notice with a veto window; a veto reverts the
-   change. Changes to the arbiter's own policy stay gated. The arbiter loses
-   its authority when Joe's overturn rate rises.
-3. **Fable's actor.** Fable needs a new broker actor with a Fable model
-   allowlist entry and its own weekly job.
+   The arbiter (HOME-1445) is an independent high-effort model. It never
+   decides on its own proposal. It must show that the invariant is wrong, not
+   the code: a counterexample, a conform divergence or incident evidence. It
+   records its reason, and Joe gets a notice with a veto window; a veto
+   reverts the change. Changes to the arbiter's own policy stay gated. The
+   arbiter loses its authority when Joe's overturn rate rises.
+3. **Fable's actor.** Fable gets its own broker actor, with a Fable model
+   allowlist entry for that actor only (HOME-1442).
 
-This document approves no deployment and no gate change. Each gate change
-uses the human gate in `REVIEW.md`.
+This document approves no deployment and changes no gate. The `REVIEW.md`
+changes for decisions 1 and 2 use the human gate.
