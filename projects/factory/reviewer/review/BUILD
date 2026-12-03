@@ -85,6 +85,7 @@ go_test(
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/provenance",
+        "//projects/factory/reviewer/config",
         "//projects/factory/reviewer/metrics",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_opentelemetry_go_otel//:otel",
