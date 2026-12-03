@@ -78,15 +78,21 @@ def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
     assert len(found) == 1, (kind, name, namespace, len(found))
     return found[0]
 
+
 def _secret_keys(doc, name: str) -> set[str]:
-    """The keys of Secret `name` that a workload reads."""
+    """The keys of Secret `name` that a workload reads through secretKeyRef.
+
+    Fails when the Secret is referenced any other way (volume, envFrom).
+    """
     found: set[str] = set()
+    hits = [0]
 
     def walk(node):
         if isinstance(node, dict):
             ref = node.get("secretKeyRef")
             if isinstance(ref, dict) and ref.get("name") == name:
                 found.add(ref.get("key"))
+                hits[0] += 1
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
@@ -94,8 +100,8 @@ def _secret_keys(doc, name: str) -> set[str]:
                 walk(value)
 
     walk(doc)
+    assert json.dumps(doc).count(f'"{name}"') == hits[0], name
     return found
-
 
 
 def _fails(*sets: str, match: str, **kw) -> None:
