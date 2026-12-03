@@ -139,6 +139,10 @@ type Config struct {
 	CancelInterval time.Duration
 	// ReviewPoll spaces polls of one owned PR, 60 s.
 	ReviewPoll time.Duration
+	// GitHubFacts makes owned PRs that GitHub webhook facts name due for
+	// a poll at once (github_facts.go, HOME-1096). ReviewPoll then only
+	// reconciles missed deliveries.
+	GitHubFacts bool
 	// SessionCheck spaces checks of a running turn's session for a crash.
 	SessionCheck time.Duration
 	// Quota reads the broker's quota while a quota failure pauses a grant
@@ -487,6 +491,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"runs", e.stepRuns},
 		{"leases", e.checkLeases},
 		{"cancellations", e.stepCancellations},
+		{"github_facts", e.wakeFromGitHubFacts},
 		{"delivery", e.stepDelivery},
 		{"merged_reviews", e.pollMergedReviews},
 		{"manual_goal_feedback", e.stepManualGoalFeedback},
