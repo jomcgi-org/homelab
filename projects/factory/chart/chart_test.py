@@ -4137,6 +4137,24 @@ def test_github_receiver_projects_only_webhook_secret():
     assert [m["mountPath"] for m in mounts] == ["/etc/factory-github-webhook"]
 
 
+def test_github_receiver_scales_out():
+    # Joe 2026-12-03 (HOME-1096): scale the stateless receiver out, not up.
+    docs = _render(
+        [
+            "githubReceiver.enabled=true",
+            "githubReceiver.webhookItem=example",
+            "string:githubReceiver.repositoryIds[0]=123",
+        ]
+    )
+    deployment = _one(docs, "Deployment", "factory-github-receiver")
+    assert "replicas" not in deployment["spec"]
+    hpa = _one(docs, "HorizontalPodAutoscaler", "factory-github-receiver")["spec"]
+    assert hpa["scaleTargetRef"]["name"] == "factory-github-receiver"
+    assert hpa["minReplicas"] >= 2 and hpa["maxReplicas"] > hpa["minReplicas"]
+    pdb = _one(docs, "PodDisruptionBudget", "factory-github-receiver")["spec"]
+    assert pdb["minAvailable"] == 1
+
+
 def test_github_receiver_admits_only_the_edge_proxy():
     # The public route (HOME-1096) reaches the receiver through the edge
     # proxy, which checks method, path and GitHub's source ranges. Both item

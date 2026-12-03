@@ -74,7 +74,14 @@ def _one(docs, kind, ns, name):
 
 
 def _hpas(docs):
-    return [d for d in docs if d["kind"] == "HorizontalPodAutoscaler"]
+    """Worker pool HPAs. The webhook receiver's own CPU HPA is not one
+    (chart_test.py covers it)."""
+    return [
+        d
+        for d in docs
+        if d["kind"] == "HorizontalPodAutoscaler"
+        and d["metadata"]["name"] != "factory-github-receiver"
+    ]
 
 
 def _reaper_env(docs, name: str) -> str | None:

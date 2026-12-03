@@ -896,11 +896,11 @@ send no installation, so the receiver does not check one. Require a valid delive
 Return empty responses with fixed status codes (413 for oversize, 401 for
 signature failure, 400 for malformed input, 503 for storage failure).
 GitHub does not retry a failed delivery, and each CI run sends a burst of
-check and status events. Bound the request bytes held at once (512 MiB), not
-the request count. A request waits up to 5 s for room before 503. Run two
-replicas so a restart drops no deliveries. On 2026-12-03 Joe said memory, not
-pod size or concurrency, is the limit to plan for
-([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096#comment-21501)).
+check and status events. Each pod bounds the request bytes it holds (64 MiB),
+not the request count, and a request waits up to 5 s for room before 503.
+The receiver is stateless and receipts are idempotent, so it scales out: an
+HPA keeps 2 to 6 replicas on CPU, and a PodDisruptionBudget keeps one up
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096#comment-21505)).
 Keep payloads, private issue text, signatures and internal errors out of
 public responses and PR comments. Store only the fields consumers need.
 
