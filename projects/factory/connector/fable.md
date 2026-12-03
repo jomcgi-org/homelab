@@ -8,8 +8,8 @@ prompt names [triage.md](triage.md). Joe decided on 2026-12-03 to build the
 job ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
 The design is in [invariant agents](../../../docs/agents/invariant-agents.md).
 
-This file turns nothing on. The Fable Agent's chart and the schedule's deploy
-values are separate changes.
+The deploy values turn the job on: the `fable` schedule runs on Mondays at
+04:35 UTC, with at most 3 proposals a week.
 
 ```mermaid
 flowchart TD
@@ -38,6 +38,7 @@ flowchart TD
   | `alerts` | Alert names that have a ticket and fired in the window |
   | `failed_deliveries` | Stopped work items with a fixed reason class, and failed attempts by error class |
   | `stuck_deliveries` | Open work items older than 24 hours, and open recovery holds |
+  | `stalled_deliveries` | Work items stalled now under their round caps for more than an hour: `idle_round` (a round closed with no new commit) or `refused_sends` (kagent refused every send of the run) |
   | `model_check_failures` | Open `invariant:<spec>:<name>` and `incomplete:<spec>` issues of the scheduled TLA+ check |
   | `conform` | `unavailable`: `everystate conform` against live logs is not built |
   | `stpa_logic_hazards` | `unavailable`: no STPA logic file exists |

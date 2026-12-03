@@ -687,13 +687,27 @@ type triageSnapshot struct {
 	OpenIssues   int
 	State        json.RawMessage
 	PRs          []triagePR
-	// Delivery lists the work items at the review-round or rebase bound;
-	// State and PRs cover them too (HOME-566).
-	Delivery []string
+	// Delivery lists the work items at the review-round or rebase bound
+	// (HOME-566), then the work items stalled under it (HOME-386), each with
+	// its reason; State and PRs cover them too.
+	Delivery []triageDelivery
 }
 
-// triageDeliveryRows bounds the capped work items one snapshot adds.
-const triageDeliveryRows = 20
+// triageDelivery is one Delivery row. Reason is round_cap or rebase_cap
+// for a work item at its bound, or a store.Stalled* reason. Hours is how
+// long a stalled work item has waited.
+type triageDelivery struct {
+	Key    string  `json:"key"`
+	Reason string  `json:"reason"`
+	Hours  float64 `json:"hours,omitempty"`
+}
+
+// triageDeliveryRows bounds the capped work items one snapshot adds, and
+// triageStalledRows the stalled ones.
+const (
+	triageDeliveryRows = 20
+	triageStalledRows  = 15
+)
 
 // triageDescriptionBytes bounds one issue description in a triage snapshot.
 const triageDescriptionBytes = 2 << 10
@@ -911,26 +925,48 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	}
 	// Work items at the review-round or rebase bound, whatever the batch, so
 	// the model can choose grant_round or recut for them (HOME-566).
-	drows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key FROM work_item WHERE binding_name='homelab' AND state='review'
+	drows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,
+ CASE WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' ELSE 'rebase_cap' END
+ FROM work_item WHERE binding_name='homelab' AND state='review'
  AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2) ORDER BY updated_at LIMIT $3`,
 		b.Review.MaxReviewRounds, b.Review.MaxRebaseRounds, triageDeliveryRows)
 	if err != nil {
 		return s, err
 	}
+	listed := map[string]bool{}
 	for drows.Next() {
-		var key string
-		if err := drows.Scan(&key); err != nil {
+		var d triageDelivery
+		if err := drows.Scan(&d.Key, &d.Reason); err != nil {
 			drows.Close()
 			return s, err
 		}
-		s.Delivery = append(s.Delivery, key)
-		if s.Board[key] == nil {
-			keys = append(keys, key)
-		}
+		s.Delivery = append(s.Delivery, d)
+		listed[d.Key] = true
 	}
 	drows.Close()
 	if err := drows.Err(); err != nil {
 		return s, err
+	}
+	// Work items stalled under the bound: an idle round or refused sends
+	// for over an hour. No connector path moves them on (HOME-386).
+	stalled, _, err := e.st.StalledDeliveries(ctx, store.StalledDeliveryQuery{
+		Project: b.ItsaplanProject, Now: e.cfg.Now(),
+		MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds, Limit: triageStalledRows,
+	})
+	if err != nil {
+		return s, err
+	}
+	for _, r := range stalled {
+		if listed[r.Issue] {
+			continue
+		}
+		s.Delivery = append(s.Delivery, triageDelivery{Key: r.Issue, Reason: r.Reason, Hours: r.Hours})
+		listed[r.Issue] = true
+	}
+	for _, d := range s.Delivery {
+		if s.Board[d.Key] == nil {
+			keys = append(keys, d.Key)
+		}
 	}
 	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,review_rounds,rebase_rounds,ci_fix_rounds,recuts,granted_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab' AND issue_key = ANY($1::text[])),
  runs AS (SELECT r.id,r.work_item_id,r.state,r.origin,r.attempt,r.stopped_reason FROM run r JOIN work w ON w.id=r.work_item_id),

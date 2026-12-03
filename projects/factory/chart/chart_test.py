@@ -92,6 +92,8 @@ def _render(
             "--set",
             "intsecTriage.enabled=false",
             "--set",
+            "fable.enabled=false",
+            "--set",
             "discord.serverAgents.homelab.enabled=false",
             "--set",
             "discord.serverAgents.homelab.servers=own",
@@ -783,6 +785,8 @@ def test_claude_token_is_mounted_only_in_broker() -> None:
             "actor/discord-explorer/session-*": ["claude-opus-5-5"],
             # The deploy values' weekly INTSEC audit entry (HOME-235).
             "actor/factory-intsec/session-*": ["claude-mythos-5-2"],
+            # The deploy values' weekly Fable job entry (HOME-1442).
+            "actor/factory-fable/session-*": ["claude-fable-5-2"],
         },
     }
     for d in docs:

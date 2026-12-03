@@ -96,7 +96,7 @@ the writer fence. A stop that commits first prevents the send (HOME-151).
 
 ## Planner proposals (staged off)
 
-An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md). A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). The runtime is off until the connector config has a `planner` block.
+An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md) and sees work items that stall under the round caps. A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). The runtime is off until the connector config has a `planner` block.
 
 **Why.** Joe chose delegated fixes for the three pilots
 ([decision](https://github.com/jomcgi-org/homelab/issues/7935#issuecomment-6891325789),

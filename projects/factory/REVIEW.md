@@ -187,7 +187,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
 - **Planner exception.** `homelab-planner` may also receive text from any
   author, in the same delimited, quoted and sanitized block as the reviewer.
   It has a read-only repository token, no push, no coding-agent key or
-  session, no itsaplan tools and a fresh session per run. Its output reaches
+  session, no itsaplan tools and a fresh session per run. The same applies
+  to the `fable` Agent in `factory-fable`, which a planner schedule names
+  with `agent: fable`: it reads the public repository with no token
+  (HOME-1442, HOME-1459). The output of each reaches
   itsaplan only through the connector's proposal path, or through the
   [triage actions](connector/triage.md) for a
   schedule whose reviewed values list them. The connector runs only the
