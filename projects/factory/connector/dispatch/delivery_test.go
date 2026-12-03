@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -4359,30 +4360,34 @@ func TestIssueReviewQueueMatchesCurrentRepositoryAndHead(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
 	binding := v.cfg.Bindings[0]
+	var complete atomic.Bool
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/review-queue" {
 			t.Errorf("queue path = %q", r.URL.Path)
 		}
 		repo := binding.Owner + "/" + binding.Repo
-		fmt.Fprintf(w, `{"observedAt":"2026-11-21T01:00:00Z","complete":true,
+		fmt.Fprintf(w, `{"observedAt":"2026-11-21T01:00:00Z","complete":%t,
 			"active":[{"repository":%q,"pullRequest":1,"head":"old-head"}],
 			"waiting":[
 				{"repository":"other/repo","pullRequest":1,"head":"sha-1","position":1},
 				{"repository":%q,"pullRequest":2,"head":"sha-1","position":2},
 				{"repository":%q,"pullRequest":1,"head":"sha-1","position":3,"priority":"urgent"}
-			]}`, repo, repo, repo)
+			]}`, complete.Load(), repo, repo, repo)
 	}))
 	defer source.Close()
-	got, err := v.e.IssueReviewQueue(v.ctx, 101, source.URL, source.Client())
-	if err != nil || got == nil || got.Phase != "queued" || got.Position != 3 || got.Head != "sha-1" {
-		t.Fatalf("issue review = %+v, %v", got, err)
-	}
 	if unrelated, err := v.e.IssueReviewQueue(v.ctx, 999, source.URL, source.Client()); err != nil || unrelated != nil {
 		t.Fatalf("unrelated issue review = %+v, %v", unrelated, err)
 	}
-	queue, err := v.e.ProjectReviews(v.ctx, binding.ItsaplanProject, source.URL, source.Client())
-	if err != nil || len(queue.Items) != 1 || queue.Items[0].IssueID != 101 || queue.Items[0].Position != 3 || queue.Items[0].Priority != "urgent" || queue.Items[0].Reason == "" {
-		t.Fatalf("project queue = %+v, %v", queue, err)
+	for _, wantPosition := range []int{0, 3} {
+		complete.Store(wantPosition != 0)
+		got, err := v.e.IssueReviewQueue(v.ctx, 101, source.URL, source.Client())
+		if err != nil || got == nil || got.Phase != "queued" || got.Position != wantPosition || got.Head != "sha-1" {
+			t.Fatalf("issue review = %+v, %v", got, err)
+		}
+		queue, err := v.e.ProjectReviews(v.ctx, binding.ItsaplanProject, source.URL, source.Client())
+		if err != nil || len(queue.Items) != 1 || queue.Items[0].Phase != "queued" || queue.Items[0].IssueID != 101 || queue.Items[0].Position != wantPosition || queue.Items[0].Priority != "urgent" || queue.Items[0].Reason == "" {
+			t.Fatalf("project queue = %+v, %v", queue, err)
+		}
 	}
 
 	v.gh.push("factory/HL-7", "sha-2", "fix(test): update head")
