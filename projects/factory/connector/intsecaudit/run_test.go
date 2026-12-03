@@ -113,8 +113,10 @@ func (k *fakeKagent) GetTask(context.Context, kagent.AgentRef, string) (*kagent.
 		state = kagent.StateCompleted
 	}
 	if k.artifacts != nil {
-		return &kagent.Task{ID: "t1", Status: kagent.TaskStatus{State: state}, Artifacts: k.artifacts,
-			History: []*kagent.Message{{Role: "ROLE_USER", Parts: []kagent.Part{{Text: k.prompt}}}}}, nil
+		return &kagent.Task{
+			ID: "t1", Status: kagent.TaskStatus{State: state}, Artifacts: k.artifacts,
+			History: []*kagent.Message{{Role: "ROLE_USER", Parts: []kagent.Part{{Text: k.prompt}}}},
+		}, nil
 	}
 	return &kagent.Task{ID: "t1", Status: kagent.TaskStatus{State: state, Message: &kagent.Message{
 		Role: "ROLE_AGENT", Parts: []kagent.Part{{Text: k.answer}},
