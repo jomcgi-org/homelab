@@ -858,6 +858,9 @@ The connector checks for holds before enqueue. Other authors can request
 auto-merge on their own PRs. The reviewer checks the queued head again
 when reporting on the merge group. If the head loses its passing verdict,
 the reviewer fails the group on its next poll and the queue drops it.
+A poll that cannot read the queued PR's review state, for example at the
+GitHub rate limit, posts no group conclusion and the next poll tries again.
+If no poll can read it, the queue's own check timeout drops the PR (HOME-751).
 The organization-admin bypass covers Joe's emergency access and the chart
 version write-back.
 

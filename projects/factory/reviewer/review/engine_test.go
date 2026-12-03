@@ -3251,13 +3251,61 @@ func TestUnreadableRecoveryBlocksUntilItsReadSucceeds(t *testing.T) {
 	})
 	passed := h.gh.check(shaA).ID
 	e.Tick(ctx)
-	group := h.gh.check("mg-7")
-	failIf(t, group == nil || group.Conclusion != ConclusionFailure || len(h.gh.enqueues()) != 0, "an unconfirmed context authorized its head")
+	failIf(t, h.gh.check("mg-7") != nil || len(h.gh.enqueues()) != 0, "an unconfirmed context concluded its merge group")
 	failIf(t, h.gh.check(shaA).ID != passed, "a failed recovery read wrote a hold")
 	h.gh.failWith(lookup, 0)
 	h.gh.withLock(func() { h.gh.queue = nil })
 	e.Tick(ctx)
 	failIf(t, h.gh.check(shaA).ID != passed || len(h.gh.enqueues()) != 1, "the confirmed context was not enqueued on its pass")
+}
+
+// HOME-751: a failed review-state read is not "not reviewed". The merge
+// group gets no conclusion until a poll reads the state.
+func TestMergeGroupWaitsForAReadableReviewState(t *testing.T) {
+	queue := func(h *harness) {
+		h.gh.withLock(func() {
+			h.gh.queue = []github.MergeQueueEntry{{State: "AWAITING_CHECKS", HeadCommit: "mg-7", Number: 7, PRHeadSHA: shaA}}
+		})
+	}
+	t.Run("heads read fails, then passes", func(t *testing.T) {
+		h := newPR7Harness(t)
+		e, ctx, _ := restartAfterPass(t, h, func() {
+			queue(h)
+			h.gh.failGraphQL("heads", true)
+		})
+		e.Tick(ctx)
+		failIf(t, testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "pull_request_heads")) == 0, "the heads read did not fail")
+		failIf(t, h.gh.check("mg-7") != nil, "a failed heads read concluded the merge group: %+v", h.gh.check("mg-7"))
+		e.Tick(ctx)
+		failIf(t, h.gh.check("mg-7") != nil, "a second failed heads read concluded the merge group")
+		h.gh.failGraphQL("heads", false)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "a confirmed pass did not pass its merge group: %+v", group)
+	})
+	t.Run("confirmed failing review", func(t *testing.T) {
+		h := newPR7Harness(t)
+		e, ctx, _ := h.start()
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, blocking))
+		eventually(t, "the check to fail", func() bool { return h.gh.check(shaA).Conclusion == ConclusionFailure })
+		eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
+		queue(h)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionFailure || group.Title != "Queued PR not reviewed", "a confirmed failing review did not fail its merge group: %+v", group)
+	})
+	t.Run("listing fails", func(t *testing.T) {
+		h := newPR7Harness(t)
+		e, ctx, _ := startPassedReview(t, h)
+		queue(h)
+		h.gh.failWith("GET /repos/"+testRepo+"/pulls", 502)
+		e.Tick(ctx)
+		failIf(t, h.gh.check("mg-7") != nil, "a failed PR listing concluded the merge group")
+		h.gh.failWith("GET /repos/"+testRepo+"/pulls", 0)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "a confirmed pass did not pass its merge group: %+v", group)
+	})
 }
 
 func TestForeignPassIsRevokedBeforeRecoveryCanBeRead(t *testing.T) {
@@ -4023,6 +4071,12 @@ func TestStartupReadFailureRevokesQueuedGroup(t *testing.T) {
 				h.startupRecovery = true
 				e = h.engine()
 				h.gh.failWith("GET /repos/"+testRepo+"/pulls", 502)
+				// HOME-751: an unread state is not a confirmed revocation.
+				// The group keeps its check until a poll reads the state.
+				n := h.gh.checkCount()
+				e.Tick(ctx)
+				failIf(t, h.gh.checkCount() != n, "an unread PR listing concluded the merge group")
+				return
 			}
 			e.Tick(ctx)
 			failIf(t, h.gh.check("mg-7").Conclusion != ConclusionFailure, "missing current proof refetched a cached pass")
@@ -4177,9 +4231,15 @@ func TestGateRevalidationErrorsCannotPropagateAnOldPass(t *testing.T) {
 				h.gh.review(7, "jomcgi", "CHANGES_REQUESTED", shaA, "")
 				h.gh.withLock(func() { h.gh.failCheckSHA = shaA })
 			}
+			n := h.gh.checkCount()
 			e.Tick(ctx)
 			check := h.gh.check("mg-7")
-			failIf(t, check.Conclusion != ConclusionFailure, "merge group retained an unverified pass: %+v", check)
+			if failure == "check read" {
+				// HOME-751: an unread check is not a confirmed revocation.
+				failIf(t, h.gh.checkCount() != n, "an unread check concluded the merge group: %+v", check)
+			} else {
+				failIf(t, check.Conclusion != ConclusionFailure, "merge group retained an unverified pass: %+v", check)
+			}
 			failIf(t, len(h.gh.enqueues()) != 0, "enqueued an unverified approval")
 			failIf(t, failure == "reviews" && h.gh.check(shaA).Conclusion != ConclusionFailure, "review read error left the head passing")
 			if failure == "reviews" {
