@@ -967,9 +967,12 @@ until their own fact or the next reconcile. When a review ends, a focused
 tick on that head and on heads that waited for a slot enqueues the pass or
 starts the next review. The checkpoint moves after each batch; a PR that a
 pass could not read waits in memory for a retry every 30 s, so one
-unreadable PR never hides newer facts. The full reconcile runs at start and
+unreadable PR never hides newer facts. The reconcile runs at start and
 every `reviewer.intervals.poll`; it repairs missed deliveries and covers
-unread PRs after a restart. GitHub's merge queue read can lag
+unread PRs after a restart. A full pass over 100+ open PRs takes minutes,
+and the engine runs one pass at a time, so the reconcile rereads the open
+PRs in chunks of 10 and handles new facts between chunks. Every sixth
+reconcile is one full pass, which also refreshes the queue snapshot. GitHub's merge queue read can lag
 a `merge_group` event, so the group's PR gets two more focused ticks 15 s
 and 45 s later. One reviewer replica consumes facts; its engine state is
 in memory ([HOME-1435](https://factory-plan.jomcgi.dev/factory/issue/HOME-1435)
