@@ -208,12 +208,14 @@ var coveredByOwnSet = map[string]bool{
 	"delivery_attempt.run_id":     true,
 }
 
-// notAFactoryLink are integer columns named like a link that point at no
-// factory table: planner_run.itsaplan_run_id is itsaplan's agent run ID
-// (HOME-1169). TestEveryLinkUsesTheVisibilityPredicate checks that each has
-// no foreign key.
-var notAFactoryLink = map[string]bool{
-	"planner_run.itsaplan_run_id": true,
+// notAFactoryLink is the reviewed allowlist of integer columns, by exact
+// table.column, whose name matches a run link but that point at no factory
+// table, each with its reason. Only these skip the run check; any other
+// column named like a run link still needs it.
+// TestEveryLinkUsesTheVisibilityPredicate checks that each entry exists
+// and has no foreign key.
+var notAFactoryLink = map[string]string{
+	"planner_run.itsaplan_run_id": "itsaplan's agent run ID (HOME-1169), not a factory run",
 }
 
 // splitTop splits s at sep where no parenthesis is open.
@@ -300,7 +302,7 @@ func unguardedLinks(t *testing.T, q querier) ([]string, int) {
 		if coveredByOwnSet[table+"."+column] && guarded(qual, "id", linkCheck[table]) {
 			continue
 		}
-		if notAFactoryLink[table+"."+column] && target == "run" {
+		if _, ok := notAFactoryLink[table+"."+column]; ok && target == "run" {
 			continue
 		}
 		check, ok := linkCheck[target]
@@ -331,14 +333,35 @@ func TestEveryLinkUsesTheVisibilityPredicate(t *testing.T) {
 	if len(bad) != 0 {
 		t.Errorf("policies that skip a visibility check: %v", bad)
 	}
-	for link := range notAFactoryLink {
+	for link, reason := range notAFactoryLink {
 		table, column, _ := strings.Cut(link, ".")
+		if reason == "" {
+			t.Errorf("%s has no reason", link)
+		}
+		if got := names(t, db, `SELECT a.attname::text FROM pg_attribute AS a
+ WHERE a.attrelid = ('public.' || $1)::regclass AND a.attname = $2 AND NOT a.attisdropped
+   AND a.atttypid IN ('int8'::regtype, 'int4'::regtype)`, table, column); len(got) != 1 {
+			t.Errorf("%s is no integer column; remove it from notAFactoryLink", link)
+		}
 		if got := names(t, db, `SELECT k.conname::text FROM pg_constraint AS k
  JOIN pg_attribute AS a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
  WHERE k.contype = 'f' AND k.conrelid = ('public.' || $1)::regclass AND a.attname = $2`, table, column); len(got) != 0 {
 			t.Errorf("%s has foreign keys %v; it is a factory link", link, got)
 		}
 	}
+	// Another run link on the same table still needs the run check: the
+	// allowlist names exact columns.
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`ALTER TABLE public.planner_run ADD COLUMN retry_run_id bigint`); err != nil {
+		t.Fatal(err)
+	}
+	if bad, _ := unguardedLinks(t, tx); strings.Join(bad, ",") != "planner_run.retry_run_id needs the run check" {
+		t.Errorf("guard with a new planner_run run link = %v", bad)
+	}
+	_ = tx.Rollback()
 	// The links this store has today: work_item.id, turn and synced
 	// attempts; run.id, work_item_id; delivery_attempt.id, run_id;
 	// codex_call.delivery_attempt_id; codex_usage.call_id; the work_item_id
