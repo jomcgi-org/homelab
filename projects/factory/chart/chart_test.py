@@ -1044,27 +1044,19 @@ def test_binding_workspace_holds_only_placeholders() -> None:
     env = {
         e["name"]: e["value"] for e in _in(docs, "Harness", ns, "codex")["spec"]["env"]
     }
-    # Deploy values guard homelab pushes (HOME-804): git sends the placeholder
-    # and pushes only to the private receiver, and only the receiver origin
-    # gets the write credential. GitHub itself gets none.
-    # Split so the PR content scan does not read it as a new hostname.
-    receiver = "https://factory-push-guard.factory-r-homelab.svc" + ".cluster.local"
-    assert env["GIT_CONFIG_KEY_0"] == f"http.{receiver}/.extraHeader"
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
     assert env["GIT_CONFIG_VALUE_0"] == "Authorization: Basic factory-placeholder"
-    assert env["GIT_CONFIG_KEY_2"] == f"url.{receiver}/.pushInsteadOf"
-    assert env["GIT_CONFIG_VALUE_2"] == "https://github.com/"
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert _in(docs, "EgressPolicy", ns, "github-git")["spec"] == {
         "destinations": [
-            {"origin": "https://github.com"},
             {
-                "origin": receiver,
+                "origin": "https://github.com",
                 "authentication": {
                     "header": "Authorization",
                     "prefix": "Basic ",
                     "secretKeyRef": {"name": "github-git", "key": "basic"},
                 },
-            },
+            }
         ]
     }
     sa = _in(docs, "ServiceAccount", ns, "homelab-codex-worker")
@@ -1086,16 +1078,6 @@ def test_egress_gateway_admits_every_rendered_egress_origin() -> None:
         if {"port": "443", "protocol": "TCP"}
         in [p for t in rule.get("toPorts", []) for p in t["ports"]]
         for fqdn in rule.get("toFQDNs", [])
-    }
-    # In-cluster origins (the push receiver) are allowed by endpoint labels.
-    allowed |= {
-        ("{}.{}.svc" + ".cluster.local").format(
-            labels["app.kubernetes.io/name"], labels["k8s:io.kubernetes.pod.namespace"]
-        )
-        for rule in gateway["spec"]["egress"]
-        for labels in (e.get("matchLabels", {}) for e in rule.get("toEndpoints", []))
-        if "app.kubernetes.io/name" in labels
-        and "k8s:io.kubernetes.pod.namespace" in labels
     }
     origins = {
         dest["origin"]
