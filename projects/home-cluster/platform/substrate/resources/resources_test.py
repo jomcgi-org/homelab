@@ -669,6 +669,29 @@ def test_router_allows_exactly_the_three_client_identities() -> None:
     assert "engine-gate" not in rule["allow"]
 
 
+def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
+    # The rendered ConfigMap carries credentialProvider.namespacePolicies from
+    # values/substrate.yaml. An atespace reads only the namespace of its own
+    # name, and only Secrets with the injectable label. factory-intsec holds
+    # the INTSEC Agents' Workers AI token (HOME-1458).
+    config = _one(_docs(), "ConfigMap", "k8s-credential-provider-namespace-policy")
+    policies = yaml.safe_load(config["data"]["namespace-policy.yaml"])["policies"]
+    atespaces = [p["atespace"] for p in policies]
+    assert len(set(atespaces)) == len(atespaces)
+    assert {
+        "factory-r-homelab",
+        "factory-r-homelab-review",
+        "factory-r-homelab-planner",
+        "factory-intsec",
+    } <= set(atespaces)
+    for policy in policies:
+        assert policy == {
+            "atespace": policy["atespace"],
+            "allowedNamespaces": [policy["atespace"]],
+            "secretSelector": {"matchLabels": {"substrate.ate.dev/injectable": "true"}},
+        }
+
+
 def test_engine_gate_is_not_a_global_owner() -> None:
     # The gate gets the editor role of one atespace, not a bootstrap owner seat.
     args = [
