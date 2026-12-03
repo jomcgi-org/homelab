@@ -11,3 +11,10 @@ py_test(
         "score.py",
     ],
 )
+
+py_test(
+    name = "mandoline_test",
+    srcs = ["mandoline_test.py"],
+    data = ["mandoline.py"],
+    deps = ["@pip//pytest"],
+)

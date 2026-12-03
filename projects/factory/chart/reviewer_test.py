@@ -995,9 +995,17 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
     }
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_mandoline_prompt_rules_follow_review_image(enabled: bool) -> None:
-    image = "ghcr.io/example/reviewer@sha256:" + "a" * 64 if enabled else ""
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "",
+        "ghcr.io/example/reviewer",
+        "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness",
+    ],
+)
+def test_mandoline_prompt_rules_follow_review_image(repository: str) -> None:
+    enabled = repository.endswith("/reviewer/harness")
+    image = repository + "@sha256:" + "a" * 64 if repository else ""
     docs = _render([f"reviewer.harnessImage={image}", "reviewer.mandolineCallBudget=3"])
     rules = (
         "Start from the PR diff and ask one concrete question",
