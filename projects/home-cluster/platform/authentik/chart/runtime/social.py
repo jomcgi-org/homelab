@@ -136,7 +136,10 @@ def advance(browser, response, choose_totp=True):
                 )
                 response = browser.post(
                     response.request["PATH_INFO"],
-                    {"component": challenge["component"], "selected_stage": stage["pk"]},
+                    {
+                        "component": challenge["component"],
+                        "selected_stage": stage["pk"],
+                    },
                     content_type="application/json",
                 )
                 continue
