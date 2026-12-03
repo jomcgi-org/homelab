@@ -1218,6 +1218,64 @@ atecontroller pin: the older binary does not know
 `--worker-certificate-key-type` and crashloops, so remove the flag patch in
 the same change.
 
+#### P-384 CA pools and leaf keys (HOME-1426)
+
+Fork `8aafbf768247` mints P-384 leaf keys in three more places: the
+podidentity client (`kubectl-ate`), the actor egress credential in atunnel
+(the `gvisor-fork` worker) and the atenet MITM minter. This cluster runs
+agentgateway as the egress gateway, so the atenet minter is not deployed.
+Workers of the release WorkerPools keep a P-256 actor key until they move to
+a fork worker image. `resources/kustomization.yaml` sets `keyType: ECDSAP384`
+on every podCertificate projection of the rendered charts, and the factory
+chart and the gate StatefulSet set it in their templates. The completed Job
+`gvisor-fork-x5-6` keeps `ECDSAP256`: a Job's pod template cannot change.
+`bootstrap-substrate.sh` makes all five CA pools on P-384 with the fork CLI.
+
+The live pools were rotated on 2026-12-03 without a new root lifetime. The
+rotation of one pool:
+
+```mermaid
+flowchart LR
+    A[Add a P-384 CA to the pool] --> B[Trust bundles carry both roots]
+    B --> C[Restart readers that load trust once]
+    C --> D[Set ActiveForSigning to the P-384 CA]
+    D --> E[Wait 24 h of leaf lifetime]
+    E --> F[Remove the old CA]
+```
+
+1. Add a P-384 CA with a new ID to the pool Secret. Keep `ActiveForSigning`
+   on the old CA.
+2. ate-controller and the podcertificate controller publish every root of
+   the pool: the ClusterTrustBundles carry both roots. For `actor-id-ca-pool`,
+   rerun the `actor-id-ca-certs` step of `bootstrap-substrate.sh`.
+3. Restart the homelab readers that load trust once at startup. These are
+   the actorjwt `CAFile` users: broker, connector, reaper, reviewer,
+   reviewer-runbook, bosun-artifacts, bosun-history, bosun-requests,
+   factory-observe, push-guard and runbook-kagent-revert. Also delete the
+   kagent-controller pod. Substrate components read the bundle again through
+   `credbundle.PoolLoader` and need no restart.
+4. Set `ActiveForSigning` to the P-384 CA ID. Each pool Secret's `tls.crt`
+   and `tls.key` mirror the active CA, so change them in the same write.
+   agentgateway signs egress MITM leaves with `egress-mitm-ca-pool`'s
+   `tls.*`, so that pool switches only when both change.
+5. After 24 h, the longest leaf lifetime, remove the old CA from the pool.
+   The bundles then carry only the P-384 root.
+
+The checks for each step are in `substrate-ca-rotation.md`. On 2026-12-03 the
+service-dns, pod-identity, postgres and actor-id pools sign with P-384, and
+egress-mitm holds a P-384 CA that is not active yet.
+
+Verify, read-only:
+
+```sh
+kubectl get deploy,sts,ds -n ate-system -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.volumes[*].projected.sources[*].podCertificate.keyType}{"\n"}{end}'   # ECDSAP384 only
+kubectl get clustertrustbundles -o name
+kubectl -n ate-system get pods -l 'app in (ate-api-server,ate-controller,atelet)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].imageID}{"\n"}{end}'   # fork-8aafbf768247 digests
+```
+
+To roll back, revert the PR. The pools keep both roots until step 5, so the
+old leaves and the new leaves stay valid in both directions.
+
 #### Isolation gates
 
 X1 to X7 and X9 run in the cluster during the scanner's 7-day observe window
