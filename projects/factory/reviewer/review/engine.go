@@ -605,10 +605,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	scan := e.recoveryScan(b, prs)
 
 	var attach, start []candidate
+	// A missing entry means unknown; a present nil means the head cannot pass.
 	reviews := map[int]*github.CheckRun{}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
 		if pr.BaseRef != b.BaseBranch || pr.HeadSHA == "" || pr.Draft {
+			reviews[pr.Number] = nil
 			continue
 		}
 		if !complete || counts[pr.HeadSHA] > 1 || e.pendingHold(headKey{b.Name, pr.HeadSHA}) != nil {
@@ -637,13 +639,13 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			w.since, w.readySince, w.held = w.observed, w.observed, false
 		}
 		if b.skipped(&pr) || e.isRunning(headKey{b.Name, pr.HeadSHA}) {
+			reviews[pr.Number] = nil
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			continue
 		}
 		run, err := e.reviewCheck(ctx, b, pr.HeadSHA)
 		if err != nil {
 			snapshot.Complete = false
-			reviews[pr.Number] = nil // Unknown approval must also fail a queued group.
 			continue
 		}
 		reviews[pr.Number] = run
@@ -653,7 +655,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		switch {
 		case !recovered && (sharedHeadHeld(run) || !foreign):
 			snapshot.Complete = false
-			reviews[pr.Number] = nil // An unconfirmed context must also fail a queued group.
+			delete(reviews, pr.Number)
 		case sharedHeadHeld(run):
 			// A resolved duplicate needs its remaining PR reviewed afresh.
 			start = append(start, candidate{pr, run})
@@ -674,7 +676,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			attach = append(attach, candidate{pr, run})
 		case unread:
 			snapshot.Complete = false
-			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
+			delete(reviews, pr.Number)
 		case revoked:
 			// Joe edited or deleted a decision this review relied on: withdraw
 			// the pass, and review the head again until a review runs. Its
@@ -4358,7 +4360,9 @@ const maxGroups = 1000
 
 // mergeGroups posts the review check on each merge group commit, whose
 // required checks GitHub evaluates again: success when the queued PR's head
-// passed review, failure otherwise. A group posted as passing is checked on
+// passed review, failure for a known non-passing head. An unknown review
+// leaves a new group unchecked until another poll and fails a previously
+// passing group in case a hold is unreadable. A passing group is checked on
 // every poll: once its PR's head stops passing (a hold label or a newer
 // review), the group gets a failing check, so the queue cannot merge it on
 // the earlier pass. The group's other PRs are ahead of it in the queue and
@@ -4396,7 +4400,10 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, reviews map[int]*g
 				}
 			}
 		}
-		review := reviews[en.Number] // Only this poll can authorize the queued head.
+		review, known := reviews[en.Number] // Only this poll can authorize the queued head.
+		if !known && posted == "" {
+			continue
+		}
 		passed := reviewPassed(review) && review.HeadSHA == en.PRHeadSHA
 		o := github.CheckRunOutput{
 			Title:   "Reviewed in the queued PR",

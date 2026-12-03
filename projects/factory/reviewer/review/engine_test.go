@@ -2675,6 +2675,29 @@ func TestMergeGroupsGetTheQueuedPRsReview(t *testing.T) {
 	if h.gh.checkCount() != n {
 		t.Fatal("merge group checks posted twice")
 	}
+	e.mergeGroups(ctx, &h.cfg.Bindings[0], nil)
+	if c := h.gh.check("mg-7"); c == nil || c.Conclusion != ConclusionFailure {
+		t.Fatalf("previously passing group with unknown review = %+v", c)
+	}
+}
+
+func TestMergeGroupWaitsForUnknownReview(t *testing.T) {
+	h := newHarness(t)
+	e, ctx, _ := h.start()
+	h.gh.withLock(func() {
+		h.gh.queue = []github.MergeQueueEntry{{Number: 7, PRHeadSHA: shaA, HeadCommit: "mg-7"}}
+	})
+	b := &h.cfg.Bindings[0]
+	e.mergeGroups(ctx, b, nil)
+	if c := h.gh.check("mg-7"); c != nil {
+		t.Fatalf("unknown review posted %+v", c)
+	}
+	e.mergeGroups(ctx, b, map[int]*github.CheckRun{
+		7: {HeadSHA: shaA, Status: "completed", Conclusion: ConclusionFailure},
+	})
+	if c := h.gh.check("mg-7"); c == nil || c.Conclusion != ConclusionFailure {
+		t.Fatalf("failed head review produced %+v", c)
+	}
 }
 
 func TestHoldOnAQueuedPRFailsItsMergeGroup(t *testing.T) {
