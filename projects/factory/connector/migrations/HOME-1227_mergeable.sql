@@ -1,2 +1,2 @@
 ALTER TABLE pull_request ADD COLUMN mergeable text;
-ALTER TABLE pull_request ADD COLUMN checks_settled boolean, ADD COLUMN ci_failing boolean;
+ALTER TABLE pull_request ADD COLUMN polled_wait text, ADD COLUMN ci_failing boolean;

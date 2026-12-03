@@ -134,7 +134,7 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (work_item_id) DO UPDATE SET number = $2, node_id = $3, url = $4, head_sha = $5,
 			state = $6, updated_at = now(),
-            checks_settled = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.checks_settled END,
+            polled_wait = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.polled_wait END,
             ci_failing = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.ci_failing END,
             mergeable = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.mergeable END,
             held_duration = CASE WHEN pull_request.node_id = EXCLUDED.node_id THEN pull_request.held_duration ELSE interval '0' END,
@@ -149,7 +149,7 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueState, mergeGroupSHA, mergeable, title string, held bool, at time.Time) error {
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE pull_request SET head_sha = $2, state = $3, merge_queue_state = nullif($4, ''), polled_at = $5,
-			checks_settled = CASE WHEN head_sha=$2 THEN checks_settled END,
+			polled_wait = NULL,
             ci_failing = CASE WHEN head_sha=$2 THEN ci_failing END,
             mergeable = nullif($9, ''), title = coalesce(nullif($8, ''), title),
             held_duration = held_duration + CASE WHEN NOT $7 AND held_since IS NOT NULL

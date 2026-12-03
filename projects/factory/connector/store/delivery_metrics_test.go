@@ -176,7 +176,10 @@ func TestOpenWaitClasses(t *testing.T) {
 		{"at_rebase_bound", "review", "UPDATE work_item SET rebase_rounds=6"},
 		{"conflict", "review", "UPDATE pull_request SET mergeable='CONFLICTING'"},
 		{"awaiting_review", "review", "UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc'"},
-		{"idle_round", "review", "UPDATE pull_request SET checks_settled=true; UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc'"},
+		{"awaiting_review", "review", `UPDATE pull_request SET polled_wait='awaiting_review';
+			UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc';
+			INSERT INTO review_verdict SELECT id,head_sha,number,'success','','',now() FROM pull_request`},
+		{"idle_round", "review", "UPDATE pull_request SET polled_wait='idle_round'; UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc'"},
 		{"ci_failing", "review", "UPDATE pull_request SET ci_failing=true"},
 		{"in_queue", "merging", `INSERT INTO review_event(pull_request_id,github_node_id,commit_sha,author,kind,disposition,source) SELECT id,'ev','abc','ci','status_failed','acted','ci' FROM pull_request`},
 		{"review_failing", "review", `INSERT INTO review_verdict SELECT id,head_sha,number,'failure','','',now() FROM pull_request`},

@@ -2744,21 +2744,21 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.idleRound()
 	v.poll()
-	assertSettled := func(want bool) {
+	assertIdle := func(want bool) {
 		t.Helper()
 		var got bool
-		if err := v.st.DB.QueryRow("SELECT checks_settled FROM pull_request WHERE head_sha='sha-1'").Scan(&got); err != nil || got != want {
-			t.Fatalf("polled checks_settled = %v, want %v, error %v", got, want, err)
+		if err := v.st.DB.QueryRow("SELECT coalesce(polled_wait='idle_round',false) FROM pull_request WHERE head_sha='sha-1'").Scan(&got); err != nil || got != want {
+			t.Fatalf("polled idle_round = %v, want %v, error %v", got, want, err)
 		}
 	}
-	assertSettled(false)
+	assertIdle(false)
 	if idle := v.idleComments(); len(idle) != 0 {
 		t.Fatalf("idle-round comments = %q while a check still runs on the head", idle)
 	}
 	v.gh.green("sha-1")
 	v.poll()
 	v.poll()
-	assertSettled(true)
+	assertIdle(true)
 	idle := v.idleComments()
 	if len(idle) != 1 {
 		t.Fatalf("idle-round comments = %q, want exactly one", idle)

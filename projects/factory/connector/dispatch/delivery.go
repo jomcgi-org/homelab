@@ -1071,14 +1071,17 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if err != nil {
 		return err
 	}
-	_, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET checks_settled=$3, ci_failing=$4 WHERE id=$1 AND head_sha=$2 AND node_id=$5`,
-		pr.ID, d.HeadSHA, settled(&b.Review, d.HeadSHA, checks, statuses), requiredCIFailing(&b.Review, d.HeadSHA, checks, statuses), pr.NodeID)
+	_, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET ci_failing=$3 WHERE id=$1 AND head_sha=$2 AND node_id=$4`,
+		pr.ID, d.HeadSHA, requiredCIFailing(&b.Review, d.HeadSHA, checks, statuses), pr.NodeID)
 	if err != nil {
 		return err
 	}
 	wait, late, err := e.ticketFeedback(ctx, wi, b, pr, checks)
-	if err != nil || (wait && !late && d.Mergeable != "CONFLICTING") {
+	if err != nil {
 		return err
+	}
+	if wait && !late && d.Mergeable != "CONFLICTING" {
+		return e.recordPolledWait(ctx, pr, "awaiting_review")
 	}
 	started, err := e.reviewEvents(ctx, wi, b, pr, d, checks, statuses)
 	if errors.Is(err, store.ErrNotReview) {
@@ -1105,7 +1108,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return e.idleRound(ctx, wi, b, pr, d, checks)
 	}
 	if wait {
-		return nil
+		return e.recordPolledWait(ctx, pr, "awaiting_review")
 	}
 	if wait, err := e.ownershipFeedback(ctx, wi, b, pr, d.HeadSHA, checks); err != nil || wait {
 		return err // A failed ownership read waits for the next poll.
@@ -1125,6 +1128,11 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		e.log.InfoContext(ctx, "PR enqueued", "work_item", wi.ID, "pr", pr.Number, "head", d.HeadSHA)
 	}
 	return e.enqueued(ctx, wi, b, pr, d, qs)
+}
+
+func (e *Engine) recordPolledWait(ctx context.Context, pr *store.PullRequest, wait string) error {
+	_, err := e.st.DB.ExecContext(ctx, `UPDATE pull_request SET polled_wait=$4 WHERE id=$1 AND head_sha=$2 AND node_id=$3`, pr.ID, pr.HeadSHA, pr.NodeID, wait)
+	return err
 }
 
 // enqueued records a queued PR. When delivery stopped after the gate was
@@ -1761,6 +1769,9 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		if errors.Is(err, store.ErrNotReview) {
 			return nil // delivery moved on meanwhile
 		}
+		return err
+	}
+	if err := e.recordPolledWait(ctx, pr, "idle_round"); err != nil {
 		return err
 	}
 	kind, count, bound := "Review", wi.ReviewRounds, b.Review.roundCap(wi)

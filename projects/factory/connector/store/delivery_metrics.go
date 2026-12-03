@@ -241,11 +241,11 @@ const classifiedWork = `SELECT w.id, w.issue_key, coalesce(p.number,0) AS pr, w.
  WHEN w.state='review' AND w.review_rounds >= $2 + w.granted_rounds THEN 'at_review_cap'
  WHEN w.state='review' AND w.rebase_rounds >= $3 THEN 'at_rebase_bound'
  WHEN p.mergeable='CONFLICTING' THEN 'conflict'
- WHEN w.state='review' AND p.checks_settled AND latest.state='closed' AND latest.round_head_sha=p.head_sha THEN 'idle_round'
+ WHEN w.state='review' AND p.polled_wait='idle_round' AND latest.state='closed' AND latest.round_head_sha=p.head_sha THEN 'idle_round'
  WHEN p.ci_failing THEN 'ci_failing'
  WHEN v.conclusion='failure' OR EXISTS (SELECT 1 FROM review_event e WHERE e.pull_request_id=p.id AND e.commit_sha=p.head_sha
  AND e.disposition IN ('acted','round_limit') AND e.kind='changes_requested') THEN 'review_failing'
- WHEN w.state IN ('review','blocked') AND p.state='open' AND coalesce(p.merge_queue_state,'') IN ('','dequeued','ejected') AND v.conclusion IS NULL THEN 'awaiting_review'
+ WHEN w.state IN ('review','blocked') AND p.state='open' AND coalesce(p.merge_queue_state,'') IN ('','dequeued','ejected') AND (v.conclusion IS NULL OR p.polled_wait='awaiting_review') THEN 'awaiting_review'
  WHEN w.state IN ('review','blocked') AND p.state='open' AND coalesce(p.merge_queue_state,'') IN ('','dequeued','ejected') THEN 'awaiting_ci'
  WHEN w.state='merging' OR coalesce(p.merge_queue_state,'') NOT IN ('','dequeued','ejected','merged') THEN 'in_queue'
  WHEN (w.state='active' AND p.id IS NOT NULL) OR EXISTS (SELECT 1 FROM run r WHERE r.work_item_id=w.id AND r.state='dispatched') THEN 'running'
