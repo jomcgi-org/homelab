@@ -1129,6 +1129,7 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				})
 			}
 			e.Tick(ctx)
+			lastHead := fmt.Sprintf("%040d", 30)
 			if restart {
 				eventually(t, "the running task recorded for reattachment", func() bool {
 					return RecordedTask(h.gh.check(shaA).Summary).ID == running
@@ -1156,6 +1157,13 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				// Refreshing the oldest head appends it behind the other two.
 				e.TickFocus(ctx, Focus{PRs: map[int]bool{20: true}})
 				checkQueue(false, 1, 30, 20)
+				lastHead = sha40('b')
+				h.gh.push(30, lastHead)
+				e.TickFocus(ctx, Focus{Heads: map[string]bool{lastHead: true}})
+				checkQueue(false, 1, 20, 30)
+				if entry := e.QueueSnapshot().Waiting[2]; entry.Head != lastHead {
+					t.Fatalf("waiting PR 30 still has head %q, want %q", entry.Head, lastHead)
+				}
 				e.Tick(ctx)
 				checkQueue(true, 20, 1, 30)
 			}
@@ -1171,6 +1179,9 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				eventually(t, "a free slot", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 				e.Tick(ctx)
 				sha := fmt.Sprintf("%040d", number)
+				if number == 30 {
+					sha = lastHead
+				}
 				eventually(t, "the oldest head arrival", func() bool { return h.taskOn(number, sha, 1) != "" })
 				running = h.taskOn(number, sha, 1)
 			}
