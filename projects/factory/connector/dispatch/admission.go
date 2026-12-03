@@ -581,6 +581,15 @@ func (e *Engine) RefreshDispatchMetrics(ctx context.Context, snapshot *metrics.D
 		timestamp = float64(oldest.Time.Unix())
 	}
 	snapshot.OldestPRCreateTimestamp.Set(timestamp)
+	refused, err := e.st.OldestRefusedSend(ctx)
+	if err != nil {
+		return err
+	}
+	timestamp = 0
+	if !refused.IsZero() {
+		timestamp = float64(refused.Unix())
+	}
+	snapshot.OldestRefusedSend.Set(timestamp)
 	return nil
 }
 

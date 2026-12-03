@@ -28,6 +28,7 @@ type Metrics struct {
 	RebaseRounds          *prometheus.CounterVec // outcome
 	SplitRounds           *prometheus.CounterVec // outcome
 	IdleRounds            prometheus.Counter
+	IdleRetries           prometheus.Counter
 	MergeQueue            *prometheus.CounterVec // outcome
 	CILogReads            *prometheus.CounterVec // outcome
 	GoalReasonReads       *prometheus.CounterVec // outcome
@@ -59,6 +60,7 @@ type Metrics struct {
 type DispatchSnapshot struct {
 	UnresolvedPRCreates     prometheus.Gauge
 	OldestPRCreateTimestamp prometheus.Gauge
+	OldestRefusedSend       prometheus.Gauge
 	BusyRuns                *prometheus.GaugeVec
 	DispatchedRuns          *prometheus.GaugeVec
 	RunnableRuns            prometheus.Gauge
@@ -71,6 +73,7 @@ func NewDispatchSnapshot() *DispatchSnapshot {
 		BusyRuns:                prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_busy_runs", Help: "Runs occupying scheduler slots by agent."}, []string{"agent"}),
 		DispatchedRuns:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_dispatched_runs", Help: "Runs currently dispatched by agent."}, []string{"agent"}),
 		RunnableRuns:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_runnable_runs", Help: "Queued runs without an admission, work item or grant block."}),
+		OldestRefusedSend:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_refused_send_timestamp_seconds", Help: "Unix timestamp of the first call of the oldest open run attempt whose every call kagent refused, or zero."}),
 	}
 }
 
@@ -158,7 +161,11 @@ func New(reg prometheus.Registerer) *Metrics {
 		}, []string{"outcome"}),
 		IdleRounds: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factory_connector_idle_review_rounds_total",
-			Help: "Review rounds that closed with the PR still at the head they were asked to change.",
+			Help: "Review rounds that closed with the PR still at the head they were asked to change and parked it for new feedback or a person.",
+		}),
+		IdleRetries: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "factory_connector_idle_round_retries_total",
+			Help: "Rounds repeated once in a new session because the previous round on the same head pushed no commit.",
 		}),
 		CILogReads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_ci_log_reads_total",
@@ -244,7 +251,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
-			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
+			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
 			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag)
 	}
 	return m

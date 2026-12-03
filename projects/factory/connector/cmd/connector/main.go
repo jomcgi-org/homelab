@@ -149,7 +149,7 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 		scrape.MustRegister(success)
 		if refresh(ctx, snapshot) == nil {
 			success.Set(1)
-			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp)
+			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp, snapshot.OldestRefusedSend)
 		}
 		promhttp.HandlerFor(prometheus.Gatherers{reg, scrape}, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 	})
@@ -281,7 +281,7 @@ func run(log *slog.Logger) error {
 		review := dispatch.ReviewPolicy{
 			TrustedReviewers: b.TrustedReviewers, MaxReviewRounds: *b.MaxReviewRounds, DoneColumn: b.DoneColumn,
 			MaxRebaseRounds: *b.MaxRebaseRounds, MaxSplitRounds: *b.MaxSplitRounds,
-			DeferAtReviewCap: b.DeferAtReviewCap, MaxRecuts: *b.MaxRecuts,
+			DeferAtReviewCap: b.DeferAtReviewCap, MaxRecuts: *b.MaxRecuts, IdleRetry: *b.IdleRetry,
 			HoldLabels: dispatch.DefaultHoldLabels,
 		}
 		for _, c := range b.RequiredChecks {
