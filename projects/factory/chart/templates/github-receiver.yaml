@@ -17,7 +17,9 @@ metadata:
   name: factory-github-receiver
   namespace: factory
 spec:
-  replicas: 1
+  # Two replicas: GitHub does not retry a failed delivery, so a restart
+  # or node drain must not drop events.
+  replicas: 2
   selector:
     matchLabels: {app.kubernetes.io/name: factory-github-receiver}
   template:
@@ -25,6 +27,12 @@ spec:
       labels: {app.kubernetes.io/name: factory-github-receiver}
     spec:
       automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: factory-github-receiver}
       {{- include "factory.imagePullSecrets" . | nindent 6 }}
       securityContext:
         runAsNonRoot: true
@@ -43,8 +51,9 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           resources:
-            requests: {cpu: 50m, memory: 128Mi}
-            limits: {memory: 512Mi}
+            {{- /* The handler holds up to 512 MiB of request bodies (main.go budget). */}}
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
           ports: [{name: http, containerPort: 8080}]
           env:
             - name: DATABASE_URL

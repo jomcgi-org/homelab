@@ -895,6 +895,12 @@ Validate the allowed repository and the event shape. Repository webhooks
 send no installation, so the receiver does not check one. Require a valid delivery GUID in `X-GitHub-Delivery`.
 Return empty responses with fixed status codes (413 for oversize, 401 for
 signature failure, 400 for malformed input, 503 for storage failure).
+GitHub does not retry a failed delivery, and each CI run sends a burst of
+check and status events. Bound the request bytes held at once (512 MiB), not
+the request count. A request waits up to 5 s for room before 503. Run two
+replicas so a restart drops no deliveries. On 2026-12-03 Joe said memory, not
+pod size or concurrency, is the limit to plan for
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096#comment-21501)).
 Keep payloads, private issue text, signatures and internal errors out of
 public responses and PR comments. Store only the fields consumers need.
 
