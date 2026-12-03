@@ -340,6 +340,14 @@ type Engine struct {
 	// Under mu: the scheduling candidates left after the last poll.
 	queueSnapshot QueueSnapshot
 
+	// backlog (polling goroutine only) holds the heads that found every
+	// review slot taken. A focused tick re-examines them when a slot frees.
+	backlog map[headKey]bool
+	// freed (under mu) holds the heads whose review ended since the last
+	// Freed read; slotFree signals that it is not empty.
+	freed    map[string]bool
+	slotFree chan struct{}
+
 	// Under mu: each binding's last session sweep, and whether one runs.
 	swept    map[string]time.Time
 	sweeping map[string]bool
@@ -500,6 +508,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
+		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1),
 	}
 }
 
@@ -532,9 +541,39 @@ func (e *Engine) Wait() {
 	e.mu.Unlock()
 }
 
+// Focus names the PRs that a wakeup re-examines: PR numbers and head SHAs.
+type Focus struct {
+	PRs   map[int]bool
+	Heads map[string]bool
+}
+
+func (f *Focus) covers(pr github.PullRequest) bool {
+	return f == nil || f.PRs[pr.Number] || f.Heads[pr.HeadSHA]
+}
+
+// Empty reports a Focus that names nothing.
+func (f Focus) Empty() bool { return len(f.PRs) == 0 && len(f.Heads) == 0 }
+
 // Tick polls every binding once. Reviews it starts run in the background
 // under ctx.
-func (e *Engine) Tick(ctx context.Context) {
+func (e *Engine) Tick(ctx context.Context) { e.tick(ctx, nil) }
+
+// Reconcile is a Tick that reports whether it read every PR, so a caller
+// can advance a checkpoint past the changes it covered.
+func (e *Engine) Reconcile(ctx context.Context) bool { return e.tick(ctx, nil) }
+
+// TickFocus is a Tick that re-examines only the focused PRs. It still lists
+// the open PRs, so shared heads and closed PRs are seen, but it reads no
+// other PR's review state. Merge groups of other PRs get no conclusion. It
+// reports whether every focused PR was read.
+func (e *Engine) TickFocus(ctx context.Context, f Focus) bool {
+	if f.Empty() {
+		return true
+	}
+	return e.tick(ctx, &f)
+}
+
+func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	now := e.cfg.Now()
 	// A root that its check state records waits for that check instead
 	// (endSuperseded).
@@ -542,17 +581,22 @@ func (e *Engine) Tick(ctx context.Context) {
 	snapshot := QueueSnapshot{ObservedAt: now.UTC(), Complete: true, Waiting: []QueueEntry{}, QuotaHeld: []QueueEntry{}}
 	for i := range e.cfg.Bindings {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot)
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus)
 	}
 	e.startCleanupProbes(ctx)
+	if focus != nil {
+		// A partial pass keeps the last full queue snapshot.
+		return snapshot.Complete
+	}
 	e.mu.Lock()
 	e.queueSnapshot = snapshot
 	e.mu.Unlock()
 	// The worker may discover a comment limit after a check was completed.
 	// Refresh its notice only after every binding's merge groups reconcile.
 	e.noteCommentLimits(ctx)
+	return snapshot.Complete
 }
 
 type cleanupRequest struct {
@@ -574,7 +618,7 @@ type candidate struct {
 	run *github.CheckRun
 }
 
-func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot) {
+func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus) {
 	repo := b.repo()
 	bl := e.log.With("binding", b.Name, "repo", repo)
 	if b.startupBefore == nil {
@@ -618,6 +662,11 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
 		if pr.BaseRef != b.BaseBranch || pr.HeadSHA == "" || pr.Draft {
+			continue
+		}
+		if !focus.covers(pr) {
+			// This pass read nothing about the PR: its merge group waits.
+			unknown[pr.Number] = true
 			continue
 		}
 		if !complete || counts[pr.HeadSHA] > 1 || e.pendingHold(headKey{b.Name, pr.HeadSHA}) != nil {
@@ -767,12 +816,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		pending[c.run.ID] = true
 	}
 	for id, req := range e.cleanupRequests {
-		if req.b.Name == b.Name && !pending[id] {
+		if req.b.Name == b.Name && !pending[id] && focus.covers(req.pr) {
 			delete(e.cleanupRequests, id)
 		}
 	}
 	for id, check := range e.cleanupChecks {
-		if check.binding == b.Name && !pending[id] {
+		if check.binding == b.Name && !pending[id] && focus == nil {
 			check.cancel()
 			select {
 			case <-check.result:
@@ -788,6 +837,16 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	// Reviews already in progress (after a restart) go before new heads.
 	prioritizeResumed(b, attach)
 	waiting := append(attach, start...)
+	for k := range e.backlog {
+		if k.binding == b.Name && (focus == nil || focus.Heads[k.sha]) {
+			delete(e.backlog, k)
+		}
+	}
+	if focus != nil {
+		for _, c := range waiting {
+			delete(e.backlog, headKey{b.Name, c.pr.HeadSHA})
+		}
+	}
 	for i, c := range waiting {
 		full, quotaHeld, incomplete := e.begin(ctx, b, c.pr, c.run)
 		if incomplete {
@@ -806,6 +865,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			if e.isRunning(headKey{b.Name, queued.pr.HeadSHA}) {
 				continue
 			}
+			e.backlog[headKey{b.Name, queued.pr.HeadSHA}] = true
 			entry := QueueEntry{
 				Repository: repo, PullRequest: queued.pr.Number, Head: queued.pr.HeadSHA,
 				Resume: i+j < len(attach), Priority: priorities[queued.pr.Number],
@@ -1163,6 +1223,32 @@ func (e *Engine) done(key headKey) {
 	defer e.mu.Unlock()
 	delete(e.inflight, key)
 	e.m.InFlight.Set(float64(len(e.inflight)))
+	e.freed[key.sha] = true
+	select {
+	case e.slotFree <- struct{}{}:
+	default:
+	}
+}
+
+// SlotFreed signals after a review ends. Its own check write is not a
+// webhook wakeup, so the waker reads Freed to enqueue a pass or to start a
+// head that waited for the slot.
+func (e *Engine) SlotFreed() <-chan struct{} { return e.slotFree }
+
+// Freed returns a Focus on the heads whose review ended since the last call
+// and on every head that waits for a slot.
+func (e *Engine) Freed() Focus {
+	f := Focus{Heads: map[string]bool{}}
+	e.mu.Lock()
+	for sha := range e.freed {
+		f.Heads[sha] = true
+	}
+	clear(e.freed)
+	e.mu.Unlock()
+	for k := range e.backlog {
+		f.Heads[k.sha] = true
+	}
+	return f
 }
 
 func (e *Engine) prLog(b *Binding, pr github.PullRequest) *slog.Logger {
@@ -4412,6 +4498,12 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 	stamp := make(map[int]queuePollPR, len(prs))
 	for _, pr := range prs {
 		run := reviews[pr.Number]
+		if prev, ok := b.queuePRs[pr.Number]; ok && unknown[pr.Number] && prev.head == pr.HeadSHA && prev.updated.Equal(pr.UpdatedAt) {
+			// An unread PR (say outside a focused tick) keeps its last stamp,
+			// so it alone does not force a queue read. It gets no conclusion.
+			stamp[pr.Number] = prev
+			continue
+		}
 		stamp[pr.Number] = queuePollPR{
 			head: pr.HeadSHA, updated: pr.UpdatedAt,
 			passed:   reviewPassed(run),

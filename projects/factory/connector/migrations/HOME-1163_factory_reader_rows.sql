@@ -245,6 +245,7 @@ CREATE FUNCTION public.factory_reader_relations() RETURNS TABLE (relname name, r
         -- GitHub facts and receipts, Renovate payloads: PR and repository
         -- data with no issue filter.
         ('github_fact', 'withheld'), ('github_receipt', 'withheld'), ('renovate_attempt', 'withheld'),
+        ('github_consumer_checkpoint', 'withheld'),
         -- A grant block's scope names an agent namespace, and its reason
         -- is error text.
         ('grant_block', 'withheld'),

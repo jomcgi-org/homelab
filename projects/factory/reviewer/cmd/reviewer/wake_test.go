@@ -1,0 +1,309 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lib/pq"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/jomcgi/homelab/projects/factory/reviewer/review"
+)
+
+const ownApp = 77
+
+type memStore struct {
+	mu    sync.Mutex
+	rows  []fact
+	saved int64
+}
+
+func (s *memStore) add(kind string, key []any, data map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rows = append(s.rows, fact{Kind: kind, Key: key, Data: data, Version: int64(len(s.rows) + 1), Received: time.Now()})
+}
+
+func (s *memStore) checkpoint(context.Context) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saved, nil
+}
+
+func (s *memStore) latest(context.Context) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int64(len(s.rows)), nil
+}
+
+func (s *memStore) facts(_ context.Context, after int64, limit int) ([]fact, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []fact
+	for _, f := range s.rows {
+		if f.Version > after && len(out) < limit {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) save(_ context.Context, v int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saved = max(s.saved, v)
+	return nil
+}
+
+func (s *memStore) checkpointNow() int64 {
+	v, _ := s.checkpoint(context.Background())
+	return v
+}
+
+// fakeEngine records passes. github is state only a full pass reads, like
+// a change whose webhook delivery was lost.
+type fakeEngine struct {
+	mu         sync.Mutex
+	reconciles int
+	focused    []review.Focus
+	incomplete bool
+	github     []int
+	seen       map[int]bool
+	freed      chan struct{}
+}
+
+func newFakeEngine() *fakeEngine {
+	return &fakeEngine{seen: map[int]bool{}, freed: make(chan struct{}, 1)}
+}
+
+func (e *fakeEngine) Reconcile(context.Context) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reconciles++
+	for _, n := range e.github {
+		e.seen[n] = true
+	}
+	return true
+}
+
+func (e *fakeEngine) TickFocus(_ context.Context, f review.Focus) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.focused = append(e.focused, f)
+	for n := range f.PRs {
+		e.seen[n] = true
+	}
+	return !e.incomplete
+}
+
+func (e *fakeEngine) SlotFreed() <-chan struct{} { return e.freed }
+func (e *fakeEngine) Freed() review.Focus {
+	return review.Focus{Heads: map[string]bool{"cafe": true}}
+}
+
+func (e *fakeEngine) state() (reconciles int, focused []review.Focus, seen map[int]bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := map[int]bool{}
+	for k, v := range e.seen {
+		s[k] = v
+	}
+	return e.reconciles, append([]review.Focus(nil), e.focused...), s
+}
+
+type wakeRun struct {
+	wake      chan *pq.Notification
+	reconcile chan time.Time
+	stop      func()
+}
+
+func start(t *testing.T, eng *fakeEngine, st *memStore) wakeRun {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := wakeRun{wake: make(chan *pq.Notification, 8), reconcile: make(chan time.Time, 1)}
+	done := make(chan error, 1)
+	go func() {
+		done <- consume(ctx, eng, st, r.wake, r.reconcile, ownApp, "review-bot[bot]", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
+	}()
+	var once sync.Once
+	r.stop = func() {
+		once.Do(func() {
+			cancel()
+			<-done
+		})
+	}
+	t.Cleanup(r.stop)
+	return r
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestFactWakesTheReviewerForItsPR(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	r := start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	st.add("pull_request", []any{float64(7)}, map[string]any{"head": "aa"})
+	st.add("status", []any{"bb", "ci", "builder"}, map[string]any{"state": "success"})
+	r.wake <- nil
+	waitFor(t, "a focused pass", func() bool { _, f, _ := eng.state(); return len(f) == 1 })
+	reconciles, focused, _ := eng.state()
+	if reconciles != 1 || !focused[0].PRs[7] || !focused[0].Heads["bb"] {
+		t.Fatalf("reconciles %d, focus %+v", reconciles, focused)
+	}
+	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
+	// A repeated notification with no new fact does no work.
+	r.wake <- nil
+	time.Sleep(2 * debounce)
+	if _, f, _ := eng.state(); len(f) != 1 {
+		t.Fatalf("a repeated notification ran %d focused passes", len(f))
+	}
+}
+
+func TestOwnWritesDoNotWake(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	r := start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	st.add("check_run", []any{"aa", float64(1)}, map[string]any{"app": float64(ownApp)})
+	st.add("issue_comment", []any{float64(7), float64(2)}, map[string]any{"author": "review-bot[bot]"})
+	r.wake <- nil
+	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
+	_, focused, _ := eng.state()
+	for _, f := range focused {
+		if !f.Empty() {
+			t.Fatalf("own writes focused %+v", f)
+		}
+	}
+}
+
+func TestRestartReplaysFromTheCheckpoint(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	st.add("pull_request", []any{float64(7)}, nil)
+	r := start(t, eng, st)
+	waitFor(t, "the startup checkpoint", func() bool { return st.checkpointNow() == 1 })
+	r.stop()
+	// Changes committed while the reviewer was down.
+	st.add("pull_request", []any{float64(8)}, nil)
+	st.add("merge_group", []any{"cc"}, map[string]any{"action": "checks_requested", "pr": float64(9)})
+	eng = newFakeEngine()
+	eng.incomplete = true // the restart reconcile is complete, the focused pass is not
+	saved := st.checkpointNow()
+	start(t, eng, st)
+	waitFor(t, "the restart reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	// The startup reconcile covers rows committed before it, so the
+	// checkpoint moves to them without a replay.
+	waitFor(t, "the checkpoint after restart", func() bool { return st.checkpointNow() == 3 })
+	if saved != 1 {
+		t.Fatalf("checkpoint before restart = %d", saved)
+	}
+}
+
+func TestReplayAfterAnIncompletePass(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	r := start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	eng.mu.Lock()
+	eng.incomplete = true
+	eng.mu.Unlock()
+	st.add("pull_request_review", []any{float64(7), "aa", float64(3)}, nil)
+	r.wake <- nil
+	waitFor(t, "a focused pass", func() bool { _, f, _ := eng.state(); return len(f) == 1 })
+	time.Sleep(2 * debounce)
+	if v := st.checkpointNow(); v != 0 {
+		t.Fatalf("an incomplete pass saved checkpoint %d", v)
+	}
+	eng.mu.Lock()
+	eng.incomplete = false
+	eng.mu.Unlock()
+	st.add("pull_request", []any{float64(8)}, nil)
+	r.wake <- nil
+	waitFor(t, "the replay", func() bool { _, f, _ := eng.state(); return len(f) == 2 })
+	_, focused, _ := eng.state()
+	if !focused[1].PRs[7] || !focused[1].PRs[8] {
+		t.Fatalf("the replay focused %+v, want PRs 7 and 8", focused[1])
+	}
+	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
+}
+
+func TestReconcileRecoversAMissedDelivery(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	r := start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	// GitHub changed PR 9, but its webhook delivery never arrived: no fact,
+	// no notification.
+	eng.mu.Lock()
+	eng.github = append(eng.github, 9)
+	eng.mu.Unlock()
+	time.Sleep(2 * debounce)
+	if _, _, seen := eng.state(); seen[9] {
+		t.Fatal("PR 9 was seen without a delivery or a reconcile")
+	}
+	r.reconcile <- time.Now()
+	waitFor(t, "the reconcile to read PR 9", func() bool { _, _, seen := eng.state(); return seen[9] })
+}
+
+func TestUnmappedMergeGroupRunsAFullPass(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	r := start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	st.add("merge_group", []any{"dd"}, map[string]any{"action": "checks_requested"})
+	r.wake <- nil
+	waitFor(t, "a full pass", func() bool { n, _, _ := eng.state(); return n == 2 })
+}
+
+func TestFreedSlotRunsAFocusedPass(t *testing.T) {
+	eng, st := newFakeEngine(), &memStore{}
+	start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	eng.freed <- struct{}{}
+	waitFor(t, "a freed pass", func() bool {
+		_, f, _ := eng.state()
+		return len(f) == 1 && f[0].Heads["cafe"]
+	})
+}
+
+func TestFocusOfBatchesFacts(t *testing.T) {
+	facts := []fact{
+		{Kind: "check_run", Key: []any{"aa", float64(1)}, Data: map[string]any{"app": float64(5)}},
+		{Kind: "merge_group", Key: []any{"mm"}, Data: map[string]any{"action": "destroyed"}},
+		{Kind: "push", Key: []any{"refs/heads/main"}},
+		{Kind: "issue_comment", Key: []any{float64(4), float64(9)}, Data: map[string]any{"author": "jomcgi"}},
+	}
+	f, full, groups := focusOf(facts, ownApp, "review-bot[bot]")
+	if full || groups || !f.Heads["aa"] || !f.PRs[4] || len(f.PRs)+len(f.Heads) != 2 {
+		t.Fatal(fmt.Sprintf("focus %+v full %v", f, full))
+	}
+}
+
+func TestMergeGroupFactRetriesItsPR(t *testing.T) {
+	saved := groupRetries
+	groupRetries = []time.Duration{20 * time.Millisecond, 40 * time.Millisecond}
+	t.Cleanup(func() { groupRetries = saved }) // after the consumer stops
+	eng, st := newFakeEngine(), &memStore{}
+	r := start(t, eng, st)
+	waitFor(t, "the startup reconcile", func() bool { n, _, _ := eng.state(); return n == 1 })
+	st.add("merge_group", []any{"ee"}, map[string]any{"action": "checks_requested", "pr": float64(12)})
+	r.wake <- nil
+	waitFor(t, "the fact pass and two retries", func() bool {
+		_, f, _ := eng.state()
+		n := 0
+		for _, x := range f {
+			if x.PRs[12] {
+				n++
+			}
+		}
+		return n == 3
+	})
+}

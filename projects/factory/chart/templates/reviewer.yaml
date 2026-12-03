@@ -175,6 +175,10 @@ spec:
           image: {{ include "factory.reviewerImage" . | quote }}
           imagePullPolicy: {{ $c.image.pullPolicy }}
           env:
+            {{- if $c.githubStateWakeups }}
+            - name: FACTORY_REVIEWER_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: factory-reviewer-db, key: DATABASE_URL}}
+            {{- end }}
             {{- with .Values.reviewer.traceEndpoint }}
             - name: OTEL_SERVICE_NAME
               value: factory-reviewer

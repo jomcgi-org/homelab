@@ -937,6 +937,41 @@ also use GitHub object keys.
   or a missed signal, replay from the checkpoint. The receiver has no review
   or enqueue authority. See [Merge authority](#merge-authority).
 
+### Reviewer wakeups
+
+With `reviewer.githubStateWakeups`, the reviewer LISTENs on `github_state`
+and reads facts above its row in `github_consumer_checkpoint`. Joe chose
+webhook-native GitHub interactions on 2026-12-03
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096#comment-21500)).
+
+```mermaid
+flowchart LR
+    n[NOTIFY github_state] --> d[wait 250 ms for the burst]
+    d --> f[read facts above checkpoint]
+    f --> m{map to PRs}
+    m -->|PR numbers, head SHAs| t[focused tick: reread only those PRs]
+    m -->|merge group with no PR| r[full reconcile]
+    t -->|every focused PR read| c[save checkpoint]
+    r -->|complete| c
+    p[poll interval] --> r
+    s[review slot frees] --> t
+```
+
+A fact is a hint, not state: the focused tick rereads each named PR from
+GitHub and applies the existing gates, so a stale or repeated fact costs one
+read and acts on nothing old. The reviewer's own check runs and comments do
+not wake it. A focused tick lists the open PRs, for shared heads, but reads
+no other PR's review state, and other PRs' merge groups get no conclusion
+until their own fact or the next reconcile. When a review ends, a focused
+tick on that head and on heads that waited for a slot enqueues the pass or
+starts the next review. The full reconcile runs at start and every
+`reviewer.intervals.poll`; it repairs missed deliveries and saves the
+checkpoint of facts committed before it. GitHub's merge queue read can lag
+a `merge_group` event, so the group's PR gets two more focused ticks 15 s
+and 45 s later. One reviewer replica consumes facts; its engine state is
+in memory ([HOME-1435](https://factory-plan.jomcgi.dev/factory/issue/HOME-1435)
+tracks sharing work across replicas).
+
 ### Routing and recovery
 
 Stage through GitOps under the [repository boundaries](../../AGENTS.md#boundaries).
