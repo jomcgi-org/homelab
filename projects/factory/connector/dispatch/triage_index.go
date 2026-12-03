@@ -292,14 +292,15 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 }
 
 type pendingBoardAction struct {
-	Op           string
-	Position     float64
-	Column       int64
-	ID, IssueID  int64
-	Target       string
-	Want, Before string
-	UpdatedAt    string
-	IssueIDKnown bool
+	WriteAttempted bool
+	Op             string
+	Position       float64
+	Column         int64
+	ID, IssueID    int64
+	Target         string
+	Want, Before   string
+	UpdatedAt      string
+	IssueIDKnown   bool
 	// AgainstJoe: Joe's latest applied priority decision on the target, read
 	// when the action applies, sets another priority and the action does not
 	// name it. The snapshot the action came from may predate that decision.
@@ -321,7 +322,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		}
 		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op IN ('set_priority','move') ORDER BY id LIMIT $1)
  UPDATE triage_action a SET attempts=a.attempts+1 FROM due WHERE a.id=due.id
- RETURNING a.id,a.target,a.op,coalesce((a.args->>'position')::double precision,0),coalesce((a.state_before->>'column')::bigint,0),coalesce(a.args->>'priority',''),coalesce(a.state_before->>'priority',''),coalesce(a.state_before->>'updatedAt',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
+ RETURNING a.write_attempted,a.id,a.target,a.op,coalesce((a.args->>'position')::double precision,0),coalesce((a.state_before->>'column')::bigint,0),coalesce(a.args->>'priority',''),coalesce(a.state_before->>'priority',''),coalesce(a.state_before->>'updatedAt',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
  coalesce((SELECT j.id IS DISTINCT FROM a.overrides AND j.new_value IS DISTINCT FROM a.args->>'priority' FROM joe_decision j
   WHERE j.issue_key=a.target AND j.field='priority' AND j.state='done' ORDER BY j.id DESC LIMIT 1),false)`, triagePriorityLimit)
 		if err != nil {
@@ -331,7 +332,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		for rows.Next() {
 			var p pendingBoardAction
 			var id sql.NullInt64
-			if err := rows.Scan(&p.ID, &p.Target, &p.Op, &p.Position, &p.Column, &p.Want, &p.Before, &p.UpdatedAt, &id, &p.AgainstJoe); err != nil {
+			if err := rows.Scan(&p.WriteAttempted, &p.ID, &p.Target, &p.Op, &p.Position, &p.Column, &p.Want, &p.Before, &p.UpdatedAt, &id, &p.AgainstJoe); err != nil {
 				return err
 			}
 			p.IssueID, p.IssueIDKnown = id.Int64, id.Valid
@@ -393,13 +394,11 @@ func (e *Engine) applyBoardAction(ctx context.Context, p pendingBoardAction, clo
 	if err != nil {
 		return "", err
 	}
-	if is.UpdatedAt != p.UpdatedAt {
-		return "stale", nil
-	}
 	live := ""
 	if is.Priority != nil {
 		live = *is.Priority
 	}
+	var update itsaplan.IssueUpdate
 	switch {
 	case is.Identifier != p.Target || closed[is.ColumnID] || is.ArchivedAt != nil || triageHumanOwned(*is, human, agents):
 		return "refused", nil
@@ -407,25 +406,32 @@ func (e *Engine) applyBoardAction(ctx context.Context, p pendingBoardAction, clo
 		if is.ColumnID != p.Column || p.Column == 0 {
 			return "refused", nil
 		}
-		if err := e.guard(ctx); err != nil {
-			return "", err
+		if p.WriteAttempted && is.Position == p.Position {
+			return "done", nil
 		}
-		if err := e.its.UpdateIssue(ctx, p.IssueID, itsaplan.IssueUpdate{Position: &p.Position}); err != nil {
-			return "", err
+		if is.UpdatedAt != p.UpdatedAt {
+			return "stale", nil
 		}
-		return "done", nil
+		update.Position = &p.Position
 	case live == "urgent":
 		return "refused", nil
-	case live == p.Want:
+	case live == p.Want && (p.WriteAttempted || is.UpdatedAt == p.UpdatedAt):
 		return "done", nil
-	case live != p.Before:
+	case is.UpdatedAt != p.UpdatedAt || live != p.Before:
 		return "stale", nil
+	default:
+		update.Priority = &p.Want
+	}
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE triage_action SET write_attempted=true WHERE id=$1", p.ID)
+		return err
+	}); err != nil {
+		return "", err
 	}
 	if err := e.guard(ctx); err != nil {
 		return "", err
 	}
-	want := p.Want
-	if err := e.its.UpdateIssue(ctx, p.IssueID, itsaplan.IssueUpdate{Priority: &want}); err != nil {
+	if err := e.its.UpdateIssue(ctx, p.IssueID, update); err != nil {
 		return "", err
 	}
 	return "done", nil

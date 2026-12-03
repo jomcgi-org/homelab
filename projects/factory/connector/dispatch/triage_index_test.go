@@ -236,6 +236,17 @@ func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
 	if v.its.issues[1].Position != 12 || v.its.issues[2].Position != 5 {
 		t.Fatal("wrong move positions")
 	}
+	// Recreate a lost PATCH response: the tracker advanced its revision,
+	// but the connector never committed the result.
+	v.its.issues[1].UpdatedAt = "2026-12-01T12:31:00Z"
+	if _, err := v.st.DB.Exec("UPDATE triage_action SET result='pending', applied_at=NULL WHERE target='HOME-1'"); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var reconciled string
+	if err := v.st.DB.QueryRow("SELECT result FROM triage_action WHERE target='HOME-1'").Scan(&reconciled); err != nil || reconciled != "done" {
+		t.Fatalf("lost move response: %q, %v", reconciled, err)
+	}
 }
 
 func TestTriagePriorityObservedWithoutApplyAction(t *testing.T) {
