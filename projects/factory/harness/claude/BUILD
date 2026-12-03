@@ -14,13 +14,15 @@ oci_image(
     name = "image",
     base = "@claude_harness_linux_amd64",
     tars = [
-        "//bazel/tools/mandoline:layer",
+        "//bazel/tools/mandoline:libexec_layer",
         "//projects/factory/mandoline/cmd/factory-mandoline:audit_layer",
         # The INTSEC audit's tools (toolchain.bzl): the sandbox has no
         # download egress, so the image holds them.
         "@intsec_toolchain//:python.tar",
         "@intsec_toolchain//:go.tar",
         "@intsec_toolchain//:goproxy.tar",
+        # The read-only factory wrapper at /usr/local/bin/mandoline.
+        "//projects/factory/mandoline/wrapper/cmd/mandoline:ro_intsec_layer",
     ],
 )
 
