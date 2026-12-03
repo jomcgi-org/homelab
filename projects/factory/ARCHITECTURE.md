@@ -28,8 +28,8 @@ flowchart LR
 
 | Component | Role | Code | Pin | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
-| itsaplan | Owns requests and run history | `chart/templates/itsaplan.yaml` | Community 1.10.0 | Issues and comments | Database, S3 and OIDC secrets |
-| itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.10.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
+| itsaplan | Owns requests and run history | `chart/templates/itsaplan.yaml` | Community 1.13.0 | Issues and comments | Database, S3 and OIDC secrets |
+| itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.13.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
 | connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
 | taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
 | kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork c1864918989e | Tasks and session messages | Controller ServiceAccount |
@@ -586,10 +586,10 @@ Concurrent GitHub batches across bindings read checks, the reviewer check
 (or review decision) and queue state. No issue bodies, check output,
 transcripts or tokens enter the response.
 
-The itsaplan contract is pinned to v1.10.0 commit `6c7c2fe2`: the
-[project route](https://github.com/croffasia/itsaplan/blob/6c7c2fe2cb9d810d29c68e054de25876b47434f8/apps/api/src/modules/projects/index.ts#L143)
+The itsaplan contract is pinned to v1.13.0 commit `52f87275`: the
+[project route](https://github.com/croffasia/itsaplan/blob/52f87275434853618e8852085d22461d92c33a83/apps/api/src/modules/projects/index.ts#L151)
 returns assignees with `userId`, nullable `username` and `kind`, and the
-[issue listing](https://github.com/croffasia/itsaplan/blob/6c7c2fe2cb9d810d29c68e054de25876b47434f8/apps/api/src/modules/issues/index.ts#L462)
+[issue listing](https://github.com/croffasia/itsaplan/blob/52f87275434853618e8852085d22461d92c33a83/apps/api/src/modules/issues/index.ts#L498)
 filters by `assigneeUserId` (at most 500) but not by a null delegate, which the
 connector checks. Without a member `joe`, `needsYou` is null and only Needs you
 shows as unavailable. On 2026-11-16 HOME's assignees included `joe` (`member`).

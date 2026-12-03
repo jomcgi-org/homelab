@@ -674,7 +674,7 @@ new_git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl"
 new_git_repository(
     name = "itsaplan_source",
     build_file_content = 'exports_files(["package.json"])',
-    commit = "6c7c2fe2cb9d810d29c68e054de25876b47434f8",  # v1.10.0
+    commit = "52f87275434853618e8852085d22461d92c33a83",  # v1.13.0
     remote = "https://github.com/croffasia/itsaplan.git",
 )
 
@@ -687,7 +687,6 @@ itsaplan_fixture(
 
 itsaplan_fixture(
     name = "itsaplan_web_inputs",
-    manifest_patch = "//projects/factory/itsaplan-web:next-security.patch",
     source = "@itsaplan_source//:package.json",
     workspace = "web",
 )

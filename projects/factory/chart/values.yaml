@@ -1347,7 +1347,7 @@ discord:
     # Keep other bots' and webhooks' messages; Bosun's are always kept.
     includeBots: false
 
-# itsaplan Community v1.10.0: work requests, assignment and the run queue
+# itsaplan Community v1.13.0: work requests, assignment and the run queue
 # (ARCHITECTURE.md, "itsaplan"). The chart's own templates run the upstream
 # images; upstream's chart renders its secrets from values (finding 4).
 itsaplan:
@@ -1367,9 +1367,9 @@ itsaplan:
     tag: ""
     digest: ""
   images:
-    api: ghcr.io/croffasia/itsaplan-api:1.10.0@sha256:9f53d060db6594b2e51bc224183e8e8c60e544a1fd65dcd451c053568c642753
-    web: ghcr.io/croffasia/itsaplan-web:1.10.0@sha256:be213d6861f66ac68320db2a1481c050bc811a740d558f5ebde576b34f78b289
-    worker: ghcr.io/croffasia/itsaplan-worker:1.10.0@sha256:840650f1dc8cec4d82cf8cdc6fa5cd43aa82df1fc9a9f9213358e3c33688aed0
+    api: ghcr.io/croffasia/itsaplan-api:1.13.0@sha256:ce6115bc891a546da96746a8e1c002a9fe51128c8d5e720622c750ec079f6219
+    web: ghcr.io/croffasia/itsaplan-web:1.13.0@sha256:de5f57c2a4edc7aa662081858f6f9fb376943b2d92b0a099c7a5dad91d890578
+    worker: ghcr.io/croffasia/itsaplan-worker:1.13.0@sha256:4eba777fe6cded029962c313a1e70fda232123f6b1b22e3357b9656d7d4801cf
     # The secret-init and bootstrap Jobs (standard-library Python).
     jobs: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
   # PostgreSQL, provided outside the chart: a Secret in `namespace` whose key
