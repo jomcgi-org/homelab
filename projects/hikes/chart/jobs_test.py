@@ -326,3 +326,14 @@ def test_sepa_opt_in():
     assert [
         fqdn for rule in policy["spec"]["egress"] for fqdn in rule.get("toFQDNs", [])
     ] == [{"matchName": "timeseries.sepa.org.uk"}]
+
+
+def test_transport_opt_in():
+    for values, expected in [
+        ([], False),
+        (["transport.enabled=true"], True),
+        (["transport.enabled=true", "suspendWriters=true"], False),
+    ]:
+        _, docs = render(*values)
+        jobs = [d["metadata"]["name"] for d in docs if d["kind"] == "CronJob"]
+        assert ("hikes-transport" in jobs) == expected

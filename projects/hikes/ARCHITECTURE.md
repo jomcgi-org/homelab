@@ -74,3 +74,12 @@ the shared writer lock claim must bind before collection. Under that lock the
 writer skips existing station/day keys and publishes each nonempty partition
 once. Missing readings remain gaps in that immutable snapshot. Disabling the
 job leaves the bucket and its historical Parquet objects in Garage.
+
+## Public transport
+
+The optional `transport.enabled` CronJob reads the current Garage walk
+snapshot and the anonymous [BODS Scotland GTFS timetable](https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/scotland/).
+It writes `public-transport.json` in the hikes bucket with credit **BODS Scotland (OGL)**.
+Each walk ID maps to its nearest served bus stop within 1 km. Weekday,
+Saturday and Sunday summaries span the seven service dates beginning on the
+run date, including calendar exceptions. Disabling the job retains its last object.
