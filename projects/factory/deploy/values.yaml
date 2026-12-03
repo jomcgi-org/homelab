@@ -369,6 +369,10 @@ leaderboard:
 connector:
   traceEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
+  # Wake owned PR polls from GitHub webhook facts in factory-db; reviewPoll
+  # stays the reconcile (HOME-1096, Joe 2026-12-03: "webhook native for ALL
+  # github interactions").
+  githubStateWakeups: true
   # task-agent claims up to 30 runs at once, two fewer than the coder pool's
   # maximum (agents.codex.autoscaling.maxReplicas, see there). It is the
   # only delegate. homelab-codex is retired (HOME-898) and drains: it claims

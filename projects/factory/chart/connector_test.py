@@ -1392,7 +1392,7 @@ def test_runbook_container_resources_and_probes() -> None:
 @pytest.mark.parametrize("enabled", [False, True])
 def test_github_state_wakeups(enabled: bool) -> None:
     # HOME-1096: the connector wakes on GitHub webhook facts only when asked.
-    docs = _render(["connector.githubStateWakeups=true"] if enabled else [])
+    docs = _render([f"connector.githubStateWakeups={str(enabled).lower()}"])
     connector = _in(docs, "Deployment", "factory", "factory-connector")
     (container,) = [
         c
