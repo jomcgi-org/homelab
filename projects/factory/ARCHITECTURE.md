@@ -177,8 +177,25 @@ Fork-runner scripts call Cloudflare Workers AI for Clef and Clairic
 The sandbox holds a placeholder, and the egress gateway injects the token.
 `OnePasswordItem` `factory-workers-ai` in `factory-r-homelab` supplies key
 `api-token`. EgressPolicy `workers-ai` binds it to `https://api.cloudflare.com` as
-`Authorization: Bearer`. No Agent references `workers-ai`, so no actor has the
-route until HOME-925 gives it to fork children.
+`Authorization: Bearer`.
+
+Joe decided that every factory agent gets the route
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
+HOME-1458). Each agent opts in through values, and the chart defaults keep
+every agent off:
+
+| Agent | Value | Namespace |
+| --- | --- | --- |
+| Coder, reviewer, planner | `workers-ai` in `agents.<agent>.egress` | The binding's namespace |
+| INTSEC audit and triage | `intsecAudit.workersAI: true` | `factory-intsec` |
+
+For an agent that opts in, the chart renders the item and the policy in that
+namespace and adds `workers-ai` to the Agent's `egressPolicyRefs`. An Agent
+without the ref has no route. The item and the policy in `factory-r-homelab`
+render without an opt-in. In `factory-intsec`, Role
+`factory-intsec-secret-reader` lets Substrate's credential provider read only
+Secret `factory-workers-ai`. Each namespace also needs its entry in Substrate's
+`credentialProvider.namespacePolicies`.
 
 The gateway refuses each request to `api.cloudflare.com` with 403, with one
 exception: a `POST` to the homelab account's run path for
@@ -188,7 +205,8 @@ the catch-all HTTPS route in
 reads `destination.hostname`, the value that authorizes the request and selects
 the token. A route matched by hostname misses `API.cloudflare.com`, which that
 value still admits. The egress scan does not read these request bodies: its
-HTTPS policy names `api.abliteration.ai` only.
+HTTPS policy names `api.abliteration.ai` only. An INTSEC session with the
+route can therefore send unpublished findings to Workers AI in a prompt.
 
 ### Memory
 

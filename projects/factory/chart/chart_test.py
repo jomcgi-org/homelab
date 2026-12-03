@@ -290,6 +290,43 @@ def test_workers_ai_token_is_injectable_and_granted_to_no_agent() -> None:
             assert {"name": "workers-ai"} not in refs, d["metadata"]["name"]
 
 
+def test_workers_ai_opt_in_gives_the_coder_the_route() -> None:
+    # HOME-1458: agents.<agent>.egress grants the route to that agent's Agent.
+    ns = "factory-r-homelab"
+    docs = _render(["agents.codex.egress={github-git,workers-ai}"])
+    agent = _in(docs, "Agent", ns, "homelab-codex")
+    assert agent["spec"]["egressPolicyRefs"] == [
+        {"name": "github-git"},
+        {"name": "workers-ai"},
+        {"name": "homelab-tools"},
+    ]
+    assert sorted(
+        (d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"])
+        for d in docs
+        if "workers-ai" in yaml.safe_dump(d)
+    ) == [
+        ("Agent", ns, "homelab-codex"),
+        ("EgressPolicy", ns, "workers-ai"),
+        ("OnePasswordItem", ns, "factory-workers-ai"),
+        ("Role", ns, "factory-binding-secret-reader"),
+    ]
+    # FACT-1: only the policy, the item and the credential provider's reader
+    # Role name the token's Secret, so no pod spec holds it.
+    assert sorted(
+        d["kind"] for d in docs if "factory-workers-ai" in yaml.safe_dump(d)
+    ) == ["EgressPolicy", "OnePasswordItem", "Role"]
+    assert [
+        (d["kind"], d["metadata"]["namespace"], d["metadata"]["name"])
+        for d in docs
+        if d.get("metadata", {}).get("labels", {}).get("substrate.ate.dev/injectable")
+    ] == [("OnePasswordItem", ns, "factory-workers-ai")]
+
+
+def test_schema_rejects_an_unknown_egress_name() -> None:
+    with pytest.raises(RuntimeError, match="agents.codex.egress"):
+        _render(["agents.codex.egress={github-git,workers}"])
+
+
 def test_credential_provider_reads_only_granted_namespaces() -> None:
     docs = _render()
     bindings = [
