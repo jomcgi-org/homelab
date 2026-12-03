@@ -586,6 +586,24 @@ func TestBoardReadRecordsTheStoryboardWithheldFlag(t *testing.T) {
 	if _, _, again := flag(); again != version {
 		t.Fatalf("an unchanged board rewrote the row: %s -> %s", version, again)
 	}
+	// A triage run whose index lists HOME-118 (HOME-1169): the sweep that
+	// records a flag change redacts its copy again after the write commits.
+	if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule (name, namespace, ceiling, min_interval, cooldown, per_run)
+ VALUES ('triage', 'homelab:triage', 'backlog', '1h', '1h', 5);
+INSERT INTO planner_run (run_id, schedule, finished_at, triage_snapshot)
+ VALUES ('r1', 'triage', now(), '{"Index":[["HOME-118","t","Todo"],["HOME-7","t","Todo"]],"Board":{"HOME-7":{}}}')`); err != nil {
+		t.Fatal(err)
+	}
+	copyNames := func() (bool, int) {
+		t.Helper()
+		var names bool
+		var stale int
+		if err := v.st.DB.QueryRow(`SELECT (SELECT triage_snapshot::text ~ 'HOME-118' FROM planner_run WHERE run_id = 'r1'),
+ (SELECT count(*) FROM factory_private.planner_snapshot WHERE stale)`).Scan(&names, &stale); err != nil {
+			t.Fatal(err)
+		}
+		return names, stale
+	}
 	for _, tc := range []struct {
 		labels   []int64
 		withheld bool
@@ -599,6 +617,9 @@ func TestBoardReadRecordsTheStoryboardWithheldFlag(t *testing.T) {
 		v.tick(v.e)
 		if withheld, reason, _ := flag(); withheld != tc.withheld || reason != tc.reason {
 			t.Errorf("labels %v = %v %q, want %v %q", tc.labels, withheld, reason, tc.withheld, tc.reason)
+		}
+		if names, stale := copyNames(); names == tc.withheld || stale != 0 {
+			t.Errorf("labels %v: triage copy names HOME-118 = %v, %d stale copies", tc.labels, names, stale)
 		}
 	}
 	// An archived issue keeps its flag, and the archive is read once, not

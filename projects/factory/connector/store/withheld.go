@@ -82,3 +82,13 @@ func (s *Store) WithholdAbsentIssues(ctx context.Context, tx *sql.Tx, keys []str
 		WHERE issue_key = ANY ($1::text[]) AND NOT withheld`, pq.Array(keys), s.now())
 	return err
 }
+
+// RedactStalePlannerSnapshots redacts up to batch planner snapshots again
+// whose issues' withheld flags changed, and returns how many. It runs
+// outside the writer's transaction: each call is its own short
+// transaction, and concurrent calls skip each other's rows.
+func (s *Store) RedactStalePlannerSnapshots(ctx context.Context, batch int) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT public.factory_reader_redact_stale($1)`, batch).Scan(&n)
+	return n, err
+}
