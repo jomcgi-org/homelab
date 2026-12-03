@@ -647,6 +647,12 @@ connector:
 reviewer:
   traceEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
+  # The review Harness runs the private Codex+mandoline image built at
+  # 297369c50 (tag 2026.12.03.21.55.25-297369c50): the read-only `mandoline`
+  # wrapper and factory-mandoline, with call counts in factory-broker
+  # metrics. Joe asked for it on 2026-12-03 (HOME-1460). An empty value
+  # returns the reviewer to kagent's Codex harness image.
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:d6c0cbb28578a9504febbdf8881f904b80a68f659d423734d6fbc243e87d044a # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # Wake on GitHub webhook facts in factory-db and reread only the PRs they
   # name; intervals.poll stays the full reconcile (HOME-1096, Joe
   # 2026-12-03: "webhook native for ALL github interactions").
@@ -911,14 +917,16 @@ edge:
 # The weekly INTSEC audit (HOME-235, chart templates/intsec-audit.yaml):
 # Mondays 04:17 UTC, Mythos through the broker, egress to github.com only,
 # findings to INTSEC as homelab-intsec. The image is the Claude+mandoline
-# harness from #9259's merge (9e1f5d4699), on the fork claude-harness with
-# Claude Code 2.1.329 (Mythos 5-2 needs >= 2.1.290) from jomcgi-org/kagent#17,
-# which logs the cause of a failed Claude result. It holds Python, Go
-# 1.26.0 and the Go module proxy for go.sum. Rebuild and bump it when go.sum
-# changes: the run comment flags a stale image.
+# harness built at 297369c50 (tag 2026.12.03.21.55.25-297369c50): Mandoline
+# 0.27.1 behind the read-only `mandoline` wrapper, which counts calls in
+# factory-broker metrics (HOME-1460, HOME-1461). It is on the fork
+# claude-harness with Claude Code 2.1.329 (Mythos 5-2 needs >= 2.1.290) from
+# jomcgi-org/kagent#17, which logs the cause of a failed Claude result. It
+# holds Python, Go 1.26.0 and the Go module proxy for go.sum. Rebuild and
+# bump it when go.sum changes: the run comment flags a stale image.
 intsecAudit:
   enabled: true
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:dce7ab6c6285534b4cdbbbf06dcbde1fea7d9ed644ba709ace0aa09d39d890b0 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The INTSEC triage (HOME-86, chart templates/intsec-triage.yaml): every
 # 15 minutes, Mythos on the audit's image and namespace. Real findings become

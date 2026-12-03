@@ -817,10 +817,16 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
     agent = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer")["spec"]
     inline = agent["template"]["inline"]
     assert inline["modelConfig"] == {"name": "reviewer"}
+    # Deploy values run the reviewer on the Mandoline image (HOME-1460).
+    mandoline = (_CHART / "files" / "mandoline-prompt.txt").read_text()
     assert (
-        inline["systemPrompt"].strip()
-        == "you review pull requests read-only per the rules in your task; you never push, commit or open PRs"
+        inline["systemPrompt"]
+        .strip()
+        .startswith(
+            "you review pull requests read-only per the rules in your task; you never push, commit or open PRs"
+        )
     )
+    assert inline["systemPrompt"].endswith("\n" + mandoline)
     assert agent["harnessRef"] == {"name": "codex"}
     assert agent["egressPolicyRefs"] == [{"name": "github-git"}]
     model = _in(docs, "ModelConfig", _REVIEW_NS, "reviewer")["spec"]
@@ -893,9 +899,15 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
 
 
 def test_only_the_review_harness_takes_the_workload_image() -> None:
-    # Deploy values leave it empty: every Harness keeps kagent's image.
-    assert yaml.safe_load(_DEPLOY.read_text())["reviewer"].get("harnessImage", "") == ""
-    for docs in (_render(), _render(_TWO_REPOSITORIES)):
+    # Deploy values select the private reviewer image (HOME-1460): a
+    # digest pin, so only the review Harness changes.
+    deployed = yaml.safe_load(_DEPLOY.read_text())["reviewer"]["harnessImage"]
+    assert re.fullmatch(
+        r"ghcr\.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:[0-9a-f]{64}",
+        deployed,
+    )
+    empty = ["reviewer.harnessImage="]
+    for docs in (_render(empty), _render(_TWO_REPOSITORIES + empty)):
         harnesses = [d for d in docs if d["kind"] == "Harness"]
         assert harnesses
         assert all("workload" not in h["spec"] for h in harnesses)
@@ -928,9 +940,14 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
             and d["metadata"]["namespace"].startswith("factory-r-homelab")
         }
 
-    assert prompts(_render()) == {
+    assert prompts(_render(["reviewer.harnessImage="])) == {
         "factory-r-homelab": False,
         "factory-r-homelab-review": False,
+    }
+    # Deploy values select the reviewer image.
+    assert prompts(_render()) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": True,
     }
     image = (
         "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
@@ -978,6 +995,7 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     docs = _render(
         _TWO_REPOSITORIES
         + [
+            "reviewer.harnessImage=",
             "repositories[0].harnessImage=" + image,
             "repositories[0].guardedPush=true",
             "pushGuard.enabled=true",
@@ -1691,6 +1709,7 @@ def test_codex_trial_stays_with_one_coding_binding() -> None:
         + [
             "repositories[0].codexCodeMode=true",
             "codexTrial.image.digest=sha256:" + "a" * 64,
+            "reviewer.harnessImage=",
         ]
     )
     trial_namespaces = [
