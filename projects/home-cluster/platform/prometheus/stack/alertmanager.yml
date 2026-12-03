@@ -45,6 +45,9 @@ inhibit_rules:
   - source_matchers: ['alertname="NodeDiskCritical"']
     target_matchers: ['alertname="NodeDiskFilling"']
     equal: [node]
+  - source_matchers: ['alertname="AteFilesystemCritical"']
+    target_matchers: ['alertname="AteFilesystemFilling"']
+    equal: [node, mount]
 
 receivers:
   - name: discord
