@@ -30,6 +30,9 @@ type PlannerRuntime struct {
 	Agent kagent.AgentRef
 	// RunTimeout bounds one session from admission.
 	RunTimeout time.Duration
+	// Agents holds the Agents a schedule can select by name
+	// (planner.Schedule.Agent). A schedule that names none uses Agent.
+	Agents map[string]kagent.AgentRef
 }
 
 const (
@@ -242,7 +245,26 @@ func (e *Engine) activePlannerRuns(ctx context.Context) ([]plannerRun, error) {
 	return out, rows.Err()
 }
 
-func (e *Engine) plannerRef() kagent.AgentRef { return e.cfg.Planner.Agent }
+// plannerRef is the Agent of a schedule's sessions: the one its reviewed
+// config names, or the planner Agent. A name with no entry gets the zero
+// Agent, which kagent refuses, so a run never moves to another Agent.
+func (e *Engine) plannerRef(schedule string) kagent.AgentRef {
+	name := e.plannerSchedule(schedule).Agent
+	if name == "" {
+		return e.cfg.Planner.Agent
+	}
+	return e.cfg.Planner.Agents[name]
+}
+
+// plannerSchedule returns the reviewed schedule, or the zero value.
+func (e *Engine) plannerSchedule(name string) planner.Schedule {
+	for _, s := range e.cfg.PlannerSchedules {
+		if s.Name == name {
+			return s
+		}
+	}
+	return planner.Schedule{}
+}
 
 // plannerCaller pins one kagent caller for a step, as coding dispatch does.
 func (e *Engine) plannerCaller(ctx context.Context) (context.Context, error) {
@@ -305,8 +327,14 @@ func plannerTask(r *plannerRun) string {
 }
 
 func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
-	ref := e.plannerRef()
+	ref := e.plannerRef(r.Schedule)
+	if ref.Namespace == "" || ref.Name == "" {
+		return e.failPlannerRun(ctx, r, "schedule names no configured planner agent")
+	}
 	prompt := plannerTask(r)
+	if e.plannerSchedule(r.Schedule).ReproGate {
+		prompt += " " + planner.ReproFormat
+	}
 	if ops := e.scheduleActions(r.Schedule); len(ops) > 0 && !r.SendStarted.Valid {
 		var raw []byte
 		if err := e.st.DB.QueryRowContext(ctx, "SELECT triage_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
@@ -451,7 +479,7 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
-	t, err := e.tasks.GetTask(ctx, e.plannerRef(), r.TaskID)
+	t, err := e.tasks.GetTask(ctx, e.plannerRef(r.Schedule), r.TaskID)
 	if errors.Is(err, kagent.ErrTaskNotFound) {
 		return e.failPlannerRun(ctx, r, "planner task is gone")
 	}
@@ -483,7 +511,7 @@ func (e *Engine) failPlannerRun(ctx context.Context, r *plannerRun, reason strin
 	if r.TaskID != "" {
 		// Stop a task that may still run. Its outcome no longer matters.
 		if ctx, err := e.plannerCaller(ctx); err == nil {
-			if _, err := e.tasks.CancelTask(ctx, e.plannerRef(), r.TaskID); err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
+			if _, err := e.tasks.CancelTask(ctx, e.plannerRef(r.Schedule), r.TaskID); err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
 				e.log.WarnContext(ctx, "planner task cancel failed", "run", r.ID, "error", err)
 			}
 		}
@@ -499,7 +527,7 @@ func (e *Engine) endPlannerRun(ctx context.Context, r *plannerRun, status, messa
 	var in, out sql.NullInt64
 	if r.ContextID != "" {
 		if err := e.st.DB.QueryRowContext(ctx, `SELECT input_tokens, output_tokens FROM planner_session_usage($1, $2)`,
-			e.cfg.Planner.Agent.Namespace, r.ContextID).Scan(&in, &out); err != nil {
+			e.plannerRef(r.Schedule).Namespace, r.ContextID).Scan(&in, &out); err != nil {
 			return err
 		}
 	}
@@ -760,7 +788,8 @@ func (e *Engine) scheduleInputs(name string) []string {
 // plannerInputs builds the schedule's inputs once per run, stores them on
 // the run and returns them as one quoted evidence block. A retried send
 // reuses the stored inputs. The inputs come from the connector's own store
-// and are bounded (MaxDeliveryMetricsBytes); the block is still data.
+// and each is bounded (MaxDeliveryMetricsBytes, MaxReliabilityEvidenceBytes);
+// the block is still data.
 func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []string) (string, error) {
 	var raw []byte
 	if err := e.st.DB.QueryRowContext(ctx, "SELECT input_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
@@ -783,6 +812,23 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 					return "", err
 				}
 				enc, err := m.Encode(store.MaxDeliveryMetricsBytes)
+				if err != nil {
+					return "", err
+				}
+				data[in] = enc
+			case planner.InputReliabilityEvidence:
+				b := e.binding("homelab")
+				if b == nil || b.ItsaplanProject != "HOME" {
+					return "", errors.New("missing HOME binding for reliability evidence")
+				}
+				ev, err := e.st.ReliabilityEvidence(ctx, store.ReliabilityEvidenceQuery{
+					Project: b.ItsaplanProject, Now: e.cfg.Now(),
+					MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds,
+				})
+				if err != nil {
+					return "", err
+				}
+				enc, err := ev.Encode(store.MaxReliabilityEvidenceBytes)
 				if err != nil {
 					return "", err
 				}

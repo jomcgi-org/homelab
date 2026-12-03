@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "proposals.go",
         "schedule.go",
+        "verdict.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/planner",
     visibility = ["//visibility:public"],
@@ -12,6 +13,9 @@ go_library(
 
 go_test(
     name = "planner_test",
-    srcs = ["proposals_test.go"],
+    srcs = [
+        "proposals_test.go",
+        "verdict_test.go",
+    ],
     embed = [":planner"],
 )

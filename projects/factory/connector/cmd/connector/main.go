@@ -764,11 +764,18 @@ func plannerRuntime(p *config.Planner) *dispatch.PlannerRuntime {
 	if p == nil {
 		return nil
 	}
-	return &dispatch.PlannerRuntime{
+	rt := &dispatch.PlannerRuntime{
 		AgentKey:   p.AgentKey,
 		Agent:      kagent.AgentRef{Namespace: p.KagentNamespace, Name: p.KagentAgent},
 		RunTimeout: time.Duration(p.RunTimeout),
 	}
+	for name, a := range p.Agents {
+		if rt.Agents == nil {
+			rt.Agents = map[string]kagent.AgentRef{}
+		}
+		rt.Agents[name] = kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}
+	}
+	return rt
 }
 
 // applyMigrations retries migrations.Apply in process. A first apply of

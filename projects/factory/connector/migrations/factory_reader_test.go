@@ -367,7 +367,7 @@ var reviewedColumns = map[string]string{
 	"delivery_outcome": "node_id work_item_id number arm task_class guidance_version first_build_minutes rework_minutes review_rounds ci_fix_rounds tokens time_held merged_at merge_sha abandoned reverted_at checked_until metrics_recorded retry_at scan_until",
 	"joe_decision":     "id issue_key field new_value rationale old_value guild_id channel_id message_id author_id joe_words verified_at confirmed_at proposal_message_id issue_id field_written_at state refusal attempts retries next_attempt_at proposed_at created_at applied_at note_quote_verified",
 	"merge_lesson":     "work_item_id head_sha lesson",
-	"planner_proposal": "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at",
+	"planner_proposal": "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at verdict",
 	"planner_schedule": "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day decay_enabled",
 	"pull_request":     "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title",
 	"repo_binding":     "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",

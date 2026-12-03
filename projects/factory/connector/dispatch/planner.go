@@ -31,7 +31,12 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	items, _, _ := planner.Parse([]byte(message), namespace)
+	parse := planner.Parse
+	if e.plannerSchedule(schedule).ReproGate {
+		// A proposal the gate rejects is counted in the run's dropped total.
+		parse = planner.ParseGated
+	}
+	items, _, _ := parse([]byte(message), namespace)
 	if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
 		items = nil
 	}
@@ -77,7 +82,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
 			return err
 		}
-		items, dropped, parseErr := planner.Parse([]byte(message), namespace)
+		items, dropped, parseErr := parse([]byte(message), namespace)
 		if parseErr != nil {
 			dropped++
 		}
@@ -87,6 +92,9 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				deduplicated++
 				continue
 			}
+			// The verdict picks a fixed title prefix and fixed
+			// instructions; model text sets neither.
+			title, instructions := p.Filing(title, instructions)
 			description, fits := p.Description(instructions)
 			if !fits {
 				dropped++
@@ -99,7 +107,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			if !route.Valid {
 				continue
 			}
-			_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET title=$3,description=$4,priority=$5 WHERE run_id=$1 AND fingerprint=$2`, run, p.Fingerprint, title, description, p.Priority)
+			_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET title=$3,description=$4,priority=$5,verdict=nullif($6,'') WHERE run_id=$1 AND fingerprint=$2`, run, p.Fingerprint, title, description, p.Priority, p.Verdict)
 			if err != nil {
 				return err
 			}
@@ -452,10 +460,10 @@ func (e *Engine) syncPlannerOutcomes(ctx context.Context) error {
 		return nil
 	}
 	type filed struct {
-		run, fp, key, route string
-		id                  sql.NullInt64
+		run, fp, key, route, verdict string
+		id                           sql.NullInt64
 	}
-	rows, err := e.st.DB.QueryContext(ctx, `SELECT run_id,fingerprint,issue_key,issue_id,disposition FROM planner_proposal
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT run_id,fingerprint,issue_key,issue_id,disposition,coalesce(verdict,'') FROM planner_proposal
  WHERE issue_key IS NOT NULL AND closed_at IS NULL AND (outcome_checked_at IS NULL OR outcome_checked_at < $1)
  ORDER BY outcome_checked_at NULLS FIRST, run_id, fingerprint LIMIT $2`, e.cfg.Now().Add(-plannerOutcomeEvery), plannerOutcomeBatch)
 	if err != nil {
@@ -464,7 +472,7 @@ func (e *Engine) syncPlannerOutcomes(ctx context.Context) error {
 	var open []filed
 	for rows.Next() {
 		var f filed
-		if err := rows.Scan(&f.run, &f.fp, &f.key, &f.id, &f.route); err != nil {
+		if err := rows.Scan(&f.run, &f.fp, &f.key, &f.id, &f.route, &f.verdict); err != nil {
 			rows.Close()
 			return err
 		}
@@ -515,7 +523,10 @@ func (e *Engine) syncPlannerOutcomes(ctx context.Context) error {
 			}
 		}
 		err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			if outcome == "reproducible" {
+			// Only a confirmed bug, or a schedule without the gate, proves a
+			// run useful. The other verdicts close without clearing the
+			// low-yield score (HOME-1459).
+			if outcome == "reproducible" && planner.VerdictYields(f.verdict) {
 				if _, err := tx.ExecContext(ctx, `SELECT mark_planner_reproducible($1)`, f.key); err != nil {
 					return err
 				}

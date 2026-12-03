@@ -179,6 +179,17 @@ type Planner struct {
 	KagentNamespace string   `yaml:"kagentNamespace"`
 	KagentAgent     string   `yaml:"kagentAgent"`
 	RunTimeout      Duration `yaml:"runTimeout"`
+	// Agents names more kagent Agents. A planner schedule selects one with
+	// its `agent` field and otherwise runs on the Agent above. Each lives in
+	// its own namespace too. The itsaplan agent and the one planner slot
+	// stay shared.
+	Agents map[string]PlannerAgent `yaml:"agents"`
+}
+
+// PlannerAgent is one kagent Agent a planner schedule can select.
+type PlannerAgent struct {
+	KagentNamespace string `yaml:"kagentNamespace"`
+	KagentAgent     string `yaml:"kagentAgent"`
 }
 
 // DefaultPlannerRunTimeout bounds one planner session.
@@ -448,6 +459,18 @@ func Parse(b []byte) (*File, error) {
 		}
 		if time.Duration(p.RunTimeout) < time.Minute {
 			return nil, fmt.Errorf("config: planner runTimeout must be at least one minute")
+		}
+		for name, a := range p.Agents {
+			if !planner.ValidAgentName(name) || a.KagentNamespace == "" || a.KagentAgent == "" {
+				return nil, fmt.Errorf("config: planner agent %q needs a lower-case name, kagentNamespace and kagentAgent", name)
+			}
+		}
+		// Without the planner block no schedule runs, so its agent is not
+		// checked: the chart renders a schedule with the runtime off.
+		for _, s := range f.PlannerSchedules {
+			if _, ok := p.Agents[s.Agent]; s.Agent != "" && !ok {
+				return nil, fmt.Errorf("config: planner schedule %q names unknown agent %q", s.Name, s.Agent)
+			}
 		}
 	}
 	drain := map[string]bool{}
