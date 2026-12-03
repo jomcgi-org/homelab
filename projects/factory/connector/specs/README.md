@@ -95,12 +95,12 @@ not a pass.
 
 | ID | Assumption | Where the code relies on it |
 |---|---|---|
-| T1 | `sent_at` is the clock just before the `MarkIssued` commit. No copy of a send reaches kagent later than `sent_at` + `kagent.CoderSendTimeout` (90 s): the send's context has that deadline. `DispatchWindow` (at least 90 s + 2 min reservation + 30 s skew = 240 s) after `sent_at`, every copy is a saved task or is never saved. | `issue` (send deadline), `stepCancellation` and `issue` (`DispatchWindow`), `config.MinDispatchWindow` |
-| T2 | `TaskLease` is at least `DispatchWindow`, so a `lease_expired` cancellation never decides inside the window. `config.Parse` rejects other values. `stepCancellation` also waits for `DispatchWindow` itself. | `checkLeases`, `stepCancellation` |
+| T1 | `sent_at` is the clock just before the `MarkIssued` commit. No copy of a send reaches kagent later than `sent_at` + `kagent.CoderSendTimeout` (90 s): the send's context has that deadline. `DispatchWindow` (at least 90 s + 2 min reservation + 30 s skew = 240 s) after `sent_at`, every copy is a saved task or is never saved. | anchor `T1` in [`tla-manifest.toml`](tla-manifest.toml) |
+| T2 | `TaskLease` is at least `DispatchWindow`, so a `lease_expired` cancellation never decides inside the window. `config.Parse` rejects other values. `stepCancellation` also waits for `DispatchWindow` itself. | anchor `T2` in the manifest |
 | K3 | kagent starts its two-minute dispatch reservation no later than the connector's send deadline. A request that the router parks starts its reservation before the client stops waiting. This repo cannot check it: the reservation start is inside kagent and its router. [HOME-1393](https://factory-plan.jomcgi.dev/factory/issue/HOME-1393) proposes a server-side not-after time in the message metadata. | T1 |
 | K1 | kagent saves at most one task per message ID and one non-quiescent task per session. | `kagent.Send` contract |
 | K2 | A terminal task, or a session that kagent reports deleted, has stopped executing. Substrate's NodeGone path does not fully prove this ([ARCHITECTURE.md](../ARCHITECTURE.md#task-reconciliation)). | `confirmCancel`, `forceDelete` |
-| D1 | `Writer.Tx` checks the epoch and commits the write atomically on the lock's connection. | `store.Writer` |
+| D1 | `Writer.Tx` checks the epoch and commits the write atomically on the lock's connection. | anchor `D1` in the manifest |
 
 ### Not modelled
 
@@ -155,6 +155,54 @@ result, including the state trace for a violation, is in the sibling test's
 configs without a model checker. It fails when a `Bug` value changes no
 action, or when the witness or the broken configs are missing.
 
+## Code anchors
+
+[`tla-manifest.toml`](tla-manifest.toml) names the Go symbol for each model
+action, and for the assumptions T1, T2 and D1.
+`work_item_writer_lint_test` fails when an anchored symbol does not exist.
+
+`tla-manifest.lock.json` holds two hashes for each anchor: the symbol's
+body, and the bodies of the functions it calls in its own package.
+[`drift.py`](../../../../bazel/tla/drift.py) documents the hash rules.
+Comments and white space do not change a hash.
+
+```mermaid
+flowchart LR
+  M[tla-manifest.toml] -->|drift.py lock| L[tla-manifest.lock.json]
+  G[anchored Go code] -->|drift.py lock| L
+  L -->|drift.py check| T[work_item_writer_drift_test]
+  G -->|drift.py check| T
+```
+
+`work_item_writer_drift_test` compares the lock with the code and prints
+each anchor that changed. It is in observe mode and passes. When it prints
+a drift:
+
+1. Read the changed Go code against the model. Change the model and the
+   replay traces if the protocol changed.
+2. Write the lock again and commit it:
+
+   ```sh
+   bazel run //bazel/tla:drift -- lock
+   # or, with Python 3.11 or later and no Bazel:
+   python3 bazel/tla/drift.py lock
+   ```
+
+`drift.py pr-drift --base <sha> --head <sha>` prints the changed anchors
+between two commits as JSON. Each anchor has a `change`: `body`, `callee`,
+`missing`, `anchor-removed` or `manifest-removed`. The file doc of
+`drift.py` defines them.
+
+The hash follows a call into the same Go package only. A store method that
+the engine calls, and each constant the model depends on, needs its own
+anchor.
+
+To anchor a new spec, write a `tla-manifest.toml` beside it
+([schema](../../../../bazel/tla/manifest.py)), run the `lock` command, and add
+`manifest`, `anchored_srcs` and a `tla_drift_test`
+([drift.bzl](../../../../bazel/tla/drift.bzl)) to its BUILD file, as
+[BUILD](BUILD) does here.
+
 The shared Linux x64 binary is everystate 0.4.6, pinned by SHA-256 in
 [repositories.bzl](../../../../bazel/tla/repositories.bzl). To replay a
 simulation from the repository root, repeat the command with the same seed,
@@ -182,17 +230,5 @@ checker=$(bazel info execution_root)/$(bazel cquery --output=files @everystate_l
 3. Add the trace to `TestWriterModelReplay` with the executions and sends it
    must end with. The harness checks the model's invariants after each step.
 
-| Model action | Code |
-|---|---|
-| `Claim` | `Engine.HandleClaim` |
-| `RecordNext` | `Engine.recordNext` |
-| `Issue` | `store.MarkIssued` |
-| `Wire` | `Tasks.Send` in `Engine.issue` |
-| `HandleReply` | `Engine.attach`, `store.MarkNotAccepted` |
-| `Reconcile` | `Engine.unresolved` |
-| `CloseAttempt` | `Engine.complete`, `Engine.engineeringFailure`, lease abandonment |
-| `ConfirmCancel` | `Engine.stepCancellation`, `Engine.confirmCancelTx` |
-| `Resume` | `Engine.resumeWaiting` |
-| `Takeover`, `Crash` | `Engine.Acquire`, `Engine.Release` |
-| `SendDeadline` | the send context deadline in `Engine.issue` |
-| `WindowElapse` | the `DispatchWindow` checks in `Engine.issue` and `Engine.stepCancellation`, `notStartedWithin` |
+[`tla-manifest.toml`](tla-manifest.toml) maps each model action to its Go
+symbol.

@@ -44,3 +44,14 @@ go_test(
         "@org_golang_google_protobuf//types/known/structpb",
     ],
 )
+
+# The package sources, for the spec drift check: ../specs/tla-manifest.toml
+# anchors symbols here, and //bazel/tla:drift.py reads their callees.
+filegroup(
+    name = "tla_anchored_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//projects/factory/connector/specs:__pkg__"],
+)

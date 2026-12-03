@@ -1,4 +1,13 @@
+load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
+
+# The Go packages that tla-manifest.toml anchors.
+_ANCHORED_SRCS = [
+    "//projects/factory/connector/config:tla_anchored_srcs",
+    "//projects/factory/connector/dispatch:tla_anchored_srcs",
+    "//projects/factory/connector/kagent:tla_anchored_srcs",
+    "//projects/factory/connector/store:tla_anchored_srcs",
+]
 
 # TLC checks of the connector work item writer model (README.md). The CI
 # bounds finish in under a minute on four cores. The large bound is the
@@ -8,6 +17,8 @@ load("//bazel/tla:lint.bzl", "tla_spec_tests")
 # (//bazel/tla:lint_spec.py), which needs the expectation of each config.
 tla_spec_tests(
     name = "work_item_writer_lint_test",
+    anchored_srcs = _ANCHORED_SRCS,
+    manifest = "tla-manifest.toml",
     spec = "work_item_writer.tla",
     tests = [
         {
@@ -51,6 +62,19 @@ tla_spec_tests(
             ("late_send", "OneActiveWriter"),
         ]
     ],
+)
+
+# The lock (tla-manifest.lock.json) matches the anchored Go code.
+# Observe mode: the test prints the drift and passes. Exit rule
+# (docs/agents/evolution.md): set observe = False after 10 PRs changed an
+# anchored file, when each drift that the test printed named a change the
+# model had to follow.
+tla_drift_test(
+    name = "work_item_writer_drift_test",
+    srcs = _ANCHORED_SRCS,
+    lock = "tla-manifest.lock.json",
+    manifest = "tla-manifest.toml",
+    observe = True,
 )
 
 # The linter's own tests read these files (//bazel/tla:lint_spec_test).

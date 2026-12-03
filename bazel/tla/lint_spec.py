@@ -67,7 +67,9 @@ toggle needs one such config.
 Citations. With `--manifest`, each anchor's file must exist under `--root`
 and define the anchor's symbol:
 
-  Go          `func Name(`, `type Name`, `func (r *Type) Name(`
+  Go          `func Name(`, `type Name`, `func (r *Type) Name(`, and a
+              package-level `const Name` or `var Name`, alone or in
+              a `const (` block
   Python      `def name(`, `class Name`, `def name(` inside `class Type`
   TS and JS   `function name(`, `const name = (...) =>`, `class Name`,
               a method `name(` inside `class Type`
@@ -574,7 +576,13 @@ def symbol_defined(symbol: str, path: str, text: str) -> bool | None:
         if owner:
             pattern = rf"^func\s*\(\s*(?:\w+\s+)?\*?{owner}(?:\[[^\]]*\])?\s*\)\s*{name}\s*[(\[]"
         else:
-            pattern = rf"^func\s+{name}\s*[(\[]|^type\s+{name}\b"
+            pattern = rf"^func\s+{name}\s*[(\[]|^(?:type|const|var)\s+{name}\b"
+            if not re.search(pattern, text, re.M):
+                # A name in a `const (` or `var (` block.
+                blocks = re.findall(r"^(?:const|var)\s*\(\n(.*?)^\)", text, re.M | re.S)
+                entry = rf"^[ \t]+(?:\w+\s*,\s*)*{name}\b"
+                return any(re.search(entry, block, re.M) for block in blocks)
+            return True
         return bool(re.search(pattern, text, re.M))
     if suffix == ".py":
         if owner:

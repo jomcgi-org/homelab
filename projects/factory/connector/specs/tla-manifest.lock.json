@@ -1,0 +1,582 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "work_item_writer.tla",
+  "anchors": [
+    {
+      "name": "Claim",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.HandleClaim",
+      "body": "sha256:427a215c192b1b4753db351a3b98b28036b7133e3366492daf162e0698b6958e",
+      "callee_slice": "sha256:c6cac6067a18503e9d6ae594d494f009845edf6be3d64b1e06b46c2fdc7c645b",
+      "callees": {
+        "Engine.countRefusal": "sha256:a2fa711e167bdf92af855fabd8aa21003965d9a5549a60fdbb7dddcfc1fdb2f3",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.lockRun": "sha256:47fd65fcd904f8fccaf65115120be01d325f89a40f50876f667b9d35ed5cb7ac",
+        "Engine.step": "sha256:4539aa8bdba5aba022c8509cd41565b179718edd71ed7eed353338be31f64ae5"
+      }
+    },
+    {
+      "name": "RecordNext",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.recordNext",
+      "body": "sha256:36d12161da9ec49cd8194b8abca4e49888e90743e9f67d872691a55ed9058a37",
+      "callee_slice": "sha256:47e0e74135a4c7ed104104826cee843a3d7857404b6e21ecd779fc1f6d96af18",
+      "callees": {
+        "Engine.record": "sha256:d692f032f799a72d698186fc381ee8b85b38ebcf7b12046e3ba66a9efa75d065",
+        "nextDecision": "sha256:eeb423653059922a5f7c5864da4bfab9b77931fed3054a12ad9764c0b0789d53"
+      }
+    },
+    {
+      "name": "Issue",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Store.MarkIssued",
+      "body": "sha256:20926fcd7de34e25a9346e08055fc9dc81d0fa76ecb3e0602cc6c05adc978296",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Wire",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.issue",
+      "body": "sha256:5cf7c99231a9eec717579ce5a806303ab72ae544d66eaace735f76c839536def",
+      "callee_slice": "sha256:e65cc9cfdc48f3aded511f767298dea6ae1bd8f51dbf5209baff629b5a9a8440",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.awaitWorker": "sha256:7b0292669a7b221dd5578987729b5ce02a6bcf6ecb0c550896641616371b9100",
+        "Engine.engineeringFailure": "sha256:4409896d199e5c97216f8dea48a5efab6273f90b7a6ba5fb75ee8c67d54d5eb8",
+        "Engine.failRun": "sha256:adaecc1e8ebbefd59e0e2290d03b10cd67c9890ecd7025705c5ca0dd7d126fb3",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardAttempt": "sha256:64ac3592eb39522c2ccaa944d58fbf94a73acf602f14c77f05df8e786629fdad",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.prepareProvenance": "sha256:7e59370d9db113aeb1d7a688b184b27738970c37eaa914408fecc74894681c86",
+        "Engine.prepareSession": "sha256:c4e0660b17183e3534a76b9a7d6fac893dfa041b7f870d4558e105bb768e228b",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.replaceRuntimeAttempt": "sha256:9369b386f1efab8699aeaff46b623febfc17477c1df15729dffddcccd91fc1d3",
+        "Engine.revertRefused": "sha256:c855d4288484fc771bcff05419613b6f9e168b94e21fc6a63657074d213ea195",
+        "Engine.unresolved": "sha256:60ecf4693e2038c7d65cbb9e7ac5368b2b0eb18986ac77212b42e6b50fb13c02",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "hasIssueBrief": "sha256:cc1d0d421c51eedc7556bd093766bb3e9134806a90a01df4040a170ff9852c82"
+      }
+    },
+    {
+      "name": "Wire",
+      "kind": "action",
+      "file": "projects/factory/connector/kagent/a2a.go",
+      "symbol": "A2A.Send",
+      "body": "sha256:159234673a7ab46377edc9e8eb7322a9423ae594c736637adf80cbccc33354fa",
+      "callee_slice": "sha256:8e2538d7504309d6921ffad201c8d244d4fbd5d1f631c6adf98b2b3b87b2b87d",
+      "callees": {
+        "A2A.call": "sha256:c9a1e2298fe1510cced5c006ac57165492d7bb33d46adc311a9565275ae8c3d9"
+      }
+    },
+    {
+      "name": "HandleReply",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.attach",
+      "body": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "HandleReply",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Store.MarkNotAccepted",
+      "body": "sha256:90ac00dc72aeda13ff2e9d7e7b741d5757d7b921f2e4bdd9238e25c62a167e6a",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "HandleReply",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Store.MarkAccepted",
+      "body": "sha256:8056d996b83cdc43244928b5aaa19b7bd60b31605dad5309ce2a6debe02c7b0a",
+      "callee_slice": "sha256:ae4f0249a30f13bce71f1f692019989a7a3d2cc47ef2bd8c37aa4e2b9559108d",
+      "callees": {
+        "Store.AttributeUsage": "sha256:e9d20d407c31e7a5782973be7c7c89b790a0d0d4bd3efb15f4e7f95fb5f67d7c"
+      }
+    },
+    {
+      "name": "HandleReply",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Store.SetSession",
+      "body": "sha256:cf2b5bf953d448bb641e2dc2cf62bdf29a9418cf97a8014551481488a6ad07a4",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Reconcile",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.unresolved",
+      "body": "sha256:60ecf4693e2038c7d65cbb9e7ac5368b2b0eb18986ac77212b42e6b50fb13c02",
+      "callee_slice": "sha256:fcd9ab9cf63845ea140a1daef63a0f803a243496c2abec3c99188b90597b9e4a",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.taskWithMessage": "sha256:7d5084f18ff869ed75b93b262a1671bf626a533e9bf97fe94ec3e258e161d147"
+      }
+    },
+    {
+      "name": "Reconcile",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Store.MarkAccepted",
+      "body": "sha256:8056d996b83cdc43244928b5aaa19b7bd60b31605dad5309ce2a6debe02c7b0a",
+      "callee_slice": "sha256:ae4f0249a30f13bce71f1f692019989a7a3d2cc47ef2bd8c37aa4e2b9559108d",
+      "callees": {
+        "Store.AttributeUsage": "sha256:e9d20d407c31e7a5782973be7c7c89b790a0d0d4bd3efb15f4e7f95fb5f67d7c"
+      }
+    },
+    {
+      "name": "CloseAttempt",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.complete",
+      "body": "sha256:84bbc7e077bdb3f479a9aef2f872f1ec918a106bdd5c977a90d3d7b34108fc9d",
+      "callee_slice": "sha256:007e98ba9985a0bf84ac6ebfe13ff327556f4f0389f4627226be97571d4d5085",
+      "callees": {
+        "Classify": "sha256:76425a9b86aed76caa69b4a631bf8c59871be957fdc80a0ce2463b6c8d7fcaef",
+        "Engine.assessmentVerdict": "sha256:05a741543762577df459b73a4a5a401e10e789f9c13e165f16f3208785b48925",
+        "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5",
+        "Engine.blockTurn": "sha256:fff219f3eb9b1e390bddb3b7f62a58f5e85d79911aa477b401e02eacb98f1891",
+        "Engine.engineeringFailure": "sha256:4409896d199e5c97216f8dea48a5efab6273f90b7a6ba5fb75ee8c67d54d5eb8",
+        "Engine.finishRun": "sha256:7b4048ee5e8565e937dd9751111e82a47d32b81dce362c1ffd59801ed39b5781",
+        "StatusText": "sha256:b8fadaf03fb708a5dfacd197ad674b0bf67f687ee49f92841b9df8e5e43ed798",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "goalReply": "sha256:7385890c0fbf095af75106d29ea2ccf15c262f4e6ea96ef90a06998ecefd6e7a",
+        "goalReplyKey": "sha256:759cb45a3444baac36132e6412afdc0c8c253aaa01aa25615cfd92c8514af29a",
+        "itsaplanText": "sha256:e0762e9b922e8a72c00e2a5a6cddd35b9bd02da609c7225705a552e9a525813b",
+        "saveLesson": "sha256:6d08357bc112dcb8646cae1de269d98b7f7848be8aaa81a52b4b97d706c73e00",
+        "splitLesson": "sha256:3eb33a2bbde797e5a87caa402cd9846a8ab251f8b92b7da5e413830a7957511b",
+        "taskAnswer": "sha256:e44205367c375b6fe57638039cb60c8909d21a9bb06823fb44c61a7cfcc44c45"
+      }
+    },
+    {
+      "name": "CloseAttempt",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.engineeringFailure",
+      "body": "sha256:4409896d199e5c97216f8dea48a5efab6273f90b7a6ba5fb75ee8c67d54d5eb8",
+      "callee_slice": "sha256:14aea0b54f1f5ab1f03b53f5dc0368346316c6e19b555b993441a61e88165dec",
+      "callees": {
+        "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5",
+        "Engine.finishRun": "sha256:7b4048ee5e8565e937dd9751111e82a47d32b81dce362c1ffd59801ed39b5781",
+        "Engine.issue": "sha256:5cf7c99231a9eec717579ce5a806303ab72ae544d66eaace735f76c839536def",
+        "Engine.issueBrief": "sha256:b6dada4c617ab408cf347dc49859a509a43f5f62a89a5d0acd7abb459bb4d769",
+        "Engine.recordNext": "sha256:36d12161da9ec49cd8194b8abca4e49888e90743e9f67d872691a55ed9058a37",
+        "Engine.recordedBrief": "sha256:4dd2562987315149f6876c39902cddd53cf17e1a3ffb9405884cf418a35a9159",
+        "PublicFailure": "sha256:810b8227e904d0e3e2267a4c9df4f3a37d282c78272ed4da0b2ee36ea9a9bde3",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "hasIssueBrief": "sha256:cc1d0d421c51eedc7556bd093766bb3e9134806a90a01df4040a170ff9852c82"
+      }
+    },
+    {
+      "name": "CloseAttempt",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/liveness.go",
+      "symbol": "Engine.abandonTx",
+      "body": "sha256:2740ebe87e8de0f07b97540505a5c73db43deb5d235f4d25c1d3b77302fc9451",
+      "callee_slice": "sha256:40fffab844442c7af513dd7841e458dc57832f0ff5cd200e75a539dfe6ab1803",
+      "callees": {
+        "Engine.failRun": "sha256:adaecc1e8ebbefd59e0e2290d03b10cd67c9890ecd7025705c5ca0dd7d126fb3"
+      }
+    },
+    {
+      "name": "ConfirmCancel",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.stepCancellation",
+      "body": "sha256:a8bf0ba10dd00828f4f133ccfb52c111c7c88a2bb3e15a687e00ab96ef0124cb",
+      "callee_slice": "sha256:876e034fcb894f197143b558aff6da61084798429bb983699e06fc562f48d978",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.confirmCancel": "sha256:fba70df6d85c3d311c3a233ffd42a19fcf4973880ee29acb0e48d2f0612cbc17",
+        "Engine.escalating": "sha256:35f9f6ff22f5730d60777ef9be669a3cbc190fc14442521074b86bed43149879",
+        "Engine.forceDelete": "sha256:ed9f85448b0dcbe61c5372c09a990ab2e150aa50877a905a9a0604776a27ebe2",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.holdUncertain": "sha256:d68115fa6d84d73552c933082c3f336bc7c48b887cc966e176e085d423b2e55e",
+        "Engine.lockRun": "sha256:47fd65fcd904f8fccaf65115120be01d325f89a40f50876f667b9d35ed5cb7ac",
+        "Engine.missingTask": "sha256:9189c561f0ba8f0442eea44c47a8d1d7e5042d86c017e673e82711b850e94b73",
+        "Engine.originalVisible": "sha256:663321975c1d29eb4958409a37cd9530162bdb6de89e3f34fcd6d4e0f1ff96c3",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.taskMetadata": "sha256:4acc93c9f45f57f670926cae116227a3259a01ba5a3105fd1a4ea76ded1c1f97",
+        "Engine.taskWithMessage": "sha256:7d5084f18ff869ed75b93b262a1671bf626a533e9bf97fe94ec3e258e161d147",
+        "Engine.withdrawQuiet": "sha256:775912d462f4e9e7c854c364d846242bb2284a3d73ddfa0a1910b80fed48b563"
+      }
+    },
+    {
+      "name": "ConfirmCancel",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.confirmCancelTx",
+      "body": "sha256:368bbee854bec60141fa9dd11670bdbf20a5128724a0782f225044e99ed4f557",
+      "callee_slice": "sha256:b913bd904b67c56cc1a8a975fc549229a68651525aa29918feaba58e17c75479",
+      "callees": {
+        "Engine.abandonTx": "sha256:2740ebe87e8de0f07b97540505a5c73db43deb5d235f4d25c1d3b77302fc9451",
+        "Engine.confirmQuotaStall": "sha256:d924ce4aab3f9384045446c31386c1c130d99d9f8f041cd8aba203b991d77253",
+        "Engine.finishRun": "sha256:7b4048ee5e8565e937dd9751111e82a47d32b81dce362c1ffd59801ed39b5781",
+        "abandonResult": "sha256:d102cc1b677ed5c01d251fcd4f13ce5da186cb407e95d298e412ab12fa9192c4",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039"
+      }
+    },
+    {
+      "name": "Resume",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.resumeWaiting",
+      "body": "sha256:9e51f688c72276a3a1249738bbfe16dc03124215cb631824982f0eda66d97e67",
+      "callee_slice": "sha256:c4e92a7a4947b46bb99d3d1488590821fa176fce5b836584ec79b4bad9a40b1a",
+      "callees": {
+        "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5",
+        "Engine.concurrency": "sha256:79eaf800c79e65211ac3b7e2c3f3a7563be41a29aea7937763783f4893197253",
+        "Engine.engineeringFailure": "sha256:4409896d199e5c97216f8dea48a5efab6273f90b7a6ba5fb75ee8c67d54d5eb8",
+        "Engine.failRun": "sha256:adaecc1e8ebbefd59e0e2290d03b10cd67c9890ecd7025705c5ca0dd7d126fb3",
+        "Engine.finishSupersededGrantFailure": "sha256:b2c3cb2e77a4f44c6c89b38f972867219433a1a741765bec9de39f72d200599f",
+        "Engine.ready": "sha256:2bfdf3b2867ada9257be7f91b640294adc384d128515ebb6977eea146b66cf91",
+        "Engine.resumeQuotaFailure": "sha256:0d122dd90d78accabf3d6afef020dd3fcd6f18d9b63933b5473af61029a5e934",
+        "Engine.sendNext": "sha256:4e77b6fa2757f8ca1d7a102397ce3bc522743d089e9259f3419d5065d731bd8a",
+        "waitingFailure": "sha256:b6f295c5de3e52606185aa55f2ee0358e3018c2ef8ddf1d3bd8c5dfc3a07e92e"
+      }
+    },
+    {
+      "name": "Takeover",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.Acquire",
+      "body": "sha256:ba09152eb3d3d05461cd9c0483baf3015dc1c5cddce784df4971b82bf24750f7",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Takeover",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.Release",
+      "body": "sha256:7c53f53da68d665ef646198c62c8b9d034a4b80b2c2ee50a3bb69cd43acc7f1c",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Takeover",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Store.TryAcquireWriter",
+      "body": "sha256:9206c6b87df7e1e4a8004a4035b56ab57c577ea659b24be00fda192d3bb8ae41",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Takeover",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Writer.Release",
+      "body": "sha256:e15015bc78e1265022ed4e0909853b9451bf20bfbb654f0fd96688367d10f381",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Crash",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.Acquire",
+      "body": "sha256:ba09152eb3d3d05461cd9c0483baf3015dc1c5cddce784df4971b82bf24750f7",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Crash",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.Release",
+      "body": "sha256:7c53f53da68d665ef646198c62c8b9d034a4b80b2c2ee50a3bb69cd43acc7f1c",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Crash",
+      "kind": "action",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Writer.Release",
+      "body": "sha256:e15015bc78e1265022ed4e0909853b9451bf20bfbb654f0fd96688367d10f381",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "SendDeadline",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.issue",
+      "body": "sha256:5cf7c99231a9eec717579ce5a806303ab72ae544d66eaace735f76c839536def",
+      "callee_slice": "sha256:e65cc9cfdc48f3aded511f767298dea6ae1bd8f51dbf5209baff629b5a9a8440",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.awaitWorker": "sha256:7b0292669a7b221dd5578987729b5ce02a6bcf6ecb0c550896641616371b9100",
+        "Engine.engineeringFailure": "sha256:4409896d199e5c97216f8dea48a5efab6273f90b7a6ba5fb75ee8c67d54d5eb8",
+        "Engine.failRun": "sha256:adaecc1e8ebbefd59e0e2290d03b10cd67c9890ecd7025705c5ca0dd7d126fb3",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardAttempt": "sha256:64ac3592eb39522c2ccaa944d58fbf94a73acf602f14c77f05df8e786629fdad",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.prepareProvenance": "sha256:7e59370d9db113aeb1d7a688b184b27738970c37eaa914408fecc74894681c86",
+        "Engine.prepareSession": "sha256:c4e0660b17183e3534a76b9a7d6fac893dfa041b7f870d4558e105bb768e228b",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.replaceRuntimeAttempt": "sha256:9369b386f1efab8699aeaff46b623febfc17477c1df15729dffddcccd91fc1d3",
+        "Engine.revertRefused": "sha256:c855d4288484fc771bcff05419613b6f9e168b94e21fc6a63657074d213ea195",
+        "Engine.unresolved": "sha256:60ecf4693e2038c7d65cbb9e7ac5368b2b0eb18986ac77212b42e6b50fb13c02",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "hasIssueBrief": "sha256:cc1d0d421c51eedc7556bd093766bb3e9134806a90a01df4040a170ff9852c82"
+      }
+    },
+    {
+      "name": "SendDeadline",
+      "kind": "action",
+      "file": "projects/factory/connector/kagent/a2a.go",
+      "symbol": "CoderSendTimeout",
+      "body": "sha256:02ef9145d0afe657cb1ef8a06519b871077e7e68e3ad480f20e7a03bf758aef4",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "WindowElapse",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.issue",
+      "body": "sha256:5cf7c99231a9eec717579ce5a806303ab72ae544d66eaace735f76c839536def",
+      "callee_slice": "sha256:e65cc9cfdc48f3aded511f767298dea6ae1bd8f51dbf5209baff629b5a9a8440",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.awaitWorker": "sha256:7b0292669a7b221dd5578987729b5ce02a6bcf6ecb0c550896641616371b9100",
+        "Engine.engineeringFailure": "sha256:4409896d199e5c97216f8dea48a5efab6273f90b7a6ba5fb75ee8c67d54d5eb8",
+        "Engine.failRun": "sha256:adaecc1e8ebbefd59e0e2290d03b10cd67c9890ecd7025705c5ca0dd7d126fb3",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardAttempt": "sha256:64ac3592eb39522c2ccaa944d58fbf94a73acf602f14c77f05df8e786629fdad",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.prepareProvenance": "sha256:7e59370d9db113aeb1d7a688b184b27738970c37eaa914408fecc74894681c86",
+        "Engine.prepareSession": "sha256:c4e0660b17183e3534a76b9a7d6fac893dfa041b7f870d4558e105bb768e228b",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.replaceRuntimeAttempt": "sha256:9369b386f1efab8699aeaff46b623febfc17477c1df15729dffddcccd91fc1d3",
+        "Engine.revertRefused": "sha256:c855d4288484fc771bcff05419613b6f9e168b94e21fc6a63657074d213ea195",
+        "Engine.unresolved": "sha256:60ecf4693e2038c7d65cbb9e7ac5368b2b0eb18986ac77212b42e6b50fb13c02",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "hasIssueBrief": "sha256:cc1d0d421c51eedc7556bd093766bb3e9134806a90a01df4040a170ff9852c82"
+      }
+    },
+    {
+      "name": "WindowElapse",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.stepCancellation",
+      "body": "sha256:a8bf0ba10dd00828f4f133ccfb52c111c7c88a2bb3e15a687e00ab96ef0124cb",
+      "callee_slice": "sha256:876e034fcb894f197143b558aff6da61084798429bb983699e06fc562f48d978",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.confirmCancel": "sha256:fba70df6d85c3d311c3a233ffd42a19fcf4973880ee29acb0e48d2f0612cbc17",
+        "Engine.escalating": "sha256:35f9f6ff22f5730d60777ef9be669a3cbc190fc14442521074b86bed43149879",
+        "Engine.forceDelete": "sha256:ed9f85448b0dcbe61c5372c09a990ab2e150aa50877a905a9a0604776a27ebe2",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.holdUncertain": "sha256:d68115fa6d84d73552c933082c3f336bc7c48b887cc966e176e085d423b2e55e",
+        "Engine.lockRun": "sha256:47fd65fcd904f8fccaf65115120be01d325f89a40f50876f667b9d35ed5cb7ac",
+        "Engine.missingTask": "sha256:9189c561f0ba8f0442eea44c47a8d1d7e5042d86c017e673e82711b850e94b73",
+        "Engine.originalVisible": "sha256:663321975c1d29eb4958409a37cd9530162bdb6de89e3f34fcd6d4e0f1ff96c3",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.taskMetadata": "sha256:4acc93c9f45f57f670926cae116227a3259a01ba5a3105fd1a4ea76ded1c1f97",
+        "Engine.taskWithMessage": "sha256:7d5084f18ff869ed75b93b262a1671bf626a533e9bf97fe94ec3e258e161d147",
+        "Engine.withdrawQuiet": "sha256:775912d462f4e9e7c854c364d846242bb2284a3d73ddfa0a1910b80fed48b563"
+      }
+    },
+    {
+      "name": "WindowElapse",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/liveness.go",
+      "symbol": "notStartedWithin",
+      "body": "sha256:f335e7a7107ee5f8c43e34bcf015ab0a4bed1930ba4773d0b4c85a71056199b4",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.issue",
+      "body": "sha256:5cf7c99231a9eec717579ce5a806303ab72ae544d66eaace735f76c839536def",
+      "callee_slice": "sha256:e65cc9cfdc48f3aded511f767298dea6ae1bd8f51dbf5209baff629b5a9a8440",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.awaitWorker": "sha256:7b0292669a7b221dd5578987729b5ce02a6bcf6ecb0c550896641616371b9100",
+        "Engine.engineeringFailure": "sha256:4409896d199e5c97216f8dea48a5efab6273f90b7a6ba5fb75ee8c67d54d5eb8",
+        "Engine.failRun": "sha256:adaecc1e8ebbefd59e0e2290d03b10cd67c9890ecd7025705c5ca0dd7d126fb3",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardAttempt": "sha256:64ac3592eb39522c2ccaa944d58fbf94a73acf602f14c77f05df8e786629fdad",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.prepareProvenance": "sha256:7e59370d9db113aeb1d7a688b184b27738970c37eaa914408fecc74894681c86",
+        "Engine.prepareSession": "sha256:c4e0660b17183e3534a76b9a7d6fac893dfa041b7f870d4558e105bb768e228b",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.replaceRuntimeAttempt": "sha256:9369b386f1efab8699aeaff46b623febfc17477c1df15729dffddcccd91fc1d3",
+        "Engine.revertRefused": "sha256:c855d4288484fc771bcff05419613b6f9e168b94e21fc6a63657074d213ea195",
+        "Engine.unresolved": "sha256:60ecf4693e2038c7d65cbb9e7ac5368b2b0eb18986ac77212b42e6b50fb13c02",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "hasIssueBrief": "sha256:cc1d0d421c51eedc7556bd093766bb3e9134806a90a01df4040a170ff9852c82"
+      }
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.stepCancellation",
+      "body": "sha256:a8bf0ba10dd00828f4f133ccfb52c111c7c88a2bb3e15a687e00ab96ef0124cb",
+      "callee_slice": "sha256:876e034fcb894f197143b558aff6da61084798429bb983699e06fc562f48d978",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.confirmCancel": "sha256:fba70df6d85c3d311c3a233ffd42a19fcf4973880ee29acb0e48d2f0612cbc17",
+        "Engine.escalating": "sha256:35f9f6ff22f5730d60777ef9be669a3cbc190fc14442521074b86bed43149879",
+        "Engine.forceDelete": "sha256:ed9f85448b0dcbe61c5372c09a990ab2e150aa50877a905a9a0604776a27ebe2",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.holdUncertain": "sha256:d68115fa6d84d73552c933082c3f336bc7c48b887cc966e176e085d423b2e55e",
+        "Engine.lockRun": "sha256:47fd65fcd904f8fccaf65115120be01d325f89a40f50876f667b9d35ed5cb7ac",
+        "Engine.missingTask": "sha256:9189c561f0ba8f0442eea44c47a8d1d7e5042d86c017e673e82711b850e94b73",
+        "Engine.originalVisible": "sha256:663321975c1d29eb4958409a37cd9530162bdb6de89e3f34fcd6d4e0f1ff96c3",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.taskMetadata": "sha256:4acc93c9f45f57f670926cae116227a3259a01ba5a3105fd1a4ea76ded1c1f97",
+        "Engine.taskWithMessage": "sha256:7d5084f18ff869ed75b93b262a1671bf626a533e9bf97fe94ec3e258e161d147",
+        "Engine.withdrawQuiet": "sha256:775912d462f4e9e7c854c364d846242bb2284a3d73ddfa0a1910b80fed48b563"
+      }
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "MinDispatchWindow",
+      "body": "sha256:540915ccbeaba4eba01d5baa32d9ecb219a5134ae7b55715987708333a9a9744",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/config/config.go",
+      "symbol": "Parse",
+      "body": "sha256:82c940e4abe448ab4379b247144f0bdac28283f31a1111bc7cb594bb85529d79",
+      "callee_slice": "sha256:747a98d290cfd3d96cc2a28d5ea57ed95e354045ce8fc19ac7bac7e6044f9681",
+      "callees": {
+        "Check": "sha256:dd5a1d984dd63935568054b74b3ee59f42d54264167ee6d8dad900c21893644a",
+        "Duration": "sha256:b6b05e2bde1125a3f59bbd2a2c634dad58ab4ae6d8e2b382e188d3d7b4ebc1e4"
+      }
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/config/config.go",
+      "symbol": "MinDispatchWindow",
+      "body": "sha256:c6e4e225b0106a0510977c5c7a5a94ee77e171628f9e519b6b89d698504d0ff9",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/kagent/a2a.go",
+      "symbol": "CoderSendTimeout",
+      "body": "sha256:02ef9145d0afe657cb1ef8a06519b871077e7e68e3ad480f20e7a03bf758aef4",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/liveness.go",
+      "symbol": "notStartedWithin",
+      "body": "sha256:f335e7a7107ee5f8c43e34bcf015ab0a4bed1930ba4773d0b4c85a71056199b4",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "T2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/liveness.go",
+      "symbol": "Engine.checkLeases",
+      "body": "sha256:d6cbfa9666b277d8aa99632da4b9a509326a3fba5a2c639da9de52e381766617",
+      "callee_slice": "sha256:9fc84fa2ce0911bd60f6830a76387101d8b257f3854e9c6f7eaac8d991db8e0d",
+      "callees": {
+        "Engine.cancelIfQuiet": "sha256:0a2a8f9d0f17181307d9e17555794a84d8d648869904bf50cccb4863d3a78ad0",
+        "Engine.expireUnstarted": "sha256:bc832ebacf2ab41891012ce3f9ba7a706a5ef3cca8939d56d8ec1f74a3a67027",
+        "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1"
+      }
+    },
+    {
+      "name": "T2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/engine.go",
+      "symbol": "Engine.stepCancellation",
+      "body": "sha256:a8bf0ba10dd00828f4f133ccfb52c111c7c88a2bb3e15a687e00ab96ef0124cb",
+      "callee_slice": "sha256:876e034fcb894f197143b558aff6da61084798429bb983699e06fc562f48d978",
+      "callees": {
+        "Engine.attach": "sha256:3182f8df4c53da6fc50870bece305d21023fdcde84862dbedcaabe57380032c5",
+        "Engine.confirmCancel": "sha256:fba70df6d85c3d311c3a233ffd42a19fcf4973880ee29acb0e48d2f0612cbc17",
+        "Engine.escalating": "sha256:35f9f6ff22f5730d60777ef9be669a3cbc190fc14442521074b86bed43149879",
+        "Engine.forceDelete": "sha256:ed9f85448b0dcbe61c5372c09a990ab2e150aa50877a905a9a0604776a27ebe2",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.guardCaller": "sha256:cbd259c39ebb57624a4741edeed5ad26f01a6dc7496891f894671d8df8ed2d12",
+        "Engine.holdUncertain": "sha256:d68115fa6d84d73552c933082c3f336bc7c48b887cc966e176e085d423b2e55e",
+        "Engine.lockRun": "sha256:47fd65fcd904f8fccaf65115120be01d325f89a40f50876f667b9d35ed5cb7ac",
+        "Engine.missingTask": "sha256:9189c561f0ba8f0442eea44c47a8d1d7e5042d86c017e673e82711b850e94b73",
+        "Engine.originalVisible": "sha256:663321975c1d29eb4958409a37cd9530162bdb6de89e3f34fcd6d4e0f1ff96c3",
+        "Engine.recoverHeld": "sha256:8571471eb4a26a60a7159da3eb208b599efd48c6aa7fffa69257c785bb6f5fe4",
+        "Engine.recoveryReason": "sha256:cf78244d942ff842801c7645315b255afbf8a4ae528a85ead836b93558b0991c",
+        "Engine.taskMetadata": "sha256:4acc93c9f45f57f670926cae116227a3259a01ba5a3105fd1a4ea76ded1c1f97",
+        "Engine.taskWithMessage": "sha256:7d5084f18ff869ed75b93b262a1671bf626a533e9bf97fe94ec3e258e161d147",
+        "Engine.withdrawQuiet": "sha256:775912d462f4e9e7c854c364d846242bb2284a3d73ddfa0a1910b80fed48b563"
+      }
+    },
+    {
+      "name": "T2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/config/config.go",
+      "symbol": "Parse",
+      "body": "sha256:82c940e4abe448ab4379b247144f0bdac28283f31a1111bc7cb594bb85529d79",
+      "callee_slice": "sha256:747a98d290cfd3d96cc2a28d5ea57ed95e354045ce8fc19ac7bac7e6044f9681",
+      "callees": {
+        "Check": "sha256:dd5a1d984dd63935568054b74b3ee59f42d54264167ee6d8dad900c21893644a",
+        "Duration": "sha256:b6b05e2bde1125a3f59bbd2a2c634dad58ab4ae6d8e2b382e188d3d7b4ebc1e4"
+      }
+    },
+    {
+      "name": "T2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Store.LeaseExpired",
+      "body": "sha256:45789eb5350d25ad3a9a0a0b840a29665be10002107b7af9fb7c4eedca922c24",
+      "callee_slice": "sha256:ba6ff8c47c0a6a1f2bea6911fd51781f20dbdac06b2c4e207f5fb1e0a245726c",
+      "callees": {
+        "scanAttempt": "sha256:e1620eb906e96ce5047cebff855d19e8b7126efbf9b9629de47dc11190112a35"
+      }
+    },
+    {
+      "name": "D1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/store/store.go",
+      "symbol": "Writer.Tx",
+      "body": "sha256:1fc5a51fc1b8e9a52d2fa9de2a6cf83daf13a4486f2b0258b0443a0b11c988aa",
+      "callee_slice": "sha256:c26d3b694c27f5ce7b7aa064806e768f4cfd632f71dcf997353d642088e9905a",
+      "callees": {
+        "commitWithHooks": "sha256:c6db6838abc8bc305a25ab22c0146e621423155ec532ed8fde768664a5a11e25"
+      }
+    }
+  ]
+}
