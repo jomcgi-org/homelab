@@ -150,6 +150,30 @@ notes:
   # (search), no connections, no frames.
   contentSecurityPolicy: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
+# The public GitHub webhook route (templates/github-hooks-route.yaml,
+# HOME-1096). Joe approved it with no sign-in on 2026-12-03, for POST to the
+# exact path from GitHub's hook ranges only.
+githubHooks:
+  hostname: github-hooks.jomcgi.dev
+  path: /webhooks/github
+  service:
+    name: factory-github-receiver
+    namespace: factory
+    port: 8080
+  # The `hooks` list from https://api.github.com/meta, read 2026-12-03.
+  # GitHub changes it rarely; a delivery from a new range gets 403 and shows
+  # as failed in the webhook's Recent Deliveries. Copy the new list here.
+  sourceCIDRs:
+    - 9.234.98.160/28
+    - 9.234.98.176/28
+    - 9.234.106.48/28
+    - 140.82.112.0/20
+    - 143.55.64.0/20
+    - 185.199.108.0/22
+    - 192.30.252.0/22
+    - 2606:50c0::/32
+    - 2a0a:a440::/29
+
 # kubectl at factory-kube.jomcgi.dev (templates/kube-api-route.yaml).
 kubeAPI:
   hostname: factory-kube.jomcgi.dev

@@ -1,7 +1,8 @@
 # invariant: PLAT-2
 """Every application signs in; only kagent receives the edge access token.
 
-The kube API route validates its bearer token."""
+The kube API route validates its bearer token. The GitHub webhook route is
+the approved exception: signed POSTs from GitHub's hook ranges only."""
 
 import os
 from pathlib import Path
@@ -206,6 +207,7 @@ def test_only_kagent_forwards_the_access_token(docs):
         "notes-admins",
         *(f"notes-server-{server}" for server in SERVERS),
         "kube-api-authentik-jwt",
+        "github-hooks-public",
     }
     assert {p["metadata"]["namespace"] for p in policies.values()} == {"edge"}
     gateway = policies["edge-authentik-oidc"]["spec"]
@@ -862,6 +864,7 @@ def test_kagent_hostname_is_owned_and_published():
         "factory-agents.jomcgi.dev",
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
+        "github-hooks.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -899,6 +902,7 @@ def test_kagent_hostname_is_owned_and_published():
         "factory-agents.jomcgi.dev",
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
+        "github-hooks.jomcgi.dev",
     } <= set(route["spec"]["hostnames"])
     assert "t3.jomcgi.dev" in route["spec"]["hostnames"]
     assert route["spec"]["rules"] == [
@@ -915,6 +919,88 @@ def test_kagent_hostname_is_owned_and_published():
             ],
         }
     ]
+
+
+def test_github_hooks_admit_only_post_from_github_without_sign_in(docs):
+    # Joe's decision (HOME-1096, 2026-12-03): no Authentik on this route. The
+    # edge admits only POST to the exact path from GitHub's hook ranges; the
+    # receiver checks the HMAC signature.
+    route = docs["HTTPRoute", "github-hooks"]
+    assert route["metadata"]["namespace"] == "edge"
+    assert route["spec"] == {
+        "parentRefs": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "Gateway",
+                "name": "edge",
+            }
+        ],
+        "hostnames": ["github-hooks.jomcgi.dev"],
+        "rules": [
+            {
+                "matches": [
+                    {
+                        "path": {"type": "Exact", "value": "/webhooks/github"},
+                        "method": "POST",
+                    }
+                ],
+                "timeouts": {"request": "10s"},
+                "backendRefs": [
+                    {
+                        "group": "",
+                        "kind": "Service",
+                        "name": "factory-github-receiver",
+                        "namespace": "factory",
+                        "port": 8080,
+                        "weight": 1,
+                    }
+                ],
+            }
+        ],
+    }
+    policy = docs["SecurityPolicy", "github-hooks-public"]["spec"]
+    assert policy["targetRefs"] == [
+        {
+            "group": "gateway.networking.k8s.io",
+            "kind": "HTTPRoute",
+            "name": "github-hooks",
+        }
+    ]
+    assert set(policy) == {"targetRefs", "authorization"}
+    auth = policy["authorization"]
+    assert auth["defaultAction"] == "Deny"
+    deny_workers, deny_cross_zone, allow = auth["rules"]
+    assert deny_workers["action"] == deny_cross_zone["action"] == "Deny"
+    assert allow["action"] == "Allow"
+    assert set(allow["principal"]) == {"clientCIDRs"}
+    assert set(allow["principal"]["clientCIDRs"]) == {
+        "9.234.98.160/28",
+        "9.234.98.176/28",
+        "9.234.106.48/28",
+        "140.82.112.0/20",
+        "143.55.64.0/20",
+        "185.199.108.0/22",
+        "192.30.252.0/22",
+        "2606:50c0::/32",
+        "2a0a:a440::/29",
+    }
+    grant = docs["ReferenceGrant", "edge-github-hooks"]
+    assert grant["metadata"]["namespace"] == "factory"
+    assert grant["spec"]["to"] == [
+        {"group": "", "kind": "Service", "name": "factory-github-receiver"}
+    ]
+    egress = docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    "app.kubernetes.io/name": "factory-github-receiver",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    } in egress
 
 
 def test_edge_access_log(docs):

@@ -931,13 +931,18 @@ also use GitHub object keys.
 
 Stage through GitOps under the [repository boundaries](../../AGENTS.md#boundaries).
 Provision the database schema, scoped roles and the signing secret first.
-Deploy the private receiver with network policy allowing ingress from the
-Cloudflare tunnel and database access from the receiver. Verify signed,
-duplicate and invalid deliveries internally. The [platform edge policy](../home-cluster/platform/REVIEW.md)
-requires Authentik and limits its public-route exception to the Scotland connector.
-Keep this receiver private and consumers polling until Joe authorizes a reviewed
-platform exception for the exact signed POST route. Record that authorization
-in the route PR before enabling public ingress. Compare stored facts with GitHub,
+Deploy the receiver with network policy allowing ingress from the edge proxy
+and database access from the receiver. Verify signed, duplicate and invalid
+deliveries internally. The [platform edge policy](../home-cluster/platform/REVIEW.md)
+requires Authentik except on routes Joe names. On 2026-12-03 Joe approved
+this route as one
+([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096)):
+`https://github-hooks.jomcgi.dev/webhooks/github` has no Authentik. The edge
+admits only POST to that exact path from GitHub's `hooks` ranges
+(`https://api.github.com/meta`), and the receiver still requires a valid HMAC
+signature. Other methods and paths answer 404; callers outside GitHub's ranges
+get 403 ([route and policy](../home-cluster/platform/edge/chart/templates/github-hooks-route.yaml)).
+Compare stored facts with GitHub,
 then enable consumer wakeups. Both consumers reconcile active PRs, heads,
 queue groups and main against GitHub roughly every 10 minutes to repair
 missed deliveries. To roll back, restore polling, disable the repository

@@ -9,7 +9,8 @@ invariants:
   state: unproven
 - id: PLAT-2
   statement: Every route on the edge Gateway requires requester authentication except for the sign-in
-    flow and the approved public Scotland forecast and astronomy endpoints.
+    flow, the approved public Scotland forecast and astronomy endpoints, and the approved GitHub
+    webhook route (POST from GitHub's hook ranges, HMAC checked by the receiver).
   mechanism:
   - projects/home-cluster/platform/edge/chart
   test: //projects/home-cluster/platform/edge/chart:edge_test
