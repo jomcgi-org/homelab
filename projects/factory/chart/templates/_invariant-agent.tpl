@@ -100,6 +100,10 @@ spec:
         name: {{ $.Values.workers.sandboxConfig }}
   template:
     serviceAccountName: {{ $worker }}
+    {{- with include "factory.agentNodeAffinity" $ }}
+    nodeAffinity:
+      {{- . | nindent 6 }}
+    {{- end }}
     resources:
       {{- toYaml $v.worker.resources | nindent 6 }}
 ---

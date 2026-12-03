@@ -4277,3 +4277,75 @@ def test_homelab_only_route_binds_recall_to_gateway_secret() -> None:
         if doc["kind"] == "RemoteMCPServer"
         and doc["metadata"]["name"] == "discord-memory"
     )
+
+
+# Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md): agent
+# runtime pods never run on the operator workstation node, whose disk also
+# serves etcd.
+_AGENT_AFFINITY = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    }
+                ]
+            }
+        ]
+    }
+}
+
+
+def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
+    docs = _render_deploy()
+    pools = [d for d in docs if d["kind"] == "WorkerPool"]
+    names = {(p["metadata"]["namespace"], p["metadata"]["name"]) for p in pools}
+    # The coder, reviewer and planner bindings, Bosun and INTSEC at least.
+    assert {
+        ("factory-r-homelab", "homelab-codex"),
+        ("factory-r-homelab-review", "homelab-reviewer"),
+        ("factory-r-homelab-planner", "homelab-planner"),
+        ("factory-discord-agent", "bosun"),
+        ("factory-intsec", "intsec-audit"),
+        ("factory-intsec", "intsec-triage"),
+    } <= names
+    for pool in pools:
+        name = pool["metadata"]["name"]
+        assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_AFFINITY, name
+
+
+def test_the_agent_browser_runs_only_on_agent_nodes() -> None:
+    browser = _one(_render_deploy(), "Deployment", "browser-mcp")
+    pod = browser["spec"]["template"]["spec"]
+    assert pod["affinity"] == {"nodeAffinity": _AGENT_AFFINITY}
+
+
+def test_the_agent_node_label_is_one_setting() -> None:
+    docs = _render_deploy(
+        [
+            "workers.agentNodeLabel.key=example.com/pool",
+            "workers.agentNodeLabel.value=a",
+        ]
+    )
+    for pool in (d for d in docs if d["kind"] == "WorkerPool"):
+        terms = pool["spec"]["template"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+        assert terms == [
+            {
+                "matchExpressions": [
+                    {"key": "example.com/pool", "operator": "In", "values": ["a"]}
+                ]
+            }
+        ]
+    docs = _render_deploy(["workers.agentNodeLabel=null"])
+    assert not any(
+        "nodeAffinity" in d["spec"]["template"]
+        for d in docs
+        if d["kind"] == "WorkerPool"
+    )
+    browser = _one(docs, "Deployment", "browser-mcp")
+    assert "affinity" not in browser["spec"]["template"]["spec"]

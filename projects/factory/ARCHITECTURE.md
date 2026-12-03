@@ -130,6 +130,33 @@ spent in that state. [Wire schema](https://github.com/kagent-dev/substrate/blob/
 
 A pool can scale to zero when idle. See [Worker pool autoscaling](worker-pool-autoscaling.md).
 
+### Agent nodes
+
+Every WorkerPool that the chart renders, and the Bosun browser, has a
+required node affinity for `workers.agentNodeLabel`
+(`factory.jomcgi.dev/agents=true`). The atelet and the snapshot Garage
+require the same label. Thus workers, sandbox I/O and snapshot traffic stay
+off the operator workstation node, whose disk also serves etcd. The broker,
+connector, reviewer service, reaper and kagent controller run on any node.
+
+```mermaid
+flowchart LR
+  subgraph AG[agent nodes]
+    W[WorkerPool workers] --> L[atelet]
+    L --> SG[snapshot Garage]
+    B[Bosun browser]
+  end
+  subgraph ANY[any node, workstation included]
+    C[connector, reviewer, broker, reaper, kagent, Substrate API]
+  end
+  C -->|places actors| W
+```
+
+With no agent node, workers stay Pending and the connector's `workerWait`
+holds sends. Joe asked for this on 2026-12-03 in a session (no comment
+link). Labels, rollout and pool changes:
+[Agent nodes](../home-cluster/README.md#agent-nodes).
+
 ### Sandbox checks
 
 The homelab coding binding supplies the local check tools and their download policy. Its prompt directs the coder to run `toolchain/bootstrap.sh` after cloning and source the generated environment in each shell. Remote tests run in PR CI.

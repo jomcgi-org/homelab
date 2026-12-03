@@ -77,6 +77,22 @@ http://{{ include "factory.brokerName" . }}.{{ .Values.broker.namespace }}.svc.{
           path: trust-bundle.pem
 {{- end }}
 
+{{/*
+The required node affinity of agent runtime pods (workers.agentNodeLabel):
+a NodeAffinity body for a WorkerPool's template.nodeAffinity or a pod's
+affinity.nodeAffinity. Empty when the label is null.
+*/}}
+{{- define "factory.agentNodeAffinity" -}}
+{{- with .Values.workers.agentNodeLabel }}
+requiredDuringSchedulingIgnoredDuringExecution:
+  nodeSelectorTerms:
+    - matchExpressions:
+        - key: {{ .key | quote }}
+          operator: In
+          values: [{{ .value | quote }}]
+{{- end }}
+{{- end }}
+
 {{/* The broker's grant Secret and quota ConfigMap names. */}}
 {{- define "factory.brokerGrantSecret" -}}factory-broker-grant-{{ .Values.broker.grant }}{{- end }}
 {{- define "factory.brokerQuotaConfigMap" -}}factory-broker-quota{{- end }}

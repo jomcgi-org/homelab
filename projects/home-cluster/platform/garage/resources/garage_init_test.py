@@ -903,3 +903,82 @@ def test_the_snapshot_garage_keeps_one_copy_and_its_own_rbac():
         if env["name"] == "GARAGE_PROFILE"
     ]
     assert profiles == ["snapshots"] * 3
+
+
+def test_the_snapshot_garage_runs_one_pod_on_each_agent_node(monkeypatch):
+    # Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+    import yaml
+
+    snap = load_profile(monkeypatch, "snapshots")
+    docs = [
+        d
+        for d in yaml.safe_load_all(
+            (Path(__file__).parent / "garage-snapshots.yaml").read_text()
+        )
+        if d
+    ]
+    sts = next(d for d in docs if d["kind"] == "StatefulSet")
+    assert sts["spec"]["replicas"] == snap.NODES == 2
+    assert snap.QUORUM == 1
+    affinity = sts["spec"]["template"]["spec"]["affinity"]
+    assert affinity["nodeAffinity"] == {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+                {
+                    "matchExpressions": [
+                        {
+                            "key": "factory.jomcgi.dev/agents",
+                            "operator": "In",
+                            "values": ["true"],
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+    # The restart grant names exactly the pods there are.
+    role = next(
+        d
+        for d in docs
+        if d["kind"] == "Role" and d["metadata"]["name"] == "garage-init"
+    )
+    (pods,) = [r for r in role["rules"] if r["resources"] == ["pods"]]
+    assert pods["resourceNames"] == [f"garage-{i}" for i in range(snap.NODES)]
+    # The two-copy Garage keeps three nodes.
+    assert (INIT.NODES, INIT.QUORUM) == (3, 2)
+
+
+def test_the_snapshot_garage_lays_out_both_agent_nodes(monkeypatch):
+    snap = load_profile(monkeypatch, "snapshots")
+    calls = []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append((endpoint, body))
+        if endpoint == "GetClusterLayout":
+            return {"roles": [], "version": 0}
+        return {}
+
+    monkeypatch.setattr(snap, "garage", garage)
+    with pytest.raises(SystemExit):
+        snap.ensure_layout([{"id": "n0", "hostname": "garage-0"}])
+    calls.clear()
+    snap.ensure_layout(
+        [{"id": f"n{i}", "hostname": f"garage-{i}"} for i in range(2)]
+    )
+    assert [c[0] for c in calls] == [
+        "GetClusterLayout",
+        "UpdateClusterLayout",
+        "ApplyClusterLayout",
+    ]
+    assert [r["id"] for r in calls[1][1]["roles"]] == ["n0", "n1"]
+
+
+def test_the_snapshot_garage_restarts_a_broken_node_beside_one_healthy(monkeypatch):
+    snap = load_profile(monkeypatch, "snapshots")
+    two = NODES[:2]
+    stats_result = stats("a", {"b" * 64: BAD_DBI})
+    monkeypatch.setattr(snap, "garage", lambda *args, **kwargs: stats_result)
+    deleted = []
+    monkeypatch.setattr(snap, "k8s", lambda *args, **kwargs: deleted.append(args))
+    assert snap.restart_broken_node(two) == "garage-1"
+    assert deleted == [("DELETE", "/api/v1/namespaces/garage-snapshots/pods/garage-1")]

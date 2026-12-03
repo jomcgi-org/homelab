@@ -7,6 +7,8 @@
 #
 #   sudo ./install-node.sh init                      # first server only
 #   sudo K3S_TOKEN=... ./install-node.sh join https://192.168.4.80:6443
+#
+# FACTORY_AGENT_NODE=true makes the node an agent node (README "Agent nodes").
 set -euo pipefail
 
 K3S_VERSION="v1.37.2+k3s1"
@@ -102,6 +104,15 @@ install -m 0600 "${HERE}/k3s-config.yaml" /etc/rancher/k3s/config.yaml
 install -m 0644 "${HERE}/registries.yaml" /etc/rancher/k3s/registries.yaml
 install -m 0644 "${HERE}/authentication-config.yaml" /etc/rancher/k3s/authentication-config.yaml
 install -m 0644 "${HERE}/pod-security.yaml" /etc/rancher/k3s/pod-security.yaml
+# Agent nodes (README "Agent nodes"): the node label comes from a drop-in,
+# so config.yaml stays the same on every node. k3s reads it only when the
+# node registers.
+install -d -m 0755 /etc/rancher/k3s/config.yaml.d
+if [[ "${FACTORY_AGENT_NODE:-false}" == true ]]; then
+	install -m 0600 "${HERE}/k3s-agent-pool.yaml" /etc/rancher/k3s/config.yaml.d/50-agent-pool.yaml
+else
+	rm -f /etc/rancher/k3s/config.yaml.d/50-agent-pool.yaml
+fi
 # A drop-in, not a config-v3.toml.tmpl, so k3s's generated config stays whole.
 rm -f /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl
 install -m 0644 "${HERE}/containerd-runsc.toml" \

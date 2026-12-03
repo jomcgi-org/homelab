@@ -127,14 +127,15 @@ spec:
     annotations:
       factory.jomcgi.dev/worker-restart: "2026-12-02 clear any atespace pin for X5 run -6"
     serviceAccountName: fork-worker
+    # Agent nodes only (projects/home-cluster/README.md, "Agent nodes"): the
+    # atelet runs only there.
     nodeAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          preference:
-            matchExpressions:
-              - key: kubernetes.io/hostname
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
                 operator: In
-                values: [node-1]
+                values: ["true"]
     resources:
       limits:
         cpu: "9"

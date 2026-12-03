@@ -217,6 +217,12 @@ PROFILES = {
         "NAMESPACE": "garage-snapshots",
         "ADMIN": "http://garage-admin.garage-snapshots.svc:3903",
         "S3_ENDPOINT": "http://garage.garage-snapshots.svc:3900",
+        # One pod on each agent node (garage-snapshots.yaml replicas). One
+        # copy of each object: no number of nodes holds every object, so a
+        # run with a layout goes on with any one node up, and a node with a
+        # broken database restarts while the other answers.
+        "NODES": 2,
+        "QUORUM": 1,
         "BUCKETS": ["ate-snapshots"],
         "GRANTS": [("ate-snapshots", "ate-system", "ate-snapshots-rf1-s3")],
         "WEBSITES": {},

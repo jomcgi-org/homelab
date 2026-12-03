@@ -8,8 +8,8 @@ data_dir = "/var/lib/garage/data"
 db_engine = "lmdb"
 metadata_auto_snapshot_interval = "24h"
 
-# One copy of each object. The layout spreads the partitions over the three
-# nodes, so each node holds about a third of the objects and takes a third
+# One copy of each object. The layout spreads the partitions over the two
+# agent nodes, so each node holds about half of the objects and takes half
 # of the writes. With one node down, the objects on that node are not
 # available, and writes to its partitions fail until it is back.
 replication_factor = 1

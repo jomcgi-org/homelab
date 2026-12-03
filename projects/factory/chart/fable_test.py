@@ -413,3 +413,28 @@ def test_a_planner_agent_entry_reaches_the_connector_exactly():
         "agents": {"fable": {"kagentNamespace": _NS, "kagentAgent": "fable"}},
     }
     _one(docs, "Agent", "fable", _NS)
+
+
+def test_the_invariant_agents_run_only_on_agent_nodes():
+    # Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+    docs = _render(arbiter=True)
+    for ns in (_NS, _ARBITER_NS):
+        pools = [
+            d
+            for d in docs
+            if d["kind"] == "WorkerPool" and d["metadata"]["namespace"] == ns
+        ]
+        assert len(pools) == 1, ns
+        affinity = pools[0]["spec"]["template"]["nodeAffinity"]
+        terms = affinity["requiredDuringSchedulingIgnoredDuringExecution"]
+        assert terms["nodeSelectorTerms"] == [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    }
+                ]
+            }
+        ]
