@@ -210,6 +210,9 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 	}
 	var drain func()
 	reconciles := 0
+	// covered is the latest fact a running reconcile covers; a drain
+	// during it starts above it, not at the older checkpoint.
+	var covered int64
 	readCheckpoint := func() {
 		if known {
 			return
@@ -247,10 +250,14 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		cancel()
 		m.ticks.WithLabelValues("reconcile").Inc()
 		reconciles++
-		complete := false
+		if err == nil {
+			covered = latest
+			defer func() { covered = 0 }()
+		}
+		complete, wasFull := false, false
 		prs, listed := eng.OpenPRs(ctx)
 		if reconciles%fullEvery == 0 || !listed {
-			complete = fullPass()
+			complete, wasFull = fullPass(), true
 		} else {
 			complete = true
 			for i := 0; i < len(prs) && ctx.Err() == nil; i += reconcileChunk {
@@ -260,6 +267,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 				}
 				if !timed("chunk", func() bool { return eng.TickFocus(ctx, chunk) }) {
 					complete = false
+					keepUnread(chunk)
 				}
 				select {
 				case <-wake:
@@ -268,9 +276,9 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 				}
 			}
 		}
-		// Facts committed before this pass are covered by it, or by the
-		// next one where it could not read a PR.
-		if complete {
+		// Facts committed before this pass are covered by it. PRs it could
+		// not read wait in unread for their retry.
+		if complete && wasFull {
 			takeUnread(review.Focus{})
 		}
 		if err == nil {
@@ -281,7 +289,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		readCheckpoint()
 		for known && ctx.Err() == nil {
 			qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			facts, err := st.facts(qctx, cp, factBatch)
+			facts, err := st.facts(qctx, max(cp, covered), factBatch)
 			cancel()
 			if err != nil {
 				log.Warn("cannot read GitHub facts", "error", err)
