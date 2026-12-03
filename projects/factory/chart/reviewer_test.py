@@ -327,6 +327,13 @@ def test_one_kept_identity_and_private_image() -> None:
         {"name": "analysis-pin", "containerPort": 8086},
     ]
     assert container["env"] == [
+        # Deploy values turn on GitHub webhook wakeups (HOME-1096).
+        {
+            "name": "FACTORY_REVIEWER_DATABASE_URL",
+            "valueFrom": {
+                "secretKeyRef": {"name": "factory-reviewer-db", "key": "DATABASE_URL"}
+            },
+        },
         {"name": "OTEL_SERVICE_NAME", "value": "factory-reviewer"},
         {
             "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -1129,8 +1136,21 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         broker["reviewTaskPinOwnerUrl"]
         == "http://factory-reviewer-task-pin.factory.svc.cluster.local:8086"
     )
-    assert len(spec["egress"]) == 8
+    # Deploy values add factory-db egress first for GitHub webhook wakeups
+    # (HOME-1096).
+    assert len(spec["egress"]) == 9
     assert spec["egress"][0] == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory-db",
+                    "cnpg.io/cluster": "factory-db",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "5432", "protocol": "TCP"}]}],
+    }
+    assert spec["egress"][1] == {
         "toEndpoints": [
             {
                 "matchLabels": {
@@ -1141,7 +1161,7 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
     }
-    assert spec["egress"][1] == {
+    assert spec["egress"][2] == {
         "toEndpoints": [
             {
                 "matchLabels": {
@@ -1154,10 +1174,10 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         "toPorts": [{"ports": [{"port": "4317", "protocol": "TCP"}]}],
     }
     for rule, ns, name, port in (
-        (spec["egress"][2], "factory", "factory-broker", "8081"),
-        (spec["egress"][3], "factory-review-broker", "factory-review-broker", "8081"),
-        (spec["egress"][4], "kagent", "kagent-controller", "8083"),
-        (spec["egress"][5], "factory", "factory-itsaplan-api", "3000"),
+        (spec["egress"][3], "factory", "factory-broker", "8081"),
+        (spec["egress"][4], "factory-review-broker", "factory-review-broker", "8081"),
+        (spec["egress"][5], "kagent", "kagent-controller", "8083"),
+        (spec["egress"][6], "factory", "factory-itsaplan-api", "3000"),
     ):
         assert rule["toPorts"] == [{"ports": [{"port": port, "protocol": "TCP"}]}]
         peer = _in(docs, "CiliumNetworkPolicy", ns, name)["spec"]
@@ -1182,8 +1202,8 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
             for entry in peer["ingress"]
         )
     # The goal audit bucket (HOME-1164).
-    assert spec["egress"][6] == _GARAGE_EGRESS
-    assert spec["egress"][7] == {
+    assert spec["egress"][7] == _GARAGE_EGRESS
+    assert spec["egress"][8] == {
         "toFQDNs": [{"matchName": "api.github.com"}],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
@@ -1657,7 +1677,7 @@ def test_duplicate_broker_app_identity_is_rejected() -> None:
 
 @pytest.mark.parametrize("enabled", [False, True])
 def test_github_state_wakeups(enabled: bool) -> None:
-    docs = _render(["reviewer.githubStateWakeups=true"] if enabled else [])
+    docs = _render([f"reviewer.githubStateWakeups={str(enabled).lower()}"])
     env = _reviewer(docs)["env"]
     assert any(e["name"] == "FACTORY_REVIEWER_DATABASE_URL" for e in env) == enabled
     policy = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer")
