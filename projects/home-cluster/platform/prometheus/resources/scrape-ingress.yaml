@@ -82,6 +82,26 @@ spec:
         - ports:
             - port: "9090"
               protocol: TCP
+
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: prometheus-scrape-scotland-connector
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: scotland-connector
+      app.kubernetes.io/name: scotland-connector
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
 ---
 # The worker reaper's metrics listener (the demand census).
 apiVersion: cilium.io/v2
