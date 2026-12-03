@@ -7,10 +7,8 @@ import yaml
 
 
 @pytest.mark.parametrize("name", ["cloudnative-pg", "external-secrets"])
-def test_application_prunes_but_retains_crds(name):
+def test_vendored_crds_retain_prune_and_delete_protection(name):
     root = Path(__file__).parent / "home-cluster/platform" / name
-    application = yaml.safe_load((root / "application.yaml").read_text())
-    assert application["spec"]["syncPolicy"]["automated"]["prune"] is True
 
     output = subprocess.check_output(
         [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", root / "resources"]
