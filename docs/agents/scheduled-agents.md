@@ -280,7 +280,8 @@ authority text must link Joe's decision and receives the existing human gate.
 ### 4. Check state machines and hostile parsers
 
 Use one weekly analyst for new counterexamples and risk-weighted coverage
-gaps. It reads pinned main, test/model inventory, minimized failing corpora
+gaps. The Fable reliability job owns this role
+([invariant agents](invariant-agents.md), HOME-1442). It reads pinned main, test/model inventory, minimized failing corpora
 and sanitized state snapshots. It gets no production execution tools.
 The connector and reviewer defects above justify the initial scope.
 Existing regression tests already cover many individual failures; extend
