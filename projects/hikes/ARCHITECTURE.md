@@ -35,3 +35,17 @@ A single offline replay used all 1,619 positive-duration routes in the hub SQL s
 | Go 1.27 | 0.48 | 41,352 |
 
 These process measurements exclude provider latency, database reads, object storage and cluster scheduling.
+
+## Camping membership
+
+With `campingMembership.enabled`, the writer classifies each point using
+WGS84 polygons embedded in its image. Snapshots carry `camping_zone` and
+`national_park` as names or null. Disabling the flag omits both on the next
+publication. Previously published immutable snapshots retain their fields.
+A boundary update requires running the producer's `internal/camping/prepare.py`
+and shipping the refreshed image. A failed source download retains the packaged data.
+
+- LLTNP Camping Management Byelaws zones. Data source LLTNPA. Contains OS data © Crown copyright and database right 2014. [Spatial record](https://spatialdata.gov.scot/geonetwork/srv/api/records/8902e7ef-4a95-4ef0-bf2a-dc6870960e15/formatters/xml).
+- Scottish national park boundaries from maps.gov.scot. Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013. [Loch Lomond and The Trossachs](https://maps.gov.scot/ATOM/shapefiles/SG_LochLomondTrossachsNationalPark_2002.zip) and [Cairngorms](https://maps.gov.scot/ATOM/shapefiles/SG_CairngormsNationalPark_2010.zip).
+
+Both datasets use the [Open Government Licence v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
