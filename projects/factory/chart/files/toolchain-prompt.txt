@@ -10,3 +10,6 @@ BUILD generation and remote tests run in PR CI. This binding has no
 BuildBuddy credential or remote-test egress; do not request or install a key
 and do not report a full ci or ci test run as passed. If bootstrap or a
 check fails, report the failed command and error in the delivery summary.
+For UI changes, serve the page on 127.0.0.1 and run
+  python3 projects/factory/browser-comparison/capture.py URL OUTPUT.png WIDTH HEIGHT
+Capture 1440x900 and 390x844 and state in the PR what each capture shows.

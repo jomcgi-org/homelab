@@ -6,6 +6,7 @@ fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/repo/projects/factory/toolchain" "$fixture/repo/bazel/tools" "$fixture/bin"
 cp "$SCRIPT_DIR/bootstrap.sh" "$SCRIPT_DIR/install.py" "$fixture/repo/projects/factory/toolchain/"
+cp -r "$SCRIPT_DIR/browser" "$fixture/repo/projects/factory/toolchain/"
 echo '{}' >"$fixture/repo/bazel/tools/tools.lock.json"
 echo '{}' >"$fixture/repo/package.json"
 mkdir -p "$fixture/repo/projects/jomcgi-site/web"
@@ -33,6 +34,9 @@ echo install >>"$TEST_INSTALL_LOG"
 [[ "${TEST_FAIL_INSTALL:-}" != 1 ]] || exit 17
 [[ "$1" == --root ]]
 mkdir -p "$2/usr/bin" "$2/bin" "$2/usr/share/icu/76.1"
+mkdir -p "$2/usr/lib/chromium"
+printf '#!/bin/bash\nexit 0\n' >"$2/usr/lib/chromium/chrome"
+chmod 0755 "$2/usr/lib/chromium/chrome"
 echo 'fixture data' >"$2/usr/share/icu/76.1/icudt76l.dat"
 cat >"$2/usr/bin/node" <<'NODE'
 #!/bin/bash
@@ -72,11 +76,17 @@ if TEST_FAIL_INSTALL=1 bash "$bootstrap"; then
 	exit 1
 fi
 test ! -e "$env_file"
+if bash "$bootstrap"; then
+	echo 'accepted a browser checksum mismatch' >&2
+	exit 1
+fi
+test ! -e "$env_file"
+printf '#!/bin/bash\nexit 0\n' | sha256sum | sed 's@  -@  usr/lib/chromium/chrome@' >"$fixture/repo/projects/factory/toolchain/browser/chromium.sha256"
 bash "$bootstrap"
-test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 2
+test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 3
 # A restored snapshot can use a healthy cache without fetching again.
 bash "$bootstrap"
-test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 2
+test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 3
 # shellcheck source=/dev/null
 source "$env_file"
 test "$TMPDIR" = "/var/tmp/homelab-sandbox-$(id -u)"
@@ -93,7 +103,7 @@ test "$(pytest --version)" = "python3 -m pytest --version"
 # Missing executables must cause a repair even when the inputs match.
 rm "$(command -v helm)"
 bash "$bootstrap"
-test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 3
+test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 4
 # shellcheck source=/dev/null
 source "$env_file"
 helm version --short

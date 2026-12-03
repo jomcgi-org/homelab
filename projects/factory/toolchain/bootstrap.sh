@@ -20,13 +20,13 @@ TOOLS_TMPDIR="/var/tmp/homelab-sandbox-$(id -u)"
 mkdir -p -m 0700 "$TOOLS_TMPDIR"
 export TMPDIR="$TOOLS_TMPDIR"
 fingerprint="$(cat "$SCRIPT_DIR/bootstrap.sh" "$SCRIPT_DIR/install.py" \
-	"$REPO_ROOT/bazel/tools/tools.lock.json" "$REPO_ROOT/package.json" \
+	"$SCRIPT_DIR"/browser/* "$REPO_ROOT/bazel/tools/tools.lock.json" "$REPO_ROOT/package.json" \
 	"$REPO_ROOT/projects/jomcgi-site/web/package.json" | sha256sum)"
 TOOLS_ROOT="$TOOLS_BASE/${fingerprint%% *}"
 
 smoke() {
 	local root="$1" tool
-	for tool in node pnpm prettier ruff shfmt gofumpt buildifier shellcheck; do
+	for tool in chromium playwright-cli node pnpm prettier ruff shfmt gofumpt buildifier shellcheck; do
 		"$root/bin/$tool" --version >/dev/null || return 1
 	done
 	"$root/bin/helm" version --short >/dev/null || return 1
@@ -52,7 +52,8 @@ if [[ ! -f "$TOOLS_ROOT/.complete" ]] || ! smoke "$TOOLS_ROOT"; then
 		https://dl-cdn.alpinelinux.org/alpine/v3.22/community >"$stage/repositories"
 	apk --root "$stage/runtime" --initdb --no-cache --no-scripts --no-commit-hooks \
 		--keys-dir /etc/apk/keys --repositories-file "$stage/repositories" \
-		--arch x86_64 add --no-chown 'nodejs~22' npm python3 py3-pip py3-pytest py3-yaml grep
+		--arch x86_64 add --no-chown 'nodejs~22' npm python3 py3-pip py3-pytest py3-yaml grep 'chromium=142.0.7444.59-r0' font-dejavu
+	(cd "$stage/runtime" && sha256sum -c "$SCRIPT_DIR/browser/chromium.sha256")
 	mkdir -p "$stage/bin"
 	# Use the APK root's libraries only for its own executables. Do not change
 	# the harness/git library search path or replace its CA certificates.
@@ -85,6 +86,25 @@ exec "$(cd "$(dirname "$0")" && pwd)/python3" -m pytest "$@"
 WRAPPER
 	chmod 0755 "$stage/bin/pytest"
 	PATH="$stage/bin:$PATH" "$stage/bin/python3" "$SCRIPT_DIR/install.py" "$REPO_ROOT" "$stage"
+	cp "$SCRIPT_DIR"/browser/package*.json "$stage/"
+	"$stage/bin/node" "$stage/runtime/usr/lib/node_modules/npm/bin/npm-cli.js" ci --prefix "$stage" --ignore-scripts --no-audit --no-fund
+	cat >"$stage/bin/playwright-cli" <<'WRAPPER'
+#!/usr/bin/env bash
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+export PATH="$root/bin:$PATH"
+exec "$root/bin/node" "$root/node_modules/@playwright/cli/playwright-cli.js" "$@"
+WRAPPER
+	cat >"$stage/bin/chromium" <<'WRAPPER'
+#!/usr/bin/env bash
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)/runtime"
+export LD_LIBRARY_PATH="$root/usr/lib:$root/lib:$root/usr/lib/chromium:$root/usr/lib/pulseaudio"
+export FONTCONFIG_PATH="$root/etc/fonts"
+export FONTCONFIG_SYSROOT="$root"
+exec "$root/usr/lib/chromium/chrome" "$@"
+WRAPPER
+	chmod 0755 "$stage/bin/"{chromium,playwright-cli}
 	smoke "$stage"
 	touch "$stage/.complete"
 	# A failed refresh never becomes the active cache. Each actor has its own
