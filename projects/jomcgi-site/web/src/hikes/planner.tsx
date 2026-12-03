@@ -1,3 +1,8 @@
+import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { NativeSelector } from "../components/NativeSelector";
+import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import {
   useEffect,
   useMemo,
@@ -246,30 +251,23 @@ export function HikesPlanner() {
           {snapshot
             ? "Showing the last loaded data."
             : "The published walks remain below."}{" "}
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>
-            Retry data
-          </button>
+          <Button label="Retry data" onClick={() => setAttempt((n) => n + 1)} />
         </p>
       )}
       <div className="hikes-controls">
-        <label>
-          Near
-          <select
-            value={filters.near}
-            onChange={(e) => {
-              setGeoError("");
-              set("near", e.target.value);
-            }}
-          >
-            <option value="">Anywhere</option>
-            <option value="__me__">My location</option>
-            {LOCATIONS.map((location) => (
-              <option key={location.key} value={location.key}>
-                {location.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <NativeSelector
+          label="Near"
+          value={filters.near}
+          options={[
+            { value: "", label: "Anywhere" },
+            { value: "__me__", label: "My location" },
+            ...LOCATIONS.map(({ key, label }) => ({ value: key, label })),
+          ]}
+          onChange={(value) => {
+            setGeoError("");
+            set("near", value);
+          }}
+        />
         {filters.near === "__me__" && !coords && !geoError && (
           <p role="status">Finding your location…</p>
         )}
@@ -280,42 +278,37 @@ export function HikesPlanner() {
           aria-label="Filter by viable day"
         >
           {["", ...days].map((day) => (
-            <button
-              type="button"
+            <ToggleButton
               key={day}
-              aria-pressed={filters.day === day}
-              onClick={() => set("day", filters.day === day ? "" : day)}
-            >
-              {day ? dayLabel(day) : "Any day"}
-            </button>
+              label={day ? dayLabel(day) : "Any day"}
+              isPressed={filters.day === day}
+              onPressedChange={() => set("day", filters.day === day ? "" : day)}
+            />
           ))}
         </div>
-        <details>
-          <summary>Limits</summary>
+        <Collapsible defaultIsOpen={false} trigger="Limits">
           <div className="hikes-limits">
             {LIMITS.map(([key, label, step]) => (
-              <label key={key}>
-                {label}
-                <input
-                  type="number"
-                  min="0"
-                  step={step}
-                  value={filters[key]}
-                  onChange={(e) => set(key, e.target.value)}
-                />
-              </label>
+              <NumberInput
+                key={key}
+                label={label}
+                min={0}
+                step={Number(step)}
+                value={filters[key] === "" ? null : Number(filters[key])}
+                onChange={(value) =>
+                  set(key, Number.isFinite(value) ? String(value) : "")
+                }
+              />
             ))}
           </div>
-        </details>
-        <button
-          type="button"
+        </Collapsible>
+        <Button
+          label="Reset"
           onClick={() => {
             setGeoError("");
             setFilters({ ...DEFAULT_FILTERS });
           }}
-        >
-          Reset
-        </button>
+        />
       </div>
       {snapshot && !locationPending && !filtered.length && (
         <p role="status">
@@ -329,9 +322,7 @@ export function HikesPlanner() {
       {mapError && (
         <p role="status">
           Couldn’t load the map. Choose a walk from the list.{" "}
-          <button type="button" onClick={showMap} disabled={mapLoading}>
-            Retry map
-          </button>
+          <Button label="Retry map" onClick={showMap} isDisabled={mapLoading} />
         </p>
       )}
       {MapView && (
@@ -356,9 +347,7 @@ export function HikesPlanner() {
             <h2>
               <a href={selected.url}>{selected.name} ↗</a>
             </h2>
-            <button type="button" onClick={() => set("walk", "")}>
-              Close walk card
-            </button>
+            <Button label="Close walk card" onClick={() => set("walk", "")} />
           </header>
           <p>
             {selected.distance_km} km · {selected.ascent_m} m ascent ·{" "}
@@ -411,16 +400,15 @@ export function HikesPlanner() {
         </aside>
       )}
       {filtered.length > 0 && (
-        <details open>
-          <summary>Walks with a weather window ({filtered.length})</summary>
+        <Collapsible
+          trigger={`Walks with a weather window (${filtered.length})`}
+        >
           <ul className="hikes-results">
             {filtered.map((walk) => {
               const note = forecastNote(walk.forecast_fetched_at);
               return (
                 <li key={walk.id}>
-                  <button type="button" onClick={() => select(walk.id)}>
-                    {walk.name}
-                  </button>
+                  <Button label={walk.name} onClick={() => select(walk.id)} />
                   <span>
                     {walk.distance_km} km · {walk.ascent_m} m ·{" "}
                     {walk.duration_h} h{note && <> · {note}</>}
@@ -429,11 +417,14 @@ export function HikesPlanner() {
               );
             })}
           </ul>
-        </details>
+        </Collapsible>
       )}
       {snapshot && (
-        <details className="hikes-freshness">
-          <summary>Data freshness</summary>
+        <Collapsible
+          className="hikes-freshness"
+          defaultIsOpen={false}
+          trigger="Data freshness"
+        >
           <div>
             <p>
               Data as of {timestamp(snapshot.asOf)} ·{" "}
@@ -445,7 +436,7 @@ export function HikesPlanner() {
             </p>
             <p>Latest forecast fetch: {timestamp(snapshot.fetchedAt)}.</p>
           </div>
-        </details>
+        </Collapsible>
       )}
     </section>
   );
