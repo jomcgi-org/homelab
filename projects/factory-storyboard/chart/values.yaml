@@ -58,6 +58,7 @@ workloads:
             key: apiKey
             optional: true
 narrative:
+  harnessDigest: ""
   relayURL: ""
   snapshotLocation: ""
   enabled: false

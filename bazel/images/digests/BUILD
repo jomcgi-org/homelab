@@ -14,6 +14,7 @@ oci_digest_manifest(
         "//bazel/tools/image:image.info": "//bazel/tools/image:image.push",
         "//projects/capacity-forecast:image.info": "//projects/capacity-forecast:image.push",
         "//projects/factory-landing:image.info": "//projects/factory-landing:image.push",
+        "//projects/factory-storyboard/harness:image.info": "//projects/factory-storyboard/harness:image.push",
         "//projects/factory-storyboard:image.info": "//projects/factory-storyboard:image.push",
         "//projects/factory/alert-relay/image:image.info": "//projects/factory/alert-relay/image:image.push",
         "//projects/factory/broker/image:image.info": "//projects/factory/broker/image:image.push",
