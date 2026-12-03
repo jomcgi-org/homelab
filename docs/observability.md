@@ -46,19 +46,18 @@ While the list is empty the rendered collector has:
 - no traces pipeline
 - no container or Service ports for OTLP gRPC on 4317 or OTLP HTTP on 4318
 
-A service that dials the collector without being listed gets connection
-refused. The gate is a property of the rendered config, not a convention about
-what nobody has pointed at it.
+With an empty list, a connection attempt to either OTLP port fails because the
+collector has no listener. See the [OTLP receiver template](../projects/home-cluster/platform/otel-collector/chart/templates/configmap.yaml#L38-L48).
 
 Admitting a service is a one-line `allowedServices` override in
 the cluster’s values file, using the exact OpenTelemetry `service.name`. A non-empty
 allowlist renders the OTLP receiver, trace pipeline, ports, allowlist filter, and
 tail sampler. The workload must also configure its exporter endpoint.
 
-Those two edits have to agree. The filter drops any span whose `service.name` is
-not on the list, so a service whose `OTEL_SERVICE_NAME` differs from its
-allowlist entry exports successfully and has every span discarded, with nothing
-reporting the mismatch.
+With a non-empty list, any workload that can reach the receiver can connect.
+If traces are missing after a successful export, check the span’s resource
+attribute `service.name` against `allowedServices`. The collector
+[drops each span with a missing or unlisted name](../projects/home-cluster/platform/otel-collector/chart/templates/configmap.yaml#L80-L89).
 
 The factory gateway accepts only traces, and only from the `factory-connector`, `factory-broker` and `factory-reviewer` pods and the kagent controller. Actor pods have no route to it. A Codex harness sends its spans to the kagent controller over its control plane route. The controller accepts them only from a verified actor, keeps an attribute allowlist, sets `service.name` to `kagent-harness` and `kagent.session.id` to the actor's Session, and exports them to the gateway (`kagent.config.runtimeDefaults.traceRelay`, HOME-862). Before sampling, the factory collector deletes `gen_ai` prompt, completion, message, system instruction and tool call argument and result attributes from spans and span events. Token counts, model names and tool names remain.
 
