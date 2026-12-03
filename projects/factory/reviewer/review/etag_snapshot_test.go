@@ -56,8 +56,10 @@ func TestETagSnapshotRestoresConditionalReads(t *testing.T) {
 		t.Fatalf("restored %d", n)
 	}
 	var kinds []string
-	c = &github.Client{BaseURL: gh.URL, Tokens: reviewerTokens{}, ETags: after,
-		ObserveRequest: func(o github.RequestObservation) { kinds = append(kinds, o.Kind) }}
+	c = &github.Client{
+		BaseURL: gh.URL, Tokens: reviewerTokens{}, ETags: after,
+		ObserveRequest: func(o github.RequestObservation) { kinds = append(kinds, o.Kind) },
+	}
 	got, err := c.GetPullRequest(ctx, "example-org/homelab", 7)
 	if err != nil || got.HeadSHA != "a" {
 		t.Fatalf("PR %+v, %v", got, err)
