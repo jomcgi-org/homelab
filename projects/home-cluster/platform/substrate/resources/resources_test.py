@@ -672,8 +672,9 @@ def test_router_allows_exactly_the_three_client_identities() -> None:
 def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
     # The rendered ConfigMap carries credentialProvider.namespacePolicies from
     # values/substrate.yaml. An atespace reads only the namespace of its own
-    # name, and only Secrets with the injectable label. factory-intsec holds
-    # the INTSEC Agents' Workers AI token (HOME-1458).
+    # name, and only Secrets with the injectable label. factory-intsec,
+    # factory-fable and factory-arbiter hold only their Agents' Workers AI
+    # token (HOME-1458).
     config = _one(_docs(), "ConfigMap", "k8s-credential-provider-namespace-policy")
     policies = yaml.safe_load(config["data"]["namespace-policy.yaml"])["policies"]
     atespaces = [p["atespace"] for p in policies]
@@ -683,6 +684,8 @@ def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
         "factory-r-homelab-review",
         "factory-r-homelab-planner",
         "factory-intsec",
+        "factory-fable",
+        "factory-arbiter",
     } <= set(atespaces)
     for policy in policies:
         assert policy == {
