@@ -21,5 +21,7 @@ def test_each_heating_dial_has_a_fault_row():
         card for card in cards if card.get("card", {}).get("title") == "Valve faults"
     ]
     assert faults["type"] == "entity-filter"
-    assert faults["conditions"] == [{"condition": "state", "state_not": "none"}]
+    assert faults["conditions"] == [
+        {"condition": "state", "state_not": ["none", "unknown", "unavailable"]}
+    ]
     assert sorted(row["entity"] for row in faults["entities"]) == expected
