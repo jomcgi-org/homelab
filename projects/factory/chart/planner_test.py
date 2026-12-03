@@ -518,6 +518,98 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
         _helm("connector.plannerSchedules=" + json.dumps([partial]))
 
 
+_FABLE = {"fable": {"kagentNamespace": "factory-fable", "kagentAgent": "fable"}}
+_FABLE_SET = "connector.plannerAgents=" + json.dumps(_FABLE)
+
+
+def test_planner_agents_are_absent_until_values_name_one(on: list[dict]) -> None:
+    # A connector image without planner.agents rejects the key, so the
+    # default and an empty map render none.
+    assert "agents" not in _config(on, "factory-connector")["planner"]
+    empty = _helm("connector.plannerAgents={}")
+    assert _config(empty, "factory-connector") == _config(on, "factory-connector")
+
+
+def test_planner_agents_reach_the_connector_exactly() -> None:
+    # fable_test.py renders the factory-fable entry with its Agent on; this
+    # entry needs none.
+    other = {"other": {"kagentNamespace": "factory-other", "kagentAgent": "other"}}
+    scheduled = [
+        {
+            **_SCHEDULES[0],
+            "agent": "other",
+            "reproGate": True,
+            "inputs": ["reliability-evidence"],
+        },
+        _SCHEDULES[1],
+    ]
+    sets = [
+        "connector.plannerAgents=" + json.dumps(other),
+        "connector.plannerSchedules=" + json.dumps(scheduled),
+    ]
+    config = _config(_helm(*sets), "factory-connector")
+    assert config["planner"] == {
+        "agentKey": "homelab-planner",
+        "apiKeyFile": "/var/run/secrets/factory-itsaplan/homelab-planner",
+        "kagentNamespace": _NS,
+        "kagentAgent": "homelab-planner",
+        "runTimeout": "30m",
+        "agents": other,
+    }
+    smoke, drift = config["plannerSchedules"]
+    assert (smoke["agent"], smoke["reproGate"]) == ("other", True)
+    assert smoke["inputs"] == ["reliability-evidence"]
+    assert "agent" not in drift and "reproGate" not in drift
+    # Without the planner runtime the connector gets no planner block.
+    assert "planner" not in _config(_helm(*sets, planner=False), "factory-connector")
+
+
+@pytest.mark.parametrize(
+    ("sets", "message"),
+    [
+        # The fable Agent renders only with fable.enabled.
+        ([_FABLE_SET], "needs fable.enabled"),
+        ([_FABLE_SET, "fable.enabled=false"], "needs fable.enabled"),
+        # A schedule selects only a named Agent.
+        (
+            [
+                "connector.plannerSchedules="
+                + json.dumps([{**_SCHEDULES[0], "agent": "fable"}])
+            ],
+            "agent fable is not in connector.plannerAgents",
+        ),
+        # The schema admits only the two keys the connector reads.
+        (
+            [
+                "connector.plannerAgents="
+                + json.dumps({"other": {**_FABLE["fable"], "model": "x"}})
+            ],
+            "Additional property model is not allowed",
+        ),
+        (
+            ['connector.plannerAgents={"other":{"kagentNamespace":"factory-other"}}'],
+            "kagentAgent",
+        ),
+        (
+            [
+                'connector.plannerAgents={"Other":{"kagentNamespace":"a","kagentAgent":"b"}}'
+            ],
+            "connector.plannerAgents",
+        ),
+        (
+            [
+                "connector.plannerSchedules="
+                + json.dumps([{**_SCHEDULES[0], "reproGates": True}])
+            ],
+            "Additional property reproGates is not allowed",
+        ),
+    ],
+)
+def test_planner_agents_fail_closed(sets: list[str], message: str) -> None:
+    with pytest.raises(RuntimeError, match=message):
+        _helm(*sets)
+
+
 def test_workers_ai_opt_in_gives_only_the_planner_the_route(on: list[dict]) -> None:
     # HOME-1458. Off, the planner namespace has no Workers AI resource.
     assert not [d for d in _in_ns(on, _NS) if "workers-ai" in yaml.safe_dump(d)]

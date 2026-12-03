@@ -1771,3 +1771,77 @@ def test_github_state_wakeups(enabled: bool) -> None:
     assert any(e["name"] == "FACTORY_REVIEWER_DATABASE_URL" for e in env) == enabled
     policy = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer")
     assert ("cnpg.io/cluster" in json.dumps(policy["spec"]["egress"])) == enabled
+
+
+_ARBITER = {
+    "enabled": True,
+    "kagentNamespace": "factory-arbiter",
+    "kagentAgent": "arbiter",
+    "timeout": "10m",
+    "vetoWindow": "24h",
+    "overturnThreshold": 2,
+    "overturnWindow": 10,
+    "proposerLogins": ["jomcgi-factory[bot]"],
+    "proposerBranchPrefixes": ["factory/"],
+    "proposerIssueAuthors": ["homelab-planner"],
+}
+
+
+def test_arbiter_config_is_absent_until_values_set_it() -> None:
+    # A reviewer image without the arbiter block rejects the key, so the
+    # default (an empty block) renders none.
+    assert (
+        yaml.safe_load((_CHART / "values.yaml").read_text())["reviewer"]["arbiter"]
+        == {}
+    )
+    assert "arbiter" not in yaml.safe_load(_DEPLOY.read_text())["reviewer"]
+    assert "arbiter" not in _config(_render(), "factory-reviewer")
+
+
+def test_a_block_that_is_not_enabled_still_reaches_the_reviewer() -> None:
+    # arbiter_test.py renders the enabled block with its Agent on. A block
+    # that is not enabled needs no Agent, and still renders the key: values
+    # set it only when the reviewer image knows the block.
+    off = {**_ARBITER, "enabled": False}
+    docs = _render(["reviewer.arbiter=" + json.dumps(off)])
+    assert _config(docs, "factory-reviewer")["arbiter"] == off
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        # The arbiter's Agent renders only with arbiter.enabled.
+        (["reviewer.arbiter.enabled=true"], "needs arbiter.enabled"),
+        (
+            ["reviewer.arbiter.enabled=true", "arbiter.enabled=false"],
+            "needs arbiter.enabled",
+        ),
+        # The threshold is at most the window, which is 10 when unset.
+        (
+            [
+                "reviewer.arbiter.overturnThreshold=3",
+                "reviewer.arbiter.overturnWindow=2",
+            ],
+            "overturnThreshold must be at most overturnWindow",
+        ),
+        (
+            ["reviewer.arbiter.overturnThreshold=11"],
+            "overturnThreshold must be at most overturnWindow",
+        ),
+        (
+            ["reviewer.arbiter.overturnWindow=1"],
+            "overturnThreshold must be at most overturnWindow",
+        ),
+        # The schema admits only the keys the service reads.
+        (
+            ["reviewer.arbiter.model=claude-opus-5-5"],
+            "Additional property model is not allowed",
+        ),
+        (["reviewer.arbiter.timeout=soon"], "reviewer.arbiter.timeout"),
+        (["reviewer.arbiter.overturnThreshold=0"], "overturnThreshold"),
+        (['reviewer.arbiter.proposerLogins=[" "]'], "proposerLogins"),
+    ],
+)
+def test_arbiter_config_fails_closed(overrides: list[str], message: str) -> None:
+    with pytest.raises(RuntimeError, match=re.escape(message)):
+        _render(overrides)
