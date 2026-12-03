@@ -93,7 +93,10 @@ func mergeSnapshot(old, part QueueSnapshot, focus *Focus, observed map[queuePR]b
 	keep := func(entries []QueueEntry) []QueueEntry {
 		out := make([]QueueEntry, 0, len(entries))
 		for _, en := range entries {
-			if !focus.PRs[en.PullRequest] && !focus.Heads[en.Head] && !observed[queuePR{en.Repository, en.PullRequest}] {
+			// A failed read can omit a waiting PR. Keep its last observation
+			// until the retry can account for it.
+			focused := focus.PRs[en.PullRequest] || focus.Heads[en.Head]
+			if !observed[queuePR{en.Repository, en.PullRequest}] && !(part.Complete && focused) {
 				out = append(out, en)
 			}
 		}
