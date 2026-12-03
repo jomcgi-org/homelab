@@ -309,9 +309,11 @@ repositories:
       secret: hindsight-mcp
       tools: [recall, retain]
     # Pushes go through the private receiver (pushGuard below); only the
-    # receiver route gets the write credential. Set after the receiver was
-    # Ready (HOME-804).
-    guardedPush: false
+    # receiver route gets the write credential. On while the coder still runs
+    # kagent's ordinary Codex image and the index is synthetic, so live
+    # pushes test the path with harmless data first (HOME-804, Joe
+    # 2026-12-03).
+    guardedPush: true
     # factory-observe's ci_log tool, with an actor JWT; the server admits
     # this atespace for ci_log only (HOME-566).
     ciLog: true
@@ -321,8 +323,10 @@ repositories:
 # published from main. indexSHA256 pins a synthetic index, made privately
 # from random reference files; the index itself is never in Git. The
 # receiver starts only after the operator puts `<indexSHA256>.json` in
-# indices/ on its volume. Coders push through it only after
-# repositories[].guardedPush is set, in a later change.
+# indices/ on its volume. The homelab coder pushes through it
+# (repositories[].guardedPush). The production index is on the volume
+# (2026-12-03); a later change pins it, then selects the coder's Mandoline
+# image.
 pushGuard:
   enabled: true
   image:
