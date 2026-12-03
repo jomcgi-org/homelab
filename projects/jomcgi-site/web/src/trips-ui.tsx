@@ -1,4 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { ClickableCard } from "@astryxdesign/core/ClickableCard";
+import { Dialog } from "@astryxdesign/core/Dialog";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Shell } from "./Shell";
 import { dayLabel } from "./trips-model.mjs";
 import { isStale, photoUrl } from "./trips-data";
@@ -138,9 +147,7 @@ export function LazyMap({
   return (
     <section aria-label="Route map">
       {state === "error" && (
-        <button type="button" onClick={() => void open()}>
-          Retry map
-        </button>
+        <Button label="Retry map" onClick={() => void open()} />
       )}
       <div
         className={state === "ready" ? "trip-map" : "trip-map-pending"}
@@ -165,15 +172,13 @@ export function PhotoGrid({
   base: string | null;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (selected !== null) dialog.current?.showModal();
-  }, [selected]);
+  // The Astryx Dialog sizes itself with style attributes, which the site CSP
+  // (style-src 'self') blocks in server HTML. Mount it after hydration, where
+  // React applies the same styles through the CSSOM.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   function close() {
-    dialog.current?.close();
     setSelected(null);
-    opener.current?.focus();
   }
   if (!base) return null;
   const photo = selected === null ? null : photos[selected];
@@ -182,13 +187,13 @@ export function PhotoGrid({
       <ul className="trip-grid">
         {photos.map((p, i) => (
           <li key={p.id}>
-            <button
-              type="button"
+            <ClickableCard
+              padding={0}
               onClick={(event) => {
-                opener.current = event.currentTarget;
+                event.currentTarget.focus();
                 setSelected(i);
               }}
-              aria-label={`Open photo ${i + 1}`}
+              label={`Open photo ${i + 1}`}
             >
               <img
                 src={photoUrl(base, p.image!)}
@@ -197,69 +202,66 @@ export function PhotoGrid({
                 width="600"
                 height="400"
               />
-            </button>
+            </ClickableCard>
           </li>
         ))}
       </ul>
-      <dialog
-        ref={dialog}
-        className="trip-lightbox"
-        aria-label="Photo viewer"
-        onCancel={(event) => {
-          event.preventDefault();
-          close();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowLeft") {
-            event.preventDefault();
-            setSelected(Math.max(0, (selected ?? 0) - 1));
-          }
-          if (event.key === "ArrowRight") {
-            event.preventDefault();
-            setSelected(Math.min(photos.length - 1, (selected ?? 0) + 1));
-          }
-        }}
-      >
-        <button type="button" onClick={close} autoFocus>
-          Close photo viewer
-        </button>
-        {photo && (
-          <>
-            <img
-              src={photoUrl(base, photo.image!, "display")}
-              alt={`Photo ${(selected ?? 0) + 1} · ${photo.taken_at}`}
-              width="1920"
-              height="1080"
+      {hydrated && (
+        <Dialog
+          isOpen={selected !== null}
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+          width="95vw"
+          className="trip-lightbox"
+          aria-label="Photo viewer"
+          onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              setSelected(Math.max(0, (selected ?? 0) - 1));
+            }
+            if (event.key === "ArrowRight") {
+              event.preventDefault();
+              setSelected(Math.min(photos.length - 1, (selected ?? 0) + 1));
+            }
+          }}
+        >
+          <Button label="Close photo viewer" onClick={close} />
+          {photo && (
+            <>
+              <img
+                src={photoUrl(base, photo.image!, "display")}
+                alt={`Photo ${(selected ?? 0) + 1} · ${photo.taken_at}`}
+                width="1920"
+                height="1080"
+              />
+              <p>
+                {photo.taken_at} · {photo.lat.toFixed(5)},{" "}
+                {photo.lng.toFixed(5)}
+                {photo.elevation != null
+                  ? ` · ${Math.round(photo.elevation)} m`
+                  : ""}
+              </p>
+              <a href={photoUrl(base, photo.image!, "full")}>Full size WebP</a>
+            </>
+          )}
+          <div className="trip-controls">
+            <Button
+              label="Previous photo"
+              isDisabled={!selected}
+              onClick={() => setSelected((selected ?? 0) - 1)}
             />
-            <p>
-              {photo.taken_at} · {photo.lat.toFixed(5)}, {photo.lng.toFixed(5)}
-              {photo.elevation != null
-                ? ` · ${Math.round(photo.elevation)} m`
-                : ""}
-            </p>
-            <a href={photoUrl(base, photo.image!, "full")}>Full size WebP</a>
-          </>
-        )}
-        <div className="trip-controls">
-          <button
-            type="button"
-            disabled={!selected}
-            onClick={() => setSelected((selected ?? 0) - 1)}
-          >
-            Previous photo
-          </button>
-          <span>
-            {selected === null ? 0 : selected + 1} / {photos.length}
-          </span>
-          <button
-            type="button"
-            disabled={selected === null || selected >= photos.length - 1}
-            onClick={() => setSelected((selected ?? 0) + 1)}
-          >
-            Next photo
-          </button>
-        </div>
-      </dialog>
+            <span>
+              {selected === null ? 0 : selected + 1} / {photos.length}
+            </span>
+            <Button
+              label="Next photo"
+              isDisabled={selected === null || selected >= photos.length - 1}
+              onClick={() => setSelected((selected ?? 0) + 1)}
+            />
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }
