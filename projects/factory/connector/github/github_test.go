@@ -1461,6 +1461,68 @@ func TestPullRequestHeadsReadsChunks(t *testing.T) {
 	}
 }
 
+// Later chunks keep force pushes and suite overflow, an empty older chunk
+// keeps the oldest cursor read, and a failed chunk fails the whole read.
+func TestPullRequestHeadsChunkEdges(t *testing.T) {
+	full := func(from int) string {
+		var nodes []string
+		for i := from; i < from+headsChunk; i++ {
+			nodes = append(nodes, fmt.Sprintf(`{"__typename":"PullRequestCommit","commit":{"oid":"s%d"}}`, i))
+		}
+		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasPreviousPage":true,"startCursor":"c%d"},"nodes":[%s]}}}}}`, from, strings.Join(nodes, ","))
+	}
+	older := `{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasPreviousPage":false,"startCursor":"c1"},"nodes":[
+		{"__typename":"HeadRefForcePushedEvent","beforeCommit":{"oid":"gone","checkSuites":{"pageInfo":{"hasNextPage":true},"nodes":[]}},"afterCommit":{"oid":"s1"}}]}}}}}`
+	empty := `{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasPreviousPage":true,"startCursor":""},"nodes":[]}}}}}`
+	for _, tc := range []struct {
+		name      string
+		pages     []string
+		status    int // of the second read
+		want      []string
+		cursor    string
+		truncated bool
+	}{
+		{name: "force push in an older chunk", pages: []string{full(2), older}, want: []string{"gone", "s1"}, cursor: "c1"},
+		{name: "empty older chunk", pages: []string{full(2), empty}, cursor: "c2", truncated: true},
+		{name: "failed older chunk", pages: []string{full(2), older}, status: http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				if reads == 2 && tc.status != 0 {
+					w.WriteHeader(tc.status)
+					return
+				}
+				_, _ = w.Write([]byte(tc.pages[reads-1]))
+			}))
+			defer srv.Close()
+			c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+			h, err := c.PullRequestHeads(context.Background(), "example-org/homelab", 7, CheckRunFilter{Name: "factory review", AppID: 1})
+			if tc.status != 0 {
+				if err == nil || h != nil {
+					t.Fatalf("a failed chunk returned %+v, %v", h, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, head := range h.Heads[:len(h.Heads)-headsChunk] {
+				got = append(got, head.SHA)
+				// A suite past the one read may hide a review: read it through REST.
+				if head.SHA == "gone" && (!head.Checked || !head.Active) {
+					t.Fatalf("suite overflow lost: %+v", head)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) || h.Heads[len(h.Heads)-headsChunk].SHA != "s2" || h.StartCursor != tc.cursor || h.Truncated != tc.truncated {
+				t.Fatalf("heads %v, cursor %q, truncated %v", h.Heads, h.StartCursor, h.Truncated)
+			}
+		})
+	}
+}
+
 func TestCitedPullRequest(t *testing.T) {
 	merged := `{"data":{"repository":{"pullRequest":{"number":75,"state":"MERGED",
 		"merged":true,"mergedAt":"2026-11-15T15:35:36Z","baseRefName":"main","headRefOid":"sha-head",
