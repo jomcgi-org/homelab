@@ -299,6 +299,7 @@ it("publishes summaries in date order and excludes unpublished posts", () => {
     )
     .forEach((post, i) => {
       const entry = entries[i];
+      if (!entry) throw new Error(`Missing feed entry for ${post.slug}`);
       const url = `https://jomcgi.dev/blog/${post.slug}`;
       expect(entry.querySelector("id")?.textContent).toBe(url);
       expect(entry.querySelector("link")?.getAttribute("href")).toBe(url);
