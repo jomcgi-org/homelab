@@ -176,6 +176,20 @@ Joe accepted these on 2026-12-03 ([record](https://factory-plan.jomcgi.dev/facto
    arbiter loses its authority when Joe's overturn rate rises. HOME-1445
    sets the notice channel, the veto window and the overturn threshold.
 
+   The arbiter runs from the reviewer service, after the service posts the
+   head's review result
+   ([contract](../../projects/factory/reviewer/review/arbiter.md)). The
+   service opens one arbiter session for a head that weakens a model check
+   or a protocol row, and records the answer. Its row test is mechanical. A
+   row goes to the arbiter only when each of its `mechanism` paths is a
+   directory that holds a TLA+ module, or a file in such a directory, at the
+   merge base, `docs/THREAT-MODEL.md` does not cite its ID, and none of its
+   `mechanism` paths is under the reviewer's `humanGatePaths`. Every other
+   row stays with Joe. The arbiter runs in observe mode: the answer changes
+   no review result, and the human gate in `REVIEW.md` still holds every
+   weakened row
+   ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+
    A row is a security row when `docs/THREAT-MODEL.md` cites its ID, or when
    it guards the gate, merge, review, authentication, credentials or a
    network boundary. When the class is not clear, Joe decides.
