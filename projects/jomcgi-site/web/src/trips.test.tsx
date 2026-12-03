@@ -175,11 +175,12 @@ describe("populated static trip pages", () => {
   it("disposes of a failed map and offers a retry", async () => {
     // Earlier pages open and dispose of their own maps on arrival.
     disposeMap.mockClear();
-    render(<LazyMap slug="2025-trip" load={async () => []} />);
-    expect(
-      await screen.findByRole("button", { name: "Retry map" }),
-    ).toBeTruthy();
+    const load = vi.fn(async () => []);
+    render(<LazyMap slug="2025-trip" load={load} />);
+    const retry = await screen.findByRole("button", { name: "Retry map" });
     expect(disposeMap).toHaveBeenCalledOnce();
+    fireEvent.click(retry);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
   it("lightbox supports next/previous, Escape, and focus return", async () => {
     // happy-dom lacks the dialog top-layer methods; native dialog owns focus
@@ -200,11 +201,25 @@ describe("populated static trip pages", () => {
     const opener = screen.getByRole("button", { name: "Open photo 1" });
     fireEvent.click(opener);
     const dialog = screen.getByRole("dialog");
+    const prev = screen.getByRole("button", { name: "Previous photo" });
+    const next = screen.getByRole("button", { name: "Next photo" });
+    expect(prev.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(next);
+    expect(dialog.textContent).toContain("2 / 2");
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(prev);
+    expect(dialog.textContent).toContain("1 / 2");
     fireEvent.keyDown(dialog, { key: "ArrowRight" });
     expect(dialog.textContent).toContain("2 / 2");
     fireEvent.keyDown(dialog, { key: "ArrowLeft" });
     expect(dialog.textContent).toContain("1 / 2");
-    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Close photo viewer" }));
+    expect(document.activeElement).toBe(opener);
+    fireEvent.click(opener);
+    fireEvent(
+      screen.getByRole("dialog"),
+      new Event("cancel", { cancelable: true }),
+    );
     expect(document.activeElement).toBe(opener);
   });
   it("constructs only preset WebP URLs, never originals", () => {
