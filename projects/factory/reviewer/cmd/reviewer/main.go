@@ -295,6 +295,9 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("reviewer started", "bindings", names, "check", cfg.CheckName, "app_id", cfg.AppID, "comment_author", cfg.CommentAuthor,
 		"concurrency", cfg.Concurrency, "poll", time.Duration(cfg.Intervals.Poll).String())
+	if dsn := os.Getenv("FACTORY_REVIEWER_DATABASE_URL"); dsn != "" {
+		return runGitHubState(ctx, dsn, eng, time.Duration(cfg.Intervals.Poll), cfg.AppID, cfg.CommentAuthor, reg, log)
+	}
 	return eng.Run(ctx, time.Duration(cfg.Intervals.Poll))
 }
 

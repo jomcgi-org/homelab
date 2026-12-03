@@ -1666,3 +1666,12 @@ def test_review_cap_deferral_reaches_both_services() -> None:
 def test_duplicate_broker_app_identity_is_rejected() -> None:
     with pytest.raises(RuntimeError, match="author and reviewer App IDs must differ"):
         _render(["broker.githubApp.appId=5758326"])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_github_state_wakeups(enabled: bool) -> None:
+    docs = _render(["reviewer.githubStateWakeups=true"] if enabled else [])
+    env = _reviewer(docs)["env"]
+    assert any(e["name"] == "FACTORY_REVIEWER_DATABASE_URL" for e in env) == enabled
+    policy = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer")
+    assert ("cnpg.io/cluster" in json.dumps(policy["spec"]["egress"])) == enabled

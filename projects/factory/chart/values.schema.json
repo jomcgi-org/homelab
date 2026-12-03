@@ -573,6 +573,7 @@
       "required": ["enabled"],
       "additionalProperties": false,
       "properties": {
+        "githubStateWakeups": { "type": "boolean" },
         "traceEndpoint": { "type": "string" },
         "enabled": {
           "type": "boolean"
