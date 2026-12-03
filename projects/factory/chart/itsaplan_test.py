@@ -1089,9 +1089,11 @@ def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
         ]
         if on:
             (token,) = tokens
+            # Optional, so a failed mint cannot stop the Semgrep sync.
             assert token["valueFrom"]["secretKeyRef"] == {
                 "name": "factory-dependabot-sync-token",
                 "key": "token",
+                "optional": True,
             }
             assert fqdns == ["semgrep.dev", "api.github.com"]
             assert {d["kind"] for d in minting} == _DEPENDABOT_KINDS
