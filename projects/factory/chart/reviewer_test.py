@@ -1201,7 +1201,9 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
     # The runbook owner's own pod keeps the journal, fence and alert reads
     # (HOME-597) and its kagent calls; the reviewer no longer has them.
     owner_deploy = _in(docs, "Deployment", "factory", "factory-reviewer-runbook")
-    owner = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer-runbook")["spec"]
+    owner = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer-runbook")[
+        "spec"
+    ]
     assert "ingress" not in owner
     assert (
         owner["endpointSelector"]["matchLabels"].items()
