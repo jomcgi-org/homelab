@@ -1,4 +1,8 @@
 import { useEffect, type ReactNode } from "react";
+import {
+  MetadataList,
+  MetadataListItem,
+} from "@astryxdesign/core/MetadataList";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Link } from "@astryxdesign/core/Link";
@@ -363,6 +367,22 @@ export function MetricsPage({
         </p>
       </header>
       <UnreadNotice unread={unread} />
+      <MetadataList title={<h2>Delivery over the last 7 days</h2>}>
+        {(
+          [
+            ["deployFrequency", "Deploy frequency"],
+            ["changeFailureRate", "Change failure rate"],
+            ["restoreHours", "Time to restore"],
+          ] as const
+        ).map(([key, label]) => {
+          const stat = story.stats[key];
+          return (
+            <MetadataListItem key={key} label={label}>
+              {stat ? `${formatShort(stat.value)} ${stat.unit}` : "no data"}
+            </MetadataListItem>
+          );
+        })}
+      </MetadataList>
       <div className="measures">
         <DashboardChart
           formatValue={formatShort}

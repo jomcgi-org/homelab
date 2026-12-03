@@ -276,3 +276,14 @@ The second command must print 0. Use the primary's pod name if
 without a new migration. Until the HOME-518 follow-up, the chart 0.1.10
 views and their grants also stay. To remove the grants as well, add a forward
 migration that revokes them.
+
+## Delivery metrics
+
+Deploy frequency counts public factory PRs merged in the seven days preceding
+publication and divides by seven, including idle days. Change failure rate is
+the percentage of those merges with a connector-recorded revert on main within
+168 hours. Recent merges can still acquire a revert. Time to restore is the
+median elapsed hours from original merge to revert merge among those failures.
+An empty cohort shows “no data”, including restore time when no revert was
+observed. Issue-to-merge lead time measures time from issue creation to merge
+across public shipped issues.

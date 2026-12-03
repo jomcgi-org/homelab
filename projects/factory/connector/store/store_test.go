@@ -519,7 +519,22 @@ func TestStoryboardDeliveryPrivileges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = st.DB.Exec(`
+        INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent)
+        VALUES ('homelab', 214, 'HOME-214', 'factory/HOME-214', 'coder', 'factory', 'coder');
+        INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, merged_at)
+        SELECT id, issue_id, issue_key, 'head', 'merged', now() FROM work_item WHERE issue_id IN (213,214);
+        UPDATE delivery_outcome SET reverted_at = merged_at + interval '3 hours' WHERE number = 213`)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
+	var matched int
+	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_delivery
+        WHERE (issue_id = 213 AND reverted_at = merged_at + interval '3 hours')
+           OR (issue_id = 214 AND reverted_at IS NULL AND merged_at IS NOT NULL)`).Scan(&matched); err != nil || matched != 2 {
+		t.Fatalf("matching delivery outcomes = %d, error = %v", matched, err)
+	}
 	var project, issue string
 	if err := reader.QueryRow(`SELECT itsaplan_project, issue_key FROM public.storyboard_delivery
 		WHERE issue_id = 213`).Scan(&project, &issue); err != nil {

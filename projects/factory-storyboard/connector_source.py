@@ -3,7 +3,7 @@
 
 def delivery(cursor, project, issue_id):
     cursor.execute(
-        """SELECT issue_key, state, review_rounds, pr_number, merged_at
+        """SELECT issue_key, state, review_rounds, pr_number, merged_at, reverted_at
            FROM public.storyboard_delivery
            WHERE itsaplan_project = %s AND issue_id = %s""",
         (project, issue_id),

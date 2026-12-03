@@ -2,10 +2,10 @@
 
 from collections import defaultdict
 from datetime import timedelta, timezone
-from statistics import mean
+from statistics import mean, median
 
 
-def delivery_statistics(issues):
+def delivery_statistics(issues, captured_at):
     """Rows contain issue_key, created_at, merged_at, state, pr_number and review_rounds.
 
     The connector increments review_rounds on requests for another coding
@@ -15,12 +15,20 @@ def delivery_statistics(issues):
     weeks = defaultdict(list)
     durations = []
     reviews = []
+    window_start = captured_at - timedelta(days=7)
+    merges = 0
+    restores = []
     active = 0
     for row in rows:
         merged = row["merged_at"]
         if merged is None:
             active += row["state"] in ("Working", "In review", "In merge queue")
             continue
+        if window_start <= merged < captured_at:
+            merges += 1
+            reverted = row.get("reverted_at")
+            if reverted is not None and reverted <= captured_at:
+                restores.append((reverted - merged).total_seconds() / 3600)
         day = merged.astimezone(timezone.utc).date()
         weeks[day - timedelta(days=day.weekday())].append(row["review_rounds"] == 0)
         hours = (merged - row["created_at"]).total_seconds() / 3600
@@ -36,6 +44,16 @@ def delivery_statistics(issues):
 
     stat("shipped", "Shipped", len(durations), "issues")
     stat("active", "In progress", active, "issues")
+    if merges:
+        stat("deployFrequency", "Deploy frequency", merges / 7, "PRs/day")
+        stat(
+            "changeFailureRate",
+            "Change failure rate",
+            100 * len(restores) / merges,
+            "%",
+        )
+    if restores:
+        stat("restoreHours", "Time to restore", median(restores), "hours")
     if durations:
         stat(
             "mergeHours", "Issue to merge", mean(p["value"] for p in durations), "hours"

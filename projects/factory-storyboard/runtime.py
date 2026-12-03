@@ -285,7 +285,7 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
                     session["id"],
                     session["issueKey"],
                 )
-    stats, charts = delivery_statistics(rows)
+    stats, charts = delivery_statistics(rows, datetime.now(timezone.utc))
     shipped = sorted(
         (r for r in rows if r["merged_at"]), key=lambda r: r["merged_at"], reverse=True
     )
