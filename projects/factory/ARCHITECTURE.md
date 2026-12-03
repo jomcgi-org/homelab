@@ -52,7 +52,7 @@ flowchart LR
 | observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504), and read-only SQL to the factory's coder, reviewer and planner agents (HOME-1163) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader`, `bosun_gloves_reader` and `factory_reader` logins, with SELECT on factory_connector only |
 | alert-relay | Forwards Alertmanager notifications to Discord | `alert-relay/` | Built from this repo | Alertmanager webhooks | Discord webhook URL |
 | harness | Private Codex and Claude harness images with Semgrep Mandoline; a slim Hermes Agent image with the kagent fork's runner, for the homelab Discord agent (HOME-907) | `harness/` | Built from this repo on the pinned Codex and Claude harness images, Hermes Agent 0.23.4 and the fork's hermes-runner | Task and checkout; Hermes gets A2A turn text | Gateway placeholders |
-| mandoline | Runs bounded analysis on a pinned, clean checkout | `mandoline/` | Static command in the private Codex and Claude harnesses only | Tool output and checkout | None |
+| mandoline | `factory-mandoline` runs bounded, attested analysis on a pinned, clean checkout. The `mandoline` wrapper runs the free-form CLI with Git and cache hygiene, refuses edits and checkout configuration for read-only roles, and appends one line of enum-only telemetry for each call to `/tmp/mandoline-telemetry.jsonl` in the actor pod; `mandoline/digest/digest.py` summarizes it (HOME-1460) | `mandoline/` | Static commands in the private Codex and Claude harnesses only | Tool output and checkout | None; sends no OTLP (HOME-544-1) |
 | intsec-harness | Finds and verifies security bugs in one git range of one subsystem (HOME-233) | `intsec-harness/` | Fork of defending-code-reference-harness d3bea6b5793b; trailofbits/skills pinned at run time | Checkout and agent output | None; runs in the private Claude harness |
 
 ## Current state
@@ -177,8 +177,25 @@ Fork-runner scripts call Cloudflare Workers AI for Clef and Clairic
 The sandbox holds a placeholder, and the egress gateway injects the token.
 `OnePasswordItem` `factory-workers-ai` in `factory-r-homelab` supplies key
 `api-token`. EgressPolicy `workers-ai` binds it to `https://api.cloudflare.com` as
-`Authorization: Bearer`. No Agent references `workers-ai`, so no actor has the
-route until HOME-925 gives it to fork children.
+`Authorization: Bearer`.
+
+Joe decided that every factory agent gets the route
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
+HOME-1458). Each agent opts in through values, and the chart defaults keep
+every agent off:
+
+| Agent | Value | Namespace |
+| --- | --- | --- |
+| Coder, reviewer, planner | `workers-ai` in `agents.<agent>.egress` | The binding's namespace |
+| INTSEC audit and triage | `intsecAudit.workersAI: true` | `factory-intsec` |
+
+For an agent that opts in, the chart renders the item and the policy in that
+namespace and adds `workers-ai` to the Agent's `egressPolicyRefs`. An Agent
+without the ref has no route. The item and the policy in `factory-r-homelab`
+render without an opt-in. In `factory-intsec`, Role
+`factory-intsec-secret-reader` lets Substrate's credential provider read only
+Secret `factory-workers-ai`. Each namespace also needs its entry in Substrate's
+`credentialProvider.namespacePolicies`.
 
 The gateway refuses each request to `api.cloudflare.com` with 403, with one
 exception: a `POST` to the homelab account's run path for
@@ -188,7 +205,8 @@ the catch-all HTTPS route in
 reads `destination.hostname`, the value that authorizes the request and selects
 the token. A route matched by hostname misses `API.cloudflare.com`, which that
 value still admits. The egress scan does not read these request bodies: its
-HTTPS policy names `api.abliteration.ai` only.
+HTTPS policy names `api.abliteration.ai` only. An INTSEC session with the
+route can therefore send unpublished findings to Workers AI in a prompt.
 
 ### Memory
 

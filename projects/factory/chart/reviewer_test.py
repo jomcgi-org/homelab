@@ -135,6 +135,46 @@ def _helm(
     return result.stdout
 
 
+def test_workers_ai_opt_in_gives_only_the_reviewer_the_route() -> None:
+    # HOME-1458: the coder's Agent stays without the route, and the token's
+    # item renders only for the coding binding (HOME-926) and the reviewer.
+    off = _render()
+    assert not [
+        d
+        for d in off
+        if d["metadata"].get("namespace") == _REVIEW_NS
+        and "workers-ai" in yaml.safe_dump(d)
+    ]
+    docs = _render(["agents.reviewer.egress={github-git,workers-ai}"])
+    assert [
+        (d["metadata"]["namespace"], d["metadata"]["name"])
+        for d in docs
+        if d["kind"] == "Agent"
+        and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
+    ] == [(_REVIEW_NS, "homelab-reviewer")]
+    agent = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer")["spec"]
+    assert agent["egressPolicyRefs"] == [{"name": "github-git"}, {"name": "workers-ai"}]
+    item = _in(docs, "OnePasswordItem", _REVIEW_NS, "factory-workers-ai")
+    assert item["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
+    coder = _in(docs, "OnePasswordItem", "factory-r-homelab", "factory-workers-ai")
+    assert item["spec"] == coder["spec"]
+    policy = _in(docs, "EgressPolicy", _REVIEW_NS, "workers-ai")["spec"]
+    assert (
+        policy == _in(docs, "EgressPolicy", "factory-r-homelab", "workers-ai")["spec"]
+    )
+    assert len(policy["destinations"]) == 1
+    # FACT-1: no pod spec names the token's Secret. The review namespace binds
+    # the credential provider's ClusterRole, which needs no Secret name.
+    named = [d for d in docs if "factory-workers-ai" in yaml.safe_dump(d)]
+    assert {d["kind"] for d in named} <= {"EgressPolicy", "OnePasswordItem", "Role"}
+    assert {d["metadata"]["namespace"] for d in named} == {
+        "factory-r-homelab",
+        _REVIEW_NS,
+    }
+    reader = _in(docs, "RoleBinding", _REVIEW_NS, "substrate-credential-provider")
+    assert reader["roleRef"]["kind"] == "ClusterRole"
+
+
 def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
     return [doc for doc in yaml.safe_load_all(_helm(overrides)) if doc]
 
@@ -873,6 +913,36 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
         "factory-r-second": None,
         "factory-r-homelab-review": {"image": image},
         "factory-r-second-review": {"image": image},
+    }
+
+
+def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
+    prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
+
+    def prompts(docs: list[dict[str, Any]]) -> dict[str, bool]:
+        return {
+            d["metadata"]["namespace"]: prompt
+            in d["spec"]["template"]["inline"]["systemPrompt"]
+            for d in docs
+            if d["kind"] == "Agent"
+            and d["metadata"]["namespace"].startswith("factory-r-homelab")
+        }
+
+    assert prompts(_render()) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": False,
+    }
+    image = (
+        "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
+    )
+    assert prompts(_render(["reviewer.harnessImage=" + image])) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": True,
+    }
+    other = "ghcr.io/example/ordinary-harness@sha256:" + "e" * 64
+    assert prompts(_render(["reviewer.harnessImage=" + other])) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": False,
     }
 
 

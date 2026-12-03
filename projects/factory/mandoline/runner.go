@@ -27,6 +27,9 @@ const (
 	taskPinURL  = "http://factory-broker.factory.svc.cluster.local/v1/task-analysis-pin" // ratchet-allow: svc-url (the launcher must use the fixed broker route that injects the actor identity)
 )
 
+// ToolVersion is the pinned Mandoline version.
+const ToolVersion = toolVersion
+
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // mainRemote is where a missing assigned main commit is fetched from. Tests

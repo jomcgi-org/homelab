@@ -95,6 +95,29 @@ credentialProvider:
       secretSelector:
         matchLabels:
           substrate.ate.dev/injectable: "true"
+    # The INTSEC audit and triage Agents (projects/factory/chart,
+    # intsecAudit): the Workers AI token only, when intsecAudit.workersAI
+    # renders it (HOME-1458). The provider reads the namespace only through
+    # the chart's Role on that one Secret.
+    - atespace: factory-intsec
+      allowedNamespaces: [factory-intsec]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
+    # The Fable reliability agent and the Arbiter (projects/factory/chart,
+    # fable and arbiter): the Workers AI token only, when fable.workersAI or
+    # arbiter.workersAI renders it (HOME-1442, HOME-1445). The provider reads
+    # each namespace only through the chart's Role on that one Secret.
+    - atespace: factory-fable
+      allowedNamespaces: [factory-fable]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
+    - atespace: factory-arbiter
+      allowedNamespaces: [factory-arbiter]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
     # The Discord bot's Agent (projects/factory/chart, discord.agent): its
     # dedicated OpenRouter key only.
     - atespace: factory-discord-agent
