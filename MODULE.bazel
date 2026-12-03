@@ -822,7 +822,7 @@ http_archive(
 # run natively on the amd64 executor. The connector specs in
 # projects/factory/connector/specs use it (HOME-1357).
 tla = use_extension("//bazel/tla:repositories.bzl", "tla")
-use_repo(tla, "temurin21_jre_linux_amd64", "tla2tools")
+use_repo(tla, "everystate_linux_amd64", "temurin21_jre_linux_amd64", "tla2tools")
 
 http_test_fixture = use_extension("//bazel/tools/http/test:fixture.bzl", "fixture", dev_dependency = True)
 use_repo(http_test_fixture, "http_archive_fixture")

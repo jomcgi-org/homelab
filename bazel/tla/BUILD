@@ -6,6 +6,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 exports_files(
     [
         "defs.bzl",
+        "everystate.sh",
         "tlc.sh",
     ],
     visibility = ["//visibility:public"],
