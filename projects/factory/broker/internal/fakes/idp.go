@@ -68,8 +68,8 @@ func (idp *IdP) JWKSCalls() int {
 	return idp.jwksCalls
 }
 
-// Signer signs actor JWTs with an RS256 (RSA), ES256 (P-256) or ES384
-// (P-384) key. Alg, when set, overrides the header alg it writes.
+// Signer signs actor JWTs with an RS256 (RSA), ES384 (P-384) or ES256
+// (P-256) key. Alg, when set, overrides the header alg it writes.
 type Signer struct {
 	Kid string
 	Alg string
@@ -77,8 +77,15 @@ type Signer struct {
 	RSA *rsa.PrivateKey
 }
 
-// NewECSigner returns an ES256 (P-256) signer.
+// NewECSigner returns an ES384 (P-384) signer, the EC algorithm the
+// verifier accepts.
 func NewECSigner(t *testing.T, kid string) Signer {
+	t.Helper()
+	return newEC(t, kid, elliptic.P384())
+}
+
+// NewES256Signer returns an ES256 (P-256) signer, which the verifier rejects.
+func NewES256Signer(t *testing.T, kid string) Signer {
 	t.Helper()
 	return newEC(t, kid, elliptic.P256())
 }
