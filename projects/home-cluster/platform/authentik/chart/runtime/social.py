@@ -4,6 +4,7 @@ from base64 import b32decode
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from datetime import timedelta
 from time import sleep, time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from django.db import connections
 from requests import Session
 from django.test import Client
 from django.urls import reverse
+from django.utils.timezone import now
 
 from authentik.blueprints.v1.importer import Importer
 from authentik.core.models import Application, AuthenticatedSession, Group, User
@@ -20,6 +22,7 @@ from authentik.policies.denied import AccessDeniedResponse
 from authentik.policies.engine import PolicyEngine
 from authentik.sources.oauth.clients.oauth2 import OAuth2Client
 from authentik.stages.authenticator.oath import totp
+from authentik.stages.invitation.models import Invitation
 
 for filename in (
     "factory-auth.yaml",
@@ -74,13 +77,18 @@ def sessions(username):
 
 
 def callback(
-    browser, identifier, email="friend@example.org", provider="discord", guilds=()
+    browser,
+    identifier,
+    email="friend@example.org",
+    provider="discord",
+    guilds=(),
+    verified=True,
 ):
     profile = {
         "id": identifier,
         "username": "friend",
         "email": email,
-        "verified_email" if provider == "google" else "verified": True,
+        "verified_email" if provider == "google" else "verified": verified,
         "name": "Friend",
     }
     with (
@@ -362,3 +370,72 @@ def exercise_mfa_waiver():
 
 
 exercise_mfa_waiver()
+
+
+def exercise_household_invite():
+    # An invitation with a household_email lets that verified Google address
+    # through to MFA, then adds household and deletes the invitation.
+    inviter = User.objects.create(username="household-inviter")
+
+    def invite(name, email, expires=timedelta(days=7)):
+        return Invitation.objects.create(
+            name=name,
+            created_by=inviter,
+            expires=now() + expires,
+            fixed_data={"household_email": email},
+        )
+
+    def enroll(identifier, email, verified=True):
+        browser = Client(HTTP_HOST="localhost")
+        response = callback(browser, identifier, email, "google", verified=verified)
+        assert response.status_code == 302
+        advance(browser, browser.get(executor("enrollment")))
+        return User.objects.get(username="google-" + identifier)
+
+    def sign_in(identifier, email, verified=True):
+        browser = Client(HTTP_HOST="localhost")
+        return browser, callback(browser, identifier, email, "google", verified=verified)
+
+    household = Group.objects.get(name="household")
+    url = executor("authentication")
+
+    # The account exists before the invitation: no groups, pending access.
+    user = enroll("81", "invitee@example.org")
+    assert not user.groups.exists()
+    assert isinstance(sign_in("81", "invitee@example.org")[1], AccessDeniedResponse)
+
+    # An unverified address and a different address are not matched.
+    invite("invitee", "Invitee@Example.org")
+    assert isinstance(
+        sign_in("81", "invitee@example.org", verified=False)[1], AccessDeniedResponse
+    )
+    other = enroll("82", "other@example.org")
+    assert isinstance(sign_in("82", "other@example.org")[1], AccessDeniedResponse)
+    assert not other.groups.exists()
+
+    # The matching address reaches MFA; the grant comes after it.
+    browser, response = sign_in("81", "invitee@example.org")
+    assert response.status_code == 302
+    challenge = advance(browser, browser.get(url))
+    assert challenge["component"] == "ak-stage-authenticator-totp", challenge
+    assert not User.objects.get(pk=user.pk).groups.exists()
+    finish_setup(browser, url, challenge)
+    assert sessions("google-81") == 1
+    assert list(user.groups.values_list("name", flat=True)) == ["household"]
+    assert not Invitation.objects.filter(name="invitee").exists()
+
+    # The used invitation grants nothing on a later sign-in.
+    user.groups.remove(household)
+    browser, response = sign_in("81", "invitee@example.org")
+    challenge = advance(browser, browser.get(url))
+    assert challenge["component"] == "ak-stage-authenticator-validate", challenge
+    assert not user.groups.exists()
+
+    # An expired invitation grants nothing.
+    late = enroll("83", "late@example.org")
+    invite("late", "late@example.org", expires=timedelta(minutes=-1))
+    assert isinstance(sign_in("83", "late@example.org")[1], AccessDeniedResponse)
+    assert not late.groups.exists()
+
+
+exercise_household_invite()
