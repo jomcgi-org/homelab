@@ -143,7 +143,14 @@ func run(log *slog.Logger) error {
 		Help: "Fraction of primary GitHub quota remaining for an App installation (App ID and account).",
 	}, []string{"installation", "resource"})
 	reg.MustRegister(quota)
+	requests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "factory_reviewer_github_requests_total",
+		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, " +
+			"graphql, error). Every kind but not_modified spends quota; first_read is a read with a cold ETag cache.",
+	}, []string{"operation", "kind"})
+	reg.MustRegister(requests)
 	gh := &github.Client{
+		ObserveRequest: func(o github.RequestObservation) { requests.WithLabelValues(o.Operation, o.Kind).Inc() },
 		ObserveQuota: func(repo, resource string, remaining, limit int) {
 			owner, _, _ := strings.Cut(repo, "/")
 			quota.WithLabelValues(fmt.Sprintf("%d/%s", cfg.AppID, strings.ToLower(owner)), resource).Set(float64(remaining) / float64(limit))
