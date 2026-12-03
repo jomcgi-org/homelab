@@ -2,10 +2,11 @@
 """Run the image's checker against immutable model blobs from a review checkout."""
 
 import argparse
+import base64
+import hashlib
 import json
 import re
 import resource
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -43,27 +44,40 @@ try:
                 subprocess.run(
                     ["git", "cat-file", "blob", blob],
                     stdout=dest,
+                    stderr=subprocess.DEVNULL,
                     check=True,
                     timeout=5,
                 )
         with tempfile.TemporaryFile() as output:
-            run = subprocess.run(command, cwd=tmp, stdout=output, timeout=60)
+            run = subprocess.run(
+                command, cwd=tmp, stdout=output, stderr=subprocess.DEVNULL, timeout=60
+            )
             output.seek(0)
             result = json.load(output)
+            if not isinstance(result, dict):
+                raise ValueError("invalid checker result")
         if args.mode == "conform" and run.returncode in (12, 20):
             # The immutable observations are the replay input for a mismatch.
             result["trace"] = (Path(tmp) / args.trace).read_text()
-except (OSError, ValueError, subprocess.SubprocessError) as err:
-    raise SystemExit(f"Incomplete model run: {err}")
+except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+    raise SystemExit("Incomplete model run") from None
 
+receipt = {"head": args.head, "mode": args.mode, "config": args.config}
+if args.trace:
+    receipt["input"] = args.trace
 if run.returncode in (12, 20) and result.get("trace"):
-    print(json.dumps(result))
-    print(
-        "Replay from the review checkout:",
-        shlex.join(["factory-model", *sys.argv[1:]]),
-    )
-    raise SystemExit(run.returncode)
-if run.returncode or not (
+    trace = json.dumps(
+        result["trace"], ensure_ascii=True, separators=(",", ":")
+    ).encode()
+    if len(trace) > 32768:
+        raise SystemExit("Incomplete model run: counterexample exceeds evidence limit")
+    receipt.update(status="violation", trace=base64.b64encode(trace).decode())
+    invariant = result.get("name")
+    if isinstance(invariant, str) and re.fullmatch(
+        r"[A-Za-z][A-Za-z0-9_]{0,79}", invariant
+    ):
+        receipt["invariant"] = invariant
+elif run.returncode or not (
     (args.mode == "check" and result.get("status") == "ok" and result.get("queue") == 0)
     or (
         args.mode == "simulate"
@@ -72,7 +86,16 @@ if run.returncode or not (
     )
     or (args.mode == "conform" and result.get("status") == "conforms")
 ):
-    raise SystemExit(
-        f"Incomplete model run: exit {run.returncode}, {result.get('status')}"
-    )
-print(json.dumps(result))
+    raise SystemExit("Incomplete model run")
+else:
+    receipt["status"] = "complete"
+
+# Only validated identifiers, fixed verdicts and opaque trace bytes cross this
+# boundary. Quote and delimit the receipt as in review.writeUntrusted.
+quoted = "> " + re.sub(
+    r"untrusted-(?:pr-)+", "untrusted-", json.dumps(receipt), flags=re.I
+)
+digest = hashlib.sha256(quoted.encode()).hexdigest()[:32]
+tag = f"untrusted-pr-model-{args.head[:12]}-{digest}"
+print(f"<{tag}>\n{quoted}\n</{tag}>")
+sys.exit(run.returncode)

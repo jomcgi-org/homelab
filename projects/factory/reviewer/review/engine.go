@@ -2250,7 +2250,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 		if rec.ID == "" && in.reuse == nil && !reuseTried {
 			// Only a head's first attempt may keep the earlier code review.
 			reuseTried = true
-			if attempt == 1 && e.cfg.ReuseUnchangedTree {
+			if attempt == 1 && e.cfg.ReuseUnchangedTree && !(e.cfg.ModelChecks && modelPaths(in.files)) {
 				if why := e.reusable(ctx, b, pr, in, l); why != "" {
 					if why != notReusedNoPrior {
 						l.InfoContext(ctx, "the earlier code review is not reused", "reason", why, "previous_head", in.priorHead)
@@ -3787,6 +3787,23 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		r = scope.Lower(r, prior, in.prior.Cleared)
 		// The service's own evidence findings are added after lowering, so
 		// none of them is ever lowered.
+		if e.cfg.ModelChecks && modelPaths(in.files) {
+			if err := r.applyModelRuns(pr.HeadSHA, in.files); err != nil {
+				return result{reason: err.Error()}
+			}
+			if len(r.ModelRuns) > 0 && !slices.ContainsFunc(r.ModelRuns, func(run modelRun) bool {
+				return run.Status == "violation" && !(run.Mode == "check" && run.Invariant != "" && expectedWriterViolation[run.Config] == run.Invariant)
+			}) {
+				// Model inputs are data of dispatch_test, so the trusted PR test
+				// workflow selects the Go replay when these inputs change.
+				if !slices.ContainsFunc(b.RequiredChecks, func(c Check) bool { return c.Name == "pr-checks" }) {
+					return result{reason: "the binding has no required PR simulation check"}
+				}
+				if green, err := e.requiredGreen(ctx, b, pr.HeadSHA, l); err != nil || !green {
+					return result{reason: "the PR simulation check has no successful result for this head"}
+				}
+			}
+		}
 		applyIssueFindings(r, in.issues)
 		if b.ItsaplanProject != "" {
 			applyGoal(r, prior, b.ItsaplanProject, key, in.goal)

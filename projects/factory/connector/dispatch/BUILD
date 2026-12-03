@@ -101,7 +101,10 @@ go_test(
         "workers_test.go",
         "writer_replay_test.go",
     ],
-    data = ["@postgres_test//:postgres"],
+    data = [
+        "//projects/factory/connector/specs:writer_model_inputs",
+        "@postgres_test//:postgres",
+    ],
     embed = [":dispatch"],
     deps = [
         "//projects/factory/broker/actorjwt",

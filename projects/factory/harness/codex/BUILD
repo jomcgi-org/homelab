@@ -42,6 +42,11 @@ genrule(
     ],
 )
 
+exports_files(
+    ["factory-model"],
+    visibility = ["//projects/factory/reviewer/review:__pkg__"],
+)
+
 tar(
     name = "model_layer",
     srcs = [
