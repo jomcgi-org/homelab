@@ -138,11 +138,15 @@ def test_no_pod_reaches_the_kagent_controller():
 def test_narrative_agent():
     kinds = {"Agent", "ModelConfig", "Harness", "WorkerPool", "EgressPolicy"}
     assert not any(doc["kind"] in kinds for doc in render())
-    docs = {
-        doc["kind"]: doc
-        for doc in render("--set", "narrative.enabled=true")
-        if doc["kind"] in kinds
-    }
+    enabled = render(
+        "--set",
+        "narrative.enabled=true",
+        "--set-string",
+        "narrative.snapshotLocation=test-location",
+        "--set-string",
+        "narrative.relayURL=https://relay.example",
+    )
+    docs = {doc["kind"]: doc for doc in enabled if doc["kind"] in kinds}
     assert set(docs) == kinds - {"EgressPolicy"}
     agent = docs["Agent"]["spec"]
     assert not agent.get("egressPolicyRefs") and not agent["template"]["inline"].get(
@@ -150,10 +154,12 @@ def test_narrative_agent():
     )
     assert docs["Harness"]["spec"]["kagent"] == {}
     assert (
-        docs["ModelConfig"]["spec"]["anthropic"]["baseUrl"]
-        == "http://factory-broker.factory.svc.cluster.local/anthropic"
+        docs["Harness"]["spec"]["substrate"]["snapshotPolicy"]["location"]
+        == "test-location"
     )
-    enabled = render("--set", "narrative.enabled=true")
+    assert (
+        docs["ModelConfig"]["spec"]["anthropic"]["baseUrl"] == "https://relay.example"
+    )
     (policy,) = [
         d["spec"] for d in enabled if d["metadata"]["name"] == "storyboard-workers"
     ]
