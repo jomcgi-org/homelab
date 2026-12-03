@@ -1101,13 +1101,12 @@ def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
             assert tokens == [] and fqdns == ["semgrep.dev"] and minting == []
 
 
-def test_deploy_values_hold_dependabot_with_its_app():
+def test_deploy_values_turn_dependabot_on():
     deploy = yaml.safe_load(
         (Path(__file__).parents[1] / "deploy" / "values.yaml").read_text()
     )
     dependabot = deploy["semgrepSync"]["dependabot"]
-    # Held off while the ESO admission webhook times out (HOME-1161).
-    assert dependabot["enabled"] is False
+    assert dependabot["enabled"] is True
     assert dependabot["appId"].isdigit() and dependabot["installationId"].isdigit()
 
 

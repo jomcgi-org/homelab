@@ -895,11 +895,8 @@ semgrepSync:
   # Dependabot alerts into INTSEC, deduped against Semgrep Supply Chain
   # (HOME-1161). GitHub App factory-dependabot-sync, created by Joe on
   # 2026-12-03 (Dependabot alerts read only); ESO mints its tokens.
-  # Held off on 2026-12-03: the ESO admission webhook times out, so the
-  # token's ExternalSecret never turns healthy and the factory sync waits on
-  # it. Turn it on again once ExternalSecrets reconcile.
   dependabot:
-    enabled: false
+    enabled: true
     appId: "6041884"
     installationId: "188632660"
 
