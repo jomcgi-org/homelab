@@ -884,9 +884,10 @@ One plain repository webhook on `jomcgi-org/homelab` sends all events with
 one secret. Joe chose it over two App webhooks on 2026-12-03
 ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096)).
 The 1Password Operator delivers the secret from the `factory-github-webhook`
-item (`githubReceiver.webhookItem`) to the receiver. The webhook sends
-`pull_request`, `pull_request_review`, `check_run`, `check_suite`, `status`,
-`merge_group` and `push` as JSON. Bound the request body to 25 MiB while reading,
+item (`githubReceiver.webhookItem`) to the receiver. The webhook sends all
+events as JSON. The receiver stores `pull_request`, `pull_request_review`,
+`check_run`, `check_suite`, `status`, `merge_group` and `push`, and answers
+204 to other signed events without storing them. Bound the request body to 25 MiB while reading,
 including chunked requests. Before parsing JSON, compute HMAC-SHA256 over
 the exact request body bytes and compare the digest in constant time with
 the hex digest in `X-Hub-Signature-256` (required prefix `sha256=`).
@@ -911,7 +912,7 @@ also use GitHub object keys.
   `pull_request_review` records review ID, state and reviewed commit under
   the PR. Apply a review to the head it covered.
 - Under the head key, upsert `check_run` and `check_suite` by their respective
-  IDs and `status` by (context, creator login), retaining the latest status ID
+  IDs and `status` by (context, creator login, read from the webhook `sender`), retaining the latest status ID
   per pair so consumers can select the trusted creator. `merge_group`
   tracks the queue's synthetic head and its lifecycle separately from PR heads.
   For `push` to `refs/heads/main`, advance the stored ref only when its
