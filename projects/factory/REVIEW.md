@@ -12,9 +12,9 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
 - **Render diff.** A change to a chart template or to deploy values changes
   what the cluster runs. Name what changes from the chart and values diff,
   and check the PR says the same. For people, pr-checks posts the rendered
-  change in a "Helm Manifest Diff" comment (`bazel/helm/ci-diff-manifests.sh`),
-  which replaces the committed `deploy/render.sha256`
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1314#comment-19857)).
+  change in a "Helm Manifest Diff" comment (`bazel/helm/ci-diff-manifests.sh`).
+  PR CI regenerates `deploy/render.sha256` and pushes any correction before
+  tests. Main and merge-queue builds check the checksum against the render.
 - **Connector state.** Every new external call checks the writer epoch
   first, records its attempt before sending and is idempotent by message ID.
   A new itsaplan or GitHub read on the dispatch path treats 401 and 403 as

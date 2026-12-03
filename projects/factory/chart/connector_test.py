@@ -355,6 +355,17 @@ def test_connector_trace_export_uses_the_factory_gateway() -> None:
     assert "OTEL_SERVICE_NAME" not in off
 
 
+def test_deploy_values_render_is_locked() -> None:
+    subprocess.run(
+        [
+            _DEPLOY_VALUES.with_name("render-lock.sh"),
+            "--check",
+            os.environ.get("HELM_BIN", "helm"),
+        ],
+        check=True,
+    )
+
+
 def test_one_writer_by_digest_with_the_pull_secret() -> None:
     docs = _render(["connector.image.digest=sha256:" + "c" * 64])
     deploy = _in(docs, "Deployment", _NS, "factory-connector")

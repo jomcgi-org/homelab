@@ -1,7 +1,11 @@
 load("//bazel/helm:defs.bzl", "helm_admissibility_render")
 
 exports_files(
-    ["application.yaml"],
+    [
+        "application.yaml",
+        "render-lock.sh",
+        "render.sha256",
+    ],
     visibility = ["//projects/factory/chart:__pkg__"],
 )
 

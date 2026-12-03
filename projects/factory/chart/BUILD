@@ -205,6 +205,8 @@ py_test(
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
+        "//projects/factory/deploy:render.sha256",
+        "//projects/factory/deploy:render-lock.sh",
         "@multitool//tools/helm",
     ] + glob([
         "charts/**",
