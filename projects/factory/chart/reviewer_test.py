@@ -1248,7 +1248,9 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         (peer,) = [
             d
             for d in yaml.safe_load_all((platform / path).read_text())
-            if d and d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == name
+            if d
+            and d["kind"] == "CiliumNetworkPolicy"
+            and d["metadata"]["name"] == name
         ]
         admitted = [
             endpoint.get("matchLabels")
