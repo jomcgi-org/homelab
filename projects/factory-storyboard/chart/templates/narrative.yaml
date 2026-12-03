@@ -87,19 +87,19 @@ spec:
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: storyboard-invoke
-  namespace: {{ if eq $direction "ingress" }}kagent{{ else }}{{ $.Release.Namespace }}{{ end }}
+  name: storyboard-invoke-{{ $direction }}
+  namespace: {{ if eq $direction "ingress" }}factory{{ else }}{{ $.Release.Namespace }}{{ end }}
 spec:
-  {{- $agent := dict "k8s:io.kubernetes.pod.namespace" "kagent" "app.kubernetes.io/name" "kagent" "app.kubernetes.io/component" "controller" }}
+  {{- $connector := dict "k8s:io.kubernetes.pod.namespace" "factory" "app.kubernetes.io/name" "factory-connector" }}
   {{- $publisher := dict "k8s:io.kubernetes.pod.namespace" $.Release.Namespace "app.kubernetes.io/name" "factory-storyboard" }}
   endpointSelector:
-    matchLabels: {{ omit (ternary $agent $publisher (eq $direction "ingress")) "k8s:io.kubernetes.pod.namespace" | toJson }}
+    matchLabels: {{ omit (ternary $connector $publisher (eq $direction "ingress")) "k8s:io.kubernetes.pod.namespace" | toJson }}
   {{ $direction }}:
     - {{ if eq $direction "ingress" }}fromEndpoints{{ else }}toEndpoints{{ end }}:
-        - matchLabels: {{ ternary $publisher $agent (eq $direction "ingress") | toJson }}
+        - matchLabels: {{ ternary $publisher $connector (eq $direction "ingress") | toJson }}
       toPorts:
-        - ports: [{port: "8083", protocol: TCP}]
+        - ports: [{port: "8082", protocol: TCP}]
           rules:
-            http: [{method: POST, path: "^/agents/storyboard-agent/storyboard$"}]
+            http: [{method: POST, path: "^/storyboard/narrative$"}]
 {{- end }}
 {{- end }}
