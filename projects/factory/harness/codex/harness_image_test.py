@@ -92,7 +92,7 @@ def test_image_installs_the_read_write_wrapper(tmp_path: Path) -> None:
         assert member.isfile() and member.mode & 0o111
         layer.extract(member, tmp, filter="data")
         telemetry = tmp_path / "t.jsonl"
-        # The explorer, real binary is not in this temporary root, so the coder's
+        # The real binary is not in this temporary root, so the coder's
         # edit gets past the wrapper and fails to start.
         done = subprocess.run(
             [str(Path(tmp) / _WRAPPER), "edit-file", "a.go"],
@@ -151,9 +151,9 @@ cat > /opt/pi/pi <<'PROBE'
 set -eu
 env | cut -d= -f1 | sort > /tmp/vars
 # sh can initialize PWD, SHLVL and _ after exec.
-test -z "$(grep -Ev '^(FACTORY_EXPLORER_URL|HOME|LD_LIBRARY_PATH|PATH|PWD|SHLVL|_)$' /tmp/vars)"
+test -z "$(grep -Ev '^(FACTORY_EXPLORER_URL|HOME|PATH|PWD|SHLVL|_)$' /tmp/vars)"
 test "$FACTORY_EXPLORER_URL" = https://relay.test/v1
-test "$LD_LIBRARY_PATH" = /opt/pi
+test -z "${LD_LIBRARY_PATH+x}"
 test "$HOME" = /home/pi
 if touch /checkout/probe; then exit 1; fi
 touch /work/probe
