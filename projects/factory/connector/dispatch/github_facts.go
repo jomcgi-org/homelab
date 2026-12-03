@@ -1,9 +1,16 @@
 package dispatch
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // githubFactBatch bounds the facts one tick reads; the rest wait a tick.
 const githubFactBatch = 1000
+
+// githubFactGap is the least time between two fact-driven polls of one PR,
+// so a CI burst costs one poll per gap, not one per tick.
+const githubFactGap = 15 * time.Second
 
 // wakeFromGitHubFacts makes owned PRs that new GitHub webhook facts name
 // due for this tick's delivery and human-gate polls (HOME-1096). Those
@@ -15,7 +22,7 @@ func (e *Engine) wakeFromGitHubFacts(ctx context.Context) error {
 	}
 	now := e.cfg.Now()
 	for range 4 {
-		w, err := e.st.WakeFromGitHubFacts(ctx, now.Add(-e.cfg.ReviewPoll), githubFactBatch)
+		w, err := e.st.WakeFromGitHubFacts(ctx, now, e.cfg.ReviewPoll, min(githubFactGap, e.cfg.ReviewPoll), githubFactBatch)
 		if err != nil {
 			return err
 		}

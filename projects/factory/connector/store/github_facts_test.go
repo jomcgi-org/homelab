@@ -42,8 +42,10 @@ func TestGitHubFactsWakeOwnedPRs(t *testing.T) {
 	fact("push", `["refs/heads/main"]`, `{"head":"x"}`)
 
 	now := time.Now()
-	due := now.Add(-2 * time.Minute)
-	w, err := st.WakeFromGitHubFacts(ctx, due, 1000)
+	const poll, gap = 2 * time.Minute, 15 * time.Second
+	// A PR polled just now becomes due gap after that poll, not at once.
+	due := now.Add(-poll).Add(gap)
+	w, err := st.WakeFromGitHubFacts(ctx, now, poll, gap, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,14 +72,35 @@ func TestGitHubFactsWakeOwnedPRs(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT change_version FROM github_consumer_checkpoint WHERE consumer='connector'`).Scan(&cp); err != nil || cp != w.Last {
 		t.Fatalf("checkpoint %d, want %d (%v)", cp, w.Last, err)
 	}
-	again, err := st.WakeFromGitHubFacts(ctx, due, 1000)
+	before := map[int]time.Time{}
+	prs, _ := st.DB.Query(`SELECT number, polled_at FROM pull_request`)
+	for prs.Next() {
+		var n int
+		var at time.Time
+		_ = prs.Scan(&n, &at)
+		before[n] = at
+	}
+	prs.Close()
+	// A second fact about a moved PR does not move it again.
+	fact("status", `["`+head5+`","lint","bot"]`, `{"state":"success"}`)
+	if w, err := st.WakeFromGitHubFacts(ctx, now, poll, gap, 1000); err != nil || w.Facts != 1 || w.PRs != 0 {
+		t.Fatalf("a moved PR moved again: %+v %v", w, err)
+	}
+	var at5 time.Time
+	if err := st.DB.QueryRow(`SELECT polled_at FROM pull_request WHERE number = 5`).Scan(&at5); err != nil || !at5.Equal(before[5]) {
+		t.Fatalf("PR 5 polled_at %v, want %v (%v)", at5, before[5], err)
+	}
+	if err := st.DB.QueryRow(`SELECT change_version FROM github_consumer_checkpoint WHERE consumer='connector'`).Scan(&w.Last); err != nil {
+		t.Fatal(err)
+	}
+	again, err := st.WakeFromGitHubFacts(ctx, now, poll, gap, 1000)
 	if err != nil || again.Facts != 0 || again.PRs != 0 {
 		t.Fatalf("a consumed fact replayed: %+v %v", again, err)
 	}
 	// A full batch reports that more may wait.
 	fact("status", `["`+head5+`","ci","bot"]`, `{"state":"success"}`)
 	fact("status", `["`+head6+`","ci","bot"]`, `{"state":"success"}`)
-	if w, err := st.WakeFromGitHubFacts(ctx, due, 1); err != nil || w.Facts != 1 || !w.More() {
+	if w, err := st.WakeFromGitHubFacts(ctx, now, poll, gap, 1); err != nil || w.Facts != 1 || !w.More() {
 		t.Fatalf("batch of 1 = %+v %v", w, err)
 	}
 }
