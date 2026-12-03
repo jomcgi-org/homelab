@@ -876,6 +876,36 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
     }
 
 
+def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
+    prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
+
+    def prompts(docs: list[dict[str, Any]]) -> dict[str, bool]:
+        return {
+            d["metadata"]["namespace"]: prompt
+            in d["spec"]["template"]["inline"]["systemPrompt"]
+            for d in docs
+            if d["kind"] == "Agent"
+            and d["metadata"]["namespace"].startswith("factory-r-homelab")
+        }
+
+    assert prompts(_render()) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": False,
+    }
+    image = (
+        "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
+    )
+    assert prompts(_render(["reviewer.harnessImage=" + image])) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": True,
+    }
+    other = "ghcr.io/example/ordinary-harness@sha256:" + "e" * 64
+    assert prompts(_render(["reviewer.harnessImage=" + other])) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": False,
+    }
+
+
 def test_a_coding_binding_takes_its_own_harness_image() -> None:
     # Deploy values select no shared image for any coding binding (HOME-652).
     deploy = yaml.safe_load(_DEPLOY.read_text())
