@@ -73,13 +73,14 @@ func TestGoalFindingsAdviseOnDocsTestAndSpikeHeads(t *testing.T) {
 			want := []Finding{
 				{
 					ID: "HOME-58:goal", Severity: SeverityHigh, Verdict: goalNotMet, Title: "HOME-58: stated problem not addressed",
-					Detail: "The goal check found that the PR does not address the stated problem of HOME-58.",
+					Detail: "The goal check found that the PR does not address the stated problem of HOME-58. " +
+						"The goal check's reasons are private, because the issue is: docs/agents/reference.md \"Private goal reasons\" says how to read them.",
 				},
 				{
 					ID: "HOME-58:goal:criterion-2", Severity: SeverityLow, Verdict: goalNotMet, Advisory: true, Title: "HOME-58 criterion 2: not met (advisory)",
 					Detail: "Advisory on a " + class + " PR: a criterion finding does not block. " +
 						"The goal check found that the diff does not meet criterion 2 of HOME-58. Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " +
-						"The goal check's reasons are private, because the issue is: the delivery owner reads them in the reviewer's goal audit record for this head.",
+						"The goal check's reasons are private, because the issue is: docs/agents/reference.md \"Private goal reasons\" says how to read them.",
 				},
 				{
 					ID: "HOME-58:goal:criterion-3", Severity: SeverityLow, Verdict: goalUnclear, Advisory: true, Kind: KindEvidence, Title: "HOME-58 criterion 3: unverified (advisory)",
