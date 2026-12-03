@@ -52,6 +52,7 @@ go_test(
         "//projects/factory/broker/metrics",
         "//projects/factory/taskpin",
         "//projects/shared/go/tokenbroker/quota",
+        "@com_github_prometheus_client_golang//prometheus",
         "@io_k8s_api//authentication/v1:authentication",
         "@io_k8s_apimachinery//pkg/runtime",
         "@io_k8s_client_go//kubernetes/fake",

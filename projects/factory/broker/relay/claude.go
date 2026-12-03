@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,9 +21,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/broker/auth"
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
+	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
 )
 
 const (
+	ClaudeQuotaProvider          = "claude"
 	ClaudeUpstream               = "https://api.anthropic.com"
 	ClaudeOAuthBeta              = "oauth-2025-04-20"
 	ErrClaudeClientRequired      = "claude_code_required"
@@ -39,6 +42,7 @@ const (
 // An exact key wins over the wildcard; an absent actor or model is denied. TokenFile is the broker-only 1Password Secret's token projection.
 // It is read for each permitted call so Secret rotation needs no restart.
 type Claude struct {
+	Quota             *quota.Store
 	Verifier          Verifier
 	TokenFile         string
 	ModelAllowlist    map[string][]string
@@ -216,8 +220,7 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 		}
 		return writeError(w, status, ErrClaudeUpstream, "upstream_error", nil)
 	}
-	// A 429 retains its status, body and Retry-After. No quota reads or retry
-	// policy run here. Copy only response metadata needed by Claude Code.
+	// A 429 retains its status, body and Retry-After. The caller controls retries. Copy only response metadata needed by Claude Code.
 	for name := range resp.Header {
 		switch http.CanonicalHeaderKey(name) {
 		case "Content-Type", "Retry-After", "Request-Id", "X-Request-Id":
@@ -349,9 +352,50 @@ func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Resp
 		cancel()
 		return nil, err
 	}
+	c.recordQuota(resp, time.Now().UTC())
 	resp.Body = &responseBody{
 		ReadCloser: resp.Body, cancel: cancel,
 		timer: time.AfterFunc(c.StreamIdleTimeout, cancel), idle: c.StreamIdleTimeout,
 	}
 	return resp, nil
+}
+
+func (c *Claude) recordQuota(resp *http.Response, now time.Time) {
+	if c.Quota == nil {
+		return
+	}
+	const prefix = "Anthropic-Ratelimit-Unified-"
+	status := resp.Header.Get(prefix + "Status")
+	var reset time.Time
+	if unix, err := strconv.ParseInt(resp.Header.Get(prefix+"Reset"), 10, 64); err == nil {
+		reset = time.Unix(unix, 0).UTC()
+	}
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		status = "rejected"
+		retry := resp.Header.Get("Retry-After")
+		if seconds, err := strconv.ParseUint(retry, 10, 32); err == nil {
+			reset = now.Add(time.Duration(seconds) * time.Second)
+		} else if date, err := http.ParseTime(retry); err == nil {
+			reset = date.UTC()
+		}
+	case resp.StatusCode >= 200 && resp.StatusCode < 300 && status == "":
+		if c.Quota.GetGrant(ClaudeQuotaProvider).Status != "rejected" {
+			return
+		}
+		status = "allowed"
+	}
+	if status == "allowed_warning" {
+		status = "warning"
+	}
+	if status != "allowed" && status != "warning" && status != "rejected" {
+		return
+	}
+	obs := quota.Observation{ObservedAt: now.Format(time.RFC3339Nano), Status: status}
+	if status == "rejected" && !reset.IsZero() {
+		obs.Windows = []quota.Window{{Name: "unified", UsedPercent: 100, ResetsAt: reset.Format(time.RFC3339Nano)}}
+	}
+	if err := c.Quota.PutGrant(ClaudeQuotaProvider, ClaudeQuotaProvider, obs, now); err != nil {
+		c.Logger.Warn("claude quota observation not recorded", "err", err)
+	}
 }

@@ -101,7 +101,7 @@ func run(logger *slog.Logger) error {
 		}
 		quotaStore = persistent
 	}
-	registry.MustRegister(sharedmetrics.NewQuotaCollectorWithPrefix(metrics.Prefix, quotaStore, []string{relay.QuotaProvider}))
+	registry.MustRegister(quotaCollector(quotaStore))
 
 	d, err := build(ctx, cfg, client, quotaStore, m, logger)
 	if err != nil {
@@ -177,6 +177,10 @@ func run(logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+func quotaCollector(quotaStore *quota.Store) prometheus.Collector {
+	return sharedmetrics.NewQuotaCollectorWithPrefix(metrics.Prefix, quotaStore, []string{relay.QuotaProvider, relay.ClaudeQuotaProvider})
 }
 
 type deps struct {
@@ -297,7 +301,7 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 	d.mandoline = toolmetrics.Handler(verifier, m.Mandoline, toolmetrics.RoleOf(coding, review))
 	if cfg.Claude.Enabled {
 		d.claude = &relay.Claude{
-			Verifier: verifier, TokenFile: cfg.Claude.TokenFile, ModelAllowlist: cfg.Claude.ModelAllowlist,
+			Quota: quotaStore, Verifier: verifier, TokenFile: cfg.Claude.TokenFile, ModelAllowlist: cfg.Claude.ModelAllowlist,
 			Upstream: relay.ClaudeUpstream, Client: &http.Client{Transport: transport},
 			Metrics: m, Logger: logger, MaxRequestBytes: cfg.Claude.MaxRequestBytes,
 			MaxConcurrent: cfg.Claude.MaxConcurrentRequests, StreamIdleTimeout: cfg.Claude.StreamIdleTimeout.Duration,
@@ -402,6 +406,7 @@ func (d *deps) adminMux(cfg config.Config, metricsHandler http.Handler) *http.Se
 	mux.Handle("/github/connector-token", d.reviewer.Require(cfg.TokenReview.ConnectorSubjects, connector))
 	// Both dispatchers pause work until the shared grant reads usable.
 	quotaSubjects := append(append([]string(nil), cfg.TokenReview.ConnectorSubjects...), cfg.TokenReview.ReviewerSubjects...)
+	mux.Handle("GET /claude/quota", d.reviewer.Require(quotaSubjects, relay.ClaudeQuotaHandler(d.relay.Quota)))
 	mux.Handle("GET /codex/quota", d.reviewer.Require(quotaSubjects, d.relay.QuotaHandler()))
 	mux.Handle("/runs/reviewer", d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, d.runStore.ReviewerHandler(cfg.ReviewBindings)))
 	mux.Handle(provenance.BindReviewerTaskPath, d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, d.runStore.ReviewerTaskHandler(cfg.ReviewBindings, true)))

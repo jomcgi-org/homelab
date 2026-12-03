@@ -687,22 +687,24 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 // unreadable store, as after a failed restore, blocks nothing: a refused call
 // costs nothing.
 func (rl *Relay) quotaBlock(now time.Time) (time.Time, bool) {
-	until, view := rl.quotaRefusal(now)
+	view := rl.quotaView(now)
+	until := quotaReset(view)
 	if until.IsZero() || rl.claimProbe(now, view.ReceivedAt) {
 		return time.Time{}, false
 	}
 	return until, true
 }
 
-// quotaRefusal is quotaBlock without the probe: the reset of the latest full
-// window in a rejected reading, zero when the reading refuses nothing.
-func (rl *Relay) quotaRefusal(now time.Time) (time.Time, quota.View) {
+func (rl *Relay) quotaView(now time.Time) quota.View {
 	if rl.Quota == nil {
-		return time.Time{}, quota.View{}
+		return quota.View{}
 	}
-	view := rl.Quota.GetGrantAt(rl.Tokens.Grant(), now.UTC())
+	return rl.Quota.GetGrantAt(rl.Tokens.Grant(), now.UTC())
+}
+
+func quotaReset(view quota.View) time.Time {
 	if !view.Observed || view.Status != "rejected" {
-		return time.Time{}, view
+		return time.Time{}
 	}
 	var until time.Time
 	for _, w := range view.Windows {
@@ -713,7 +715,7 @@ func (rl *Relay) quotaRefusal(now time.Time) (time.Time, quota.View) {
 			until = reset
 		}
 	}
-	return until, view
+	return until
 }
 
 // QuotaStatus is the connector's quota read (HOME-127). A quota failure
@@ -731,8 +733,24 @@ type QuotaStatus struct {
 // QuotaHandler serves QuotaStatus. It reads the stored reading only: it
 // never calls the backend or claims the relay's probe.
 func (rl *Relay) QuotaHandler() http.Handler {
+	return quotaHandler(func() quota.View {
+		return rl.quotaView(rl.now())
+	})
+}
+
+func ClaudeQuotaHandler(store *quota.Store) http.Handler {
+	return quotaHandler(func() quota.View {
+		if store == nil {
+			return quota.View{}
+		}
+		return store.GetGrant(ClaudeQuotaProvider)
+	})
+}
+
+func quotaHandler(read func() quota.View) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		until, view := rl.quotaRefusal(rl.now())
+		view := read()
+		until := quotaReset(view)
 		var out QuotaStatus
 		if !until.IsZero() {
 			out.Exhausted, out.ResetsAt = true, until.UTC().Format(time.RFC3339)
