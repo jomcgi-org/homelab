@@ -329,12 +329,21 @@ func run(log *slog.Logger) error {
 	// open PR's statuses and check runs every reviewPoll. At most 256
 	// bodies of up to 256 KiB: 64 MiB within the 256 MiB memory limit.
 	githubETags := &github.ETagCache{Max: 256, MaxBody: 256 << 10}
+	// GitHub calls by kind, to compare quota use with and without webhook
+	// wakeups (HOME-1096). Kinds as in the reviewer's metric.
+	githubRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "factory_connector_github_requests_total",
+		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, graphql, error). " +
+			"graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; not_modified is free.",
+	}, []string{"operation", "kind"})
+	reg.MustRegister(githubRequests)
+	observeRequest := func(o github.RequestObservation) { githubRequests.WithLabelValues(o.Operation, o.Kind).Inc() }
 	var gh dispatch.GitHub
 	var quota dispatch.QuotaSource
 	if cfg.BrokerURL != "" {
 		bearer := &kagent.TokenSource{Path: cfg.BrokerTokenFile}
 		gh = &github.Client{
-			BaseURL: cfg.GitHubURL, RateLimit: githubLimits, ETags: githubETags,
+			BaseURL: cfg.GitHubURL, RateLimit: githubLimits, ETags: githubETags, ObserveRequest: observeRequest,
 			Tokens: &github.BrokerTokens{URL: cfg.BrokerURL, Bearer: bearer},
 		}
 		quota = &github.BrokerQuota{URL: cfg.BrokerURL, Bearer: bearer}
@@ -496,7 +505,7 @@ func run(log *slog.Logger) error {
 	var statusGitHub status.GitHub
 	if cfg.BrokerURL != "" {
 		reader := &github.Client{
-			BaseURL: cfg.GitHubURL, HTTP: statusHTTP, RateLimit: githubLimits, ETags: githubETags,
+			BaseURL: cfg.GitHubURL, HTTP: statusHTTP, RateLimit: githubLimits, ETags: githubETags, ObserveRequest: observeRequest,
 			Tokens: &github.BrokerTokens{
 				URL: cfg.BrokerURL, HTTP: statusHTTP,
 				Bearer: &kagent.TokenSource{Path: cfg.BrokerTokenFile},
