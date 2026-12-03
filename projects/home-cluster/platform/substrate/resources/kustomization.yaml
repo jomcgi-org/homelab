@@ -191,6 +191,19 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --snapshot-detach-delay=5m
+  # Worker pods request their atunnel identity certificate on P-384 (HOME-1425,
+  # fork flag). The podidentity CA does not change here; HOME-1426 rotates the
+  # CA pools.
+  - target:
+      kind: Deployment
+      name: ate-controller
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: ate-controller
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --worker-certificate-key-type=ECDSAP384
   # Memory requests at the 99th-percentile working set plus 10% (14-16 Nov);
   # the limits stay. The API server peaked at 68Mi against the chart's 256Mi,
   # and its snapshot plugin, which the chart leaves without resources, at
