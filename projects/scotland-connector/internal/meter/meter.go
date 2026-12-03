@@ -1,9 +1,5 @@
-// Package meter counts every call by tool, surface and client class. It is
-// the usage record the free tier is measured by and that a paid tier would
-// bill from, so it counts at the origin for every request that reaches it.
-// Edge cache hits never reach the origin; the hit ratio comes from
-// Cloudflare's analytics, and here everything is by definition a miss. Export
-// to Honeycomb and the unit price table are #7245.
+// Package meter records origin calls, result counts and handling time for the
+// factory Prometheus scrape. Edge cache hits never reach the connector.
 package meter
 
 import (
