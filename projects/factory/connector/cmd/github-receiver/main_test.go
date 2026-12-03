@@ -48,6 +48,24 @@ func TestAuthenticationBeforeWrite(t *testing.T) {
 	}
 }
 
+func TestPingStoresNothing(t *testing.T) {
+	const body = `{"zen":"z","hook_id":1,"repository":{"id":9}}`
+	secret := []byte("test")
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(body))
+	calls := 0
+	h := receiver(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { calls++; return nil })
+	req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
+	req.Header.Set("X-Hub-Signature-256", fmt.Sprintf("sha256=%x", mac.Sum(nil)))
+	req.Header.Set("X-GitHub-Delivery", "00000000-0000-0000-0000-000000000002")
+	req.Header.Set("X-GitHub-Event", "ping")
+	w := httptest.NewRecorder()
+	h(w, req)
+	if w.Code != 204 || calls != 0 {
+		t.Fatalf("status %d, writes %d", w.Code, calls)
+	}
+}
+
 func TestCommittedState(t *testing.T) {
 	dsn := pgtest.NewDB(t)
 	owner, err := sql.Open("postgres", dsn)
