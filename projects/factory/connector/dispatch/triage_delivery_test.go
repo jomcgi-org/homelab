@@ -172,6 +172,9 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 			v.e = v.engine("connector-a")
 			v.delivered()
 			head := capRounds(v, 1)
+			if earlier == "clean" {
+				v.gh.check("sha-2", "semgrep-review", 200, "success")
+			}
 			for _, sha := range []string{"sha-1", "sha-2"} {
 				if earlier == "clean" {
 					v.gh.reviewerState(sha, false)
@@ -185,7 +188,6 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 				}
 			}
 			if earlier == "clean" {
-				v.gh.check("sha-2", "semgrep-review", 200, "success")
 				v.gh.summarize("sha-2", "semgrep-review", "Deferred finding (`HL-7:goal:criterion-2`)")
 			}
 			// The connector records a verdict when it polls a reviewed head.
