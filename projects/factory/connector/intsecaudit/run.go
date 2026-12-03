@@ -379,7 +379,7 @@ func Answer(t *kagent.Task) string {
 }
 
 // artifactText is the text of an artifact that holds no tool activity: its
-// text parts are the deltas of one run of model text.
+// text parts, less thought parts, are the deltas of one run of model text.
 func artifactText(a *kagent.Artifact) string {
 	if a == nil {
 		return ""
@@ -389,10 +389,18 @@ func artifactText(a *kagent.Artifact) string {
 		if toolPart(p) != "" {
 			return ""
 		}
+		// A thought part summarizes the model's reasoning, not its answer.
+		if thought, _ := p.Metadata[thoughtKey].(bool); thought {
+			continue
+		}
 		b.WriteString(p.Text)
 	}
 	return b.String()
 }
+
+// thoughtKey marks a text part that summarizes the model's reasoning
+// (kagent go/api/a2a/metadata.go, ThoughtMetadataKey).
+const thoughtKey = "kagent.dev/a2a/thought"
 
 // toolPart is the part's tool activity kind, or "" for other parts.
 func toolPart(p kagent.Part) string {

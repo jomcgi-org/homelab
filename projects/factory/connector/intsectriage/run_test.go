@@ -168,7 +168,10 @@ func (s *fakeSemgrep) Ignore(_ context.Context, org, kind string, id int64, reas
 }
 
 type fakeKagent struct {
-	answer   string
+	answer string
+	// claude, when set, returns the answer as a Claude harness does: a
+	// text artifact after a tool call, with no status message.
+	claude   bool
 	prompt   string
 	sessions int
 }
@@ -186,6 +189,21 @@ func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Messa
 }
 
 func (k *fakeKagent) GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error) {
+	if k.claude {
+		tool := func(kind string, data map[string]any) *kagent.Artifact {
+			return &kagent.Artifact{Parts: []kagent.Part{{Data: data, Metadata: map[string]any{kagent.PartTypeKey: kind}}}}
+		}
+		return &kagent.Task{
+			ID: "t1", Status: kagent.TaskStatus{State: kagent.StateCompleted},
+			History: []*kagent.Message{{Role: "ROLE_USER", Parts: []kagent.Part{{Text: k.prompt}}}},
+			Artifacts: []*kagent.Artifact{
+				{Parts: []kagent.Part{{Text: "Reading the findings."}}},
+				tool(kagent.PartToolCall, map[string]any{"id": "r1", "name": "Read", "args": map[string]any{}}),
+				tool(kagent.PartToolResponse, map[string]any{"id": "r1", "name": "Read", "response": map[string]any{"result": "x"}}),
+				{Parts: []kagent.Part{{Text: k.answer}}},
+			},
+		}, nil
+	}
 	return &kagent.Task{ID: "t1", Status: kagent.TaskStatus{State: kagent.StateCompleted, Message: &kagent.Message{
 		Role: "ROLE_AGENT", Parts: []kagent.Part{{Text: k.answer}},
 	}}}, nil
@@ -504,5 +522,17 @@ func TestAnIssueWithoutAUsableVerdictIsSkippedAfterThreeRuns(t *testing.T) {
 	}
 	if !strings.Contains(last, "4 issues are skipped") {
 		t.Fatalf("runs %q", runs)
+	}
+}
+
+func TestAClaudeTaskGivesTheTriageItsAnswer(t *testing.T) {
+	w := newWorld()
+	w.k.claude = true
+	w.k.answer = line(`{"issue":2,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`)
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.sg.ignored) != 1 {
+		t.Fatalf("ignored %+v", w.sg.ignored)
 	}
 }

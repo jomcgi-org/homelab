@@ -20,11 +20,16 @@ const (
 )
 
 var (
-	// secretLine matches a line that may hold a credential. The digest
-	// withholds the whole line.
-	secretLine = regexp.MustCompile(`(?i)token|secret|passw|api[_-]?key|authori[sz]ation|bearer|credential|cookie|private[_-]?key|sk-ant-|gh[pousr]_|github_pat_|AKIA[0-9A-Z]{12}|-----BEGIN`)
-	// envLine matches an environment assignment, such as the output of env.
-	envLine = regexp.MustCompile(`^\s*(export\s+)?[A-Z_][A-Z0-9_]*=`)
+	// secretLine matches a line that may hold a credential: a credential
+	// word, a known token prefix, a JWT or base64 JSON, a base64 PEM, a
+	// private key or a URL with a user and password. The digest withholds
+	// the whole line.
+	secretLine = regexp.MustCompile(`(?i)token|secret|passw|api[_-]?key|authori[sz]ation|bearer|credential|cookie|private[_-]?key|-----BEGIN` +
+		`|sk-[a-z]+-|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|ops_|AKIA[0-9A-Z]{12}` +
+		`|eyJ[\w-]{8,}\.|eyJ[A-Za-z0-9+/]{16,}|LS0tLS1|://[^/\s:@]+:[^@\s]+@`)
+	// envLine matches an environment assignment in any case, such as the
+	// output of env, export -p or declare -x.
+	envLine = regexp.MustCompile(`(?i)^\s*(export\s+|declare\s+-x\s+)?[a-z_][a-z0-9_]*=|^\s*declare\s+-x`)
 )
 
 // SessionDigest describes how the session's turn ended, for a failure
@@ -53,7 +58,7 @@ func SessionDigest(t *kagent.Task) string {
 		}
 	}
 	total := len(events)
-	head := []string{"state: " + strings.ToLower(strings.TrimPrefix(t.Status.State, "TASK_STATE_"))}
+	head := []string{"state: " + field(strings.ToLower(strings.TrimPrefix(t.Status.State, "TASK_STATE_")), false)}
 	if t.Status.Message != nil {
 		var parts []string
 		for _, p := range t.Status.Message.Parts {
@@ -148,11 +153,14 @@ func stringify(v any) string {
 func field(s string, fromEnd bool) string {
 	var kept []string
 	withheld := 0
-	for _, l := range strings.Split(clean(s), "\n") {
-		l = strings.Join(strings.Fields(l), " ")
+	// Match the raw line, before clean turns @ into (at), and match it
+	// again once format characters are gone.
+	for _, raw := range strings.Split(strings.ToValidUTF8(s, "?"), "\n") {
+		l := strings.Join(strings.Fields(clean(raw)), " ")
 		switch {
 		case l == "":
-		case secretLine.MatchString(l) || envLine.MatchString(l):
+		case secretLine.MatchString(raw) || envLine.MatchString(raw) ||
+			secretLine.MatchString(l) || envLine.MatchString(l):
 			withheld++
 		default:
 			kept = append(kept, l)
