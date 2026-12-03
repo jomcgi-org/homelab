@@ -627,6 +627,9 @@ func (c *Client) MergeQueueEntries(ctx context.Context, repo, branch string) ([]
 	return entries, nil
 }
 
+// pullRequestHeadsQuery reads one check suite of the App a commit: GitHub
+// keeps one for each App and commit. A second suite sets hasNextPage, and
+// the head is then read through REST (Head).
 const pullRequestHeadsQuery = `query PullRequestHeads($owner: String!, $name: String!, $number: Int!, $appId: Int!, $check: String!, $before: String, $last: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -645,7 +648,7 @@ const pullRequestHeadsQuery = `query PullRequestHeads($owner: String!, $name: St
 
 fragment checked on Commit {
   oid
-  checkSuites(first: 5, filterBy: {appId: $appId}) {
+  checkSuites(first: 1, filterBy: {appId: $appId}) {
     pageInfo { hasNextPage }
     nodes {
       app { databaseId }
@@ -678,8 +681,9 @@ type HeadHistory struct {
 // PullRequestHeads lists commits that may have been a PR's head, oldest
 // first, from the last 100 commit and force-push events of its timeline (a
 // pushed commit, and both sides of a force push), each marked by whether it
-// carries a completed check run matching f, newest runs first. One GraphQL
-// read finds the checked heads, however many commits each push added.
+// carries a completed check run matching f, newest runs first. GraphQL reads
+// of up to headsChunk events find the checked heads, however many commits
+// each push added.
 func (c *Client) PullRequestHeads(ctx context.Context, repo string, number int, f CheckRunFilter) (*HeadHistory, error) {
 	return c.PullRequestHeadsBefore(ctx, repo, number, f, "")
 }
@@ -689,8 +693,38 @@ func (c *Client) PullRequestHeadsBefore(ctx context.Context, repo string, number
 	return c.PullRequestHeadsPage(ctx, repo, number, f, before, 100)
 }
 
-// PullRequestHeadsPage reads one page of possible heads before the cursor.
+// headsChunk bounds the events in one heads read. GitHub prices a GraphQL
+// read by the nodes it asks for, not the nodes it finds. On 2026-12-03 a
+// read of 100 events and 5 check suites a commit cost 22 points. A read of
+// 25 events and 1 suite costs 2. All 134 open PRs had 24 events or fewer.
+const headsChunk = 25
+
+// PullRequestHeadsPage reads one page of possible heads before the cursor:
+// the last events before it, at most last of them. It reads headsChunk
+// events at a time, newest first, and stops at the start of the timeline.
+// The result is the same as one read of last events.
 func (c *Client) PullRequestHeadsPage(ctx context.Context, repo string, number int, f CheckRunFilter, before string, last int) (*HeadHistory, error) {
+	h := &HeadHistory{}
+	for read := 0; ; {
+		n := min(headsChunk, last-read)
+		page, events, err := c.pullRequestHeadsChunk(ctx, repo, number, f, before, n)
+		if err != nil {
+			return nil, err
+		}
+		h.Heads = append(page.Heads, h.Heads...) // The chunk is older than the heads read before it.
+		h.StartCursor, h.Truncated = page.StartCursor, page.Truncated
+		read += events
+		// A short chunk or a chunk with no cursor ends the read as it is.
+		if !page.Truncated || events < n || page.StartCursor == "" || read >= last {
+			return h, nil
+		}
+		before = page.StartCursor
+	}
+}
+
+// pullRequestHeadsChunk reads the last events before the cursor, and how
+// many timeline events it found.
+func (c *Client) pullRequestHeadsChunk(ctx context.Context, repo string, number int, f CheckRunFilter, before string, last int) (*HeadHistory, int, error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	type commit struct {
 		OID         string `json:"oid"`
@@ -740,11 +774,11 @@ func (c *Client) PullRequestHeadsPage(ctx context.Context, repo string, number i
 		vars["before"] = before
 	}
 	if err := c.graphql(ctx, repo, pullRequestHeadsQuery, vars, &out); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	p := out.Repository.PullRequest
 	if p == nil {
-		return nil, ErrNotFound
+		return nil, 0, ErrNotFound
 	}
 	h := &HeadHistory{HeadSHA: p.HeadSHA, StartCursor: p.TimelineItems.PageInfo.StartCursor, Truncated: p.TimelineItems.PageInfo.HasPreviousPage}
 	for _, n := range p.TimelineItems.Nodes {
@@ -770,7 +804,7 @@ func (c *Client) PullRequestHeadsPage(ctx context.Context, repo string, number i
 			h.Heads = append(h.Heads, head)
 		}
 	}
-	return h, nil
+	return h, len(p.TimelineItems.Nodes), nil
 }
 
 // PullRequestReview is a submitted PR review, from REST.
