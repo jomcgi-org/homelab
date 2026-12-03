@@ -22,6 +22,7 @@ type Metrics struct {
 	KagentErrors     *prometheus.CounterVec // binding, call
 	Conditional      *prometheus.CounterVec // result
 	CommentWrites    *prometheus.CounterVec // binding, outcome
+	ObservedBlocks   *prometheus.CounterVec // binding, gate, reason
 
 	// Session paths and usage of reviews (review/session.go).
 	ReviewSessions  *prometheus.CounterVec   // binding, path, reason
@@ -81,7 +82,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		GitHubErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_github_errors_total",
 			Help: "Failed GitHub calls by binding and call (list_pulls, check_runs, create_check, update_check, files, rules, " +
-				"comments, compare, reviews, pull_request_heads, statuses, pull_request, enqueue, merge_queue).",
+				"comments, compare, reviews, pull_request_heads, statuses, pull_request, enqueue, merge_queue, fidelity).",
 		}, []string{"binding", "call"}),
 		KagentErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_kagent_errors_total",
@@ -97,6 +98,12 @@ func New(reg prometheus.Registerer) *Metrics {
 			Help: "Writes of the reviewer's PR comment by binding and outcome (created, updated, error). An error leaves " +
 				"the check run as it is; each is also logged as \"the review comment was not written\".",
 		}, []string{"binding", "outcome"}),
+		ObservedBlocks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_reviewer_observed_blocks_total",
+			Help: "Reviewed heads that a gate in observe mode would hold, by binding, gate (fidelity) and reason (deltas: a " +
+				"weakened TLA+ model check; unavailable: the gate could not read its inputs, which an enforcing gate treats as a " +
+				"failure). Observe mode blocks nothing; each is also logged as \"observed gate\".",
+		}, []string{"binding", "gate", "reason"}),
 		ReviewSessions: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_review_sessions_total",
 			Help: "Review tasks kagent accepted, by binding, path (fresh, resumed: in the session that reviewed the PR's " +
@@ -129,7 +136,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.SemgrepErrors, m.ReviewsStarted, m.ReviewsCompleted, m.Findings, m.Withdrawals, m.HumanGates, m.Retries, m.SplitRequests, m.InFlight, m.Enqueues, m.MergeGroupChecks,
-			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ReviewSessions, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
+			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ObservedBlocks, m.ReviewSessions, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
 			m.SessionsDeleted)
 	}
 	return m

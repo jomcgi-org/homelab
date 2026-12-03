@@ -1980,6 +1980,9 @@ type inputs struct {
 	// (reviewBasis), set once the message is built or reuse is decided.
 	reuse *reuse
 	basis string
+	// fidelity is the observe-mode record of weakened TLA+ model checks, or
+	// nil for a head out of scope. No verdict reads it (fidelity_observe.go).
+	fidelity *fidelity
 }
 
 // review drives one head's review to a completed check run. It makes at
@@ -2468,6 +2471,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}
 			}
 			if e.finish(parent, b, currentPR, run, res.o, l) {
+				e.recordFidelity(ctx, b, in.fidelity, l)
 				if in.reuse != nil {
 					// No task ran: its findings and usage were counted with the review that made them.
 					if slices.ContainsFunc(res.a.Blocking, func(x Blocked) bool { return isGate(x.Finding) }) {
@@ -2572,12 +2576,14 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 			}
 		}
 	}
-	policy, err := readInvariantPolicy(ctx, e.gh, b.repo(), base, scopes)
+	// One read of the base tree serves the policy and the fidelity record.
+	gh := &treeMemo{GitHub: e.gh}
+	policy, err := readInvariantPolicy(ctx, gh, b.repo(), base, scopes)
 	if err != nil {
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
 	}
-	weakened, err := policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files)
+	weakened, err := policy.weakened(ctx, gh, b.repo(), base, pr.HeadSHA, files)
 	if err != nil {
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
@@ -2593,6 +2599,8 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		invariantScopes: scopes, invariantBase: base, issues: e.issueContext(ctx, b, pr, files),
 		files: files, size: size, quotaDiff: quotaDiffDigest(b, pr), gate: gate,
 		prior: prior, priorHead: head, priorUnknown: unknown,
+		// Observe only: the record is made after the gate and feeds no verdict.
+		fidelity: e.observeFidelity(ctx, gh, b, base, pr.HeadSHA, files, l),
 	}, nil
 }
 
@@ -3850,6 +3858,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.Round = round
 		st.InvariantBase = in.invariantBase
+		st.Fidelity = in.fidelity.observation()
 		st.PendingResolutions = in.prior.PendingResolutions
 		if stored, _ := LoadState(encodeState(st)); !a.Incomplete && !stored.Incomplete {
 			st.PendingResolutions = e.postInline(ctx, b, pr, &a, in, r)
@@ -3869,6 +3878,10 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		o.Comment = reviewComment(a, r, b, gate)
 		if summary := acceptanceSummary(st.Goal); !a.Incomplete && summary != "" && st.Goal.Head == pr.HeadSHA {
 			body := summary + "\n\n" + *o.Comment.Findings
+			o.Comment.Findings = &body
+		}
+		if block := fidelityComment(in.fidelity.observation()); block != "" && len(*o.Comment.Findings)+len(block) < maxFindings {
+			body := *o.Comment.Findings + "\n\n" + block
 			o.Comment.Findings = &body
 		}
 		// A retained low finding can survive even when omitted from this report.
