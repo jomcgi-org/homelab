@@ -63,3 +63,49 @@ func TestSessionDigestIsBoundedInertAndWithholdsSecrets(t *testing.T) {
 		t.Error("a nil task has a digest")
 	}
 }
+
+// TestFieldWithholdsEachCredentialShape checks one line per pattern. The
+// fixtures are joined at run time so the source holds no literal secret.
+func TestFieldWithholdsEachCredentialShape(t *testing.T) {
+	j := func(parts ...string) string { return strings.Join(parts, "") }
+	for name, line := range map[string]string{
+		"jwt":              j("ey", "JhbGciOiJIUzI1NiJ9", ".", "ey", "JzdWIiOiJ4In0", ".sig"),
+		"base64 json":      j("data: ey", "JhdXRocyI6eyJyZWdpc3RyeSI6"),
+		"url credentials":  j("https://", "user:", "pw", "@host/x"),
+		"postgres url":     j("postgres://", "app:", "pw", "@db:5432/x"),
+		"lowercase env":    j("http_proxy", "=http://proxy:3128"),
+		"declare -x":       j("declare -x ", "HOME_X", "=\"1\""),
+		"declare -x bare":  j("declare -x ", "HOME_X"),
+		"base64 pem":       j("tls.key: ", "LS0t", "LS1CRUdJTg=="),
+		"sk prefix":        j("key sk-", "proj-", "abc123"),
+		"slack prefix":     j("xox", "b-", "123-456"),
+		"gitlab prefix":    j("glpat", "-", "abcdef"),
+		"1password prefix": j("ops", "_", "abcdef"),
+	} {
+		got := field("before\n"+line+"\nafter", false)
+		if got != "before | after [1 lines withheld]" {
+			t.Errorf("%s: field = %q", name, got)
+		}
+	}
+}
+
+func TestSessionDigestCleansTheState(t *testing.T) {
+	got := SessionDigest(&kagent.Task{Status: kagent.TaskStatus{State: "TASK_STATE_X‮@y\nz"}})
+	if !strings.Contains(got, "    state: x(at)y | z\n") {
+		t.Errorf("digest:\n%s", got)
+	}
+}
+
+func TestAnswerSkipsThoughtParts(t *testing.T) {
+	task := &kagent.Task{Artifacts: []*kagent.Artifact{{Parts: []kagent.Part{
+		{Text: "thinking about it", Metadata: map[string]any{thoughtKey: true}},
+		{Text: "INTSEC-EXIT 0"},
+	}}}}
+	if got := Answer(task); got != "INTSEC-EXIT 0" {
+		t.Errorf("Answer = %q", got)
+	}
+	task.Artifacts[0].Parts = task.Artifacts[0].Parts[:1]
+	if got := Answer(task); got != "" {
+		t.Errorf("thought-only Answer = %q", got)
+	}
+}
