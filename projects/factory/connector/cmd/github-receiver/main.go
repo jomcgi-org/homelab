@@ -75,6 +75,9 @@ type fact struct {
 	before  string
 }
 
+// stored lists the event types project keeps.
+var stored = map[string]bool{"pull_request": true, "pull_request_review": true, "check_run": true, "check_suite": true, "status": true, "merge_group": true, "push": true}
+
 func project(kind string, p payload) (fact, bool) {
 	var f fact
 	switch kind {
@@ -182,8 +185,9 @@ func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFu
 			w.WriteHeader(400)
 			return
 		}
-		// GitHub sends a signed ping when the webhook is created; accept it without storing.
-		if kind == "ping" || kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" {
+		// The webhook sends every event type. Accept the ones no consumer reads,
+		// such as ping, without storing them, so GitHub does not mark them failed.
+		if !stored[kind] || kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" {
 			w.WriteHeader(204)
 			return
 		}
