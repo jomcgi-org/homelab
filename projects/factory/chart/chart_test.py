@@ -4101,12 +4101,12 @@ def test_egress_gateway_reaches_factory_observe() -> None:
     } in gateway["spec"]["egress"]
 
 
-def test_github_receiver_projects_only_signing_fields():
+def test_github_receiver_projects_only_webhook_secret():
     digest = "sha256:" + "1" * 64
     docs = _render(
         [
             "githubReceiver.enabled=true",
-            "githubReceiver.reviewSigningItem=example",
+            "githubReceiver.webhookItem=example",
             "string:githubReceiver.repositoryIds[0]=123",
             f"githubReceiver.image.digest={digest}",
         ]
@@ -4115,7 +4115,7 @@ def test_github_receiver_projects_only_signing_fields():
         doc
         for doc in docs
         if doc["kind"] == "OnePasswordItem"
-        and doc["metadata"]["name"] == "factory-review-webhook"
+        and doc["metadata"]["name"] == "factory-github-webhook"
     )
     defaults = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
     vault = defaults["imagePullSecret"]["itemPath"].rsplit("/", 1)[0]
@@ -4130,13 +4130,11 @@ def test_github_receiver_projects_only_signing_fields():
     assert pod["automountServiceAccountToken"] is False
     assert pod["containers"][0]["image"].endswith("@" + digest)
     secrets = {v["secret"]["secretName"]: v["secret"]["items"] for v in pod["volumes"]}
-    assert set(secrets) == {"factory-github-app", "factory-review-webhook"}
-    for items in secrets.values():
-        assert {item["key"] for item in items} == {
-            "webhook-secret",
-            "installation-id",
-            "app-id",
-        }
+    assert secrets == {
+        "factory-github-webhook": [{"key": "webhook-secret", "path": "webhook-secret"}]
+    }
+    mounts = pod["containers"][0]["volumeMounts"]
+    assert [m["mountPath"] for m in mounts] == ["/etc/factory-github-webhook"]
 
 
 def test_github_receiver_prints_repository_ids_as_integers(tmp_path: Path):
@@ -4145,7 +4143,7 @@ def test_github_receiver_prints_repository_ids_as_integers(tmp_path: Path):
     values = yaml.safe_load(_DEPLOY_VALUES.read_text())
     values["githubReceiver"] = {
         "enabled": True,
-        "reviewSigningItem": "example",
+        "webhookItem": "example",
         "repositoryIds": [847803371, "123"],
         "image": {"digest": "sha256:" + "1" * 64},
     }

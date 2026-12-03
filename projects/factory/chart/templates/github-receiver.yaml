@@ -1,15 +1,15 @@
 {{- if .Values.githubReceiver.enabled }}
 {{- $cfg := .Values.githubReceiver }}
-{{- if not (and .Values.networkPolicy.cilium .Values.broker.enabled .Values.broker.githubApp.enabled (eq .Values.broker.namespace "factory") $cfg.repositoryIds) }}
-{{- fail "githubReceiver requires Cilium, the factory author App and allowed repository IDs" }}
+{{- if not (and .Values.networkPolicy.cilium $cfg.repositoryIds) }}
+{{- fail "githubReceiver requires Cilium and allowed repository IDs" }}
 {{- end }}
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
-  name: factory-review-webhook
+  name: factory-github-webhook
   namespace: factory
 spec:
-  itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "configure a signing-only review App item" $cfg.reviewSigningItem) | quote }}
+  itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "configure the repository webhook item" $cfg.webhookItem) | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -57,18 +57,13 @@ spec:
               {{- end }}
               value: {{ join "," $ids | quote }}
           volumeMounts:
-            - {name: author, mountPath: /etc/factory-github-app, readOnly: true}
-            - {name: review, mountPath: /etc/factory-review-github-app, readOnly: true}
+            - {name: webhook, mountPath: /etc/factory-github-webhook, readOnly: true}
       volumes:
-        {{- range $name, $secret := dict "author" "factory-github-app" "review" "factory-review-webhook" }}
-        - name: {{ $name }}
+        - name: webhook
           secret:
-            secretName: {{ $secret }}
+            secretName: factory-github-webhook
             items:
-              - {key: app-id, path: app-id}
-              - {key: installation-id, path: installation-id}
               - {key: webhook-secret, path: webhook-secret}
-        {{- end }}
 ---
 apiVersion: v1
 kind: Service

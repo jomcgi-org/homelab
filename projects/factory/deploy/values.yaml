@@ -923,3 +923,11 @@ intsecTriage:
 # harness image (agents.planner).
 planner:
   enabled: true
+
+# The GitHub webhook receiver (HOME-1096): one plain repository webhook on
+# jomcgi-org/homelab, Joe's choice on 2026-12-03. It stays private: no public
+# route until Joe chooses how to protect it.
+githubReceiver:
+  enabled: true
+  repositoryIds: [847803371]
+  webhookItem: factory-github-webhook

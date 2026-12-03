@@ -28,10 +28,6 @@ var (
 )
 
 type (
-	app struct {
-		id, installation int64
-		secret           []byte
-	}
 	ref struct{ SHA, Ref string }
 	pr  struct {
 		Number     int64
@@ -50,10 +46,9 @@ type (
 		Started                  time.Time `json:"started_at"`
 	}
 	payload struct {
-		Repository   struct{ ID int64 }
-		Installation struct{ ID int64 }
-		PR           pr `json:"pull_request"`
-		Review       struct {
+		Repository struct{ ID int64 }
+		PR         pr `json:"pull_request"`
+		Review     struct {
 			ID        int64
 			State     string
 			Commit    string    `json:"commit_id"`
@@ -138,9 +133,13 @@ func project(kind string, p payload) (fact, bool) {
 	return f, true
 }
 
+// source fills github_receipt.app. One repository webhook signs every
+// delivery, so the delivery GUID alone keys the receipt.
+const source = 0
+
 type saveFunc func(context.Context, int64, string, int64, string, fact) error
 
-func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc {
+func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFunc {
 	// Bound aggregate memory as well as the bytes read from each request.
 	slots := make(chan struct{}, 3)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -171,23 +170,15 @@ func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc 
 		}
 		sig, prefix := strings.CutPrefix(r.Header.Get("X-Hub-Signature-256"), "sha256=")
 		digest, err := hex.DecodeString(sig)
-		var matched app
-		if prefix && err == nil {
-			for _, a := range apps {
-				mac := hmac.New(sha256.New, a.secret)
-				mac.Write(body)
-				if hmac.Equal(mac.Sum(nil), digest) {
-					matched = a
-				}
-			}
-		}
-		if matched.id == 0 {
+		mac := hmac.New(sha256.New, secret)
+		mac.Write(body)
+		if !prefix || err != nil || !hmac.Equal(mac.Sum(nil), digest) {
 			w.WriteHeader(401)
 			return
 		}
 		kind, id := r.Header.Get("X-GitHub-Event"), r.Header.Get("X-GitHub-Delivery")
 		var p payload
-		if !guid.MatchString(id) || json.Unmarshal(body, &p) != nil || !repos[p.Repository.ID] || p.Installation.ID != matched.installation {
+		if !guid.MatchString(id) || json.Unmarshal(body, &p) != nil || !repos[p.Repository.ID] {
 			w.WriteHeader(400)
 			return
 		}
@@ -202,7 +193,7 @@ func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc 
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		if save(ctx, matched.id, id, p.Repository.ID, kind, f) != nil {
+		if save(ctx, source, id, p.Repository.ID, kind, f) != nil {
 			w.WriteHeader(503)
 			return
 		}
@@ -211,13 +202,13 @@ func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc 
 }
 
 func store(db *sql.DB) saveFunc {
-	return func(ctx context.Context, appID int64, id string, repo int64, kind string, f fact) error {
+	return func(ctx context.Context, src int64, id string, repo int64, kind string, f fact) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		res, err := tx.ExecContext(ctx, "INSERT INTO github_receipt VALUES ($1,$2) ON CONFLICT DO NOTHING", appID, id)
+		res, err := tx.ExecContext(ctx, "INSERT INTO github_receipt VALUES ($1,$2) ON CONFLICT DO NOTHING", src, id)
 		if err != nil {
 			return err
 		}
@@ -291,13 +282,7 @@ func mounted(dir, key string) []byte {
 }
 
 func main() {
-	var apps []app
-	for _, dir := range []string{"/etc/factory-github-app", "/etc/factory-review-github-app"} {
-		apps = append(apps, app{positive(string(mounted(dir, "app-id"))), positive(string(mounted(dir, "installation-id"))), mounted(dir, "webhook-secret")})
-	}
-	if hmac.Equal(apps[0].secret, apps[1].secret) || apps[0].id == apps[1].id {
-		log.Fatal("distinct App credentials required")
-	}
+	secret := mounted("/etc/factory-github-webhook", "webhook-secret")
 	repos := map[int64]bool{}
 	for _, id := range strings.Split(os.Getenv("REPOSITORY_IDS"), ",") {
 		repos[positive(id)] = true
@@ -307,6 +292,6 @@ func main() {
 		log.Fatal("database configuration failed")
 	}
 	db.SetMaxOpenConns(4)
-	server := http.Server{Addr: ":8080", Handler: receiver(apps, repos, store(db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
+	server := http.Server{Addr: ":8080", Handler: receiver(secret, repos, store(db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

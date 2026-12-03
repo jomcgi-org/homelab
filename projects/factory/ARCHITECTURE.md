@@ -867,12 +867,11 @@ if the head stopped passing.
 The organization-admin bypass covers Joe's emergency access and the chart
 version write-back.
 
-## Proposed GitHub webhook receiver
+## GitHub webhook receiver
 
 ```mermaid
 flowchart LR
-    author[jomcgi-factory App] --> edge[Cloudflare]
-    review[jomcgi-factory-review App] --> edge
+    repo[jomcgi-org/homelab repository webhook] --> edge[Cloudflare]
     edge --> hook["POST /webhooks/github · signature required"]
     hook --> db[(factory-db)]
     db --> reviewer[Independent reviewer]
@@ -881,13 +880,18 @@ flowchart LR
 
 ### Authenticate before storing
 
-Give each App its own webhook secret. Deliver both to the receiver through
-the 1Password Operator. Bound the request body to 25 MiB while reading,
+One plain repository webhook on `jomcgi-org/homelab` sends all events with
+one secret. Joe chose it over two App webhooks on 2026-12-03
+([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096)).
+The 1Password Operator delivers the secret from the `factory-github-webhook`
+item (`githubReceiver.webhookItem`) to the receiver. The webhook sends
+`pull_request`, `pull_request_review`, `check_run`, `check_suite`, `status`,
+`merge_group` and `push` as JSON. Bound the request body to 25 MiB while reading,
 including chunked requests. Before parsing JSON, compute HMAC-SHA256 over
 the exact request body bytes and compare the digest in constant time with
 the hex digest in `X-Hub-Signature-256` (required prefix `sha256=`).
-Identify the App by the matching secret and validate its allowed installation,
-repository and event shape. Require a valid delivery GUID in `X-GitHub-Delivery`.
+Validate the allowed repository and the event shape. Repository webhooks
+send no installation, so the receiver does not check one. Require a valid delivery GUID in `X-GitHub-Delivery`.
 Return empty responses with fixed status codes (413 for oversize, 401 for
 signature failure, 400 for malformed input, 503 for storage failure).
 Keep payloads, private issue text, signatures and internal errors out of
@@ -895,11 +899,12 @@ public responses and PR comments. Store only the fields consumers need.
 
 ### State and wakeups
 
-In one PostgreSQL transaction insert a receipt unique on (App ID, delivery
-GUID), update the affected state and signal its consumers. A receipt conflict
+In one PostgreSQL transaction insert a receipt unique on the delivery GUID
+(the `app` column holds the constant 0), update the affected state and signal its consumers. A receipt conflict
 is a successful no-op. Acknowledge with 204 after commit. Failure rolls back
-the receipt with the state so a redelivery can succeed. Both Apps may report
-the same change with different GUIDs, so upserts also use GitHub object keys.
+the receipt with the state so a redelivery can succeed. A redelivery or a
+second event about the same change can arrive with a new GUID, so upserts
+also use GitHub object keys.
 
 - Key a PR by (repository ID, PR number). `pull_request` records lifecycle,
   base and current head SHA. Key head facts by (repository ID, full SHA).
@@ -925,18 +930,18 @@ the same change with different GUIDs, so upserts also use GitHub object keys.
 ### Routing and recovery
 
 Stage through GitOps under the [repository boundaries](../../AGENTS.md#boundaries).
-Provision the database schema, scoped roles and both signing secrets first.
+Provision the database schema, scoped roles and the signing secret first.
 Deploy the private receiver with network policy allowing ingress from the
 Cloudflare tunnel and database access from the receiver. Verify signed,
 duplicate and invalid deliveries internally. The [platform edge policy](../home-cluster/platform/REVIEW.md)
 requires Authentik and limits its public-route exception to the Scotland connector.
 Keep this receiver private and consumers polling until Joe authorizes a reviewed
 platform exception for the exact signed POST route. Record that authorization
-in the route PR before enabling public ingress. Configure one App at a time, compare stored facts with GitHub,
+in the route PR before enabling public ingress. Compare stored facts with GitHub,
 then enable consumer wakeups. Both consumers reconcile active PRs, heads,
 queue groups and main against GitHub roughly every 10 minutes to repair
-missed deliveries. To roll back, restore polling, disable App deliveries and
-remove the route before withdrawing the receiver. Receipts and projected
+missed deliveries. To roll back, restore polling, disable the repository
+webhook and remove the route before withdrawing the receiver. Receipts and projected
 state remain in factory-db for inspection.
 
 ## Direction

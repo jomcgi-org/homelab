@@ -110,6 +110,10 @@ def _helm(
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        # The receiver needs Cilium, which some renders turn off;
+        # chart_test.py covers it.
+        "--set",
+        "githubReceiver.enabled=false",
     ]
     if enable:
         args += [
