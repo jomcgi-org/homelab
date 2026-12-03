@@ -1135,6 +1135,29 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				})
 				stop()
 				e, ctx, _ = h.start()
+				checkQueue := func(complete bool, numbers ...int) {
+					t.Helper()
+					queue := e.QueueSnapshot()
+					if queue.ObservedAt.IsZero() || queue.Complete != complete || len(queue.Waiting) != len(numbers) {
+						t.Fatalf("queue = %+v, want complete=%v and PRs %v", queue, complete, numbers)
+					}
+					for i, number := range numbers {
+						entry := queue.Waiting[i]
+						if entry.PullRequest != number || (complete && entry.Position != i+1) {
+							t.Fatalf("waiting = %+v, want PRs %v", queue.Waiting, numbers)
+						}
+					}
+				}
+				// The first chunk reattaches the worker and exposes one waiting head.
+				e.TickFocus(ctx, Focus{PRs: map[int]bool{7: true, 20: true}})
+				checkQueue(false, 20)
+				e.Tick(ctx)
+				checkQueue(true, 20, 1, 30)
+				// Refreshing the oldest head appends it behind the other two.
+				e.TickFocus(ctx, Focus{PRs: map[int]bool{20: true}})
+				checkQueue(false, 1, 30, 20)
+				e.Tick(ctx)
+				checkQueue(true, 20, 1, 30)
 			}
 			for range 3 {
 				h.gh.withLock(func() { h.gh.prs[1].Updated = time.Now() })
