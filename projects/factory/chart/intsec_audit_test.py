@@ -86,6 +86,25 @@ def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
     assert len(found) == 1, (kind, name, namespace, len(found))
     return found[0]
 
+def _secret_keys(doc, name: str) -> set[str]:
+    """The keys of Secret `name` that a workload reads."""
+    found: set[str] = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            ref = node.get("secretKeyRef")
+            if isinstance(ref, dict) and ref.get("name") == name:
+                found.add(ref.get("key"))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(doc)
+    return found
+
+
 
 def _fails(*sets: str, match: str, **kw) -> None:
     out = _helm(*sets, **kw)
@@ -250,11 +269,17 @@ def test_itsaplan_agent_is_intsec_only_and_outside_the_storyboard_and_reviewer()
     assert "homelab-intsec" not in json.dumps(connector["data"])
     assert _NS not in json.dumps(connector["data"])
     # Only the audit job mounts its key.
+    # The bootstrap reads only its agent ID, to raise the key's rate limit.
+    bootstrap = _one(docs, "Job", "factory-itsaplan-bootstrap")
+    assert _secret_keys(bootstrap, "factory-itsaplan-agent-homelab-intsec") == {
+        "agentId"
+    }
     holders = [
         d
         for d in docs
         if "factory-itsaplan-agent-homelab-intsec" in json.dumps(d)
         and d["kind"] not in ("Secret", "Role")
+        and d is not bootstrap
     ]
     assert [(d["kind"], d["metadata"]["name"]) for d in holders] == [
         ("CronJob", "factory-intsec-audit")

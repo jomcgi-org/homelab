@@ -78,6 +78,25 @@ def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
     assert len(found) == 1, (kind, name, namespace, len(found))
     return found[0]
 
+def _secret_keys(doc, name: str) -> set[str]:
+    """The keys of Secret `name` that a workload reads."""
+    found: set[str] = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            ref = node.get("secretKeyRef")
+            if isinstance(ref, dict) and ref.get("name") == name:
+                found.add(ref.get("key"))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(doc)
+    return found
+
+
 
 def _fails(*sets: str, match: str, **kw) -> None:
     out = _helm(*sets, **kw)
@@ -219,11 +238,17 @@ def test_home_identity_is_a_separate_agent_only_the_job_holds():
     )
     (audit,) = [a for a in config["agents"] if a["username"] == "homelab-intsec"]
     assert audit["labels"] == ["joe-dismisses"]
+    # The bootstrap reads only its agent ID, to raise the key's rate limit.
+    bootstrap = _one(docs, "Job", "factory-itsaplan-bootstrap")
+    assert _secret_keys(bootstrap, "factory-itsaplan-agent-homelab-intsec-fix") == {
+        "agentId"
+    }
     holders = [
         (d["kind"], d["metadata"]["name"])
         for d in docs
         if "factory-itsaplan-agent-homelab-intsec-fix" in json.dumps(d)
         and d["kind"] not in ("Secret", "Role")
+        and d is not bootstrap
     ]
     assert holders == [("CronJob", _JOB)]
     connector = _one(docs, "ConfigMap", "factory-connector", "factory")
@@ -247,3 +272,20 @@ def test_render_refuses_unsafe_values():
         audit=False,
         match="reserved for the daily INTSEC triage",
     )
+
+
+def test_intsec_keys_get_the_raised_rate_limit():
+    # The audit and triage read every INTSEC issue's history in a burst;
+    # itsaplan's default 100 requests per 1 s gap failed the first triage run.
+    docs = _render()
+    pod = _one(docs, "Job", "factory-itsaplan-bootstrap")["spec"]["template"]["spec"]
+    limits = {c["name"]: c for c in pod["containers"]}
+    for container, secret in (
+        ("intsec-audit-limit", "factory-itsaplan-agent-homelab-intsec"),
+        ("intsec-fix-limit", "factory-itsaplan-agent-homelab-intsec-fix"),
+    ):
+        assert "rate_limit_max = 1000" in limits[container]["command"][-1]
+        assert _secret_keys(limits[container], secret) == {"agentId"}
+    off = _one(_render(triage=False), "Job", "factory-itsaplan-bootstrap")
+    names = [c["name"] for c in off["spec"]["template"]["spec"]["containers"]]
+    assert "intsec-fix-limit" not in names
