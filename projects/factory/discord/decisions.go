@@ -21,15 +21,17 @@ type Decisions struct {
 	Token          func() (string, error)
 }
 type escalation struct {
+	HandoffID                  int64
 	Key, Title, ChoiceRevision string
 	Choices                    []string
 }
 type interaction struct {
-	Type      int
-	ID, Token string
-	Channel   string `json:"channel_id"`
-	User      User
-	Data      struct {
+	ApplicationID string `json:"application_id"`
+	Type          int
+	ID, Token     string
+	Channel       string `json:"channel_id"`
+	User          User
+	Data          struct {
 		CustomID string `json:"custom_id"`
 	}
 	Message struct {
@@ -80,7 +82,7 @@ func (d *Decisions) poll(ctx context.Context, seen map[string]bool) error {
 		if len(e.Choices) == 0 {
 			continue
 		}
-		ref := fmt.Sprintf("-# ref %x", sha256.Sum256([]byte(e.Key+":"+e.ChoiceRevision)))
+		ref := fmt.Sprintf("-# ref %x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%s", e.Key, e.HandoffID, e.ChoiceRevision))))
 		if seen[ref] {
 			continue
 		}
@@ -122,7 +124,7 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 		}
 		before = page[len(page)-1].ID
 	}
-	reply := NewReply(e.Key+" "+e.Title, "")
+	reply := NewReply(clipRunes(e.Key+" "+e.Title, 400), "")
 	row := ReplyComponent{Type: 1}
 	for i, label := range e.Choices {
 		style := 2
@@ -133,8 +135,8 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 		if len(id) > 100 || !pickID.MatchString(id) {
 			return fmt.Errorf("invalid choice identifier")
 		}
-		if len([]rune(label)) > 80 {
-			reply.Components = append(reply.Components, ReplyComponent{Type: componentText, Content: fmt.Sprintf("%d. %s", i+1, label)})
+		if len(label) > 80 {
+			reply.Components = append(reply.Components, ReplyComponent{Type: componentText, Content: fmt.Sprintf("%d. %s [Full choice](https://factory-plan.jomcgi.dev/factory/issue/%s)", i+1, clipRunes(label, 260), e.Key)})
 			label = fmt.Sprintf("Choice %d", i+1)
 		}
 		row.Components = append(row.Components, ReplyComponent{Type: 2, Style: style, Label: label, CustomID: id})
@@ -159,33 +161,36 @@ func (d *Decisions) handle(ctx context.Context, t interaction) error {
 	if err := callback(map[string]int{"type": 6}); err != nil {
 		return err
 	}
+	retry := func() error {
+		return d.REST.do(ctx, "POST", "/webhooks/"+t.ApplicationID+"/"+t.Token, map[string]any{"flags": 64, "content": "Could not confirm your decision. Please try again."}, nil)
+	}
 	choice, _ := strconv.Atoi(parts[3])
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	body, _ := json.Marshal(map[string]any{"key": parts[1], "choice": choice})
-	req, err := http.NewRequestWithContext(ctx, "POST", d.Base+"/decide", strings.NewReader(string(body)))
+	req, err := http.NewRequestWithContext(requestCtx, "POST", d.Base+"/decide", strings.NewReader(string(body)))
 	if err != nil {
-		return err
+		return retry()
 	}
 	token, err := d.Token()
 	if err != nil {
-		return err
+		return retry()
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("If-Match", strconv.Quote(parts[2]))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return retry()
 	}
 	defer resp.Body.Close()
 	msg := "This escalation is no longer available."
 	switch resp.StatusCode {
 	case 204:
 		msg = fmt.Sprintf("Recorded choice %d.", choice)
-	case 409:
+	case 404, 409:
 	default:
-		return fmt.Errorf("decision HTTP %d", resp.StatusCode)
+		return retry()
 	}
 	reply := NewReply(msg, "")
 	reply.Components = append(t.Message.Components, reply.Components...)

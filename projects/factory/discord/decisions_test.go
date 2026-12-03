@@ -12,10 +12,12 @@ import (
 func TestEscalationDelivery(t *testing.T) {
 	rev := strings.Repeat("a", 64)
 	posts := 0
+	var history []map[string]any
+	handoff := int64(1)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/status":
-			json.NewEncoder(w).Encode(map[string]any{"needsYou": []escalation{{Key: "HOME-1", ChoiceRevision: rev, Choices: []string{"Recommended plan", "Alternate"}}, {Key: "HOME-2"}}})
+			json.NewEncoder(w).Encode(map[string]any{"needsYou": []escalation{{Key: "HOME-1", HandoffID: handoff, ChoiceRevision: rev, Choices: []string{"Recommended plan", strings.Repeat("😀", 5000)}}, {Key: "HOME-2"}}})
 		case "/users/@me/channels":
 			var dm map[string]string
 			json.NewDecoder(r.Body).Decode(&dm)
@@ -27,17 +29,22 @@ func TestEscalationDelivery(t *testing.T) {
 			w.Write([]byte(`{"id":"456"}`))
 		case "/channels/999/messages":
 			if r.Method == "GET" {
-				w.Write([]byte("[]"))
+				json.NewEncoder(w).Encode(history)
 				return
 			}
 			posts++
 			var reply Reply
-			if err := json.NewDecoder(r.Body).Decode(&reply); err != nil || len(reply.Components) != 3 {
+			if err := json.NewDecoder(r.Body).Decode(&reply); err != nil || len(reply.Components) != 4 {
 				t.Error("missing choice row")
 				return
 			}
-			buttons := reply.Components[1].Components
-			if len(buttons) != 2 || buttons[0].Label != "Recommended plan" || buttons[0].Style != 1 || buttons[1].Label != "Alternate" || buttons[1].CustomID != "pick:HOME-1:"+rev+":2" {
+			history = append(history, map[string]any{"id": "777", "author": User{ID: "456"}, "components": reply.Components})
+			excerpt := reply.Components[1].Content
+			if len(excerpt) > 2000 || !strings.Contains(excerpt, "/issue/HOME-1") {
+				t.Error("missing bounded linked excerpt")
+			}
+			buttons := reply.Components[2].Components
+			if len(buttons) != 2 || buttons[0].Label != "Recommended plan" || buttons[0].Style != 1 || buttons[1].Label != "Choice 2" || buttons[1].CustomID != "pick:HOME-1:"+rev+":2" {
 				t.Error("wrong buttons")
 			}
 			w.Write([]byte(`{"id":"777"}`))
@@ -53,7 +60,14 @@ func TestEscalationDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if posts != 1 {
+	if err := d.poll(t.Context(), map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	handoff++
+	if err := d.poll(t.Context(), seen); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 2 {
 		t.Fatalf("got %d DMs", posts)
 	}
 }
@@ -62,7 +76,7 @@ func TestEscalationInteraction(t *testing.T) {
 	for _, tc := range []struct {
 		name, user string
 		status     int
-	}{{"other", "other", 0}, {"operator", "joe", 204}, {"already decided", "joe", 409}} {
+	}{{"other", "other", 0}, {"operator", "joe", 204}, {"already decided", "joe", 409}, {"deleted", "joe", 404}, {"retry", "joe", 502}} {
 		t.Run(tc.name, func(t *testing.T) {
 			rev := strings.Repeat("b", 64)
 			writes, edits, callbacks := 0, 0, 0
@@ -82,6 +96,16 @@ func TestEscalationInteraction(t *testing.T) {
 						t.Error("missing private refusal")
 					}
 					w.WriteHeader(204)
+				case "/webhooks/app/test":
+					var msg struct {
+						Flags   int
+						Content string
+					}
+					json.NewDecoder(r.Body).Decode(&msg)
+					if tc.status != 502 || msg.Flags != 64 || msg.Content == "" {
+						t.Error("missing private retry message")
+					}
+					callbacks++
 				case "/decide":
 					writes++
 					var pick struct {
@@ -116,7 +140,7 @@ func TestEscalationInteraction(t *testing.T) {
 			}))
 			defer api.Close()
 			d := Decisions{Base: api.URL, Operator: "joe", REST: &REST{Base: api.URL, Token: func() (string, error) { return "bot", nil }}, Token: func() (string, error) { return "decide", nil }}
-			tap := interaction{ID: "1", Token: "test", Channel: "2", User: User{ID: tc.user}}
+			tap := interaction{ApplicationID: "app", ID: "1", Token: "test", Channel: "2", User: User{ID: tc.user}}
 			tap.Message.ID = "3"
 			tap.Message.Components = []ReplyComponent{{Type: 1, Components: []ReplyComponent{{Type: 2}, {Type: 2}}}}
 			tap.Data.CustomID = "pick:HOME-1:" + rev + ":2"
@@ -127,7 +151,11 @@ func TestEscalationInteraction(t *testing.T) {
 			if tc.status == 0 {
 				want = 0
 			}
-			if callbacks != 1 || writes != want || edits != want {
+			wantCallbacks, wantEdits := 1, want
+			if tc.status == 502 {
+				wantCallbacks, wantEdits = 2, 0
+			}
+			if callbacks != wantCallbacks || writes != want || edits != wantEdits {
 				t.Errorf("callbacks=%d writes=%d edits=%d", callbacks, writes, edits)
 			}
 		})

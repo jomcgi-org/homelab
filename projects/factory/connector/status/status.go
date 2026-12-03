@@ -28,6 +28,7 @@ const (
 )
 
 type NeedsYou struct {
+	HandoffID      int64    `json:"handoffId,omitempty"`
 	ChoiceRevision string   `json:"choiceRevision,omitempty"`
 	Choices        []string `json:"choices,omitempty"`
 	Key            string   `json:"key"`
@@ -109,7 +110,7 @@ func (s *Source) Load(ctx context.Context) (*Snapshot, error) {
 			link := strings.NewReplacer("{issueId}", strconv.FormatInt(issue.ID, 10),
 				"{issue}", url.PathEscape(issue.Identifier)).Replace(s.IssueURL)
 			out.NeedsYou = append(out.NeedsYou, NeedsYou{
-				Key: issue.Identifier, Title: issue.Title, Choices: issue.Choices, ChoiceRevision: issue.ChoiceRevision,
+				Key: issue.Identifier, Title: issue.Title, Choices: issue.Choices, ChoiceRevision: issue.ChoiceRevision, HandoffID: issue.HandoffID,
 				Priority: issue.Priority, URL: link, CreatedAt: issue.CreatedAt,
 			})
 		}
