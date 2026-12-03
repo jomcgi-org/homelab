@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ const (
 var (
 	guid = regexp.MustCompile("^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$")
 	sha  = regexp.MustCompile("^[0-9a-f]{40}$")
+	// GitHub names each merge group's ref after the PR it adds.
+	queueRef = regexp.MustCompile("^refs/heads/gh-readonly-queue/[^ ]+/pr-([1-9][0-9]*)-[0-9a-f]{40}$")
 )
 
 type (
@@ -44,6 +47,8 @@ type (
 		Number     int64
 		State      string
 		Merged     bool
+		Draft      bool
+		Labels     []struct{ Name string }
 		Head, Base ref
 		Updated    time.Time `json:"updated_at"`
 	}
@@ -73,9 +78,19 @@ type (
 		// A status event has no creator field; its sender is the status creator.
 		Sender struct{ Login string }
 		Group  struct {
-			Head string `json:"head_sha"`
-			Base string `json:"base_ref"`
+			Head    string `json:"head_sha"`
+			Base    string `json:"base_ref"`
+			HeadRef string `json:"head_ref"`
 		} `json:"merge_group"`
+		Issue struct {
+			Number      int64
+			PullRequest *struct{} `json:"pull_request"`
+		}
+		Comment struct {
+			ID      int64
+			User    struct{ Login string }
+			Updated time.Time `json:"updated_at"`
+		}
 		Action, Ref, Before, After string
 	}
 )
@@ -88,7 +103,7 @@ type fact struct {
 }
 
 // stored lists the event types project keeps.
-var stored = map[string]bool{"pull_request": true, "pull_request_review": true, "check_run": true, "check_suite": true, "status": true, "merge_group": true, "push": true}
+var stored = map[string]bool{"pull_request": true, "pull_request_review": true, "check_run": true, "check_suite": true, "status": true, "merge_group": true, "push": true, "issue_comment": true}
 
 func project(kind string, p payload) (fact, bool) {
 	var f fact
@@ -98,7 +113,13 @@ func project(kind string, p payload) (fact, bool) {
 		if r.Number <= 0 || !sha.MatchString(r.Head.SHA) || r.Base.Ref == "" || r.Updated.IsZero() || (r.State != "closed" && r.State != "open") {
 			return f, false
 		}
-		f = fact{key: []any{r.Number}, data: map[string]any{"head": r.Head.SHA, "base": r.Base.Ref, "state": r.State, "merged": r.Merged}, version: r.Updated.UnixMicro()}
+		labels := make([]string, 0, len(r.Labels))
+		for _, l := range r.Labels {
+			labels = append(labels, l.Name)
+		}
+		sort.Strings(labels)
+		// Labels and draft state gate reviews, so a change to either wakes consumers.
+		f = fact{key: []any{r.Number}, data: map[string]any{"head": r.Head.SHA, "base": r.Base.Ref, "state": r.State, "merged": r.Merged, "draft": r.Draft, "labels": labels}, version: r.Updated.UnixMicro()}
 	case "pull_request_review":
 		r := p.Review
 		if p.PR.Number <= 0 || r.ID <= 0 || !sha.MatchString(r.Commit) || r.State == "" || r.User.Login == "" || r.Submitted.IsZero() {
@@ -134,9 +155,20 @@ func project(kind string, p payload) (fact, bool) {
 			return f, false
 		}
 		f = fact{key: []any{p.Group.Head}, data: map[string]any{"action": p.Action, "base": p.Group.Base}}
+		if m := queueRef.FindStringSubmatch(p.Group.HeadRef); m != nil {
+			n, _ := strconv.ParseInt(m[1], 10, 64)
+			f.data["pr"] = n
+		}
 		if p.Action == "destroyed" {
 			f.version = 1
 		}
+	case "issue_comment":
+		// Only PR comments: a decision comment can change a review.
+		c := p.Comment
+		if p.Issue.Number <= 0 || c.ID <= 0 || c.User.Login == "" || c.Updated.IsZero() || p.Action == "" {
+			return f, false
+		}
+		f = fact{key: []any{p.Issue.Number, c.ID}, data: map[string]any{"author": c.User.Login, "deleted": p.Action == "deleted"}, version: c.Updated.UnixMicro()}
 	case "push":
 		if p.Ref != "refs/heads/main" || !sha.MatchString(p.After) || !sha.MatchString(p.Before) {
 			return f, false
@@ -204,7 +236,7 @@ func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFu
 		}
 		// The webhook sends every event type. Accept the ones no consumer reads,
 		// such as ping, without storing them, so GitHub does not mark them failed.
-		if !stored[kind] || kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" {
+		if !stored[kind] || kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" || kind == "issue_comment" && p.Issue.PullRequest == nil {
 			w.WriteHeader(204)
 			return
 		}
@@ -268,7 +300,8 @@ func store(db *sql.DB) saveFunc {
                 source_version = greatest(old.source_version, excluded.source_version),
                 refresh = old.refresh OR (excluded.source_version = old.source_version
                               AND ($2 <> 'push' OR old.fact->>'head' <> $6)),
-                change_version = excluded.change_version
+                change_version = excluded.change_version,
+                received_at = now()
             WHERE excluded.source_version > old.source_version OR
                 (excluded.source_version = old.source_version AND excluded.fact <> old.fact AND
                  (NOT old.refresh OR ($2 = 'push' AND old.fact->>'head' = $6)))`,

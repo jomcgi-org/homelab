@@ -885,9 +885,12 @@ one secret. Joe chose it over two App webhooks on 2026-12-03
 ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096)).
 The 1Password Operator delivers the secret from the `factory-github-webhook`
 item (`githubReceiver.webhookItem`) to the receiver. The webhook sends all
-events as JSON. The receiver stores `pull_request`, `pull_request_review`,
-`check_run`, `check_suite`, `status`, `merge_group` and `push`, and answers
-204 to other signed events without storing them. Bound the request body to 25 MiB while reading,
+events as JSON. The receiver stores `pull_request` (with labels and draft
+state), `pull_request_review`, `check_run`, `check_suite`, `status`,
+`merge_group` (with the PR number from its queue ref), `push` and
+`issue_comment` on PRs, and answers 204 to other signed events without
+storing them. Each fact records `received_at`, so consumers can measure the
+time from an event's commit to their action. Bound the request body to 25 MiB while reading,
 including chunked requests. Before parsing JSON, compute HMAC-SHA256 over
 the exact request body bytes and compare the digest in constant time with
 the hex digest in `X-Hub-Signature-256` (required prefix `sha256=`).
