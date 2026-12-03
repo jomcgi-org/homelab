@@ -54,6 +54,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestRefreshGeneration(t *testing.T) {
+	t.Setenv("STARS_ARCHIVE_ELAPSED", "")
 	ctx := context.Background()
 	oldTime := "2026-01-01T00:00:00.000000+00:00"
 	// Winter midnight is below nautical darkness at both sites.
@@ -212,6 +213,49 @@ func TestRefreshGeneration(t *testing.T) {
 	for _, key := range []string{"sites", "map", "historyMap"} {
 		read(key, new(json.RawMessage))
 	}
+	// Compare the default-off shard with the pre-archive prune result.
+	shard := "/state/" + shardKey(int(j))
+	retained := objects[shard]
+	elapsed := time.Date(2020, 2, 1, 23, 0, 0, 0, time.UTC)
+	fixture, err := json.Marshal(map[string]forecast{"b": {oldTime, []hour{{elapsed, 11, -14}, {elapsed.Add(time.Hour), 8, -17}, {at.Add(-time.Hour), 2, -20}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects[shard] = fixture
+	if err := run(ctx, "refresh"); err != nil || string(objects[shard]) != string(retained) {
+		t.Fatal("default-off shard bytes changed", err)
+	}
+	for key := range objects {
+		if strings.Contains(key, "/archive/") {
+			t.Fatal("unexpected archive", key)
+		}
+	}
+	t.Setenv("STARS_ARCHIVE_ELAPSED", "true")
+	objects[shard] = fixture
+	failPrefix = "/state/archive/2020-02-02/"
+	if err := run(ctx, "refresh"); err == nil || string(objects[shard]) != string(fixture) {
+		t.Fatal("failed archive lost retry state", err)
+	}
+	first := "/state/archive/2020-02-01/Yg/230000.json"
+	second := failPrefix + "Yg/000000.json"
+	failPrefix = ""
+	for attempt := range 2 {
+		objects[shard] = fixture
+		writes = nil
+		if err := run(ctx, "refresh"); err != nil || slices.Contains(writes, first) || string(objects[shard]) != string(retained) {
+			t.Fatal("retry failed", writes, err)
+		}
+		for i, key := range []string{first, second} {
+			var row archivedHour
+			if err := json.Unmarshal(objects[key], &row); err != nil || row.Site != "b" || row.Fetched != oldTime || row.Archived.IsZero() || row.Valid != elapsed.Add(time.Duration(i)*time.Hour) || row.Cloud != float64(11-3*i) || row.Sun != float64(-14-3*i) {
+				t.Fatal(key, row, err)
+			}
+		}
+		if attempt == 1 && slices.Contains(writes, second) {
+			t.Fatal("replay rewrote", second)
+		}
+	}
+	failPrefix = ""
 	// A total provider outage must keep the last published generation.
 	allFailed = true
 	writes = nil
