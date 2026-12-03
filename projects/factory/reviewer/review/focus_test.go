@@ -77,5 +77,5 @@ func TestFreedSlotStartsTheWaitingHead(t *testing.T) {
 	failIf(t, !f.Heads[firstSHA] || !f.Heads[waitingSHA], "Freed = %+v, want the ended head and the waiting head", f)
 	e.TickFocus(ctx, f)
 	eventually(t, "the waiting head's review task", func() bool { return h.taskOn(waiting, waitingSHA, 1) != "" })
-	failIf(t, !e.Freed().Empty() && e.Freed().Heads[waitingSHA], "a started head stayed in the backlog")
+	failIf(t, e.Freed().Heads[waitingSHA], "a started head stayed in the backlog")
 }

@@ -35,6 +35,9 @@ const (
 // waits for agreeing reads before it posts the group's check.
 var groupRetries = []time.Duration{15 * time.Second, 45 * time.Second}
 
+// unreadRetryAfter spaces retries of PRs a pass could not read.
+var unreadRetryAfter = 30 * time.Second
+
 type fact struct {
 	Kind     string
 	Key      []any
@@ -66,7 +69,7 @@ func newWakeMetrics(reg prometheus.Registerer) *wakeMetrics {
 	m := &wakeMetrics{
 		ticks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_github_wakeups_total",
-			Help: "Reviewer passes by trigger: fact (webhook facts), freed (a review slot freed), merge_group_retry, reconcile (the full poll).",
+			Help: "Reviewer passes by trigger: fact (webhook facts), freed (a review slot freed), merge_group_retry, unread_retry, reconcile (the full poll).",
 		}, []string{"trigger"}),
 		lag: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "factory_reviewer_github_event_lag_seconds",
@@ -132,7 +135,8 @@ func focusOf(facts []fact, appID int64, commentAuthor string) (f review.Focus, f
 
 // consume runs the reviewer from webhook facts until ctx ends. It starts
 // with a full pass, then acts on each batch of facts above its checkpoint
-// and saves the checkpoint only after a pass that read every focused PR.
+// and saves the checkpoint after each batch. PRs a pass could not read are
+// retried from memory every unreadRetryAfter and by the reconcile.
 // reconcile fires the full pass that repairs missed deliveries.
 func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notification, reconcile <-chan time.Time,
 	appID int64, commentAuthor string, m *wakeMetrics, log *slog.Logger,
@@ -142,6 +146,46 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 	queued := review.Focus{PRs: map[int]bool{}}
 	var retry <-chan time.Time
 	step := 0
+	// unread holds the PRs of passes that could not read every PR, for
+	// unreadRetry. The checkpoint still moves past their facts, so one PR
+	// that stays unreadable (say, under a quota pause) never hides newer
+	// facts; the reconcile is the backstop.
+	unread := review.Focus{PRs: map[int]bool{}, Heads: map[string]bool{}}
+	var unreadRetry <-chan time.Time
+	keepUnread := func(f review.Focus) {
+		for n := range f.PRs {
+			unread.PRs[n] = true
+		}
+		for h := range f.Heads {
+			unread.Heads[h] = true
+		}
+		if unreadRetry == nil {
+			unreadRetry = time.After(unreadRetryAfter)
+		}
+	}
+	takeUnread := func(into review.Focus) review.Focus {
+		if into.PRs == nil {
+			into.PRs = map[int]bool{}
+		}
+		if into.Heads == nil {
+			into.Heads = map[string]bool{}
+		}
+		for n := range unread.PRs {
+			into.PRs[n] = true
+		}
+		for h := range unread.Heads {
+			into.Heads[h] = true
+		}
+		unread = review.Focus{PRs: map[int]bool{}, Heads: map[string]bool{}}
+		unreadRetry = nil
+		return into
+	}
+	focused := func(trigger string, f review.Focus) {
+		m.ticks.WithLabelValues(trigger).Inc()
+		if !eng.TickFocus(ctx, f) {
+			keepUnread(f)
+		}
+	}
 	readCheckpoint := func() {
 		if known {
 			return
@@ -173,8 +217,12 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		latest, err := st.latest(qctx)
 		cancel()
 		m.ticks.WithLabelValues("reconcile").Inc()
-		// Facts committed before this pass are covered by it.
-		if eng.Reconcile(ctx) && err == nil {
+		// Facts committed before this pass are covered by it, or by the
+		// next one where it could not read a PR.
+		if eng.Reconcile(ctx) {
+			takeUnread(review.Focus{})
+		}
+		if err == nil {
 			save(latest)
 		}
 	}
@@ -196,25 +244,20 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 				for n := range focus.PRs {
 					queued.PRs[n] = true
 				}
-				step, retry = 0, time.After(groupRetries[0])
+				if retry == nil {
+					step, retry = 0, time.After(groupRetries[0])
+				}
 			}
-			var complete bool
 			if full {
-				m.ticks.WithLabelValues("reconcile").Inc()
-				complete = eng.Reconcile(ctx)
+				reconcileNow()
 			} else {
-				m.ticks.WithLabelValues("fact").Inc()
-				complete = eng.TickFocus(ctx, focus)
+				focused("fact", takeUnread(focus))
 			}
 			now := time.Now()
 			for _, x := range facts {
 				if !x.Received.IsZero() {
 					m.lag.Observe(now.Sub(x.Received).Seconds())
 				}
-			}
-			if !complete {
-				// The next wakeup or reconcile retries these facts.
-				return
 			}
 			save(facts[len(facts)-1].Version)
 			if len(facts) < factBatch {
@@ -247,17 +290,17 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 			reconcileNow()
 			drain()
 		case <-retry:
-			m.ticks.WithLabelValues("merge_group_retry").Inc()
-			eng.TickFocus(ctx, queued)
+			focused("merge_group_retry", queued)
 			if step++; step < len(groupRetries) {
 				retry = time.After(groupRetries[step] - groupRetries[step-1])
 			} else {
 				retry, queued = nil, review.Focus{PRs: map[int]bool{}}
 			}
+		case <-unreadRetry:
+			focused("unread_retry", takeUnread(review.Focus{}))
 		case <-eng.SlotFreed():
 			// A review ended: enqueue its pass, or start a head that waited.
-			m.ticks.WithLabelValues("freed").Inc()
-			eng.TickFocus(ctx, eng.Freed())
+			focused("freed", eng.Freed())
 		}
 	}
 	return ctx.Err()

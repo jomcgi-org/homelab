@@ -951,8 +951,9 @@ flowchart LR
     f --> m{map to PRs}
     m -->|PR numbers, head SHAs| t[focused tick: reread only those PRs]
     m -->|merge group with no PR| r[full reconcile]
-    t -->|every focused PR read| c[save checkpoint]
-    r -->|complete| c
+    t --> c[save checkpoint]
+    t -->|a PR unread| u[retry it from memory every 30 s]
+    r --> c
     p[poll interval] --> r
     s[review slot frees] --> t
 ```
@@ -964,9 +965,11 @@ not wake it. A focused tick lists the open PRs, for shared heads, but reads
 no other PR's review state, and other PRs' merge groups get no conclusion
 until their own fact or the next reconcile. When a review ends, a focused
 tick on that head and on heads that waited for a slot enqueues the pass or
-starts the next review. The full reconcile runs at start and every
-`reviewer.intervals.poll`; it repairs missed deliveries and saves the
-checkpoint of facts committed before it. GitHub's merge queue read can lag
+starts the next review. The checkpoint moves after each batch; a PR that a
+pass could not read waits in memory for a retry every 30 s, so one
+unreadable PR never hides newer facts. The full reconcile runs at start and
+every `reviewer.intervals.poll`; it repairs missed deliveries and covers
+unread PRs after a restart. GitHub's merge queue read can lag
 a `merge_group` event, so the group's PR gets two more focused ticks 15 s
 and 45 s later. One reviewer replica consumes facts; its engine state is
 in memory ([HOME-1435](https://factory-plan.jomcgi.dev/factory/issue/HOME-1435)
