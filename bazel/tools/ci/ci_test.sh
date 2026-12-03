@@ -1059,6 +1059,13 @@ EOF
 		) >"$workflow_root/output-$failed_guard" 2>&1
 		rc=$?
 		set -e
+		if ! awk -v failed_guard="$failed_guard" '
+			$0 == "guard commit titles" { titles++; title_line = NR }
+			/^python3 .*\/chart_version_guard\.py / && !chart_line { chart_line = NR }
+			END { exit !(titles == 1 && (failed_guard == "check_state_machines" ? !chart_line : title_line < chart_line)) }
+		' "$TRACE"; then
+			fail "workflow_${scenario}_${failed_guard}_title_guard" "expected one title check before the chart guard: $(cat "$TRACE")"
+		fi
 		if [[ "$failed_guard" == check_bundles ]]; then
 			if [[ "$rc" -ne 0 ]] && grep -qxF 'python3 ./bazel/tools/format/document_bundles/check_bundles.py' "$TRACE" &&
 				grep -qF 'projects/service/README.md: missing required file' "$workflow_root/output-$failed_guard" &&
