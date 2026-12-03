@@ -449,8 +449,10 @@ func (c *Client) once(ctx context.Context, repo, method, path string, body, out 
 	}
 	c.RateLimit.observe(req, resp, body, data)
 	if c.ObserveRequest != nil {
-		c.ObserveRequest(RequestObservation{Operation: githubOperation(req.URL.EscapedPath(), body),
-			Kind: requestKind(method, path, cache, conditional, cached != nil, resp.StatusCode)})
+		c.ObserveRequest(RequestObservation{
+			Operation: githubOperation(req.URL.EscapedPath(), body),
+			Kind:      requestKind(method, path, cache, conditional, cached != nil, resp.StatusCode),
+		})
 	}
 	if err != nil {
 		return err
