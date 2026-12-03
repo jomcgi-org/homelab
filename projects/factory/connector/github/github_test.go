@@ -2063,8 +2063,14 @@ func TestObserveRequestReportsKind(t *testing.T) {
 	if err := c.graphql(ctx, repo, "query Probe($n: Int) { viewer { login } }", nil, &struct{}{}); err != nil {
 		t.Fatal(err)
 	}
-	want := []RequestObservation{{"pulls", "first_read"}, {"pulls", "not_modified"}, {"pulls", "changed"},
-		{"pulls", "error"}, {"check-runs", "write"}, {"graphql/Probe", "graphql"}}
+	want := []RequestObservation{
+		{"pulls", "first_read"},
+		{"pulls", "not_modified"},
+		{"pulls", "changed"},
+		{"pulls", "error"},
+		{"check-runs", "write"},
+		{"graphql/Probe", "graphql"},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("observed %v, want %v", got, want)
 	}
