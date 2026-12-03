@@ -14,6 +14,11 @@ buckets:
   # it to R2 factory-public/ukv-summits/ (HOME-1118).
   - name: ukv-summits
     access: readwrite
+  - name: sepa
+    access: readwrite
+sepa:
+  enabled: false
+  schedule: "17 3 * * *"
 # Off since HOME-477. True suspends every CronJob and removes the bootstrap
 # hook.
 suspendWriters: false

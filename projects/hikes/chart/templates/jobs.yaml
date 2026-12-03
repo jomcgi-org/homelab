@@ -21,6 +21,15 @@
 {{- $dobih = dict "peer" "dobih" "fqdn" $source.host "port" 443 }}
 {{- end }}
 {{- $writers := dict }}
+{{- if and .Values.sepa.enabled (not .Values.suspendWriters) }}
+{{- $env := list }}
+{{- range list "AWS_ENDPOINT_URL" "AWS_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
+{{- $env = append $env (dict "name" . "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-sepa-s3" "key" .))) }}
+{{- end }}
+{{- $egress := list (dict "peer" "sepa" "fqdn" "timeseries.sepa.org.uk" "port" 443) }}
+{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "8Mi")) "backoffLimit" 0 "env" $env "schedule" .Values.sepa.schedule "args" (list "sepa") "resources" (dict "requests" (dict "cpu" "50m" "memory" "128Mi") "limits" (dict "memory" "384Mi")) "network" (dict "egress" $egress) }}
+{{- $_ := set $writers "hikes-sepa" (include "factory-library.cronjob" (dict "root" . "name" "hikes-sepa" "workload" $workload)) }}
+{{- end }}
 {{- if and .Values.roadworks.enabled (not .Values.suspendWriters) }}
 {{- /* The nightly SRWR export redirects to a signed Azure blob URL. The job
 publishes latest.json to Garage bucket roadworks. It holds no lock: no other
