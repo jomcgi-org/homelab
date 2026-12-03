@@ -222,7 +222,11 @@ type Binding struct {
 	// MaxRecuts bounds re-cuts of a PR whose review at the cap still has a
 	// critical or high finding (HOME-756, default 2). 0 stops delivery at
 	// the first such review instead.
-	MaxRecuts  *int   `yaml:"maxRecuts"`
+	MaxRecuts *int `yaml:"maxRecuts"`
+	// IdleRetry repeats once, in a new session and without a round from the
+	// budget, a round that closed with the PR still at its head (default
+	// true). false parks the PR after the first idle round.
+	IdleRetry  *bool  `yaml:"idleRetry"`
 	DoneColumn string `yaml:"doneColumn"`
 
 	// HOME routes human-gate issues to joe by default. Other projects opt in;
@@ -536,6 +540,10 @@ func Parse(b []byte) (*File, error) {
 		}
 		if *b.MaxRecuts < 0 {
 			return nil, fmt.Errorf("config: binding %s: maxRecuts must be non-negative", b.Name)
+		}
+		if b.IdleRetry == nil {
+			on := true
+			b.IdleRetry = &on
 		}
 		if b.MaxSplitRounds == nil {
 			one := 1

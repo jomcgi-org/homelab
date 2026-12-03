@@ -66,3 +66,22 @@ and check GitHub for open and closed PRs on the item's branch. Check the connect
 GitHub access if lookups are failing. Once the connector discovers and records the
 PR, its mark clears. If the branch still has no PR, escalate the work item and
 branch to the delivery owner before attempting another create.
+
+## FactoryIdleRoundsParked
+
+Find "revision round ended without a new commit" in the connector log. It
+names the work item, run, PR and head. Many parked PRs at the same time
+point to a shared cause: coder pushes fail, but the coders report success.
+Push from a coder session to a scratch branch, then read the remote ref with
+`git ls-remote`. Check the push guard, branch protection and the coder's
+GitHub credential. After you repair the cause, each parked PR still waits
+for a new commit or for feedback from a new source. Feedback from the same
+source on the same head does not act again.
+
+## FactoryKagentSendRefused
+
+Find "kagent did not accept the send" in the connector log. The `run` field
+names the run, and `factory_connector_oldest_refused_send_timestamp_seconds`
+gives the first refused call. Check that run's kagent session for a task that
+still runs, and check that its worker pool has a ready worker. A send that
+kagent accepts, or a run that closes, clears the alert.

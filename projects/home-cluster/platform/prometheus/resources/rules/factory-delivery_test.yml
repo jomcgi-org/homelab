@@ -1,0 +1,73 @@
+# promtool unit tests for factory-delivery.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - factory-delivery.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Five rounds park at 61m. The alert stays on while they are in the last
+  # hour, and clears when they leave it.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_idle_review_rounds_total{job="factory-connector"}'
+        values: "0x60 5x70"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: FactoryIdleRoundsParked
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: FactoryIdleRoundsParked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "5 factory review rounds parked without a new commit in the last hour (threshold 3)"
+              action: "Read the connector log 'revision round ended without a new commit', then check that coder pushes reach GitHub."
+              graph: 'sum(increase(factory_connector_idle_review_rounds_total{job="factory-connector"}[1h]))'
+              threshold: "3"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryidleroundsparked"
+      - eval_time: 125m
+        alertname: FactoryIdleRoundsParked
+        exp_alerts: []
+
+  # Three parked rounds in an hour are at the threshold, not over it.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_idle_review_rounds_total{job="factory-connector"}'
+        values: "0x60 3x10"
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: FactoryIdleRoundsParked
+        exp_alerts: []
+
+  # Every send of one attempt was refused from t=60s. The alert fires once
+  # the refusals are over one hour old.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"}'
+        values: "60x80"
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: FactoryKagentSendRefused
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: FactoryKagentSendRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "kagent has refused every send of a factory run for 1h 1m 0s (threshold 1h)"
+              action: "Find 'kagent did not accept the send' in the connector log, then check the run's kagent session and its worker."
+              graph: 'time() - min(factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"} > 0)'
+              threshold: "3600"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorykagentsendrefused"
+
+  # Zero means no refused attempt.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"}'
+        values: "0x120"
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: FactoryKagentSendRefused
+        exp_alerts: []
