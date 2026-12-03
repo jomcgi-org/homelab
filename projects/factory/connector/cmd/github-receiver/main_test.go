@@ -48,21 +48,31 @@ func TestAuthenticationBeforeWrite(t *testing.T) {
 	}
 }
 
-func TestPingStoresNothing(t *testing.T) {
-	const body = `{"zen":"z","hook_id":1,"repository":{"id":9}}`
+func TestUnusedEventsStoreNothing(t *testing.T) {
+	const body = `{"zen":"z","hook_id":1,"action":"opened","repository":{"id":9}}`
 	secret := []byte("test")
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(body))
-	calls := 0
-	h := receiver(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { calls++; return nil })
-	req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
-	req.Header.Set("X-Hub-Signature-256", fmt.Sprintf("sha256=%x", mac.Sum(nil)))
-	req.Header.Set("X-GitHub-Delivery", "00000000-0000-0000-0000-000000000002")
-	req.Header.Set("X-GitHub-Event", "ping")
-	w := httptest.NewRecorder()
-	h(w, req)
-	if w.Code != 204 || calls != 0 {
-		t.Fatalf("status %d, writes %d", w.Code, calls)
+	signed := fmt.Sprintf("sha256=%x", mac.Sum(nil))
+	for _, test := range []struct {
+		kind, signature string
+		status          int
+	}{
+		{"ping", signed, 204}, {"issues", signed, 204}, {"workflow_job", signed, 204}, {"issues", "", 401},
+	} {
+		t.Run(test.kind+test.signature, func(t *testing.T) {
+			calls := 0
+			h := receiver(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { calls++; return nil })
+			req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
+			req.Header.Set("X-Hub-Signature-256", test.signature)
+			req.Header.Set("X-GitHub-Delivery", "00000000-0000-0000-0000-000000000002")
+			req.Header.Set("X-GitHub-Event", test.kind)
+			w := httptest.NewRecorder()
+			h(w, req)
+			if w.Code != test.status || calls != 0 {
+				t.Fatalf("status %d, writes %d", w.Code, calls)
+			}
+		})
 	}
 }
 
