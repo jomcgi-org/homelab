@@ -180,6 +180,8 @@ type fakeKagent struct {
 	claude   bool
 	prompt   string
 	sessions int
+	// refuse makes kagent refuse every send, so the model never runs.
+	refuse bool
 }
 
 func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id string) (*kagent.Session, error) {
@@ -190,6 +192,9 @@ func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id 
 func (k *fakeKagent) DeleteSession(context.Context, string) (*kagent.Session, error) { return nil, nil }
 
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+	if k.refuse {
+		return nil, kagent.ErrRejected
+	}
 	k.prompt = msg.Parts[0].Text
 	return &kagent.Task{ID: "t1", ContextID: msg.ContextID}, nil
 }
@@ -628,5 +633,43 @@ func TestParseRunReadsTheFailedIssues(t *testing.T) {
 	}
 	if _, _, ok := ParseRun("not a run comment"); ok {
 		t.Fatal("parsed a foreign comment")
+	}
+}
+
+func TestASessionThatNeverRanTheModelDoesNotBlockTheNextRun(t *testing.T) {
+	w := newWorld()
+	w.k.refuse = true
+	if err := w.job().Run(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	runs := parentComments(w)
+	if len(runs) != 1 || !strings.HasPrefix(runs[0], runMarker+"status=failed\n") || !strings.Contains(runs[0], "kagent did not accept the triage message") {
+		t.Fatalf("runs %q", runs)
+	}
+	w.now = w.now.Add(15 * time.Minute)
+	w.k.refuse, w.k.answer = false, line()
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.k.sessions != 2 {
+		t.Fatalf("sessions %d", w.k.sessions)
+	}
+}
+
+func TestAnOlderNotAcceptedCommentWithIssuesDoesNotBlock(t *testing.T) {
+	w := newWorld()
+	w.k.refuse = true
+	if err := w.job().Run(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	// The first 15-minute release recorded the issues for this failure too.
+	w.tr.comments[501][0].Body = FailedComment("kagent did not accept the triage message", []int64{1, 2, 3, 4})
+	w.now = w.now.Add(15 * time.Minute)
+	w.k.refuse, w.k.answer = false, line()
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.k.sessions != 2 {
+		t.Fatalf("sessions %d", w.k.sessions)
 	}
 }
