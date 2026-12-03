@@ -20,7 +20,7 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 func TestAuthenticationBeforeWrite(t *testing.T) {
-	const body = "{\n\"repository\":{\"id\":9},\"state\":\"success\",\"context\":\"ci\",\"id\":6,\"creator\":{\"login\":\"checks\"},\"sha\":\"abcdefabcdefabcdefabcdefabcdefabcdefabcd\"}"
+	const body = "{\n\"repository\":{\"id\":9},\"state\":\"success\",\"context\":\"ci\",\"id\":6,\"sender\":{\"login\":\"checks\"},\"sha\":\"abcdefabcdefabcdefabcdefabcdefabcdefabcd\"}"
 	secret := []byte("test")
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(body))
@@ -168,7 +168,7 @@ func TestEventKeys(t *testing.T) {
 		{"pull_request_review", `{"pull_request":{"number":3},"review":{"id":4,"commit_id":"HEAD","state":"approved","user":{"login":"reviewer"},"submitted_at":"2026-11-01T12:30:00Z"}}`, `[3,"HEAD",4]`},
 		{"check_run", `{"check_run":{"id":4,"head_sha":"HEAD","status":"completed","app":{"id":99}}}`, `["HEAD",4]`},
 		{"check_suite", `{"check_suite":{"id":8,"head_sha":"HEAD","status":"queued","app":{"id":99}}}`, `["HEAD",8]`},
-		{"status", `{"sha":"HEAD","id":5,"context":"ci","creator":{"login":"builder"},"state":"pending"}`, `["HEAD","ci","builder"]`},
+		{"status", `{"sha":"HEAD","id":5,"context":"ci","sender":{"login":"builder"},"state":"pending"}`, `["HEAD","ci","builder"]`},
 		{"merge_group", `{"action":"destroyed","merge_group":{"base_ref":"refs/heads/main","head_sha":"HEAD"}}`, `["HEAD"]`},
 		{"push", `{"ref":"refs/heads/main","before":"HEAD","after":"HEAD"}`, `["refs/heads/main"]`},
 	} {
