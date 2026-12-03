@@ -114,13 +114,33 @@ def executor(flow):
     )
 
 
-def advance(browser, response):
+def advance(browser, response, choose_totp=True):
     # Silent stages redirect back to the same executor URL. Each redirect
     # consumes a stage, so Django's generic redirect-cycle check is unsuitable.
     for _ in range(20):
         if response.status_code != 302:
             assert response.status_code == 200
-            return response.json()
+            challenge = response.json()
+            options = challenge.get("configuration_stages") or []
+            if (
+                choose_totp
+                and challenge["component"] == "ak-stage-authenticator-validate"
+                and options
+                and not challenge.get("device_challenges")
+            ):
+                # MFA setup offers a passkey or TOTP; these tests enrol TOTP.
+                stage = next(
+                    option
+                    for option in options
+                    if option["meta_model_name"].endswith("authenticatortotpstage")
+                )
+                response = browser.post(
+                    response.request["PATH_INFO"],
+                    {"component": challenge["component"], "selected_stage": stage["pk"]},
+                    content_type="application/json",
+                )
+                continue
+            return challenge
         response = browser.get(response.url)
     raise AssertionError("Flow did not reach a challenge or complete")
 
@@ -414,6 +434,15 @@ def exercise_household_invite():
     other = enroll("82", "other@example.org")
     assert isinstance(sign_in("82", "other@example.org")[1], AccessDeniedResponse)
     assert not other.groups.exists()
+
+    # MFA setup offers a passkey and TOTP.
+    browser, response = sign_in("81", "invitee@example.org")
+    picker = advance(browser, browser.get(url), choose_totp=False)
+    assert picker["component"] == "ak-stage-authenticator-validate", picker
+    assert sorted(o["meta_model_name"] for o in picker["configuration_stages"]) == [
+        "authentik_stages_authenticator_totp.authenticatortotpstage",
+        "authentik_stages_authenticator_webauthn.authenticatorwebauthnstage",
+    ]
 
     # The matching address reaches MFA; the grant comes after it.
     browser, response = sign_in("81", "invitee@example.org")

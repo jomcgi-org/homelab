@@ -56,7 +56,7 @@ To add a person, invite their email
    create an invitation. Set an expiry, leave **Flow** empty, and set
    **Fixed data** to `{"household_email": "<their email>"}`.
 2. Ask them to open home.jomcgi.dev and sign in with Google, Discord or
-   GitHub, using that verified email. After they set up a TOTP code,
+   GitHub, using that verified email. After they set up a passkey or a TOTP code,
    Authentik adds them to `household` and deletes the invitation.
 3. On their phone, open **Heating** and add it to the home screen.
    Profile → **Dashboard** sets it as their default.
@@ -64,7 +64,7 @@ To add a person, invite their email
 ```mermaid
 flowchart LR
   I[Invitation: household_email] --> S[Social sign-in, verified email]
-  S -->|email matches| M[TOTP setup]
+  S -->|email matches| M[Passkey or TOTP setup]
   M --> G[household + invitation deleted]
   S -->|no match| P[Pending access]
 ```
