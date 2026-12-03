@@ -8,7 +8,11 @@
 {{- if and (hasKey $w "kubernetesApi") (not (kindIs "bool" $w.kubernetesApi)) -}}{{- fail "factory-library: kubernetesApi must be a boolean" -}}{{- end -}}
 {{- if hasKey $w "activeDeadlineSeconds" -}}
 {{- if not (has $w.kind (list "Job" "CronJob")) -}}{{- fail "factory-library: activeDeadlineSeconds requires a Job or CronJob" -}}{{- end -}}
-{{- if not (regexMatch "^[1-9][0-9]*$" (toJson $w.activeDeadlineSeconds)) -}}{{- fail "factory-library: activeDeadlineSeconds must be a positive integer" -}}{{- end -}}
+{{- $deadline := toJson $w.activeDeadlineSeconds -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $deadline) -}}{{- fail "factory-library: activeDeadlineSeconds must be a positive integer" -}}{{- end -}}
+{{- if or (gt (len $deadline) 19) (and (eq (len $deadline) 19) (gt $deadline "9223372036854775807")) -}}
+{{- fail "factory-library: activeDeadlineSeconds must be at most 9223372036854775807" -}}
+{{- end -}}
 {{- end -}}
 {{- range $field := list "replicas" "backoffLimit" -}}
 {{- if and (hasKey $w $field) (not (regexMatch "^[0-9]+$" (toString (index $w $field)))) -}}

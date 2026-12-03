@@ -338,6 +338,11 @@ def test_individual_workload_entry_points(chart, kind):
         result = render(chart, config)
         assert result.returncode != 0
         assert "activeDeadlineSeconds must be a positive integer" in result.stderr
+        for oversized in (2**63, 10**19):
+            config["workloads"]["app"]["activeDeadlineSeconds"] = oversized
+            result = render(chart, config)
+            assert result.returncode != 0
+            assert "activeDeadlineSeconds must be at most" in result.stderr
         assert spec["backoffLimit"] == 0
         assert spec["template"]["spec"]["restartPolicy"] == "Never"
 
