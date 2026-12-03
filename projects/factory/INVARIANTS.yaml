@@ -404,3 +404,14 @@ invariants:
   - projects/factory/connector/dispatch/engine.go
   test: //projects/factory/connector/dispatch:dispatch_test
   state: live
+# HOME-1457-2: reaper_test holds the Go replay (TestReaperLeaseModelReplay).
+# The TLA+ proof is
+# //projects/factory/connector/internal/reaper/specs:reaper_lease_test, and
+# :reaper_lease_bug_bare_close_unacquirable_test is its negative control.
+- id: HOME-1457-2
+  statement: When a reaper releases its lease, or fails to take it, its PostgreSQL session keeps no advisory lock; the session unlocks or the pool closes it.
+  mechanism:
+  - projects/factory/connector/internal/reaper/lease.go
+  - projects/factory/connector/internal/reaper/specs
+  test: //projects/factory/connector/internal/reaper:reaper_test
+  state: live
