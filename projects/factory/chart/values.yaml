@@ -1509,6 +1509,9 @@ itsaplan:
 leaderboard:
   enabled: false
 
+triage:
+  trustedWriters: [joe, joesessions]
+
 connector:
   # Wake on GitHub webhook facts in factory-db (HOME-1096); reviewPoll then
   # only reconciles missed deliveries.

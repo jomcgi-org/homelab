@@ -102,6 +102,7 @@ go_test(
         "transitions_test.go",
         "triage_delivery_test.go",
         "triage_index_test.go",
+        "triage_limits_test.go",
         "triage_queue_test.go",
         "usage_test.go",
         "workers_test.go",

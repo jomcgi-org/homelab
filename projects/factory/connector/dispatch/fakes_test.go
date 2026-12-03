@@ -71,6 +71,7 @@ type fakeItsaplan struct {
 	archivedReads  int
 	archivedErr    error
 	criteriaEditor string
+	boardRequests  []itsaplan.TriageRequest
 	reviewReceipts map[string]bool
 	// requestKeys maps FileRequest keys to issues; requestErr fails them.
 	requestKeys map[string]int64
@@ -1123,4 +1124,14 @@ func (k *fakeKagent) state(id string) string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.tasks[id].task.Status.State
+}
+
+func (f *fakeItsaplan) ApplyTriage(_ context.Context, _ int64, r itsaplan.TriageRequest) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.boardRequests = append(f.boardRequests, r)
+	if r.LocalRefusal != "" {
+		return "refused/" + r.LocalRefusal, nil
+	}
+	return "done", nil
 }

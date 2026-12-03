@@ -22,6 +22,10 @@ import { createComment } from "./modules/issues/activity";
 import { getAssignTriggerAgent } from "./modules/agents/core/service";
 import { startDeferred, type DeferredStart as Start } from "./factory-deferred";
 import { getProjectById } from "./modules/projects/service";
+import { listIssueDevelopmentLinks } from "./modules/git/development";
+import { splitDescriptions } from "./factory-triage";
+import { addIssueLink, listIssueLinks } from "./modules/issues/links";
+import { createHash } from "node:crypto";
 import pkg from "../../../package.json";
 
 if (pkg.version !== "1.13.0") {
@@ -59,6 +63,14 @@ await db.transaction(async (tx) => {
       primary key (issue_id, head_sha)
     )
   `);
+  await tx.execute(sql`create table if not exists factory_triage_receipt (
+    issue_id integer not null references issue(id) on delete cascade,
+    action_id text not null, op text not null, primary key(issue_id,action_id,op)
+  )`);
+  await tx.execute(sql`create table if not exists factory_triage_child (
+    issue_id integer primary key references issue(id) on delete cascade,
+    title_hash text not null, description_hash text not null
+  )`);
   await tx.execute(sql`create table if not exists factory_assessment (
     parent_id integer not null references issue(id) on delete cascade,
     work_id text not null, child_id integer not null references issue(id),
@@ -450,6 +462,226 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
       workItem: "create",
       params: t.Object({ issueId: t.Numeric({ minimum: 1 }) }),
       body: t.Object({ workId: t.String({ pattern: "^[1-9][0-9]{0,18}$" }) }),
+    },
+  )
+  .post(
+    "/issues/:issueId/factory-triage",
+    async ({ params, projectId, user, body }) =>
+      factoryTransaction(async () => {
+        const actor = user!.id,
+          id = params.issueId;
+        const authorized = await db.execute(
+          sql`select 1 from ai_agent a join project p on p.team_id=a.team_id where p.id=${projectId} and p.key='HOME' and a.username=${process.env.FACTORY_COORDINATOR ?? ""} and a.user_id=${actor}`,
+        );
+        if (!authorized.length)
+          throw new HttpError(403, "Coordinator required");
+        await assertPermission(projectId, user, "work_items", "read");
+        if (body.op === "split")
+          await assertPermission(projectId, user, "work_items", "create");
+        await api.lockIssue(id);
+        const current = await getIssue(id);
+        const refused = (check: string) => ({ result: "refused", check });
+        if (
+          !current ||
+          current.projectId !== projectId ||
+          current.identifier !== body.target
+        )
+          return refused("target");
+        const receipt = await db.execute(
+          sql`select 1 from factory_triage_receipt where issue_id=${id} and action_id=${body.actionId} and op=${body.op}`,
+        );
+        if (receipt.length) return { result: "done" };
+        if (current.updatedAt !== body.updatedAt) return { result: "stale" };
+        if (body.localRefusal) return refused(body.localRefusal);
+        const columns = await db
+          .select()
+          .from(projectColumn)
+          .where(eq(projectColumn.projectId, projectId));
+        const column = columns.find((c) => c.id === current.columnId);
+        if (
+          !column ||
+          current.archivedAt ||
+          ["completed", "canceled"].includes(column.stateType)
+        )
+          return refused("open");
+        const labels = await db
+          .select()
+          .from(label)
+          .where(eq(label.projectId, projectId));
+        const tagged = (name: string) =>
+          labels.some(
+            (l) =>
+              l.name.toLowerCase() === name && current.labelIds.includes(l.id),
+          );
+        if (tagged("human") || tagged("needs-human"))
+          return refused("human_owned");
+        if (current.assigneeUserId && !current.delegateUserId) {
+          const assigned = await db.execute(
+            sql`select 1 from ai_agent where user_id=${current.assigneeUserId}`,
+          );
+          if (!assigned.length) return refused("human_owned");
+        }
+        const links = await listIssueLinks(id);
+        const digest = (s: string) =>
+          createHash("sha256").update(s).digest("hex");
+        if (body.op !== "cancel") {
+          if (current.delegateUserId) return refused("no_delegate");
+          if (
+            column.name !== "Todo" &&
+            !(body.op === "split" && column.name === "Backlog")
+          )
+            return refused("column");
+          const hashes =
+            body.op === "delegate" &&
+            (await db.execute(
+              sql`select 1 from factory_triage_child where issue_id=${id} and title_hash=${digest(current.title)} and description_hash=${digest(current.description)}`,
+            ));
+          if (!hashes || !hashes.length) {
+            for (const field of ["title", "description"] as const) {
+              const [last] = await db.execute<{ actor: string; value: string }>(
+                sql`select actor_user_id as actor, (case when action='created' then payload->${field}::text else payload->'to' end)->>'value' as value from issue_activity where issue_id=${id} and kind='activity' and action in ('created',${field}) order by created_at desc,id desc limit 1`,
+              );
+              if (
+                !last ||
+                last.value !== current[field] ||
+                !body.writers.includes(last.actor)
+              )
+                return refused(field + "_writer");
+            }
+          }
+        }
+        if (body.op === "delegate") {
+          if (tagged("deferred")) return refused("deferred");
+          if (
+            links.some(
+              (l) =>
+                l.kind === "blocks" &&
+                l.direction === "inward" &&
+                !columns.some(
+                  (c) =>
+                    c.id === l.issue.columnId && c.stateType === "completed",
+                ),
+            )
+          )
+            return refused("blockers");
+          const checklist = await db.execute(
+            sql`select 1 from issue_checklist c join issue_checklist_item i on i.checklist_id=c.id where c.issue_id=${id} and lower(c.title)='done when' limit 1`,
+          );
+          if (
+            !checklist.length &&
+            !/^#{1,6} +Done when\s*\n(?:\s*\n)* *(?:[-*+] |\d+[.)] )\S/im.test(
+              current.description,
+            )
+          )
+            return refused("done_when");
+          const coder = await getAssignTriggerAgent(
+            projectId,
+            body.delegate,
+            actor,
+          );
+          if (!coder) return refused("coding_agent");
+          await db.execute(
+            sql`select pg_advisory_xact_lock(119,${coder.id}::integer)`,
+          );
+          const [runs] = await db.execute<{ n: number }>(
+            sql`select count(*)::int n from agent_run where agent_id=${coder.id} and status='pending'`,
+          );
+          if (runs.n >= body.slots) return refused("free_slots");
+          const before = await api.runs(id, coder.id);
+          await updateIssue(id, { delegateUserId: body.delegate }, actor);
+          if (
+            (await api.runs(id, coder.id)).filter((n) => !before.includes(n))
+              .length !== 1
+          )
+            throw conflict("Missing delegated run");
+        } else {
+          const busy = await db.execute(
+            sql`select 1 from agent_run where issue_id=${id} and status='pending' limit 1`,
+          );
+          if (
+            busy.length ||
+            (await listIssueDevelopmentLinks(id)).some(
+              (link) => link.kind === "pull_request" && link.state === "open",
+            )
+          )
+            return refused("active_work");
+          if (body.op === "cancel") {
+            let trusted = false;
+            for (const link of links.filter(
+              (l) => l.kind === "duplicates" && l.direction === "outward",
+            )) {
+              const [event] = await db.execute<{
+                action: string;
+                actor: string;
+              }>(
+                sql`select action,actor_user_id actor from issue_activity where issue_id=${id} and kind='activity' and action in ('link_add','link_remove') and payload->'subject'->>'value'='duplicates' and payload->'to'->>'id'=${String(link.issue.id)} order by created_at desc,id desc limit 1`,
+              );
+              if (
+                event?.action === "link_add" &&
+                body.writers.includes(event.actor)
+              )
+                trusted = true;
+            }
+            if (!trusted) return refused("trusted_duplicate");
+            const canceled = columns.find((c) => c.stateType === "canceled");
+            if (!canceled) return refused("canceled_column");
+            await updateIssue(id, { columnId: canceled.id }, actor);
+          } else {
+            const descriptions = splitDescriptions(
+              current.description,
+              body.partition,
+            );
+            if (!descriptions) return refused("partition");
+            const scope = await getProjectById(projectId);
+            if (!scope || current.parentId) return refused("parent");
+            for (const [index, description] of descriptions.entries()) {
+              const title =
+                current.title +
+                " (part " +
+                (index + 1) +
+                " of " +
+                descriptions.length +
+                ")";
+              const child = await createIssue(
+                scope,
+                {
+                  parentId: id,
+                  title,
+                  description,
+                  columnId: current.columnId,
+                },
+                actor,
+              );
+              await addIssueLink(child.id, id, "blocks", actor);
+              await db.execute(
+                sql`insert into factory_triage_child values (${child.id},${digest(title)},${digest(description)})`,
+              );
+            }
+          }
+        }
+        await db.execute(
+          sql`insert into factory_triage_receipt values (${id},${body.actionId},${body.op})`,
+        );
+        return { result: "done" };
+      }),
+    {
+      workItem: "edit",
+      params: t.Object({ issueId: t.Numeric({ minimum: 1 }) }),
+      body: t.Object({
+        op: t.Union([
+          t.Literal("delegate"),
+          t.Literal("cancel"),
+          t.Literal("split"),
+        ]),
+        actionId: t.String({ pattern: "^[1-9][0-9]*$" }),
+        target: t.String(),
+        updatedAt: t.String(),
+        writers: t.Array(t.String()),
+        delegate: t.String(),
+        slots: t.Integer({ minimum: 0 }),
+        partition: t.Array(t.Array(t.Integer({ minimum: 1 }))),
+        localRefusal: t.String(),
+      }),
     },
   )
   .post(

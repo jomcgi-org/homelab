@@ -53,8 +53,9 @@ type File struct {
 	Bindings    []Binding   `yaml:"bindings"`
 	Links       Links       `yaml:"links"`
 
-	PlannerSchedules []planner.Schedule `yaml:"plannerSchedules"`
-	PlannerTracked   []planner.Tracked  `yaml:"plannerTracked"`
+	TriageTrustedWriters []string           `yaml:"triageTrustedWriters"`
+	PlannerSchedules     []planner.Schedule `yaml:"plannerSchedules"`
+	PlannerTracked       []planner.Tracked  `yaml:"plannerTracked"`
 	// Planner, when set, starts planner sessions for itsaplan cron runs of
 	// the planner agent (HOME-546). Absent, the connector starts none and
 	// the stored-result filing path stays inert.

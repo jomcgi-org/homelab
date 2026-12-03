@@ -209,11 +209,12 @@ new priority, and the reasons as one quoted evidence line. It sends the
 count and the HOME-386 link through the notify sink, which ships off
 ([notify](../deploy/notify.md)). The daily Discord digest also lists that
 day's overrides of Joe's decisions, each with its issue, field, values
-and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
-which restores the priority, position, column or delegate from that row, and
-the return to observe mode after three runs in a row in which the connector
-refuses most actions. Until then, a `done` row's `state_before` holds the
-previous priority.
+and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %.
+
+`connector triage revert <id>` reads a completed board action and restores its
+previous priority, position, column or delegate. The audit row remains. Split
+children and their blocking links remain after a rollout rollback.
+The return to observe mode after three high-refusal runs is still pending.
 
 **Why.** On 2026-11-18 the factory stalled for hours and no one saw it. Joe
 chose a scheduled triage job that fixes the factory, delegates and

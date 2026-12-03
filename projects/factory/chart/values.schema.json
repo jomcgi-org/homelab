@@ -896,6 +896,17 @@
         }
       }
     },
+    "triage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trustedWriters": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "connector": {
       "description": "The connector (projects/factory/connector).",
       "type": "object",
@@ -999,7 +1010,15 @@
               "applyActions": {
                 "type": "array",
                 "uniqueItems": true,
-                "items": { "enum": ["set_priority", "move"] }
+                "items": {
+                  "enum": [
+                    "set_priority",
+                    "move",
+                    "delegate",
+                    "cancel",
+                    "split"
+                  ]
+                }
               },
               "actions": {
                 "type": "array",

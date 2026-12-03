@@ -129,6 +129,7 @@ GitHub tokens the broker mints for that ServiceAccount.
   "intervals" $c.intervals
   "coordinator" (dict "key" $c.coordinator "apiKeyFile" (include "factory.connectorKeyPath" $c.coordinator))
   "agents" $agents
+  "triageTrustedWriters" .Values.triage.trustedWriters
   "bindings" $bindings
   "links" $links
 }}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +26,6 @@ func priority(p string) *string { return &p }
 func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
-	v.cfg.PlannerSchedules[0].ApplyActions = []string{"set_priority"}
 	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "index", "rank", "delegate"}
 	v.e = v.engine("triage-index")
 	var sent []dispatch.TriageDigest
@@ -216,25 +217,30 @@ func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
 	v.cfg.PlannerSchedules[0].Actions = []string{"move"}
 	v.cfg.PlannerSchedules[0].ApplyActions = []string{"move"}
 	v.e = v.engine("triage-move")
-	for id := int64(1); id <= 2; id++ {
+	for id := int64(1); id <= 3; id++ {
 		v.its.issues[id] = &itsaplan.Issue{ID: id, Identifier: fmt.Sprintf("HOME-%d", id), Title: "Move", ColumnID: 1, Position: 5}
 	}
 	v.cron(901, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
 	v.its.issues[2].ColumnID = 2
-	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"move","target":"HOME-1","args":{"position":12},"reason":"r"},{"op":"move","target":"HOME-2","args":{"position":12},"reason":"r"}],"proposals":[],"cards":[]}`)
+	v.its.issues[3].UpdatedAt = "later"
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"move","target":"HOME-1","args":{"position":12},"reason":"r"},{"op":"move","target":"HOME-2","args":{"position":12},"reason":"r"},{"op":"move","target":"HOME-3","args":{"position":12},"reason":"r"}],"proposals":[],"cards":[]}`)
 	for range 3 {
 		v.tick(v.e)
 	}
-	for id, want := range map[int64]string{1: "done", 2: "refused"} {
+	for id, want := range map[int64]string{1: "done", 2: "refused", 3: "stale"} {
 		var result string
 		var before float64
 		if err := v.st.DB.QueryRow(`SELECT result,(state_before->>'position')::double precision FROM triage_action WHERE target=$1`, fmt.Sprintf("HOME-%d", id)).Scan(&result, &before); err != nil || result != want || before != 5 {
 			t.Fatalf("%d: %s before %v: %v", id, result, before, err)
 		}
 	}
-	if v.its.issues[1].Position != 12 || v.its.issues[2].Position != 5 {
+	if v.its.issues[1].Position != 12 || v.its.issues[2].Position != 5 || v.its.issues[3].Position != 5 {
 		t.Fatal("wrong move positions")
+	}
+	var check string
+	if err := v.st.DB.QueryRow("SELECT failed_check FROM triage_action WHERE target='HOME-2'").Scan(&check); err != nil || check != "same_column" {
+		t.Fatalf("move refusal %q: %v", check, err)
 	}
 	// Recreate a lost PATCH response: the tracker advanced its revision,
 	// but the connector never committed the result.
@@ -253,6 +259,7 @@ func TestTriagePriorityObservedWithoutApplyAction(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
 	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{}
 	v.e = v.engine("triage-observe-priority")
 	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, Priority: priority("low")}
 	v.cron(901, planner.RunPromptPrefix+"smoke")
@@ -290,5 +297,111 @@ func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 	}
 	if v.its.priorityWrites != 0 {
 		t.Fatal("a failed read wrote a priority")
+	}
+}
+
+func TestTriageDelegationChecksStopAndUsesReviewedIdentity(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.TriageTrustedWriters = []string{"joe"}
+	v.cfg.PlannerSchedules[0].Actions = []string{"delegate"}
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{"delegate"}
+	v.e = v.engine("triage-stops")
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, UpdatedAt: "initial"}
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	_, err := v.st.DB.Exec("INSERT INTO deferred_fence(issue_id,stopped) VALUES (1,true) ON CONFLICT(issue_id) DO UPDATE SET stopped=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"delegate","target":"HOME-1","args":{},"reason":"ready"}],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	if len(v.its.boardRequests) != 1 {
+		t.Fatalf("requests: %v", v.its.boardRequests)
+	}
+	r := v.its.boardRequests[0]
+	if r.LocalRefusal != "recorded_stop" || r.Delegate != "coder-user" || r.UpdatedAt != "initial" || len(r.Writers) != 1 || r.Writers[0] != "joe-id" {
+		t.Fatalf("delegate request: %+v", r)
+	}
+	var result, check string
+	if err := v.st.DB.QueryRow("SELECT result,failed_check FROM triage_action WHERE op='delegate'").Scan(&result, &check); err != nil || result != "refused" || check != "recorded_stop" {
+		t.Fatalf("audit: %s/%s, %v", result, check, err)
+	}
+}
+
+func TestRevertCompletedBoardActionByID(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	id := v.triageDeliveryAction("set_priority")
+	var current *string = priority("high")
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/projects/HOME/issues/1":
+			fmt.Fprint(w, `{"id":57,"identifier":"HOME-1"}`)
+		case r.Method == "PATCH" && r.URL.Path == "/issues/57":
+			var patch map[string]*string
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+				t.Error(err)
+			}
+			var ok bool
+			current, ok = patch["priority"]
+			if !ok || len(patch) != 1 {
+				t.Error("missing prior value")
+			}
+			w.WriteHeader(204)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer api.Close()
+	client := &itsaplan.Client{BaseURL: api.URL, Coordinator: "coord", Keys: map[string]string{"coord": "test"}}
+	if err := dispatch.RevertBoardAction(v.ctx, v.st, client, id); err == nil {
+		t.Fatal("reverted pending action")
+	}
+	_, err := v.st.DB.Exec(`UPDATE triage_action SET target='HOME-1',result='done',state_before='{"priority":null}' WHERE id=$1`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatch.RevertBoardAction(v.ctx, v.st, client, id); err != nil {
+		t.Fatal(err)
+	}
+	if current != nil || v.triageResult(id) != "done" {
+		t.Fatal("expected cleared priority and retained audit")
+	}
+}
+
+func TestPriorityPreconditionsRecordFailedCheck(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
+	v.e = v.engine("priority-refusals")
+	for i := int64(1); i <= 4; i++ {
+		v.its.issues[i] = &itsaplan.Issue{ID: i, Identifier: fmt.Sprintf("HOME-%d", i), Title: "Target", ColumnID: 1, Priority: priority("low"), UpdatedAt: "current"}
+	}
+	v.its.issues[1].Priority = priority("urgent")
+	v.its.issues[2].AssigneeUserID = "human-account"
+	v.its.issues[4].Priority = priority("high")
+	v.cron(903, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.its.issues[3].ColumnID = 3
+	var actions []string
+	for i := range 4 {
+		actions = append(actions, fmt.Sprintf(`{"op":"set_priority","target":"HOME-%d","args":{"priority":"high"},"reason":"r"}`, i+1))
+	}
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[`+strings.Join(actions, ",")+`],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	for i, want := range []string{"urgent", "human_owned", "open", "priority_unchanged"} {
+		var check string
+		err := v.st.DB.QueryRow("SELECT failed_check FROM triage_action WHERE target=$1 AND result='refused'", fmt.Sprintf("HOME-%d", i+1)).Scan(&check)
+		if err != nil || check != want {
+			t.Errorf("target %d: %q, %v", i+1, check, err)
+		}
+	}
+	if v.its.priorityWrites != 0 {
+		t.Fatal("refused priority written")
 	}
 }

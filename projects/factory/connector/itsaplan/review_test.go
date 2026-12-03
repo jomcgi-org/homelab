@@ -190,3 +190,23 @@ func TestCommentEditsDoNotRetainOriginalAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreTriageField(t *testing.T) {
+	before := map[string]json.RawMessage{"priority": json.RawMessage("null"), "delegate": json.RawMessage("null"), "column": json.RawMessage("2"), "position": json.RawMessage("1.5")}
+	for _, tc := range []struct {
+		op, field string
+		want      any
+	}{
+		{"set_priority", "priority", nil}, {"delegate", "delegateUserId", nil}, {"cancel", "columnId", float64(2)}, {"move", "position", 1.5},
+	} {
+		var got seen
+		c := server(t, 200, "{}", &got)
+		if err := c.RestoreTriageField(context.Background(), 95, tc.op, before); err != nil {
+			t.Fatal(err)
+		}
+		value, ok := got.body[tc.field]
+		if got.method != "PATCH" || got.path != "/issues/95" || len(got.body) != 1 || !ok || value != tc.want {
+			t.Fatalf("%s: %+v", tc.op, got)
+		}
+	}
+}

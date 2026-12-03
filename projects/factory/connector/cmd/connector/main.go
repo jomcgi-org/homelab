@@ -75,6 +75,8 @@ func main() {
 		err = runIntsecTriage(log)
 	case len(os.Args) > 1 && os.Args[1] == "recovery":
 		err = recoveryCLI(os.Args[2:])
+	case len(os.Args) == 4 && os.Args[1] == "triage" && os.Args[2] == "revert":
+		err = revertBoardAction(os.Args[3])
 	case len(os.Args) == 3 && os.Args[1] == "unblock":
 		err = unblock(os.Args[2])
 	case len(os.Args) == 3 && os.Args[1] == "cancel":
@@ -84,13 +86,33 @@ func main() {
 	case len(os.Args) == 1:
 		err = run(log)
 	default:
-		err = errors.New("usage: connector [unblock SCOPE | cancel ISSUE [--by NAME] | recovery ...]")
+		err = errors.New("usage: connector [triage revert ID | unblock SCOPE | cancel ISSUE [--by NAME] | recovery ...]")
 	}
 	// A SIGTERM ends the loop with context.Canceled: a clean exit.
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("connector stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+func revertBoardAction(arg string) error {
+	id, err := strconv.ParseInt(arg, 10, 64)
+	if err != nil || id <= 0 {
+		return errors.New("expected a positive triage action ID")
+	}
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	st, err := operatorStore()
+	if err != nil {
+		return err
+	}
+	defer st.DB.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := &itsaplan.Client{BaseURL: cfg.ItsaplanURL, KeyFunc: cfg.File.KeyFiles().Key, Coordinator: cfg.File.Coordinator.Key}
+	return dispatch.RevertBoardAction(ctx, st, client, id)
 }
 
 // operatorStore opens the database for an operator command.
@@ -401,6 +423,7 @@ func run(log *slog.Logger) error {
 		BosunRequests:         cfg.File.BosunRequests,
 		BosunRequestsAssignee: cfg.File.BosunRequestsAssignee,
 		TriageQueue:           cfg.File.TriageQueue,
+		TriageTrustedWriters:  cfg.File.TriageTrustedWriters,
 		PlannerSchedules:      cfg.File.PlannerSchedules,
 		PlannerTracked:        cfg.File.PlannerTracked,
 		Planner:               plannerRuntime(cfg.File.Planner),

@@ -21,6 +21,7 @@ filegroup(
         "files/itsaplan/deferred.ts",
         "files/itsaplan/factory.ts",
         "files/itsaplan/transaction.ts",
+        "files/itsaplan/triage.ts",
     ],
     visibility = ["//projects/factory:__subpackages__"],
 )
@@ -32,6 +33,7 @@ py_test(
         "deferred.test.mjs",
         "files/itsaplan/deferred.ts",
         "files/itsaplan/transaction.ts",
+        "files/itsaplan/triage.ts",
         "@nodejs_linux_amd64//:node_bin",
     ],
     env = {"NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)"},
