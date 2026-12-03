@@ -85,6 +85,39 @@ func (fields missingFields) Error() string {
 	return "incomplete walk: missing " + strings.Join(fields, ", ")
 }
 
+func summitNames(heading *html.Node) *[]string {
+	block := heading.NextSibling
+	for block != nil && block.Type != html.ElementNode {
+		block = block.NextSibling
+	}
+	if block == nil || (block.Data != "div" && block.Data != "dl") {
+		return nil
+	}
+	names := []string{}
+	none := false
+scan:
+	for n := range block.Descendants() {
+		if n.Type == html.TextNode && strings.EqualFold(strings.TrimSpace(n.Data), "none") {
+			none = true
+		}
+		if n.Type != html.ElementNode {
+			continue
+		}
+		switch n.Data {
+		case "h1", "h2", "h3", "h4", "h5", "h6":
+			break scan
+		case "a":
+			if name := content(n); attr(n, "href") != "" && name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 && !none {
+		return nil
+	}
+	return &names
+}
+
 func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 	doc, err := html.Parse(r)
 	if err != nil {
@@ -150,6 +183,12 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 				}
 			}
 		case "dt", "h2":
+			if n.Data == "h2" && strings.EqualFold(content(n), "Summits Climbed") {
+				if os.Getenv("HIKES_HILLS_ENABLED") == "true" && (inside(n, "id", "col") || inside(n, "class", "route-main-col")) {
+					w.SummitNames = summitNames(n)
+				}
+				continue
+			}
 			if n.Data == "dt" && !inside(n, "id", "col") {
 				continue
 			}
@@ -166,23 +205,6 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 			label := strings.ToLower(content(n))
 			if n.Data == "h2" && !inside(n.Parent, "class", label) {
 				continue
-			}
-			if n.Data == "dt" && os.Getenv("HIKES_HILLS_ENABLED") == "true" {
-				switch strings.TrimSuffix(strings.TrimSuffix(label, ":"), "s") {
-				case "munro", "munro top", "corbett", "graham", "donald", "summit":
-					names := []string{}
-					for a := range value.Descendants() {
-						if a.Type == html.ElementNode && a.Data == "a" && content(a) != "" {
-							names = append(names, content(a))
-						}
-					}
-					if len(names) > 0 || strings.EqualFold(content(value), "none") {
-						if w.SummitNames != nil {
-							names = append(*w.SummitNames, names...)
-						}
-						w.SummitNames = &names
-					}
-				}
 			}
 			v := strings.ToLower(content(value))
 			switch {
