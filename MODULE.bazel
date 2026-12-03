@@ -671,10 +671,12 @@ use_repo(postgres, "postgres_test")
 # fetched before test execution. Each test starts its own PostgreSQL fixture.
 new_git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "new_git_repository")
 
+ITSAPLAN_COMMIT = "52f87275434853618e8852085d22461d92c33a83"  # v1.13.0
+
 new_git_repository(
     name = "itsaplan_source",
     build_file_content = 'exports_files(["package.json"])',
-    commit = "52f87275434853618e8852085d22461d92c33a83",  # v1.13.0
+    commit = ITSAPLAN_COMMIT,
     remote = "https://github.com/croffasia/itsaplan.git",
 )
 
@@ -683,11 +685,13 @@ itsaplan_fixture = use_repo_rule("//projects/factory/tests/itsaplan:fixture.bzl"
 itsaplan_fixture(
     name = "itsaplan_test",
     source = "@itsaplan_source//:package.json",
+    source_commit = ITSAPLAN_COMMIT,
 )
 
 itsaplan_fixture(
     name = "itsaplan_web_inputs",
     source = "@itsaplan_source//:package.json",
+    source_commit = ITSAPLAN_COMMIT,
     workspace = "web",
 )
 
