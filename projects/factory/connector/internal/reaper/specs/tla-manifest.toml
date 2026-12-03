@@ -1,0 +1,67 @@
+spec = "reaper_lease.tla"
+
+[[anchor]]
+name = "Checkout"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "TryLease"
+
+[[anchor]]
+name = "Acquire"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "TryLease"
+
+[[anchor]]
+name = "AcquireFails"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "TryLease"
+
+[[anchor]]
+name = "Unlock"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "release"
+
+[[anchor]]
+name = "Close"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "release"
+
+[[anchor]]
+name = "Close"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "Lease.Close"
+
+[[anchor]]
+name = "Discard"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "discard"
+
+[[anchor]]
+name = "S1"
+kind = "assumption"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "Lease"
+
+[[anchor]]
+name = "S2"
+kind = "assumption"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "release"
+
+[[anchor]]
+name = "S3"
+kind = "assumption"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "discard"
+
+[[anchor]]
+name = "E1"
+kind = "assumption"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "Lease.begin"

@@ -1,5 +1,11 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
+# The spec's lint test reads the file that its manifest anchors.
+exports_files(
+    ["lease.go"],
+    visibility = ["//projects/factory/connector/internal/reaper/specs:__pkg__"],
+)
+
 go_library(
     name = "reaper",
     srcs = [
@@ -27,6 +33,7 @@ go_test(
     srcs = [
         "capacity_test.go",
         "census_test.go",
+        "lease_test.go",
         "protect_test.go",
         "reaper_test.go",
     ],
