@@ -1,6 +1,9 @@
 package github
 
-import "sync"
+import (
+	"sort"
+	"sync"
+)
 
 // DefaultETagEntries bounds an ETagCache whose Max is 0.
 const DefaultETagEntries = 1024
@@ -91,4 +94,54 @@ func (c *ETagCache) Evictions() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.evictions
+}
+
+// ETagEntry is one cached response, kept so a new process can send
+// conditional reads at once instead of reading every path cold.
+type ETagEntry struct {
+	Path string
+	ETag string
+	Body []byte
+}
+
+// Entries lists the cached responses, least recently used first.
+func (c *ETagCache) Entries() []ETagEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	type used struct {
+		e    ETagEntry
+		used uint64
+	}
+	all := make([]used, 0, len(c.entries))
+	for path, e := range c.entries {
+		all = append(all, used{ETagEntry{Path: path, ETag: e.etag, Body: e.body}, e.used})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].used < all[j].used })
+	out := make([]ETagEntry, len(all))
+	for i, u := range all {
+		out[i] = u.e
+	}
+	return out
+}
+
+// Restore adds entries in order, least recently used first, within Max and
+// MaxBody. A path the cache already holds keeps its newer entry. A restored
+// entry only makes a read conditional: GitHub answers 304 only while the
+// resource still matches the ETag, so an old entry never serves stale data.
+func (c *ETagCache) Restore(entries []ETagEntry) int {
+	n := 0
+	for _, e := range entries {
+		if e.Path == "" || e.ETag == "" {
+			continue
+		}
+		c.mu.Lock()
+		_, held := c.entries[e.Path]
+		c.mu.Unlock()
+		if held {
+			continue
+		}
+		c.put(e.Path, e.ETag, e.Body)
+		n++
+	}
+	return n
 }

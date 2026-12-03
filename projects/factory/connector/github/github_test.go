@@ -2113,3 +2113,33 @@ func TestObserveRequestReportsKind(t *testing.T) {
 		t.Fatalf("evictions %d, entries %d", small.Evictions(), small.Len())
 	}
 }
+
+// Entries lists least recently used first, and Restore keeps a path the
+// cache already holds and stays within Max.
+func TestETagCacheEntriesAndRestore(t *testing.T) {
+	c := &ETagCache{Max: 2}
+	c.put("/a", "ea", []byte("a"))
+	c.put("/b", "eb", []byte("b"))
+	c.get("/a") // /a is now the most recently used.
+	got := c.Entries()
+	want := []ETagEntry{{Path: "/b", ETag: "eb", Body: []byte("b")}, {Path: "/a", ETag: "ea", Body: []byte("a")}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("entries %v, want %v", got, want)
+	}
+	fresh := &ETagCache{Max: 3}
+	fresh.put("/a", "newer", []byte("A"))
+	if n := fresh.Restore(append(want, ETagEntry{Path: "/c", ETag: "ec"}, ETagEntry{Path: "/empty"})); n != 2 {
+		t.Fatalf("restored %d, want 2 (/b and /c; /a is held, /empty has no ETag)", n)
+	}
+	if etag, _, ok := fresh.get("/a"); !ok || etag != "newer" {
+		t.Fatalf("/a = %q, %v: a held entry was replaced", etag, ok)
+	}
+	// Restore stays within Max: the least recently used entries go first.
+	small := &ETagCache{Max: 1}
+	if small.Restore(want); small.Len() != 1 || small.Evictions() != 1 {
+		t.Fatalf("len %d, evictions %d", small.Len(), small.Evictions())
+	}
+	if etag, _, ok := small.get("/a"); !ok || etag != "ea" {
+		t.Fatal("the most recently used entry was not the one kept")
+	}
+}
