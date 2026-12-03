@@ -1,7 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { NativeSelector } from "../components/NativeSelector";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import {
   useEffect,
@@ -57,6 +56,12 @@ const ukTime = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
   minute: "2-digit",
 });
+
+const places = [
+  { value: "", label: "Anywhere" },
+  { value: "__me__", label: "My location" },
+  ...LOCATIONS.map(({ key, label }) => ({ value: key, label })),
+];
 
 export function HikesPlanner() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -255,19 +260,24 @@ export function HikesPlanner() {
         </p>
       )}
       <div className="hikes-controls">
-        <NativeSelector
-          label="Near"
-          value={filters.near}
-          options={[
-            { value: "", label: "Anywhere" },
-            { value: "__me__", label: "My location" },
-            ...LOCATIONS.map(({ key, label }) => ({ value: key, label })),
-          ]}
-          onChange={(value) => {
-            setGeoError("");
-            set("near", value);
-          }}
-        />
+        <Collapsible
+          defaultIsOpen={false}
+          trigger={`Near · ${places.find((place) => place.value === filters.near)?.label}`}
+        >
+          <div className="hikes-days" role="group" aria-label="Near">
+            {places.map(({ value, label }) => (
+              <ToggleButton
+                key={value}
+                label={label}
+                isPressed={filters.near === value}
+                onPressedChange={() => {
+                  setGeoError("");
+                  set("near", value);
+                }}
+              />
+            ))}
+          </div>
+        </Collapsible>
         {filters.near === "__me__" && !coords && !geoError && (
           <p role="status">Finding your location…</p>
         )}
@@ -289,15 +299,19 @@ export function HikesPlanner() {
         <Collapsible defaultIsOpen={false} trigger="Limits">
           <div className="hikes-limits">
             {LIMITS.map(([key, label, step]) => (
-              <NumberInput
+              <TextInput
                 key={key}
                 label={label}
-                min={0}
-                step={Number(step)}
-                value={filters[key] === "" ? null : Number(filters[key])}
-                onChange={(value) =>
-                  set(key, Number.isFinite(value) ? String(value) : "")
-                }
+                ref={(input) => {
+                  // TextInput exposes the native field and reports each edit as a string.
+                  if (input) {
+                    input.type = "number";
+                    input.min = "0";
+                    input.step = step;
+                  }
+                }}
+                value={filters[key]}
+                onChange={(value) => set(key, value)}
               />
             ))}
           </div>
