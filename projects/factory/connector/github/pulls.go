@@ -702,14 +702,19 @@ const headsChunk = 25
 // PullRequestHeadsPage reads one page of possible heads before the cursor:
 // the last events before it, at most last of them. It reads headsChunk
 // events at a time, newest first, and stops at the start of the timeline.
-// The result is the same as one read of last events.
+// The result is the same as one read of last events. HeadSHA is the PR's
+// head when the first (newest) chunk was read: later chunks only add
+// older events, which a push does not change.
 func (c *Client) PullRequestHeadsPage(ctx context.Context, repo string, number int, f CheckRunFilter, before string, last int) (*HeadHistory, error) {
-	h := &HeadHistory{}
+	var h *HeadHistory
 	for read := 0; ; {
 		n := min(headsChunk, last-read)
 		page, events, err := c.pullRequestHeadsChunk(ctx, repo, number, f, before, n)
 		if err != nil {
 			return nil, err
+		}
+		if h == nil {
+			h = &HeadHistory{HeadSHA: page.HeadSHA}
 		}
 		h.Heads = append(page.Heads, h.Heads...) // The chunk is older than the heads read before it.
 		if events == 0 && read > 0 {
