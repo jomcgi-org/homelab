@@ -396,3 +396,5 @@ A problem that reached `main` or production and that review should have
 caught adds one rule to the `REVIEW.md` nearest the files whose change
 triggers it. `docs/agents/review.md` has the format, the limit and how rules
 are removed.
+
+For changed paths covered by [the state-machine registry](projects/state-machines.json), follow the [model review rule](docs/agents/reference.md#state-machines).
