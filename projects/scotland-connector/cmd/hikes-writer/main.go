@@ -156,7 +156,13 @@ func merge(data *snapshot, updates []walk) {
 			added++
 		}
 	}
-	log.Printf("catalogue: %d routes, %d updated, %d added, %d walks", len(updates), len(updates)-added, added, len(data.Walks))
+	withSummits := 0
+	for _, w := range data.Walks {
+		if w.SummitNames != nil && len(*w.SummitNames) > 0 {
+			withSummits++
+		}
+	}
+	log.Printf("catalogue: %d routes, %d updated, %d added, %d walks, %d with summit names", len(updates), len(updates)-added, added, len(data.Walks), withSummits)
 }
 
 func run(mode string) error {
