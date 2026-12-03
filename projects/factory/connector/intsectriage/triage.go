@@ -580,14 +580,25 @@ func UnavailableComment(reason string) string {
 }
 
 // FailedComment records a run whose session failed and the issues that were
-// pending. reason is one of this package's fixed texts.
+// pending. reason is one of this package's fixed texts. With no pending
+// issues (the model did not run), the next run starts the model again.
 func FailedComment(reason string, pending []int64) string {
+	if len(pending) == 0 {
+		return fmt.Sprintf("%sstatus=failed\n\nThe run triaged nothing: %s. The next run starts the model again.\n", runMarker, reason)
+	}
 	ids := make([]string, len(pending))
 	for i, id := range pending {
 		ids[i] = strconv.FormatInt(id, 10)
 	}
 	return fmt.Sprintf("%sstatus=failed issues=%s\n\nThe run triaged nothing: %s. The model starts again for these issues after %d hours, or when another issue changes.\n",
 		runMarker, strings.Join(ids, ","), reason, int(retryAfter.Hours()))
+}
+
+// FailedReason is the reason text of a FailedComment body.
+func FailedReason(body string) string {
+	_, rest, _ := strings.Cut(body, "\n\nThe run triaged nothing: ")
+	reason, _, _ := strings.Cut(rest, ".")
+	return reason
 }
 
 // ParseRun reads the status and the recorded pending issues from the first

@@ -90,6 +90,11 @@ type fakeKagent struct {
 	prompt    string
 	sessions  []string
 	deleted   []string
+	// refuse is how many sends kagent does not accept; -1 is every send.
+	refuse int
+	// sendErr, when set, replaces kagent.ErrPlacementWait for a refusal.
+	sendErr error
+	sends   []kagent.Message
 }
 
 func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id string) (*kagent.Session, error) {
@@ -103,6 +108,16 @@ func (k *fakeKagent) DeleteSession(_ context.Context, id string) (*kagent.Sessio
 }
 
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+	k.sends = append(k.sends, msg)
+	if k.refuse != 0 {
+		if k.refuse > 0 {
+			k.refuse--
+		}
+		if k.sendErr != nil {
+			return nil, k.sendErr
+		}
+		return nil, fmt.Errorf("%w: retry after the session becomes available", kagent.ErrPlacementWait)
+	}
 	k.prompt = msg.Parts[0].Text
 	return &kagent.Task{ID: "t1", ContextID: msg.ContextID}, nil
 }
@@ -414,5 +429,73 @@ func TestAFailedTaskShowsItsStatusMessage(t *testing.T) {
 	if len(tr.posted) != 1 || !strings.Contains(tr.posted[0], "    status message: Claude execution failed\n") ||
 		!strings.Contains(tr.posted[0], "    state: failed\n") {
 		t.Errorf("posted %q", tr.posted)
+	}
+}
+
+// stepClock advances one minute on each read.
+func stepClock() func() time.Time {
+	now := time.Date(2026, 12, 3, 22, 5, 0, 0, time.UTC)
+	return func() time.Time {
+		now = now.Add(time.Minute)
+		return now
+	}
+}
+
+func sessionRun(k *fakeKagent, now func() time.Time) SessionRun {
+	return SessionRun{
+		Sessions: k, Tasks: k, Agent: kagent.AgentRef{Namespace: "factory-intsec", Name: "intsec-triage"},
+		Kind: "triage", RunID: "r1", Deadline: now().Add(2 * time.Hour), Poll: time.Millisecond, Now: now,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+}
+
+func TestANotAcceptedSendIsSentAgain(t *testing.T) {
+	k := &fakeKagent{answer: "done", refuse: 3}
+	answer, failure := sessionRun(k, stepClock()).Run(context.Background(), "p")
+	if failure != "" || answer != "done" || len(k.sends) != 4 {
+		t.Fatalf("answer %q failure %q sends %d", answer, failure, len(k.sends))
+	}
+	for _, m := range k.sends[1:] {
+		if m.MessageID != k.sends[0].MessageID || m.ContextID != k.sends[0].ContextID {
+			t.Fatalf("resend changed the message: %+v", m)
+		}
+	}
+}
+
+func TestASendThatIsNeverAcceptedGivesUp(t *testing.T) {
+	k := &fakeKagent{refuse: -1}
+	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "p")
+	if failure != "kagent did not accept the triage message" || !NotAccepted("triage", failure) {
+		t.Fatalf("failure %q", failure)
+	}
+	// One minute per clock read: the retries stop at sendWait.
+	if n := len(k.sends); n < 2 || n > int(sendWait/time.Minute) {
+		t.Fatalf("sends %d", n)
+	}
+	if len(k.deleted) != 1 {
+		t.Fatalf("deleted %v", k.deleted)
+	}
+}
+
+func TestOtherSendErrorsAreNotRetried(t *testing.T) {
+	k := &fakeKagent{refuse: -1, sendErr: kagent.ErrRejected}
+	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "p")
+	if failure != "kagent did not accept the triage message" || len(k.sends) != 1 {
+		t.Fatalf("failure %q sends %d", failure, len(k.sends))
+	}
+}
+
+func TestNotAcceptedNamesOnlyFailuresBeforeTheModelRan(t *testing.T) {
+	for failure, want := range map[string]bool{
+		"kagent did not create the session":               true,
+		"the session does not belong to the triage Agent": true,
+		"kagent did not accept the triage message":        true,
+		"kagent did not accept the audit message":         false,
+		"the run passed its timeout":                      false,
+		"the job stopped before the run ended":            false,
+	} {
+		if NotAccepted("triage", failure) != want {
+			t.Errorf("%q: want %v", failure, want)
+		}
 	}
 }

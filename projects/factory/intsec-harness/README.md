@@ -174,6 +174,9 @@ flowchart LR
 - **Backoff.** A failed session records the pending issue IDs in its run
   comment. For 24 hours, later runs do not start the model when every
   pending issue is in that record. A new pending issue starts it at once.
+  A failure before kagent accepts the message has no backoff: the model did
+  not run. While kagent does not accept the message (the session is not yet
+  available), the job sends it again every poll for at most 10 minutes.
 - **Sandbox.** The Agent shares the audit's namespace, model and broker
   entry, with its own WorkerPool and Harness. Its only egress is github.com,
   with no credential. It holds no Semgrep, itsaplan or GitHub key.

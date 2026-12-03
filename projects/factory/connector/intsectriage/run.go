@@ -147,7 +147,9 @@ func (j *Job) Run(ctx context.Context) error {
 		j.Log.InfoContext(ctx, "intsec-triage: no INTSEC issue changed; the model did not run", "skipped", skipped)
 		return nil
 	}
-	if last != nil && last.status == "failed" && last.recent(j.Now()) && last.covers(pending) {
+	// A session that kagent never accepted did not run the model: no backoff.
+	if last != nil && last.status == "failed" && last.recent(j.Now()) && last.covers(pending) &&
+		!intsecaudit.NotAccepted("triage", FailedReason(last.body)) {
 		j.Log.InfoContext(ctx, "intsec-triage: the last session failed for the same issues; the model did not run",
 			"changed", len(pending), "retry_after", last.at.Add(retryAfter))
 		return nil
@@ -178,9 +180,12 @@ func (j *Job) Run(ctx context.Context) error {
 	if failure != "" {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		ids := make([]int64, len(pending))
-		for i, f := range pending {
-			ids[i] = f.IssueID
+		// Only a session that ran the model blocks the same issues.
+		var ids []int64
+		if !intsecaudit.NotAccepted("triage", failure) {
+			for _, f := range pending {
+				ids = append(ids, f.IssueID)
+			}
 		}
 		if err := j.Tracker.Comment(cctx, parent, FailedComment(failure, ids)); err != nil {
 			j.Log.WarnContext(ctx, "intsec-triage failure comment", "error", err)

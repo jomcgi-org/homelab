@@ -279,8 +279,26 @@ func (s SessionRun) Run(ctx context.Context, prompt string) (string, string) {
 	return answer, failure
 }
 
+// sendWait caps how long RunTask resends a message that kagent did not
+// accept, for example while a fresh session is not yet available.
+const sendWait = 10 * time.Minute
+
+// NotAccepted is true when failure is a RunTask failure text from before
+// kagent accepted the message: the model never ran.
+func NotAccepted(kind, failure string) bool {
+	switch failure {
+	case "kagent did not create the session",
+		"the session does not belong to the " + kind + " Agent",
+		"kagent did not accept the " + kind + " message":
+		return true
+	}
+	return false
+}
+
 // RunTask is Run, and also returns the last task it read: nil when kagent
 // gave none. A failure comment uses it to show the session's last events.
+// A send that kagent did not accept (kagent.ErrNotAccepted) is sent again
+// after Poll, for at most sendWait and never past Deadline.
 func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string, *kagent.Task) {
 	ref := s.Agent
 	name := "intsec-" + s.Kind
@@ -301,15 +319,34 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 			s.Log.WarnContext(ctx, name+" delete session", "session", sess.ID, "error", err)
 		}
 	}()
-	task, err := s.Tasks.Send(ctx, ref, kagent.Message{
+	msg := kagent.Message{
 		MessageID: id,
 		ContextID: sess.ContextID,
 		Parts:     []kagent.Part{{Text: prompt}},
 		Metadata:  map[string]any{"factory.jomcgi.dev/" + name + "-run": s.RunID},
-	})
-	if err != nil || task == nil || task.ID == "" {
-		s.Log.WarnContext(ctx, name+" send", "error", err)
-		return "", "kagent did not accept the " + s.Kind + " message", nil
+	}
+	sendBy := s.Now().Add(sendWait)
+	if s.Deadline.Before(sendBy) {
+		sendBy = s.Deadline
+	}
+	var task *kagent.Task
+	for {
+		task, err = s.Tasks.Send(ctx, ref, msg)
+		if err == nil && task != nil && task.ID != "" {
+			break
+		}
+		// kagent dispatched nothing, so the same message may be sent again.
+		if !errors.Is(err, kagent.ErrNotAccepted) || !s.Now().Before(sendBy) {
+			s.Log.WarnContext(ctx, name+" send", "error", err)
+			return "", "kagent did not accept the " + s.Kind + " message", nil
+		}
+		s.Log.InfoContext(ctx, name+" send not accepted; retrying", "error", err)
+		select {
+		case <-ctx.Done():
+			s.Log.WarnContext(ctx, name+" send", "error", ctx.Err())
+			return "", "kagent did not accept the " + s.Kind + " message", nil
+		case <-time.After(s.Poll):
+		}
 	}
 	var last *kagent.Task
 	for {
