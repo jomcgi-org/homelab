@@ -173,3 +173,59 @@ func TestSemgrepConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestArbiterIsOffByDefaultAndTakesDefaults(t *testing.T) {
+	c, err := Parse([]byte(sample))
+	if err != nil || c.Arbiter != nil {
+		t.Fatalf("arbiter = %+v, %v", c.Arbiter, err)
+	}
+	c, err = Parse([]byte(sample + "arbiter: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.Arbiter
+	if a.Enabled || a.KagentNamespace != "factory-arbiter" || a.KagentAgent != "arbiter" ||
+		time.Duration(a.Timeout) != 15*time.Minute || time.Duration(a.VetoWindow) != 24*time.Hour ||
+		a.OverturnThreshold != 2 || a.OverturnWindow != 10 || len(a.ProposerLogins)+len(a.ProposerBranchPrefixes)+len(a.ProposerIssueAuthors) != 0 {
+		t.Fatalf("arbiter defaults = %+v", a)
+	}
+	c, err = Parse([]byte(sample + `arbiter:
+  enabled: true
+  kagentNamespace: judges
+  kagentAgent: second
+  timeout: 5m
+  vetoWindow: 48h
+  overturnThreshold: 3
+  overturnWindow: 20
+  proposerLogins: ["fable[bot]"]
+  proposerBranchPrefixes: [fable/]
+  proposerIssueAuthors: [fable]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = c.Arbiter
+	if !a.Enabled || a.KagentNamespace != "judges" || a.KagentAgent != "second" || time.Duration(a.Timeout) != 5*time.Minute ||
+		time.Duration(a.VetoWindow) != 48*time.Hour || a.OverturnThreshold != 3 || a.OverturnWindow != 20 ||
+		strings.Join(a.ProposerLogins, ",") != "fable[bot]" || strings.Join(a.ProposerBranchPrefixes, ",") != "fable/" ||
+		strings.Join(a.ProposerIssueAuthors, ",") != "fable" {
+		t.Fatalf("arbiter = %+v", a)
+	}
+}
+
+func TestArbiterRejectsBadSettings(t *testing.T) {
+	for name, block := range map[string]string{
+		"enabled with no proposer": "arbiter: {enabled: true}\n",
+		"unknown key":              "arbiter: {enabled: true, veto: 24h}\n",
+		"negative window":          "arbiter: {vetoWindow: -1h}\n",
+		"negative timeout":         "arbiter: {timeout: -1m}\n",
+		"threshold over window":    "arbiter: {overturnThreshold: 11}\n",
+		"negative threshold":       "arbiter: {overturnThreshold: -1}\n",
+		"empty proposer":           "arbiter: {proposerLogins: [\" \"]}\n",
+		"the binding's own agent":  "arbiter: {kagentNamespace: factory-review, kagentAgent: reviewer}\n",
+	} {
+		if _, err := Parse([]byte(sample + block)); err == nil {
+			t.Errorf("%s: accepted %q", name, block)
+		}
+	}
+}

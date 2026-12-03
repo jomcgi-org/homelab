@@ -802,6 +802,8 @@ func (e *Engine) mirror(ctx context.Context, b *Binding, pr github.PullRequest, 
 		}
 		body = clip(body, maxComment-1000) + commentFooter(pr.HeadSHA, e.cfg.CheckName, url)
 	}
+	// Observe only: the arbiter's fixed names, added to the comment alone.
+	body = e.withArbiterBlock(b, pr, body)
 	if cur != nil && cur.Body == body {
 		return true
 	}

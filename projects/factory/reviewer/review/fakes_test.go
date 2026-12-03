@@ -1100,16 +1100,21 @@ func (f *fakeGitHub) ownComments(number int) []github.Comment {
 // when its content differs. A message naming a context opens its task in
 // that session, which must exist for the same agent.
 type fakeKagent struct {
-	mu         sync.Mutex
-	tasks      map[string]*fakeTask
-	initial    map[string]string          // message ID -> task ID
-	texts      map[string]string          // message ID -> first text sent
-	gone       map[string]bool            // context IDs whose sessions were deleted
-	created    map[string]kagent.AgentRef // Sessions prepared before their first task.
-	sends      []kagent.Message
-	executions int
-	nextTaskID int // Expired tasks must never have their IDs reused.
-	cancels    []string
+	// arbiter answers a message whose ID ends in "/arbiter" at once, in
+	// arbiterState (completed when empty); arbiterErr refuses its send.
+	arbiter      string
+	arbiterState string
+	arbiterErr   error
+	mu           sync.Mutex
+	tasks        map[string]*fakeTask
+	initial      map[string]string          // message ID -> task ID
+	texts        map[string]string          // message ID -> first text sent
+	gone         map[string]bool            // context IDs whose sessions were deleted
+	created      map[string]kagent.AgentRef // Sessions prepared before their first task.
+	sends        []kagent.Message
+	executions   int
+	nextTaskID   int // Expired tasks must never have their IDs reused.
+	cancels      []string
 	// cancelErr fails cancellations, leaving the task running.
 	cancelErr error
 	rejected  int
@@ -1194,6 +1199,9 @@ func (k *fakeKagent) Send(_ context.Context, agent kagent.AgentRef, msg kagent.M
 
 func (k *fakeKagent) send(agent kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	k.sends = append(k.sends, msg)
+	if strings.HasSuffix(msg.MessageID, "/arbiter") && k.arbiterErr != nil {
+		return nil, k.arbiterErr
+	}
 	if len(k.sendErr) > 0 {
 		err := k.sendErr[0]
 		k.sendErr = k.sendErr[1:]
@@ -1228,6 +1236,15 @@ func (k *fakeKagent) send(agent kagent.AgentRef, msg kagent.Message) (*kagent.Ta
 	k.executions++
 	if k.onGoal != nil && strings.Contains(msg.MessageID, "/goal/") {
 		k.onGoal()
+	}
+	if strings.HasSuffix(msg.MessageID, "/arbiter") && k.arbiter != "" {
+		t := &k.tasks[id].task
+		reply := &kagent.Message{MessageID: id + "-reply", TaskID: id, Role: "ROLE_AGENT", Parts: []kagent.Part{{Text: k.arbiter}}}
+		state := kagent.StateCompleted
+		if k.arbiterState != "" {
+			state = k.arbiterState
+		}
+		t.History, t.Status = append(t.History, reply), kagent.TaskStatus{State: state, Message: reply}
 	}
 	goal := k.goal
 	if strings.Contains(msg.MessageID, "/goal/") && len(k.goalReplies) > 0 {
