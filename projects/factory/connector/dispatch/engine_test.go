@@ -30,6 +30,7 @@ type env struct {
 	t        *testing.T
 	ctx      context.Context
 	st       *store.Store
+	dsn      string
 	clk      *clock
 	its      *fakeItsaplan
 	kg       *fakeKagent
@@ -46,7 +47,8 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(pgtest.NewDB(t))
+	dsn := pgtest.NewDB(t)
+	st, err := store.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,7 @@ func newEnv(t *testing.T) *env {
 	// Outbox items come due on the engine's clock, not the database's.
 	st.Now = clk.Now
 	v := &env{
-		t: t, ctx: context.Background(), st: st, clk: clk, its: newFakeItsaplan(clk.Now), kg: newFakeKagent(clk.Now),
+		t: t, ctx: context.Background(), st: st, dsn: dsn, clk: clk, its: newFakeItsaplan(clk.Now), kg: newFakeKagent(clk.Now),
 		m: metrics.New(nil), snapshot: metrics.NewDispatchSnapshot(),
 	}
 	v.cfg = dispatch.Config{

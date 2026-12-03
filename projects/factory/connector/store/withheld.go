@@ -71,24 +71,37 @@ func (s *Store) UnseenIssueKeys(ctx context.Context, project string, seen []stri
 	return keys, rows.Err()
 }
 
+// RecordedIssueKeys lists every recorded key of project, in any state,
+// that is not in seen.
+func (s *Store) RecordedIssueKeys(ctx context.Context, project string, seen []string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT issue_key FROM factory_private.issue_withheld
+		WHERE starts_with(issue_key, $1 || '-') AND NOT issue_key = ANY ($2::text[])
+		ORDER BY issue_key`, project, pq.Array(seen))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
 // WithholdAbsentIssues withholds keys that are on neither the board nor the
-// archive, such as an issue moved to another project (reason "absent").
+// archive, such as an issue moved to another project or deleted (reason
+// "absent"), whether they were published, archived or withheld before.
 func (s *Store) WithholdAbsentIssues(ctx context.Context, tx *sql.Tx, keys []string) error {
 	if len(keys) == 0 {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `
 		UPDATE factory_private.issue_withheld SET withheld = true, reason = 'absent', changed_at = $2
-		WHERE issue_key = ANY ($1::text[]) AND NOT withheld`, pq.Array(keys), s.now())
+		WHERE issue_key = ANY ($1::text[]) AND (NOT withheld OR reason <> 'absent')`, pq.Array(keys), s.now())
 	return err
-}
-
-// RedactStalePlannerSnapshots redacts up to batch planner snapshots again
-// whose issues' withheld flags changed, and returns how many. It runs
-// outside the writer's transaction: each call is its own short
-// transaction, and concurrent calls skip each other's rows.
-func (s *Store) RedactStalePlannerSnapshots(ctx context.Context, batch int) (int, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT public.factory_reader_redact_stale($1)`, batch).Scan(&n)
-	return n, err
 }
