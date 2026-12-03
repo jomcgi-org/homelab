@@ -38,7 +38,11 @@ spec:
       app.kubernetes.io/instance: external-secrets
       app.kubernetes.io/name: external-secrets-webhook
   ingress:
-    - fromEntities: [kube-apiserver]
+    # All three nodes run the API server. A call from another node's API
+    # server arrives as remote-node (or host on the same node), not as
+    # kube-apiserver; with only kube-apiserver every admission call timed out
+    # (2026-12-03). cert-manager, CNPG and Kargo webhooks allow the same set.
+    - fromEntities: [kube-apiserver, host, remote-node]
       toPorts:
         - ports:
             - port: "10250"

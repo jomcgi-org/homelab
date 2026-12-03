@@ -71,7 +71,8 @@ RoleBindings; the Role admission rule does not replace that authorization.
 The built-in view/edit/admin roles receive no aggregated ESO permissions.
 
 Cilium allows ESO egress only to the API server (TCP 443/6443) and webhook
-ingress only from the API server (TCP 10250). The cluster baseline supplies
+ingress only from the API server (TCP 10250), which on this cluster arrives
+as `kube-apiserver`, `host` or `remote-node`. The cluster baseline supplies
 DNS to CoreDNS. This chart gives no internet egress; each consumer's chart
 adds the egress its generator needs, to the controller only.
 
