@@ -806,13 +806,24 @@ INSERT INTO planner_tracker_attempt (run_id, fingerprint, operation, resource, w
 `
 
 // setWithheld records, as the connector does on a board read, the
-// storyboard's publish rule for a HOME issue with these labels.
+// storyboard's publish rule for a HOME issue with these labels, and then
+// redacts the stale planner snapshots.
 func setWithheld(t *testing.T, owner *sql.DB, key string, issueID int, labels []string) {
 	t.Helper()
 	withheld, reason := publishrule.Withheld("HOME", labels)
 	if _, err := owner.Exec(`INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld, reason)
  VALUES ($1, $2, $3, $4)
  ON CONFLICT (issue_key) DO UPDATE SET withheld = EXCLUDED.withheld, reason = EXCLUDED.reason`, key, issueID, withheld, reason); err != nil {
+		t.Fatal(err)
+	}
+	redactStale(t, owner)
+}
+
+// redactStale redacts every stale planner snapshot, as the connector's
+// sweep does after it records flags.
+func redactStale(t *testing.T, owner *sql.DB) {
+	t.Helper()
+	if _, err := owner.Exec(`SELECT public.factory_reader_redact_stale(1000)`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -907,9 +918,17 @@ func TestWithheldFlagFollowsTheStoryboard(t *testing.T) {
 	if _, err := owner.Exec(`DELETE FROM factory_private.issue_withheld`); err != nil {
 		t.Fatal(err)
 	}
+	redactStale(t, owner)
 	visible(1)
 	if got := count(`SELECT count(*) FROM work_item WHERE issue_key = 'HUB-3'`); got != 0 {
 		t.Errorf("HUB-3 with no flag is readable")
+	}
+	// A published flag never unhides an INTSEC or HUB key.
+	if _, err := owner.Exec(`INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld) VALUES ('HUB-3', 30, false)`); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(`SELECT count(*) FROM work_item WHERE issue_key = 'HUB-3'`); got != 0 {
+		t.Errorf("HUB-3 with a published flag is readable")
 	}
 	// A recorded flag withholds a HOME issue whatever its key.
 	setWithheld(t, owner, "HOME-50", 50, []string{"Private"})

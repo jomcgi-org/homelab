@@ -39,41 +39,53 @@ CREATE TABLE factory_private.issue_withheld (
 );
 CREATE INDEX issue_withheld_issue_id ON factory_private.issue_withheld (issue_id);
 
--- An issue is embargoed when its recorded flag withholds it. With no flag,
--- an INTSEC or HUB key is embargoed and any other key is not. Only
--- HOME-1163's owner-run helpers call it; a reader may not.
+-- An issue is embargoed when its recorded flag withholds it, and an INTSEC
+-- or HUB key always is: a recorded flag can withhold an issue, never
+-- publish one of those. Only HOME-1163's owner-run helpers call it; a
+-- reader may not.
 CREATE OR REPLACE FUNCTION public.factory_reader_embargoed(issue_key text) RETURNS boolean
     LANGUAGE sql STABLE PARALLEL SAFE
-    AS $$ SELECT coalesce(
-        (SELECT w.withheld FROM factory_private.issue_withheld AS w WHERE w.issue_key = upper($1)),
-        upper($1) ~ '^(INTSEC|HUB)-',
-        false) $$;
+    AS $$ SELECT coalesce(upper($1) ~ '^(INTSEC|HUB)-', false)
+        OR coalesce((SELECT w.withheld FROM factory_private.issue_withheld AS w WHERE w.issue_key = upper($1)), false) $$;
 REVOKE ALL ON FUNCTION public.factory_reader_embargoed(text) FROM PUBLIC;
 
--- The issue keys a text names. A key may follow a JSON escape, such as \n
--- in a snapshot's text, or a hyphen, such as in a branch name.
+-- The issue keys a text names, in upper case. A key may follow a JSON
+-- escape, such as \n in a snapshot's text, or a hyphen, such as in a
+-- branch name.
 CREATE FUNCTION public.factory_reader_issue_keys(body text) RETURNS text[]
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path = pg_catalog, pg_temp
     AS $$ SELECT ARRAY(SELECT DISTINCT upper(m[2]) FROM regexp_matches(coalesce($1, ''),
         '(^|[^A-Za-z0-9]|\\[nrtbf]|\\u[0-9A-Fa-f]{4})([A-Za-z][A-Za-z0-9]*-[0-9]+)(?![0-9])', 'g') AS m) $$;
+REVOKE ALL ON FUNCTION public.factory_reader_issue_keys(text) FROM PUBLIC;
 
 -- A planner run's triage snapshot lists its batch (Board), the work items
 -- it reviews (Delivery, PRs), every open HOME issue (Index) and Joe's
 -- decisions; its input snapshot (HOME-40) lists outlier issues. The full
 -- snapshots, which the connector sends to the agent and reads its actions
--- against, are kept here. planner_run keeps copies without the entries
--- that name a hidden issue, made again when a flag changes, and
+-- against, are kept here with every key they name (keys). planner_run
+-- keeps copies without the entries that name a hidden issue, and
 -- named_keys: the run's batch keys and every key its copies still name.
 -- HOME-40 adds input_snapshot in a migration that sorts after this one,
 -- so the trigger reads and writes it by name, never by column.
+--
+-- A flag change only marks the snapshots that name the key stale (exact
+-- keys, through the GIN index). The connector redacts them again after its
+-- write commits, in small batches (factory_reader_redact_stale), never in
+-- its writer transaction. Until then a run that names a key hidden since
+-- its copy was made is hidden on each read (named_keys), and a run whose
+-- key was published since lacks that key's entries: both fail closed.
 ALTER TABLE public.planner_run ADD COLUMN named_keys text[];
 
 CREATE TABLE factory_private.planner_snapshot (
-    run_id text PRIMARY KEY,
+    run_id text PRIMARY KEY REFERENCES public.planner_run (run_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
     triage jsonb,
-    input jsonb
+    input jsonb,
+    keys text[] NOT NULL DEFAULT '{}',
+    stale boolean NOT NULL DEFAULT false
 );
+CREATE INDEX planner_snapshot_keys ON factory_private.planner_snapshot USING gin (keys);
+CREATE INDEX planner_snapshot_stale ON factory_private.planner_snapshot (run_id) WHERE stale;
 
 -- A JSON value without the array entries that name a hidden issue
 -- (factory_reader_key_hidden). An object entry is redacted first and kept
@@ -95,11 +107,13 @@ BEGIN
         ELSE body END;
 END
 $fn$;
+REVOKE ALL ON FUNCTION public.factory_reader_redact(jsonb) FROM PUBLIC;
 
 -- A written snapshot is the full one: it goes to factory_private, and the
 -- row keeps the redacted copy. Any other update skips the work, except a
--- refresh after a flag change (factory.reredact), which redacts again from
--- the full copy.
+-- redaction of a stale copy (factory.reredact), which starts from the full
+-- copy. The connector writes each snapshot once, while it is NULL
+-- (dispatch/planner_runs.go), so a write always differs from the old value.
 CREATE FUNCTION public.factory_reader_planner_run_keys() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
     AS $fn$
@@ -127,10 +141,6 @@ BEGIN
     IF input_written OR NOT stored THEN
         full_input := nullif(new_row->'input_snapshot', 'null');
     END IF;
-    IF triage_written OR input_written OR NOT stored THEN
-        INSERT INTO factory_private.planner_snapshot (run_id, triage, input) VALUES (NEW.run_id, full_triage, full_input)
-        ON CONFLICT (run_id) DO UPDATE SET triage = EXCLUDED.triage, input = EXCLUDED.input;
-    END IF;
     -- The batch: a hidden key here hides the whole run.
     IF jsonb_typeof(full_triage->'Board') = 'object' THEN
         keys := keys || ARRAY(SELECT jsonb_object_keys(full_triage->'Board'));
@@ -144,6 +154,10 @@ BEGIN
     triage_copy := public.factory_reader_redact(full_triage);
     input_copy := public.factory_reader_redact(full_input);
     keys := keys || public.factory_reader_issue_keys(coalesce(triage_copy::text, '') || ' ' || coalesce(input_copy::text, ''));
+    INSERT INTO factory_private.planner_snapshot (run_id, triage, input, keys, stale)
+    VALUES (NEW.run_id, full_triage, full_input,
+            public.factory_reader_issue_keys(coalesce(full_triage::text, '') || ' ' || coalesce(full_input::text, '')), false)
+    ON CONFLICT (run_id) DO UPDATE SET triage = EXCLUDED.triage, input = EXCLUDED.input, keys = EXCLUDED.keys, stale = false;
     NEW := jsonb_populate_record(NEW, jsonb_build_object(
         'triage_snapshot', triage_copy,
         'input_snapshot', input_copy,
@@ -155,32 +169,71 @@ $fn$;
 CREATE TRIGGER planner_run_named_keys BEFORE INSERT OR UPDATE ON public.planner_run
     FOR EACH ROW EXECUTE FUNCTION public.factory_reader_planner_run_keys();
 
--- A changed flag redacts again the copies whose full snapshot names the key.
-CREATE FUNCTION public.factory_reader_refresh_snapshots() RETURNS trigger
+-- A flag change marks stale the snapshots that name a key whose effective
+-- state changed (factory_reader_embargoed: an INTSEC or HUB key is always
+-- withheld). A change of reason or issue ID, or a first published row,
+-- marks nothing.
+CREATE FUNCTION public.factory_reader_mark_stale() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
     AS $fn$
+DECLARE
+    changed text[];
 BEGIN
-    PERFORM set_config('factory.reredact', 'on', true);
-    UPDATE public.planner_run AS p SET named_keys = p.named_keys
-    FROM factory_private.planner_snapshot AS s
-    WHERE s.run_id = p.run_id
-      AND EXISTS (SELECT 1 FROM changed AS c
-                  WHERE position(c.issue_key IN upper(coalesce(s.triage::text, '') || coalesce(s.input::text, ''))) > 0);
-    PERFORM set_config('factory.reredact', 'off', true);
+    IF TG_OP = 'INSERT' THEN
+        SELECT array_agg(n.issue_key) INTO changed FROM new_rows AS n
+        WHERE n.withheld AND n.issue_key !~ '^(INTSEC|HUB)-';
+    ELSIF TG_OP = 'DELETE' THEN
+        SELECT array_agg(o.issue_key) INTO changed FROM old_rows AS o
+        WHERE o.withheld AND o.issue_key !~ '^(INTSEC|HUB)-';
+    ELSE
+        SELECT array_agg(coalesce(n.issue_key, o.issue_key)) INTO changed
+        FROM new_rows AS n FULL JOIN old_rows AS o ON o.issue_key = n.issue_key
+        WHERE coalesce(n.withheld, false) IS DISTINCT FROM coalesce(o.withheld, false)
+          AND coalesce(n.issue_key, o.issue_key) !~ '^(INTSEC|HUB)-';
+    END IF;
+    IF changed IS NOT NULL THEN
+        UPDATE factory_private.planner_snapshot SET stale = true WHERE keys && changed AND NOT stale;
+    END IF;
     RETURN NULL;
 END
 $fn$;
+REVOKE ALL ON FUNCTION public.factory_reader_mark_stale() FROM PUBLIC;
 CREATE TRIGGER issue_withheld_inserted AFTER INSERT ON factory_private.issue_withheld
-    REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION public.factory_reader_refresh_snapshots();
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.factory_reader_mark_stale();
 CREATE TRIGGER issue_withheld_updated AFTER UPDATE ON factory_private.issue_withheld
-    REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION public.factory_reader_refresh_snapshots();
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.factory_reader_mark_stale();
 CREATE TRIGGER issue_withheld_deleted AFTER DELETE ON factory_private.issue_withheld
-    REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION public.factory_reader_refresh_snapshots();
+    REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.factory_reader_mark_stale();
 
--- Existing planner runs, once: every row gets its full copy and named_keys.
-SELECT set_config('factory.reredact', 'on', true);
-UPDATE public.planner_run SET named_keys = named_keys;
-SELECT set_config('factory.reredact', 'off', true);
+-- Redacts up to batch stale copies again and returns how many. The
+-- connector calls it after its flag write commits (dispatch/deferred.go);
+-- concurrent callers skip each other's rows.
+CREATE FUNCTION public.factory_reader_redact_stale(batch integer) RETURNS integer
+    LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+    AS $fn$
+DECLARE
+    done integer;
+BEGIN
+    PERFORM set_config('factory.reredact', 'on', true);
+    WITH picked AS (
+        SELECT s.run_id FROM factory_private.planner_snapshot AS s
+        WHERE s.stale ORDER BY s.run_id LIMIT batch FOR UPDATE SKIP LOCKED)
+    UPDATE public.planner_run AS p SET named_keys = p.named_keys FROM picked WHERE p.run_id = picked.run_id;
+    GET DIAGNOSTICS done = ROW_COUNT;
+    PERFORM set_config('factory.reredact', 'off', true);
+    RETURN done;
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.factory_reader_redact_stale(integer) FROM PUBLIC;
+
+-- Existing planner runs: their full copies, all stale. Until the connector
+-- redacts them, named_keys is NULL, so no reader sees them, and the
+-- migration does no redaction in its transaction.
+INSERT INTO factory_private.planner_snapshot (run_id, triage, input, keys, stale)
+SELECT p.run_id, nullif(to_jsonb(p)->'triage_snapshot', 'null'), nullif(to_jsonb(p)->'input_snapshot', 'null'),
+       public.factory_reader_issue_keys(coalesce((to_jsonb(p)->'triage_snapshot')::text, '') || ' ' || coalesce((to_jsonb(p)->'input_snapshot')::text, '')),
+       true
+FROM public.planner_run AS p;
 
 -- The planner runs a reader sees, as a set built once per statement, as
 -- HOME-1163's delivery-chain sets are. A run shows only when it names no
@@ -189,18 +242,20 @@ SELECT set_config('factory.reredact', 'off', true);
 -- connector has not processed (final_message), and its failure, if any, is
 -- one of the connector's own messages, never a kagent task's error text. A
 -- new failure message stays hidden until it is listed here. A run with no
--- named_keys (not yet written by the trigger) is hidden. Each distinct key
--- is tested once. It returns planner run IDs only.
+-- named_keys (not redacted yet) is hidden. Each distinct key is tested
+-- once: both CTEs are materialized, so the planner cannot test keys per
+-- row. It returns planner run IDs only.
 CREATE FUNCTION public.factory_reader_visible_planner_runs() RETURNS SETOF text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
     AS $$
-    WITH hidden AS (
-        SELECT k.key FROM (SELECT DISTINCT upper(n) AS key FROM public.planner_run AS p, unnest(p.named_keys) AS n) AS k
-        WHERE public.factory_reader_key_hidden(k.key))
+    WITH named AS MATERIALIZED (
+        SELECT DISTINCT upper(n) AS key FROM public.planner_run AS p, unnest(p.named_keys) AS n),
+    hidden AS MATERIALIZED (
+        SELECT named.key FROM named WHERE public.factory_reader_key_hidden(named.key))
     SELECT p.run_id FROM public.planner_run AS p
     WHERE p.named_keys IS NOT NULL AND p.final_message IS NULL
       AND (p.failure IS NULL OR p.failure ~ '^(planner run timed out|itsaplan run is no longer active|triage snapshot credential refusal limit|send outcome unknown|kagent did not accept the planner message|kagent agent [a-z0-9.-]+/[a-z0-9.-]+ not found|kagent rejected the planner message|planner task is gone|planner returned no final message)$')
-      AND NOT EXISTS (SELECT 1 FROM unnest(p.named_keys) AS n JOIN hidden AS h ON h.key = upper(n))
+      AND NOT EXISTS (SELECT 1 FROM unnest(p.named_keys) AS n JOIN hidden ON hidden.key = upper(n))
     $$;
 REVOKE ALL ON FUNCTION public.factory_reader_visible_planner_runs() FROM PUBLIC;
 

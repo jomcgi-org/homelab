@@ -471,8 +471,10 @@ func TestReadableColumnsAreReviewed(t *testing.T) {
 
 // scaleSeed is a factory-db of today's size and more: 5,000 work items (one
 // in fifty INTSEC), 15,000 runs, 30,000 attempts (one in ten with an error
-// that names version strings), 30,000 Codex calls with usage, and a PR per
-// work item.
+// that names version strings), 30,000 Codex calls with usage, a PR per
+// work item, and (HOME-1169) 600 triage planner runs, each with an Index of
+// 588 open issues, one in sixty about INTSEC-50, and a proposal with a
+// GetIssue call per run.
 const scaleSeed = `
 INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project, kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
  VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
@@ -499,7 +501,31 @@ INSERT INTO codex_usage (call_id, response_id, input_tokens, cached_input_tokens
  SELECT id, 'r' || id, 100, 50, 10, 'gpt' FROM codex_call;
 INSERT INTO pull_request (id, work_item_id, number, node_id, head_sha, state, created_at, title)
  SELECT id, id, id, 'n' || id, 'h', 'merged', now(), 'feat: change ' || id FROM work_item;
-ANALYZE work_item, run, delivery_attempt, codex_call, codex_usage, pull_request, repo_binding;
+` + plannerScaleSeed + `
+ANALYZE work_item, run, delivery_attempt, codex_call, codex_usage, pull_request, repo_binding, planner_run, planner_tracker_attempt;
+`
+
+// plannerScaleSeed records 600 planner runs as the trigger leaves them
+// after redaction, with the trigger off: redacting each copy at insert
+// would make the seed slow. Each Index lists HOME-1 to HOME-600 but the
+// INTSEC work items' numbers.
+const plannerScaleSeed = `
+ALTER TABLE planner_run DISABLE TRIGGER planner_run_named_keys;
+INSERT INTO planner_schedule (name, namespace, ceiling, min_interval, cooldown, per_run) VALUES ('triage', 'homelab:triage', 'backlog', '1h', '1h', 5);
+INSERT INTO planner_run (run_id, schedule, started_at, finished_at, triage_snapshot, named_keys)
+ SELECT 'p' || g, 'triage', now() - make_interval(hours => g), now() - make_interval(hours => g),
+        jsonb_build_object('Index', (SELECT jsonb_agg(jsonb_build_array('HOME-' || k, 'title ' || k, 'Todo'))
+                                     FROM generate_series(1, 600) AS k WHERE k % 50 <> 0),
+                           'Board', jsonb_build_object(CASE WHEN g % 60 = 0 THEN 'INTSEC-50' ELSE 'HOME-' || (1 + g % 49) END, '{}'::jsonb)),
+        ARRAY(SELECT 'HOME-' || k FROM generate_series(1, 600) AS k WHERE k % 50 <> 0)
+          || CASE WHEN g % 60 = 0 THEN 'INTSEC-50' ELSE 'HOME-' || (1 + g % 49) END
+ FROM generate_series(1, 600) AS g;
+INSERT INTO factory_private.planner_snapshot (run_id, triage, keys) SELECT run_id, triage_snapshot, named_keys FROM planner_run;
+ALTER TABLE planner_run ENABLE TRIGGER planner_run_named_keys;
+INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title)
+ SELECT 'p' || g, 'homelab:triage:fp' || g, 'backlog', 'HOME-' || (10000 + g), 'proposal' FROM generate_series(1, 600) AS g;
+INSERT INTO planner_tracker_attempt (run_id, fingerprint, operation, resource, writer_epoch)
+ SELECT 'p' || g, 'homelab:triage:fp' || g, 'GetIssue', g::text, 1 FROM generate_series(1, 600) AS g;
 `
 
 // TestFactoryReaderQueriesFinishWithinTheTimeout covers the row policies'
@@ -507,7 +533,8 @@ ANALYZE work_item, run, delivery_attempt, codex_call, codex_usage, pull_request,
 // and day aggregates an agent runs on run, delivery_attempt and
 // codex_usage finish within factory-observe's 10 s statement timeout. The
 // visibility sets are built once per statement; a per-row check took 35 s
-// for the run count. Measured on a loaded factory node: each under 2 s.
+// for the run count, and the planner set took 34 s before its CTEs were
+// materialized. Measured on a loaded factory node: each under 2 s.
 func TestFactoryReaderQueriesFinishWithinTheTimeout(t *testing.T) {
 	dsn := pgtest.NewDB(t)
 	owner, err := sql.Open("postgres", dsn)
@@ -532,6 +559,10 @@ func TestFactoryReaderQueriesFinishWithinTheTimeout(t *testing.T) {
 		`SELECT count(*) FROM delivery_attempt`: 29400,
 		`SELECT count(*) FROM codex_usage`:      29400,
 		`SELECT count(*) FROM work_item`:        4900,
+		// HOME-1169: not the 10 runs about INTSEC-50; and of the GetIssue
+		// calls, also not those for an INTSEC work item's issue ID.
+		`SELECT count(*) FROM planner_run`:                                                                             590,
+		`SELECT count(*) FROM planner_tracker_attempt`:                                                                 580,
 		`SELECT count(*) FROM (SELECT date_trunc('hour', created_at), count(*) FROM run GROUP BY 1) AS h`:              -1,
 		`SELECT count(*) FROM (SELECT date_trunc('day', finished_at), count(*) FROM delivery_attempt GROUP BY 1) AS d`: -1,
 		`SELECT count(*) FROM (SELECT date_trunc('day', c.started_at), sum(u.input_tokens), sum(u.cached_input_tokens)
@@ -643,5 +674,75 @@ func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
  WHERE c.relnamespace = 'factory_private'::regnamespace AND c.relkind = 'r' ORDER BY 1`)
 	if strings.Join(private, ",") != "issue_withheld,planner_snapshot" {
 		t.Errorf("factory_private tables = %v", private)
+	}
+}
+
+// TestAFlagChangeOnlyMarksSnapshotsStale covers the cost of a flag write
+// (HOME-1169): the connector writes flags in its writer transaction, so a
+// write must not redact planner history there. With 600 triage runs, each
+// naming 600 issues, a first published sync, a reason or issue ID change,
+// and a flag on a key no run names (HOME-1, a prefix of the named keys)
+// mark nothing; a flag on a named key marks the runs that name it, and
+// each statement takes well under a second. The connector then redacts
+// them in batches (factory_reader_redact_stale).
+func TestAFlagChangeOnlyMarksSnapshotsStale(t *testing.T) {
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+ALTER TABLE planner_run DISABLE TRIGGER planner_run_named_keys;
+INSERT INTO planner_schedule (name, namespace, ceiling, min_interval, cooldown, per_run) VALUES ('triage', 'homelab:triage', 'backlog', '1h', '1h', 5);
+INSERT INTO planner_run (run_id, schedule, started_at, finished_at, triage_snapshot, named_keys)
+ SELECT 'p' || g, 'triage', now(), now(),
+        jsonb_build_object('Index', (SELECT jsonb_agg(jsonb_build_array('HOME-' || k, 'title ' || k, 'Todo')) FROM generate_series(1000, 1599) AS k)),
+        ARRAY(SELECT 'HOME-' || k FROM generate_series(1000, 1599) AS k)
+ FROM generate_series(1, 600) AS g;
+INSERT INTO factory_private.planner_snapshot (run_id, triage, keys) SELECT run_id, triage_snapshot, named_keys FROM planner_run;
+ALTER TABLE planner_run ENABLE TRIGGER planner_run_named_keys;
+ANALYZE factory_private.planner_snapshot`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, query string
+		stale       int
+	}{
+		{"first sync, all published", `INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
+ SELECT 'HOME-' || k, k, false FROM generate_series(1, 1599) AS k`, 0},
+		{"reason only", `UPDATE factory_private.issue_withheld SET reason = 'archived'`, 0},
+		{"issue ID only", `UPDATE factory_private.issue_withheld SET issue_id = issue_id + 1`, 0},
+		{"flag on a key no run names", `UPDATE factory_private.issue_withheld SET withheld = true WHERE issue_key = 'HOME-1'`, 0},
+		{"flag on a named key", `UPDATE factory_private.issue_withheld SET withheld = true WHERE issue_key = 'HOME-1100'`, 600},
+	} {
+		start := time.Now()
+		if _, err := db.Exec(c.query); err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		took := time.Since(start)
+		t.Logf("%s: %s", c.what, took)
+		if took > time.Second {
+			t.Errorf("%s took %s", c.what, took)
+		}
+		var stale int
+		if err := db.QueryRow(`SELECT count(*) FROM factory_private.planner_snapshot WHERE stale`).Scan(&stale); err != nil || stale != c.stale {
+			t.Errorf("%s: %d stale snapshots, want %d: %v", c.what, stale, c.stale, err)
+		}
+	}
+	// One batch redacts ten runs from their full copies.
+	start := time.Now()
+	var done int
+	if err := db.QueryRow(`SELECT public.factory_reader_redact_stale(10)`).Scan(&done); err != nil || done != 10 {
+		t.Fatalf("redacted %d: %v", done, err)
+	}
+	t.Logf("redact 10 runs: %s", time.Since(start))
+	var named, copied, stale int
+	if err := db.QueryRow(`SELECT count(*) FILTER (WHERE 'HOME-1100' = ANY (p.named_keys)),
+ count(*) FILTER (WHERE p.triage_snapshot::text ~ 'HOME-1100'), count(*) FILTER (WHERE s.stale)
+ FROM planner_run AS p JOIN factory_private.planner_snapshot AS s ON s.run_id = p.run_id`).Scan(&named, &copied, &stale); err != nil {
+		t.Fatal(err)
+	}
+	if named != 590 || copied != 590 || stale != 590 {
+		t.Errorf("after one batch: %d runs name HOME-1100, %d copies hold it, %d stale; want 590 each", named, copied, stale)
 	}
 }

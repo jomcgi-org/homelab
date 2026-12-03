@@ -64,6 +64,11 @@ func (e *Engine) deferProject(ctx context.Context, b Binding) error {
 	if fatal(withheldErr) {
 		return withheldErr
 	}
+	// After the flag writes commit, outside the writer's transaction.
+	withheldErr = errors.Join(withheldErr, e.redactStalePlannerSnapshots(ctx))
+	if fatal(withheldErr) {
+		return withheldErr
+	}
 	if withheldErr != nil {
 		withheldErr = fmt.Errorf("withheld flags: %w", withheldErr)
 	}
@@ -121,6 +126,31 @@ func (e *Engine) enqueueDeferredStarts(ctx context.Context, b Binding, project *
 // archiveReadEvery bounds how long a label change on an archived issue
 // goes unseen.
 const archiveReadEvery = time.Hour
+
+// Redaction of stale planner snapshots runs in batches of redactBatch
+// runs, for at most redactBudget per sweep. A run with 600 open issues takes
+// 30 to 100 ms; the rest waits for the next sweep, and those runs fail
+// closed meanwhile (HOME-1169_withheld_issues.sql).
+const (
+	redactBatch  = 10
+	redactBudget = 3 * time.Second
+)
+
+// redactStalePlannerSnapshots redacts again the planner snapshots that name
+// an issue whose withheld flag changed (HOME-1169).
+func (e *Engine) redactStalePlannerSnapshots(ctx context.Context) error {
+	start := time.Now()
+	for time.Since(start) < redactBudget {
+		n, err := e.st.RedactStalePlannerSnapshots(ctx, redactBatch)
+		if err != nil {
+			return fmt.Errorf("redact planner snapshots: %w", err)
+		}
+		if n < redactBatch {
+			return nil
+		}
+	}
+	return nil
+}
 
 // recordWithheld keeps each issue's storyboard withheld flag current for
 // factory-db row security (HOME-1169) from the board read. The board's flags
