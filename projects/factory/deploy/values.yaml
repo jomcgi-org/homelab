@@ -890,6 +890,13 @@ ciKick:
 
 semgrepSync:
   enabled: true
+  # Dependabot alerts into INTSEC, deduped against Semgrep Supply Chain
+  # (HOME-1161). GitHub App factory-dependabot-sync, created by Joe on
+  # 2026-12-03 (Dependabot alerts read only); ESO mints its tokens.
+  dependabot:
+    enabled: true
+    appId: "6041884"
+    installationId: "188632660"
 
 # Joe approved the runbook revert action on 2026-11-29 (HOME-597).
 runbookRevert:
