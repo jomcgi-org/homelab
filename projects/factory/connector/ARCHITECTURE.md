@@ -576,8 +576,11 @@ for its issue. Before deleting a session its work item still records, the
 connector clears it from the work item, as operator recovery does. A run that
 resumes the work item then opens a new session with the issue brief.
 
-**Why.** Each session keeps a Substrate snapshot (about 340 MB, two
-Garage copies) until it is deleted, and kagent's idle TTL is 7 days. On
+**Why.** Each session keeps a Substrate snapshot (about 340 MB, one copy
+in the snapshot Garage) until it is deleted, and kagent's idle TTL is 7
+days. The snapshot Garage also expires a worker snapshot 1 to 2 days after
+its upload
+([snapshot store](../../home-cluster/README.md#snapshot-store)). On
 2026-11-16, 26 of 47 sessions were for done, stopped or replaced work
 (HOME-136). On 2026-12-02, sessions of work items waiting in review held
 40 GiB and filled a node to 86%. Joe chose an hour for both cases
