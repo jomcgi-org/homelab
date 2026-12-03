@@ -4,7 +4,9 @@ load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The private Codex+mandoline Harness image (HOME-530, HOME-652): the pinned
-# Codex harness plus Semgrep mandoline, shared by the reviewer and coders. Push
+# Codex harness plus Semgrep mandoline, shared by the reviewer and coders.
+# /usr/local/bin/mandoline is the read-write factory wrapper; the reviewer
+# image replaces it with the read-only one. Push
 # it only to a private package. The chart values reviewer.harnessImage and
 # repositories[].harnessImage select it; deploy values leave them empty until
 # the mandoline runner (HOME-529), its turn-on (HOME-531, HOME-653) and the
@@ -15,8 +17,9 @@ oci_image(
     name = "image",
     base = "@codex_harness_linux_amd64",
     tars = [
-        "//bazel/tools/mandoline:layer",
+        "//bazel/tools/mandoline:libexec_layer",
         "//projects/factory/mandoline/cmd/factory-mandoline:diff_layer",
+        "//projects/factory/mandoline/wrapper/cmd/mandoline:rw_layer",
     ],
     visibility = ["//projects/factory/reviewer/harness:__pkg__"],
 )

@@ -313,6 +313,10 @@ agents:
     # Egress grants (EgressPolicies rendered in the binding's namespace).
     # github-git: https://github.com with the broker-minted token injected as
     # Authorization: Basic.
+    # workers-ai: https://api.cloudflare.com with the Workers AI token
+    # injected as Authorization: Bearer, for Clef and Clairic run calls only
+    # (HOME-1458). Each agent opts in: add it to that agent's list. The
+    # binding's namespace needs its Substrate namespacePolicies entry.
     egress: [github-git]
     # invariant: HOME-489-1
     systemPrompt: |
@@ -1830,6 +1834,12 @@ planner:
 # broker.claude.modelAllowlist. No other actor may list `model`.
 intsecAudit:
   enabled: false
+  # The Workers AI route for the audit and triage Agents (HOME-1458): the
+  # token item, EgressPolicy workers-ai and a Role on that one Secret for
+  # Substrate's credential provider. Before the first enable, add `namespace`
+  # to Substrate's credentialProvider.namespacePolicies. The egress scan does
+  # not read these request bodies (ARCHITECTURE.md, "Workers AI").
+  workersAI: false
   namespace: factory-intsec
   name: intsec-audit
   model: claude-mythos-5-2

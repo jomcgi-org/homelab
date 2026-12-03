@@ -42,7 +42,7 @@ func main() {
 		exit = 2
 	} else {
 		req.Command = flags.Arg(0)
-		result = mandoline.Run(context.Background(), "/data/workspace", "/usr/local/bin/mandoline", auditOnly == "true", req)
+		result = mandoline.Run(context.Background(), "/data/workspace", "/usr/local/libexec/mandoline-bin", auditOnly == "true", req)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		os.Exit(1)
