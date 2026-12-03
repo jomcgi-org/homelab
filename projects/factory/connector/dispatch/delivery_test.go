@@ -4378,7 +4378,7 @@ func TestIssueReviewQueueMatchesCurrentRepositoryAndHead(t *testing.T) {
 	if unrelated, err := v.e.IssueReviewQueue(v.ctx, 999, source.URL, source.Client()); err != nil || unrelated != nil {
 		t.Fatalf("unrelated issue review = %+v, %v", unrelated, err)
 	}
-	for _, wantPosition := range []int{0, 3} {
+	for _, wantPosition := range []int{0, 3, 0, 3} {
 		complete.Store(wantPosition != 0)
 		got, err := v.e.IssueReviewQueue(v.ctx, 101, source.URL, source.Client())
 		if err != nil || got == nil || got.Phase != "queued" || got.Position != wantPosition || got.Head != "sha-1" {
