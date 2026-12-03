@@ -39,18 +39,24 @@ _REL_MD_LINK_RE = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
 # A fenced code block. Links inside one are illustrations, not references:
 # the (since harvested) static-docs-site ADR demonstrated link rewriting with
 # deliberately unresolvable example paths, and flagging those would be wrong.
-_FENCE_RE = re.compile(r"^\s*(```|~~~)", re.MULTILINE)
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def strip_code_fences(text: str) -> str:
     """Text with fenced code blocks removed, line count preserved for clarity."""
-    out, in_fence = [], False
+    out = []
+    fence = ""
     for line in text.splitlines():
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
+        match = _FENCE_RE.match(line)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip(" \t"):
+                fence = ""
             out.append("")
-            continue
-        out.append("" if in_fence else line)
+        elif match and (match[1][0] == "~" or "`" not in match[2]):
+            fence = match[1]
+            out.append("")
+        else:
+            out.append(line)
     return "\n".join(out)
 
 
@@ -200,12 +206,26 @@ def check_inline_paths(
     return violations
 
 
+# Retain these repository namespaces even after their last tracked file is removed.
+_DOCUMENT_PATH_ROOTS = {
+    ".claude",
+    ".factory",
+    ".github",
+    "bazel",
+    "docs",
+    "projects",
+    "tools",
+}
+
+
 def check(repo_root: pathlib.Path) -> list[str]:
     """Return human-readable violation lines; empty means every reference resolves."""
 
     violations: list[str] = []
     files = tracked_files(repo_root)
-    roots = {path.split("/", 1)[0] for path in files if "/" in path}
+    roots = _DOCUMENT_PATH_ROOTS | {
+        path.split("/", 1)[0] for path in files if "/" in path
+    }
     for rel_path in files:
         if not should_scan(rel_path):
             continue

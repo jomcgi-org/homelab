@@ -141,3 +141,28 @@ def test_inline_repository_paths(tmp_path):
         ".factory/goal-evidence/a.md",
     ):
         assert c.check_inline_paths(doc, text, {"projects"}, tmp_path) == []
+
+
+def test_only_compatible_fence_ends_example(tmp_path):
+    for marker in ("`", "~"):
+        other = "~" if marker == "`" else "`"
+        lines = [
+            marker * 4 + "md",
+            marker * 3,
+            other * 4,
+            marker * 4 + "text",
+            "`projects/example`",
+            marker * 5,
+            "`projects/missing`",
+        ]
+        assert c.check_inline_paths(
+            "a.md", "\n".join(lines), {"projects"}, tmp_path
+        ) == ["a.md:7: missing repository path: projects/missing"]
+
+
+def test_deleted_root_still_checked(tmp_path, monkeypatch):
+    monkeypatch.setattr(c, "tracked_files", lambda root: ["README.md"])
+    (tmp_path / "README.md").write_text("`tools/setup-local-tests.sh`")
+    assert c.check(tmp_path) == [
+        "README.md:1: missing repository path: tools/setup-local-tests.sh"
+    ]
