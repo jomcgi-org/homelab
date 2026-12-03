@@ -13,6 +13,12 @@ file = "projects/factory/connector/internal/reaper/lease.go"
 symbol = "TryLease"
 
 [[anchor]]
+name = "Acquire"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "leaseKey"
+
+[[anchor]]
 name = "AcquireFails"
 kind = "action"
 file = "projects/factory/connector/internal/reaper/lease.go"
@@ -23,6 +29,12 @@ name = "Unlock"
 kind = "action"
 file = "projects/factory/connector/internal/reaper/lease.go"
 symbol = "release"
+
+[[anchor]]
+name = "Unlock"
+kind = "action"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "leaseKey"
 
 [[anchor]]
 name = "Close"
@@ -53,6 +65,12 @@ name = "S2"
 kind = "assumption"
 file = "projects/factory/connector/internal/reaper/lease.go"
 symbol = "release"
+
+[[anchor]]
+name = "S2"
+kind = "assumption"
+file = "projects/factory/connector/internal/reaper/lease.go"
+symbol = "releaseTimeout"
 
 [[anchor]]
 name = "S3"
