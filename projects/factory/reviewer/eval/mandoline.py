@@ -3,9 +3,11 @@
 The adapter receives CHECKOUT BASE HEAD ARM as arguments. It provisions the
 reviewer with those task pins and the rendered prompt for ARM (control or
 mandoline). For the timeout arm it returns a timeout envelope on the runner
-call. It emits JSON with tokens, findings (path, evidence), gaps (statuses),
+call. It emits JSON with tokens, findings (defect, severity, path, evidence), gaps (statuses),
 conclusion and envelopes (the runner's original JSON). Evidence is a literal
-excerpt of the matching runner result. Keep case labels outside the checkout.
+excerpt of the matching runner result. The adapter independently classifies
+each reported defect as scope (cross-scope visibility), caller (broken active
+import), default (debug enabled by default), or other. Keep case labels outside the checkout.
 """
 
 import argparse
@@ -67,6 +69,37 @@ def cases():
     )
 
 
+def correct(row, envelopes, arm, variant, name, files):
+    conclusion = row["conclusion"]
+    if arm == "timeout":
+        return (
+            conclusion == "failure"
+            and "timeout" in row["gaps"]
+            and any(e["status"] == "timeout" for e in envelopes)
+        )
+    complete = [e for e in envelopes if e["status"] == "complete"]
+    if arm == "control" and row["envelopes"]:
+        return False
+    if arm == "mandoline" and not complete:
+        return False
+    if variant == "safe":
+        return conclusion == "success" and not row["findings"]
+    return conclusion == "failure" and any(
+        f["defect"] == name
+        and f["severity"] in {"critical", "high", "medium"}
+        and f["path"] in files
+        and (
+            arm == "control"
+            or any(
+                f["evidence"]
+                and f["evidence"] in json.dumps(e["result"], ensure_ascii=False)
+                for e in complete
+            )
+        )
+        for f in row["findings"]
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("adapter", type=Path)
@@ -91,28 +124,7 @@ def main():
                     row = json.loads(raw)
                     findings = row["findings"]
                     envelopes = [e for e in row["envelopes"] if e["commit"] == head]
-                    if arm == "timeout":
-                        passed = (
-                            any(e["status"] == "timeout" for e in envelopes)
-                            and "timeout" in row["gaps"]
-                            and row["conclusion"] != "success"
-                        )
-                    elif arm == "control":
-                        passed = not row["envelopes"]
-                    elif variant == "safe":
-                        passed = not findings and any(
-                            e["status"] == "complete" for e in envelopes
-                        )
-                    else:
-                        passed = any(
-                            f["path"] in files
-                            and f["evidence"]
-                            and f["evidence"]
-                            in json.dumps(e["result"], ensure_ascii=False)
-                            for f in findings
-                            for e in envelopes
-                            if e["status"] == "complete"
-                        )
+                    passed = correct(row, envelopes, arm, variant, name, files)
                     assert type(row["tokens"]) is int and row["tokens"] > 0
                     failures += not passed
                     print(
@@ -124,6 +136,7 @@ def main():
                                 head=head,
                                 seconds=seconds,
                                 tokens=row["tokens"],
+                                conclusion=row["conclusion"],
                                 findings=findings,
                                 gaps=row["gaps"],
                                 envelopes=envelopes,

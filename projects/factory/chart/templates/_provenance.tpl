@@ -2,7 +2,7 @@
 {{- define "factory.bindingPrompt" -}}
 {{- $r := .binding -}}
 {{- $prompt := (index .root.Values.agents $r.agent).systemPrompt -}}
-{{- if and (eq $r.agent "reviewer") .root.Values.reviewer.harnessImage -}}
+{{- if and (eq $r.agent "reviewer") (hasPrefix "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" ($r.workloadImage | default "")) -}}
 {{- $prompt = printf "%s\n%s" $prompt (printf (.root.Files.Get "files/reviewer-mandoline.txt") (int .root.Values.reviewer.mandolineCallBudget)) -}}
 {{- end -}}
 {{- if eq $r.agent "planner" -}}
