@@ -1,5 +1,14 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
+# The spec's lint test reads the files that its manifest anchors.
+exports_files(
+    [
+        "config.go",
+        "pool.go",
+    ],
+    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/gate/specs:__pkg__"],
+)
+
 go_library(
     name = "gate_lib",
     srcs = [
@@ -42,6 +51,7 @@ go_test(
         "bench_test.go",
         "fake_test.go",
         "gate_test.go",
+        "pool_replay_test.go",
         "pool_test.go",
         "tls_test.go",
     ],

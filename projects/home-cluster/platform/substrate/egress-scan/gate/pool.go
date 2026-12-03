@@ -53,7 +53,7 @@ type pool struct {
 	mu        sync.Mutex
 	waiting   []*child // oldest first
 	creating  map[string]struct{}
-	served    map[string]time.Time // handed out, until the sweep finds them gone
+	served    map[string]time.Time // handed out, until the sweep finds them gone after SweepGrace
 	orphans   map[string]bool      // names seen untracked by the last sweep
 	started   bool                 // the startup cleanup finished
 	filled    bool                 // the pool held a waiting child at least once
@@ -506,8 +506,15 @@ func (p *pool) sweep(ctx context.Context) {
 		next[a.Name] = true
 	}
 	p.orphans = next
-	for n := range p.served {
-		if !present[n] {
+	// invariant: HOME-1457-1
+	// The List response is a snapshot from before this lock. A child that was
+	// created after the snapshot and handed out before the lock is absent from
+	// it and still runs. So an entry leaves only when its child is absent and
+	// its grace period is over (specs/pool_sweep.tla). A test on the handout
+	// time against the List start is not enough: path A records the handout
+	// before its Create, so that child can enter the API after the List.
+	for n, at := range p.served {
+		if !present[n] && now.Sub(at) >= p.cfg.SweepGrace {
 			delete(p.served, n)
 		}
 	}

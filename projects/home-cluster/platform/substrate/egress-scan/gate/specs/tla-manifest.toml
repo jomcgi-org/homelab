@@ -1,0 +1,55 @@
+spec = "pool_sweep.tla"
+
+[[anchor]]
+name = "Handout"
+kind = "action"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.fallbackChild"
+
+[[anchor]]
+name = "Handout"
+kind = "action"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.claim"
+
+[[anchor]]
+name = "List"
+kind = "action"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.listOwn"
+
+[[anchor]]
+name = "Sweep"
+kind = "action"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.sweep"
+
+[[anchor]]
+name = "Delete"
+kind = "action"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.deleteAsync"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.newName"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.replenish"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
+symbol = "pool.fallbackChild"
+
+[[anchor]]
+name = "G1"
+kind = "assumption"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/config.go"
+symbol = "parseConfig"
