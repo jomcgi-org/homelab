@@ -103,3 +103,11 @@ func TestFocusedPassMergesItsQueueEntries(t *testing.T) {
 		t.Fatalf("first = %+v", first)
 	}
 }
+
+func TestOpenPRsListsNewestFirst(t *testing.T) {
+	h := newPR7Harness(t)
+	addPR8(h)
+	e, ctx, _ := h.start()
+	got, ok := e.OpenPRs(ctx)
+	failIf(t, !ok || len(got) != 2 || got[0] != 8 || got[1] != 7, "OpenPRs = %v %v, want [8 7] true", got, ok)
+}
