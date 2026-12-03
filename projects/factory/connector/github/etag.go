@@ -19,9 +19,10 @@ type ETagCache struct {
 	// 304 (true) or with a changed body (false).
 	Observe func(notModified bool)
 
-	mu      sync.Mutex
-	entries map[string]*etagEntry
-	clock   uint64
+	mu        sync.Mutex
+	entries   map[string]*etagEntry
+	clock     uint64
+	evictions uint64
 }
 
 type etagEntry struct {
@@ -65,6 +66,7 @@ func (c *ETagCache) put(key, etag string, body []byte) {
 			}
 		}
 		delete(c.entries, oldest)
+		c.evictions++
 	}
 	c.clock++
 	c.entries[key] = &etagEntry{etag: etag, body: body, used: c.clock}
@@ -81,4 +83,12 @@ func (c *ETagCache) Len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.entries)
+}
+
+// Evictions is the number of entries dropped to stay within Max. A later
+// read of an evicted path is unconditional, as after a restart.
+func (c *ETagCache) Evictions() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evictions
 }

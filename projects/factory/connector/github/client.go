@@ -1000,16 +1000,18 @@ type RequestObservation struct {
 	Operation string
 	// Kind is one of: not_modified (a 304, free), changed (a conditional
 	// read with a new body), first_read (a cacheable read with no cached
-	// ETag, as after a restart), uncached (a read that skips the cache),
-	// write, graphql or error (any other status of 400 or more).
+	// ETag: after a restart or an eviction), uncached (a read that skips
+	// the cache), write, graphql (the GraphQL budget, including GraphQL
+	// errors in a 200) or error (any other status of 300 or more; a 401
+	// costs no quota).
 	Kind string
 }
 
 func requestKind(method, path string, cache, conditional, cached bool, status int) string {
 	switch {
-	case status == http.StatusNotModified:
+	case status == http.StatusNotModified && cached:
 		return "not_modified"
-	case status >= 400:
+	case status >= 300:
 		return "error"
 	case path == "/graphql":
 		return "graphql"
