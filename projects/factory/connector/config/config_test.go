@@ -113,6 +113,12 @@ func TestParseRejectsUnknownAgentAndFields(t *testing.T) {
 	if _, err := Parse([]byte(strings.Replace(sample, "poll: 2s", "poll: 2s\n  dispatchWindow: 150s", 1))); err == nil {
 		t.Fatal("dispatch window shorter than timeout plus reservation accepted")
 	}
+	if _, err := Parse([]byte(strings.Replace(sample, "poll: 2s", "poll: 2s\n  dispatchWindow: 6m", 1))); err == nil {
+		t.Fatal("task lease shorter than the dispatch window accepted")
+	}
+	if _, err := Parse([]byte(strings.Replace(sample, "poll: 2s", "poll: 2s\n  dispatchWindow: 6m\n  taskLease: 6m", 1))); err != nil {
+		t.Fatalf("task lease equal to the dispatch window: %v", err)
+	}
 }
 
 func TestParseReviewPolicy(t *testing.T) {

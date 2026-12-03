@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
 	"gopkg.in/yaml.v3"
@@ -148,9 +149,10 @@ type Intervals struct {
 	ForceDelete   Duration `yaml:"forceDelete"`
 }
 
-// MinDispatchWindow covers the 90 s coder send timeout (kagent.CoderSendTimeout),
-// kagent's two-minute dispatch reservation and 30 s of clock skew.
-const MinDispatchWindow = 240 * time.Second
+// MinDispatchWindow covers the coder send deadline (kagent.CoderSendTimeout
+// after sent_at), kagent's two-minute dispatch reservation and 30 s of clock
+// skew (specs/README.md, assumption T1).
+const MinDispatchWindow = kagent.CoderSendTimeout + 2*time.Minute + 30*time.Second
 
 // Coordinator is the itsaplan agent that reads runs and comments.
 type Coordinator struct {
@@ -388,6 +390,9 @@ func Parse(b []byte) (*File, error) {
 	}
 	if f.Intervals.TaskLease == 0 {
 		f.Intervals.TaskLease = Duration(5 * time.Minute)
+	}
+	if f.Intervals.TaskLease < f.Intervals.DispatchWindow {
+		return nil, fmt.Errorf("config: taskLease must be at least dispatchWindow (%s)", time.Duration(f.Intervals.DispatchWindow))
 	}
 	if f.Intervals.ProgressLease == 0 {
 		f.Intervals.ProgressLease = Duration(20 * time.Minute)

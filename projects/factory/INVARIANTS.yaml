@@ -398,3 +398,9 @@ invariants:
   - projects/factory/broker/config/config.go
   test: //projects/factory/broker/config:config_test
   state: live
+- id: HOME-1392-1
+  statement: A coder send reaches kagent no later than kagent.CoderSendTimeout after the attempt's sent_at, which is the clock at the MarkIssued commit; a later call sends nothing.
+  mechanism:
+  - projects/factory/connector/dispatch/engine.go
+  test: //projects/factory/connector/dispatch:dispatch_test
+  state: live

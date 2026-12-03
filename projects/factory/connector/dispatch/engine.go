@@ -1822,10 +1822,29 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	if err != nil {
 		return err
 	}
-	if issued, err := e.st.MarkIssued(ctx, e.w, a, r.Attempt, now); err != nil || !issued {
+	// sent_at is the clock just before the commit, not the start of issue:
+	// provenance reads can take minutes. DispatchWindow and the send
+	// deadline both count from it (specs/README.md, T1).
+	// invariant: HOME-1392-1
+	issuedAt := e.cfg.Now()
+	if issued, err := e.st.MarkIssued(ctx, e.w, a, r.Attempt, issuedAt); err != nil || !issued {
 		return err
 	}
-	task, err := e.tasks.Send(ctx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
+	if err := e.guard(ctx); err != nil {
+		return err
+	}
+	// A call that stalls after the commit must not reach kagent after the
+	// attempt can close as not_started. The deadline makes such a stall an
+	// ambiguous error, which the read-only reconciliation handles.
+	left := issuedAt.Add(kagent.CoderSendTimeout).Sub(e.cfg.Now())
+	if left <= 0 {
+		e.m.Sends.WithLabelValues(a.Kind, "ambiguous").Inc()
+		e.log.WarnContext(ctx, "send deadline passed before the call; reconciling the original message read-only", "run", r.ID, "message_id", a.MessageID)
+		return nil
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
+	task, err := e.tasks.Send(sendCtx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
 		MessageID: a.MessageID,
 		ContextID: sendContext,
 		Parts:     []kagent.Part{{Text: text}},
