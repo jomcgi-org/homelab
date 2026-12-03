@@ -58,6 +58,15 @@
     }
   },
   "properties": {
+    "coderExplorer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "url"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "url": { "type": "string" }
+      }
+    },
     "pushGuard": {
       "type": "object",
       "additionalProperties": false,

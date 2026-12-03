@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+url=${FACTORY_EXPLORER_URL:-}
+[[ $url && $# -gt 0 ]] || {
+	echo 'offload requires FACTORY_EXPLORER_URL and a question' >&2
+	exit 2
+}
+# A literal HTTP endpoint can be safely written into the private Pi config.
+[[ $url =~ ^https?://[a-zA-Z0-9.:/_-]+$ ]] || {
+	echo 'invalid explorer URL' >&2
+	exit 2
+}
+checkout=$(git rev-parse --show-toplevel)
+config=$(mktemp)
+trap 'rm -f "$config"' EXIT
+printf '{"providers":{"relay":{"baseUrl":"%s","api":"openai-completions","apiKey":"placeholder","models":[{"id":"explorer","name":"Explorer"}]}}}\n' "$url" >"$config"
+mounts=()
+for path in /bin /lib /lib64 /usr /opt/pi /etc/ssl/certs /etc/resolv.conf /etc/hosts /etc/passwd /etc/group; do
+	[[ ! -e $path ]] || mounts+=(--ro-bind "$path" "$path")
+done
+path=/work/bazel/tools/ci:/usr/local/bin:/usr/bin:/bin
+for tools in "${XDG_CACHE_HOME:-$HOME/.cache}"/homelab-sandbox-tools/*; do
+	if [[ -d $tools/bin && -f $tools/.complete ]]; then
+		mounts+=(--ro-bind "$tools" /opt/toolchain)
+		path="/opt/toolchain/bin:$path"
+		break
+	fi
+done
+/opt/explorer/musl --library-path /opt/explorer /opt/explorer/bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --new-session --die-with-parent \
+	--cap-drop ALL --clearenv --setenv HOME /home/pi --setenv PATH "$path" \
+	--setenv FACTORY_EXPLORER_URL "$url" "${mounts[@]}" --dev /dev --proc /proc --tmpfs /tmp \
+	--dir /home/pi --ro-bind "$config" /home/pi/.pi/agent/models.json --ro-bind "$checkout" /checkout \
+	--overlay-src "$checkout" --tmp-overlay /work --chdir /work \
+	/usr/local/bin/pi --no-session --no-extensions --no-skills --no-prompt-templates --provider relay --model explorer \
+	-p "Answer briefly. Use /checkout for inspection and /work for tests. Question: $*" | awk '{if (n<4096) {s=substr($0,1,4096-n); print s; n+=length(s)+1}}'
