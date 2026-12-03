@@ -4,6 +4,7 @@ go_library(
     name = "intsecaudit",
     srcs = [
         "audit.go",
+        "digest.go",
         "run.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/intsecaudit",
@@ -18,6 +19,7 @@ go_test(
     name = "intsecaudit_test",
     srcs = [
         "audit_test.go",
+        "digest_test.go",
         "run_test.go",
     ],
     embed = [":intsecaudit"],
