@@ -150,6 +150,11 @@ cross-check. Everystate uses four workers, the same model bounds, and a
 result, including the state trace for a violation, is in the sibling test's
 `test.outputs/outputs.zip`.
 
+`work_item_writer_lint_test`
+([lint_spec.py](../../../../bazel/tla/lint_spec.py)) reads the spec and the
+configs without a model checker. It fails when a `Bug` value changes no
+action, or when the witness or the broken configs are missing.
+
 The shared Linux x64 binary is everystate 0.4.6, pinned by SHA-256 in
 [repositories.bzl](../../../../bazel/tla/repositories.bzl). To replay a
 simulation from the repository root, repeat the command with the same seed,
