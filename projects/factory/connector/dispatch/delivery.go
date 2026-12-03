@@ -1314,7 +1314,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 		}
 		cands = append(cands, candidate{
 			ev: store.ReviewEvent{
-				NodeID: st.NodeID, CommitSHA: st.SHA, Author: st.Creator, Kind: store.EventStatusFailed, Source: st.Context, FailureKey: failureKey(st.State, st.Description, st.URL),
+				NodeID: st.NodeID, CommitSHA: st.SHA, Author: st.Creator, Kind: store.EventStatusFailed, Source: st.Context, FailureKey: failureKey(st.State, st.Description),
 			},
 			ci:      p.ReviewerCheck == nil || st.Context != p.ReviewerCheck.Name,
 			trusted: trusted,
@@ -1338,6 +1338,10 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	}
 	selected := make(map[[2]string]bool) // All acting candidates share the current head.
 	var record, acting, sameSource []*candidate
+	var reviewer string
+	if p.ReviewerCheck != nil {
+		reviewer = p.ReviewerCheck.Name
+	}
 	var rebase, noProgress bool
 	for i := range cands {
 		c := &cands[i]
@@ -1359,7 +1363,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			key := [2]string{c.ev.Kind, c.ev.Source}
 			var repeated bool
 			if c.ci && d.HeadTree != "" {
-				repeated, err = e.st.RepeatedCIFailure(ctx, wi.ID, d.HeadTree, c.ev)
+				repeated, err = e.st.RepeatedCIFailure(ctx, wi.ID, pr.ID, d.HeadTree, reviewer)
 				if err != nil {
 					return false, err
 				}
@@ -1422,9 +1426,12 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			if c.ciURL == "" {
 				continue
 			}
-			text, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
+			text, diagnostic, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
 			if err != nil {
 				return false, err
+			}
+			if diagnostic != "" {
+				c.ev.FailureKey = diagnostic
 			}
 			c.text += text
 		}
@@ -1448,7 +1455,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 		if noProgress {
 			_, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/no-progress/%d/%s", pr.ID, d.HeadTree), 0, "",
-				commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf("Required CI failed again on unchanged tree %s for PR #%d. Duplicate feedback for this failure was suppressed.", short(d.HeadTree), pr.Number)})
+				commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf("Required CI failed again on unchanged tree %s for PR #%d. No additional CI-fix round was started.", short(d.HeadTree), pr.Number)})
 			if err != nil {
 				return err
 			}
@@ -2414,13 +2421,13 @@ type CIBase interface {
 	FileContent(ctx context.Context, repo, path, ref string) ([]byte, error)
 }
 
-func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string) (string, error) {
+func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string) (string, string, error) {
 	if e.cfg.CILogs == nil {
-		return "", nil
+		return "", "", nil
 	}
 	id, ok := e.cfg.CILogs.Invocation(statusURL)
 	if !ok {
-		return "", nil
+		return "", "", nil
 	}
 	var fenceErr error
 	before := func(operation, resource string) error {
@@ -2440,7 +2447,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 		return before("ci-log", fmt.Sprintf("%s/page/%d", id, page))
 	})
 	if fenceErr != nil {
-		return "", fenceErr
+		return "", "", fenceErr
 	}
 	if err == nil {
 		base, ok := e.gh.(CIBase)
@@ -2448,7 +2455,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 			err = &buildbuddy.Error{Class: "base_read", Err: errors.New("missing main base")}
 		} else {
 			if err := before("ci-base-tree", d.BaseSHA); err != nil {
-				return "", err
+				return "", "", err
 			}
 			var tree *github.Tree
 			tree, err = base.Tree(ctx, b.repo(), d.BaseSHA)
@@ -2463,19 +2470,19 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 				})
 			}
 			if fenceErr != nil {
-				return "", fenceErr
+				return "", "", fenceErr
 			}
 			if err == nil && len(f.Content) > 0 {
 				f.Content, err = e.prContent(ctx, b, pr, f.Content, before)
 				if fenceErr != nil {
-					return "", fenceErr
+					return "", "", fenceErr
 				}
 			}
 			if err != nil {
 				// Credential refusals use the dispatch retry path, never a false pass.
 				var he *github.HTTPError
 				if errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
-					return "", &github.HTTPError{Status: he.Status}
+					return "", "", &github.HTTPError{Status: he.Status}
 				}
 				err = &buildbuddy.Error{Class: "base_read", Err: err}
 			}
@@ -2486,10 +2493,10 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 		e.m.CILogReads.WithLabelValues(class).Inc()
 		e.log.WarnContext(ctx, "CI log read failed", "pr", pr.Number, "invocation", id, "class", class)
 		return fmt.Sprintf("\nThe connector could not read which targets failed in invocation %s (%s). "+
-			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), nil
+			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), "", nil
 	}
 	e.m.CILogReads.WithLabelValues("ok").Inc()
-	return formatFailures(id, f), nil
+	return formatFailures(id, f), failureKey(formatFailures("", f)), nil
 }
 
 var baseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -2617,7 +2624,7 @@ func (e *Engine) ejectionFeedback(ctx context.Context, b *Binding, pr *store.Pul
 				if want.StatusCreator != "" && strings.EqualFold(st.Creator, want.StatusCreator) && st.Context == want.Name {
 					ciFailure = ciFailure || i < len(b.Review.RequiredChecks)
 					fmt.Fprintf(&s, "- Status %q: %s (%s).\n", want.Name, st.State, commitURL)
-					text, err := e.ciFailures(ctx, b, pr, d, pr.MergeGroupSHA, st.URL)
+					text, _, err := e.ciFailures(ctx, b, pr, d, pr.MergeGroupSHA, st.URL)
 					if err != nil {
 						return "", false, err
 					}
