@@ -124,9 +124,13 @@ flowchart LR
   `INTSEC-REASON` line with the end of the harness's error instead. The
   session's command adds `INTSEC-EXIT` with its exit status. The session
   copies these lines into its final message, and the job rejects a copy
-  that does not match. A rejected run's failure comment quotes the exit
-  status and the last 1,500 bytes of the final message, indented, with
-  control and format characters removed and `@` escaped. The envelope
+  that does not match. The Claude harness sends no final status message,
+  so the job reads the task's last text artifact. A failed run's comment
+  quotes the exit status, the last 1,500 bytes of the final message, the
+  task state and status message, and the last 8 session events (text, tool
+  calls, tool results), each clipped to 300 bytes. All of it is indented,
+  with control and format characters removed, `@` escaped and each line
+  that looks like a credential or an environment value withheld. The envelope
   stays under 20,000 bytes: each free-text field is clipped to 1,200
   characters, and the lowest-severity records are dropped first and
   counted in the run comment.
