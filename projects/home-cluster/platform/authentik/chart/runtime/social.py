@@ -394,7 +394,9 @@ def exercise_household_invite():
 
     def sign_in(identifier, email, verified=True):
         browser = Client(HTTP_HOST="localhost")
-        return browser, callback(browser, identifier, email, "google", verified=verified)
+        return browser, callback(
+            browser, identifier, email, "google", verified=verified
+        )
 
     household = Group.objects.get(name="household")
     url = executor("authentication")
