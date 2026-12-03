@@ -152,3 +152,14 @@ invariants:
   - projects/home-cluster/platform/renovate/chart/templates/apko-lock-script.yaml
   test: //projects/home-cluster/platform/renovate/chart:factory_deployment_test
   state: unproven
+# HOME-1457-1: gate_test holds the Go replay (TestPoolSweepModelReplay). The
+# TLA+ proof is
+# //projects/home-cluster/platform/substrate/egress-scan/gate/specs:pool_sweep_test,
+# and :pool_sweep_bug_prune_without_grace_swept_test is its negative control.
+- id: HOME-1457-1
+  statement: The engine gate's sweep deletes no child inside SweepGrace of its handout, also when the List response it reads is older than the handout.
+  mechanism:
+  - projects/home-cluster/platform/substrate/egress-scan/gate/pool.go
+  - projects/home-cluster/platform/substrate/egress-scan/gate/specs
+  test: //projects/home-cluster/platform/substrate/egress-scan/gate:gate_test
+  state: live
