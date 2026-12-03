@@ -17,9 +17,7 @@ metadata:
   name: factory-github-receiver
   namespace: factory
 spec:
-  # Two replicas: GitHub does not retry a failed delivery, so a restart
-  # or node drain must not drop events.
-  replicas: 2
+  {{- /* The HorizontalPodAutoscaler below owns the replica count. */}}
   selector:
     matchLabels: {app.kubernetes.io/name: factory-github-receiver}
   template:
@@ -51,9 +49,9 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           resources:
-            {{- /* The handler holds up to 512 MiB of request bodies (main.go budget). */}}
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 1Gi}
+            {{- /* The handler holds up to 64 MiB of request bodies (main.go budget). */}}
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
           ports: [{name: http, containerPort: 8080}]
           env:
             - name: DATABASE_URL
@@ -73,6 +71,34 @@ spec:
             secretName: factory-github-webhook
             items:
               - {key: webhook-secret, path: webhook-secret}
+---
+# The receiver is stateless and receipts are idempotent, so it scales out.
+# GitHub does not retry a failed delivery: two replicas survive a restart or
+# a node drain, and CPU adds more during a burst.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: factory-github-receiver}
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: factory-github-receiver}
 ---
 apiVersion: v1
 kind: Service

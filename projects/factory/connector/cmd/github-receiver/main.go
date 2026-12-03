@@ -23,12 +23,13 @@ import (
 
 const limit = 25 << 20
 
-// budget bounds the request bytes held at once. GitHub sends a burst of
-// check and status events for each CI run and does not retry a failed
-// delivery, so a request waits up to wait for room instead of failing.
-// Most payloads are under 100 KiB, so 512 MiB admits hundreds at once.
+// budget bounds the request bytes one pod holds at once. GitHub sends a
+// burst of check and status events for each CI run and does not retry a
+// failed delivery, so a request waits up to wait for room instead of
+// failing. Most payloads are under 100 KiB, so 64 MiB admits hundreds at
+// once; more load scales the Deployment out.
 const (
-	budget = 512 << 20
+	budget = 64 << 20
 	wait   = 5 * time.Second
 )
 
