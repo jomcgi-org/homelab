@@ -24,6 +24,7 @@ go_test(
         "embed_test.go",
         "factory_reader_test.go",
         "grants_test.go",
+        "planner_sweep_test.go",
     ],
     data = [
         ":sql",

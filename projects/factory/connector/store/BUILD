@@ -57,6 +57,7 @@ go_test(
         "storyboard_messages_test.go",
         "transcript_test.go",
         "usage_test.go",
+        "withheld_test.go",
     ],
     data = [
         "@postgres_test//:postgres",
