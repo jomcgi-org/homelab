@@ -1434,7 +1434,13 @@ func TestPullRequestHeadsReadsChunks(t *testing.T) {
 				for i := start; i <= end; i++ {
 					nodes = append(nodes, map[string]any{"__typename": "PullRequestCommit", "commit": map[string]any{"oid": fmt.Sprintf("s%d", i)}})
 				}
+				// A push between chunks changes the head that later chunks see.
+				head := "head-first"
+				if len(reads) > 1 {
+					head = "head-later"
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
+					"headRefOid": head,
 					"timelineItems": map[string]any{
 						"pageInfo": map[string]any{"hasPreviousPage": start > 1, "startCursor": fmt.Sprintf("c%d", start)},
 						"nodes":    nodes,
@@ -1456,6 +1462,11 @@ func TestPullRequestHeadsReadsChunks(t *testing.T) {
 			}
 			if !reflect.DeepEqual(reads, tc.wantReads) {
 				t.Fatalf("reads = %v, want %v", reads, tc.wantReads)
+			}
+			// The engine compares HeadSHA with the listed head: it is the
+			// head of the first (newest) chunk, however many chunks follow.
+			if h.HeadSHA != "head-first" {
+				t.Fatalf("HeadSHA = %q after %d reads, want the first chunk's head", h.HeadSHA, len(reads))
 			}
 		})
 	}

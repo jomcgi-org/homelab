@@ -3208,6 +3208,37 @@ func TestRestartRecoversContextWithoutAHold(t *testing.T) {
 	}
 }
 
+// A head history longer than one 25-event chunk still carries the PR's
+// head, so the head check after each history read passes: a restart
+// recovers the PR's context and its pass without a hold (HOME-1410).
+func TestMultiChunkHeadHistoryPassesTheHeadCheck(t *testing.T) {
+	h := newPR7Harness(t)
+	h.gh.withLock(func() {
+		var earlier []string
+		for i := range 40 {
+			earlier = append(earlier, fmt.Sprintf("%040x", i+1))
+		}
+		h.gh.prs[7].Heads = append(earlier, h.gh.prs[7].Heads...)
+	})
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	e, ctx, stop := h.start()
+	task := runReview(t, h, e, ctx, 7, shaA)
+	completeReview(t, h, task, shaA, "the pass before the restart")
+	eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
+	stop()
+	n := h.gh.checkCount()
+	h.startupRecovery = true
+	e, ctx, _ = h.start()
+	reads := h.gh.graphqlCalls("heads")
+	e.Tick(ctx)
+	failIf(t, h.gh.graphqlCalls("heads")-reads < 2, "the restart read the history in %d chunks, want more than one", h.gh.graphqlCalls("heads")-reads)
+	failIf(t, testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "pull_request_heads")) != 0, "a multi-chunk history read failed the head check")
+	failIf(t, h.gh.countCalls("GET /repos/"+testRepo+"/commits/"+shaA+"/pulls") != 1, "the restart did not recover the PR's context exactly once")
+	failIf(t, h.gh.check(shaA).Conclusion != ConclusionSuccess || h.gh.checkCount() != n, "a multi-chunk history held the PR")
+	e.Tick(ctx)
+	failIf(t, len(h.gh.enqueues()) != 1, "the recovered pass was not enqueued: %v", h.gh.enqueues())
+}
+
 func TestUnreadableRecoveryBlocksUntilItsReadSucceeds(t *testing.T) {
 	h := newPR7Harness(t)
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
