@@ -46,10 +46,14 @@ spec:
         - ports:
             - port: "9000"
               protocol: TCP
-    # Snapshots and staged assets in Garage's S3 API (ate-snapshots bucket).
+    # Snapshots and staged assets in Garage's S3 API (ate-snapshots bucket):
+    # the two-copy Garage before the cutover, the snapshot Garage after it.
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage-snapshots
             app.kubernetes.io/name: garage
       toPorts:
         - ports:
@@ -137,10 +141,14 @@ spec:
         - ports:
             - port: "9000"
               protocol: TCP
-    # Snapshots and staged assets in Garage's S3 API (ate-snapshots bucket).
+    # Snapshots and staged assets in Garage's S3 API (ate-snapshots bucket):
+    # the two-copy Garage before the cutover, the snapshot Garage after it.
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage-snapshots
             app.kubernetes.io/name: garage
       toPorts:
         - ports:
@@ -596,4 +604,30 @@ spec:
       toPorts:
         - ports:
             - port: "5432"
+              protocol: TCP
+---
+# The one-time copy of golden tags, staged assets and agent snapshots into the
+# snapshot Garage at the cutover (projects/home-cluster/README.md, "Snapshot
+# store"). Its PreSync Job runs before the sync applies anything, so this
+# policy must exist before the Job does.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: snapshot-store-copy
+  namespace: ate-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: snapshot-store-copy
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage-snapshots
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
               protocol: TCP

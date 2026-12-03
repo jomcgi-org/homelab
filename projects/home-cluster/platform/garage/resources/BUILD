@@ -30,6 +30,9 @@ py_test(
     srcs = ["garage_init_test.py"],
     data = [
         "bootstrap.yaml",
+        "garage.toml",
+        "garage-snapshots.toml",
+        "garage-snapshots.yaml",
         "garage_init.py",
         "network-policy.yaml",
     ],

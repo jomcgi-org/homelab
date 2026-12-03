@@ -30,7 +30,7 @@ The [tunnel route](platform/edge-tunnel/resources/route.yaml) selects the proxy 
 | Cloudflare Tunnel | Publishes edge hostnames through an outbound connection | [factory-edge](platform/factory-edge/) | cloudflared 2026.10.7 | Internet traffic | Tunnel credentials |
 | Envoy | Applies route authentication and forwards requests | [edge](platform/edge/) | Envoy Gateway 1.8.3 | HTTP requests and tokens | OIDC client secret |
 | Authentik | Issues tokens and enforces group membership | [authentik](platform/authentik/) | [Chart 2026.5.6](platform/authentik/chart/Chart.yaml), [server 2026.5.8 (digest-pinned)](platform/authentik/chart/values-factory.yaml) | Login requests | Signing keys and client secrets |
-| Garage | Replicates workload objects and database archives | [garage](platform/garage/) | 2.5.0 | S3 requests | RPC secret and admin token |
+| Garage | Replicates workload objects and database archives. A second, one-copy Garage holds Substrate's snapshots | [garage](platform/garage/) | 2.5.0 | S3 requests | RPC secret and admin token of each Garage |
 | CloudNativePG | Manages application database clusters | [cloudnative-pg](platform/cloudnative-pg/) | Operator chart 0.29.0 | Cluster specifications | Scoped database and archive credentials |
 
 ## Ingress and identity
@@ -67,10 +67,15 @@ flowchart TD
   Apps[Factory workloads and Authentik] --> PG[CloudNativePG instances on node-local volumes]
   PG -->|continuous WAL and daily base backups| Garage[Garage on three node-local disks]
   Objects[Workload S3 objects] --> Garage
-  Substrate[Substrate database and actor snapshots] --> Local[Single-node local-path volumes]
+  Snapshots[Substrate actor snapshots] --> SnapGarage[Snapshot Garage: one copy on three node-local disks]
+  Substrate[Substrate database] --> Local[Single-node local-path volumes]
 ```
 
-Each server retains 20 etcd snapshots. Recovery of encrypted cluster state also requires the server token. Garage keeps two copies of each object across the three nodes in `dangerous` consistency mode ([replication decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)). The [Grimoire cluster](../grimoire/data/resources/database.yaml) archives to its own Garage bucket for 3 days. CloudNativePG also uses separate buckets for `kagent-pg`, `factory-db` and `authentik-pg`, with 3 days of archives for `factory-db` and `authentik-pg` and 1 day for `kagent-pg`, whose WAL volume would otherwise fill the nodes ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-450#comment-4597)). Losing the whole cluster can take both the databases and these archives. Substrate's own database and snapshots depend on their individual nodes.
+Each server retains 20 etcd snapshots. Recovery of encrypted cluster state also requires the server token. Garage keeps two copies of each object across the three nodes in `dangerous` consistency mode ([replication decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)). The [Grimoire cluster](../grimoire/data/resources/database.yaml) archives to its own Garage bucket for 3 days. CloudNativePG also uses separate buckets for `kagent-pg`, `factory-db` and `authentik-pg`, with 3 days of archives for `factory-db` and `authentik-pg` and 1 day for `kagent-pg`, whose WAL volume would otherwise fill the nodes ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-450#comment-4597)). Losing the whole cluster can take both the databases and these archives. Substrate's own database depends on its node.
+
+Substrate's actor snapshots go to a second Garage in the `garage-snapshots` namespace, with one copy of each object (`replication_factor = 1`). Its layout spreads the objects over the three nodes. Garage's replication factor applies to a whole cluster, so the two-copy Garage keeps every other bucket. In the snapshot Garage, a lifecycle rule expires coder and reviewer actor snapshots 24 to 48 hours after upload. It never expires golden tags or staged assets. [Snapshot store](README.md#snapshot-store) · [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-136)
+
+**Why.** On 2026-12-03, Garage's second copy of snapshot writes (about 21 MB/s) and a PostgreSQL replica catch-up saturated one node's NVMe and stalled its kubelet. Snapshots let an autoscaled worker restore a session on any node. A second copy protects only against node loss, and a lost session is cheap: the connector or the reviewer opens a new one. The connector and the reviewer delete idle sessions after one hour, so a live worker session rarely has a snapshot older than a day.
 
 **Why.** Three etcd members preserve quorum during one server failure. Database and object replicas protect node-local data, while shorter kagent retention bounds disk usage. [Server configuration](nodes/k3s-config.yaml) · [Archive decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-450#comment-4597)
 
@@ -88,7 +93,7 @@ The [host firewall](nodes/factory-firewall.nft) uses a separate nftables table, 
 
 Each node runs a k3s server with embedded etcd. The quorum tolerates one unavailable server. Node bootstrap pins k3s and runsc, configures zram for memory pressure and enables the certificates API used by Substrate. Cilium attaches to the wired interfaces and replaces kube-proxy. The local-path provisioner places volumes on individual nodes. Garage and the CNPG instances implement replication at the application level.
 
-The Substrate control plane and atelet run in `ate-system`. Workers run in labelled binding namespaces. The credential provider restricts each configured atespace to injectable Secrets in its allowed namespace. The rendered manifests and grant list are in [Substrate](platform/substrate/). Substrate keeps actor metadata in its own PostgreSQL and snapshots in Garage (bucket `ate-snapshots`, two copies). garage-init writes the bucket key into a Secret. The old rustfs stays for rollback until it is removed. [Substrate values](platform/substrate/values/substrate.yaml) · [Snapshot bucket](platform/substrate/resources/garage-snapshots.yaml)
+The Substrate control plane and atelet run in `ate-system`. Workers run in labelled binding namespaces. The credential provider restricts each configured atespace to injectable Secrets in its allowed namespace. The rendered manifests and grant list are in [Substrate](platform/substrate/). Substrate keeps actor metadata in its own PostgreSQL and snapshots in Garage (bucket `ate-snapshots`). The snapshot Garage (one copy, `garage-snapshots`) replaces the two-copy bucket at the cutover in the [runbook](README.md#snapshot-store). garage-init writes each bucket key into a Secret. The old rustfs stays for rollback until it is removed. [Substrate values](platform/substrate/values/substrate.yaml) · [Snapshot bucket](platform/substrate/resources/garage-snapshots.yaml)
 
 **Why.** Workers execute agent-supplied code. A separate runsc handler limits their contact with the host kernel, and per-atespace grants let the egress gateway inject credentials only for the selected worker identity. Private GHCR images bypass the shared mirror because peers can serve cached layers without the original pull secret. [Runtime class](platform/runtimeclasses/) · [Grant configuration](platform/substrate/values/substrate.yaml) · [Mirror selection](nodes/registries.yaml)
 
@@ -132,5 +137,6 @@ This table lists live controls only. **On** describes the checked-in configurati
 | --- | --- | --- |
 | Use the rebuilt home nodes for the factory with Authentik sign-in and replicated Garage storage | November 2026 | [Factory cluster checklist #7817](https://github.com/jomcgi-org/homelab/issues/7817) |
 | Use short-lived service account tokens for local node-1 operator sessions with the existing session RBAC | 2026-11-21 | [HOME-710](https://factory-plan.jomcgi.dev/factory/issue/HOME-710#comment-9315) |
+| Keep Substrate snapshots in a one-copy Garage with a one-day expiry. Other buckets keep two copies | 2026-12-03 | [HOME-136](https://factory-plan.jomcgi.dev/factory/issue/HOME-136) |
 
 See [Platform architecture §1, Clusters](platform/ARCHITECTURE.md#1-clusters) for how the factory and hub divide workloads, and the [agent reference](../../docs/agents/reference.md) for the operator documentation index.

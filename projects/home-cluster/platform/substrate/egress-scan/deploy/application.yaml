@@ -45,11 +45,15 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: ate-system
-  # garage-init writes the bucket key into this Secret.
+  # garage-init writes the bucket keys into these Secrets.
   ignoreDifferences:
     - kind: Secret
       namespace: ate-system
       name: ate-snapshots-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: ate-system
+      name: ate-snapshots-rf1-s3
       jsonPointers: [/data]
   syncPolicy:
     automated:
