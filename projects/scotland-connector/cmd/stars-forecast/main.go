@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -286,6 +287,43 @@ func refresh(sites []site, cache map[string]forecast, wait func(), client *http.
 	return ok
 }
 
+type archivedHour struct {
+	Site     string    `json:"site_id"`
+	Valid    time.Time `json:"valid_hour"`
+	Cloud    float64   `json:"cloud_area_fraction"`
+	Sun      float64   `json:"sun_elevation_deg"`
+	Fetched  string    `json:"forecast_fetched_at"`
+	Archived time.Time `json:"archived_at"`
+}
+
+func archiveElapsed(ctx context.Context, state bucket, cache map[string]forecast, cutoff time.Time) error {
+	for id, f := range cache {
+		for _, h := range f.Hours {
+			if !h.Time.Before(cutoff) {
+				break
+			}
+			valid := h.Time.UTC()
+			key := fmt.Sprintf("archive/%s/%s/%s.json", valid.Format("2006-01-02"), base64.RawURLEncoding.EncodeToString([]byte(id)), valid.Format("150405"))
+			_, err := state.Get(ctx, state.name, key, "", 1<<20)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, r2.ErrNotFound) {
+				return err
+			}
+			row := archivedHour{id, valid, h.Cloud, h.Sun, f.Fetched, time.Now().UTC()}
+			data, err := json.Marshal(row)
+			if err != nil {
+				return err
+			}
+			if err := state.Put(ctx, state.name, key, data, "private"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 const shards = 64
 
 func shardKey(i int) string { return fmt.Sprintf("forecast/%02d.json", i) }
@@ -363,6 +401,7 @@ func run(ctx context.Context, mode string) error {
 	darkness := "none"
 	var latest *string
 	successes := 0
+	archive := os.Getenv("STARS_ARCHIVE_ELAPSED") == "true"
 	for j, group := range groups {
 		if len(group) == 0 {
 			continue
@@ -372,6 +411,11 @@ func run(ctx context.Context, mode string) error {
 		if err = state.read(ctx, key, &cache); err != nil && !errors.Is(err, r2.ErrNotFound) {
 			return err
 		}
+		if archive {
+			if err := archiveElapsed(ctx, state, cache, cutoff); err != nil {
+				return err
+			}
+		}
 		for id := range cache {
 			if _, ok := positions[id]; !ok {
 				delete(cache, id)
@@ -379,6 +423,21 @@ func run(ctx context.Context, mode string) error {
 		}
 		n := refresh(group, cache, wait, client)
 		successes += n
+		if archive && n > 0 {
+			for _, f := range cache {
+				if len(f.Hours) == 0 || !f.Hours[0].Time.Before(cutoff) {
+					continue
+				}
+				// Preserve newly fetched elapsed rows through an archive failure.
+				if _, err := state.write(ctx, key, cache); err != nil {
+					return err
+				}
+				if err := archiveElapsed(ctx, state, cache, cutoff); err != nil {
+					return err
+				}
+				break
+			}
+		}
 		changed := n > 0
 		for id, f := range cache {
 			i := sort.Search(len(f.Hours), func(i int) bool { return !f.Hours[i].Time.Before(cutoff) })
