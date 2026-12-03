@@ -379,6 +379,11 @@ func significant(words []string, joinPossessives bool) []string {
 			out = append(out, word)
 		}
 	}
+	if !joinPossessives {
+		// A longer prefix has fewer choices. Assign it before shorter prefixes
+		// that could claim the same token.
+		sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	}
 	return out
 }
 
@@ -404,27 +409,46 @@ func distance(a, b string) int {
 }
 
 func (w *Walk) relaxedScore(words []string) int {
-	if len(words) == 0 {
+	if len(words) == 0 || len(words) > len(w.relaxedTokens) {
 		return 0
 	}
-	score := 2
-	for _, word := range words {
-		best := 0
-		for _, candidate := range w.relaxedTokens {
-			if strings.HasPrefix(candidate, word) {
-				best = 2
-				break
+	used := make([]bool, len(w.relaxedTokens))
+	// Reserve the optional typo pair, then assign distinct tokens to the
+	// remaining prefixes in descending length order.
+	matchPrefixes := func(skipWord, reserved int) bool {
+		clear(used)
+		if reserved >= 0 {
+			used[reserved] = true
+		}
+		for i, word := range words {
+			if i == skipWord {
+				continue
 			}
-			if len(candidate) >= 5 && len(word)+1 >= len(candidate) && len(candidate)+1 >= len(word) && distance(word, candidate) == 1 {
-				best = 1
+			found := false
+			for j, candidate := range w.relaxedTokens {
+				if !used[j] && strings.HasPrefix(candidate, word) {
+					used[j] = true
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
 			}
 		}
-		if best == 0 || (best == 1 && score == 1) {
-			return 0
-		}
-		score = min(score, best)
+		return true
 	}
-	return score
+	if matchPrefixes(-1, -1) {
+		return 2
+	}
+	for i, word := range words {
+		for j, candidate := range w.relaxedTokens {
+			if len(candidate) >= 5 && len(word)+1 >= len(candidate) && len(candidate)+1 >= len(word) && distance(word, candidate) == 1 && matchPrefixes(i, j) {
+				return 1
+			}
+		}
+	}
+	return 0
 }
 
 // Suggestions returns up to three distinct names ordered by normalized edit distance.
