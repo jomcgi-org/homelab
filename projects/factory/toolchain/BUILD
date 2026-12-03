@@ -16,6 +16,9 @@ sh_test(
     srcs = ["bootstrap_test.sh"],
     data = [
         "bootstrap.sh",
+        "browser/chromium.sha256",
+        "browser/package.json",
+        "browser/package-lock.json",
         "install.py",
     ],
 )

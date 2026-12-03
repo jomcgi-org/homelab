@@ -178,6 +178,14 @@ link). Labels, rollout and pool changes:
 
 The homelab coding binding supplies the local check tools and their download policy. Its prompt directs the coder to run `toolchain/bootstrap.sh` after cloning and source the generated environment in each shell. Remote tests run in PR CI.
 
+Chromium and the Playwright CLI support loopback screenshot capture with
+`projects/factory/browser-comparison/capture.py`. Bootstrap installs the signed,
+version-pinned Alpine browser and integrity-locked npm CLI in its private cache.
+One 640×480 fixture capture peaked at 2.11 GiB of sampled process-tree RSS
+against the coder worker's 9 GiB limit. Run
+`bash projects/factory/toolchain/browser_test.sh` after bootstrap to repeat the
+measurement. The sum includes shared pages in each process that maps them.
+
 **Why.** The Alpine harness needs musl-compatible tools for local checks. The binding installs them without giving the workspace a BuildBuddy credential. [Sandbox toolchain decision](https://github.com/jomcgi-org/homelab/issues/7916)
 
 Helm, crane, buildifier, gofumpt, shfmt and shellcheck use the Linux amd64
