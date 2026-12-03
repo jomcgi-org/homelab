@@ -11,16 +11,18 @@ for ns in "${fixture_namespaces[@]}"; do kubectl create namespace "$ns"; done
 kubectl apply -f "$projects/home-cluster/platform/priority/priority-class.yaml"
 helm template crds "$chart"/charts/gateway-crds-helm-*.tgz --set crds.gatewayAPI.enabled=true --set crds.envoyGateway.enabled=true | kubectl apply --server-side -f -
 # Exercise the production RoleBindings against the API server's authorizer.
-sessions="$projects/home-cluster/platform/kube-access/resources/sessions.yaml"
+sessions=("$projects/home-cluster/platform/kube-access/resources/sessions.yaml" session-namespace-probe.yaml)
 # A grant in a new namespace brings its own setup through metadata.namespace.
 session_namespaces=$(
-	python3 - "$sessions" <<'PYTHON'
+	python3 - "${sessions[@]}" <<'PYTHON'
 import sys
 
 import yaml
 
-with open(sys.argv[1]) as manifest:
-    namespaces = {(doc or {}).get("metadata", {}).get("namespace") for doc in yaml.safe_load_all(manifest)}
+namespaces = set()
+for path in sys.argv[1:]:
+    with open(path) as manifest:
+        namespaces.update((doc or {}).get("metadata", {}).get("namespace") for doc in yaml.safe_load_all(manifest))
 for namespace in sorted(namespaces - {None, "kube-system"}):
     print(namespace)
 PYTHON
@@ -30,7 +32,8 @@ while IFS= read -r ns; do
 	existing=$(kubectl get namespace "$ns" --ignore-not-found -o name)
 	if [[ -z "$existing" ]]; then kubectl create namespace "$ns"; fi
 done <<<"$session_namespaces"
-kubectl apply -f "$sessions"
+# Applying the probe fails if discovery skipped its fixture-only namespace.
+for manifest in "${sessions[@]}"; do kubectl apply -f "$manifest"; done
 bash "$projects/home-cluster/platform/kube-access/check-session-access.sh" \
 	--as=oidc-test-session --as-group=authentik:factory-kube-sessions
 node_session=(--as=system:serviceaccount:kube-system:factory-node1-sessions)
