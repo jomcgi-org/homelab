@@ -1252,7 +1252,7 @@
             "type": "array",
             "uniqueItems": true,
             "items": {
-              "enum": ["github-git"]
+              "enum": ["github-git", "workers-ai"]
             }
           },
           "systemPrompt": {
@@ -1454,6 +1454,15 @@
         "itemPath": {
           "type": "string",
           "pattern": "^vaults/[^/]+/items/[^/]+$"
+        }
+      }
+    },
+    "intsecAudit": {
+      "type": "object",
+      "properties": {
+        "workersAI": {
+          "description": "Gives the INTSEC audit and triage Agents the Workers AI route (EgressPolicy workers-ai). Off by default.",
+          "type": "boolean"
         }
       }
     }

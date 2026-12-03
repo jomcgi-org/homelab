@@ -295,3 +295,23 @@ def test_intsec_keys_get_the_raised_rate_limit():
     off = _one(_render(triage=False), "Job", "factory-itsaplan-bootstrap")
     names = [c["name"] for c in off["spec"]["template"]["spec"]["containers"]]
     assert "intsec-fix-limit" not in names
+
+
+def test_workers_ai_opt_in_reaches_the_triage_agent_through_the_audits_policy():
+    # HOME-1458: the audit renders the one policy and item of the namespace.
+    docs = _render("intsecAudit.workersAI=true")
+    refs = {
+        d["metadata"]["name"]: d["spec"]["egressPolicyRefs"]
+        for d in docs
+        if d["kind"] == "Agent" and d["metadata"]["namespace"] == _NS
+    }
+    assert refs == {
+        "intsec-audit": [{"name": "intsec-audit-sources"}, {"name": "workers-ai"}],
+        "intsec-triage": [{"name": "intsec-triage-sources"}, {"name": "workers-ai"}],
+    }
+    _one(docs, "EgressPolicy", "workers-ai", _NS)
+    _one(docs, "OnePasswordItem", "factory-workers-ai", _NS)
+    # The Semgrep key stays out of the agent namespace.
+    for d in docs:
+        if d["metadata"].get("namespace") == _NS:
+            assert "semgrep" not in json.dumps(d).lower(), d["metadata"]["name"]

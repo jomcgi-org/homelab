@@ -516,3 +516,36 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
     partial = {k: v for k, v in metrics.items() if k != "maxPerWeek"}
     with pytest.raises(RuntimeError, match="maxPerWeek"):
         _helm("connector.plannerSchedules=" + json.dumps([partial]))
+
+
+def test_workers_ai_opt_in_gives_only_the_planner_the_route(on: list[dict]) -> None:
+    # HOME-1458. Off, the planner namespace has no Workers AI resource.
+    assert not [d for d in _in_ns(on, _NS) if "workers-ai" in yaml.safe_dump(d)]
+    docs = _helm('agents.planner.egress=["github-git","workers-ai"]')
+    assert [
+        (d["metadata"]["namespace"], d["metadata"]["name"])
+        for d in docs
+        if d["kind"] == "Agent"
+        and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
+    ] == [(_NS, "homelab-planner")]
+    agent = _in(docs, "Agent", _NS, "homelab-planner")["spec"]
+    assert agent["egressPolicyRefs"] == [{"name": "github-git"}, {"name": "workers-ai"}]
+    item = _in(docs, "OnePasswordItem", _NS, "factory-workers-ai")
+    assert item["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
+    assert _in(docs, "EgressPolicy", _NS, "workers-ai")["spec"]["destinations"] == [
+        {
+            "origin": "https://api.cloudflare.com",
+            "authentication": {
+                "header": "Authorization",
+                "prefix": "Bearer ",
+                "secretKeyRef": {"name": "factory-workers-ai", "key": "api-token"},
+            },
+        }
+    ]
+    # FACT-1: no pod spec names the token's Secret, and it renders only for
+    # the coding binding (HOME-926) and the planner.
+    named = [d for d in docs if "factory-workers-ai" in yaml.safe_dump(d)]
+    assert {d["kind"] for d in named} <= {"EgressPolicy", "OnePasswordItem", "Role"}
+    assert {d["metadata"]["namespace"] for d in named} == {"factory-r-homelab", _NS}
+    reader = _in(docs, "RoleBinding", _NS, "substrate-credential-provider")
+    assert reader["roleRef"]["kind"] == "ClusterRole"

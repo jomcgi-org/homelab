@@ -12,7 +12,8 @@ as homelab-intsec, the INTSEC audit identity (HOME-235).
 The Agent shares the audit's namespace, ModelConfig and broker allowlist
 entry (Mythos for actor/<namespace>/session-* only), with its own
 WorkerPool and Harness. It holds no credential: no Semgrep, itsaplan or
-GitHub token.
+GitHub token. With intsecAudit.workersAI it references the audit's
+`workers-ai` EgressPolicy (templates/intsec-audit.yaml).
 */}}
 {{- $t := .Values.intsecTriage }}
 {{- if $t.enabled }}
@@ -141,6 +142,9 @@ spec:
     name: {{ $t.name }}
   egressPolicyRefs:
     - name: {{ $t.name }}-sources
+    {{- if $a.workersAI }}
+    - name: workers-ai
+    {{- end }}
 ---
 # The job's identity to kagent. Kept: a kagent principal includes the
 # ServiceAccount's UID, so a recreated account loses its sessions.
@@ -290,7 +294,7 @@ spec:
                   - key: apiKey
                     path: apiKey
             # The Semgrep key: only this pod mounts it; the agent's namespace
-            # holds no Secret.
+            # holds no Secret{{ if $a.workersAI }} that a pod mounts{{ end }}.
             - name: semgrep
               secret:
                 secretName: {{ $semgrepSecret }}
