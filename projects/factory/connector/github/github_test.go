@@ -2024,3 +2024,56 @@ func TestConditionalPRStateAndQuota(t *testing.T) {
 		t.Fatalf("full=%d unchanged=%d quota observations=%d", srv.full, srv.unmod, observed)
 	}
 }
+
+// Each answered request reports what it cost: the reviewer counts cold
+// reads after a restart apart from free 304s and changed bodies.
+func TestObserveRequestReportsKind(t *testing.T) {
+	const repo = "example-org/homelab"
+	srv := &conditionalServer{body: `{"number":7,"state":"open","head":{"sha":"a"},"user":{"login":"joe"}}`, version: 1}
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/graphql":
+			_, _ = w.Write([]byte(`{"data":{}}`))
+		case r.Method == http.MethodPatch:
+			_, _ = w.Write([]byte(`{"id":1,"head_sha":"a"}`))
+		case r.URL.Path == "/repos/"+repo+"/pulls/8":
+			http.NotFound(w, r)
+		default:
+			srv.ServeHTTP(w, r)
+		}
+	}))
+	defer gh.Close()
+	var got []RequestObservation
+	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}, ETags: &ETagCache{}, ObserveRequest: func(o RequestObservation) { got = append(got, o) }}
+	ctx := context.Background()
+	for _, version := range []int{1, 1, 2} {
+		srv.mu.Lock()
+		srv.version = version
+		srv.mu.Unlock()
+		if _, err := c.GetPullRequest(ctx, repo, 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.GetPullRequest(ctx, repo, 8); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing PR: %v", err)
+	}
+	if _, err := c.UpdateCheckRun(ctx, repo, 1, CheckRunWrite{Status: "in_progress"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.graphql(ctx, repo, "query Probe($n: Int) { viewer { login } }", nil, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []RequestObservation{{"pulls", "first_read"}, {"pulls", "not_modified"}, {"pulls", "changed"},
+		{"pulls", "error"}, {"check-runs", "write"}, {"graphql/Probe", "graphql"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("observed %v, want %v", got, want)
+	}
+	for _, tc := range []struct {
+		cache, conditional bool
+		want               string
+	}{{false, false, "uncached"}, {true, false, "uncached"}} {
+		if k := requestKind(http.MethodGet, "/repos/o/r/activity", tc.cache, tc.conditional, false, 200); k != tc.want {
+			t.Fatalf("kind = %q, want %q", k, tc.want)
+		}
+	}
+}
