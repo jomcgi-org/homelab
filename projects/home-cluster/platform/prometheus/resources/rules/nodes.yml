@@ -16,7 +16,24 @@ groups:
           action: "Inspect ATE disk usage on the affected node."
           graph: 'node:ate_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
           threshold: "0.85"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/nodes/cap-ate.sh"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#atefilesystemfilling-and-atefilesystemcritical"
+      # On 2026-12-03 one node's /var/lib/ate stayed at 97-100% for ~12 h
+      # with only the warning above. Actor suspends crashed and about 120
+      # kagent sessions refused every send.
+      - alert: AteFilesystemCritical
+        expr: node:ate_filesystem_usage:ratio > 0.95
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.node }} {{ $labels.mount }} is {{ $value | humanizePercentage }} full (threshold 95%)'
+          action: "Grow the node's ATE image with cap-ate.sh and check the size of snapshots/."
+          graph: 'node:ate_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
+          threshold: "0.95"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#atefilesystemfilling-and-atefilesystemcritical"
+          description: >-
+            Actor suspends fail when the image is full, and their sessions
+            stay locked. Runbook: projects/home-cluster/README.md, "Alerts".
       # A Garage node can keep its TCP probes green while its metadata DB
       # fails every request (2026-12-02: LMDB MDB_BAD_DBI on garage-1 gave
       # 500s for 2.5 h until the process crashed). Alert on its S3 5xx rate.

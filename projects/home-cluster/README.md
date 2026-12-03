@@ -93,12 +93,14 @@ installs Connect and ArgoCD from this repository's charts, and applies
 Cilium, Connect and ArgoCD installs.
 
 For the HOME-463 rollout, wait for the collector DaemonSet with the audit
-pipeline to roll out. On each node, allocating the 32 GiB image alongside
-the original `/var/lib/ate` tree must leave more than 10% of nodefs free.
-The tree must fit in the formatted image in both bytes and inodes. The
-bootstrap checks capacity before stopping k3s. A smaller existing image
-grows online to 32 GiB (`fallocate`, `losetup -c`, `resize2fs`) after the
-same host check. Run step 2 from the first node, check that each server
+pipeline to roll out. On each node, allocating the `/var/lib/ate` image
+alongside the original tree must leave more than 10% of nodefs free. The
+image is 25% of the root filesystem, at least 32 GiB and at most 64 GiB.
+To set one node's size, run `ATE_IMAGE_GIB=<n> bash nodes/cap-ate.sh` on
+that node as root. The tree must fit in the formatted image in both bytes
+and inodes. The bootstrap checks capacity before stopping k3s. A smaller
+existing image grows online (`fallocate`, `losetup -c`, `resize2fs`) after
+the same host check. A larger existing image keeps its size. Run step 2 from the first node, check that each server
 rejoins healthy before continuing, then verify audit events from each
 server in Honeycomb.
 
@@ -2100,6 +2102,29 @@ kubectl get events -A --field-selector reason=FailedScheduling --sort-by=.lastTi
 kubectl get nodes -o custom-columns='NODE:.metadata.name,TAINTS:.spec.taints[*].key'
 ```
 
+#### AteFilesystemFilling and AteFilesystemCritical
+
+`/var/lib/ate` is a loop-mounted ext4 image (`/var/lib/factory-ate.ext4`)
+that `nodes/cap-ate.sh` makes. `AteFilesystemFilling` fires above 85%.
+`AteFilesystemCritical` fires above 95% for 10 min. On 2026-12-03 one node
+stayed at 97-100% for about 12 h. Actor suspends then crashed, and about 120
+sessions refused every send (`KagentSessionsWedged`).
+
+On the node in the alert:
+
+1. Read the usage and the room on the root filesystem:
+   `df -h /var/lib/ate /`.
+2. Find the largest directories: `du -xsh /var/lib/ate/* | sort -h`.
+   `snapshots/` and `actors/` are usually the largest. Do not remove files
+   there by hand: live sessions restore from them.
+3. Grow the image online as root:
+   `ATE_IMAGE_GIB=<n> bash projects/home-cluster/nodes/cap-ate.sh`.
+   Choose `<n>` larger than the current size. The grow must leave more than
+   10% of the root filesystem free, or the script stops with no change. The
+   mount stays in place. A later run of the script keeps the larger image.
+4. Check `df -h /var/lib/ate` again. Then check for wedged sessions
+   (`KagentSessionsWedged`, below).
+
 #### KagentSuspendTimedOut
 
 When a suspend exceeds the controller's two-minute deadline, the Actor can
@@ -2158,6 +2183,20 @@ kill %1
 Run it again until step 1 finds no session. Revert before the connector
 sends to the session again. A connector recovery hold left by a send to the
 crashed session needs `connector recovery confirm-fenced`.
+
+`KagentSessionsWedged` fires when quiescence claims stay for more than
+15 min. The summary gives the count. It uses the same claims as step 1
+(`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
+when the Substrate API server counts a failed suspend. Neither depends on the
+120-second deadline, so they also catch a suspend that crashed. The
+ate-api-server log then shows `workflow failed at step CallAteletSuspend:
+actor ... crashed`, often because `/var/lib/ate` is full
+(`AteFilesystemCritical`). Free space first, or new suspends fail again.
+
+A crashed suspend leaves no SUSPENDING Actor. `RevertSession` alone clears
+its claim, with no worker pod delete: run only step 4 for each session from
+step 1. Delete the worker pod (steps 2 and 3) only for an Actor that stays
+SUSPENDING.
 
 ### Measure recovery after a busy coder pod disappears
 
