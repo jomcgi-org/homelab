@@ -54,7 +54,7 @@ def test_image_runs_the_pinned_mandoline() -> None:
         out = subprocess.run(
             [str(binary), "--version"], capture_output=True, text=True, check=True
         ).stdout
-    assert re.match(r"mandoline 0\.25\.0 ", out), out
+    assert re.match(r"mandoline 0\.27\.1 ", out), out
 
 
 def test_image_runs_the_factory_mandoline_command() -> None:

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	toolVersion = "0.25.0"
+	toolVersion = "0.27.1"
 	runLimit    = 90 * time.Second
 	cleanupTime = 2 * time.Second
 	outputLimit = 1 << 20
