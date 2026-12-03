@@ -50,6 +50,11 @@ they do not launch their own planner, review or landing sequence.
   fail.
 - Run `ci` before pushing when available, otherwise use PR CI. Read failed
   logs before retrying. Never push to a merged branch.
+- Whenever a session adds a new head to a factory PR, including after a rebase
+  or renumber, copy the last `Activation:` trailer from the PR's commits onto
+  the new head. If the commit changes what must happen after merge, write a
+  new trailer describing the remaining step and its precondition, or
+  `Activation: none` if nothing remains. The connector checks the head commit.
 - Keep a PR in draft while you push. The reviewer skips drafts, and each
   ready head costs one review. Mark it ready when `pr-checks` passes on the
   head, you have read your own diff, and about 60 seconds have passed since

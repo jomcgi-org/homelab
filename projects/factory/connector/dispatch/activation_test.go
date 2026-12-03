@@ -253,39 +253,6 @@ func (v *env) pendingActivation() {
 	v.gh.merge(1, "merge-activation")
 }
 
-func TestMergedHeadWithoutActivation(t *testing.T) {
-	for _, step := range []string{"none", pendingActivation} {
-		t.Run(step, func(t *testing.T) {
-			v := newDeliveryEnv(t)
-			v.delivered()
-			branch := v.gh.branches["factory/HL-7"]
-			var coder github.PullRequestCommit
-			coder.Commit.Message = "feat: transcripts\n\nActivation: " + step
-			branch.prior = []github.PullRequestCommit{coder}
-			branch.message = "chore: renumber"
-			v.gh.green("sha-1")
-			if step != "none" {
-				v.gh.assessActivation("sha-1", step)
-			}
-			v.poll()
-			if len(v.gh.Enqueues()) != 1 {
-				t.Fatal("head was not enqueued")
-			}
-			v.gh.merge(1, "merge-activation")
-			v.poll()
-			v.poll()
-			follow, err := v.its.GetIssue(v.ctx, 1001)
-			if step == "none" {
-				if follow != nil || v.its.activationCreates != 0 {
-					t.Fatal("unexpected activation")
-				}
-			} else if err != nil || v.its.activationCreates != 1 || !strings.Contains(follow.Description, step) {
-				t.Fatalf("followup=%+v err=%v", follow, err)
-			}
-		})
-	}
-}
-
 func TestPendingActivationCreatesExactlyOneFinalizedBlockingFollowup(t *testing.T) {
 	for _, lost := range []string{"none", "create", "delegate"} {
 		t.Run(lost, func(t *testing.T) {

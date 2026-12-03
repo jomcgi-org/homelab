@@ -15,12 +15,12 @@ func TestHeadActivationReadsOnlyThePendingHeadStep(t *testing.T) {
 		commits Commits
 		want    string
 	}{
-		"inherited after review": {commitsSince([]github.PullRequestCommit{prCommit("c1", "feat: a\n\nActivation: "+step), prCommit(shaA, "renumber")}, "c1"), step},
-		"pending":                {Commits{List: []github.PullRequestCommit{prCommit("c1", "feat: a\n\nActivation: other"), prCommit(shaA, "feat: b\n\nActivation: "+step)}}, step},
-		"none":                   {Commits{List: []github.PullRequestCommit{prCommit(shaA, "feat: b\n\nActivation: none")}}, ""},
-		"absent":                 {Commits{List: []github.PullRequestCommit{prCommit(shaA, "feat: b")}}, ""},
-		"not head":               {Commits{List: []github.PullRequestCommit{prCommit("c1", "feat: a\n\nActivation: "+step)}}, ""},
-		"unread":                 {Commits{Unread: true}, ""},
+		"pending":  {Commits{List: []github.PullRequestCommit{prCommit("c1", "feat: a\n\nActivation: other"), prCommit(shaA, "feat: b\n\nActivation: "+step)}}, step},
+		"none":     {Commits{List: []github.PullRequestCommit{prCommit(shaA, "feat: b\n\nActivation: none")}}, ""},
+		"absent":   {Commits{List: []github.PullRequestCommit{prCommit(shaA, "feat: b")}}, ""},
+		"renumber": {Commits{List: []github.PullRequestCommit{prCommit("c1", "feat: a\n\nActivation: "+step), prCommit(shaA, "chore: renumber")}}, ""},
+		"not head": {Commits{List: []github.PullRequestCommit{prCommit("c1", "feat: a\n\nActivation: "+step)}}, ""},
+		"unread":   {Commits{Unread: true}, ""},
 	} {
 		if got := headActivation(shaA, tc.commits); got != tc.want {
 			t.Errorf("%s: headActivation = %q, want %q", name, got, tc.want)
@@ -28,7 +28,7 @@ func TestHeadActivationReadsOnlyThePendingHeadStep(t *testing.T) {
 	}
 }
 
-// HOME-757: the goal check gets the PR's latest Activation step as quoted
+// HOME-757: the goal check gets the head commit's Activation step as quoted
 // staging evidence, with the rule for when it stages a criterion.
 func TestGoalPromptQuotesTheActivationStep(t *testing.T) {
 	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-58", Title: "Scan each PR", Description: "Done when:\n1. The reviewer scans each PR."}}
@@ -44,7 +44,7 @@ func TestGoalPromptQuotesTheActivationStep(t *testing.T) {
 		}
 	}
 	for _, s := range []string{
-		"## Activation step for the reviewed head",
+		"## Activation step of the head commit",
 		"the diff ships it off by default",
 		"the step names the check that verifies the criterion",
 		"A criterion that neither the diff nor the Activation step addresses stays \"not_met\"",
@@ -54,7 +54,7 @@ func TestGoalPromptQuotesTheActivationStep(t *testing.T) {
 		}
 	}
 	without := GoalPrompt("o/r", pr, nil, in, GoalContext{})
-	if strings.Contains(without, "## Activation step for the reviewed head") {
+	if strings.Contains(without, "## Activation step of the head commit") {
 		t.Fatal("a head without a pending step quoted one")
 	}
 }

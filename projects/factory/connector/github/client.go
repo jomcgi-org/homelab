@@ -140,10 +140,9 @@ type ReviewComment struct {
 type PullRequestDetail struct {
 	PullRequest
 	// HeadMessage is the full message of headRefOid, including git trailers.
-	HeadMessage       string
-	EarlierActivation string
-	MergedAt          time.Time
-	MergeCommitSHA    string
+	HeadMessage    string
+	MergedAt       time.Time
+	MergeCommitSHA string
 	// MergeQueueState is the merge queue entry's state, empty when the PR is
 	// not in the queue.
 	MergeQueueState string
@@ -641,60 +640,6 @@ func (c *Client) graphqlWithPolicy(ctx context.Context, repo, query string, vars
 	return json.Unmarshal(resp.Data, out)
 }
 
-type activationPage struct {
-	PageInfo struct {
-		HasPreviousPage bool
-		StartCursor     string
-	}
-	Nodes []struct{ Commit struct{ OID, Message string } }
-}
-
-func (c *Client) earlierActivation(ctx context.Context, repo string, number int, head string, page activationPage) (string, error) {
-	owner, name, _ := strings.Cut(repo, "/")
-	seen := map[string]bool{}
-	for page.PageInfo.HasPreviousPage {
-		cursor := page.PageInfo.StartCursor
-		if cursor == "" || seen[cursor] {
-			return "", errors.New("github: incomplete activation history")
-		}
-		seen[cursor] = true
-		var history struct {
-			Repository struct {
-				PullRequest struct {
-					HeadRefOid string
-					Commits    activationPage
-				}
-			}
-		}
-		vars := map[string]any{"owner": owner, "name": name, "number": number, "before": cursor}
-		if err := c.graphql(ctx, repo, activationHistoryQuery, vars, &history); err != nil {
-			return "", err
-		}
-		pr := history.Repository.PullRequest
-		if pr.HeadRefOid != head || len(pr.Commits.Nodes) == 0 {
-			return "", errors.New("github: activation history changed")
-		}
-		page = pr.Commits
-		for i := len(page.Nodes) - 1; i >= 0; i-- {
-			message := page.Nodes[i].Commit.Message
-			if declaresActivation(message) {
-				value, _ := ActivationTrailer(message)
-				return value, nil
-			}
-		}
-	}
-	return "", nil
-}
-
-const activationHistoryQuery = `query ActivationHistory($owner: String!, $name: String!, $number: Int!, $before: String!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      headRefOid
-      commits(last: 100, before: $before) { pageInfo { hasPreviousPage startCursor } nodes { commit { oid message } } }
-    }
-  }
-}`
-
 const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String!, $number: Int!, $limited: [ID!]!) {
   limited: nodes(ids: $limited) {
     ... on PullRequestReview { id state body submittedAt author { login } commit { oid } pullRequest { id } }
@@ -704,7 +649,7 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
       id number url state merged mergedAt isDraft title body headRefOid headRefName headRepository { nameWithOwner } baseRefName baseRefOid mergeable
       author { __typename login }
       mergeCommit { oid }
-      commits(last: 1) { pageInfo { hasPreviousPage startCursor } nodes { commit { oid message } } }
+      commits(last: 1) { nodes { commit { oid message } } }
       mergeQueueEntry { state headCommit { oid } }
       labels(first: 100) { nodes { name } }
       reviews(last: 100) {
@@ -779,8 +724,15 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 					State      string `json:"state"`
 					HeadCommit *oid   `json:"headCommit"`
 				} `json:"mergeQueueEntry"`
-				Commits activationPage `json:"commits"`
-				Labels  struct {
+				Commits struct {
+					Nodes []struct {
+						Commit struct {
+							OID     string `json:"oid"`
+							Message string `json:"message"`
+						} `json:"commit"`
+					} `json:"nodes"`
+				} `json:"commits"`
+				Labels struct {
 					Nodes []struct {
 						Name string `json:"name"`
 					} `json:"nodes"`
@@ -829,13 +781,6 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 	}
 	if n := p.Commits.Nodes; len(n) == 1 && n[0].Commit.OID == p.HeadRefOid {
 		d.HeadMessage = n[0].Commit.Message
-		if !declaresActivation(d.HeadMessage) {
-			value, err := c.earlierActivation(ctx, repo, number, d.HeadSHA, p.Commits)
-			if err != nil {
-				return nil, err
-			}
-			d.EarlierActivation = value
-		}
 	}
 	if d.State == "merged" {
 		d.State, d.Merged = "closed", true
@@ -938,34 +883,6 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n]
-}
-
-// A malformed declaration still requires correction, even if an older one was valid.
-func declaresActivation(message string) bool {
-	for line := range strings.Lines(message) {
-		if strings.HasPrefix(strings.TrimSpace(line), "Activation:") {
-			return true
-		}
-	}
-	return false
-}
-
-// LatestActivation selects the newest valid declaration in oldest-first PR commits.
-func LatestActivation(commits []PullRequestCommit) string {
-	for i := len(commits) - 1; i >= 0; i-- {
-		if message := commits[i].Commit.Message; declaresActivation(message) {
-			value, _ := ActivationTrailer(message)
-			return value
-		}
-	}
-	return ""
-}
-
-func (d *PullRequestDetail) Activation() (string, bool) {
-	if declaresActivation(d.HeadMessage) {
-		return ActivationTrailer(d.HeadMessage)
-	}
-	return d.EarlierActivation, d.EarlierActivation != ""
 }
 
 // ActivationTrailer accepts one Activation entry, with git's indented

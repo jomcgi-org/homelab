@@ -94,7 +94,6 @@ func (g *fakeGitHub) mergeLagging(pr int, sha string) {
 }
 
 type fakeBranch struct {
-	prior   []github.PullRequestCommit
 	ahead   int
 	head    string
 	subject string
@@ -453,8 +452,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 	if p.lagSHA != "" {
 		d := &github.PullRequestDetail{
 			PullRequest: p.pr, Reviews: p.reviews, Threads: p.threads,
-			HeadMessage:       g.branches[p.pr.HeadRef].message,
-			EarlierActivation: github.LatestActivation(g.branches[p.pr.HeadRef].prior),
+			HeadMessage: g.branches[p.pr.HeadRef].message,
 		}
 		p.queue, p.pr.State, p.pr.Merged, p.mergeSHA, p.lagSHA = "", "closed", true, p.lagSHA, ""
 		return d, nil
@@ -469,9 +467,8 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 		}
 	}
 	return &github.PullRequestDetail{
-		HeadMessage:       g.branches[p.pr.HeadRef].message,
-		EarlierActivation: github.LatestActivation(g.branches[p.pr.HeadRef].prior),
-		PullRequest:       withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
+		HeadMessage: g.branches[p.pr.HeadRef].message,
+		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
 	}, nil

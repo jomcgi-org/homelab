@@ -214,8 +214,8 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 }
 
 // answersFinding reports a commit message since the earlier head that
-// states a review response, names an earlier finding, or leaves a pending
-// activation to assess on the current head. The agent weighs each of those.
+// states a review response, names an earlier finding, or (on the head
+// itself) carries an activation to assess. The agent weighs each of those.
 func answersFinding(c Commits, prior []Finding, head string) bool {
 	for _, commit := range c.List {
 		msg := commit.Commit.Message
@@ -227,8 +227,13 @@ func answersFinding(c Commits, prior []Finding, head string) bool {
 				return true
 			}
 		}
+		if commit.SHA == head {
+			if v, ok := github.ActivationTrailer(msg); ok && v != "none" {
+				return true
+			}
+		}
 	}
-	return headActivation(head, c) != ""
+	return false
 }
 
 // report is the earlier head's code review as a report for this one: its

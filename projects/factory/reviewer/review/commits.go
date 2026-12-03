@@ -31,7 +31,8 @@ func assessActivation(r *Report, head string, commits Commits) {
 		if c.SHA != head {
 			continue
 		}
-		if headActivation(head, commits) == "" {
+		trailer, ok := github.ActivationTrailer(c.Commit.Message)
+		if !ok || trailer == "none" {
 			r.Activation = ""
 			return
 		}
@@ -49,21 +50,21 @@ func assessActivation(r *Report, head string, commits Commits) {
 	}
 }
 
-// headActivation is the PR's pending Activation: step, or "" for
+// headActivation is the head commit's pending Activation: step, or "" for
 // Activation: none, no trailer or unread commits. The goal check reads it as
 // untrusted staging evidence (HOME-757).
 func headActivation(head string, commits Commits) string {
 	if commits.Unread {
 		return ""
 	}
-	if n := len(commits.List); n > 0 && commits.List[n-1].SHA == head {
-		value := github.LatestActivation(commits.List)
-		if commits.Since != "" {
-			value = commits.fullActivation
+	for _, c := range commits.List {
+		if c.SHA != head {
+			continue
 		}
-		if value != "none" {
-			return value
+		if trailer, ok := github.ActivationTrailer(c.Commit.Message); ok && trailer != "none" {
+			return trailer
 		}
+		return ""
 	}
 	return ""
 }
@@ -89,9 +90,8 @@ const (
 type Commits struct {
 	// List is oldest first: the commits after Since, or every commit of the
 	// PR when Since is empty.
-	List           []github.PullRequestCommit
-	Since          string
-	fullActivation string
+	List  []github.PullRequestCommit
+	Since string
 	// Unread is set when GitHub's list could not be read in full.
 	Unread bool
 }
@@ -116,7 +116,7 @@ func commitsSince(all []github.PullRequestCommit, prior string) Commits {
 	if prior != "" {
 		for i := 0; i < len(all)-1; i++ {
 			if all[i].SHA == prior {
-				return Commits{List: all[i+1:], Since: prior, fullActivation: github.LatestActivation(all)}
+				return Commits{List: all[i+1:], Since: prior}
 			}
 		}
 	}
