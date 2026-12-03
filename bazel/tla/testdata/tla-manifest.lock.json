@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "jobs.tla",
+  "anchors": [
+    {
+      "name": "Claim",
+      "kind": "action",
+      "file": "bazel/tla/testdata/anchors/worker.go",
+      "symbol": "Worker.ClaimJob",
+      "body": "sha256:57239d2bb77adc5ca8a9187a14518a9555441fe6258204cd71e31c15138ac541",
+      "callee_slice": "sha256:207a8bd9641cd84afaddcf7d3d7583cdd4d763e1f1d2bf3750798466307e8455",
+      "callees": {
+        "claimJob": "sha256:a0fffc62643e606f137c4721f9f50676a7d494fa7abb4b7a5d15bf69eca912c2"
+      }
+    },
+    {
+      "name": "Claim",
+      "kind": "action",
+      "file": "bazel/tla/testdata/anchors/worker.go",
+      "symbol": "claimJob",
+      "body": "sha256:a0fffc62643e606f137c4721f9f50676a7d494fa7abb4b7a5d15bf69eca912c2",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Run",
+      "kind": "action",
+      "file": "bazel/tla/testdata/anchors/tool.py",
+      "symbol": "Runner.run_once",
+      "body": "sha256:6af226c65da468eb7118002c26bed3b9b8dfa67b9a372aff85eec61be3f35d02",
+      "callee_slice": "sha256:489510c24262c496a7b1e09f0c578935f83713c171619948df65440e61593a2e",
+      "callees": {
+        "wait_for": "sha256:1a39cd48d115aebb4fb7b16713c4ff25c9683b6a6e824112be3b6181c83f8022"
+      }
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "bazel/tla/testdata/anchors/tool.py",
+      "symbol": "wait_for",
+      "body": "sha256:1a39cd48d115aebb4fb7b16713c4ff25c9683b6a6e824112be3b6181c83f8022",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Finish",
+      "kind": "action",
+      "file": "bazel/tla/testdata/anchors/view.ts",
+      "symbol": "renderRow",
+      "body": "sha256:f91d70ee578352cadd52cb3cc0e43fa92853cb77b5e61518f35de1680c8e0ae1",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Finish",
+      "kind": "action",
+      "file": "bazel/tla/testdata/anchors/view.ts",
+      "symbol": "Table.sortRows",
+      "body": "sha256:d3ee825e730d49f96d0dce124841b4ec252e2e1f140186f9136435f877e4e955",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    }
+  ]
+}
