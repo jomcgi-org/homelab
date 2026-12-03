@@ -90,8 +90,13 @@ func TestFocusedPassMergesItsQueueEntries(t *testing.T) {
 	if len(got.Waiting) != 2 || got.Waiting[0].PullRequest != 1 || got.Waiting[1].PullRequest != 3 || got.Waiting[1].Position != 2 {
 		t.Fatalf("waiting = %+v", got.Waiting)
 	}
-	if len(got.QuotaHeld) != 0 || !got.ObservedAt.Equal(part.ObservedAt) || !got.Complete {
-		t.Fatalf("merged = %+v", got)
+	if len(got.QuotaHeld) != 0 || !got.ObservedAt.Equal(part.ObservedAt) || got.Complete {
+		t.Fatalf("merged = %+v; a merged snapshot is never complete", got)
+	}
+	// A new head of a waiting PR replaces the old head's entry.
+	newHead := QueueSnapshot{ObservedAt: time.Unix(3, 0), Waiting: []QueueEntry{{PullRequest: 1, Head: "a2", Position: 1}}}
+	if again := mergeSnapshot(got, newHead, &Focus{Heads: map[string]bool{"a2": true}}); len(again.Waiting) != 2 || again.Waiting[1].Head != "a2" || again.Waiting[0].PullRequest != 3 {
+		t.Fatalf("new head = %+v", again.Waiting)
 	}
 	// A first focused pass after a restart observes, but not completely.
 	if first := mergeSnapshot(QueueSnapshot{}, part, &Focus{PRs: map[int]bool{3: true}}); first.ObservedAt.IsZero() || first.Complete {
