@@ -75,12 +75,13 @@ type GoalCheck struct {
 	Digest          string         `json:"digest"`
 	Criteria        []GoalVerdict  `json:"criteria"`
 	Overall         string         `json:"overall,omitempty"`
+	NoCountableList bool           `json:"noCountableList,omitempty"`
+	UntrustedIssue  bool           `json:"untrustedIssue,omitempty"`
 	// Counted is the number of criteria the service counted in the issue's
 	// list (issueCriteria), or 0 when it could not count them. It shows a
 	// removed criterion without relying on the goal check's word.
-	NoCountableList bool  `json:"noCountableList,omitempty"`
-	Counted         int   `json:"counted,omitempty"`
-	ReplyRevision   int64 `json:"replyRevision,omitempty"`
+	Counted       int   `json:"counted,omitempty"`
+	ReplyRevision int64 `json:"replyRevision,omitempty"`
 	// Activation is activationDigest of the head commit's pending
 	// Activation: step this answer judged, or "" when there was none. A later
 	// head with another step, or none, judges every criterion again.
@@ -447,7 +448,7 @@ func applyGoalWith(r *Report, prior []Finding, project, key string, g *GoalCheck
 // of another issue the PR names now, is no evidence that the failure was
 // fixed.
 func goalResolved(id, key string, g *GoalCheck) string {
-	if g == nil || key == "" {
+	if g == nil || g.UntrustedIssue || key == "" {
 		return ""
 	}
 	issue, rest, _ := strings.Cut(id, ":goal")
@@ -485,7 +486,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 // service's.
 func goalWithdrawn(id, key string, g *GoalCheck) string {
 	issue, rest, _ := strings.Cut(id, ":goal")
-	if key == "" {
+	if key == "" || (g != nil && g.UntrustedIssue) {
 		return ""
 	}
 	if issue != key {
@@ -529,7 +530,21 @@ func issueCriteria(in *IssueContext) int {
 }
 
 func trustedWithoutCriteria(in *IssueContext) bool {
-	return goalKey(in) != "" && in.Issue.Trusted && issueCriteria(in) == 0
+	if goalKey(in) == "" || !in.Issue.Trusted {
+		return false
+	}
+	// A heading with an ambiguous list still requires criterion verdicts.
+	for line := range strings.FieldsFuncSeq(in.Issue.Description, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		if criteriaHeading(line) {
+			return false
+		}
+	}
+	return true
+}
+
+func criteriaHeading(line string) bool {
+	heading := strings.ToLower(strings.Trim(strings.TrimSpace(line), "#* :"))
+	return heading == "done when" || heading == "acceptance criteria"
 }
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
@@ -567,6 +582,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 			// The cached answer too: the class is a fact of this head's
 			// file list and issue evidence, not of the model's reply.
 			answer.Class = class
+			answer.UntrustedIssue = issue == nil || !issue.Trusted || issue.Clipped
 			answer.NoCountableList = trustedWithoutCriteria(in.issues)
 		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))

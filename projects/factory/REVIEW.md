@@ -96,10 +96,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   must number the same count. A numbering gap or any other ambiguity
   counts nothing, as does an issue with an HTML tag start, triple backtick or
   triple tilde: comments, code fences and HTML can hide or fake list items.
-  When the service counts zero criteria in a trusted, readable issue, a valid
+  When the service finds no criteria heading in a trusted, readable issue, a valid
   answer reports only the overall finding and withdraws prior criterion findings
-  for that issue with a fixed note. Untrusted or unreadable issue text cannot
-  trigger this rule. History replay withdraws nothing. A restated criterion gets
+  for that issue with a fixed note. A retained heading with an ambiguous list keeps criterion enforcement.
+  Untrusted or unreadable issue text keeps prior goal findings open. History replay withdraws nothing. A restated criterion gets
   a fresh verdict under the same ID. A missing reference or disagreement with
   a positive count withdraws nothing. The
   goal answer has no follow-up field, so no follow-up issue key reaches the
