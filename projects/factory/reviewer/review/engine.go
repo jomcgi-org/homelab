@@ -2095,6 +2095,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 					// snapshots stay unchanged. NoReport still forbids a pass.
 					st.IssueDigest = issueDigest(in.issues)
 					st.GoalMode = e.cfg.GoalCheckMode
+					st.OverallRequired = true
 				}
 				if in.semgrep.Unavailable != "" {
 					root.SetAttributes(attribute.Int("review.findings.medium", 1))
@@ -3359,6 +3360,9 @@ heads:
 			// replay. Only a bound goal answer can resolve them. Re-add known
 			// service findings when an older snapshot has no bound answer.
 			restoreExposures(report, prior)
+			if r.stored.GoalMode == "off" && !r.stored.OverallRequired && goal == nil {
+				key = "" // Old off-mode reviews skipped dispatch. Preserve existing findings.
+			}
 			replayGoal(report, prior.Previous(), b.ItsaplanProject, key, goal)
 			known := &IssueContext{}
 			for _, f := range r.stored.Blocking {
@@ -3438,6 +3442,7 @@ heads:
 	prior.IssueDigest, prior.IssuesPending = saved.IssueDigest, saved.IssuesPending
 	prior.PendingResolutions = saved.PendingResolutions
 	prior.Round = saved.Round
+	prior.OverallRequired = saved.OverallRequired
 	prior.Goal, prior.GoalKey, prior.GoalMode = saved.Goal, saved.GoalKey, saved.GoalMode
 	prior.Semgrep = saved.Semgrep
 	prior.ModelDigest = saved.ModelDigest
@@ -3783,9 +3788,6 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// second model call.
 		commits := e.commitMessages(ctx, b, pr, "", l)
 		key := goalKey(in.issues)
-		if e.cfg.GoalCheckMode == "off" {
-			key = ""
-		}
 		if key == "" {
 			in.goal = nil // The State keeps no answer for another issue.
 		} else {
@@ -3863,7 +3865,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// Include the binding before Render decides whether the complete
 		// state fits. The task's recorded digest was checked against this input.
 		a.IssueDigest, a.Goal = issueDigest(in.issues), in.goal
-		a.GoalKey = goalKey(in.issues)
+		a.GoalKey = key
 		gate := &Gate{ObservedLabels: []string{}}
 		if in.gate != nil {
 			*gate = *in.gate
@@ -3898,15 +3900,18 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			st.ModelDigest = modelDigest(r.ModelRuns)
 		}
 		st.GoalMode = e.cfg.GoalCheckMode
-		if e.cfg.GoalCheckMode == "observe" && in.goal != nil {
+		st.OverallRequired = true
+		if in.goal != nil {
 			// Only a finding produced by this valid answer is advisory.
 			// Carried findings without a resolution and unavailable holds still block.
 			a.Blocking = slices.DeleteFunc(a.Blocking, func(f Blocked) bool {
-				if !st.observedGoal(f.ID) {
+				if !st.advisoryCriterion(f.ID) {
 					return false
 				}
-				l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", f.ID)
-				e.m.WouldBlock.WithLabelValues("goal").Inc()
+				if st.GoalMode == "observe" {
+					l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", f.ID)
+					e.m.WouldBlock.WithLabelValues("goal").Inc()
+				}
 				return true
 			})
 		}

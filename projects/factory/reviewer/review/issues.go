@@ -641,7 +641,7 @@ func (e *Engine) reconcileIssues(ctx context.Context, b *Binding, pr github.Pull
 		unread = fresh.Pending
 	}
 	ready = len(unread) == 0
-	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) && st.GoalMode == e.cfg.GoalCheckMode {
+	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) && st.GoalMode == e.cfg.GoalCheckMode && (st.OverallRequired || (st.GoalMode != "off" && st.GoalMode != "observe")) {
 		return run, false, false
 	}
 	if st.IssuesPending && run.Conclusion == ConclusionFailure {

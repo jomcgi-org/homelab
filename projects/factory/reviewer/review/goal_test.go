@@ -1171,7 +1171,7 @@ func TestGoalGateModes(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			h, _ := issueHarness(t)
 			h.cfg.GoalCheckMode = mode
-			h.k.goal = goalReply(`{"criteria":[],"overall":"not_met"}`)
+			h.k.goal = goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
 			e, ctx, _ := h.start()
 			task := runReview(t, h, e, ctx, 7, shaA)
 			h.k.finish(task, kagent.StateCompleted, report(t, passing))
@@ -1190,7 +1190,7 @@ func TestGoalGateModes(t *testing.T) {
 					t.Fatalf("read review check: %v", err)
 				}
 				st, ok := LoadState(run.Text)
-				if !ok || len(st.Blocking) != 1 || st.Blocking[0].ID != "HOME-58:goal" || !reviewPassed(run) {
+				if !ok || len(st.Blocking) != 1 || st.Blocking[0].ID != "HOME-58:goal:criterion-1" || !reviewPassed(run) {
 					t.Fatalf("advisory finding lost or queue pass rejected: %+v", st)
 				}
 				e.cfg.GoalCheckMode = "enforce"
@@ -1211,8 +1211,24 @@ func TestGoalGateModes(t *testing.T) {
 			if count != wantCount || float64(strings.Count(h.log.String(), "gate would block")) != wantCount {
 				t.Fatalf("observations = %v, logs = %s", count, h.log.String())
 			}
-			if mode == "off" && len(goalTexts(h)) != 0 {
-				t.Fatal("dispatched a disabled goal check")
+			if len(goalTexts(h)) == 0 {
+				t.Fatal("skipped the required overall goal check")
+			}
+		})
+	}
+}
+
+func TestOverallGoalAlwaysBlocks(t *testing.T) {
+	for _, mode := range []string{"observe", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			h, _ := issueHarness(t)
+			h.cfg.GoalCheckMode = mode
+			h.k.goal = goalReply(`{"criteria":[],"overall":"not_met"}`)
+			e, ctx, _ := h.start()
+			h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+			e.Wait()
+			if h.gh.check(shaA).Conclusion != ConclusionFailure {
+				t.Fatal("adverse overall verdict passed")
 			}
 		})
 	}

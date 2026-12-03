@@ -1208,9 +1208,9 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 	return b.String()
 }
 
-// observedGoal requires a valid answer for the assessed issue and head.
-func (st State) observedGoal(id string) bool {
-	if st.GoalMode != "observe" || st.Goal == nil || st.GoalKey == "" {
+// advisoryCriterion requires a valid answer for the assessed issue and head.
+func (st State) advisoryCriterion(id string) bool {
+	if (st.GoalMode != "observe" && st.GoalMode != "off") || st.Goal == nil || !strings.HasPrefix(id, st.GoalKey+":goal:criterion-") {
 		return false
 	}
 	return slices.ContainsFunc(goalFindings(st.GoalKey, st.Goal), func(f Finding) bool {
@@ -1219,5 +1219,5 @@ func (st State) observedGoal(id string) bool {
 }
 
 func (st State) hasEnforcedBlocker() bool {
-	return slices.ContainsFunc(st.Blocking, func(f Finding) bool { return !st.observedGoal(f.ID) })
+	return slices.ContainsFunc(st.Blocking, func(f Finding) bool { return !st.advisoryCriterion(f.ID) })
 }
