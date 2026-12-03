@@ -142,6 +142,7 @@ type Finding struct {
 
 // Previous is the agent's account of a previous round's blocking finding.
 type Previous struct {
+	Defer  bool   `json:"defer,omitempty"`
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	Note   string `json:"note"`
@@ -200,7 +201,7 @@ func ruleName(seg string) string {
 
 // protectedMedium identifies medium findings that must keep blocking even at the round cap.
 func protectedMedium(f Finding) bool {
-	return f.Verdict == goalNotMet || exposureFinding(f) || slices.Contains(ruleSegments(f.ID), "silent-failure")
+	return f.Verdict == goalNotMet || strings.Contains(f.ID, ":goal:criterion-") || exposureFinding(f) || slices.Contains(ruleSegments(f.ID), "silent-failure")
 }
 
 // isGate reports a finding only Joe's approval of the head clears: any rule
@@ -821,6 +822,11 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 		default:
 			b.Reason = "still open"
 		}
+		if p.Severity == SeverityMedium && (p.Defer || (s.Status == StatusOpen && s.Defer)) && !protectedMedium(p) && reauthorizeAfter[p.ID] == 0 && revoked[p.ID] == "" {
+			p.Defer = true
+			a.Deferred = append(a.Deferred, p)
+			continue
+		}
 		a.Blocking = append(a.Blocking, b)
 	}
 	// A revoked decision restores its finding as blocking, unless this
@@ -1192,6 +1198,7 @@ type State struct {
 	OptionalIDs        []string                     `json:"optional_ids,omitempty"`
 	Round              int                          `json:"round,omitempty"`
 	PromptVersions     []DecisionStamp              `json:"prompt_versions,omitempty"`
+	DeferredMedium     []Finding                    `json:"deferred_medium,omitempty"`
 	Deferred           []github.DeferredFinding     `json:"deferred,omitempty"`
 	DecisionComment    int64                        `json:"decision_comment,omitempty"` // Highest approver comment ID handled on this head.
 	InvariantBase      string                       `json:"invariant_base,omitempty"`
@@ -1299,6 +1306,7 @@ const (
 // path or label, is found again on every head.
 func (st State) Previous() []Finding {
 	out := append(append([]Finding(nil), st.Blocking...), st.Capped...)
+	out = mergeFindings(out, st.DeferredMedium)
 	out = append(out, st.Exposures...)
 	if st.Gate != nil {
 		out = append(out, st.Gate.Findings...)
@@ -1516,6 +1524,11 @@ func stateOf(a Assessment, r *Report, gate *Gate) State {
 		}
 	}
 	for _, f := range a.Deferred {
+		if f.Severity == SeverityMedium && f.Capped == "" {
+			stored := storable(f)
+			stored.Defer = true
+			st.DeferredMedium = append(st.DeferredMedium, stored)
+		}
 		st.Deferred = append(st.Deferred, github.DeferredFinding{ID: f.ID, Title: storeText(f.Title, maxTitle), Detail: storeText(f.Detail, maxStoredDetail)})
 	}
 	if r != nil && r.ActivationHead != "" && r.Activation != "" {
@@ -1806,6 +1819,7 @@ func encodeState(st State) string {
 		}
 		small := st
 		small.Blocking = shrink(st.Blocking)
+		small.DeferredMedium = shrink(st.DeferredMedium)
 		small.Cleared, small.ClearedPartial = nil, st.ClearedPartial || len(st.Cleared) > 0
 		if g := st.Gate; g != nil {
 			gate := *g // Keep approval freshness and label observations through trimming.
@@ -1877,6 +1891,8 @@ func LoadState(text string) (st State, ok bool) {
 	st.LegacyTask = st.LegacyTask || m[1] == "1"
 	ids := map[string]int{}
 	var recovered []Finding
+	deferredMedium := st.DeferredMedium
+	st.DeferredMedium = nil
 	capped := st.Capped
 	st.Capped = nil // Validated below, apart from Blocking.
 	for _, f := range st.Previous() {
@@ -1918,6 +1934,15 @@ func LoadState(text string) (st State, ok bool) {
 		}
 		ids[f.ID] = -1
 		st.Capped = append(st.Capped, f)
+	}
+	for _, f := range deferredMedium {
+		_, duplicate := ids[f.ID]
+		if !validID(f.ID) || f.Severity != SeverityMedium || !f.Defer || protectedMedium(f) || isGate(f) || duplicate {
+			st.Incomplete = true
+			continue
+		}
+		ids[f.ID] = -1
+		st.DeferredMedium = append(st.DeferredMedium, f)
 	}
 	return st, true
 }

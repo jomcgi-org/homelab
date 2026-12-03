@@ -167,6 +167,31 @@ func TestMediumFollowup(t *testing.T) {
 	}
 }
 
+func TestDeferredMediumAcrossHeads(t *testing.T) {
+	medium := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true, Path: "read.go", Detail: "Missing regression coverage"}
+	high := Finding{ID: "read.go:crash", Severity: SeverityHigh}
+	first := Assess(&Report{Findings: []Finding{medium, high}}, nil)
+	next := &Report{Previous: []Previous{{ID: high.ID, Status: StatusFixed}}}
+	stored, ok := LoadState(encodeState(stateOf(first, nil, nil)))
+	if !ok || stored.Incomplete || first.Conclusion != ConclusionFailure {
+		t.Fatalf("first head: %+v", stored)
+	}
+	second := Assess(next, stored.Previous())
+	merged := stateOf(second, next, nil)
+	if second.Conclusion != ConclusionSuccess || len(merged.Deferred) != 1 || merged.Deferred[0].Detail != medium.Detail || merged.Previous()[0].Path != medium.Path {
+		t.Fatalf("second head: %+v", merged)
+	}
+	fixed := Assess(&Report{Previous: []Previous{{ID: medium.ID, Status: StatusFixed}}}, merged.Previous())
+	if len(fixed.Deferred) != 0 || len(fixed.Fixed) != 1 {
+		t.Fatalf("fixed: %+v", fixed)
+	}
+	medium.Defer = false
+	open := Assess(&Report{Previous: []Previous{{ID: medium.ID, Status: StatusOpen, Defer: true}}}, []Finding{medium})
+	if open.Conclusion != ConclusionSuccess || len(open.Deferred) != 1 {
+		t.Fatalf("legacy blocker: %+v", open)
+	}
+}
+
 func TestNamesIDMatchesWholeIDs(t *testing.T) {
 	for _, c := range []struct {
 		text, id string
