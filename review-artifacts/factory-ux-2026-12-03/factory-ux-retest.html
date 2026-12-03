@@ -1,0 +1,151 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Factory UX retest · 3 December 2026</title><style>*{box-sizing:border-box}html{scroll-padding-top:1.5rem}body{margin:0 auto;max-width:76rem;padding:2rem clamp(1rem,4vw,4rem) 5rem;font:1rem/1.6 system-ui,sans-serif;background:#faf9f7;color:#171c20}h1,h2{line-height:1.15;letter-spacing:-.035em}h1{font-size:clamp(2.4rem,5vw,4.6rem);max-width:19ch}h2{margin-top:2.5rem}p{max-width:86ch}a{color:#174bb9;text-underline-offset:.18em}a:focus-visible{outline:.18rem solid #176acd}figure{margin:1rem 0 2rem}img{display:block;max-width:100%;height:auto;border:1px solid #d6d9d9;border-radius:.35rem}table{width:100%;border-collapse:collapse;font-size:.94rem}th,td{padding:.7rem .8rem;border-bottom:1px solid #d6d9d9;text-align:left;vertical-align:top}th{background:#ebeeed}td:first-child{min-width:10rem}code{overflow-wrap:anywhere}figcaption{font-size:.95rem;margin-top:.55rem}nav{display:flex;gap:1.3rem;flex-wrap:wrap;border-bottom:1px solid #d6d9d9;padding-bottom:.65rem}a:target,figure:target{outline:2px solid #6b8cdf}@media(max-width:40rem){body{padding-top:1rem}table,tbody,tr,td,th{display:block}thead{display:none}tr{padding:.6rem 0;border-bottom:1px solid #b6b9b9}td{padding:.23rem 0;border:0}td:first-child{font-weight:700}figure{margin-bottom:1.2rem}}</style><body><nav aria-label="Report"><a href="#what-to-fix-next">Findings</a><a href="#what-was-exercised-live">Interactions</a><a href="#responsive-design-decision">Responsive layouts</a><a href="#gallery">9 screenshots</a></nav><main><h1 id="factory-ux-retest--3-december-2026">Factory UX retest · 3 December 2026</h1>
+<p><strong>The redesign fixes the main journey.</strong> The overview fits a desktop screen, the numbers agree, and a reader can go from a filtered issue list to a review and transcript and return to the right row. The biggest remaining problem is the last step of “Read the findings”: the right review opens, but its first finding is still below the fold. There are two smaller keyboard and announcement problems in Work.</p>
+<p>Retest of <a href="https://github.com/jomcgi-org/homelab/issues/9193">issue #9193</a> after <a href="https://github.com/jomcgi-org/homelab/pull/9225">PR #9225</a>. The <a href="https://next.jomcgi.dev/factory">live preview</a> showed the <strong>3 Dec, 09:30 UTC</strong> snapshot. Direct observations below are from desktop Chrome at <strong>1363 × 936 CSS px</strong>; the separate phone/dark references are from the PR. This is a review of the public reader, not of factory administration. Counts and example positions refer to that snapshot.</p>
+<p><img src="screenshots/01-overview.jpg" alt="The redesigned overview: primary action, three measures, factory floor and two short issue lists." /></p>
+<h2 id="what-to-fix-next">What to fix next</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Priority</th>
+<th>Reproduce on the preview</th>
+<th>Observed → acceptance criterion</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1 · Findings jump</td>
+<td>Work → Working → HOME-800 → <strong>Read the findings</strong> under the title. Start at the top of the issue.</td>
+<td>Round 6 expands, receives focus and sets <code>#review-9027-6</code>. Its row starts around y=819; <strong>Blocking</strong> starts around y=919 on a 936px-high viewport. You still have to scroll to read the first finding. After opening the fold, put its heading and first lines together near the top, below the navigation. Check with keyboard activation, normal and reduced motion. <a href="#capture-4">Screenshot</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/Issue.tsx#L764">Issue.tsx</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory-page.tsx#L232">fragment scroll</a></td>
+</tr>
+<tr class="even">
+<td>2 · Two ways back give different keyboard positions</td>
+<td>Open Work from Homelab → Stopped → search <code>HOME-26</code> → open HOME-26. Compare <strong>Search results</strong> against browser <strong>Back</strong> from the same issue.</td>
+<td>Both restore the query and the same four matches. The named backlink focuses HOME-26; browser Back focuses the main content container. When the originating row still exists, return focus there on Back too; the next Tab should continue through the results. Preserve scroll and keep Forward working. <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory-page.tsx#L228">history handling</a></td>
+</tr>
+<tr class="odd">
+<td>3 · Work keeps an obsolete pagination announcement</td>
+<td>All → <strong>Show 50 more</strong> → change Order to <strong>Oldest issue</strong> or search for a string with no matches.</td>
+<td>Expansion itself works. The new query shows its correct results, but the status node still contains “50 more issues shown.” After switching sort, focus also ended up on a container out of view. Reset the old message when the query changes; leave focus on the control the user operated. Test expansion → sort and expansion → zero results. Live-region contents were inspected; actual screen-reader speech was not tested. <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/Work.tsx#L120">Work.tsx</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/views.test.tsx#L430">pagination test</a></td>
+</tr>
+</tbody>
+</table>
+<p><img src="screenshots/04-findings.jpg" alt="After using Read the findings on HOME-800, the expanded review and Blocking heading are at the lower edge." /></p>
+<h2 id="what-was-exercised-live">What was exercised live</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Surface</th>
+<th>Actions and results</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Overview and navigation</td>
+<td>Overview, Work and Metrics are distinct destinations. <strong>Explore work</strong> is a clear primary action. At the tested size the document fits the viewport; four Working and four Latest shipped rows and their list links are visible together. <strong>Apps</strong> opened and Escape closed it and returned focus to the trigger. The factory skip link led into content; Tab then reached Explore work.</td>
+</tr>
+<tr class="even">
+<td>Floor and alternatives</td>
+<td>Hovering a square revealed its issue; clicking the HOME-2 square opened HOME-2. The tiles are outside normal tab order. Hovering a state in the legend dimmed other squares. State counts and Work supply a text route, so choosing a tiny tile is optional. <a href="#capture-8">Highlight</a></td>
+</tr>
+<tr class="odd">
+<td>Work filters and order</td>
+<td>Exercised <strong>All 583, Working 9, In review 133, In merge queue 0, Shipped 351, Stopped 90</strong>. Zero is an actual empty queue. Tried all three orders: latest activity began HOME-1253; newest issue HOME-1422; oldest HOME-2. Checked title search (<code>re-reviews</code> → HOME-800), key substring (<code>HOME-49</code> → four matches), a no-match search and <strong>Show all issues</strong> recovery. Project + state + search survived reload. <a href="#capture-2">Work</a></td>
+</tr>
+<tr class="even">
+<td>Pagination and list memory</td>
+<td><strong>Show 50 more</strong> changed 50/583 to 100/583 and focused HOME-1412, the first newly revealed issue. Changing to another sort showed its own 50 rows; returning to the original order restored 100. The stale announcement and focus issue above occur <em>after</em> a successful expansion.</td>
+</tr>
+<tr class="odd">
+<td>Issue navigation</td>
+<td>Opening HOME-1372 from Working showed <strong>1 of 9</strong>, with HOME-1328 next; arrow navigation reached it. A direct HOME-2 visit used the project order; Right → HOME-3, Left → HOME-2. HOME-800 showed <strong>Working, 8 of 9</strong>, between HOME-1246 and HOME-177; its Work backlink restored focus to HOME-800. The HOME-26 search survived browser Back and Forward reopened the issue. <a href="#capture-3">Issue</a></td>
+</tr>
+<tr class="even">
+<td>Briefs, histories, reviews and PRs</td>
+<td>Expanded and collapsed the long HOME-2 brief (document height 1220 → 2011 → 1220 px). HOME-800 Round 6 rendered headings and prose, not literal Markdown. HOME-976 explicitly named rounds 2 and 4 as missing; HOME-26 explicitly said the snapshot did not give a stop reason. HOME-1253's approved review opened, and <strong>What the reviewer read</strong> expanded and collapsed. Its top PR link opened the correct <a href="https://github.com/jomcgi-org/homelab/pull/9250">GitHub PR #9250</a> in a second tab and left the issue open.</td>
+</tr>
+<tr class="odd">
+<td>Sessions and transcripts</td>
+<td>Opened <strong>Open transcript</strong> from the issue timeline without expanding the session first. HOME-800 had a human-readable Session 1 title, four indexed turns, and <strong>Last turn</strong>. Turn 2 and Last turn changed the fragment and focused turns 2 and 4. <strong>Copy code</strong> put the exact displayed text on the clipboard. The issue backlink restored the expanded Session 1 row and focus there, still in Working 8/9; the row could then be collapsed. Also opened HOME-1253's two-turn transcript. <a href="#capture-5">Transcript</a></td>
+</tr>
+<tr class="even">
+<td>Metrics and project</td>
+<td>All four measures were present with table equivalents. In this snapshot, <strong>351 shipped − 33 shipped without a factory PR + 3 merged outside Shipped = 321 merged</strong>. In progress was <strong>142 = 9 working + 133 in review + 0 queued</strong>. The week is labelled “so far” (124 vs 44 in the complete comparison week); median issue-to-merge was 17.6 hours. Followed the project route: Homelab shows 351/583 (60%) and labels the 321-merged chart separately. Its Stopped count opened Work scoped to both Homelab and Stopped. <a href="#capture-6">Metrics</a> · <a href="#capture-7">Project</a></td>
+</tr>
+<tr class="odd">
+<td>Missing and formerly unavailable records</td>
+<td>Yesterday's HOME-49 now opened as a shipped issue. The project page no longer showed the wall of unavailable rows seen on 2 Dec. A deliberate unpublished address, HOME-999999, said <strong>No published issue</strong>, explained the address might be wrong or private, and <strong>Browse the work</strong> recovered to the populated list. No transient 429 was induced in this live test. <a href="#capture-9">Missing record</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="disposition-of-the-original-12-findings">Disposition of the original 12 findings</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Finding</th>
+<th>Result on this pass</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>F01 · Counts disagree</td>
+<td><strong>Pass on this snapshot.</strong> State totals and the distinction between shipped and merged reconcile.</td>
+</tr>
+<tr class="even">
+<td>F02 · Missing records</td>
+<td><strong>Live examples pass; fault recovery has separate test coverage.</strong> The missing and formerly unavailable cases above are distinct. The merged change has tests for a 429, bounded retries, keeping a row and retrying from the notice. We did not experience that notice live.</td>
+</tr>
+<tr class="odd">
+<td>F03 · First screen</td>
+<td><strong>Pass at 1363 × 936.</strong> Both short lists and a clear action fit. Compact desktop and phone have different tradeoffs below.</td>
+</tr>
+<tr class="even">
+<td>F04 · Work browser</td>
+<td><strong>Core flow passes.</strong> Search, state, project, order, zero results and URL persistence work. Follow up on focus after sort.</td>
+</tr>
+<tr class="odd">
+<td>F05 · Expansion</td>
+<td><strong>Pagination passes; announcement needs cleanup</strong> when the query changes.</td>
+</tr>
+<tr class="even">
+<td>F06 · Navigation context</td>
+<td><strong>Improved.</strong> Context, neighbours, position and named backlink work. Native Back does not restore row focus.</td>
+</tr>
+<tr class="odd">
+<td>F07 · Findings</td>
+<td><strong>Formatting passes; arrival position needs work.</strong> Section headings are real, with no raw heading markers.</td>
+</tr>
+<tr class="even">
+<td>F08 · Current outcome</td>
+<td><strong>Pass on sampled records.</strong> Actionable changes requested, missing verdicts, approval and unknown stop reason are distinguishable.</td>
+</tr>
+<tr class="odd">
+<td>F09 · Transcript reading</td>
+<td><strong>Core flow passes.</strong> Turn navigation, copy and return to the originating session row worked. Multiple-session paging and tool folds were not exposed on the two sampled transcripts.</td>
+</tr>
+<tr class="even">
+<td>F10 · Mosaic alternative</td>
+<td><strong>Desktop pass.</strong> A legible text route exists and desktop hover is informative. No live touch-device claim.</td>
+</tr>
+<tr class="odd">
+<td>F11 · Motion continuity</td>
+<td><strong>Not signed off.</strong> The merged code respects reduced motion; frame overlap, interruption and a reduced-motion session were not measured live.</td>
+</tr>
+<tr class="even">
+<td>F12 · Type and data language</td>
+<td><strong>Improved.</strong> The headline no longer crowds out navigation, and partial weeks are labelled. The implementation caps the review histogram at eight and labels overflow <code>8+</code>; a last bucket of <code>7</code> is not an implicit overflow bucket. Phone and 200% zoom need their own live check.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="responsive-design-decision">Responsive design decision</h2>
+<p>Keep the composed desktop overview. Give a compact screen a different first decision: <strong>overview headline → Explore work → first working issue</strong>. In the <a href="https://github.com/jomcgi-org/homelab/blob/18e939d7e5d253b2d66a861a742ef0718741ac58/review-artifacts/factory-ux-9193-after/overview-phone.png">redesign's 390 × 844 capture</a>, the header, tabs, headline and primary action are legible. But the figures and mosaic still precede the first real issue; even the legend extends below the captured screen. Move the first one or two working rows before the floor at this width. Keep the full floor available further down. This is a design recommendation from the PR image, not a new phone interaction result.</p>
+<p>On <a href="https://github.com/jomcgi-org/homelab/blob/18e939d7e5d253b2d66a861a742ef0718741ac58/review-artifacts/factory-ux-9193-after/issue-phone.png">the PR's phone issue page</a>, the return link, list position and neighbours are visible before the title, and the review outcome and findings link are visible before the brief. That order is useful. Keep the selected turn or finding in view on arrival; let long briefs and transcripts scroll naturally. The PR also includes a <a href="https://github.com/jomcgi-org/homelab/blob/18e939d7e5d253b2d66a861a742ef0718741ac58/review-artifacts/factory-ux-9193-after/overview-dark.png">dark overview</a>. At 1280 × 800 the PR author reports both four-row lists were visible but their “All” links fell below the fold.</p>
+<p><strong>Next verification:</strong> At 390 × 844 with touch, check the primary action and first issue before the floor, the filter row, tap targets, brief expansion and return from a transcript. Repeat the findings jump at 1280 × 800 and 200% zoom; check focus after resizing, reduced motion during rapid navigation, and one long/multi-session transcript. Chart hover details, screen-reader speech and transient loader failures are not browser sign-offs from this pass.</p>
+<h2 id="source-and-test-evidence">Source and test evidence</h2>
+<p>The implementation references are pinned to the merge of <a href="https://github.com/jomcgi-org/homelab/pull/9225">#9225</a>. The <a href="https://jomcgi.buildbuddy.io/invocation/83be938d-c859-44f5-bdc3-8e407b299fdc">PR check</a> reported success. The PR author reported 770 passing Vitest tests, three built-output tests and captures at three sizes; this retest did not rerun those suites or infer mobile interaction results from CI.</p>
+<ul>
+<li><a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/Work.tsx#L106">Work query, row counts, focus and announcements</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory-page.tsx#L215">router, history and focus</a></li>
+<li><a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/Issue.tsx#L759">Issue findings</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/Session.tsx#L150">turn index and session return</a></li>
+<li><a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/Overview.tsx#L130">Overview composition</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/page.css#L1292">reduced-motion CSS</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/data.ts#L424">histogram grouping</a></li>
+<li><a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/data.test.tsx#L188">Loader retries and retained keys</a> · <a href="https://github.com/jomcgi-org/homelab/blob/15b1ecbef702b75d55d02069fef4ea2fca7997dc/projects/jomcgi-site/web/src/factory/views.test.tsx#L124">one recovery notice and retry</a></li>
+</ul>
+<section id="gallery"><h2>Desktop captures · 3 December</h2><figure id="capture-1"><img loading="lazy" alt="Overview: headline, primary action, floor and both four-row lists." src="screenshots/01-overview.jpg"><figcaption>01 · Overview: headline, primary action, floor and both four-row lists.</figcaption></figure><figure id="capture-2"><img loading="lazy" alt="Work: search, order, state counts and issue rows." src="screenshots/02-work.jpg"><figcaption>02 · Work: search, order, state counts and issue rows.</figcaption></figure><figure id="capture-3"><img loading="lazy" alt="HOME-800: current review, issue context and history outline." src="screenshots/03-issue.jpg"><figcaption>03 · HOME-800: current review, issue context and history outline.</figcaption></figure><figure id="capture-4"><img loading="lazy" alt="Read the findings: Round 6 opens, but its first finding is below the fold." src="screenshots/04-findings.jpg"><figcaption>04 · Read the findings: Round 6 opens, but its first finding is below the fold.</figcaption></figure><figure id="capture-5"><img loading="lazy" alt="HOME-800 transcript: indexed turns and a code block." src="screenshots/05-transcript.jpg"><figcaption>05 · HOME-800 transcript: indexed turns and a code block.</figcaption></figure><figure id="capture-6"><img loading="lazy" alt="Metrics: distinct shipped and merged populations, with partial-week language." src="screenshots/06-metrics.jpg"><figcaption>06 · Metrics: distinct shipped and merged populations, with partial-week language.</figcaption></figure><figure id="capture-7"><img loading="lazy" alt="Homelab: completion, project chart and state links." src="screenshots/07-project.jpg"><figcaption>07 · Homelab: completion, project chart and state links.</figcaption></figure><figure id="capture-8"><img loading="lazy" alt="Overview: hovering a state highlights matching floor tiles." src="screenshots/08-legend.jpg"><figcaption>08 · Overview: hovering a state highlights matching floor tiles.</figcaption></figure><figure id="capture-9"><img loading="lazy" alt="Unknown issue: explanation and recovery action." src="screenshots/09-unpublished.jpg"><figcaption>09 · Unknown issue: explanation and recovery action.</figcaption></figure></section></main></body></html>
