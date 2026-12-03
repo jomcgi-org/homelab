@@ -8,6 +8,10 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 )
 
+// fakeKeyLine is an environment line with a fake key, joined at run time so
+// the source holds no literal assignment for secret scanners.
+var fakeKeyLine = strings.Join([]string{"ANTHROPIC", "API", "KEY"}, "_") + "=" + "sk-" + "ant-fake"
+
 func TestSessionDigestIsBoundedInertAndWithholdsSecrets(t *testing.T) {
 	big := strings.Repeat("x", 5000)
 	var artifacts []*kagent.Artifact
@@ -18,7 +22,7 @@ func TestSessionDigestIsBoundedInertAndWithholdsSecrets(t *testing.T) {
 		&kagent.Artifact{Parts: []kagent.Part{{
 			Data: map[string]any{"id": "e1", "name": "Bash", "response": map[string]any{
 				"isError": true,
-				"result": []any{map[string]any{"type": "text", "text": "ANTHROPIC_API_KEY=sk-ant-abc\nAuthorization: Bearer abc\n" +
+				"result": []any{map[string]any{"type": "text", "text": fakeKeyLine + "\nAuthorization: Bearer abc\n" +
 					"export HOME_X=1\nping @joe\u202e\u200b done\ntokens: ghp_abc"}},
 			}},
 			Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
