@@ -67,6 +67,8 @@ func TestHandlerAuthenticatesEveryCredentialRoute(t *testing.T) {
 		{http.MethodPost, "/anthropic/v1/messages", http.StatusNotFound, "not_found"},
 		{http.MethodPost, "/anthropic/v1/messages/count_tokens", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/v1/other", http.StatusNotFound, "not_found"},
+		{http.MethodPost, "/v1/telemetry/mandoline", http.StatusUnauthorized, ""},
+		{http.MethodGet, "/v1/telemetry/mandoline", http.StatusMethodNotAllowed, ""},
 	})
 }
 
@@ -95,6 +97,7 @@ func TestClaudeRoutesAreOptionalAndUseOnlyRelayListener(t *testing.T) {
 		})
 	}
 	checkRoutes(t, d.adminHandler(cfg, http.NotFoundHandler()), []routeCase{
+		{http.MethodPost, "/v1/telemetry/mandoline", 404, ""},
 		{http.MethodPost, "/anthropic/v1/messages", 404, ""},
 		{http.MethodPost, "/anthropic/v1/messages/count_tokens", 404, ""},
 	})

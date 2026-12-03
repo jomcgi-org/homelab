@@ -11,4 +11,5 @@ and trace how it connects. Add `--json` when you parse the output.
 Read-only roles cannot use `edit-file`, `--config-file`, `--remote` or a
 checkout's `.mandoline` directory. Use `factory-mandoline` when the task asks
 for attested, commit-pinned evidence. Each call adds one line of telemetry
-(command, flag names, counts) to /tmp/mandoline-telemetry.jsonl.
+(command, flag names, counts) to /tmp/mandoline-telemetry.jsonl and
+counts the call in factory-broker metrics.

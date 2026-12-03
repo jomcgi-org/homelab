@@ -28,8 +28,10 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/broker/grant"
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
 	"github.com/jomcgi/homelab/projects/factory/broker/relay"
+	"github.com/jomcgi/homelab/projects/factory/broker/toolmetrics"
 	"github.com/jomcgi/homelab/projects/factory/broker/usage"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
+	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
 	"github.com/jomcgi/homelab/projects/factory/taskpin"
 	sharedmetrics "github.com/jomcgi/homelab/projects/shared/go/tokenbroker/metrics"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider/codexchatgpt"
@@ -185,6 +187,8 @@ type deps struct {
 	relay         *relay.Relay
 	claude        *relay.Claude
 	taskPin       http.Handler
+	// mandoline counts the Mandoline wrapper's calls (HOME-1461).
+	mandoline http.Handler
 	// usage keeps the grant's quota reading current between relayed calls.
 	usage  *relay.UsageRefresher
 	minter *github.Minter
@@ -283,6 +287,7 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 	if len(owners) > 0 {
 		d.taskPin = taskpin.Broker(verifier, owners)
 	}
+	d.mandoline = toolmetrics.Handler(verifier, m.Mandoline)
 	if cfg.Claude.Enabled {
 		d.claude = &relay.Claude{
 			Verifier: verifier, TokenFile: cfg.Claude.TokenFile, ModelAllowlist: cfg.Claude.ModelAllowlist,
@@ -328,6 +333,7 @@ func (d *deps) registerRelays(mux *http.ServeMux) {
 	if d.taskPin != nil {
 		mux.Handle(taskpin.Path, d.taskPin)
 	}
+	mux.Handle(telemetry.Path, d.mandoline)
 	if d.claude != nil {
 		mux.Handle("/anthropic/", d.claude)
 	}

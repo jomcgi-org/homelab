@@ -305,18 +305,10 @@ func claudeRequestModel(body []byte, allowed []string) (string, bool) {
 	return model, false
 }
 
-// kagent v1.0.1 injects Anthropic actorJwt into x-api-key without a prefix.
-// Also accept the broker's Bearer form, but never two credential headers.
+// The Claude relay takes the actor JWT in either form (auth.ActorToken).
 // Neither form accepts provider keys: both go through the actor JWT verifier.
 func claudeActorToken(r *http.Request) (string, bool) {
-	keys, bearer := r.Header.Values("X-Api-Key"), r.Header.Values("Authorization")
-	if len(keys) == 1 && len(bearer) == 0 {
-		return keys[0], keys[0] != ""
-	}
-	if len(keys) == 0 && len(bearer) == 1 {
-		return auth.BearerToken(r)
-	}
-	return "", false
+	return auth.ActorToken(r)
 }
 
 func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Response, error) {

@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
 )
 
 // fake stands in for the real binary. FAKE_MODE selects its behaviour; it
@@ -422,5 +427,86 @@ func TestTimeoutFromEnv(t *testing.T) {
 	if TimeoutFromEnv("", time.Minute) != time.Minute || TimeoutFromEnv("0", time.Minute) != 0 ||
 		TimeoutFromEnv("30", time.Minute) != 30*time.Second || TimeoutFromEnv("-1", time.Minute) != time.Minute {
 		t.Fatal("timeout parsing")
+	}
+}
+
+func TestPostsEnumEventToTheBroker(t *testing.T) {
+	type got struct {
+		body                []byte
+		authorization, xkey string
+	}
+	received := make(chan got, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received <- got{body, r.Header.Get("Authorization"), r.Header.Get("X-Api-Key")}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	for _, header := range []string{"authorization", "x-api-key"} {
+		e := setup(t, true)
+		e.w.TelemetryURL, e.w.TelemetryHeader = srv.URL+telemetry.Path, header
+		t.Setenv("FAKE_MODE", "empty")
+		if code, _, _ := e.run("", "find", "SecretSymbol", "--loc", "internal/payments/charge.go:42", "--json"); code != 0 {
+			t.Fatal(code)
+		}
+		g := <-received
+		var event telemetry.Event
+		dec := json.NewDecoder(bytes.NewReader(g.body))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&event); err != nil || event.Validate() != nil {
+			t.Fatalf("%s: bad event %s: %v", header, g.body, err)
+		}
+		want := telemetry.Event{Role: "reviewer", Subcommand: "find", Outcome: "empty_result", Lang: "go", DurationMS: event.DurationMS, StdoutBytes: event.StdoutBytes, EmptyResult: true}
+		if event != want {
+			t.Fatalf("%s: event %+v", header, event)
+		}
+		for _, s := range []string{"SecretSymbol", "payments", "charge", "--loc"} {
+			if bytes.Contains(g.body, []byte(s)) {
+				t.Fatalf("%s: event holds %q: %s", header, s, g.body)
+			}
+		}
+		switch header {
+		case "authorization":
+			if g.authorization != "Bearer factory-mandoline-telemetry" || g.xkey != "" {
+				t.Fatalf("headers %+v", g)
+			}
+		case "x-api-key":
+			if g.xkey != "factory-mandoline-telemetry" || g.authorization != "" {
+				t.Fatalf("headers %+v", g)
+			}
+		}
+	}
+}
+
+func TestBrokerFailureNeverChangesTheCall(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer slow.Close()
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no", http.StatusInternalServerError)
+	}))
+	defer failing.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closedURL := closed.URL
+	closed.Close()
+	for name, url := range map[string]string{"slow": slow.URL, "500": failing.URL, "refused": closedURL, "bad url": "http://[::1"} {
+		e := setup(t, true)
+		e.w.TelemetryURL = url
+		t.Setenv("FAKE_MODE", "passthrough")
+		start := time.Now()
+		code, stdout, stderr := e.run("", "find", "Foo")
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Errorf("%s: call took %s", name, elapsed)
+		}
+		if code != 3 || stdout != "line one\nline two" || stderr != "diag\n" {
+			t.Errorf("%s: got %d %q %q", name, code, stdout, stderr)
+		}
+		if len(e.records()) != 1 {
+			t.Errorf("%s: the local log missed the call", name)
+		}
 	}
 }

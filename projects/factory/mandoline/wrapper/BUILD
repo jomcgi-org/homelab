@@ -9,11 +9,15 @@ go_library(
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/mandoline/wrapper",
     visibility = ["//projects/factory/mandoline:__subpackages__"],
-    deps = ["//projects/factory/mandoline"],
+    deps = [
+        "//projects/factory/mandoline",
+        "//projects/factory/mandoline/telemetry",
+    ],
 )
 
 go_test(
     name = "wrapper_test",
     srcs = ["wrapper_test.go"],
     embed = [":wrapper"],
+    deps = ["//projects/factory/mandoline/telemetry"],
 )

@@ -13,6 +13,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//projects/factory/mandoline",
+        "//projects/factory/mandoline/telemetry",
         "//projects/factory/mandoline/wrapper",
     ],
 )
@@ -50,6 +51,8 @@ go_binary(
         "main.role": "intsec",
         "main.readOnly": "true",
         "main.timeoutSeconds": "600",
+        # Claude actors get the actor JWT on x-api-key.
+        "main.telemetryHeader": "x-api-key",
     },
 )
 

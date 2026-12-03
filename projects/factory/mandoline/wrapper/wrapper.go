@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/mandoline"
+	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
 )
 
 const (
@@ -32,31 +33,34 @@ const (
 	probeLimit  = 64 << 10
 )
 
-// Roles recorded in telemetry. Every role except "coder" runs read-only.
-var roles = []string{"coder", "reviewer", "planner", "fable", "mythos", "intsec"}
-
 // Wrapper holds the installed configuration. main fills it from link-time
 // values and the environment; tests fill it directly.
 type Wrapper struct {
-	Binary        string        // the real Mandoline binary
-	Role          string        // one of roles, or "unknown"
-	ReadOnly      bool          // refuse mutating commands and untrusted configuration
-	Workspace     string        // the task workspace; caches stay outside it
-	CacheDir      string        // the parse cache directory
-	TelemetryPath string        // the JSONL log; "" turns logging off
-	Timeout       time.Duration // 0 means no limit
-	Version       string        // the pinned Mandoline version
-	Now           func() time.Time
+	Binary        string // the real Mandoline binary
+	Role          string // one of roles, or "unknown"
+	ReadOnly      bool   // refuse mutating commands and untrusted configuration
+	Workspace     string // the task workspace; caches stay outside it
+	CacheDir      string // the parse cache directory
+	TelemetryPath string // the JSONL log; "" turns logging off
+	// TelemetryURL is the broker route; "" turns posting off. The wrapper
+	// sends a placeholder in TelemetryHeader ("authorization" or
+	// "x-api-key"), and the egress gateway swaps in the actor JWT.
+	TelemetryURL    string
+	TelemetryHeader string
+	PostTimeout     time.Duration // 0 means 250 ms
+	Timeout         time.Duration // 0 means no limit
+	Version         string        // the pinned Mandoline version
+	Now             func() time.Time
 }
 
 // ResolveRole returns the role and mode. The environment may narrow a
 // read-write build to read-only, and never the reverse.
 func ResolveRole(buildRole string, buildReadOnly bool, envRole string) (string, bool) {
 	role := buildRole
-	if slices.Contains(roles, envRole) {
+	if envRole != "unknown" && slices.Contains(telemetry.Roles, envRole) {
 		role = envRole
 	}
-	if !slices.Contains(roles, role) {
+	if !slices.Contains(telemetry.Roles, role) {
 		role = "unknown"
 	}
 	return role, buildReadOnly || role != "coder"
@@ -75,6 +79,7 @@ func (w Wrapper) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	defer func() {
 		rec.DurationMS = w.now().Sub(start).Milliseconds()
 		w.log(rec)
+		w.post(rec)
 	}()
 	if reason := w.refuse(inv); reason != "" {
 		fmt.Fprintf(stderr, "mandoline (factory wrapper): %s\n", reason)

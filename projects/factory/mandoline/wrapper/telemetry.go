@@ -2,10 +2,15 @@ package wrapper
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
 )
 
 // MaxTelemetryBytes caps the JSONL log. At the cap the log moves to
@@ -60,6 +65,50 @@ func (w Wrapper) log(rec record) {
 		return
 	}
 	_, _ = f.Write(line)
+}
+
+// post sends the enum fields of rec to the broker. It never retries, waits
+// at most PostTimeout, ignores every error and follows no redirect or proxy.
+func (w Wrapper) post(rec record) {
+	if w.TelemetryURL == "" {
+		return
+	}
+	event := telemetry.Event{
+		Role: rec.ActorRole, Subcommand: rec.Subcommand, Outcome: rec.ErrorClass,
+		Lang: strings.TrimPrefix(rec.TargetExt, "."), DurationMS: rec.DurationMS,
+		StdoutBytes: rec.StdoutBytes, EmptyResult: rec.EmptyResult,
+	}
+	if event.Validate() != nil {
+		return
+	}
+	body, err := json.Marshal(event)
+	if err != nil || len(body) > telemetry.MaxBytes {
+		return
+	}
+	timeout := w.PostTimeout
+	if timeout <= 0 {
+		timeout = 250 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.TelemetryURL, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if w.TelemetryHeader == "x-api-key" {
+		req.Header.Set("X-Api-Key", "factory-mandoline-telemetry")
+	} else {
+		req.Header.Set("Authorization", "Bearer factory-mandoline-telemetry")
+	}
+	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
+	client := &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if res, err := client.Do(req); err == nil {
+		_ = res.Body.Close()
+	}
 }
 
 // Top-level JSON fields that hold a command's results.
