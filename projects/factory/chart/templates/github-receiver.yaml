@@ -83,6 +83,7 @@ metadata:
 spec:
   scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: factory-github-receiver}
   minReplicas: 2
+  # factory_webhook allows 18 connections: 3 per pod (main.go).
   maxReplicas: 6
   metrics:
     - type: Resource

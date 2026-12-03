@@ -177,7 +177,8 @@ spec:
         createrole: false
         replication: false
         bypassrls: false
-        connectionLimit: 4
+        # 3 connections for each of up to 6 receiver pods (HOME-1096).
+        connectionLimit: 18
         passwordSecret:
           name: factory-db-webhook-login
       # Bosun's message archive (HOME-909): the Discord bridge owns and
