@@ -145,12 +145,16 @@ func TestDeliveryMetricsResyncPreservesDecayOverride(t *testing.T) {
 	defer w.Release()
 	schedule := planner.Schedule{
 		Name: "delivery-metrics", Namespace: "homelab:metrics", Ceiling: "delegate",
-		MinInterval: time.Hour, Cooldown: 24 * time.Hour, PerRun: 1,
+		InitialDecay: true,
+		MinInterval:  time.Hour, Cooldown: 24 * time.Hour, PerRun: 1,
 	}
 	if err := w.SyncPlannerSchedules(ctx, []planner.Schedule{schedule}); err != nil {
 		t.Fatal(err)
 	}
 	var decay bool
+	if err := st.DB.QueryRow(`SELECT decay_enabled FROM planner_schedule WHERE name = 'delivery-metrics'`).Scan(&decay); err != nil || !decay {
+		t.Fatalf("first sync: decay = %v, err = %v", decay, err)
+	}
 	for _, override := range []bool{true, false} {
 		if _, err := st.DB.Exec(`UPDATE planner_schedule SET decay_enabled = $1 WHERE name = 'delivery-metrics'`, override); err != nil {
 			t.Fatal(err)
