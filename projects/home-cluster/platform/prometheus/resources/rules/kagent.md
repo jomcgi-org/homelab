@@ -8,6 +8,8 @@
 
 ## IntsecPoolNoAcceptedSend
 
-The kagent-pg exporter reads the creation time of the newest task for each INTSEC job's request IDs. A session without a task has yet to accept a send. Check the factory-intsec-triage or factory-intsec-audit CronJob schedule first. The audit normally runs weekly, so a one-hour silence is expected between scheduled audits.
+The exporter compares the newest dispatch session's creation time (from its UUIDv7 ID) with the newest accepted task time for the pool. The warning fires after a dispatch session has gone unmatched by an acceptance for one hour. Weekly audit gaps and triage runs with no changed issues create no dispatch session.
 
 For an expected run, inspect its Job logs for create, send and force-delete errors. Check the named pool's worker availability and gateway connectivity. After recovery, verify that the next scheduled job sends successfully and the pool's `cnpg_intsec_accepted_at` advances.
+
+If force deletion reports a claimed idle operation, have the delivery operator verify the session and executor claim using the suspend-timeout runbook. For a crashed suspend, run its RevertSession step as the affected session creator (factory-intsec-triage or factory-intsec-audit). Confirm the claim has cleared before retrying the job. [Suspend-timeout recovery](https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut)
