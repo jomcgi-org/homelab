@@ -620,3 +620,26 @@ def test_pin_rollback_suspends_legacy_source_mirrors(tmp_path):
         assert spec["suspend"] is False
         pod = spec["jobTemplate"]["spec"]["template"]["spec"]
         assert "retention.json" in pod["containers"][0]["command"][-1]
+
+
+def test_retained_source_rejects_short_cache_ledger(tmp_path):
+    values = yaml.safe_load((HERE / "values.yaml").read_text())
+    sources = values["buckets"][0]["public"]["sources"]
+    hikes = next(source for source in sources if source["bucket"] == "hikes")
+    hikes["shortCacheKey"] = "retention.json"
+    overrides = tmp_path / "values.yaml"
+    overrides.write_text(yaml.safe_dump(values))
+    result = subprocess.run(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            "factory-public",
+            str(HERE),
+            "-f",
+            str(overrides),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "retained sources cannot publish retention.json" in result.stderr
