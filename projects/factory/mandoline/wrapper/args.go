@@ -55,6 +55,17 @@ var extensions = map[string]string{
 	"hpp": ".cpp", "sql": ".sql", "sh": ".sh",
 }
 
+// Language names that --lang takes, as extensions. The first name of a
+// comma list counts.
+var langNames = map[string]string{
+	"go": ".go", "golang": ".go", "python": ".py", "py": ".py",
+	"typescript": ".ts", "ts": ".ts", "tsx": ".tsx", "javascript": ".js", "js": ".js",
+	"jsx": ".jsx", "rust": ".rs", "rs": ".rs", "starlark": ".bzl", "bazel": ".bzl",
+	"bzl": ".bzl", "yaml": ".yaml", "yml": ".yaml", "java": ".java", "ruby": ".rb",
+	"rb": ".rb", "c": ".c", "cpp": ".cpp", "c++": ".cpp", "sql": ".sql",
+	"shell": ".sh", "bash": ".sh", "sh": ".sh",
+}
+
 // invocation is what the wrapper reads from the arguments. It holds flag
 // names and enums only: never flag values or positional arguments, except
 // the project root, which only the hygiene checks use.
@@ -66,6 +77,7 @@ type invocation struct {
 	configKeys  []string // keys of -c KEY=VALUE options
 	projectRoot string   // the -C value, or ""
 	targetExt   string
+	langExt     string // from --lang; wins over file extensions
 	quiet       bool
 }
 
@@ -141,6 +153,9 @@ func parseArgs(args []string) invocation {
 	if inv.targetExt == "none" && sawOther {
 		inv.targetExt = "other"
 	}
+	if inv.langExt != "" {
+		inv.targetExt = inv.langExt
+	}
 	inv.flagNames = make([]string, 0, len(flags))
 	for name := range flags {
 		inv.flagNames = append(inv.flagNames, name)
@@ -153,6 +168,13 @@ func (inv *invocation) note(name, value string) {
 	switch name {
 	case "-C", "--project-root":
 		inv.projectRoot = value
+	case "--lang":
+		first, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(value)), ",")
+		if ext, ok := langNames[first]; ok {
+			inv.langExt = ext
+		} else if first != "" {
+			inv.langExt = "other"
+		}
 	case "-c":
 		key, _, _ := strings.Cut(value, "=")
 		inv.configKeys = append(inv.configKeys, strings.ToLower(strings.TrimSpace(key)))

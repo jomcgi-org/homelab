@@ -30,7 +30,10 @@ var Subcommands = []string{
 	"taint", "whoami", "version", "unknown",
 }
 
-// Outcomes are the wrapper's error classes.
+// Outcomes are the wrapper's error classes. "parse_warning" is legacy:
+// older wrappers send it for a successful call with a WARN line on stderr,
+// and the broker counts it as "ok" with Warning set. Newer wrappers send
+// "ok" and set Warning.
 var Outcomes = []string{
 	"ok", "empty_result", "unknown_cmd", "unknown_flag", "parse_warning", "timeout", "blocked", "error",
 }
@@ -51,6 +54,10 @@ type Event struct {
 	DurationMS  int64  `json:"duration_ms"`
 	StdoutBytes int64  `json:"stdout_bytes"`
 	EmptyResult bool   `json:"empty_result"`
+	// Warning marks a call whose Mandoline run logged a WARN line, such as
+	// a file it could not parse anywhere in the indexed checkout. It does
+	// not change Outcome.
+	Warning bool `json:"warning,omitempty"`
 }
 
 // Validate rejects any field outside its enum or range.

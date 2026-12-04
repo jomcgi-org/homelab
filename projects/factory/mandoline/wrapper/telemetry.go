@@ -34,6 +34,7 @@ type record struct {
 	StdoutBytes      int64    `json:"stdout_bytes"`
 	StderrBytes      int64    `json:"stderr_bytes"`
 	EmptyResult      bool     `json:"empty_result"`
+	Warning          bool     `json:"warning,omitempty"`
 }
 
 // log appends one line. It ignores every error, never follows a symlink,
@@ -76,7 +77,7 @@ func (w Wrapper) post(rec record) {
 	event := telemetry.Event{
 		Role: rec.ActorRole, Subcommand: rec.Subcommand, Outcome: rec.ErrorClass,
 		Lang: strings.TrimPrefix(rec.TargetExt, "."), DurationMS: rec.DurationMS,
-		StdoutBytes: rec.StdoutBytes, EmptyResult: rec.EmptyResult,
+		StdoutBytes: rec.StdoutBytes, EmptyResult: rec.EmptyResult, Warning: rec.Warning,
 	}
 	if event.Validate() != nil {
 		return

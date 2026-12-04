@@ -8,6 +8,13 @@ and trace how it connects. Add `--json` when you parse the output.
 - `mandoline slice --loc <file:line>` gives callees; add `--callers` for
   callers. `mandoline dataflow` and `mandoline taint` trace values.
 - `mandoline agent-context` describes every command and flag.
+- `find` searches the whole checkout and is the slowest command: narrow it
+  with `--lang go` (or `python`, `typescript`, `bash`, ...) or
+  `--include 'projects/<name>/**'`, and use `goto` or `explore` when you
+  already know the symbol. The first call in a pod builds the parse cache.
+- Mandoline does not parse Starlark or Markdown: read BUILD, `.bzl`, `.md`
+  and template files directly instead of `outline` or `find`.
+- A `WARN` line about another file does not mean your call failed.
 Read-only roles cannot use `edit-file`, `--config-file`, `--remote` or a
 checkout's `.mandoline` directory. Use `factory-mandoline` when the task asks
 for attested, commit-pinned evidence. Each call adds one line of telemetry

@@ -123,6 +123,7 @@ func (w Wrapper) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	default:
 		rec.ExitCode = exitCode(cmd.ProcessState)
 		rec.ErrorClass, rec.EmptyResult = classify(inv, rec.ExitCode, out, errProbe)
+		rec.Warning = warned(errProbe)
 		if rec.ErrorClass == "unknown_cmd" {
 			rec.RawCmdToken = rawToken(inv.firstToken)
 		}
@@ -315,10 +316,22 @@ func classify(inv invocation, code int, stdout, stderr *probe) (string, bool) {
 		return "error", false
 	case empty(stdout):
 		return "empty_result", true
-	case strings.Contains(text, " WARN "):
-		return "parse_warning", false
 	}
 	return "ok", false
+}
+
+// warned reports a WARN line on stderr. Mandoline logs one for any file in
+// the indexed checkout that it cannot parse, so a warning does not make a
+// call fail. The slice notice for leaf functions is not a warning (the same
+// filter as the attested runner).
+func warned(stderr *probe) bool {
+	for _, line := range strings.Split(stderr.buf.String(), "\n") {
+		if strings.Contains(line, " WARN ") &&
+			!strings.Contains(line, "Slice produced 0 callees beyond entry point(s)") {
+			return true
+		}
+	}
+	return false
 }
 
 // probe counts bytes and keeps the first probeLimit of them.

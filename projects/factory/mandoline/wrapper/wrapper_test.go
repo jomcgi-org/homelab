@@ -28,6 +28,8 @@ case "$FAKE_MODE" in
 passthrough) printf 'line one\nline two'; printf 'diag\n' >&2; exit 3 ;;
 empty) printf '{"schemaVersion":1,"command":"find","results":[]}\n'; printf 'No results found\n' >&2 ;;
 found) printf '{"schemaVersion":1,"command":"find","results":[{"name":"x"}]}\n' ;;
+warn) printf '{"schemaVersion":1,"command":"find","results":[{"name":"x"}]}\n'; printf '2026-12-04T00:00:00Z  WARN skipping binary file\n' >&2 ;;
+leaf) printf '{"schemaVersion":1,"command":"slice","results":[{"name":"x"}]}\n'; printf '2026-12-04T00:00:00Z  WARN Slice produced 0 callees beyond entry point(s)\n' >&2 ;;
 unknown) printf "error: unrecognized subcommand 'expolre'\n" >&2; exit 2 ;;
 badflag) printf "error: unexpected argument '--depht' found\n" >&2; exit 2 ;;
 stdin) cat ;;
@@ -332,19 +334,21 @@ func TestBareSymbolIsRecordedAsSlice(t *testing.T) {
 
 func TestClassifiesResults(t *testing.T) {
 	cases := []struct {
-		mode, class string
-		empty       bool
-		args        []string
+		mode, class    string
+		empty, warning bool
+		args           []string
 	}{
-		{"empty", "empty_result", true, []string{"find", "Nope", "--json"}},
-		{"found", "ok", false, []string{"find", "x", "--json"}},
-		{"badflag", "unknown_flag", false, []string{"find", "--depht", "3"}},
+		{"empty", "empty_result", true, false, []string{"find", "Nope", "--json"}},
+		{"found", "ok", false, false, []string{"find", "x", "--json"}},
+		{"warn", "ok", false, true, []string{"find", "x", "--json"}},
+		{"leaf", "ok", false, false, []string{"slice", "--loc", "a.go:1"}},
+		{"badflag", "unknown_flag", false, false, []string{"find", "--depht", "3"}},
 	}
 	for _, c := range cases {
 		e := setup(t, true)
 		t.Setenv("FAKE_MODE", c.mode)
 		e.run("", c.args...)
-		if r := e.last(); r.ErrorClass != c.class || r.EmptyResult != c.empty {
+		if r := e.last(); r.ErrorClass != c.class || r.EmptyResult != c.empty || r.Warning != c.warning {
 			t.Errorf("%s: record %+v", c.mode, r)
 		}
 	}
@@ -507,6 +511,22 @@ func TestBrokerFailureNeverChangesTheCall(t *testing.T) {
 		}
 		if len(e.records()) != 1 {
 			t.Errorf("%s: the local log missed the call", name)
+		}
+	}
+}
+
+func TestLangFlagSetsTheTargetLanguage(t *testing.T) {
+	cases := map[string][]string{
+		".go":   {"find", "Foo", "--lang", "go"},
+		".py":   {"find", "Foo", "--lang=python"},
+		".bzl":  {"find", "Foo", "--lang", "starlark,go"},
+		".ts":   {"outline", "a.go", "--lang", "typescript"}, // --lang wins
+		"other": {"find", "Foo", "--lang", "cobol"},
+		"none":  {"find", "Foo"},
+	}
+	for want, args := range cases {
+		if got := parseArgs(args).targetExt; got != want {
+			t.Errorf("%v: got %q, want %q", args, got, want)
 		}
 	}
 }
