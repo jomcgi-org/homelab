@@ -26,6 +26,7 @@ go_library(
         "manual_goal_feedback.go",
         "planner.go",
         "planner_runs.go",
+        "planner_triage_snapshot.go",
         "provenance.go",
         "queue_removal.go",
         "reconciliation.go",
