@@ -22,3 +22,18 @@ A deleted CRD deletes every object of its kind, including each database `Cluster
 1. Change the chart URL and both digests in `render.sh`, and the archive in `MODULE.bazel`.
 2. Write the two files again from the new render.
 3. Check the CRD diff for removed versions or fields that existing objects use.
+
+## Preview automated pruning
+
+From an authenticated Argo CD CLI, set `revision` to the full Git SHA
+intended for deployment. Refresh the Application and preview the sync.
+
+```sh
+argocd app get cloudnative-pg --hard-refresh
+argocd app sync cloudnative-pg --dry-run --prune --revision "$revision"
+```
+
+Record the SHA and every proposed deletion (kind, namespace and name), or
+explicitly record an empty list. Resolve unexpected entries and repeat the
+preview after any revision change. Once both operator previews are reviewed,
+enable automated pruning in both Application manifests through Git review.

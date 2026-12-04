@@ -9,10 +9,6 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
-  # The vendored CloudNativePG 0.29.0 render (README.md) and this cluster's
-  # network policy. The Application name is unchanged, so ArgoCD tracks the
-  # same objects and patches them in place: same UIDs, no delete or
-  # recreate.
   source:
     repoURL: https://github.com/jomcgi-org/homelab.git
     targetRevision: HEAD
