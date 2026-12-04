@@ -1104,5 +1104,10 @@ def test_a_node_that_answers_with_an_error_is_skipped(monkeypatch):
 
     monkeypatch.setattr(INIT, "garage", garage)
     assert INIT.heal_orphan_block_refs(ON_THE_HOUR) == []
-    assert ("POST", "RetryBlockResync", {"blockHashes": ["gone"]}, {"node": "n1"}) in calls
+    assert (
+        "POST",
+        "RetryBlockResync",
+        {"blockHashes": ["gone"]},
+        {"node": "n1"},
+    ) in calls
     assert not [c for c in calls if c[1] == "LaunchRepairOperation"]
