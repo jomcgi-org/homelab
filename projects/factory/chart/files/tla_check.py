@@ -130,9 +130,17 @@ def publish(result, mode, checkpoint):
             report(plan, fingerprint, body)
         except Exception as exc:
             errors.append(f"{fingerprint}: {exc}")
-    states = result["states"]
-    peak = result["peak"]
-    metrics = f'factory_tla_commit_info{{commit="{commit}"}} 1\nfactory_tla_states {states}\nfactory_tla_failures {len(failures)}\nfactory_tla_memory_peak_bytes {peak}\n'
+    interrupted = bool(result.get("interrupted"))
+    lines = [
+        f'factory_tla_commit_info{{commit="{commit or "unknown"}"}} 1',
+        f"factory_tla_states {result['states']}",
+        f"factory_tla_failures {len(failures)}",
+        f"factory_tla_interrupted {int(interrupted)}",
+    ]
+    # An interrupted run sampled its peak before the target that stopped it.
+    if not interrupted:
+        lines.append(f"factory_tla_memory_peak_bytes {result['peak']}")
+    metrics = "\n".join(lines) + "\n"
     url = (
         os.environ["METRICS_URL"].rstrip("/") + "/metrics/job/factory-tla/mode/" + mode
     )
@@ -143,7 +151,7 @@ def publish(result, mode, checkpoint):
         errors.append(f"metrics: {exc}")
     if errors:
         raise RuntimeError("\n".join(errors))
-    if result.get("interrupted"):
+    if interrupted:
         return 1
     tmp = checkpoint.with_suffix(".tmp")
     tmp.write_text(commit)
@@ -170,6 +178,21 @@ def main(role, mode):
         lock = os.open("/state", os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            # Until a target starts, a stopped checker is still a failure.
+            save(
+                {
+                    "commit": None,
+                    "failures": [
+                        (
+                            "incomplete:checker",
+                            "Checker stopped before it ran a target.",
+                        )
+                    ],
+                    "states": 0,
+                    "peak": 0,
+                    "interrupted": True,
+                }
+            )
             command(
                 ["git", "clone", "--depth=1", "--branch=main", REPO, "repo"], check=True
             )
