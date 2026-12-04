@@ -38,8 +38,16 @@ kubectl create namespace ate-system
 kubectl create namespace capacity-forecast
 kubectl create namespace factory
 kubectl create namespace argocd
+kubectl create namespace factory-credentials
 kubectl create -f projects/home-cluster/platform/onepassword/chart/charts/connect/crds/onepassworditem-crd.yaml
 kubectl wait --for=condition=Established crd/onepassworditems.onepassword.com
+# Supply the broker item metadata that the live admission check reads.
+bazel run --config=ci @multitool//tools/yq -- -e '
+  .broker.githubApp.itemPath | select(tag == "!!str" and length > 0) |
+  {"apiVersion": "onepassword.com/v1", "kind": "OnePasswordItem",
+   "metadata": {"namespace": "factory", "name": "factory-github-app"},
+   "spec": {"itemPath": .}}
+' "$PWD/projects/factory/deploy/values.yaml" | kubectl create -f -
 kubectl apply -f projects/home-cluster/platform/onepassword/admission.yaml
 # Admission registration propagates asynchronously.
 for _ in {1..30}; do

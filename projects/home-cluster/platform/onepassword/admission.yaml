@@ -24,6 +24,8 @@ data:
     vaults/k8s-homelab/items/factory-semgrep-sync
     vaults/k8s-homelab/items/factory-storyboard-readers
     vaults/k8s-homelab/items/ghcr-read-permissions
+  factory-credentials: |-
+    vaults/k8s-homelab/items/factory-gh-app
   factory-discord: |-
     vaults/k8s-homelab/items/factory-honeycomb-mcp
     vaults/k8s-homelab/items/factory-discord
