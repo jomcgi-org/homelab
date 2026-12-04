@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import base64
+import ctypes
 import json
 import os
 import re
@@ -14,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 
+import pytest
 import yaml
 
 _MANDOLINE = "usr/local/libexec/mandoline-bin"
@@ -284,3 +287,106 @@ def test_checker_diagnostics_and_trace_cannot_escape_receipt(tmp_path: Path) -> 
         check=True,
     )
     assert json.loads(checked.stdout.splitlines()[1][2:])["input"] == trace_name
+
+
+def _model_tools(tmp_path: Path) -> Path:
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    with tarfile.open(_blob(layout, _layers(layout)[-5])) as layer:
+        layer.extractall(tmp_path, filter="data")
+    return tmp_path / "usr/local/bin"
+
+
+def _require_landlock() -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    if libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1)) < 4:
+        pytest.skip("the verifier needs Landlock ABI 4, which this kernel lacks")
+
+
+_SAFE = (
+    "---- MODULE work_item_writer ----\nVARIABLE x\nInit == x = 0\n"
+    "Next == x' = 1\nSafe == x = 0\n====\n"
+)
+_CFG = "INIT Init\nNEXT Next\nINVARIANT Safe\n"
+
+
+def _verify(tools: Path, spec: str, cfg: str = _CFG) -> subprocess.CompletedProcess:
+    blobs = {
+        "work_item_writer.tla": base64.b64encode(spec.encode()).decode(),
+        "work_item_writer.cfg": base64.b64encode(cfg.encode()).decode(),
+    }
+    return subprocess.run(
+        [tools / "factory-model", "a" * 40, "check", "--blob-input"],
+        input=json.dumps(blobs),
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_verifier_rejects_models_that_name_host_io_modules(tmp_path: Path) -> None:
+    _require_landlock()
+    tools = _model_tools(tmp_path)
+    run = _verify(tools, _SAFE)
+    assert run.returncode == 12, run.stderr
+    assert json.loads(run.stdout.splitlines()[1][2:])["status"] == "violation"
+    for spec, cfg in [
+        (_SAFE.replace("VARIABLE", "EXTENDS IOUtils\nVARIABLE"), _CFG),
+        (_SAFE.replace("VARIABLE", "EXTENDS Naturals, (* c *) Json\nVARIABLE"), _CFG),
+        (_SAFE.replace("VARIABLE", "IO == INSTANCE CSV\nVARIABLE"), _CFG),
+        (_SAFE.replace("VARIABLE", "S == INSTANCE SVG\nVARIABLE"), _CFG),
+        (_SAFE, _CFG + "\\* IOUtils\n"),
+    ]:
+        run = _verify(tools, spec, cfg)
+        assert run.returncode == 1 and not run.stdout
+        assert "host I/O module" in run.stderr
+
+
+def test_verifier_confines_checker_without_exec_or_reads(tmp_path: Path) -> None:
+    """Landlock holds even for a spec that reaches IOUtils past the name check."""
+    _require_landlock()
+    tools = _model_tools(tmp_path)
+    tree = ast.parse((tools / "factory-model").read_text())
+    keep = [
+        n
+        for n in tree.body
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+        or getattr(n, "name", "") in ("landlock", "_PathBeneath")
+    ]
+    sandbox: dict = {}
+    exec(compile(ast.Module(keep, []), "factory-model", "exec"), sandbox)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.json"
+    secret.write_text('{"token": "s3cret"}')
+    marker = outside / "escaped"
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "M.cfg").write_text("INIT Init\nNEXT Next\nINVARIANT Safe\n")
+    checks = {
+        "exec": f'IOExec(<<"/bin/sh", "-c", "touch {marker}">>).exitValue = 0',
+        "read": f'JsonDeserialize("{secret}") = JsonDeserialize("{secret}")',
+    }
+    for name, expr in checks.items():
+        (work / "M.tla").write_text(
+            "---- MODULE M ----\nEXTENDS IOUtils, Json, Naturals\nVARIABLE x\n"
+            f"Init == x = 0 /\\ {expr}\nNext == x' = x\nSafe == x = 0\n====\n"
+        )
+
+        def check(confine):
+            run = subprocess.run(
+                [tools / "everystate", "-json", "-config", "M.cfg", "M.tla"],
+                cwd=work,
+                env={},
+                capture_output=True,
+                text=True,
+                preexec_fn=confine,
+            )
+            return run.returncode, json.loads(run.stdout)["status"]
+
+        confine = sandbox["landlock"](str(work), str(tools / "everystate"))
+        assert check(confine) != (0, "ok"), name
+        assert not marker.exists()
+        # Control: the same spec does reach the host without the sandbox.
+        assert check(None) == (0, "ok"), name
+        assert marker.exists() == (name == "exec")
+        marker.unlink(missing_ok=True)
