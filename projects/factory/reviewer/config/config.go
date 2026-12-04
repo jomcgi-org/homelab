@@ -42,6 +42,7 @@ type Config struct {
 	ItsaplanURL     string `yaml:"itsaplanURL"`
 	ItsaplanKeyFile string `yaml:"itsaplanKeyFile"`
 	MetricsAddr     string `yaml:"metricsAddr"`
+	GoalCheckMode   string `yaml:"goalCheckMode"`
 	// GoalReasonsAddr serves the goal check's private reasons to the
 	// connector (review.GoalReasonsPath); empty serves nothing. Only a
 	// network policy that admits the connector alone may expose it.
@@ -316,6 +317,11 @@ func Parse(b []byte) (*Config, error) {
 	}
 	if c.GitHubURL == "" {
 		c.GitHubURL = "https://api.github.com"
+	}
+	switch c.GoalCheckMode {
+	case "", "off", "observe", "enforce":
+	default:
+		return nil, fmt.Errorf("config: invalid goalCheckMode %q", c.GoalCheckMode)
 	}
 	if c.MetricsAddr == "" {
 		c.MetricsAddr = ":9090"

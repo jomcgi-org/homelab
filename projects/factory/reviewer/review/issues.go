@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"crypto/hkdf"
 	"crypto/hmac"
@@ -579,6 +580,9 @@ func (e *Engine) holdIssues(ctx context.Context, b *Binding, pr github.PullReque
 	// reference. Keep the reference in the state, so recovery can replay it.
 	st.TaskID = e.sourceTask(b, run, st)
 	why := "The issue evidence or coder acceptance policy changed after the review read it."
+	if cmp.Or(st.GoalMode, "enforce") != cmp.Or(e.cfg.GoalCheckMode, "enforce") {
+		why = "The configured goal gate mode changed since the review."
+	}
 	if unauditedGoal(st) {
 		why = "The goal check's verdict names no audit record, so its reasons cannot reach the next revision round."
 	}
@@ -653,7 +657,10 @@ func (e *Engine) reconcileIssues(ctx context.Context, b *Binding, pr github.Pull
 		unread = fresh.Pending
 	}
 	ready = len(unread) == 0
-	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) && (st.Goal == nil || e.rolePolicyCurrent(st.Goal)) {
+	priorMode := cmp.Or(st.GoalMode, "enforce")
+	currentMode := cmp.Or(e.cfg.GoalCheckMode, "enforce")
+	modeCompatible := priorMode == currentMode || (priorMode == "enforce" && currentMode == "observe" && reviewPassed(run))
+	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) && (st.Goal == nil || e.rolePolicyCurrent(st.Goal)) && modeCompatible {
 		return run, false, false
 	}
 	if st.IssuesPending && run.Conclusion == ConclusionFailure {

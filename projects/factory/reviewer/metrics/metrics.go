@@ -12,6 +12,7 @@ type Metrics struct {
 	ReviewsCompleted *prometheus.CounterVec // binding, conclusion
 	Findings         *prometheus.CounterVec // binding, severity, rule
 	Withdrawals      *prometheus.CounterVec // binding, severity, rule
+	WouldBlock       *prometheus.CounterVec
 	HumanGates       *prometheus.CounterVec // binding
 	Retries          *prometheus.CounterVec // binding
 	SplitRequests    *prometheus.CounterVec // binding
@@ -59,6 +60,10 @@ func New(reg prometheus.Registerer) *Metrics {
 			Help: "Previous findings the reviewer withdrew as mistaken, by binding, severity and rule. A withdrawn high or " +
 				"critical one is also logged as \"severe finding withdrawn\".",
 		}, []string{"binding", "severity", "rule"}),
+		WouldBlock: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_reviewer_gate_would_block_total",
+			Help: "Blocking findings observed by gate.",
+		}, []string{"gate"}),
 		HumanGates: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_human_gates_total",
 			Help: "Heads held for a human review by path or label, by binding; each is also logged as \"human gate\".",
@@ -157,7 +162,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		}, []string{"binding"}),
 	}
 	if reg != nil {
-		reg.MustRegister(m.SemgrepErrors, m.ReviewsStarted, m.ReviewsCompleted, m.Findings, m.Withdrawals, m.HumanGates, m.Retries, m.SplitRequests, m.InFlight, m.Enqueues, m.MergeGroupChecks,
+		reg.MustRegister(m.SemgrepErrors, m.ReviewsStarted, m.ReviewsCompleted, m.Findings, m.Withdrawals, m.WouldBlock, m.HumanGates, m.Retries, m.SplitRequests, m.InFlight, m.Enqueues, m.MergeGroupChecks,
 			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ObservedBlocks, m.ArbiterDecisions, m.ReviewSessions, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
 			m.SessionsDeleted, m.StarvedHeads, m.OldestStarvedSeconds)
 	}
