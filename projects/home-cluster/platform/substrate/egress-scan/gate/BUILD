@@ -57,6 +57,7 @@ go_test(
         "pool_test.go",
         "tls_test.go",
     ],
+    data = ["//projects/home-cluster/platform/substrate/egress-scan/gate/specs:model_inputs"],
     embed = [":gate_lib"],
     deps = [
         "//projects/home-cluster/platform/substrate/egress-scan/gate/ateapi",

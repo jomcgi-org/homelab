@@ -3810,10 +3810,9 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 				return result{reason: "incomplete independent model verification: " + err.Error()}
 			}
 			if len(r.ModelRuns) > 0 && !slices.ContainsFunc(r.ModelRuns, func(run modelRun) bool {
-				return run.Status == "violation" && !(run.Mode == "check" && run.Invariant != "" && expectedWriterViolation[run.Config] == run.Invariant)
+				return run.Status == "violation" && !(run.Mode == "check" && run.Invariant != "" && expectedModelViolation[run.Config] == run.Invariant)
 			}) {
-				// Model inputs are data of dispatch_test, so the trusted PR test
-				// workflow selects the Go replay when these inputs change.
+				// Each model supplies data to its corresponding Go replay target.
 				if !slices.ContainsFunc(b.RequiredChecks, func(c Check) bool { return c.Name == "pr-checks" }) {
 					return result{reason: "the binding has no required PR simulation check"}
 				}
@@ -5028,18 +5027,23 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 	cache := map[string][]byte{}
 	for _, run := range runs {
 		blobs := map[string][]byte{}
-		for _, name := range []string{"work_item_writer.tla", run.Config, run.Input} {
+		m := modelForConfig(run.Config)
+		for _, name := range []string{m.name + ".tla", run.Config, run.Input, m.module} {
 			if name == "" {
 				continue
 			}
-			if _, ok := cache[name]; !ok {
-				data, err := e.gh.FileContent(ctx, b.repo(), "projects/factory/connector/specs/"+name, head)
+			path := m.dir + name
+			if name == m.module {
+				path = "bazel/tla/packs/" + name
+			}
+			if _, ok := cache[path]; !ok {
+				data, err := e.gh.FileContent(ctx, b.repo(), path, head)
 				if err != nil {
 					return errors.New("cannot read model input at the reviewed head")
 				}
-				cache[name] = data
+				cache[path] = data
 			}
-			blobs[name] = cache[name]
+			blobs[name] = cache[path]
 		}
 		payload, err := json.Marshal(struct {
 			Head, Mode, Config, Input string

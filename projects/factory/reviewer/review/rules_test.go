@@ -724,6 +724,8 @@ func TestModelCheckDispatch(t *testing.T) {
 		on, want bool
 	}{
 		{"README.md", true, false},
+		{"projects/factory/connector/internal/reaper/lease.go", true, true},
+		{"projects/home-cluster/platform/substrate/egress-scan/gate/specs/pool_sweep.tla", true, true},
 		{"projects/factory/connector/specs/tla-manifest.lock.json", true, false},
 		{"projects/factory/connector/specs/observed.jsonl", true, true},
 		{"projects/factory/connector/dispatch/engine.go", true, true},
@@ -735,5 +737,13 @@ func TestModelCheckDispatch(t *testing.T) {
 		if strings.Contains(p, "factory-model "+shaA+" check") != tc.want {
 			t.Errorf("model check dispatch for %s, enabled=%v", tc.path, tc.on)
 		}
+	}
+}
+
+func TestTraceNamesAreQuoted(t *testing.T) {
+	p := Prompt(PromptInput{ModelChecks: true, SHA: shaA, Files: []github.PullRequestFile{{Path: "projects/factory/connector/specs/observed.jsonl"}}})
+	start := strings.Index(p, "<untrusted-pr-model-traces-")
+	if start < 0 || !strings.Contains(p[start:], "\n> \"observed.jsonl\"\n</untrusted-pr-model-traces-") || strings.Contains(p, "--trace observed.jsonl") {
+		t.Fatal("trace filename escaped its data block")
 	}
 }

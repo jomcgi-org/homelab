@@ -1,6 +1,7 @@
 package review
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -1659,5 +1660,22 @@ func TestModelPassRequiresEachCompletedHeadRun(t *testing.T) {
 	r.ModelRuns[0].Head = "another head"
 	if r.applyModelRuns(shaA, files) == nil {
 		t.Fatal("accepted stale run")
+	}
+}
+
+func TestLargeModelTraceReferencesTaskEvidence(t *testing.T) {
+	var text strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&text, "%x", sha256.Sum256([]byte(fmt.Sprint(i))))
+	}
+	raw, _ := json.Marshal(text.String())
+	run := modelRun{Head: shaA, Mode: "check", Config: "pool_sweep.cfg", Status: "violation", Trace: base64.StdEncoding.EncodeToString(raw)}
+	r := Report{ModelRuns: []modelRun{run}}
+	if err := r.applyModelRuns(shaA, nil); err != nil {
+		t.Fatal(err)
+	}
+	f := r.Findings[0]
+	if len(f.Detail) > maxDetail || !strings.Contains(f.Detail, fmt.Sprintf("%x", sha256.Sum256(raw))) || !strings.Contains(f.Detail, "--config pool_sweep.cfg") || r.ModelRuns[0].Trace != run.Trace {
+		t.Fatal(f)
 	}
 }

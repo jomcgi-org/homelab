@@ -2134,12 +2134,20 @@ type modelRun struct {
 }
 
 var (
-	modelConfig = regexp.MustCompile(`^work_item_writer(_[a-z0-9_]+)?\.cfg$`)
+	modelConfig = regexp.MustCompile(`^(work_item_writer|reaper_lease|pool_sweep)(_[a-z0-9_]+)?\.cfg$`)
 	modelTrace  = regexp.MustCompile(`^[a-zA-Z0-9_-]+\.jsonl?$`)
 )
 
-// These negative controls must reach the named invariant (connector/specs/BUILD).
-var expectedWriterViolation = map[string]string{
+// Each model declares these expected invariants in its specs/BUILD.
+var expectedModelViolation = map[string]string{
+	"reaper_lease_witness.cfg":                     "NoLeaseAfterRelease",
+	"reaper_lease_bug_bare_close.cfg":              "IdleConnHoldsNoLock",
+	"reaper_lease_bug_bare_close_stacked.cfg":      "LockDepthAtMostOne",
+	"reaper_lease_bug_bare_close_unacquirable.cfg": "LeaseAcquirableWhenUnowned",
+	"pool_sweep_witness.cfg":                       "NoOldChildDoomed",
+	"pool_sweep_bug_prune_without_grace.cfg":       "NoLostChild",
+	"pool_sweep_bug_prune_without_grace_swept.cfg": "NoFreshChildDoomed",
+	"pool_sweep_bug_short_grace.cfg":               "NoLostChild",
 	"work_item_writer_bug_close_on_timeout.cfg":    "ClosedMeansStopped",
 	"work_item_writer_bug_expiry_without_scan.cfg": "ClosedMeansStopped",
 	"work_item_writer_bug_no_cancel_fence.cfg":     "OneActiveWriter",
@@ -2149,18 +2157,25 @@ var expectedWriterViolation = map[string]string{
 }
 
 func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
-	const path = "projects/factory/connector/specs/work_item_writer.tla"
-	required := map[string]bool{"check/work_item_writer.cfg/": true, "simulate/work_item_writer.cfg/": true}
-	for _, f := range files {
-		name, ok := strings.CutPrefix(f.Path, "projects/factory/connector/specs/")
-		if !ok || f.Status == "removed" {
+	required := map[string]bool{}
+	for _, m := range reviewModels {
+		if !m.touched(files) {
 			continue
 		}
-		switch {
-		case modelConfig.MatchString(name):
-			required["check/"+name+"/"] = true
-		case modelTrace.MatchString(name):
-			required["conform/work_item_writer.cfg/"+name] = true
+		cfg := m.name + ".cfg"
+		required["check/"+cfg+"/"] = true
+		required["simulate/"+cfg+"/"] = true
+		for _, f := range files {
+			name, ok := strings.CutPrefix(f.Path, m.dir)
+			if !ok || f.Status == "removed" {
+				continue
+			}
+			if m.config(name) {
+				required["check/"+name+"/"] = true
+			}
+			if modelTrace.MatchString(name) {
+				required["conform/"+cfg+"/"+name] = true
+			}
 		}
 	}
 	var violated bool
@@ -2177,7 +2192,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 		}
 		seen[key] = true
 		delete(required, key)
-		expected := expectedWriterViolation[run.Config]
+		expected := expectedModelViolation[run.Config]
 		if run.Status == "violation" {
 			trace, err := base64.StdEncoding.DecodeString(run.Trace)
 			if err != nil || len(trace) == 0 || len(trace) > 32768 || !json.Valid(trace) {
@@ -2190,6 +2205,8 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 			if run.Input != "" {
 				replay += " --trace " + run.Input
 			}
+			m := modelForConfig(run.Config)
+			path := m.dir + m.name + ".tla"
 			id := path + ":" + run.Mode + "-" + strings.TrimSuffix(run.Config, ".cfg")
 			if run.Input != "" {
 				id += "-" + run.Input
@@ -2202,10 +2219,10 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 				_ = writer.Close()
 				detail = "Replay: " + replay + ". JSON trace (gzip+base64): " + base64.StdEncoding.EncodeToString(zipped.Bytes())
 				if len(detail) > maxDetail {
-					return errors.New("incomplete model evidence: replay trace exceeds finding size")
+					detail = fmt.Sprintf("Replay: %s. Verified JSON trace SHA-256 %x. Retrieve model_runs[].trace from the original review task identified in the check footer and base64-decode the matching receipt.", replay, sha256.Sum256(trace))
 				}
 			}
-			r.Findings = append(r.Findings, Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Writer model counterexample", Detail: detail})
+			r.Findings = append(r.Findings, Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Model counterexample", Detail: detail})
 			violated = true
 		} else if run.Status != "complete" || (expected != "" && run.Mode == "check") {
 			return errors.New("incomplete model run")
@@ -2215,4 +2232,13 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 		return errors.New("missing completed head-bound model or simulation evidence")
 	}
 	return nil
+}
+
+func modelForConfig(config string) reviewModel {
+	for _, m := range reviewModels {
+		if m.config(config) {
+			return m
+		}
+	}
+	return reviewModel{}
 }

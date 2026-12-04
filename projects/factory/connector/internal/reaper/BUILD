@@ -42,7 +42,10 @@ go_test(
         "protect_test.go",
         "reaper_test.go",
     ],
-    data = ["@postgres_test//:postgres"],
+    data = [
+        "//projects/factory/connector/internal/reaper/specs:model_inputs",
+        "@postgres_test//:postgres",
+    ],
     embed = [":reaper"],
     deps = [
         "//projects/factory/connector/internal/pgtest",
