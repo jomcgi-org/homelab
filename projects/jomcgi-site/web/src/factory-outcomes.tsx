@@ -26,10 +26,10 @@ export function FactoryOutcomes({ arms = snapshot }: { arms?: Arm[] }) {
     // able to focus its region (axe scrollable-region-focusable).
     <section
       className="table-wrap"
-      aria-labelledby="factory-outcomes"
+      aria-label="Factory outcomes"
       tabIndex={arms.length ? 0 : undefined}
     >
-      <h2 id="factory-outcomes">Factory outcomes</h2>
+      <h2>Factory outcomes</h2>
       {arms.length === 0 ? (
         <p>Awaiting the first reviewed factory results.</p>
       ) : (
