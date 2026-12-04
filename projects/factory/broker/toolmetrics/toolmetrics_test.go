@@ -128,3 +128,25 @@ func TestRoleComesFromTheVerifiedAtespace(t *testing.T) {
 		t.Fatalf("series %d", n)
 	}
 }
+
+func TestCountsWarningsApartFromOutcome(t *testing.T) {
+	m := NewMetrics()
+	h := Handler(verifier{}, m, nil)
+	good := map[string]string{"Authorization": "Bearer good-jwt"}
+	legacy := `{"role":"reviewer","subcommand":"find","outcome":"parse_warning","lang":"none","duration_ms":1500,"stdout_bytes":50,"empty_result":false}`
+	current := `{"role":"reviewer","subcommand":"find","outcome":"ok","lang":"none","duration_ms":1500,"stdout_bytes":50,"empty_result":false,"warning":true}`
+	for _, body := range []string{legacy, current} {
+		if code := post(t, h, http.MethodPost, body, good); code != http.StatusNoContent {
+			t.Fatalf("%s: %d", body, code)
+		}
+	}
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("reviewer", "find", "ok", "none")); got != 2 {
+		t.Fatalf("ok calls %v", got)
+	}
+	if got := testutil.ToFloat64(m.Warnings.WithLabelValues("reviewer", "find")); got != 2 {
+		t.Fatalf("warnings %v", got)
+	}
+	if n := testutil.CollectAndCount(m.Calls); n != 1 {
+		t.Fatalf("parse_warning still counted as an outcome: %d series", n)
+	}
+}

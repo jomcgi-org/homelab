@@ -30,6 +30,7 @@ type Metrics struct {
 	Duration     *prometheus.HistogramVec
 	StdoutBytes  *prometheus.HistogramVec
 	EmptyResults *prometheus.CounterVec
+	Warnings     *prometheus.CounterVec
 	Rejected     *prometheus.CounterVec
 }
 
@@ -40,15 +41,20 @@ func NewMetrics() *Metrics {
 		}, []string{"role", "subcommand", "outcome", "lang"}),
 		Duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "factory_mandoline_duration_seconds", Help: "Mandoline call wall-clock time.",
-			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600},
+			// 125 sits just above the wrapper's 120 s limit, so timeouts land
+			// near 2 min instead of being interpolated toward 300.
+			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15, 20, 30, 45, 60, 90, 125, 300, 600},
 		}, []string{"role", "subcommand"}),
 		StdoutBytes: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "factory_mandoline_stdout_bytes", Help: "Mandoline call output size in bytes.",
-			Buckets: prometheus.ExponentialBuckets(64, 4, 10), // 64 B to 16 MiB
+			Buckets: prometheus.ExponentialBuckets(256, 2, 17), // 256 B to 16 MiB
 		}, []string{"role", "subcommand"}),
 		EmptyResults: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_mandoline_empty_results_total", Help: "Successful Mandoline calls that found nothing.",
 		}, []string{"role", "subcommand", "lang"}),
+		Warnings: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_mandoline_warnings_total", Help: "Mandoline calls that logged a WARN line, whatever their outcome.",
+		}, []string{"role", "subcommand"}),
 		Rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_mandoline_telemetry_rejected_total", Help: "Rejected Mandoline telemetry posts by reason.",
 		}, []string{"reason"}),
@@ -92,7 +98,7 @@ func RoleOf(coding, review []string) func(string) string {
 }
 
 func (m *Metrics) Register(r prometheus.Registerer) {
-	r.MustRegister(m.Calls, m.Duration, m.StdoutBytes, m.EmptyResults, m.Rejected)
+	r.MustRegister(m.Calls, m.Duration, m.StdoutBytes, m.EmptyResults, m.Warnings, m.Rejected)
 }
 
 // Handler serves POST telemetry.Path. It answers 204 for a counted event.
@@ -150,7 +156,13 @@ func Handler(verifier Verifier, m *Metrics, roleOf func(atespace string) string)
 				e.Role = role
 			}
 		}
+		if e.Outcome == "parse_warning" { // a legacy wrapper's warned success
+			e.Outcome, e.Warning = "ok", true
+		}
 		m.Calls.WithLabelValues(e.Role, e.Subcommand, e.Outcome, e.Lang).Inc()
+		if e.Warning {
+			m.Warnings.WithLabelValues(e.Role, e.Subcommand).Inc()
+		}
 		m.Duration.WithLabelValues(e.Role, e.Subcommand).Observe(float64(e.DurationMS) / 1000)
 		m.StdoutBytes.WithLabelValues(e.Role, e.Subcommand).Observe(float64(e.StdoutBytes))
 		if e.EmptyResult {
