@@ -14,6 +14,7 @@ Application. Until the receiver runs, the route answers 5xx; nothing else
 depends on it.
 */}}
 {{- $hooks := .Values.githubHooks }}
+{{- if $hooks.enabled }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -89,3 +90,4 @@ spec:
     - group: ""
       kind: Service
       name: {{ $hooks.service.name }}
+{{- end }}

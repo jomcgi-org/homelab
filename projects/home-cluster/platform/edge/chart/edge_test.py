@@ -20,8 +20,7 @@ SERVERS = [
 ]
 
 
-@pytest.fixture(scope="module")
-def docs():
+def render(*args):
     result = subprocess.run(
         [
             os.environ["HELM_BIN"],
@@ -30,6 +29,7 @@ def docs():
             str(Path(__file__).parent),
             "--namespace",
             "edge",
+            *args,
         ],
         capture_output=True,
         text=True,
@@ -40,6 +40,25 @@ def docs():
         for d in yaml.safe_load_all(result.stdout)
         if d
     }
+
+
+@pytest.fixture(scope="module")
+def docs():
+    return render("--set", "githubHooks.enabled=true")
+
+
+def test_webhook_route_off_by_default():
+    default = render()
+    assert ("HTTPRoute", "github-hooks") not in default
+    assert ("SecurityPolicy", "github-hooks-public") not in default
+    assert ("ReferenceGrant", "edge-github-hooks") not in default
+    egress = default["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
+    assert all(
+        peer.get("matchLabels", {}).get("app.kubernetes.io/name")
+        != "factory-github-receiver"
+        for rule in egress
+        for peer in rule.get("toEndpoints", [])
+    )
 
 
 def test_edge_guards(docs):
