@@ -28,9 +28,13 @@ check hikes vaults/k8s-homelab/items/factory-gh-app unlisted
 check ate-system vaults/k8s-homelab/items/ghcr-read-permissions listed
 
 # Exercise the item requested by each workload using its manifest as the fixture.
+fixture_root=.
+if [[ -n ${TEST_SRCDIR:-} ]]; then
+	fixture_root="$TEST_SRCDIR/$TEST_WORKSPACE"
+fi
 check_workload() {
 	local path
-	path=$(awk '$1 == "itemPath:" { print $2 }' "$2")
+	path=$(awk '$1 == "itemPath:" { print $2 }' "$fixture_root/$2")
 	[[ -n $path && $path != *$'\n'* ]]
 	check "$1" "$path" listed
 }

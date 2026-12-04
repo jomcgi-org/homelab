@@ -22,3 +22,8 @@ filegroup(
     srcs = [":chart.images_values"],
     visibility = ["//projects/capacity-forecast/deploy:__pkg__"],
 )
+
+exports_files(
+    ["templates/worker.yaml"],
+    visibility = ["//projects/home-cluster/platform/onepassword:__pkg__"],
+)
