@@ -213,6 +213,7 @@ The default binding keeps medium findings blocking before the cap. Enabling
 the setting also requires an unedited comment from `jomcgi` on homelab PR
 #9243 with this exact text: “I authorize pre-cap deferral of eligible new and already-blocking medium findings for jomcgi-org/homelab.”
 The reviewer reads that comment from GitHub before applying the policy.
+An unavailable goal check or unverified overall goal verdict blocks the head, including at the round cap.
 The required Semgrep scan and its review evidence must be available before the head can pass.
 
 At the review-round cap of a factory PR, the service defers eligible open medium

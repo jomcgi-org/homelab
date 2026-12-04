@@ -156,6 +156,7 @@ func TestMediumFollowup(t *testing.T) {
 		{ID: "write.go:silent-failure"},
 		{ID: "read.go:missing-test"},
 		{ID: "HOME-1:goal:criterion-2", Verdict: goalUnclear, Kind: KindEvidence},
+		{ID: "HOME-1:goal", Verdict: goalUnclear, Kind: KindEvidence},
 		{ID: "HOME-1:goal:unavailable", Kind: KindHold},
 	} {
 		f.Severity, f.Defer = SeverityMedium, true
@@ -164,12 +165,13 @@ func TestMediumFollowup(t *testing.T) {
 		}
 		f.Defer = false
 		a := AssessDecided(&Report{Findings: []Finding{f}}, nil, Decisions{deferOrdinaryMedium: true})
-		wantDeferred := f.ID == "read.go:missing-test" || f.Verdict == goalUnclear || f.Kind == KindHold
+		wantDeferred := f.ID == "read.go:missing-test" || f.ID == "HOME-1:goal:criterion-2"
 		if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
 			t.Fatalf("%s before cap: %v", f.ID, a)
 		}
 		a.AtCap()
-		if a.Conclusion != ConclusionSuccess || len(a.Deferred) != 1 {
+		wantAtCap := f.ID != "HOME-1:goal" && f.ID != "HOME-1:goal:unavailable"
+		if (a.Conclusion == ConclusionSuccess) != wantAtCap || (len(a.Deferred) == 1) != wantAtCap {
 			t.Fatalf("%s at cap: %v", f.ID, a)
 		}
 	}

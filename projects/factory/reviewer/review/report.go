@@ -198,9 +198,19 @@ func ruleName(seg string) string {
 	return seg
 }
 
+func hasOverallGoalGate(findings []Finding) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool { return overallGoalGate(f.ID) })
+}
+
+var overallGoalID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*-[1-9][0-9]*:goal(:unavailable)?$`)
+
+func overallGoalGate(id string) bool {
+	return overallGoalID.MatchString(id)
+}
+
 // protectedMedium identifies medium findings that must keep blocking before the round cap.
 func protectedMedium(f Finding) bool {
-	return f.Verdict == goalNotMet || (strings.Contains(f.ID, ":goal:criterion-") && f.Kind != KindEvidence) || exposureFinding(f) || slices.Contains(ruleSegments(f.ID), "silent-failure")
+	return overallGoalGate(f.ID) || f.Verdict == goalNotMet || (strings.Contains(f.ID, ":goal:criterion-") && f.Kind != KindEvidence) || exposureFinding(f) || slices.Contains(ruleSegments(f.ID), "silent-failure")
 }
 
 // isGate reports a finding only Joe's approval of the head clears: any rule
@@ -896,7 +906,7 @@ const (
 func (a *Assessment) AtCap() {
 	var keep []Blocked
 	for _, b := range a.Blocking {
-		if isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
+		if overallGoalGate(b.ID) || isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
 			keep = append(keep, b)
 			continue
 		}
@@ -1950,15 +1960,25 @@ func LoadState(text string) (st State, ok bool) {
 			continue
 		}
 		ids[f.ID] = -1
+		if overallGoalGate(f.ID) {
+			f.Defer, f.Capped = false, ""
+			st.Blocking = append(st.Blocking, f)
+			continue
+		}
 		st.Capped = append(st.Capped, f)
 	}
 	for _, f := range deferredMedium {
 		_, duplicate := ids[f.ID]
-		if !validID(f.ID) || f.Severity != SeverityMedium || !f.Defer || protectedMedium(f) || isGate(f) || duplicate {
+		if !validID(f.ID) || f.Severity != SeverityMedium || !f.Defer || (protectedMedium(f) && !overallGoalGate(f.ID)) || isGate(f) || duplicate {
 			st.Incomplete = true
 			continue
 		}
 		ids[f.ID] = -1
+		if overallGoalGate(f.ID) {
+			f.Defer, f.Capped = false, ""
+			st.Blocking = append(st.Blocking, f)
+			continue
+		}
 		st.DeferredMedium = append(st.DeferredMedium, f)
 	}
 	return st, true

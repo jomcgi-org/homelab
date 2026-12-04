@@ -796,7 +796,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		case run.Status != "completed":
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			attach = append(attach, candidate{pr, run})
-		case unread:
+		case unread && !revoked:
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
 			unknown[pr.Number] = true
@@ -807,6 +807,14 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			if run.Conclusion == ConclusionSuccess {
 				title := "Joe's decision changed"
 				summary := "A decision of Joe's that this review relied on was edited or deleted. A new review of this head is required before it can pass."
+				if st, ok := LoadState(run.Text); ok && hasOverallGoalGate(st.Blocking) {
+					title = "Goal verification required"
+					summary = "This head passed with an unresolved goal gate. It needs a fresh review."
+				}
+				if unread {
+					title = "Medium deferral authorization unavailable"
+					summary = "The reviewer could not verify the authorization for this pass. This head needs a fresh review."
+				}
 				if st, ok := LoadState(run.Text); ok && st.Semgrep != nil && !st.Semgrep.Verified {
 					title = "Semgrep evidence unavailable"
 					summary = "This head passed before the reviewer verified its Semgrep evidence. It needs a fresh review."
@@ -3166,10 +3174,16 @@ func (e *Engine) decisionsChanged(ctx context.Context, b *Binding, pr github.Pul
 	if ok && st.DeferOrdinaryMedium && st.Semgrep != nil && !st.Semgrep.Verified && (run.Conclusion == ConclusionSuccess || run.Title == "Semgrep evidence unavailable") {
 		return true, 0, false
 	}
+	if ok && hasOverallGoalGate(st.Blocking) && (run.Conclusion == ConclusionSuccess || run.Title == "Goal verification required") {
+		return true, 0, false
+	}
+	if ok && st.DeferOrdinaryMedium && run.Title == "Medium deferral authorization unavailable" {
+		return true, 0, false
+	}
 	if ok && st.DeferOrdinaryMedium && len(st.DeferredMedium) > 0 && (run.Conclusion == ConclusionSuccess || run.Title == "Joe's decision changed") {
 		authorized, err := e.mediumPolicyAuthorized(ctx, b)
 		if err != nil {
-			return false, 0, true
+			return true, 0, true
 		}
 		if !authorized {
 			return true, 0, false

@@ -5902,12 +5902,25 @@ func TestCompletedMediumPolicyRevocation(t *testing.T) {
 	}{
 		{policyComments{comment: github.Comment{Author: "jomcgi", Body: mediumPolicyDecision, CreatedAt: "created", UpdatedAt: "created"}}, false, false},
 		{policyComments{}, true, false},
-		{policyComments{err: errors.New("read failed")}, false, true},
+		{policyComments{err: errors.New("read failed")}, true, true},
 	} {
 		e := Engine{gh: tc.comment}
 		changed, _, unread := e.decisionsChanged(context.Background(), b, github.PullRequest{}, run)
 		if changed != tc.changed || unread != tc.unread {
 			t.Fatalf("changed=%v unread=%v for %+v", changed, unread, tc)
 		}
+	}
+}
+
+func TestPreviouslyDeferredGoalGateRequiresReview(t *testing.T) {
+	f := Finding{ID: "HOME-1:goal:unavailable", Severity: SeverityMedium, Defer: true}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, Text: encodeState(State{DeferOrdinaryMedium: true, DeferredMedium: []Finding{f}})}
+	st, ok := LoadState(run.Text)
+	if !ok || len(st.Blocking) != 1 || st.Blocking[0].ID != f.ID || len(st.DeferredMedium) != 0 {
+		t.Fatalf("recovered state: %+v", st)
+	}
+	e := Engine{}
+	if changed, _, _ := e.decisionsChanged(context.Background(), &Binding{}, github.PullRequest{}, run); !changed {
+		t.Fatal("pass with deferred goal gate was retained")
 	}
 }
