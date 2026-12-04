@@ -659,7 +659,7 @@ connector:
     # The weekly Fable reliability job (HOME-1442, connector/fable.md) on the
     # Fable Agent. Its input is the week's reliability evidence, and the
     # repro gate needs a verdict on each proposal (HOME-1459). Its own caps:
-    # 3 a run, one run a week. Joe decided to start it on 2026-12-03
+    # 2 a run, one run a week. Joe decided to start it on 2026-12-03
     # (HOME-1438 comment 21666).
     - name: fable
       namespace: homelab:fable
@@ -670,10 +670,10 @@ connector:
       # Under the 1 week cron period, as for triage.
       minInterval: 167h
       cooldown: 336h
-      perRun: 3
-      maxPerDay: 3
-      maxPerWeek: 3
-      maxDelegatedPerDay: 3
+      perRun: 2
+      maxPerDay: 2
+      maxPerWeek: 2
+      maxDelegatedPerDay: 2
       cron: "35 4 * * 1"
       prompt: >-
         Clone https://github.com/jomcgi-org/homelab at main with read-only

@@ -313,3 +313,20 @@ func TestPlannerReliabilityEvidenceInput(t *testing.T) {
 		t.Fatalf("stored evidence = %v: %v", stored, err)
 	}
 }
+
+func TestFableFilesReliabilityEvidence(t *testing.T) {
+	for _, fixture := range []struct{ fingerprint, verdict, title, body string }{
+		{"prune:live", "MODEL_ONLY", "Test seam:", "Incident prune-17 removed a live app. Scope: live app manifests. Proof: chart render test."},
+		{"hold:retry", "FALSE_POSITIVE_OR_INTENT", "Model-assumption fix:", "Conform trace 8 observed a retry in Hold. The protocol permits retries but the model assumes Hold is terminal."},
+	} {
+		t.Run(fixture.fingerprint, func(t *testing.T) {
+			v := fableEnv(t, nil)
+			response := fableProposal(fixture.fingerprint, fmt.Sprintf(`,"verdict":%q`, fixture.verdict))
+			response = strings.Replace(response, `"quoted"`, fmt.Sprintf("%q", fixture.body), 1)
+			issue := fableFiled(v, 900, fixture.fingerprint, response)
+			if v.its.activationCreates != 1 || !strings.HasPrefix(issue.Title, fixture.title) || !strings.Contains(issue.Description, fixture.body) {
+				t.Fatalf("created %d issues, filed %+v", v.its.activationCreates, issue)
+			}
+		})
+	}
+}
