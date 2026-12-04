@@ -71,7 +71,7 @@ func run(log *slog.Logger) error {
 		}
 		admitted = append(admitted, a)
 	}
-	if len(admitted) == 0 {
+	if len(admitted) == 0 && len(list("OBSERVE_READ_ATESPACES")) == 0 {
 		// An empty list would admit every atespace's actors.
 		return errorString("ACTOR_JWT_ATESPACES is required")
 	}
@@ -97,18 +97,6 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	kubeClient.Timeout = 30 * time.Second
-
-	verifier, err := actorjwt.New(actorjwt.Options{
-		Issuer:           os.Getenv("ACTOR_JWT_ISSUER"),
-		Audience:         os.Getenv("ACTOR_JWT_AUDIENCE"),
-		CAFile:           os.Getenv("ACTOR_JWT_CA_FILE"),
-		AllowedAtespaces: admitted,
-		Logger:           log,
-	})
-	if err != nil {
-		return err
-	}
-	go verifier.Run(ctx)
 
 	reader := &observe.Reader{
 		Kube:       &observe.Kube{Host: cfg.Host, Client: kubeClient},
@@ -180,7 +168,21 @@ func run(log *slog.Logger) error {
 		reader.Honeycomb = observe.NewHoneycomb(file)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log, Limits: limits})
+	if len(admitted) > 0 {
+		verifier, err := actorjwt.New(actorjwt.Options{
+			Issuer:           os.Getenv("ACTOR_JWT_ISSUER"),
+			Audience:         os.Getenv("ACTOR_JWT_AUDIENCE"),
+			CAFile:           os.Getenv("ACTOR_JWT_CA_FILE"),
+			AllowedAtespaces: admitted,
+			Logger:           log,
+		})
+		if err != nil {
+			return err
+		}
+		go verifier.Run(ctx)
+		mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log, Limits: limits})
+	}
+
 	if err := registerRepository(ctx, mux, reader, log, limits, atespaces); err != nil {
 		return err
 	}
