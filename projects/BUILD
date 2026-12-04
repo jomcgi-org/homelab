@@ -194,3 +194,8 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+exports_files(
+    ["home-cluster/platform/apps-project.yaml"],
+    visibility = ["//bazel/helm/content_rules:__pkg__"],
+)
