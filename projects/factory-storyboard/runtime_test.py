@@ -553,19 +553,8 @@ def test_cycle_with_itsaplan_key_reads_the_board(monkeypatch):
         runtime.main()
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "{{stat:unknown}}",
-        "See HOME-999",
-        "https://example.com",
-        "<b>Ready</b>",
-        "x" * 401,
-        "Shipped 2 changes",
-        "\ud800",
-    ],
-)
-def test_generated_prose_survives_invalid_update(bad):
+@pytest.fixture
+def narrative_cycle():
     from io import BytesIO
     from datetime import timedelta
 
@@ -622,6 +611,35 @@ def test_generated_prose_survives_invalid_update(bad):
             == answer["chapters"]["home"]
         )
 
+    return cycle, state, answer
+
+
+@pytest.mark.parametrize("operation", ["get_object", "put_object"])
+def test_state_outage_publishes_manifest(operation, monkeypatch, narrative_cycle):
+    cycle, state, answer = narrative_cycle
+    cycle(0, 1, lambda facts: answer)
+
+    def unavailable(**kwargs):
+        raise OSError("state store unavailable")
+
+    monkeypatch.setattr(state, operation, unavailable)
+    cycle(2, 2, lambda facts: pytest.fail("dispatched during state outage"))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "{{stat:unknown}}",
+        "See HOME-999",
+        "https://example.com",
+        "<b>Ready</b>",
+        "x" * 401,
+        "Shipped 2 changes",
+        "\ud800",
+    ],
+)
+def test_generated_prose_survives_invalid_update(bad, narrative_cycle):
+    cycle, _, answer = narrative_cycle
     cycle(0, 1, lambda facts: answer)
     cycle(0.5, 2, lambda facts: pytest.fail("called too soon"))
     cycle(1, 1, lambda facts: pytest.fail("called with unchanged input"))
