@@ -24,7 +24,7 @@ export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/factory.yaml}"
 context="$(kubectl config current-context)"
 echo "Bootstrapping GitOps on context ${context} ($(kubectl get nodes --no-headers | wc -l) nodes)"
 
-CILIUM_VERSION="1.20.4" # keep in step with projects/home-cluster/platform/cilium/application.yaml
+CILIUM_VERSION="1.20.4" # keep in step with projects/home-cluster/platform/cilium/chart-mirror.json
 
 apply() { kubectl apply --server-side --force-conflicts -f -; }
 

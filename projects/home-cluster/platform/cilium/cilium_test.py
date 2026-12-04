@@ -21,6 +21,7 @@ def test_mirror_lock_pins_the_upstream_archive():
 
 
 def test_application_and_bootstrap_use_the_locked_version():
+    assert CHART["repoURL"] == LOCK["repository"]
     assert CHART["chart"] == LOCK["chart"]
     assert CHART["targetRevision"] == LOCK["version"]
     pin = re.search(r'^CILIUM_VERSION="([^"]+)"', BOOTSTRAP, re.M)
