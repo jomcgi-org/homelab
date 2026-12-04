@@ -3161,6 +3161,11 @@ const (
 	outboxAuthMaxTries = 12
 )
 
+// The old one-page limit let due queue depth delay new rows by whole ticks.
+// With 700 older due IDs and four minutes between polls, seven pages add
+// 28 minutes even when every attempt succeeds. Page through the due IDs
+// seen at tick start so new arrivals cannot extend the drain indefinitely.
+//
 // flushOutbox delivers due results and comments in order. A failing item
 // backs off without holding back newer ones and is abandoned after
 // outboxMaxTries.
@@ -3191,16 +3196,13 @@ func (e *Engine) flushOutbox(ctx context.Context) error {
 		}
 		after = items[len(items)-1].ID
 		for _, it := range items {
+			itemCtx := ctx
 			if it.FirstAttemptPending {
-				var seconds float64
-				err := e.st.DB.QueryRowContext(ctx, `UPDATE outbox SET first_attempt_at=clock_timestamp() WHERE id=$1 AND first_attempt_at IS NULL RETURNING extract(epoch from first_attempt_at-created_at)`, it.ID).Scan(&seconds)
-				if err == nil {
-					e.m.OutboxFirst.WithLabelValues(it.Kind).Observe(seconds)
-				} else if !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
+				itemCtx = itsaplan.WithBeforeSend(ctx, func(ctx context.Context) error {
+					return e.recordFirstAttempt(ctx, it)
+				})
 			}
-			if err := e.deliver(ctx, it); err != nil {
+			if err := e.deliver(itemCtx, it); err != nil {
 				if fatal(err) {
 					return err
 				}
@@ -3406,6 +3408,25 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 			clip("send outcome unknown; not resent: "+err.Error(), maxErrorText))
 	}
 	return err
+}
+
+func (e *Engine) recordFirstAttempt(ctx context.Context, it *store.OutboxItem) error {
+	if !it.FirstAttemptPending {
+		return nil
+	}
+	var seconds float64
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `UPDATE outbox SET first_attempt_at=clock_timestamp()
+			WHERE id=$1 AND first_attempt_at IS NULL
+			RETURNING extract(epoch from first_attempt_at-created_at)`, it.ID).Scan(&seconds)
+	})
+	if err == nil {
+		e.m.OutboxFirst.WithLabelValues(it.Kind).Observe(seconds)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	it.FirstAttemptPending = false
+	return nil
 }
 
 func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {

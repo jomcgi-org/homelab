@@ -193,6 +193,21 @@ func (c *Client) key(agent string) (string, error) {
 	return k, nil
 }
 
+type beforeSendKey struct{}
+
+// WithBeforeSend attaches an outbox writer check to requests for one item.
+func WithBeforeSend(ctx context.Context, check func(context.Context) error) context.Context {
+	return context.WithValue(ctx, beforeSendKey{}, check)
+}
+
+// BeforeSend runs after local admission, immediately before a transport attempt.
+func BeforeSend(ctx context.Context) error {
+	if check, ok := ctx.Value(beforeSendKey{}).(func(context.Context) error); ok {
+		return check(ctx)
+	}
+	return nil
+}
+
 func (c *Client) do(ctx context.Context, agent, method, path string, body, out any) error {
 	key, err := c.key(agent)
 	if err != nil {
@@ -219,16 +234,27 @@ func (c *Client) do(ctx context.Context, agent, method, path string, body, out a
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
 	status := 0
+	sent := false
 	if c.Limits != nil {
 		window, err := c.Limits.enter(ctx, agent)
 		if err != nil {
 			return err
 		}
-		defer func() { window.finish(status, ctx.Err() != nil) }()
+		defer func() {
+			if !sent {
+				<-window.turn
+				return
+			}
+			window.finish(status, ctx.Err() != nil)
+		}()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := BeforeSend(ctx); err != nil {
+		return err
+	}
+	sent = true
 	resp, err := hc.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {

@@ -3983,6 +3983,9 @@ func (e *Engine) retainLesson(ctx context.Context, it *store.OutboxItem) error {
 		return err
 	}
 	client := http.Client{Timeout: 15 * time.Second}
+	if err := itsaplan.BeforeSend(ctx); err != nil {
+		return err
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
