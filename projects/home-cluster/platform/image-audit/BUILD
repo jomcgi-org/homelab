@@ -59,3 +59,16 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+py_test(
+    name = "pod_image_digests_test",
+    srcs = [
+        "check_image_digests.py",  # keep: gazelle excludes the script
+        "pod_image_digests_test.py",
+    ],
+    args = ["$(rootpath pod_image_digests_test.py)"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",  # keep: imported by check_image_digests.py
+    ],
+)

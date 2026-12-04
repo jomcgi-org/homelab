@@ -73,7 +73,8 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/image-audit/check_image_digests.py
   - projects/home-cluster/platform/image-audit/platform_images_test.py
-  state: unproven
+  test: //projects/home-cluster/platform/image-audit:pod_image_digests_test
+  state: live
 - id: PLAT-12
   statement: Each application namespace has a ResourceQuota and a LimitRange.
   mechanism: []
