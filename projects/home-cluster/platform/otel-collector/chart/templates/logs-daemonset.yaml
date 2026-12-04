@@ -59,6 +59,8 @@ spec:
                   key: {{ .Values.onepassword.apiKeyIdKey }}
             {{- end }}
           ports:
+            - name: telemetry
+              containerPort: 8888
             - name: health
               containerPort: 13133
               protocol: TCP

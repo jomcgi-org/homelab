@@ -1701,3 +1701,19 @@ def test_factory_known_noise_in_collector(tmp_path):
         "coredns": [error],
         "other": [glob, port],
     }
+
+
+def test_factory_collectors_expose_telemetry():
+    docs = _render_overlay("values-factory")
+    workloads = [doc for doc in docs if doc["kind"] in ("Deployment", "DaemonSet")]
+    assert len(workloads) == 3
+    for workload in workloads:
+        pod = workload["spec"]["template"]
+        assert pod["metadata"]["labels"]["app.kubernetes.io/instance"] == RELEASE
+        assert {"name": "telemetry", "containerPort": 8888} in pod["spec"][
+            "containers"
+        ][0]["ports"]
+        config = _named_collector_config(docs, workload["metadata"]["name"])
+        (reader,) = config["service"]["telemetry"]["metrics"]["readers"]
+        endpoint = reader["pull"]["exporter"]["prometheus"]
+        assert (endpoint["host"], endpoint["port"]) == ("0.0.0.0", 8888)

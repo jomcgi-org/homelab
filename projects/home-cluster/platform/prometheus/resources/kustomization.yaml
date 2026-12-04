@@ -44,6 +44,7 @@ configMapGenerator:
       - rules/garage.yml
       - rules/kagent.yml
       - rules/nodes.yml
+      - rules/otel.yml
       - rules/prometheus.yml
       - rules/relay.yml
       - rules/reviewer-github.yml
