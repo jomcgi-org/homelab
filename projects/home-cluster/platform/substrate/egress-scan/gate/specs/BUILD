@@ -61,3 +61,17 @@ tla_drift_test(
     manifest = "tla-manifest.toml",
     observe = True,
 )
+
+filegroup(
+    name = "model_inputs",
+    srcs = glob(
+        [
+            "*.cfg",
+            "*.tla",
+            "*.json",
+            "*.jsonl",
+        ],
+        exclude = ["tla-manifest.lock.json"],
+    ) + ["//bazel/tla/packs:SubstratePool.tla"],
+    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/gate:__pkg__"],
+)

@@ -21,14 +21,29 @@ parser.add_argument("--blob-input", action="store_true")
 args = parser.parse_args()
 if not re.fullmatch(r"[0-9a-f]{40}", args.head):
     parser.error("expected a full commit SHA")
-if not re.fullmatch(r"work_item_writer(?:_[a-z0-9_]+)?\.cfg", args.config):
-    parser.error("expected a writer model config")
+config = re.fullmatch(
+    r"(work_item_writer|reaper_lease|pool_sweep)(?:_[a-z0-9_]+)?\.cfg", args.config
+)
+if not config:
+    parser.error("expected a supported model config")
 if bool(args.trace) != (args.mode == "conform") or (
     args.trace and not re.fullmatch(r"[a-zA-Z0-9_-]+\.jsonl?", args.trace)
 ):
     parser.error("conform requires a trace filename from the specs directory")
 
-spec = "work_item_writer.tla"
+model = config.group(1)
+directory, module = {
+    "work_item_writer": ("projects/factory/connector/specs", None),
+    "reaper_lease": (
+        "projects/factory/connector/internal/reaper/specs",
+        "GoSqlAdvisoryLock.tla",
+    ),
+    "pool_sweep": (
+        "projects/home-cluster/platform/substrate/egress-scan/gate/specs",
+        "SubstratePool.tla",
+    ),
+}[model]
+spec = model + ".tla"
 command = [str(Path(__file__).resolve().with_name("everystate"))]
 if args.mode == "simulate":
     command += ["-simulate", "num=100", "-seed", "1"]
@@ -40,8 +55,9 @@ resource.setrlimit(resource.RLIMIT_FSIZE, (4 << 20, 4 << 20))
 try:
     with tempfile.TemporaryDirectory() as tmp:
         blobs = json.load(sys.stdin) if args.blob_input else None
-        for name in [spec, args.config] + ([args.trace] if args.trace else []):
-            blob = f"{args.head}:projects/factory/connector/specs/{name}"
+        for name in filter(None, [spec, args.config, args.trace, module]):
+            source = "bazel/tla/packs" if name == module else directory
+            blob = f"{args.head}:{source}/{name}"
             with (Path(tmp) / name).open("wb") as dest:
                 if blobs is not None:
                     dest.write(base64.b64decode(blobs[name], validate=True))

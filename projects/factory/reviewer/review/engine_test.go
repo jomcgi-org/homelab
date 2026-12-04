@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -5670,6 +5672,47 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.cfg.modelVerifierURL = "http://127.0.0.1:" + strings.TrimSpace(port)
+	// Hold the real server's slot with a partial request body. A serialized
+	// handler cannot answer the probe before the client deadline.
+	addr := "127.0.0.1:" + strings.TrimSpace(port)
+	holder, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	fmt.Fprintf(holder, "POST / HTTP/1.0\r\nContent-Length: 2\r\n\r\n{")
+	probe := http.Client{Timeout: time.Second}
+	eventually(t, "verifier reports busy", func() bool {
+		resp, err := probe.Post(h.cfg.modelVerifierURL, "application/json", strings.NewReader("{}"))
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == 503
+	})
+	attempts := 0
+	client := http.Client{Timeout: 3 * time.Second, Transport: s3RoundTrip(func(req *http.Request) (*http.Response, error) {
+		attempts++
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if attempts == 1 && err == nil && resp.StatusCode == 503 {
+			holder.Close()
+		}
+		return resp, err
+	})}
+	payload, _ := json.Marshal(map[string]any{"Head": head, "Mode": "check", "Config": "work_item_writer.cfg", "Input": "", "Blobs": map[string][]byte{
+		"work_item_writer.tla": []byte(strings.Replace(body, "x' = x", "x' = 1", 1)), "work_item_writer.cfg": []byte("INIT Init\nNEXT Next\nINVARIANT Safe\n"),
+	}})
+	bounded, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	verified, err := requestModelCheck(bounded, &client, h.cfg.modelVerifierURL, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer verified.Body.Close()
+	var retried modelRun
+	if attempts < 2 || verified.StatusCode != 200 || json.NewDecoder(verified.Body).Decode(&retried) != nil || retried != receipt {
+		t.Fatal("busy checker did not retry and execute")
+	}
 	h.gh.headFiles = map[string]string{head + ":" + path: strings.Replace(body, "x' = x", "x' = 1", 1), head + ":" + strings.TrimSuffix(path, ".tla") + ".cfg": "INIT Init\nNEXT Next\nINVARIANT Safe\n"}
 	h.gh.addPR(&fakePR{Number: 7, Head: head, Title: "Change writer", Files: []github.PullRequestFile{{Path: path, Status: "modified"}}})
 	e, ctx, _ := h.start()
