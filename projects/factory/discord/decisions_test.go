@@ -18,7 +18,7 @@ func buttonRevision(rev string) string {
 
 func TestEscalationDelivery(t *testing.T) {
 	rev := strings.Repeat("a", 64)
-	posts := 0
+	posts, edits := 0, 0
 	var history []map[string]any
 	handoff := int64(1)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,18 +34,24 @@ func TestEscalationDelivery(t *testing.T) {
 			w.Write([]byte(`{"id":"999"}`))
 		case "/users/@me":
 			w.Write([]byte(`{"id":"456"}`))
-		case "/channels/999/messages":
+		case "/channels/999/messages", "/channels/999/messages/777":
 			if r.Method == "GET" {
 				json.NewEncoder(w).Encode(history)
 				return
 			}
-			posts++
+
 			var reply Reply
 			if err := json.NewDecoder(r.Body).Decode(&reply); err != nil || len(reply.Components) != 4 {
 				t.Error("missing choice row")
 				return
 			}
-			history = append(history, map[string]any{"id": "777", "author": User{ID: "456"}, "components": reply.Components})
+			if r.Method == "PATCH" && r.URL.Path == "/channels/999/messages/777" {
+				edits++
+				history[0]["components"] = reply.Components
+			} else {
+				posts++
+				history = append(history, map[string]any{"id": "777", "author": User{ID: "456"}, "components": reply.Components})
+			}
 			excerpt := reply.Components[1].Content
 			if len(excerpt) > 2000 || !strings.Contains(excerpt, "/issue/HOME-1") {
 				t.Error("missing bounded linked excerpt")
@@ -61,19 +67,29 @@ func TestEscalationDelivery(t *testing.T) {
 	}))
 	defer api.Close()
 	d := Decisions{Base: api.URL, Operator: "123", REST: &REST{Base: api.URL, Token: func() (string, error) { return "bot", nil }}}
-	seen := map[string]bool{}
+	seen := map[string]string{}
 	for range 2 {
 		if err := d.poll(t.Context(), seen); err != nil {
 			t.Fatal(err)
 		}
 	}
+	rev = strings.Repeat("b", 64)
+	if err := d.poll(t.Context(), seen); err != nil {
+		t.Fatal(err)
+	}
 	rev = strings.Repeat("c", 64)
-	if err := d.poll(t.Context(), map[string]bool{}); err != nil {
+	if err := d.poll(t.Context(), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.poll(t.Context(), map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
 	handoff++
 	if err := d.poll(t.Context(), seen); err != nil {
 		t.Fatal(err)
+	}
+	if edits != 2 {
+		t.Fatalf("got %d edits", edits)
 	}
 	if posts != 2 {
 		t.Fatalf("got %d DMs", posts)

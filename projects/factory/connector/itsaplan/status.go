@@ -72,16 +72,14 @@ func (c *Client) NeedsYou(ctx context.Context, project, username string) ([]Issu
 			if detail.AssigneeUserID != userID || detail.DelegateUserID != nil || detail.ArchivedAt != nil || !scaffold.openColumn(detail.ColumnID) || detail.Identifier != issue.Identifier {
 				continue
 			}
+			issue.HandoffID = 0
 			issue.Choices = parseChoices(detail.Description)
 			issue.ChoiceRevision = choiceRevision(issue.Choices)
 			if len(issue.Choices) > 0 {
 				event, err := c.findFeedItem(ctx, issue.ID, "", nil, func(item FeedItem) bool {
 					return item.Kind == "activity" && item.Action == "delegate"
 				})
-				if err != nil && !errors.Is(err, errFeedBound) {
-					return nil, err
-				}
-				if event != nil && previousAgent(scaffold, *event) != "" {
+				if err == nil && event != nil && previousAgent(scaffold, *event) != "" {
 					issue.HandoffID = event.ID
 				}
 			}
