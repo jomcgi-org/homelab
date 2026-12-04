@@ -2351,6 +2351,9 @@ tlaChecks:
     - mirror.bazel.build
     - storage.googleapis.com
     - releases.bazel.build
+    # //bazel/tla loads the Python rules, which fetch their wheels.
+    - pypi.org
+    - files.pythonhosted.org
 
 # Mint a parallel coder token and independently permit Substrate injection.
 homelabGitToken:

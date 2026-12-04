@@ -103,7 +103,15 @@ def registry(commit):
 def run(commit, mode, checkpoint, progress=None):
     if mode == "hourly" and checkpoint.exists() and checkpoint.read_text() == commit:
         return None
-    targets = output(*BAZEL, "query", f'attr(tags, "tla-{mode}", //...)').splitlines()
+    # Query only the packages that use the TLA macros. A query of //... loads
+    # every package and so fetches every language's dependencies.
+    builds = output(
+        "git", "grep", "-l", "//bazel/tla:defs.bzl", "--", "*BUILD", "*BUILD.bazel"
+    ).splitlines()
+    scope = " + ".join(f"//{Path(b).parent.as_posix()}:all" for b in sorted(builds))
+    if not scope:
+        raise ValueError("No packages load //bazel/tla:defs.bzl")
+    targets = output(*BAZEL, "query", f'attr(tags, "tla-{mode}", {scope})').splitlines()
     if not targets:
         raise ValueError(f"No tla-{mode} targets")
     failures = []
