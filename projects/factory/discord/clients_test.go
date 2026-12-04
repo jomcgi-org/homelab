@@ -115,25 +115,49 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 			D  map[string]any `json:"d"`
 		}
 		_ = json.Unmarshal(data, &p)
+		if p.Op == opResume {
+			if p.D["session_id"] != "s1" {
+				t.Errorf("resume session = %v", p.D["session_id"])
+			}
+			send(`{"op":0,"s":5,"t":"RESUMED","d":{}}`)
+			send(`{"op":0,"s":6,"t":"MESSAGE_CREATE","d":{"id":"after-resume"}}`)
+			c.Close(4004, "authentication failed")
+			return
+		}
 		identified <- p.D
 		send(`{"op":0,"s":1,"t":"READY","d":{"session_id":"s1","resume_gateway_url":"ws://` + r.Host + `/ws","user":{"id":"100"}}}`)
 		send(`{"op":0,"s":2,"t":"GUILD_CREATE","d":{"id":"g1","name":"homelab","description":null,"member_count":3,"channels":[{"id":"c1","name":"general","type":0}],"threads":[]}}`)
 		send(`{"op":0,"s":3,"t":"GUILD_CREATE","d":{"id":"g2","name":"not allowlisted","member_count":9}}`)
 		send(`{"op":0,"s":4,"t":"MESSAGE_CREATE","d":{"id":"m1","channel_id":"c1","guild_id":"g1","content":"<@100> hi","author":{"id":"u1"},"mentions":[{"id":"100"}]}}`)
-		time.Sleep(100 * time.Millisecond)
-		c.Close(4004, "authentication failed")
+		send(`{"op":7}`)
+		_, _, _ = c.Read(ctx)
 	}))
 	defer srv.Close()
 	var ready User
 	var msgs []Message
 	var mu sync.Mutex
-	g := &Gateway{
-		REST:      &REST{Base: srv.URL, Token: func() (string, error) { return "bot-token", nil }},
-		Token:     func() (string, error) { return "bot-token", nil },
-		OnReady:   func(u User) { mu.Lock(); ready = u; mu.Unlock() },
-		OnMessage: func(m Message) { mu.Lock(); msgs = append(msgs, m); mu.Unlock() },
-		Places:    &Places{Keep: func(id string) bool { return id == "g1" }},
-		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	var g Gateway
+	g = Gateway{
+		REST:    &REST{Base: srv.URL, Token: func() (string, error) { return "bot-token", nil }},
+		Token:   func() (string, error) { return "bot-token", nil },
+		OnReady: func(u User) { mu.Lock(); ready = u; mu.Unlock() },
+		OnMessage: func(m Message) {
+			if !g.Connected() {
+				t.Errorf("disconnected while dispatching message %s", m.ID)
+			}
+			mu.Lock()
+			msgs = append(msgs, m)
+			mu.Unlock()
+		},
+		Dial: func(ctx context.Context, url string) (*websocket.Conn, error) {
+			if g.Connected() {
+				t.Error("already connected before handshake")
+			}
+			c, _, err := websocket.Dial(ctx, url, nil)
+			return c, err
+		},
+		Places: &Places{Keep: func(id string) bool { return id == "g1" }},
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -154,7 +178,7 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if ready.ID != "100" || len(msgs) != 1 || !msgs[0].MentionsUser("100") || msgs[0].GuildID != "g1" {
+	if ready.ID != "100" || len(msgs) != 2 || msgs[1].ID != "after-resume" || !msgs[0].MentionsUser("100") || msgs[0].GuildID != "g1" {
 		t.Errorf("ready %+v, messages %+v", ready, msgs)
 	}
 }

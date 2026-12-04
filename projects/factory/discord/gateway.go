@@ -66,6 +66,7 @@ var freshCodes = map[websocket.StatusCode]bool{4007: true, 4009: true}
 
 // Gateway holds one connection to Discord's gateway and reconnects.
 type Gateway struct {
+	connected atomic.Bool
 	REST      *REST
 	Token     func() (string, error)
 	OnReady   func(User)
@@ -103,6 +104,9 @@ func (s *session) reset() {
 	s.id, s.resumeURL = "", ""
 	s.seq.Store(0)
 }
+
+// Connected reports whether Discord has acknowledged the current session.
+func (g *Gateway) Connected() bool { return g.connected.Load() }
 
 // Run connects and reconnects until ctx ends or Discord sends a fatal code.
 func (g *Gateway) Run(ctx context.Context) error {
@@ -161,6 +165,7 @@ func (g *Gateway) connect(ctx context.Context, url string, s *session) error {
 		return err
 	}
 	defer conn.CloseNow()
+	defer g.connected.Store(false)
 	conn.SetReadLimit(maxEventBytes)
 
 	helloCtx, cancelHello := context.WithTimeout(ctx, 30*time.Second)
@@ -282,12 +287,14 @@ func (g *Gateway) dispatch(ctx context.Context, s *session, p payload) {
 			g.Log.WarnContext(ctx, "bad READY", "error", err)
 			return
 		}
+		g.connected.Store(true)
 		s.id, s.resumeURL = r.SessionID, r.ResumeURL
 		g.Log.InfoContext(ctx, "gateway ready", "bot", r.User.ID)
 		if g.OnReady != nil {
 			g.OnReady(r.User)
 		}
 	case "RESUMED":
+		g.connected.Store(true)
 		g.Log.InfoContext(ctx, "gateway resumed")
 	case "INTERACTION_CREATE":
 		var tap interaction
