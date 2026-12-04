@@ -5,9 +5,8 @@
       "projects/factory/connector/dispatch/sessions.go",
       "projects/factory/connector/store/sessions.go"
     ],
-    "spec": null,
-    "simulation": null,
-    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1357"
+    "spec": "projects/factory/connector/specs/work_item_writer.tla",
+    "simulation": "projects/factory/connector/dispatch/writer_replay_test.go"
   },
   {
     "name": "Work admission and recovery",
@@ -71,7 +70,7 @@
   {
     "name": "Worker lease and reaping",
     "owner_paths": ["projects/factory/connector/internal/reaper"],
-    "spec": null,
+    "spec": "projects/factory/connector/internal/reaper/specs/reaper_lease.tla",
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
   },
@@ -124,9 +123,8 @@
       "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
       "projects/home-cluster/platform/substrate/egress-scan/gate/gate.go"
     ],
-    "spec": null,
-    "simulation": null,
-    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+    "spec": "projects/home-cluster/platform/substrate/egress-scan/gate/specs/pool_sweep.tla",
+    "simulation": "projects/home-cluster/platform/substrate/egress-scan/gate/pool_replay_test.go"
   },
   {
     "name": "Stars snapshot initial load and polling",
@@ -138,6 +136,13 @@
   {
     "name": "Provider quota observation and expiry",
     "owner_paths": ["projects/shared/go/tokenbroker/quota"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Kagent revert operation journal",
+    "owner_paths": ["projects/factory/connector/cmd/connector/runbook.go"],
     "spec": null,
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"

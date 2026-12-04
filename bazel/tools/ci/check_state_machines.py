@@ -7,6 +7,8 @@ import re
 
 def check(root):
     entries = json.loads((root / "projects/state-machines.json").read_text())
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("The registry must be a nonempty list")
     names = set()
     for entry in entries:
         name = entry["name"]

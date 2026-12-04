@@ -25,3 +25,13 @@ class RegistryTest(unittest.TestCase):
             owner.unlink()
             with self.assertRaisesRegex(ValueError, "projects/worker.go"):
                 check(root)
+
+    def test_empty_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "projects").mkdir()
+            for registry in ("[]", "{}"):
+                (root / "projects/state-machines.json").write_text(registry)
+                with self.assertRaisesRegex(ValueError, "nonempty list"):
+                    check(root)
+
