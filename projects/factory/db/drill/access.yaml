@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-recovery-s3
+  namespace: factory-db-drill
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: garage-init
+  namespace: factory-db-drill
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [factory-db-recovery-s3]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: garage-init
+  namespace: factory-db-drill
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: garage-init
+subjects:
+  - kind: ServiceAccount
+    name: garage-init
+    namespace: garage
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: restore
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: restore
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [create]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    resourceNames: [scratch]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [scratch-1]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [scratch-1]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: restore
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: restore
+subjects:
+  - kind: ServiceAccount
+    name: restore
+    namespace: factory-db-drill

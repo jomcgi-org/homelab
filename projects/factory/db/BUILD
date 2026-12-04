@@ -22,8 +22,19 @@ filegroup(
     srcs = [
         "application.yaml",
         "application-discord.yaml",
+        "application-drill.yaml",
         "application-factory.yaml",
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+py_test(
+    name = "drill_test",
+    srcs = ["drill_test.py"],
+    data = glob(["drill/*"]),
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

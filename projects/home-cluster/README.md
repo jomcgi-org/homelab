@@ -859,6 +859,10 @@ apply to Authentik and `factory-db`.
 
 ### factory-db
 
+Every Sunday at 05:15 UTC, `factory-db-restore` in `factory-db-drill` restores the newest base backup from `factory-db-v1` and replays available WAL. A Complete Job means the restored `itsaplan.public."user"` table contained a row and cleanup succeeded. For a Failed Job, inspect `kubectl -n factory-db-drill logs job/<job-name>` for recovery, SQL or cleanup errors. The next run removes any interrupted scratch cluster first.
+
+The drill needs CloudNativePG, local-path storage, a recoverable Garage archive and the read-only Secret filled by garage-init. After reverting, revoke the drill key in Garage and check the namespace for an interrupted scratch cluster and PVC.
+
 Run `python3 -m pytest -q projects/factory/db/provisioning_test.py`
 to check provisioning. The test runs the initializer against the declared Secret
 placeholders and RBAC grants, checking that adding the reviewer preserves existing

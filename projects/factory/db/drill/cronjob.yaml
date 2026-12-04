@@ -1,0 +1,62 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: factory-db-restore
+spec:
+  schedule: "15 5 * * 0"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app: restore
+        spec:
+          serviceAccountName: restore
+          restartPolicy: Never
+          containers:
+            - name: restore
+              image: python:3.14.10-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  cp "$(find /cli -type f -name kubectl -print -quit)" /tmp/kubectl
+                  chmod 755 /tmp/kubectl
+                  export PATH="/tmp:$PATH" HOME=/tmp
+                  exec sh /config/drill.sh
+              env:
+                - name: ARCHIVE_SCHEME
+                  value: s3
+                - name: BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: factory-db-recovery-s3
+                      key: BUCKET
+              securityContext:
+                runAsUser: 65534
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: config
+                  mountPath: /config
+                - name: cli
+                  mountPath: /cli
+          volumes:
+            - name: config
+              configMap:
+                name: restore
+            - name: cli
+              image:
+                reference: registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc

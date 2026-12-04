@@ -1,0 +1,44 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: scratch
+  namespace: factory-db-drill
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.4-system-trixie@sha256:42708a75345b7a48fdd9257b071830783a97fd228529196b6313187a7198e185
+  primaryUpdateStrategy: unsupervised
+  smartShutdownTimeout: 15
+  enableSuperuserAccess: false
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  storage:
+    size: 5Gi
+    storageClass: local-path
+  resources:
+    requests:
+      cpu: 50m
+      memory: 320Mi
+    limits:
+      memory: 1Gi
+  bootstrap:
+    recovery:
+      source: factory-db-v1
+  externalClusters:
+  - name: factory-db-v1
+    barmanObjectStore:
+      # drill.sh fills the archive path from the Secret's BUCKET key.
+      destinationPath: "@DESTINATION@"
+      serverName: factory-db-v1
+      endpointURL: http://garage.garage.svc:3900
+      s3Credentials:
+        accessKeyId:
+          name: factory-db-recovery-s3
+          key: AWS_ACCESS_KEY_ID
+        secretAccessKey:
+          name: factory-db-recovery-s3
+          key: AWS_SECRET_ACCESS_KEY
+        region:
+          name: factory-db-recovery-s3
+          key: AWS_REGION

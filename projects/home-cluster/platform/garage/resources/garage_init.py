@@ -71,6 +71,7 @@ GRANTS = [
     ("factory-evidence", "factory", "factory-evidence-s3"),
     ("kagent-pg-backups", "kagent-pg", "kagent-pg-s3"),
     ("factory-db-backups", "factory-db", "factory-db-s3"),
+    ("factory-db-backups", "factory-db-drill", "factory-db-recovery-s3", "read"),
     ("authentik-pg-backups", "authentik", "authentik-pg-s3"),
     ("ate-snapshots", "ate-system", "ate-snapshots-s3"),
     # Bosun's artifacts (projects/factory/discord/artifacts): only the MCP

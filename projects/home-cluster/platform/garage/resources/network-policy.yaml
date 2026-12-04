@@ -52,6 +52,9 @@ spec:
             k8s:io.kubernetes.pod.namespace: factory-db
             cnpg.io/cluster: factory-db
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-db-drill
+            cnpg.io/cluster: scratch
+        - matchLabels:
             k8s:io.kubernetes.pod.namespace: authentik
             cnpg.io/cluster: authentik-pg
         # itsaplan's attachments: its api and worker (factory chart).
