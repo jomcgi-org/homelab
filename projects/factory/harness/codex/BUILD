@@ -1,4 +1,5 @@
 load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
+load("@rules_go//go:def.bzl", "go_binary")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
@@ -13,9 +14,16 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # push guard (HOME-651) land.
 # gazelle:ignore
 
+go_binary(
+    name = "relay",
+    srcs = ["relay.go"],
+    pure = "on",
+)
+
 genrule(
     name = "explorer_layer",
     srcs = [
+        ":relay",
         "offload",
         "pi",
         "@factory_bwrap//file",
@@ -25,7 +33,7 @@ genrule(
         "@python_base_linux_amd64",
     ],
     outs = ["explorer.tar"],
-    cmd = "python3 $(location build_layer.py) $@ $(location @factory_pi//file) $(location @python_base_linux_amd64) $(location @factory_bwrap//file) $(location @factory_libcap//file) $(location @factory_musl//file) $(location pi) $(location offload) $(location @factory_patchelf//:bin/patchelf)",
+    cmd = "python3 $(location build_layer.py) $@ $(location @factory_pi//file) $(location @python_base_linux_amd64) $(location @factory_bwrap//file) $(location @factory_libcap//file) $(location @factory_musl//file) $(location pi) $(location offload) $(location :relay) $(location @factory_patchelf//:bin/patchelf)",
     tools = [
         "build_layer.py",
         "@factory_patchelf//:bin/patchelf",

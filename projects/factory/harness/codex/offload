@@ -5,15 +5,22 @@ url=${FACTORY_EXPLORER_URL:-}
 	echo 'offload requires FACTORY_EXPLORER_URL and a question' >&2
 	exit 2
 }
-# A literal HTTP endpoint can be safely written into the private Pi config.
+# Accept an HTTP endpoint without credentials, query parameters or fragments.
 [[ $url =~ ^https?://[a-zA-Z0-9.:/_-]+$ ]] || {
 	echo 'invalid explorer URL' >&2
 	exit 2
 }
 checkout=$(git rev-parse --show-toplevel)
-config=$(mktemp)
-trap 'rm -f "$config"' EXIT
-printf '{"providers":{"relay":{"baseUrl":"%s","api":"openai-completions","apiKey":"placeholder","models":[{"id":"explorer","name":"Explorer"}]}}}\n' "$url" >"$config"
+runtime=$(mktemp -d)
+config=$runtime/models.json
+/opt/explorer/relay host "$runtime/socket" "$url" &
+relay_pid=$!
+trap 'kill "$relay_pid" 2>/dev/null || true; wait "$relay_pid" 2>/dev/null || true; rm -rf "$runtime"' EXIT
+while [[ ! -S $runtime/socket ]]; do
+	kill -0 "$relay_pid" || exit 1
+	sleep 0.01
+done
+printf '{"providers":{"relay":{"baseUrl":"http://127.0.0.1:18080","api":"openai-completions","apiKey":"placeholder","models":[{"id":"explorer","name":"Explorer"}]}}}\n' >"$config"
 mounts=()
 for path in /bin /lib /lib64 /usr /opt/pi /etc/ssl/certs /etc/resolv.conf /etc/hosts /etc/passwd /etc/group; do
 	[[ ! -e $path ]] || mounts+=(--ro-bind "$path" "$path")
@@ -38,10 +45,18 @@ if ! "${bwrap[@]}" --unshare-user --unshare-pid --clearenv --ro-bind / / --proc 
 		--ro-bind /proc/self/maps /proc/self/maps --ro-bind /proc/self/stat /proc/self/stat
 		--ro-bind /proc/stat /proc/stat --ro-bind /proc/meminfo /proc/meminfo)
 fi
-"${bwrap[@]}" --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --new-session --die-with-parent \
+# Some workers assign the loopback address when creating the namespace.
+# Bring up that link before bubblewrap drops capabilities.
+/bin/busybox unshare -Urn /bin/sh -ec '/bin/busybox ip link set lo up; exec "$@"' sh \
+	"${bwrap[@]}" --unshare-user --unshare-pid --unshare-ipc --unshare-uts --new-session --die-with-parent \
 	--cap-drop ALL --clearenv --setenv HOME /home/pi --setenv PATH "$path" \
 	--setenv FACTORY_EXPLORER_URL "$url" "${mounts[@]}" --dev /dev "${proc[@]}" --tmpfs /tmp \
-	--dir /home/pi --ro-bind "$config" /home/pi/.pi/agent/models.json --ro-bind "$checkout" /checkout \
+	--ro-bind /opt/explorer/relay /relay --ro-bind "$runtime/socket" /relay.sock --dir /home/pi --ro-bind "$config" /home/pi/.pi/agent/models.json --ro-bind "$checkout" /checkout \
 	--overlay-src "$checkout" --tmp-overlay /work --chdir /work \
-	/usr/local/bin/pi --no-session --no-extensions --no-skills --no-prompt-templates --provider relay --model explorer \
+	/bin/sh -c '
+		/relay sandbox /relay.sock &
+		pid=$!
+		while [ ! -f /tmp/relay-ready ]; do kill -0 "$pid" || exit 1; sleep 0.01; done
+		exec /usr/local/bin/pi "$@"
+	' sh --no-session --no-extensions --no-skills --no-prompt-templates --provider relay --model explorer \
 	-p "Answer briefly. Use /checkout for inspection and /work for tests. Question: $*" | awk '{if (n<4096) {s=substr($0,1,4096-n); print s; n+=length(s)+1}}'
