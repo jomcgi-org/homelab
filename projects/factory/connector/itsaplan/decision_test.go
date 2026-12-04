@@ -79,7 +79,7 @@ func TestDecisionResumesAfterComment(t *testing.T) {
 		}
 		return true, write()
 	}, Plan: &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "coordinator"}, HTTP: srv.Client()}, Projects: []string{"HOME"}, Password: func() (string, error) { return "test-password", nil }}
-	issues, err := handler.Plan.NeedsYou(context.Background(), "HOME", "joe")
+	issues, err := handler.Plan.NeedsYou(context.Background(), context.Background(), "HOME", "joe")
 	if err != nil || len(issues) != 1 || len(issues[0].Choices) != 2 || issues[0].Choices[1] != label || len(issues[0].ChoiceRevision) != 64 {
 		t.Fatal("missing displayed choice or revision", err)
 	}

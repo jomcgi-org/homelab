@@ -12,21 +12,30 @@ import (
 )
 
 func TestNeedsYouUsesCoordinatorAndFiltersJoeWithoutDelegate(t *testing.T) {
-	var reads int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reads++
-		if r.Method != "GET" || r.Header.Get("x-api-key") != "coordinator-key" {
-			t.Errorf("unexpected method or identity")
-		}
-		switch r.URL.Path {
-		case "/projects/HOME":
-			_, _ = w.Write([]byte(`{"columns":[{"id":1,"stateType":"unstarted"},{"id":2,"stateType":"completed"},{"id":3,"stateType":"canceled"},{"id":4,"stateType":"backlog"},{"id":5,"stateType":"started"}],"assignees":[{"userId":"joe-id","username":"joe","kind":"member"},{"userId":"bot-id","username":"joe","kind":"agent"}]}`))
-		case "/projects/HOME/issues":
-			q := r.URL.Query()
-			if q.Get("assigneeUserId") != "joe-id" || q.Get("limit") != "500" || q.Get("includeArchived") != "false" || q.Has("delegateUserId") {
-				t.Errorf("query = %v", q)
-			}
-			_, _ = w.Write([]byte(`[
+	for _, tc := range []struct {
+		name        string
+		cancel      bool
+		reads       int
+		lastHandoff int64
+	}{{"missing feed", false, 8, 712}, {"expired feed budget", true, 7, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			feedCtx, cancelFeeds := context.WithCancel(context.Background())
+			defer cancelFeeds()
+			var reads int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				if r.Method != "GET" || r.Header.Get("x-api-key") != "coordinator-key" {
+					t.Errorf("unexpected method or identity")
+				}
+				switch r.URL.Path {
+				case "/projects/HOME":
+					_, _ = w.Write([]byte(`{"columns":[{"id":1,"stateType":"unstarted"},{"id":2,"stateType":"completed"},{"id":3,"stateType":"canceled"},{"id":4,"stateType":"backlog"},{"id":5,"stateType":"started"}],"assignees":[{"userId":"joe-id","username":"joe","kind":"member"},{"userId":"bot-id","username":"joe","kind":"agent"}]}`))
+				case "/projects/HOME/issues":
+					q := r.URL.Query()
+					if q.Get("assigneeUserId") != "joe-id" || q.Get("limit") != "500" || q.Get("includeArchived") != "false" || q.Has("delegateUserId") {
+						t.Errorf("query = %v", q)
+					}
+					_, _ = w.Write([]byte(`[
 				{"id":20,"identifier":"HOME-20","title":"Decision","priority":"high","createdAt":"2026-11-14T12:00:00Z","columnId":1,"assigneeUserId":"joe-id","delegateUserId":null,"description":"must not survive"},
 				{"id":21,"columnId":1,"assigneeUserId":"joe-id","delegateUserId":"coder"},
 				{"id":22,"columnId":1,"assigneeUserId":"other"},
@@ -38,31 +47,36 @@ func TestNeedsYouUsesCoordinatorAndFiltersJoeWithoutDelegate(t *testing.T) {
 				{"id":28,"identifier":"HOME-28","columnId":4,"assigneeUserId":"joe-id","delegateUserId":null},
 				{"id":29,"identifier":"HOME-29","columnId":5,"assigneeUserId":"joe-id","delegateUserId":null}
 			]`))
-		case "/issues/28/feed":
-			w.WriteHeader(404)
-		case "/issues/20/feed", "/issues/29/feed":
-			fmt.Fprintf(w, `{"items":[{"kind":"activity","action":"delegate","payload":{"from":{"id":"bot-id"}},"id":712,"issueId":%s}]}`, strings.Split(r.URL.Path, "/")[2])
-		case "/issues/20", "/issues/28", "/issues/29":
-			n := strings.TrimPrefix(r.URL.Path, "/issues/")
-			fmt.Fprintf(w, `{"identifier":"HOME-%s","columnId":1,"assigneeUserId":"joe-id","description":"## Choices\n1. Ship (Recommended)\n2. Wait"}`, n)
-		default:
-			t.Errorf("unexpected path %s", r.URL.Path)
-		}
-	}))
-	defer srv.Close()
-	c := &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "coordinator-key"}}
-	issues, err := c.NeedsYou(context.Background(), "HOME", "joe")
-	if err != nil || len(issues) != 3 || reads != 8 || issues[1].HandoffID != 0 || issues[2].HandoffID != 712 || issues[0].HandoffID != 712 {
-		t.Fatalf("issues = %+v, reads = %d, err = %v", issues, reads, err)
-	}
-	if len(issues[0].Choices) != 2 || issues[0].Choices[0] != "Ship" || issues[0].ID != 20 || issues[1].ID != 28 || issues[2].ID != 29 {
-		t.Fatalf("wrong issue filter: %+v", issues)
-	}
-	data, _ := json.Marshal(issues[0])
-	var fields map[string]any
-	_ = json.Unmarshal(data, &fields)
-	if _, ok := fields["description"]; ok {
-		t.Fatal("description retained")
+				case "/issues/28/feed":
+					if tc.cancel {
+						cancelFeeds()
+					}
+					w.WriteHeader(404)
+				case "/issues/20/feed", "/issues/29/feed":
+					fmt.Fprintf(w, `{"items":[{"kind":"activity","action":"delegate","payload":{"from":{"id":"bot-id"}},"id":712,"issueId":%s}]}`, strings.Split(r.URL.Path, "/")[2])
+				case "/issues/20", "/issues/28", "/issues/29":
+					n := strings.TrimPrefix(r.URL.Path, "/issues/")
+					fmt.Fprintf(w, `{"identifier":"HOME-%s","columnId":1,"assigneeUserId":"joe-id","description":"## Choices\n1. Ship (Recommended)\n2. Wait"}`, n)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			c := &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "coordinator-key"}}
+			issues, err := c.NeedsYou(context.Background(), feedCtx, "HOME", "joe")
+			if err != nil || len(issues) != 3 || reads != tc.reads || issues[1].HandoffID != 0 || issues[2].HandoffID != tc.lastHandoff || issues[0].HandoffID != 712 {
+				t.Fatalf("issues = %+v, reads = %d, err = %v", issues, reads, err)
+			}
+			if len(issues[0].Choices) != 2 || issues[0].Choices[0] != "Ship" || issues[0].ID != 20 || issues[1].ID != 28 || issues[2].ID != 29 {
+				t.Fatalf("wrong issue filter: %+v", issues)
+			}
+			data, _ := json.Marshal(issues[0])
+			var fields map[string]any
+			_ = json.Unmarshal(data, &fields)
+			if _, ok := fields["description"]; ok {
+				t.Fatal("description retained")
+			}
+		})
 	}
 }
 
@@ -80,7 +94,7 @@ func TestNeedsYouRejectsMissingMemberAndFullListing(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(make([]IssueSummary, 500))
 		}))
 		c := &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "key"}}
-		_, err := c.NeedsYou(context.Background(), "HOME", "joe")
+		_, err := c.NeedsYou(context.Background(), context.Background(), "HOME", "joe")
 		srv.Close()
 		if err == nil || errors.Is(err, ErrNotMember) == full {
 			t.Fatalf("full=%v: err = %v", full, err)

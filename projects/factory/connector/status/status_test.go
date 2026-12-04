@@ -95,7 +95,7 @@ func TestSourceBoundsGitHubQueriesAcrossAllBindings(t *testing.T) {
 
 type fakePlan struct{}
 
-func (fakePlan) NeedsYou(_ context.Context, project, username string) ([]itsaplan.IssueSummary, error) {
+func (fakePlan) NeedsYou(_, _ context.Context, project, username string) ([]itsaplan.IssueSummary, error) {
 	if project != "HOME" || username != "joe" {
 		return nil, errors.New("wrong task filter")
 	}
@@ -259,7 +259,7 @@ type missingOwnerPlan struct {
 	err error
 }
 
-func (p missingOwnerPlan) NeedsYou(context.Context, string, string) ([]itsaplan.IssueSummary, error) {
+func (p missingOwnerPlan) NeedsYou(context.Context, context.Context, string, string) ([]itsaplan.IssueSummary, error) {
 	return nil, p.err
 }
 

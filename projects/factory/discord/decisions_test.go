@@ -57,7 +57,7 @@ func TestEscalationDelivery(t *testing.T) {
 				t.Error("missing bounded linked excerpt")
 			}
 			buttons := reply.Components[2].Components
-			if len(buttons) != 2 || buttons[0].Label != "Recommended plan" || buttons[0].Style != 1 || buttons[1].Label != "Choice 2" || buttons[1].CustomID != "pick:HOME-1:"+strconv.FormatInt(handoff, 10)+":"+buttonRevision(rev)+":2" {
+			if len(buttons) != 2 || buttons[1].Disabled || buttons[0].Disabled || buttons[0].Label != "Recommended plan" || buttons[0].Style != 1 || buttons[1].Label != "Choice 2" || buttons[1].CustomID != "pick:HOME-1:"+strconv.FormatInt(handoff, 10)+":"+buttonRevision(rev)+":2" {
 				t.Error("wrong buttons")
 			}
 			w.Write([]byte(`{"id":"777"}`))
@@ -84,11 +84,16 @@ func TestEscalationDelivery(t *testing.T) {
 	if err := d.poll(t.Context(), map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
+	// A stale tap disabled the DM before the issue returned to these choices.
+	history[0]["components"].([]ReplyComponent)[2].Components[1].Disabled = true
+	if err := d.poll(t.Context(), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
 	handoff++
 	if err := d.poll(t.Context(), seen); err != nil {
 		t.Fatal(err)
 	}
-	if edits != 2 {
+	if edits != 3 {
 		t.Fatalf("got %d edits", edits)
 	}
 	if posts != 2 {
