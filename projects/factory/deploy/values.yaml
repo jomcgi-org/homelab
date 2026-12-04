@@ -281,9 +281,9 @@ agents:
     # As agents.codex.egress.
     egress: [github-git, workers-ai]
     # Two more workers than reviewer.concurrency: goal check sessions and
-    # idle review sessions hold workers too. Ten for the 32 coders
-    # (2026-12-01).
-    concurrency: 10
+    # idle review sessions hold workers too. Fourteen for the 32 coders
+    # (2026-12-04: review slots were full in 44% of samples, nodes had room).
+    concurrency: 14
     # The review binding has no toolchain and runs no PR code, so its
     # workers stay small: 1.2Gi at most for one worker and 2.7Gi for all
     # three together (14-16 Nov), sized per worker like the coder pool
@@ -294,8 +294,8 @@ agents:
         requests:
           cpu: 250m
           memory: 640Mi
-    # The pool follows the reviews between 8 and 10 workers instead of
-    # holding 10 (ARCHITECTURE.md, "Worker pool autoscaling"). The reviewer sends to
+    # The pool follows the reviews between 12 and 14 workers instead of
+    # holding 14 (ARCHITECTURE.md, "Worker pool autoscaling"). The reviewer sends to
     # kagent itself, so no signal precedes a burst: minReplicas is
     # reviewer.concurrency, and the spare of 2 keeps the goal check sessions
     # that follow a review turn from finding no worker (2026-11-22). The reaper
@@ -303,9 +303,9 @@ agents:
     # /spec/replicas (application.yaml), because the HPA owns it.
     autoscaling:
       enabled: true
-      minReplicas: 8
+      minReplicas: 12
       spare: 2
-      maxReplicas: 10
+      maxReplicas: 14
 
 # jomcgi-org/homelab. Its namespace is also granted in Substrate's
 # credentialProvider.namespacePolicies
@@ -803,9 +803,9 @@ reviewer:
   # same agent, and an idle session's actor keeps its worker after its turn,
   # so agents.reviewer.concurrency keeps two workers spare: with five reviews
   # on five workers, goal sends waited for a worker and timed out (23 of 70
-  # goal checks gave no answer in 2 h on 2026-11-22). Eight reviews for the
-  # 32 coders (2026-12-01).
-  concurrency: 8
+  # goal checks gave no answer in 2 h on 2026-11-22). Twelve reviews for the
+  # 32 coders (2026-12-04: eight slots were full in 44% of samples over 24 h).
+  concurrency: 12
   # 10 min between full reconciles of the open PRs. GitHub webhook facts
   # (githubStateWakeups) start a focused pass on the named PRs within
   # seconds, so the full pass only repairs missed deliveries (HOME-1096,
