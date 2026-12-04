@@ -428,8 +428,9 @@ connector recovery confirm-fenced HOLD_ID --fingerprint HASH --action retry \
 ## Merge queue
 
 **Merge.** When the required checks and the trusted reviewer succeed on the
-current head, enqueue with GraphQL `enqueuePullRequest` and
-`expectedHeadOid` set to that head. The reviewer is the binding's reviewer
+current head, the connector requires an enqueue conditional on both that head
+and the binding’s base branch. GitHub’s GraphQL mutation only accepts a head
+precondition, so connector enqueue and requeue requests currently fail closed. The reviewer is the binding's reviewer
 check, or without one a trusted reviewer's approval of the head; a trusted
 reviewer's standing change request blocks either way. The head's final trailer
 is `Activation:` ([activation](activation.md)); a pending one also needs its assessment. A PR
