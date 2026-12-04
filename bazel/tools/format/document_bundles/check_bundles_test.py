@@ -169,7 +169,7 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
     review = project / "REVIEW.md"
     review.write_text(f"# Sample\n\nReview these rules.\n{include}\n")
     misplaced = subprocess.run(
-        command, cwd=checkout, env=env, capture_output=True, text=True
+        [sys.executable, str(checker)], cwd=checkout, capture_output=True, text=True
     )
     assert misplaced.returncode != 0
     assert (
