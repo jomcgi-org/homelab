@@ -2707,6 +2707,7 @@ func (v *env) idleComments() []string {
 // head's checks still running.
 func (v *env) idleRound() {
 	v.t.Helper()
+	v.finishAdmission = true
 	v.delivered()
 	v.gh.check("sha-1", "test", 100, "")
 	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Fix it.")
@@ -2830,7 +2831,6 @@ func TestIdleRoundOfAnActivationFollowupIsNotRetried(t *testing.T) {
 
 func TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome(t *testing.T) {
 	v := newDeliveryEnv(t)
-	v.finishAdmission = true
 	v.idleRound()
 	v.gh.green("sha-1")
 	before := len(v.its.Comments())

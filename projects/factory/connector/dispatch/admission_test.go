@@ -697,38 +697,42 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	v := newEnv(t)
 	v.e.Release()
 	v.cfg.AdmissionBudget = 20 * time.Millisecond
-	v.cfg.AdmissionReadTimeout = 2 * time.Second
+	v.cfg.AdmissionReadTimeout = time.Minute
 	v.e = v.engine("long-graph-with-heartbeats")
 	v.its.add(1, "coder", 101, "HL-1", "Do it.")
 	for id := int64(102); id <= 104; id++ {
 		v.dependency(101, id, fmt.Sprintf("HL-%d", id-100), 3)
 	}
 	type readDeadline struct {
-		id        int64
-		remaining time.Duration
+		id       int64
+		deadline time.Time
 	}
 	reads := make(chan readDeadline, 16)
+	blockedRead, unblock := context.WithCancel(v.ctx)
+	defer unblock()
 	v.its.waitIssueRead = func(ctx context.Context, id int64) error {
 		if id == 101 {
 			return nil
 		}
 		deadline, _ := ctx.Deadline()
-		reads <- readDeadline{id, time.Until(deadline)}
-		// Three individually successful requests exceed the request timeout
-		// in aggregate. The later requests must get their own full deadlines.
-		timer := time.NewTimer(800 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
+		if deadline.After(time.Now().Add(v.cfg.AdmissionReadTimeout)) {
+			return errors.New("dependency read deadline exceeds the request timeout")
 		}
+		reads <- readDeadline{id, deadline}
+		if id == 102 {
+			select {
+			case <-blockedRead.Done():
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
 	}
+	earliest := time.Now().Add(v.cfg.AdmissionReadTimeout)
 	v.tick(v.e)
 	select {
 	case first := <-reads:
-		if first.id != 102 || first.remaining <= time.Second || first.remaining > v.cfg.AdmissionReadTimeout {
+		if first.id != 102 || first.deadline.Before(earliest) {
 			t.Fatalf("first read deadline = %+v", first)
 		}
 	case <-time.After(5 * time.Second):
@@ -742,19 +746,21 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	if v.its.Run(1).beats == 0 {
 		t.Fatal("a dependency read prevented the held run's lease renewal")
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for (v.kg.Executions() == 0 || v.run(1).State != store.RunDispatched) && time.Now().Before(deadline) {
-		v.tick(v.e)
+	earliest = time.Now().Add(v.cfg.AdmissionReadTimeout)
+	unblock()
+	if err := v.e.FinishAdmission(); err != nil {
+		t.Fatal(err)
 	}
 	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
-		t.Fatal("a successful traversal exceeding the request timeout never dispatched")
+		t.Fatal("a successful traversal with fresh request deadlines never dispatched")
 	}
 	for _, id := range []int64{103, 104} {
 		select {
 		case read := <-reads:
-			if read.id != id || read.remaining <= time.Second || read.remaining > v.cfg.AdmissionReadTimeout {
+			if read.id != id || read.deadline.Before(earliest) {
 				t.Fatalf("read = %+v, want %d with a fresh deadline", read, id)
 			}
+			earliest = read.deadline.Add(time.Nanosecond)
 		default:
 			t.Fatalf("missing read of %d", id)
 		}
