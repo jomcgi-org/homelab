@@ -139,6 +139,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 automountServiceAccountToken: false
 ---
+{{/* invariant: FACT-8 */ -}}
 # A Pod running as the operators' ServiceAccount could start a device login
 # and replace the Codex grant with another account's; only operators hold its
 # tokens. Applied before the ServiceAccount exists.

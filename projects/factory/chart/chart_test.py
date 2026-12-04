@@ -1421,11 +1421,36 @@ def test_operator_service_account_is_optional() -> None:
     sa = _in(docs, "ServiceAccount", "factory", "factory-operator")
     assert sa["automountServiceAccountToken"] is False
     policy = _one(docs, "ValidatingAdmissionPolicy", "factory-broker-operator-pods")
-    assert policy["spec"]["matchConstraints"]["namespaceSelector"] == {
-        "matchLabels": {"kubernetes.io/metadata.name": "factory"}
+    spec = policy["spec"]
+    assert spec["failurePolicy"] == "Fail"
+    assert not spec.get("matchConditions")
+    assert spec["matchConstraints"] == {
+        "resourceRules": [
+            {
+                "apiGroups": [""],
+                "apiVersions": ["v1"],
+                "operations": ["CREATE", "UPDATE"],
+                "resources": ["pods"],
+            }
+        ],
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "factory"}
+        },
     }
-    (validation,) = policy["spec"]["validations"]
-    assert "!= 'factory-operator'" in validation["expression"]
+    (validation,) = spec["validations"]
+
+    def check_operator_guard(expression: str) -> None:
+        assert (
+            expression.split()
+            == (
+                "!has(object.spec.serviceAccountName) || "
+                "object.spec.serviceAccountName != 'factory-operator'"
+            ).split()
+        )
+
+    check_operator_guard(validation["expression"])
+    with pytest.raises(AssertionError):
+        check_operator_guard(validation["expression"] + " || true")
     binding = _one(
         docs, "ValidatingAdmissionPolicyBinding", "factory-broker-operator-pods"
     )

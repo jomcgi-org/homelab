@@ -58,8 +58,9 @@ invariants:
 - id: FACT-8
   statement: No pod runs as the broker operator ServiceAccount.
   mechanism:
-  - projects/factory/chart/templates/broker-admission.yaml
-  state: unproven
+  - projects/factory/chart/templates/broker.yaml
+  test: //projects/factory/chart:chart_test
+  state: live
 - id: FACT-9
   statement: The reviewer reads rules and context documents from the base commit. Initial review and reconciliation read invariant policy at the PR merge base.
   mechanism:
