@@ -2346,6 +2346,11 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				}
 				// The turn finished; delivery opens or updates the PR from the
 				// pushed branch. The issue is Done only once the merge is seen.
+				description, _ := publicDescription(answer)
+				if _, err := tx.ExecContext(ctx, `INSERT INTO factory_private.pr_description(work_item_id, candidate)
+					VALUES ($1, $2) ON CONFLICT (work_item_id) DO UPDATE SET candidate=excluded.candidate`, wi.ID, description); err != nil {
+					return err
+				}
 				if err := e.st.FinishTurn(ctx, tx, wi.ID, a.ID); err != nil {
 					return err
 				}

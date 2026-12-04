@@ -110,6 +110,7 @@ type Comparison struct {
 	// HeadSHA and HeadSubject describe the newest commit the comparison lists.
 	HeadSHA     string
 	HeadSubject string
+	HeadMessage string
 }
 
 // Review is a submitted PR review.
@@ -605,7 +606,8 @@ func (c *Client) Compare(ctx context.Context, repo, base, head string) (*Compari
 			} `json:"commit"`
 		} `json:"commits"`
 	}
-	path := repoPath(repo) + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head) + "?per_page=100"
+	// The unpaginated comparison ends with the latest commit, even when GitHub truncates the list.
+	path := repoPath(repo) + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head)
 	if err := c.do(ctx, repo, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
@@ -613,6 +615,7 @@ func (c *Client) Compare(ctx context.Context, repo, base, head string) (*Compari
 	if n := len(out.Commits); n > 0 {
 		last := out.Commits[n-1]
 		cmp.HeadSHA = last.SHA
+		cmp.HeadMessage = last.Commit.Message
 		cmp.HeadSubject, _, _ = strings.Cut(last.Commit.Message, "\n")
 	}
 	return cmp, nil
