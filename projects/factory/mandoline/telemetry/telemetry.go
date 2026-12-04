@@ -58,6 +58,9 @@ type Event struct {
 	// a file it could not parse anywhere in the indexed checkout. It does
 	// not change Outcome.
 	Warning bool `json:"warning,omitempty"`
+	// Scoped marks a call that narrowed its target with a file path,
+	// --lang, --include, or a subdirectory -C/--project-root.
+	Scoped bool `json:"scoped,omitempty"`
 }
 
 // Validate rejects any field outside its enum or range.

@@ -150,3 +150,42 @@ func TestCountsWarningsApartFromOutcome(t *testing.T) {
 		t.Fatalf("parse_warning still counted as an outcome: %d series", n)
 	}
 }
+
+type multiVerifier map[string]actorjwt.Identity
+
+func (v multiVerifier) Verify(_ context.Context, raw string) (actorjwt.Identity, error) {
+	id, ok := v[raw]
+	if !ok {
+		return actorjwt.Identity{}, errors.New("bad")
+	}
+	return id, nil
+}
+
+func TestCountsDistinctActiveActorsAndScopedCalls(t *testing.T) {
+	m := NewMetrics()
+	v := multiVerifier{
+		"jwt-a": {Atespace: "factory-r-homelab", ActorName: "session-1"},
+		"jwt-b": {Atespace: "factory-r-homelab", ActorName: "session-2"},
+	}
+	h := Handler(v, m, RoleOf([]string{"factory-r-homelab"}, nil))
+	unscoped := `{"role":"coder","subcommand":"find","outcome":"ok","lang":"none","duration_ms":100,"stdout_bytes":10,"empty_result":false}`
+	scopedFlag := `{"role":"coder","subcommand":"find","outcome":"ok","lang":"none","duration_ms":100,"stdout_bytes":10,"empty_result":false,"scoped":true}`
+	scopedLang := `{"role":"coder","subcommand":"find","outcome":"ok","lang":"go","duration_ms":100,"stdout_bytes":10,"empty_result":false}`
+
+	// Two calls from session-1 count as one active actor; one call from session-2 adds a second.
+	for _, tc := range []struct{ jwt, body string }{
+		{"jwt-a", unscoped},
+		{"jwt-a", scopedFlag},
+		{"jwt-b", scopedLang},
+	} {
+		if code := post(t, h, http.MethodPost, tc.body, map[string]string{"Authorization": "Bearer " + tc.jwt}); code != http.StatusNoContent {
+			t.Fatalf("%s: %d", tc.jwt, code)
+		}
+	}
+	if got := testutil.ToFloat64(m.ActiveActors.WithLabelValues("coder")); got != 2 {
+		t.Fatalf("active actors = %v, want 2", got)
+	}
+	if got := testutil.ToFloat64(m.ScopedCalls.WithLabelValues("coder", "find")); got != 2 {
+		t.Fatalf("scoped calls = %v, want 2", got)
+	}
+}
