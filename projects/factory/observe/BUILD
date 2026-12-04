@@ -4,6 +4,7 @@ go_library(
     name = "observe",
     srcs = [
         "ci.go",
+        "honeycomb.go",
         "k8s.go",
         "kube.go",
         "mcp.go",
@@ -27,6 +28,7 @@ go_test(
     srcs = [
         "ci_test.go",
         "factory_agents_test.go",
+        "honeycomb_test.go",
         "observe_test.go",
         "sql_test.go",
         "triage_test.go",

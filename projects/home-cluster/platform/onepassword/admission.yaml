@@ -25,6 +25,7 @@ data:
     vaults/k8s-homelab/items/factory-storyboard-readers
     vaults/k8s-homelab/items/ghcr-read-permissions
   factory-discord: |-
+    vaults/k8s-homelab/items/factory-honeycomb-mcp
     vaults/k8s-homelab/items/factory-discord
     vaults/k8s-homelab/items/ghcr-read-permissions
   factory-discord-agent: |-

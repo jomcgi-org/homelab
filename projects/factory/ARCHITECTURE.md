@@ -1386,3 +1386,7 @@ Each step is its own PR with live evidence recorded on #7817.
 
 Everything except live Codex runs, agent pushes and required review can be
 built and trialled before these arrive.
+
+## Factory trace reads
+
+With `observe.traces.enabled`, factory-observe exposes `traces` for span summaries and `trace` for a parent-linked span tree. Both query the Honeycomb environment across service datasets with a fixed factory environment filter. Activation requires a key with Run Queries permission and access to the Honeycomb Query Data API. Honeycomb documents the Enterprise plan requirement in its [query result provider documentation](https://github.com/honeycombio/terraform-provider-honeycombio/blob/main/docs/data-sources/query_result.md).

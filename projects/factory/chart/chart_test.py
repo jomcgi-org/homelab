@@ -4498,3 +4498,54 @@ def test_homelab_git_token(enabled, injectable):
     assert template.get("metadata", {}).get("labels", {}) == (
         {"substrate.ate.dev/injectable": "true"} if injectable else {}
     )
+
+
+def test_observe_trace_secret_and_egress():
+    for enabled in (False, True):
+        docs = _render(
+            _OBSERVE
+            + ["observe.enabled=true", f"observe.traces.enabled={str(enabled).lower()}"]
+        )
+        pod = _in(docs, "Deployment", "factory-discord", "factory-observe")["spec"][
+            "template"
+        ]["spec"]
+        mounts = [
+            m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "honeycomb"
+        ]
+        volumes = [v for v in pod["volumes"] if v["name"] == "honeycomb"]
+        policy = _in(docs, "CiliumNetworkPolicy", "factory-discord", "factory-observe")
+        rules = [r for r in policy["spec"]["egress"] if "toFQDNs" in r]
+        assert mounts == (
+            [
+                {
+                    "name": "honeycomb",
+                    "readOnly": True,
+                    "mountPath": "/var/run/secrets/honeycomb",
+                }
+            ]
+            if enabled
+            else []
+        )
+        assert volumes == (
+            [
+                {
+                    "name": "honeycomb",
+                    "secret": {
+                        "secretName": "factory-observe-honeycomb",
+                        "items": [{"key": "token", "path": "token"}],
+                    },
+                }
+            ]
+            if enabled
+            else []
+        )
+        assert rules == (
+            [
+                {
+                    "toFQDNs": [{"matchName": "api.honeycomb.io"}],
+                    "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+                }
+            ]
+            if enabled
+            else []
+        )

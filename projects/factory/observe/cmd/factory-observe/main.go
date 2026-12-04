@@ -179,6 +179,9 @@ func run(log *slog.Logger) error {
 		}
 		reader.CI = &observe.CI{APIURL: apiURL, KeyFile: keyFile, Client: &http.Client{Timeout: 30 * time.Second}}
 	}
+	if file := os.Getenv("HONEYCOMB_TOKEN_FILE"); file != "" {
+		reader.Honeycomb = observe.NewHoneycomb(file)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log, Limits: limits})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {

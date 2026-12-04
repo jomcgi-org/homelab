@@ -380,7 +380,7 @@ func TestHandlerAuthAndTools(t *testing.T) {
 	}
 	// Without databases or a BuildBuddy key, triage, factory_schema,
 	// factory_sql and ci_log, last, are left out.
-	if want := ToolNames[:len(ToolNames)-4]; strings.Join(names, ",") != strings.Join(want, ",") {
+	if want := ToolNames[:len(ToolNames)-6]; strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 	_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts","arguments":{}}}`)
@@ -421,8 +421,8 @@ func TestLimitedAtespaceUsesOnlyItsTools(t *testing.T) {
 	// and factory_sql, which need databases.
 	bosun := &Handler{Reader: r, Verifier: fakeVerifier{atespace: "discord-x"}, Log: log, Limits: limits}
 	_, out = call(t, bosun, "Bearer x", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
-	if n := len(out["result"].(map[string]any)["tools"].([]any)); n != len(ToolNames)-3 {
-		t.Errorf("unlimited tools = %d, want %d", n, len(ToolNames)-3)
+	if n := len(out["result"].(map[string]any)["tools"].([]any)); n != len(ToolNames)-5 {
+		t.Errorf("unlimited tools = %d, want %d", n, len(ToolNames)-5)
 	}
 }
 

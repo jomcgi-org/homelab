@@ -49,6 +49,7 @@ type GetResult struct {
 
 // Reader holds the clients and allowlists the tools read with.
 type Reader struct {
+	Honeycomb   *Honeycomb
 	Kube        *Kube
 	Prom        *Prom
 	Namespaces  Namespaces
