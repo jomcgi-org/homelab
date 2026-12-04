@@ -52,7 +52,7 @@ type MetricsWindow struct {
 	ChangeFailureRate *float64           `json:"change_failure_rate"`
 	CoderTokens       TokenStats         `json:"coder_tokens"`
 	ReviewerTokens    TokenStats         `json:"reviewer_tokens"`
-	// RoundCauses says why the windowx27s PRs needed extra rounds (HOME-1519).
+	// RoundCauses says why the window's PRs needed extra rounds (HOME-1519).
 	RoundCauses *RoundCauses `json:"round_causes"`
 }
 
@@ -466,7 +466,7 @@ func round(v float64, places int) float64 {
 func ptr(v float64) *float64 { return &v }
 
 func holdCategory(reason string) string {
-	for _, term := range []string{"completed blockers", "triage rank", "start date", "issue brief", "workflow state", "repository binding", "dependency evidence", "changed issue dependencies", "API failure", "admission"} {
+	for _, term := range []string{"countable Done when list", "completed blockers", "triage rank", "start date", "issue brief", "workflow state", "repository binding", "dependency evidence", "changed issue dependencies", "API failure", "admission"} {
 		if strings.Contains(reason, term) {
 			return term
 		}
