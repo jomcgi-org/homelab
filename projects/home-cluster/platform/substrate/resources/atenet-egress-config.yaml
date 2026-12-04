@@ -50,7 +50,9 @@ binds:
       - dynamic: {}
         policies:
           backendTLS:
-            hostname: factory-push-guard.factory-r-homelab.svc.cluster.local
+            # The receiver's servicedns certificate names only <service>.<namespace>.svc
+            # ("tls: bad certificate" on the cluster.local name, HOME-804).
+            hostname: factory-push-guard.factory-r-homelab.svc
             cert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
             key: /run/podidentity.podcert.ate.dev/credential-bundle.pem
             root: /run/servicedns.podcert.ate.dev/trust-bundle.pem
