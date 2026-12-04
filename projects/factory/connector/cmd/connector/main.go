@@ -701,6 +701,16 @@ func run(log *slog.Logger) error {
 		cancel(err)
 	}()
 
+	// The escaped-defect scan has its own loop and read budget, so a long
+	// scan or the first backfill never delays the dispatch tick (HOME-1520).
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := eng.RunEscapedDefects(ctx, time.Minute); err != nil && !errors.Is(err, context.Canceled) {
+			cancel(err)
+		}
+	}()
+
 	// With GitHub webhook wakeups, a committed fact starts a tick at once
 	// instead of at the next poll (HOME-1096).
 	var wake <-chan *pq.Notification

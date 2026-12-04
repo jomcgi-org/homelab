@@ -265,5 +265,16 @@
     "spec": null,
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Escaped-defect scan and judgment",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/escapes.go",
+      "projects/factory/connector/store/escapes.go",
+      "projects/factory/reviewer/eval/score.py"
+    ],
+    "spec": "projects/factory/connector/specs/escaped_defects/escaped_defects.tla",
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1520"
   }
 ]

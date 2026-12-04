@@ -23,7 +23,7 @@ flowchart LR
 
 ## Run lifecycle
 
-A delegated run enters through `HandleClaim`. When its coding turn ends, the connector tracks the resulting PR on the work item through review, queueing and merge. [Dispatch](dispatch/engine.go) · [PR delivery](dispatch/delivery.go) · [Delivery outcomes](delivery-outcomes.md)
+A delegated run enters through `HandleClaim`. When its coding turn ends, the connector tracks the resulting PR on the work item through review, queueing and merge. [Dispatch](dispatch/engine.go) · [PR delivery](dispatch/delivery.go) · [Delivery outcomes](delivery-outcomes.md) · [Escaped defects](escaped-defects.md)
 
 ```mermaid
 stateDiagram-v2

@@ -25,6 +25,8 @@ type DeliveryMetrics struct {
 	Outliers Outliers        `json:"outliers"`
 	// FixVerdicts lists the filed fixes and their verdicts (HOME-1522).
 	FixVerdicts []FixVerdictRow `json:"fix_verdicts"`
+	// Escapes is the escaped-defect block (HOME-1520).
+	Escapes *EscapeMetrics `json:"escapes"`
 }
 
 // MetricsWindow holds the PRs merged in [From, To).
@@ -133,7 +135,6 @@ var metricsDefinitions = map[string]string{
 
 var metricsUnavailable = map[string]string{
 	"issue_to_merge_hours": "the issue creation time is in itsaplan, not the connector store; start_to_merge_hours starts at the first coder claim",
-	"fix_forwards":         "not recorded; read follow-up fixes in git history on main",
 }
 
 type mergedItem struct {
@@ -204,6 +205,9 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 		return nil, err
 	}
 	if m.FixVerdicts, err = s.FixVerdicts(ctx, q.Project); err != nil {
+		return nil, err
+	}
+	if m.Escapes, err = s.escapeMetrics(ctx, q.Project, now); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -391,6 +395,11 @@ func (m *DeliveryMetrics) Encode(max int) ([]byte, error) {
 	open := c.Open
 	lists := []*[]ItemRow{&o.ByReviews, &o.ByTokens, &o.ByHours, &o.ByLate, &open.Oldest, &open.AtCap}
 	fixes := c.FixVerdicts
+	var esc EscapeMetrics
+	if c.Escapes != nil {
+		esc = *c.Escapes
+		c.Escapes = &esc
+	}
 	for {
 		c.Outliers, c.Open, c.FixVerdicts = o, open, fixes
 		raw, err := json.Marshal(c)
@@ -410,6 +419,10 @@ func (m *DeliveryMetrics) Encode(max int) ([]byte, error) {
 		// Open fixes sort first, so the oldest decided verdict goes first.
 		if len(fixes) > 0 {
 			fixes = fixes[:len(fixes)-1]
+			shrunk = true
+		}
+		if len(esc.ToJudge) > 0 {
+			esc.ToJudge = esc.ToJudge[:len(esc.ToJudge)-1]
 			shrunk = true
 		}
 		if !shrunk {

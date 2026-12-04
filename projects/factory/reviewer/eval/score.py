@@ -12,6 +12,32 @@ def rate(label, hits, total):
     print(f"{label}: {value} ({hits}/{total})")
 
 
+def check_cases(cases):
+    """Return the first problem with the escaped-defect cases, or None.
+
+    A case with an "escape" key replays a defect that reached main
+    (HOME-1520). It needs an answer, and one escape has at most one case. A
+    "caught" case records a defect the reviewer already blocks; score.py
+    reads only the scored and tuning splits.
+    """
+    # invariant: HOME-1520-4
+    seen = set()
+    for case in cases:
+        escape = case.get("escape")
+        if escape is None:
+            continue
+        if escape in seen:
+            return f"second case for escape {escape}"
+        seen.add(escape)
+        if not case.get("answer"):
+            return f"escape {escape} has no answer"
+        if case["split"] not in ("scored", "tuning", "caught"):
+            return f"escape {escape} has split {case['split']}"
+        if case["split"] == "caught" and not case.get("caught_by"):
+            return f"escape {escape} is caught without the blocking finding"
+    return None
+
+
 def replay(executable, case):
     base, head = case["base"], case["head"]
     diff = subprocess.check_output(["git", "diff", "--no-ext-diff", base, head, "--"])
@@ -47,6 +73,9 @@ def main():
     if args.reviewer and (output.exists() or output.is_symlink()):
         parser.error(f"evidence destination already exists: {output}")
     cases = json.loads(Path(__file__).with_name("cases.json").read_text())
+    problem = check_cases(cases)
+    if problem:
+        parser.error(problem)
     results = json.loads(args.results.read_text()) if args.results else {}
     agent = check = blocks = defects = controls = 0
     for case in cases:
