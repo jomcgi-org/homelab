@@ -15,6 +15,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -645,6 +646,21 @@ func TestPlannerDeliveryMetricsInput(t *testing.T) {
 	v.e.Release()
 	v.cfg.PlannerSchedules[0].Inputs = []string{planner.InputDeliveryMetrics}
 	v.e = v.engine("metrics")
+	// Use the real writer declaration and advance the planner clock until
+	// both weeks are covered. Each week contains one hour of held demand.
+	var declared time.Time
+	if err := v.st.DB.QueryRow(`SELECT max(effective_at) FROM factory_private.coder_pool_history`).Scan(&declared); err != nil {
+		t.Fatal(err)
+	}
+	capture := declared.Add(15 * 24 * time.Hour)
+	v.clk.Advance(capture.Sub(v.clk.Now()))
+	for _, age := range []time.Duration{24 * time.Hour, 8 * 24 * time.Hour} {
+		start := capture.Add(-age)
+		if _, err := v.st.DB.Exec(`INSERT INTO factory_private.admission_hold_interval
+ (run_id, agent_key, reason, started_at, ended_at) VALUES (123,'coder','completed blockers',$1,$2)`, start, start.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	v.cron(900, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
 	sends := v.kg.Sends()
@@ -669,6 +685,18 @@ func TestPlannerDeliveryMetricsInput(t *testing.T) {
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal(stored, &data); err != nil || len(data) != 1 || !strings.Contains(string(data[planner.InputDeliveryMetrics]), `"captured_at"`) {
 		t.Fatalf("stored input = %s: %v", stored, err)
+	}
+	raw := data[planner.InputDeliveryMetrics]
+	var snapshot store.DeliveryMetrics
+	if err := json.Unmarshal(raw, &snapshot); err != nil || len(raw) > store.MaxDeliveryMetricsBytes || len(snapshot.Windows) != 2 {
+		t.Fatalf("delivery metrics snapshot (%d bytes): %s, %v", len(raw), raw, err)
+	}
+	for i, name := range []string{"last_7d", "prior_7d"} {
+		w := snapshot.Windows[i]
+		if w.Name != name || w.Busy == nil || *w.Busy != 0 || w.Sent == nil || *w.Sent != 0 ||
+			w.Held["completed blockers"] != 1 || w.Idle == nil || *w.Idle != 503 {
+			t.Fatalf("%s: expected 504 configured slot-hours, one held and 503 idle; got %+v", name, w)
+		}
 	}
 	v.endPlannerTask(kagent.StateCompleted, "["+plannerProposal(plannerNS+":review:rounds", "agent")+"]")
 	v.tick(v.e)
