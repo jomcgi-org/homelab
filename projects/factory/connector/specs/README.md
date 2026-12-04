@@ -384,15 +384,14 @@ symbol.
 
 The review-round model follows one eligible review on one blocked PR. It assumes a
 configured idle retry, a coder that pushes once the guard recovers, and no new
-feedback during the outage. A hold is fixed for the episode. The retry spends
-no review budget. The model ends when the head advances.
+feedback during the outage. A hold is fixed for the episode. The retry spends one review round. A successful push advances the head.
+A second idle turn enables the cap outcome.
 
-Run the five `review_round*_test` targets. The one-turn and two-turn outage
-configurations check recovery. The witness reaches a new head after two retries.
-The no-retry and legacy one-retry configurations violate `ParkedPR` after one
-and two refused pushes respectively. The dispatch tests
-`TestReviewRoundModelReplay` and `TestReviewRoundModelRetryPush` check the
-two-retry limit and the persisted head after recovery.
+Run the five `review_round*_test` targets. The witness reaches a new head
+after one retry. The two-turn outage reaches the cap. Disabling retries,
+or disabling cap handling after the retry, exposes a parked head.
+`TestRoundWithoutANewCommitIsReportedOnceChecksFinish` and
+`TestReviewRoundModelRetryPush` exercise both outcomes in dispatch.
 
 The merge-queue and review-round models describe the actions enabled when
 delivery observes a PR. They abstract elapsed time and the source of the

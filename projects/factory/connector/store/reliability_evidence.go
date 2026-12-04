@@ -344,7 +344,7 @@ func (s *Store) stuckDeliveries(ctx context.Context, q ReliabilityEvidenceQuery,
 	d := StuckDeliveries{StuckAfterHours: int(stuckAfter / time.Hour), Rows: []StuckRow{}}
 	rows, err := s.DB.QueryContext(ctx, `SELECT w.issue_key, coalesce(p.number, 0), w.state, w.created_at,
  w.review_rounds, w.rebase_rounds,
- w.state = 'review' AND (w.review_rounds >= $2 + w.granted_rounds OR w.rebase_rounds >= $3),
+ w.state = 'review' AND (w.review_rounds + w.idle_unused_rounds >= $2 + w.granted_rounds OR w.rebase_rounds >= $3),
  count(*) OVER ()
  FROM work_item w
  JOIN repo_binding b ON b.name = w.binding_name
