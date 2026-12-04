@@ -109,13 +109,21 @@ def test_homelab_values_are_packaged_without_becoming_defaults(
     assert published == expected
 
 
+@pytest.mark.parametrize("enable_repository_reads", [False, True])
 def test_packaged_render_matches_the_source_with_published_images(
     package: tuple[Path, Path],
+    enable_repository_reads: bool,
 ) -> None:
     archive, values = package
     published = yaml.safe_load((values / "values.yaml").read_text())
-    overrides = []
-    pinned = []
+    # Exercise the values as shipped and the staged repository-read activation.
+    settings = (
+        ["--set", "observe.repositoryReads.homelab=true"]
+        if enable_repository_reads
+        else []
+    )
+    overrides = settings.copy()
+    pinned = settings.copy()
     for service, key in _IMAGES.items():
         image = dict(published[service][key])
         # An unstamped PR build leaves the tag as the "{STABLE_IMAGE_TAG}"
