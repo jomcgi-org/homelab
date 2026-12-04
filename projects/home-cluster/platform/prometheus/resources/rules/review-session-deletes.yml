@@ -1,0 +1,14 @@
+groups:
+  - name: review-session-deletes
+    rules:
+      - alert: FactoryReviewSessionDeletesFailing
+        expr: sum by (binding) (increase(factory_reviewer_kagent_errors_total{call="delete_session"}[2h])) > 20
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.binding }} has {{ printf "%.0f" $value }} failed review session deletes in 2h (threshold 20)'
+          action: "Inspect the review sessions and their actors for this binding."
+          graph: 'sum by (binding) (increase(factory_reviewer_kagent_errors_total{call="delete_session",binding={{ printf "%q" $labels.binding }}}[2h]))'
+          threshold: "20"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryReviewSessionDeletesFailing"

@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (binding) (increase(factory_reviewer_kagent_errors_total{call=\"delete_session\",binding=~@binding}[2h]))",
+  "check": "sum by (binding) (increase(factory_reviewer_kagent_errors_total{call=\"delete_session\",binding=~@binding}[2h])) > bool 20",
+  "condition": "lt",
+  "limit": 1,
+  "links": [
+    {
+      "label": "KagentSuspendTimedOut",
+      "url": "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+    }
+  ],
+  "steps": "Use the factory kubeconfig. List the session IDs and actor names for the alerted binding's reviewer worker pool. For the homelab binding:\n\nkubectl -n ate-system exec postgres-0 -c postgres -- psql -U postgres -d atepg -c \"select substr(name, 9) as session, name as actor from substrate.actors where name like 'session-%' and encode(proto, 'escape') like '%homelab-reviewer-%' order by name\"\n\nSet SESSION to a listed ID. Read the controller log for that session and look for the operation blocking deletion.\n\nkubectl -n kagent logs svc/kagent-controller --since=4h | grep -F -- \"$SESSION\"\n\nFor a stuck suspend, follow the claim and actor checks and the matching recovery steps in KagentSuspendTimedOut. Check the following reviewer sweep for successful deletes."
+}
