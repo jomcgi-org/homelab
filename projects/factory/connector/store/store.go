@@ -569,7 +569,9 @@ const workCols = `id, binding_name, issue_id, issue_key, branch, agent_key, kage
 	coalesce(session_id, ''), session_generation, epoch, engineering_retries, state,
 	coalesce(blocked_class, ''), coalesce(blocked_reason, ''), review_rounds, rebase_rounds, split_rounds,
 	coalesce(turn_attempt_id, 0), coalesce(synced_attempt_id, 0), coalesce(stopped_reason, ''),
-	coalesce(caller_identity, ''), first_arm, escalated, recuts, recut_pr, recut_head, recut_closed, granted_rounds, pr_description, pr_description_candidate`
+	coalesce(caller_identity, ''), first_arm, escalated, recuts, recut_pr, recut_head, recut_closed, granted_rounds,
+	coalesce((SELECT description FROM factory_private.pr_description WHERE work_item_id = id), ''),
+	coalesce((SELECT candidate FROM factory_private.pr_description WHERE work_item_id = id), '')`
 
 func scanWork(row interface{ Scan(...any) error }) (*WorkItem, error) {
 	w := &WorkItem{}

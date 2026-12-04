@@ -899,7 +899,8 @@ func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attemp
 		description = selected
 	}
 	if description != wi.PRDescription {
-		res, err := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_description=$2 WHERE id=$1 AND turn_attempt_id=$3 AND pr_description_candidate=$4`, wi.ID, description, a.ID, wi.PRDescriptionCandidate)
+		res, err := e.st.DB.ExecContext(ctx, `UPDATE factory_private.pr_description SET description=$2
+			FROM work_item WHERE work_item_id=work_item.id AND work_item.id=$1 AND turn_attempt_id=$3 AND candidate=$4`, wi.ID, description, a.ID, wi.PRDescriptionCandidate)
 		if err != nil {
 			return "", err
 		}
