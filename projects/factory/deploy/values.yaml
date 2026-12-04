@@ -782,8 +782,9 @@ reviewer:
   # empty value returns the reviewer to kagent's Codex harness image.
   harnessImage: ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:b9b007485b9a0baed7a5b33242cac5acb2d03dcb1d74b5e13cf0f739d0162301 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # The model-verifier sidecar reruns the TLA+ checks a review claims
-  # (HOME-1384). The checker runs under Landlock with no I/O modules.
-  modelChecks: true
+  # (HOME-1384). Off: the review Harness image has no python3, which
+  # model-server needs, so the sidecar crash-looped (2026-12-04).
+  modelChecks: false
   # Wake on GitHub webhook facts in factory-db and reread only the PRs they
   # name; intervals.poll stays the full reconcile (HOME-1096, Joe
   # 2026-12-03: "webhook native for ALL github interactions").
