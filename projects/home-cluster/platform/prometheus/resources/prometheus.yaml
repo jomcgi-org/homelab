@@ -74,6 +74,7 @@ spec:
         app.kubernetes.io/name: prometheus
     spec:
       serviceAccountName: prometheus
+      priorityClassName: factory-platform
       # node-1 is the operator's workstation; its first volume lands
       # elsewhere when another node has room, and stays there.
       affinity:
