@@ -60,6 +60,38 @@ off pool renders byte for byte as before.
 {{- end -}}
 {{- if $s.enabled -}}
 {{ "\n" }}---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ printf "protect-workers.%s.%s" .namespace .pool }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["pods"]
+    objectSelector:
+      matchLabels:
+        ate.dev/worker-pool: {{ .pool | quote }}
+  matchConditions:
+    - name: pool-namespace
+      expression: request.namespace == '{{ .namespace }}'
+    - name: replica-reduction
+      expression: request.userInfo.username in ['system:serviceaccount:kube-system:replicaset-controller', 'system:kube-controller-manager']
+  validations:
+    - expression: has(oldObject.metadata.annotations) && 'controller.kubernetes.io/pod-deletion-cost' in oldObject.metadata.annotations && oldObject.metadata.annotations['controller.kubernetes.io/pod-deletion-cost'] == '0'
+      message: The reaper must mark this worker idle before the ReplicaSet can remove it.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ printf "protect-workers.%s.%s" .namespace .pool }}
+spec:
+  policyName: {{ printf "protect-workers.%s.%s" .namespace .pool }}
+  validationActions: [Deny]
+---
 # Scales the WorkerPool of the same name on the workers it needs. The HPA owns
 # spec.replicas of the pool, and the pool's spec.replicas in this chart is only
 # its first value. Argo CD must ignore that field for this pool

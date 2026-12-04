@@ -40,9 +40,6 @@ func ProtectBusyWorkers(ctx context.Context, pods core.PodsGetter, pools []Pool,
 				want = "1"
 			}
 			have := pod.Annotations[deletionCost]
-			if have == "" {
-				have = "0"
-			}
 			if have == want {
 				continue
 			}

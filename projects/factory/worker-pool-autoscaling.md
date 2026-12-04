@@ -77,8 +77,20 @@ actor holds no worker and is unaffected.
 - The reaper marks a worker that hosts an actor with a higher
   `pod-deletion-cost`, so the ReplicaSet removes idle workers first.
 
-An actor placed on a worker between two reaper passes (15 s) can still lose
-its worker. The turn then recovers as any lost worker does.
+On 2026-12-04 workers disappeared during suspend. The census already counted
+assigned RESUMING, RUNNING and SUSPENDING actors. A replica floor controls
+how many workers survive, while deletion cost only ranks otherwise equal
+candidates. The exact ranking and annotations at deletion time are unverified.
+
+Keep each assigned worker in the floor through suspend completion. The
+ReplicaSet may delete a worker in an autoscaled pool only after the reaper
+explicitly marks it idle (cost 0). Pod DELETE admission checks this even if
+the ReplicaSet chooses a busy or newly created worker. A missing annotation
+holds the worker until the first successful census and patch. Removing the
+policy restores ordinary ReplicaSet selection with the existing annotations.
+
+The annotation reflects the last reaper pass. Assignment to a previously
+idle worker before its next patch can still race deletion.
 
 **Cold start.** A run that arrives at zero waits for a worker. The path:
 

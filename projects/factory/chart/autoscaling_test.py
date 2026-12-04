@@ -518,3 +518,20 @@ def _seconds(duration: str) -> int:
     """A Go duration of whole minutes or seconds, in seconds."""
     unit = {"s": 1, "m": 60}[duration[-1]]
     return int(duration[:-1]) * unit
+
+
+def test_replica_reduction_requires_explicit_idle_cost():
+    docs = _render(defaults=False)
+    for hpa in _hpas(docs):
+        namespace = hpa["metadata"]["namespace"]
+        pool = hpa["spec"]["scaleTargetRef"]["name"]
+        name = f"protect-workers.{namespace}.{pool}"
+        policy = _one(docs, "ValidatingAdmissionPolicy", None, name)["spec"]
+        binding = _one(docs, "ValidatingAdmissionPolicyBinding", None, name)["spec"]
+        assert binding == {"policyName": name, "validationActions": ["Deny"]}
+        match = policy["matchConstraints"]
+        assert match["objectSelector"]["matchLabels"] == {"ate.dev/worker-pool": pool}
+        assert match["resourceRules"][0]["operations"] == ["DELETE"]
+        assert policy["validations"][0]["expression"].endswith(
+            "oldObject.metadata.annotations['controller.kubernetes.io/pod-deletion-cost'] == '0'"
+        )
