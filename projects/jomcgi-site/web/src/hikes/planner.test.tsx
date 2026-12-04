@@ -131,6 +131,7 @@ it("writes every limit verbatim on change and removes cleared limits", async () 
   fireEvent.click(screen.getByRole("button", { name: "Limits" }));
   for (const [key, label] of LIMITS) {
     fireEvent.change(input(label), { target: { value: "1.50" } });
+    expect(screen.getByRole("spinbutton", { name: label })).toBe(input(label));
     expect(new URLSearchParams(window.location.search).get(key)).toBe("1.50");
     fireEvent.change(input(label), { target: { value: "" } });
     expect(window.location.search).toBe("?keep=yes");
