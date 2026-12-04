@@ -1,0 +1,17 @@
+groups:
+  - name: factory-session-merge
+    rules:
+      # HOME-1572: the connector closes the issue of a merged session PR
+      # itself. The gauge counts issues still open 2 h (stuckAfter) after
+      # their scan, so this fires only when the healer cannot act.
+      - alert: FactorySessionMergeStuck
+        expr: max(factory_connector_session_merges_stuck{job="factory-connector"}) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          action: "Read the connector log lines 'session merge healer gave up', then close each issue by hand or fix the cause; the next scan clears the gauge."
+          graph: 'max(factory_connector_session_merges_stuck{job="factory-connector"})'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-session-merge.md"
+          summary: "{{ $value }} issues that merged session PRs close are still open; the healer could not close them"

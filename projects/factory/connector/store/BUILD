@@ -22,6 +22,7 @@ go_library(
         "recovery.go",
         "reliability_evidence.go",
         "renovate.go",
+        "session_merge.go",
         "sessions.go",
         "stalled_delivery.go",
         "status.go",

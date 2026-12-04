@@ -1197,6 +1197,20 @@ def test_recovery_auto_attest_reads_claims_from_prometheus() -> None:
         )
 
 
+def test_session_merges_render_and_turn_off() -> None:
+    # HOME-1572: the connector closes the issues of merged session PRs.
+    assert _config(_render([]))["sessionMerges"] == {
+        "project": "HOME",
+        "interval": "10m",
+        "lookback": "72h",
+        "stuckAfter": "2h",
+        "sessionUser": "joesessions",
+    }
+    assert "sessionMerges" not in _config(
+        _render(["connector.sessionMerges.enabled=false"])
+    )
+
+
 def test_buildbuddy_off_renders_nothing() -> None:
     docs = _render(["connector.buildbuddy.enabled=false"])
     assert "buildbuddy" not in _config(docs)

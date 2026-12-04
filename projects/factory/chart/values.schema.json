@@ -1300,6 +1300,19 @@
             }
           }
         },
+        "sessionMerges": {
+          "description": "Close the issues that merged session PRs name in a Closes line (HOME-1572).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
+            "interval": { "type": "string", "minLength": 1 },
+            "lookback": { "type": "string", "minLength": 1 },
+            "stuckAfter": { "type": "string", "minLength": 1 },
+            "sessionUser": { "type": "string" }
+          }
+        },
         "recoveryAutoAttest": {
           "description": "Attest recovery holds with conclusive fencing evidence (HOME-1557).",
           "type": "object",

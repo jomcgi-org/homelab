@@ -66,6 +66,7 @@ type Itsaplan interface {
 	SearchGateIssues(ctx context.Context, project, marker string) ([]itsaplan.Issue, error)
 	CreateGateIssue(ctx context.Context, project string, body itsaplan.GateIssueWrite) (*itsaplan.Issue, error)
 	UpdateGateIssue(ctx context.Context, id int64, body itsaplan.GateIssueWrite) error
+	GetIssueByNumber(ctx context.Context, project string, number int64) (*itsaplan.Issue, error)
 }
 
 // Tasks is the subset of the kagent A2A client dispatch uses.
@@ -196,6 +197,9 @@ type Config struct {
 	// is conclusive (auto_attest.go, HOME-1557). Nil leaves every hold to
 	// an operator.
 	AutoAttest *AutoAttest
+	// SessionMerges, when set, closes the issues that merged session PRs
+	// name in a Closes line (session_merge.go, HOME-1572).
+	SessionMerges *SessionMerges
 
 	PlannerSchedules []planner.Schedule
 	// PlannerTracked assigns fingerprints to the HOME issues that cover them.
@@ -261,6 +265,10 @@ type Engine struct {
 	refusals   map[refusalKey]refusal
 	// attests is the auto-attest schedule of each pending recovery hold.
 	attests attestSchedule
+	// sessionMergeNext is the next session merge scan, zero before the
+	// first; a merged-PR webhook fact sets sessionMergeWake (HOME-1572).
+	sessionMergeNext time.Time
+	sessionMergeWake bool
 	// swept is when the tick last swept finished sessions.
 	swept time.Time
 	// quotaRead is when the tick last read the broker's quota.
@@ -515,6 +523,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"github_facts", e.wakeFromGitHubFacts},
 		{"delivery", e.stepDelivery},
 		{"merged_reviews", e.pollMergedReviews},
+		{"session_merges", e.pollSessionMerges},
 		{"manual_goal_feedback", e.stepManualGoalFeedback},
 		{"delivery_reverts", e.checkDeliveryReverts},
 		{"activation recovery", e.st.RecoverActivation},
@@ -3216,6 +3225,8 @@ func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {
 		return e.sendComment(ctx, it, p)
 	case manualGoalOutboxKind:
 		return e.deliverManualGoalFeedback(ctx, it)
+	case store.OutboxSessionMerge:
+		return e.deliverSessionMerge(ctx, it)
 	case store.OutboxResult:
 		var res itsaplan.Result
 		if err := json.Unmarshal(it.Payload, &res); err != nil {

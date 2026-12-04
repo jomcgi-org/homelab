@@ -80,6 +80,14 @@ they do not launch their own planner, review or landing sequence.
   through the verified authorship waiver in `REVIEW.md` "Joe decides"
   ([decision](https://github.com/jomcgi-org/homelab/issues/8049)). Review guidance:
   `docs/agents/review.md`.
+- A session PR that completes a HOME issue puts `Closes HOME-N` on its own
+  line in the PR body or a commit message, beside the `Refs` line. After the
+  merge the connector moves the issue to Done, with no person. Put
+  `Activation: <step>` there too when a step remains: the connector then
+  files a blocking "Activate HOME-N" follow-up and moves the issue after the
+  follow-up completes. `Refs HOME-N` alone closes nothing, so use it on every
+  PR before the last one. The connector skips an issue that a person owns
+  ([session merges](../../projects/factory/connector/specs/session_merge/README.md)).
 - `gh pr merge <n> --auto` enters the merge queue; pass no strategy flag.
   Rebase only for conflicts or CI's branch writeback, not because main moved.
 - Queue entries can have `autoMergeRequest: null`; inspect

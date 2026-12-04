@@ -465,3 +465,13 @@ invariants:
   - projects/factory/connector/specs
   test: //projects/factory/connector/specs:review_round_test
   state: live
+# Replay: TestSessionMergeModelReplay in //projects/factory/connector/dispatch:dispatch_test.
+# The TLA+ proof is //projects/factory/connector/specs/session_merge:session_merge_test;
+# :session_merge_bug_no_scan_test is its negative control.
+- id: HOME-1572-1
+  statement: A merged PR with no work item moves each open issue that a Closes line names to Done once, or files an Activate follow-up first; it never changes a human-owned, closed or Refs-only issue, and a periodic scan recovers a lost webhook.
+  mechanism:
+  - projects/factory/connector/dispatch/session_merge.go
+  - projects/factory/connector/specs/session_merge
+  test: //projects/factory/connector/dispatch:dispatch_test
+  state: live

@@ -28,6 +28,10 @@ func (e *Engine) wakeFromGitHubFacts(ctx context.Context) error {
 		}
 		e.m.GitHubFacts.Add(float64(w.Facts))
 		e.m.GitHubWoken.Add(float64(w.PRs))
+		if w.Merged > 0 {
+			// A merged PR may close an issue: scan this tick (HOME-1572).
+			e.sessionMergeWake = true
+		}
 		for _, at := range w.Received {
 			e.m.GitHubEventLag.Observe(now.Sub(at).Seconds())
 		}

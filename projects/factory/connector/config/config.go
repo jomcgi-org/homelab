@@ -86,6 +86,32 @@ type File struct {
 	// RecoveryAutoAttest, when set, attests recovery holds whose fencing
 	// evidence is conclusive (HOME-1557). Absent, an operator attests each.
 	RecoveryAutoAttest *RecoveryAutoAttest `yaml:"recoveryAutoAttest"`
+	// SessionMerges, when set, closes the issues that merged session PRs
+	// name in a Closes line (HOME-1572). Absent, a person closes them.
+	SessionMerges *SessionMerges `yaml:"sessionMerges"`
+}
+
+// SessionMerges configures the session merge healer.
+type SessionMerges struct {
+	// Project is the one itsaplan project whose issues the healer closes.
+	Project string `yaml:"project"`
+	// Interval spaces scans; Lookback is the first scan's window; an issue
+	// still open StuckAfter after its scan counts as stuck.
+	Interval   Duration `yaml:"interval"`
+	Lookback   Duration `yaml:"lookback"`
+	StuckAfter Duration `yaml:"stuckAfter"`
+	// SessionUser is the session account's itsaplan username.
+	SessionUser string `yaml:"sessionUser"`
+}
+
+func (s *SessionMerges) validate() error {
+	if !regexp.MustCompile(`^[A-Z][A-Z0-9]*$`).MatchString(s.Project) {
+		return fmt.Errorf("config: sessionMerges.project must be an itsaplan project key")
+	}
+	if s.Interval < Duration(time.Minute) || s.Lookback < Duration(time.Hour) || s.StuckAfter < Duration(10*time.Minute) {
+		return fmt.Errorf("config: sessionMerges needs interval >= 1m, lookback >= 1h and stuckAfter >= 10m")
+	}
+	return nil
 }
 
 // FixVerdicts names the Argo CD Application whose deployments verify a
@@ -497,6 +523,11 @@ func Parse(b []byte) (*File, error) {
 	}
 	if f.RecoveryAutoAttest != nil {
 		if err := f.RecoveryAutoAttest.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if f.SessionMerges != nil {
+		if err := f.SessionMerges.validate(); err != nil {
 			return nil, err
 		}
 	}

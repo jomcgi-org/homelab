@@ -151,6 +151,9 @@ type fakeItsaplan struct {
 	activationRunPages           map[int64]*itsaplan.IssueRunPage
 	onActivationLink             func()
 
+	// projectLabels and extraAssignees extend GetProject's answer.
+	projectLabels  []itsaplan.ProjectLabel
+	extraAssignees []itsaplan.Assignee
 	// fieldWrites and labelAdds record issue tag writes; tagErr fails them.
 	fieldWrites []fakeFieldWrite
 	labelAdds   []fakeLabelAdd

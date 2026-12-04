@@ -27,6 +27,8 @@ func (f *fakeItsaplan) GetProject(_ context.Context, project string) (*itsaplan.
 		Columns:   append(append([]itsaplan.Column(nil), f.columns...), itsaplan.Column{ID: 5, Name: "Backlog", StateType: "backlog"}),
 		Assignees: []itsaplan.Assignee{{UserID: "joe-id", Username: "joe", Kind: "member"}, {UserID: "coder-user", Username: "coder", Kind: "agent"}, {UserID: "codex-user", Username: "task-agent", Kind: "agent"}},
 	}
+	p.Assignees = append(p.Assignees, f.extraAssignees...)
+	p.Labels = append(p.Labels, f.projectLabels...)
 	p.Project.ID = 1
 	p.Project.Key = project
 	p.Permissions.WorkItems.Read = !f.activationMissingPermissions

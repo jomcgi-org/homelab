@@ -62,8 +62,7 @@ session and PR. Each attempt records its message ID before dispatch.
 project for active issues in Backlog with a `startDate`, no delegate and the
 project label `deferred`. Bootstrap creates that label in every bound
 project. Dates on or before today in UTC qualify, including dates missed
-while the connector was down. The first agent in the binding's `agents`
-list receives the delegation.
+while the connector was down. The binding's first `agents` entry gets it.
 
 ```mermaid
 sequenceDiagram
@@ -190,6 +189,8 @@ After a turn completes, delivery compares the branch to the base. If it has
 commits, the connector finds or opens one PR and links the issue, session and
 attempt. A turn with no commits reports that on the issue. Done needs the
 observed merge and `Activation: none`, or a done [follow-up](activation.md).
+A merged PR with no work item closes each issue that a `Closes HOME-N` line
+names, by the same rule ([session merges](specs/session_merge/README.md)).
 
 A credential or quota failure pauses work sharing the grant. The connector
 can resume a quota-blocked run after a usable broker reading without spending
@@ -471,8 +472,7 @@ with a stable message ID, writer epoch and attempt count. Retries share the
 read ID and always fetch fresh state, including after a writer takeover.
 Deployment health is a separate record. After the handover in "Merge
 authority" (#7919) the connector still enqueues the factory's PRs, since it
-sees their stops, and GitHub's required
-`factory review` check gates them.
+sees their stops, and GitHub's required `factory review` check gates them.
 
 ## Liveness lease
 
@@ -595,3 +595,4 @@ a suspended session holds only disk, and old context is rarely worth more.
 | --- | --- | --- |
 | Keep stopped sessions for one hour | 2026-11-16 | [HOME-136](https://factory-plan.jomcgi.dev/factory/issue/HOME-136#comment-1045) |
 | Record a verdict for each delivery-metrics fix, from the verified rollout | 2026-12-04 | [HOME-1522](https://factory-plan.jomcgi.dev/factory/issue/HOME-1522#comment-22983) |
+| Only a `Closes` line closes an issue on a session merge; `Refs` stays related | 2026-12-04 | [HOME-1572](https://factory-plan.jomcgi.dev/factory/issue/HOME-1572#comment-23938) |
