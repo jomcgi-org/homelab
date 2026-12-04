@@ -1075,9 +1075,9 @@ invariant, and leaves a row to Joe when its class is not clear. Observe mode
 shows what the arbiter would decide before it gets any authority: the check
 is posted before the service asks it (`TestArbiterLeavesTheVerdictUnchanged`,
 `TestArbiterDoesNotDelayTheCheckOrHoldAReviewSlot`), and the human gate
-still holds every weakened row. The prompt holds merge-base text only
-because "What the agent sees" in `REVIEW.md` names no exception for the
-arbiter (`TestArbiterPromptHoldsNoHeadText`). The notice, the veto window
+still holds every weakened row. The prompt holds merge-base text only:
+"What the agent sees" in `REVIEW.md` admits that text and no head text
+(`TestArbiterPromptHoldsNoHeadText`). The notice, the veto window
 and the overturn threshold are proposals in the contract for Joe to set on
 HOME-1445
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
