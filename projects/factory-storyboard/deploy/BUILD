@@ -25,6 +25,7 @@ filegroup(
     srcs = [
         "application.yaml",
         "kustomization.yaml",
+        "namespace.yaml",
     ],
     visibility = ["//projects:__pkg__"],
 )
