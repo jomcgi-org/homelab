@@ -744,7 +744,7 @@ func (f *File) validateAndDefault() error {
 			b.MaxReviewRounds = &three
 		}
 		if b.StoppedPRGrace < 0 {
-			return nil, fmt.Errorf("config: binding %s: stoppedPRGrace must be non-negative", b.Name)
+			return fmt.Errorf("config: binding %s: stoppedPRGrace must be non-negative", b.Name)
 		}
 		if b.MaxRebaseRounds == nil {
 			three := 3
