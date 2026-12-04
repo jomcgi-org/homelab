@@ -849,6 +849,12 @@ func FuzzLoadRules(f *testing.F) {
 			if file.Path == RulesFile {
 				listed = names
 			}
+			if n := len(listed) - maxIncludesEach; n > 0 {
+				if !strings.Contains(notes, fmt.Sprintf("%s: omitted %d include paths", clip(file.Path, 128), n)) {
+					t.Fatalf("missing omitted count for %s", file.Path)
+				}
+				listed = listed[:maxIncludesEach]
+			}
 			for _, name := range listed {
 				if !slices.Contains(paths, name) && !strings.Contains(notes, name) && !strings.Contains(notes, fmt.Sprintf("%q", clip(name, 100))) && !strings.Contains(notes, fmt.Sprintf("%q", name)) {
 					t.Fatalf("unaccounted include %q from %q: %+v", name, file.Path, r)
@@ -859,4 +865,21 @@ func FuzzLoadRules(f *testing.F) {
 			t.Fatal("missing self-include diagnostic")
 		}
 	})
+}
+
+func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
+	doc := "Includes: " + strings.Repeat("a,", maxIncludesEach) + strings.Repeat("long-skipped-path,", 10000)
+	gh := &baseRules{head: "base", files: map[string]string{RulesFile: doc, "a": "rules"}}
+	r, err := LoadRules(context.Background(), gh, testRepo, "main", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := Prompt(PromptInput{Rules: r})
+	if !strings.Contains(prompt, "REVIEW.md: omitted 10000 include paths") {
+		t.Fatal("prompt lacks the source and omitted count")
+	}
+	r.Notes = nil
+	if added := len(prompt) - len(Prompt(PromptInput{Rules: r})); added > 256 {
+		t.Fatalf("skipped-include note added %d prompt bytes", added)
+	}
 }
