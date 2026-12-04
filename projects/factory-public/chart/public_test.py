@@ -589,7 +589,10 @@ def test_source_mirror_survives_an_interrupted_copy(tmp_path):
     assert all(not (prefix / key).exists() for key in first - second)
     assert resolve(prefix) == second
     assert headers[str(prefix / "latest.json")] == ["Cache-Control: public, max-age=60"]
+    (bucket / "public-transport.json").write_text("{}")
     _, headers = mirror(tmp_path / "fresh")
+    summary = tmp_path / "fresh" / "factory-public" / "hikes" / "public-transport.json"
+    assert headers[str(summary)] == ["Cache-Control: public, max-age=60"]
     for key in second:
         assert headers[str(tmp_path / "fresh" / "factory-public" / "hikes" / key)] == [
             "Cache-Control: public, max-age=31536000, immutable"
