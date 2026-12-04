@@ -15,9 +15,11 @@ py_library(
     imports = [".."],
     deps = [
         "@pip//fastapi",
+        "@pip//httpx",
         "@pip//pgvector",
         "@pip//psycopg",
         "@pip//psycopg_binary",
+        "@pip//pydantic",
         "@pip//sqlalchemy",
         "@pip//sqlmodel",
     ],
@@ -110,7 +112,10 @@ py_test(
 
 py_test(
     name = "routes_test",
-    srcs = ["routes_test.py"],
+    srcs = [
+        "routes_test.py",
+        "sqlite_fixture.py",
+    ],
     data = ["//projects/grimoire:ARCHITECTURE.md"],
     deps = [
         ":grimoire",

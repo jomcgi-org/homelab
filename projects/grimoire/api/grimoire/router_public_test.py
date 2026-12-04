@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from grimoire.admission import COOKIE, signed_expiry
 from grimoire.db import get_session
 from grimoire.explore import scope_entity_ids
 from grimoire.models import (
@@ -40,11 +41,14 @@ def session_fixture():
 
 
 @pytest.fixture(name="client")
-def client_fixture(session):
+def client_fixture(session, monkeypatch):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_session] = lambda: session
-    yield TestClient(app)
+    monkeypatch.setenv("GRIMOIRE_ADMISSION_KEY", "test-key")
+    client = TestClient(app, base_url="https://testserver")
+    client.cookies.set(COOKIE, signed_expiry(9999999999, "test-key"))
+    yield client
     app.dependency_overrides.clear()
 
 
