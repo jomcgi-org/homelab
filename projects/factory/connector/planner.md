@@ -7,6 +7,11 @@ as quoted evidence. The factory triage job adds [allowlisted actions](triage.md)
 that the connector checks and runs. The runtime is off until the connector
 config has a `planner` block (HOME-40).
 
+The `state-machines` schedule runs Thursdays at 03:00 UTC. It uses the
+default four-run breaker with decay off. Only a filed issue reaching Done
+for an accepted CI regression or model invariant clears the streak. The
+regression tests stay in CI if the analyst stops.
+
 ```mermaid
 flowchart TD
   C["itsaplan cron run<br/>prompt: factory-planner-schedule:NAME"] --> A{"admit_planner_run"}
