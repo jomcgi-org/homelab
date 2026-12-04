@@ -129,6 +129,7 @@ go_test(
         "//projects/factory/connector/provenance",
         "//projects/factory/connector/store",
         "//projects/factory/discord/archive",
+        "//projects/factory/reviewer/review",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",

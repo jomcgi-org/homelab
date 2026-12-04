@@ -3873,20 +3873,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			if gate.Approver, err = e.approval(ctx, b, pr, gate); err != nil {
 				l.WarnContext(ctx, "could not verify the PR's approval; the human gate stays closed", "error", err)
 			}
-			if gate.approved() {
-				a.Approved, a.Approver = gate.Findings, gate.Approver
-				if gate.Authorship != "" {
-					a.Approver = pr.Author
-				}
-			} else {
-				if gate.held() {
-					a.Blocking = append(a.Blocking, Blocked{Finding: gateFinding(b, gate)})
-				}
-				for _, f := range gate.Findings {
-					a.Blocking = append(a.Blocking, Blocked{Finding: f})
-				}
-				sortBlocked(a.Blocking)
-			}
+			gate.Apply(b, pr.Author, &a)
 		}
 		st := stateOf(a, r, gate)
 		if e.cfg.ModelChecks && modelPaths(in.files) {
@@ -4002,7 +3989,7 @@ func (e *Engine) approval(ctx context.Context, b *Binding, pr github.PullRequest
 			acknowledged[r.ID] = true
 		}
 	}
-	approver := approvedBy(b, reviews, pr.HeadSHA, gate.ApprovalAfter, gate.ApprovalSnapshot, acknowledged)
+	approver := ApprovedBy(b, reviews, pr.HeadSHA, gate.ApprovalAfter, gate.ApprovalSnapshot, acknowledged)
 	if approver == "" && !gate.reviewRequired() {
 		gate.Authorship, err = e.authorshipApproval(ctx, b, pr)
 		if err != nil {

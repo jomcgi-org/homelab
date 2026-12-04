@@ -618,10 +618,10 @@ func TestGlobsGatesAndBudget(t *testing.T) {
 		{Author: "jomcgi", State: "APPROVED", CommitSHA: "h"},
 		{Author: "jomcgi", State: "COMMENTED", CommitSHA: "h"},
 	}
-	if got := approvedBy(b, reviews, "h", time.Time{}, nil, nil); got != "jomcgi" {
+	if got := ApprovedBy(b, reviews, "h", time.Time{}, nil, nil); got != "jomcgi" {
 		t.Fatalf("approval = %q; a later comment keeps it", got)
 	}
-	if got := approvedBy(b, append(reviews, github.PullRequestReview{Author: "JOMCGI", State: "CHANGES_REQUESTED", CommitSHA: "h"}), "h", time.Time{}, nil, nil); got != "" {
+	if got := ApprovedBy(b, append(reviews, github.PullRequestReview{Author: "JOMCGI", State: "CHANGES_REQUESTED", CommitSHA: "h"}), "h", time.Time{}, nil, nil); got != "" {
 		t.Fatalf("approval = %q after a change request", got)
 	}
 	// Generated is judged by the new path: a file renamed away from a
@@ -777,7 +777,7 @@ func TestApprovalMustFollowTheLatestHold(t *testing.T) {
 			reviews := []github.PullRequestReview{{Author: "jomcgi", State: "APPROVED", CommitSHA: "h", SubmittedAt: tt.time}}
 			// Comments after a hold do not refresh an older approval.
 			reviews = append(reviews, github.PullRequestReview{Author: "jomcgi", State: "COMMENTED", CommitSHA: "h", SubmittedAt: after.Add(time.Minute)})
-			got := approvedBy(b, reviews, "h", after, nil, nil)
+			got := ApprovedBy(b, reviews, "h", after, nil, nil)
 			failIf(t, got != tt.want, "approval = %q, want %q", got, tt.want)
 		})
 	}
@@ -844,7 +844,7 @@ func TestSameSecondApprovalNeedsNewIdentityAfterACompleteSnapshot(t *testing.T) 
 		{"unseen ID from an earlier second", []github.PullRequestReview{{ID: newer.ID, Author: "jomcgi", State: "APPROVED", CommitSHA: "h", SubmittedAt: second.Add(-time.Second)}}, snapshot, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := approvedBy(b, tt.reviews, "h", after, tt.snapshot, nil)
+			got := ApprovedBy(b, tt.reviews, "h", after, tt.snapshot, nil)
 			failIf(t, got != tt.want, "approval = %q, want %q", got, tt.want)
 		})
 	}
