@@ -189,7 +189,9 @@ func transportSummary(z *zip.Reader, walks []walk, start time.Time) (map[string]
 	}
 	err = table(z, "stop_times", false, "stop_id trip_id arrival_time departure_time", func(v func(string) string) error {
 		days := stops[v("stop_id")]
-		if days == nil {
+		canBoard := v("pickup_type") != "1"
+		canAlight := v("drop_off_type") != "1"
+		if days == nil || (!canBoard && !canAlight) {
 			return nil
 		}
 		t := trips[v("trip_id")]
@@ -209,10 +211,10 @@ func transportSummary(z *zip.Reader, walks []walk, start time.Time) (map[string]
 			if len(last) == 7 {
 				last = "0" + last
 			}
-			if first != "" && (day.First == "" || first < day.First) {
+			if canAlight && first != "" && (day.First == "" || first < day.First) {
 				day.First = first
 			}
-			if last > day.Last {
+			if canBoard && last > day.Last {
 				day.Last = last
 			}
 			if !slices.Contains(day.Routes, t.name) {

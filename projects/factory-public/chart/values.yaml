@@ -34,6 +34,7 @@ buckets:
         - bucket: hikes
           r2Prefix: hikes
           retainPrevious: true
+          shortCacheKey: public-transport.json
           manifestName: latest.json
           # Every 10 minutes, offset from the other sources: this source changes
           # every few hours, and each run costs R2 Class A operations.

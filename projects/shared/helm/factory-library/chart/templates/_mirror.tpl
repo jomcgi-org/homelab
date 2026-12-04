@@ -134,8 +134,7 @@ else
   run delete "{{ .dest }}" --include /{{ .manifestName }}
 fi
 {{- range .copyKeys }}
-# A copied key comes from another bucket of this chart. Its writer replaces it
-# in place, so it gets the manifest's short cache.
+# Writers replace these keys in place, so they get the manifest's short cache.
 key=$(run lsf "{{ .remote }}:{{ .bucket }}" --files-only --max-depth 1 --include /{{ .key }})
 if [ "$key" = {{ .key }} ]; then
   run cat "{{ .remote }}:{{ .bucket }}/{{ .key }}" > "$scratch/{{ .key }}"
@@ -200,7 +199,7 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{- $seenSources := dict -}}
 {{- range $source := $sources -}}
 {{- if not (kindIs "map" $source) -}}{{- fail "factory-library: public.sources entries must be maps" -}}{{- end -}}
-{{- include "factory-library.keys" (dict "path" "public.sources entry" "value" $source "allowed" (list "bucket" "r2Prefix" "manifestName" "schedule" "suspend" "repairCacheKey" "retainPrevious")) -}}
+{{- include "factory-library.keys" (dict "path" "public.sources entry" "value" $source "allowed" (list "bucket" "r2Prefix" "manifestName" "schedule" "suspend" "repairCacheKey" "retainPrevious" "shortCacheKey")) -}}
 {{- if not (hasKey $source "bucket") -}}{{- fail "factory-library: public.sources bucket is required" -}}{{- end -}}
 {{- $from := $source.bucket -}}
 {{- if or (not (kindIs "string" $from)) (not (regexMatch "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$" $from)) (eq $from $.bucket) (hasKey $seenSources (printf "bucket/%s" $from)) -}}{{- fail "factory-library: public.sources buckets must be unique Garage bucket names other than the mirrored bucket" -}}{{- end -}}
@@ -227,7 +226,12 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{/* The root sync excludes every source prefix, so it never deletes their objects. */}}
 {{ include "factory-library.mirrorJob" (dict "root" .root "name" (printf "%s-mirror" .base) "bucket" .bucket "r2Bucket" $r2Bucket "prefix" "" "excludePrefixes" $prefixes "itemPath" $path "image" $image "manifestName" $manifest "copy" $copy "copySecrets" $copySecrets "schedule" $public.schedule "suspend" $public.suspend) }}
 {{- range $source := $sources }}
-{{ include "factory-library.mirrorJob" (dict "root" $.root "name" (printf "%s-%s-mirror" $.root.Release.Name $source.r2Prefix) "bucket" $source.bucket "r2Bucket" $r2Bucket "prefix" $source.r2Prefix "excludePrefixes" (list) "itemPath" $path "image" $image "manifestName" (get $source "manifestName" | default "manifest.json") "copy" (list) "copySecrets" (dict) "schedule" $source.schedule "suspend" $source.suspend "retainPrevious" $source.retainPrevious "repairCacheKey" $source.repairCacheKey) }}
+{{- $copy := list -}}
+{{- with $source.shortCacheKey -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9][a-z0-9-]*\\.json$" .)) (eq . ($source.manifestName | default "manifest.json")) -}}{{- fail "factory-library: shortCacheKey must be a distinct root JSON key" -}}{{- end -}}
+{{- $copy = list (dict "remote" "GARAGE" "bucket" $source.bucket "key" .) -}}
+{{- end }}
+{{ include "factory-library.mirrorJob" (dict "root" $.root "name" (printf "%s-%s-mirror" $.root.Release.Name $source.r2Prefix) "bucket" $source.bucket "r2Bucket" $r2Bucket "prefix" $source.r2Prefix "excludePrefixes" (list) "itemPath" $path "image" $image "manifestName" (get $source "manifestName" | default "manifest.json") "copy" $copy "copySecrets" (dict) "schedule" $source.schedule "suspend" $source.suspend "retainPrevious" $source.retainPrevious "repairCacheKey" $source.repairCacheKey) }}
 {{- end }}
 {{- end -}}
 
