@@ -475,6 +475,16 @@ invariants:
   - projects/factory/connector/specs/session_merge
   test: //projects/factory/connector/dispatch:dispatch_test
   state: live
+# Replay: TestAdmissionModelReplay in //projects/factory/connector/dispatch:dispatch_test.
+# The TLA+ proof is //projects/factory/connector/specs/admission:admission_test;
+# :admission_bug_wait_activation_test is its negative control.
+- id: HOME-1741-1
+  statement: A held run starts when each blocker is Done or has a merged delivery whose only open work is its Activate follow-up; it never starts while a blocker has an open PR, is canceled, or carries a human or needs-human label, and admission never changes the blocker.
+  mechanism:
+  - projects/factory/connector/dispatch/admission_activation.go
+  - projects/factory/connector/specs/admission
+  test: //projects/factory/connector/specs/admission:admission_test
+  state: live
 # HOME-1519-1 to -5: the TLA+ proof is
 # //projects/factory/reviewer/specs:review_rounds_test. Its negative controls
 # are the review_rounds_bug_*_test targets beside it, one or more for each

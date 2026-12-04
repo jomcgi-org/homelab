@@ -250,6 +250,16 @@
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1572"
   },
   {
+    "name": "Dependency admission (Start on merge)",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/admission.go",
+      "projects/factory/connector/dispatch/admission_activation.go"
+    ],
+    "spec": "projects/factory/connector/specs/admission/admission.tla",
+    "simulation": "projects/factory/connector/dispatch/admission_replay_test.go",
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1741"
+  },
+  {
     "name": "Review round classes",
     "owner_paths": [
       "projects/factory/reviewer/review/rounds.go",

@@ -49,6 +49,10 @@ takeover and unlinking prevent it. With no conditional PATCH, a late change can
 race. This policy ships with `Activation: none`, cited from `git log`
 ([restated](https://factory-plan.jomcgi.dev/factory/issue/HOME-150#comment-4576)).
 
+An open follow-up does not hold the parent's dependents: their runs start
+on the merge ([Start on merge](ARCHITECTURE.md#dispatch-and-admission),
+HOME-1741).
+
 When a follow-up turn finishes without commits, the connector reads the run
 result for a single verdict line. It comments the verdict and run link on
 the follow-up. A verified verdict queues a move to Done if the follow-up is
