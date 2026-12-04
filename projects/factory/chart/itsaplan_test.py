@@ -1360,6 +1360,7 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
     for enabled in (False, True):
         docs = _render(
             [
+                "clusterDomain=example.test",
                 "repositories[0].mcpServers[0].name=tracker",
                 f"repositories[0].mcpServers[0].secret={reader}",
                 "repositories[0].mcpServers[0].tools={get_issue,list_issue_activity}",
@@ -1404,10 +1405,9 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
         ]
         assert bool(servers) == enabled
         if enabled:
-            assert (
-                servers[0]["spec"]["url"]
-                == "http://factory-itsaplan-api.factory.svc.cluster.local:3000/mcp/reader"
-            )
+            api = _one(docs, "Service", "factory-itsaplan-api", _NS)
+            host = ".".join([api["metadata"]["name"], _NS, "svc", "example.test"])
+            assert servers[0]["spec"]["url"] == f"http://{host}:3000/mcp/reader"
         agent = _one(docs, "Agent", "homelab-codex", ns)
         tools = agent["spec"]["template"]["inline"]["tools"]
         assert [
