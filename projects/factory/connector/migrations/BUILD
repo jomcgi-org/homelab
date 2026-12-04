@@ -20,6 +20,7 @@ go_library(
 go_test(
     name = "migrations_test",
     srcs = [
+        "breaker_recovery_test.go",
         "decay_pilots_test.go",
         "embed_test.go",
         "factory_reader_test.go",

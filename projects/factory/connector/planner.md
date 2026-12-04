@@ -146,7 +146,12 @@ streak is retained, so disabling decay restores the original policy immediately.
 Migration `HOME-1176_planner_decay_pilots` enabled decay for the three pilots
 and reset the delivery-health breaker
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
-FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours.
+Migration `HOME-1634_planner_breaker_recovery` did the same for `triage`
+and `delivery-metrics`, whose breakers stayed open for over 30 hours
+until 2026-12-04, and reset both breakers once.
+FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours. The
+rule reads the gauge over 20 minutes, so a connector rollout does not
+restart the wait.
 To restore the four-run stop for a schedule, run the following as an operator
 with schedule write access and verify the returned row.
 
