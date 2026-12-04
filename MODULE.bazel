@@ -605,6 +605,21 @@ http_file(
     urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libcap2-2.78-r0.apk"],
 )
 
+# python3 for factory-model in the reviewer harness image
+# (projects/factory/reviewer/harness). The Codex harness base is Alpine 3.22
+# and already has the other libraries that python3 and ctypes load.
+http_file(
+    name = "factory_review_python3",
+    sha256 = "4bd1bf5b980cdf906c04a507258cfae8b44b3070d82b7c4cbf77ef2552bbdb06",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/python3-3.12.16-r0.apk"],
+)
+
+http_file(
+    name = "factory_review_libffi",
+    sha256 = "182529c1b7bac25527fcc1ac2f74209ededa60c37b508328426a9f746faebcfe",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libffi-3.8.2-r0.apk"],
+)
+
 # Base of the private Codex+mandoline harness image (projects/factory/harness/codex).
 # Keep the digest equal to kagent.config.harnessImages.codex in
 # projects/factory/deploy/values.yaml; harness_image_test checks it.
