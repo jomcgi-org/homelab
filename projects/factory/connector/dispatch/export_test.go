@@ -54,3 +54,7 @@ func (e *Engine) ApplyTriageDelivery(ctx context.Context) error { return e.apply
 
 // FormatFailures is the CI evidence text of one invocation's failures.
 var FormatFailures = formatFailures
+
+func (e *Engine) PollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest) error {
+	return e.pollPR(ctx, wi, b, pr)
+}

@@ -1,4 +1,4 @@
-package dispatch
+package dispatch_test
 
 import (
 	"database/sql"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
@@ -42,15 +43,39 @@ func TestTransitionSequences(t *testing.T) {
 	if err := st.UpsertBinding(t.Context(), binding); err != nil {
 		t.Fatal(err)
 	}
+	// Keep a reviewable PR for probing enqueue eligibility even when the
+	// generated work item has stopped or merged.
+	v := newDeliveryEnv(t)
+	v.delivered()
+	probeWork := v.work(101)
+	probePR, err := v.st.PullRequestFor(t.Context(), probeWork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := v.cfg.Bindings[0]
+	b.Review = dispatch.ReviewPolicy{TrustedReviewers: []string{"reviewer"}}
+	v.gh.probeEnqueue = true
+	probe := func(t *testing.T, head string, reviews []github.Review, want bool) {
+		t.Helper()
+		v.gh.push(probeWork.Branch, head, "fix: change")
+		v.gh.byNumber(probePR.Number).reviews = reviews
+		err := v.e.PollPR(t.Context(), probeWork, &b, probePR)
+		if err != nil && !errors.Is(err, errProbeEnqueue) {
+			t.Fatal(err)
+		}
+		if errors.Is(err, errProbeEnqueue) != want {
+			t.Fatalf("poll at %s attempted enqueue=%t, want %t", head, errors.Is(err, errProbeEnqueue), want)
+		}
+	}
 	for i, seed := range seeds {
-		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) { transitionSequence(t, st, writer, binding, int64(i+1), seed) })
+		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) { transitionSequence(t, st, writer, binding, int64(i+1), seed, probe) })
 	}
 	if elapsed := time.Since(started); elapsed >= time.Minute {
 		t.Fatalf("transition sequences took %s, budget is 60s", elapsed)
 	}
 }
 
-func transitionSequence(t *testing.T, st *store.Store, writer *store.Writer, binding store.Binding, issue, seed int64) {
+func transitionSequence(t *testing.T, st *store.Store, writer *store.Writer, binding store.Binding, issue, seed int64, probe func(*testing.T, string, []github.Review, bool)) {
 	ctx := t.Context()
 	rng := rand.New(rand.NewSource(seed))
 	work := store.NewWorkItem{Binding: binding, IssueID: issue, IssueKey: fmt.Sprintf("HL-%d", issue), AgentKey: fmt.Sprintf("coder-%d", issue)}
@@ -76,7 +101,6 @@ func transitionSequence(t *testing.T, st *store.Store, writer *store.Writer, bin
 	claim()
 	detail := github.PullRequestDetail{HeadMessage: "fix: change\n\nActivation: none"}
 	detail.HeadSHA, detail.BaseRef = "head-0", "main"
-	policy := ReviewPolicy{TrustedReviewers: []string{"reviewer"}}
 	heads := []string{detail.HeadSHA}
 	var approved string
 	var pr *store.PullRequest
@@ -91,6 +115,7 @@ func transitionSequence(t *testing.T, st *store.Store, writer *store.Writer, bin
 	done := false
 	for step = 1; step <= 30; step++ {
 		priorRuns := len(runs)
+		expectMerged := false
 		event = events[rng.Intn(len(events))]
 		r, err := st.GetRun(ctx, runs[rng.Intn(len(runs))].ID)
 		must(err)
@@ -162,12 +187,16 @@ func transitionSequence(t *testing.T, st *store.Store, writer *store.Writer, bin
 			detail.Reviews = append(detail.Reviews, github.Review{State: "APPROVED", Author: "reviewer", CommitSHA: approved})
 		case "merge":
 			if pr != nil {
+				expectMerged = wi.State != store.WorkStopped
 				_, err = st.MarkMerged(ctx, st.DB, pr, "merge", time.Now())
 				must(err)
 			}
 		}
 		wi, err = st.GetWorkItem(ctx, wi.ID)
 		must(err)
+		if expectMerged && wi.State != store.WorkDone {
+			t.Fatalf("step %d merge left work %s", step, wi.State)
+		}
 		var active int
 		must(st.DB.QueryRow(`SELECT count(*) FROM run WHERE work_item_id=$1 AND state NOT IN ('waiting','closed','stale') AND stopped_reason IS NULL`, wi.ID).Scan(&active))
 		if n := completed(); active > 1 || n != stoppedCompleted {
@@ -180,8 +209,8 @@ func transitionSequence(t *testing.T, st *store.Store, writer *store.Writer, bin
 			done = false
 		}
 		done = done || wi.State == store.WorkDone
-		if pr != nil && gateOpen(&policy, "main", pr, &detail, nil, nil) != (approved == detail.HeadSHA) {
-			t.Fatalf("step %d %s: enqueue gate on %s with approval for %q", step, event, detail.HeadSHA, approved)
+		if pr != nil {
+			probe(t, detail.HeadSHA, detail.Reviews, approved == detail.HeadSHA)
 		}
 	}
 }
