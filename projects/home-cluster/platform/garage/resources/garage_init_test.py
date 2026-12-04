@@ -1167,3 +1167,9 @@ def test_a_key_that_stays_unknown_fails_the_run_after_bounded_tries(monkeypatch)
         INIT.ensure_rule("bid", "b", 14, ["records/"])
     assert calls.count("AllowBucketKey") == INIT.KEY_READY_TRIES
     assert calls[-1] == "DeleteKey"
+
+
+def test_factory_drill_has_only_read_access():
+    assert [grant for grant in INIT.GRANTS if grant[1] == "factory-db-drill"] == [
+        ("factory-db-backups", "factory-db-drill", "factory-db-recovery-s3", "read")
+    ]

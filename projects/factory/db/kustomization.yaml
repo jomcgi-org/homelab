@@ -5,3 +5,4 @@ resources:
   - application.yaml
   - application-factory.yaml
   - application-discord.yaml
+  - application-drill.yaml
