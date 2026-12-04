@@ -84,6 +84,13 @@ func (e *Engine) applyTriageDelivery(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// A grant can fund a held delegation. Only the hold poll can release it.
+const queuedDelegation = `run.state IN ('claimed','waiting') AND run.stopped_reason IS NULL
+ AND (run.work_item_id=work_item.id OR (run.work_item_id IS NULL AND run.issue_id=work_item.issue_id))`
+
+const heldGrantCandidate = `state='blocked' AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap')
+ AND EXISTS(SELECT FROM run WHERE ` + queuedDelegation + `)`
+
 // applyDelivery returns the action's result and a fixed precondition name.
 func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, string, error) {
 	b := e.binding("homelab")
@@ -94,10 +101,22 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 	if err != nil {
 		return "", "", err
 	}
-	// A recorded stop leaves the work item stopped until a person admits it
-	// again; only a work item in review can take a round or a re-cut.
-	if wi == nil || wi.State != store.WorkReview {
+	if wi == nil {
 		return "refused", "not_in_review", nil
+	}
+	reader := e.gh
+	if wi.State != store.WorkReview {
+		if wi.State != store.WorkBlocked || p.Op != "grant_round" {
+			return "refused", "not_in_review", nil
+		}
+		var eligible bool
+		if err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM work_item WHERE id=$1 AND `+heldGrantCandidate+`)`, wi.ID).Scan(&eligible); err != nil {
+			return "", "", err
+		}
+		reader = e.holdGitHub
+		if !eligible {
+			return "refused", "not_in_review", nil
+		}
 	}
 	pr, err := e.st.PullRequestFor(ctx, wi.ID)
 	if err != nil {
@@ -110,7 +129,7 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 		return "", "", err
 	}
 	repo := b.repo()
-	d, err := e.gh.PullRequestDetail(ctx, repo, pr.Number)
+	d, err := reader.PullRequestDetail(ctx, repo, pr.Number)
 	if err != nil {
 		return "", "", err
 	}
@@ -126,7 +145,7 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 	if err := e.guard(ctx); err != nil {
 		return "", "", err
 	}
-	checks, err := e.gh.CheckRuns(ctx, repo, d.HeadSHA)
+	checks, err := reader.CheckRuns(ctx, repo, d.HeadSHA)
 	if err != nil {
 		return "", "", err
 	}
@@ -137,7 +156,7 @@ func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, 
 		// With reviewAfterChecks the reviewer does not review a head whose
 		// required checks fail, so read the trusted review of the newest
 		// earlier head.
-		if review, never, err = e.priorReview(ctx, b, pr, d.HeadSHA); err != nil {
+		if review, never, err = e.priorReview(ctx, reader, b, pr, d.HeadSHA); err != nil {
 			return "", "", err
 		}
 	}
@@ -173,8 +192,9 @@ func (e *Engine) grantRound(ctx context.Context, wi *store.WorkItem, b *Binding,
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		// The state is read again under the writer epoch: a stop moves the
 		// work item out of review ("Stops stand").
-		res, err := tx.ExecContext(ctx, `UPDATE work_item SET granted_rounds=1, updated_at=now()
- WHERE id=$1 AND state='review' AND granted_rounds=0`, wi.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE work_item SET granted_rounds=1, updated_at=$4
+ WHERE id=$1 AND state=$2 AND granted_rounds=0 AND review_rounds >= $3
+ AND (state='review' OR (`+heldGrantCandidate+`))`, wi.ID, wi.State, b.Review.MaxReviewRounds, e.cfg.Now())
 		if err != nil {
 			return err
 		}
@@ -292,7 +312,7 @@ const priorReviewHeads = 12
 // read and no head may carry a completed trusted review: the reviewer,
 // which waits for green checks, has never reviewed this PR, so no finding
 // is known.
-func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequest, head string) (review *github.CheckRun, never bool, err error) {
+func (e *Engine) priorReview(ctx context.Context, reader GitHub, b *Binding, pr *store.PullRequest, head string) (review *github.CheckRun, never bool, err error) {
 	var heads []string
 	// A re-cut keeps the pull_request row, so number limits the read to
 	// this PR's own heads.
@@ -314,7 +334,7 @@ func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequ
 		return nil, false, err
 	}
 	complete := false
-	if lister, ok := e.gh.(PRHeads); ok && b.Review.ReviewerCheck != nil {
+	if lister, ok := reader.(PRHeads); ok && b.Review.ReviewerCheck != nil {
 		if err := e.guard(ctx); err != nil {
 			return nil, false, err
 		}
@@ -346,7 +366,7 @@ func (e *Engine) priorReview(ctx context.Context, b *Binding, pr *store.PullRequ
 		if err := e.guard(ctx); err != nil {
 			return nil, false, err
 		}
-		checks, err := e.gh.CheckRuns(ctx, b.repo(), h)
+		checks, err := reader.CheckRuns(ctx, b.repo(), h)
 		if err != nil {
 			return nil, false, err
 		}

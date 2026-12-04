@@ -130,6 +130,39 @@ func (c *Client) IssueTextAuthors(ctx context.Context, issue *Issue) ([]string, 
 	return []string{authors["title"], authors["description"]}, nil
 }
 
+// HistorySince returns the newest activity ID and searches newer entries for a match.
+// A nil predicate reads only the watermark for a new hold.
+func (c *Client) HistorySince(ctx context.Context, issueID, after int64, match func(FeedItem) bool) (int64, bool, error) {
+	q := url.Values{"filter": {"history"}, "order": {"desc"}, "limit": {"100"}}
+	var newest int64
+	for {
+		var page feedPage
+		if err := c.do(ctx, c.Coordinator, http.MethodGet, "/issues/"+strconv.FormatInt(issueID, 10)+"/feed?"+q.Encode(), nil, &page); err != nil {
+			return 0, false, err
+		}
+		for _, f := range page.Items {
+			if f.Kind != "activity" || f.IssueID != issueID {
+				continue
+			}
+			newest = max(newest, f.ID)
+			if f.ID <= after || match == nil {
+				return newest, false, nil
+			}
+			if match(f) {
+				return newest, true, nil
+			}
+		}
+		if page.NextCursor == nil {
+			return newest, false, nil
+		}
+		cursor, err := json.Marshal(page.NextCursor)
+		if err != nil {
+			return 0, false, err
+		}
+		q.Set("cursor", string(cursor))
+	}
+}
+
 type feedCursor struct {
 	TS string `json:"ts"`
 	ID int64  `json:"id"`

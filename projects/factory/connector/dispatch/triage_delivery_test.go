@@ -12,6 +12,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
@@ -115,6 +116,82 @@ func TestTriageGrantRoundAddsOneRound(t *testing.T) {
 	}
 	if got := v.triageResult(again); got != "refused" {
 		t.Fatalf("second grant result = %s", got)
+	}
+}
+
+type heldGrantReader struct {
+	*fakeGitHub
+	reads []string
+}
+
+func (g *heldGrantReader) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
+	g.reads = append(g.reads, "detail")
+	return g.fakeGitHub.PullRequestDetail(ctx, repo, number)
+}
+
+func (g *heldGrantReader) PullRequestHeads(ctx context.Context, repo string, number int, f github.CheckRunFilter) (*github.HeadHistory, error) {
+	g.reads = append(g.reads, "heads")
+	return g.fakeGitHub.PullRequestHeads(ctx, repo, number, f)
+}
+
+func (g *heldGrantReader) CheckRuns(ctx context.Context, repo, sha string) ([]github.CheckRun, error) {
+	g.reads = append(g.reads, "checks/"+sha)
+	return g.fakeGitHub.CheckRuns(ctx, repo, sha)
+}
+
+func TestHeldDelegationRequiresGrantAndTrustedEdit(t *testing.T) {
+	for _, editFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("editFirst=%t", editFirst), func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			v.gh.check("sha-1", "semgrep-review", 200, "failure")
+			v.gh.reviewerState("sha-1", false, "high")
+			if _, err := v.st.DB.Exec(`UPDATE work_item SET state='blocked',blocked_class='decision',coder_hold_at=$1,coder_history_id=0,updated_at=$1,review_rounds=2 WHERE issue_id=101`, v.clk.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
+			v.its.add(2, "coder", 101, "HL-7", "Continue.")
+			v.tick(v.e)
+			edit := itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "member-1"}
+			wantClass := "decision"
+			if editFirst {
+				wantClass = "round-cap"
+				v.its.historyEdit = edit
+			}
+			v.poll()
+			if w := v.work(101); w.State != store.WorkBlocked || w.BlockedClass != wantClass {
+				t.Fatalf("before grant: %+v", w)
+			}
+			reader := &heldGrantReader{fakeGitHub: v.gh}
+			v.e.SetHoldReaders(v.its, reader)
+			v.gh.push("factory/HL-7", "sha-2", "fix: follow-up")
+			id := v.triageDeliveryAction("grant_round")
+			if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if v.triageResult(id) != "done" {
+				t.Fatal("eligible grant refused")
+			}
+			if got := strings.Join(reader.reads, ","); got != "detail,checks/sha-2,heads,checks/sha-1" {
+				t.Fatalf("held grant reader calls = %s", got)
+			}
+			if !editFirst {
+				v.poll()
+			}
+			if w := v.work(101); w.State != store.WorkBlocked || w.GrantedRounds != 1 || w.ReviewRounds != 2 {
+				t.Fatalf("grant alone released work: %+v", w)
+			}
+			if editFirst {
+				v.its.historyEdit = itsaplan.FeedItem{}
+			} else {
+				v.its.historyEdit = edit
+			}
+			v.poll()
+			v.tick(v.e)
+			if w := v.work(101); w.State != store.WorkActive || w.BlockedClass != "" || w.ReviewRounds != 3 || v.run(2).State != store.RunDispatched {
+				t.Fatalf("after release: %+v", w)
+			}
+		})
 	}
 }
 

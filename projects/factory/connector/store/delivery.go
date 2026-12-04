@@ -45,6 +45,7 @@ func (s *Store) DeliveryWork(ctx context.Context, due time.Time) ([]*WorkItem, e
 				-- A queued re-delegation resumes the item; a stop would fail it.
 				AND NOT EXISTS (SELECT 1 FROM run r WHERE r.issue_id = w.issue_id
 					AND r.state NOT IN ('closed', 'stale')))
+			OR (state = 'blocked' AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap') AND coalesce(coder_hold_polled_at, coder_hold_at) <= $1)
 			OR (state = 'done' AND turn_attempt_id IS DISTINCT FROM synced_attempt_id)
 			OR (state = 'stopped' AND pr_create_check_at <= $1)
 			OR (state = 'stopped' AND EXISTS (
@@ -494,7 +495,7 @@ func (s *Store) stopWork(ctx context.Context, tx *sql.Tx, workID int64, reason, 
 	var key string
 	var n int
 	err := tx.QueryRowContext(ctx, `
-		UPDATE work_item SET state = 'stopped', stopped_reason = $2, stopped_by = $3, stops = stops + 1,
+		UPDATE work_item SET state = 'stopped', coder_hold_at = NULL, coder_history_id = NULL, coder_hold_polled_at = NULL, stopped_reason = $2, stopped_by = $3, stops = stops + 1,
 			updated_at = now()
 		WHERE id = $1 AND state <> 'stopped' AND (state <> 'done' OR EXISTS (
 			SELECT 1 FROM outbox WHERE ((kind='assessment' AND payload->>'ChildID'=work_item.issue_id::text) OR (kind = 'activation' AND (

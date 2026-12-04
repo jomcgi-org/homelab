@@ -1049,10 +1049,10 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	}
 	// Work items at the review-round or rebase bound, whatever the batch, so
 	// the model can choose grant_round or recut for them (HOME-566).
-	drows, err := e.st.DB.QueryContext(ctx, `SELECT w.issue_key,
- CASE WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' ELSE 'rebase_cap' END
- FROM work_item w WHERE binding_name='homelab' AND state='review'
- AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2) ORDER BY updated_at, w.id LIMIT $3`,
+	drows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,
+ CASE WHEN blocked_class='round-cap' THEN 'round_cap' WHEN state='blocked' THEN blocked_class WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' ELSE 'rebase_cap' END
+ FROM work_item WHERE binding_name='homelab' AND ((state='blocked' AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap')) OR (state='review'
+ AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2))) ORDER BY updated_at, id LIMIT $3`,
 		b.Review.MaxReviewRounds, b.Review.MaxRebaseRounds, triageDeliveryRows)
 	if err != nil {
 		return s, err
@@ -1130,7 +1130,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 			keys = append(keys, d.Key)
 		}
 	}
-	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,review_rounds,rebase_rounds,ci_fix_rounds,recuts,granted_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab' AND issue_key = ANY($1::text[])),
+	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,blocked_class,review_rounds,rebase_rounds,ci_fix_rounds,recuts,granted_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab' AND issue_key = ANY($1::text[])),
  runs AS (SELECT r.id,r.work_item_id,r.state,r.origin,r.attempt,r.stopped_reason FROM run r JOIN work w ON w.id=r.work_item_id),
  attempts AS (SELECT a.id,a.run_id,a.seq,a.state FROM delivery_attempt a JOIN runs r ON r.id=a.run_id),
  holds AS (SELECT h.id,h.work_item_id,h.state,h.reason FROM recovery_hold h JOIN work w ON w.id=h.work_item_id)

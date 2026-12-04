@@ -36,6 +36,7 @@ import (
 // Itsaplan is the subset of the itsaplan client dispatch uses.
 type Itsaplan interface {
 	IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error)
+	HistorySince(context.Context, int64, int64, func(itsaplan.FeedItem) bool) (int64, bool, error)
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
@@ -242,6 +243,8 @@ type Engine struct {
 	archiveReadAt map[string]time.Time
 	cfg           Config
 	st            *store.Store
+	holdPlan      Itsaplan
+	holdGitHub    GitHub
 	its           Itsaplan
 	tasks         Tasks
 	sessions      Sessions
@@ -357,7 +360,7 @@ func New(cfg Config, st *store.Store, its Itsaplan, tasks Tasks, sessions Sessio
 	if os.Getenv("FACTORY_MEMORY_KEY") == "" {
 		log.Info("memory retain is off", "reason", "FACTORY_MEMORY_KEY is empty")
 	}
-	return &Engine{cfg: cfg, st: st, its: its, tasks: tasks, sessions: sessions, gh: gh, m: m, log: log}
+	return &Engine{cfg: cfg, st: st, its: its, holdPlan: its, holdGitHub: gh, tasks: tasks, sessions: sessions, gh: gh, m: m, log: log}
 }
 
 // Acquire tries to become the writer and records the bindings. It returns
@@ -382,6 +385,11 @@ func (e *Engine) Acquire(ctx context.Context) (bool, error) {
 	e.admissionCtx, e.admissionCancel = context.WithCancel(ctx)
 	e.m.WriterEpoch.Set(float64(w.Epoch))
 	return true, nil
+}
+
+// SetHoldReaders installs the writer-journaled clients before polling starts.
+func (e *Engine) SetHoldReaders(plan Itsaplan, gh GitHub) {
+	e.holdPlan, e.holdGitHub = plan, gh
 }
 
 // RecordNotifyAttempt checks the current epoch and commits the request audit
@@ -1643,13 +1651,16 @@ func agentRef(wi *store.WorkItem) kagent.AgentRef {
 // binding, never from the prompt. It is deterministic, so a resend of the
 // same message carries the same input: a replacement's context is recorded
 // with its attempt.
-func taskText(r *store.Run, wi *store.WorkItem, b *Binding, a *store.Attempt) string {
+func (e *Engine) taskText(r *store.Run, wi *store.WorkItem, b *Binding, a *store.Attempt) string {
 	var s strings.Builder
 	if r.SystemPrompt != "" {
 		s.WriteString(r.SystemPrompt)
 		s.WriteString("\n\n")
 	}
 	s.WriteString(r.Prompt)
+	if e.gh != nil && a.Context == "" {
+		s.WriteString("\n" + blockedBrief)
+	}
 	fmt.Fprintf(&s, "\n\n## Factory delivery\nRepository: %s/%s\nBase branch: %s\nWork branch: %s\n",
 		b.Owner, b.Repo, b.BaseBranch, wi.Branch)
 	if a.Context != "" {
@@ -1714,7 +1725,7 @@ func (e *Engine) issueBrief(ctx context.Context, r *store.Run, wi *store.WorkIte
 		})
 		return "", errors.Join(fmt.Errorf("issue brief required before opening a session: %w", err), noticeErr)
 	}
-	return renderIssueBrief(issueBriefIntro, wi.IssueKey, issue, attachments), nil
+	return renderIssueBrief(e.gh != nil, issueBriefIntro, wi.IssueKey, issue, attachments), nil
 }
 
 // hasIssueBrief distinguishes recorded issue text from legacy unavailable
@@ -2223,9 +2234,17 @@ func (e *Engine) progress(ctx context.Context, r *store.Run) error {
 	}
 	// Lifecycle decisions use the bounded metadata observation. A newer
 	// transcript state will be observed by the next metadata poll.
+	// A later final line can classify all preceding text as private. Wait
+	// for matching quiescent observations before publishing a delivery transcript.
+	if kagent.Quiescent(metadata.Status.State) && metadata.Status.State != t.Status.State {
+		return nil
+	}
+	publish := e.gh == nil || (kagent.Quiescent(metadata.Status.State) && coderBlocked(taskAnswer(t)) == "")
 	t.Status.State = metadata.Status.State
-	if gone, err := e.postEvents(ctx, r, t); err != nil || gone {
-		return err
+	if publish {
+		if gone, err := e.postEvents(ctx, r, t); err != nil || gone {
+			return err
+		}
 	}
 	// The first read records the task even when it is empty: a turn is
 	// quiet only after a read (QuietAttempts).
@@ -2343,12 +2362,53 @@ func (e *Engine) sendEvents(ctx context.Context, r *store.Run, taskID string, ev
 	return false, nil
 }
 
+func coderBlocked(text string) string {
+	text = strings.TrimRight(text, "\r\n")
+	line := text[strings.LastIndexByte(text, '\n')+1:]
+	class, ok := strings.CutPrefix(line, "Factory-blocked: ")
+	if ok {
+		switch class {
+		case "decision", "outside-state", "ci-unreadable", "criteria":
+			return class
+		}
+	}
+	return ""
+}
+
+func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, state, class string) error {
+	if err := e.guard(ctx); err != nil {
+		return err
+	}
+	watermark, _, err := e.holdPlan.HistorySince(ctx, wi.IssueID, 0, nil)
+	if err != nil {
+		return err
+	}
+	return e.st.AttemptTx(ctx, e.w, r, wi, a, func(tx *sql.Tx) error {
+		if err := e.st.CompleteTask(ctx, tx, a.ID, state); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULL,coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1`, wi.ID, class, watermark, e.cfg.Now()); err != nil {
+			return err
+		}
+		if r.Connector() {
+			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/coder-blocked/%d", a.ID), r.ID, "", commentPayload{IssueID: wi.IssueID, Body: "Factory-blocked: " + class, Once: true}); err != nil {
+				return err
+			}
+		}
+		return e.finishRun(ctx, tx, r, itsaplan.Result{Status: "success", Output: "Factory-blocked: " + class})
+	})
+}
+
 // complete handles a quiescent task: the turn finished, failed or waits.
 func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, t *kagent.Task) error {
 	state := t.Status.State
 	switch state {
 	case kagent.StateCompleted, kagent.StateInputRequired:
-		answer, lesson := splitLesson(taskAnswer(t))
+		raw := taskAnswer(t)
+		if class := coderBlocked(raw); e.gh != nil && class != "" {
+			return e.holdCoder(ctx, r, wi, a, state, class)
+		}
+		answer, lesson := splitLesson(raw)
 		res := itsaplan.Result{Status: "success", Output: clip(itsaplanText(answer), maxOutput)}
 		var reply commentPayload
 		var replyKey string

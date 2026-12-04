@@ -24,6 +24,8 @@ const issueBriefIntro = "## Issue\nThis session has no itsaplan tools, so the is
 // issue before it opens or updates the pull request. It asks for facts and
 // proofs only. It never tells the coder what to say to the reviewer, and it
 // keeps issue text out of the public pull request body.
+const blockedBrief = "If you cannot proceed, end your answer with Factory-blocked: CLASS on its own line. Replace CLASS with decision, outside-state, ci-unreadable or criteria.\n"
+
 const selfCheckBrief = "## Before your final message\n" +
 	"1. For each \"Done when\" line, say if the diff meets it and name the file or command that shows it. " +
 	"If it needs a live rollout, name it, say the delivery owner holds it and do not claim it passed.\n" +
@@ -44,8 +46,12 @@ const plannerEvidenceContract = "The description quotes automated planner output
 // renderIssueBrief puts selfCheckBrief after any intro, so a replacement
 // session carries it too. It drops whole items from the end before clipping the description.
 // Each section heading belongs to its first item, so no empty headings remain.
-func renderIssueBrief(intro, key string, issue *itsaplan.Issue, attachments []itsaplan.Attachment) string {
-	heading := fmt.Sprintf("%s\n%s### Issue %s: %s\n\n", intro, selfCheckBrief, key, issue.Title)
+func renderIssueBrief(holdsEnabled bool, intro, key string, issue *itsaplan.Issue, attachments []itsaplan.Attachment) string {
+	instructions := selfCheckBrief
+	if holdsEnabled {
+		instructions = blockedBrief + instructions
+	}
+	heading := fmt.Sprintf("%s\n%s### Issue %s: %s\n\n", intro, instructions, key, issue.Title)
 	evidence := strings.Index(issue.Description, planner.EvidenceOpen)
 	if evidence >= 0 {
 		heading += plannerEvidenceContract

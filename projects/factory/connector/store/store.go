@@ -826,7 +826,7 @@ func (s *Store) ClearGrantBlock(ctx context.Context, scope string) (bool, error)
 		}
 		_, err = tx.ExecContext(ctx, `
 			UPDATE work_item SET state = 'active', blocked_class = NULL, blocked_reason = NULL, updated_at = now()
-			WHERE state = 'blocked' AND 'kagent:' || kagent_namespace || '/' || kagent_agent = $1`, scope)
+			WHERE state = 'blocked' AND blocked_class IN ('credential','quota') AND 'kagent:' || kagent_namespace || '/' || kagent_agent = $1`, scope)
 		return err
 	})
 	return n > 0, err

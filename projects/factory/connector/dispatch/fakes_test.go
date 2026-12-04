@@ -72,6 +72,7 @@ type fakeItsaplan struct {
 	archivedReads  int
 	archivedErr    error
 	criteriaEditor string
+	historyEdit    itsaplan.FeedItem
 	reviewReceipts map[string]bool
 	// requestKeys maps FileRequest keys to issues; requestErr fails them.
 	requestKeys map[string]int64
@@ -413,6 +414,10 @@ func (f *fakeItsaplan) Comment(_ context.Context, issueID int64, body string) er
 		return errors.New("lost comment response")
 	}
 	return nil
+}
+
+func (f *fakeItsaplan) HistorySince(_ context.Context, _ int64, after int64, match func(itsaplan.FeedItem) bool) (int64, bool, error) {
+	return f.historyEdit.ID, match != nil && f.historyEdit.ID > after && match(f.historyEdit), nil
 }
 
 func (f *fakeItsaplan) GetIssue(ctx context.Context, issueID int64) (*itsaplan.Issue, error) {
