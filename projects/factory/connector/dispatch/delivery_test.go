@@ -6013,3 +6013,20 @@ func TestPushedHoldReturnsToReview(t *testing.T) {
 		t.Fatalf("hold-pushed comments = %d, %v", n, err)
 	}
 }
+
+func TestOutboxFlushAttemptsSecondPage(t *testing.T) {
+	v := newDeliveryEnv(t)
+	const dueItems = 101
+	// Invalid payloads are abandoned locally, so a full page exercises the
+	// dispatcher without requiring a hundred remote calls.
+	_, err := v.st.DB.Exec(`INSERT INTO outbox(kind,dedupe_key,payload,next_attempt_at)
+ SELECT 'comment','page/' || n,'[]'::jsonb,$1 FROM generate_series(1,$2::int) n`, v.clk.Now(), dueItems)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var attempted int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE dedupe_key LIKE 'page/%' AND abandoned_at IS NOT NULL`).Scan(&attempted); err != nil || attempted != dueItems {
+		t.Fatalf("abandoned %d rows, err %v", attempted, err)
+	}
+}

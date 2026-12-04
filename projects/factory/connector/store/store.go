@@ -1712,13 +1712,14 @@ const (
 
 // OutboxItem is a side effect waiting for delivery.
 type OutboxItem struct {
-	ID        int64
-	Kind      string
-	DedupeKey string
-	RunID     int64
-	AgentKey  string
-	Payload   json.RawMessage
-	Tries     int
+	FirstAttemptPending bool
+	ID                  int64
+	Kind                string
+	DedupeKey           string
+	RunID               int64
+	AgentKey            string
+	Payload             json.RawMessage
+	Tries               int
 	// SendStarted is set once an at-most-once item's send began.
 	SendStarted bool
 }
@@ -1757,12 +1758,41 @@ func (s *Store) OutboxKeyExists(ctx context.Context, dedupe string) (bool, error
 // PendingOutbox lists undelivered side effects that are due, in order. A
 // failing item backs off, so it does not hold newer ones back.
 func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int, includeRetain bool) ([]*OutboxItem, error) {
+	return s.DueOutboxPage(ctx, now, limit, includeRetain, 0, 9223372036854775807)
+}
+
+type OutboxDepth struct {
+	Kind          string
+	Count, LastID int64
+	OldestSeconds float64
+}
+
+func (s *Store) DueOutboxDepth(ctx context.Context, now time.Time, includeRetain bool) ([]OutboxDepth, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT kind, count(*), max(id), extract(epoch from ($1::timestamptz - min(next_attempt_at)))
+ FROM outbox WHERE delivered_at IS NULL AND abandoned_at IS NULL AND next_attempt_at <= $1
+ AND ($2 OR kind <> 'retain') GROUP BY kind`, now, includeRetain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var depths []OutboxDepth
+	for rows.Next() {
+		var d OutboxDepth
+		if err := rows.Scan(&d.Kind, &d.Count, &d.LastID, &d.OldestSeconds); err != nil {
+			return nil, err
+		}
+		depths = append(depths, d)
+	}
+	return depths, rows.Err()
+}
+
+func (s *Store) DueOutboxPage(ctx context.Context, now time.Time, limit int, includeRetain bool, after, through int64) ([]*OutboxItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, kind, dedupe_key, coalesce(run_id, 0), coalesce(agent_key, ''), payload, tries,
-			send_started_at IS NOT NULL
+			send_started_at IS NOT NULL, first_attempt_at IS NULL AND tries = 0
 		FROM outbox WHERE delivered_at IS NULL AND abandoned_at IS NULL AND next_attempt_at <= $1
-		AND ($3 OR kind <> 'retain')
-		ORDER BY id LIMIT $2`, now, limit, includeRetain)
+		AND ($3 OR kind <> 'retain') AND id > $4 AND id <= $5
+		ORDER BY id LIMIT $2`, now, limit, includeRetain, after, through)
 	if err != nil {
 		return nil, err
 	}
@@ -1770,7 +1800,7 @@ func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int, inc
 	var out []*OutboxItem
 	for rows.Next() {
 		o := &OutboxItem{}
-		if err := rows.Scan(&o.ID, &o.Kind, &o.DedupeKey, &o.RunID, &o.AgentKey, &o.Payload, &o.Tries, &o.SendStarted); err != nil {
+		if err := rows.Scan(&o.ID, &o.Kind, &o.DedupeKey, &o.RunID, &o.AgentKey, &o.Payload, &o.Tries, &o.SendStarted, &o.FirstAttemptPending); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
