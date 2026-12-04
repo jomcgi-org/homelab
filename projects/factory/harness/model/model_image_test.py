@@ -48,7 +48,15 @@ env = dict(item.split("=", 1) for item in sys.argv[3 : 3 + count])
 command = sys.argv[3 + count :]
 os.chroot(root)
 os.chdir("/")
-os.execvpe(command[0], command, env)
+# The host stdlib is out of reach now, so use no call that imports a module
+# (os.execvpe imports warnings).
+path = command[0]
+if "/" not in path:
+    for directory in env["PATH"].split(":"):
+        if os.access(directory + "/" + path, os.X_OK):
+            path = directory + "/" + path
+            break
+os.execve(path, command, env)
 """
 
 
