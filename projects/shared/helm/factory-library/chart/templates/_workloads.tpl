@@ -10,8 +10,9 @@
 {{- if not (has $w.kind (list "Job" "CronJob")) -}}{{- fail "factory-library: activeDeadlineSeconds requires a Job or CronJob" -}}{{- end -}}
 {{- $deadline := toJson $w.activeDeadlineSeconds -}}
 {{- if not (regexMatch "^[1-9][0-9]*$" $deadline) -}}{{- fail "factory-library: activeDeadlineSeconds must be a positive integer" -}}{{- end -}}
-{{- if or (gt (len $deadline) 19) (and (eq (len $deadline) 19) (gt $deadline "9223372036854775807")) -}}
-{{- fail "factory-library: activeDeadlineSeconds must be at most 9223372036854775807" -}}
+{{- /* The Job controller converts seconds to a signed 64-bit nanosecond duration. */ -}}
+{{- if or (gt (len $deadline) 10) (and (eq (len $deadline) 10) (gt $deadline "9223372036")) -}}
+{{- fail "factory-library: activeDeadlineSeconds must be at most 9223372036" -}}
 {{- end -}}
 {{- end -}}
 {{- range $field := list "replicas" "backoffLimit" -}}
