@@ -38,7 +38,7 @@ if ! "${bwrap[@]}" --unshare-user --unshare-pid --clearenv --ro-bind / / --proc 
 		--ro-bind /proc/self/maps /proc/self/maps --ro-bind /proc/self/stat /proc/self/stat
 		--ro-bind /proc/stat /proc/stat --ro-bind /proc/meminfo /proc/meminfo)
 fi
-"${bwrap[@]}" --unshare-user --unshare-pid --unshare-ipc --unshare-uts --new-session --die-with-parent \
+"${bwrap[@]}" --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --new-session --die-with-parent \
 	--cap-drop ALL --clearenv --setenv HOME /home/pi --setenv PATH "$path" \
 	--setenv FACTORY_EXPLORER_URL "$url" "${mounts[@]}" --dev /dev "${proc[@]}" --tmpfs /tmp \
 	--dir /home/pi --ro-bind "$config" /home/pi/.pi/agent/models.json --ro-bind "$checkout" /checkout \

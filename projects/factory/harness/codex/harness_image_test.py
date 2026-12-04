@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import tarfile
 import tempfile
@@ -155,6 +156,7 @@ test -z "$(grep -Ev '^(FACTORY_EXPLORER_URL|HOME|PATH|PWD|SHLVL|_)$' /tmp/vars)"
 test "$FACTORY_EXPLORER_URL" = https://relay.test/v1
 test -z "${LD_LIBRARY_PATH+x}"
 test "$HOME" = /home/pi
+if /bin/bash -c "echo probe >/dev/tcp/127.0.0.1/CODER_PORT"; then exit 1; fi
 if touch /checkout/probe; then exit 1; fi
 touch /work/probe
 echo probe-ok
@@ -162,6 +164,10 @@ PROBE
 test "$(/usr/local/bin/offload question)" = probe-ok
 test ! -e probe
 """
-    subprocess.run(
-        ["unshare", "-Urm", "sh", "-c", script, "sh", str(tmp_path)], check=True
-    )
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        script = script.replace("CODER_PORT", str(listener.getsockname()[1]))
+        subprocess.run(
+            ["unshare", "-Urm", "sh", "-c", script, "sh", str(tmp_path)], check=True
+        )
