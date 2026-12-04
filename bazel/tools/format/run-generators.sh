@@ -13,11 +13,7 @@
 # wrapper only cd's to the workspace and invokes them):
 #   - the push-all BUILD list and the jomcgi-site posts manifest.
 #
-# Deliberately NOT here: sync-helm-deps and atlas-checksum generation. They need
-# helm/atlas CLIs that are not in the CI format runner and have their own gates;
-# ci regen syncs Helm dependencies when chart inputs change; pre-commit runs
-# update-atlas-sum.sh for migrations. Keep this list to pure python/grep
-# generators that are safe in CI.
+# ci regen syncs Helm dependencies separately when chart inputs change.
 #
 # Failure handling: generators run in parallel (they write disjoint files); a
 # non-zero exit from any one fails this script so CI catches a broken generator.
