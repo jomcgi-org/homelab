@@ -2268,3 +2268,22 @@ githubReceiver:
 coderExplorer:
   enabled: false
   url: ""
+
+tlaChecks:
+  enabled: false
+  hourly: "7 * * * *"
+  daily: "37 2 * * *"
+  memory: 4Gi
+  dailySeeds: 10000
+  image: gcr.io/bazel-public/bazel:9.1.0
+  trackerSecret: factory-tla-tracker
+  # Prometheus Pushgateway base URL.
+  metricsURL: http://prometheus-pushgateway.prometheus.svc:9091
+  fetchHosts:
+    - github.com
+    - codeload.github.com
+    - release-assets.githubusercontent.com
+    - bcr.bazel.build
+    - mirror.bazel.build
+    - storage.googleapis.com
+    - releases.bazel.build
