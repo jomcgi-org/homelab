@@ -478,4 +478,5 @@ py_test(
         "SCRIPT": "$(rootpath files/tla_check.py)",
         "WRAPPER": "$(rootpath //bazel/tla:everystate.sh)",
     },
+    deps = ["@pip//pytest"],
 )
