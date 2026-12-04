@@ -112,3 +112,43 @@ func TestStarvedHeadsGaugeCountsGreenWaitingHeads(t *testing.T) {
 		t.Fatalf("oldest starved wait with the review running = %v, want 0", got)
 	}
 }
+
+// Between full passes, a focused pass drops a counted head once its review
+// runs or its PR moves to another head, so a healed wait clears the alert
+// without waiting for the next full pass (HOME-1728).
+func TestStarvedHeadsRefreshBetweenFullPasses(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Bindings[0].ReviewAfterChecks = true
+	now := time.Date(2026, 12, 4, 15, 29, 0, 0, time.UTC)
+	h.cfg.Now = func() time.Time { return now }
+	shaB := strings.Repeat("b", 40)
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	h.gh.setStatus(shaB, "pr-checks", "success", ciCreator)
+	e := h.engine()
+	b := &e.cfg.Bindings[0]
+	one := github.PullRequest{Number: 1, BaseRef: "main", HeadSHA: shaA}
+	two := github.PullRequest{Number: 2, BaseRef: "main", HeadSHA: shaB}
+	e.noteWaiting(b, []github.PullRequest{one, two}, true)
+	now = now.Add(time.Hour)
+	e.observeStarved(context.Background(), b, []candidate{{pr: one}, {pr: two}})
+	gauge := func() float64 { return testutil.ToFloat64(h.m.StarvedHeads.WithLabelValues("homelab")) }
+	if got := gauge(); got != 2 {
+		t.Fatalf("starved heads after the full pass = %v, want 2", got)
+	}
+	// PR 1's review starts.
+	e.inflight[headKey{b.Name, shaA}] = &running{number: 1, done: make(chan struct{})}
+	e.refreshStarved(b)
+	if got := gauge(); got != 1 {
+		t.Fatalf("starved heads after PR 1 started = %v, want 1", got)
+	}
+	// PR 2 moves to a new head, which starts a new wait.
+	two.HeadSHA = strings.Repeat("c", 40)
+	e.noteWaiting(b, []github.PullRequest{one, two}, true)
+	e.refreshStarved(b)
+	if got := gauge(); got != 0 {
+		t.Fatalf("starved heads after PR 2 moved = %v, want 0", got)
+	}
+	if got := testutil.ToFloat64(h.m.OldestStarvedSeconds.WithLabelValues("homelab")); got != 0 {
+		t.Fatalf("oldest starved wait = %v, want 0", got)
+	}
+}
