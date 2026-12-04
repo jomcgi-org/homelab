@@ -1,0 +1,117 @@
+rule_files:
+  - cronjobs.yml
+
+evaluation_interval: 30s
+
+tests:
+  # Catch-up Job first appears after its predecessor succeeded.
+  - interval: 30s
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x21 600x240"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x21 660x240"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x262"
+      - series: 'kube_cronjob_info{namespace="apps",cronjob="backup",concurrency_policy="Forbid"}'
+        values: "1x262"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-10",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x22 1x4 stale"
+    alert_rule_test:
+      - eval_time: 130m30s
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 131m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+
+  # Only the overlapping predecessor is scraped before both Jobs are deleted.
+  - interval: 30s
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "_x20 600x242"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x21 660x240"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x262"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-0",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "1x22 stale"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-0"}'
+        values: "_x22 660 stale"
+    alert_rule_test:
+      - eval_time: 129m30s
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 130m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+
+  # Both Jobs disappear between scrapes. The older run reports success at 11m.
+  - interval: 30s
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "_x20 600x242"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x21 660x240"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x262"
+      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
+        values: "_x22 1 stale"
+    alert_rule_test:
+      - eval_time: 129m30s
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 130m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+
+  # Hourly Jobs complete and are deleted before the first scrape after each
+  # schedule. Each completion event outlives its Job.
+  - interval: 30s
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="audit"}'
+        values: "0x119 3600x119 7200x119"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="audit"}'
+        values: "5x119 3605x119 7205x119"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="audit"}'
+        values: "0x359"
+      - series: 'cronjob_completed_job{namespace="apps",cronjob="audit",job_name="audit-0"}'
+        values: "1 stale"
+      - series: 'cronjob_completed_job{namespace="apps",cronjob="audit",job_name="audit-60"}'
+        values: "_x120 1 stale"
+      - series: 'cronjob_completed_job{namespace="apps",cronjob="audit",job_name="audit-120"}'
+        values: "_x240 1 stale"
+    alert_rule_test:
+      - eval_time: 179m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []

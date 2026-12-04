@@ -1,0 +1,107 @@
+groups:
+  - name: cronjobs
+    rules:
+      # Kubernetes names each controller-created Job <cronjob>-<scheduled Unix minute>.
+      - record: cronjob:latest_scheduled_job
+        expr: |
+          label_join(
+            count_values by (namespace, cronjob) ("minute",
+              floor(max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"}) / 60)
+            ), "job_name", "-", "cronjob", "minute"
+          )
+      # Remember when the current Job was seen, even after history cleanup.
+      - record: cronjob:latest_job_seen_at
+        expr: |
+          (
+            timestamp(cronjob:latest_scheduled_job)
+            and on (namespace, cronjob, job_name)
+            label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
+          )
+          or (last_over_time(cronjob:latest_job_seen_at[7d]) and cronjob:latest_scheduled_job)
+      # A success attributed to another owned Job cannot clear this schedule.
+      - record: cronjob:predecessor_completion_time
+        expr: |
+          max by (namespace, cronjob) (
+            (kube_job_status_completion_time * on (namespace, job_name) group_left(cronjob)
+              max by (namespace, cronjob, job_name) (
+                label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
+              ))
+            unless on (namespace, job_name) cronjob:latest_scheduled_job
+          )
+      # Store 0 for a completed schedule and 1 for an observed unfinished Job.
+      # Restore the last outcome within the server's seven-day TSDB retention.
+      - record: cronjob:latest_job_unfinished
+        expr: |
+          (
+            0 * cronjob:latest_scheduled_job
+            and on (namespace, job_name) kube_job_status_completion_time
+          )
+          or (
+            0 * cronjob:latest_scheduled_job
+            and on (namespace, cronjob, job_name) cronjob_completed_job
+          )
+          # Forbid can catch up late. Accept a success after the last sighting
+          # of this Job once its owner series disappears.
+          or (
+            0 * cronjob:latest_job_seen_at
+            unless on (namespace, job_name) kube_job_owner
+            and on (namespace, cronjob) kube_cronjob_info{concurrency_policy="Forbid"}
+            and on (namespace, cronjob) (
+              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                > max by (namespace, cronjob) (cronjob:latest_job_seen_at)
+            )
+          )
+          or (
+            last_over_time(cronjob:latest_job_unfinished[7d])
+            and cronjob:latest_scheduled_job
+          )
+          or (
+            cronjob:latest_scheduled_job
+            and on (namespace, cronjob, job_name)
+            label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
+          )
+      - alert: CronJobLatestRunUnsuccessful
+        expr: |
+          (
+            (
+              max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
+              # A later CronJob success has no Job identity. An overlapping
+              # predecessor can finish after this schedule between scrapes.
+              unless (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                  == max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+                unless (
+                  last_over_time(cronjob:predecessor_completion_time[7d])
+                    == max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                )
+              )
+              unless
+              max by (namespace, cronjob) (cronjob:latest_job_unfinished == 0)
+              or
+              max by (namespace, cronjob) (cronjob:latest_job_unfinished == 1)
+            )
+            unless (
+              max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
+              and
+              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                < max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+            )
+            # Progress reported for a predecessor must not reset the timer on
+            # the same unfinished Job. Match the schedule before dropping Job identity.
+            or max by (namespace, cronjob) (
+              (cronjob:latest_job_unfinished == 1)
+              and (cronjob:latest_job_unfinished offset 1m == 1)
+            )
+          )
+          and
+          max by (namespace, cronjob) (kube_cronjob_spec_suspend) == 0
+        for: 2h
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has had a scheduled run outstanding for 2h'
+          action: "Inspect the latest Job and its pod logs."
+          graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}}'
+          threshold: "7200"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"

@@ -1,0 +1,269 @@
+rule_files:
+  - cronjobs.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # Each failed ten-minute run is observed once before cleanup.
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-0",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-10",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x10 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-20",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x20 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-30",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x30 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-40",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x40 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-50",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x50 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x60 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-70",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x70 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-80",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x80 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-90",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x90 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-100",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x100 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-110",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x110 1 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-120",owner_kind="CronJob",owner_is_controller="true",owner_name="backup"}'
+        values: "_x120 1 stale"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup",instance="exporter"}'
+        values: "0x9 600x9 1200x9 1800x9 2400x9 3000x9 3600x9 4200x9 4800x9 5400x9 6000x9 6600x9 7200x1"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup",instance="exporter"}'
+        values: "0x121"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="healthy",instance="exporter"}'
+        values: "0+60x121"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="healthy",instance="exporter"}'
+        values: "0x121"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="healthy",instance="exporter"}'
+        values: "0 30+60x120"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="paused",instance="exporter"}'
+        values: "0+60x121"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="paused",instance="exporter"}'
+        values: "1x121"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="factory-semgrep-sync",instance="exporter"}'
+        values: "0+60x121"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="factory-semgrep-sync",instance="exporter"}'
+        values: "0x121"
+    alert_rule_test:
+      - eval_time: 119m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+
+  # Suspension interrupts the pending timer just before it would fire.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="paused"}'
+        values: "0+60x130"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="paused"}'
+        values: "0x118 1x11"
+    alert_rule_test:
+      - eval_time: 130m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
+  # An older Job completes after the latest Job was scheduled.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x150"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x89 5400x94 11100x25"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x150"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-0"}'
+        values: "_x90 5400x100"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-60"}'
+        values: "_x185 11100x25"
+    alert_rule_test:
+      - eval_time: 179m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+      - eval_time: 201m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
+  # A delayed update reports an earlier completion one minute before the deadline.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x150"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x178 3540x5 11100x25"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x150"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-0"}'
+        values: "_x59 3540x150"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-60"}'
+        values: "_x185 11100x25"
+    alert_rule_test:
+      - eval_time: 179m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+      - eval_time: 201m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
+  # The failed Job is deleted before the deadline. The next schedule succeeds.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x124 11100x25"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x89 5400x94 11100x25"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x39 stale"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-0"}'
+        values: "_x90 5400x100"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-185"}'
+        values: "_x185 11100x25"
+    alert_rule_test:
+      - eval_time: 179m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+      - eval_time: 201m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
+  # Drop the schedule input to interrupt recording after cleanup for ten minutes.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x40 stale _x9 3600x120 13920x25"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x89 5400x141 13920x25"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x256"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x39 stale"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-0"}'
+        values: "_x90 5400x100"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-232"}'
+        values: "_x232 13920x25"
+    alert_rule_test:
+      - eval_time: 230m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 231m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+      - eval_time: 248m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
+  # The latest Job succeeds just before the deadline. CronJob status still
+  # reports the previous success, even after the completed Job is removed.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x150"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x119 stale"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-60"}'
+        values: "_x179 10740 stale"
+    alert_rule_test:
+      - eval_time: 180m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 210m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
+  # Forbid serializes runs. Only the CronJob reports success after Job cleanup.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x150"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x179 10800x30"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x119 stale"
+      - series: 'kube_cronjob_info{namespace="apps",cronjob="backup",concurrency_policy="Forbid"}'
+        values: "1x210"
+    alert_rule_test:
+      - eval_time: 180m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 210m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
