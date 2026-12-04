@@ -83,6 +83,9 @@ func (e *Engine) ResolveAnalysisMain(ctx context.Context, namespace, session str
 	}
 	for i := range e.cfg.Bindings {
 		b := &e.cfg.Bindings[i]
+		if s.AgentName != "" && s.AgentName == b.InterdiffAgent {
+			b = b.interdiffBinding()
+		}
 		if b.Agent.Namespace != namespace || b.Agent.Name != s.AgentName {
 			continue
 		}

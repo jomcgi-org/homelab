@@ -138,6 +138,7 @@ type Binding struct {
 	Repo            string   `yaml:"repo"`
 	BaseBranch      string   `yaml:"baseBranch"`
 	KagentNamespace string   `yaml:"kagentNamespace"`
+	InterdiffAgent  string   `yaml:"interdiffAgent"`
 	KagentAgent     string   `yaml:"kagentAgent"`
 	RequiredChecks  []Check  `yaml:"requiredChecks"`
 	SkipLabels      []string `yaml:"skipLabels"`

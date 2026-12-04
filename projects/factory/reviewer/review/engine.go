@@ -126,6 +126,9 @@ type Binding struct {
 	Owner                  string
 	Repo                   string
 	BaseBranch             string
+	InterdiffAgent         string
+	primary                *Binding
+	alternate              *Binding
 	Agent                  kagent.AgentRef
 	RequiredChecks         []Check
 	SkipLabels             []string
@@ -205,6 +208,27 @@ func (e *Engine) capRecheck(b *Binding, pr github.PullRequest, run *github.Check
 	}
 	e.capRechecked[key] = true
 	return true
+}
+
+func (b *Binding) interdiffBinding() *Binding {
+	if b.alternate != nil {
+		return b.alternate
+	}
+	return b
+}
+
+func smallInterdiff(d *github.CommitComparison) bool {
+	if d == nil || d.Status != "ahead" || d.Truncated || len(d.Files) == 0 || len(d.Files) > 3 {
+		return false
+	}
+	lines := 0
+	for _, f := range d.Files {
+		if f.Patch == "" {
+			return false
+		}
+		lines += f.Additions + f.Deletions
+	}
+	return lines <= 100
 }
 
 func (b *Binding) repo() string { return b.Owner + "/" + b.Repo }
@@ -505,6 +529,15 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		if b.MaxDiffFiles <= 0 {
 			b.MaxDiffFiles = 150
 		}
+		if b.InterdiffAgent != "" && b.Runtime != nil {
+			alternate := *b
+			runtime := *b.Runtime
+			runtime.ReasoningEffort = "high"
+			alternate.primary = b
+			alternate.Runtime = &runtime
+			alternate.Agent.Name = b.InterdiffAgent
+			b.alternate = &alternate
+		}
 	}
 	if m == nil {
 		m = metrics.New(nil)
@@ -764,7 +797,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		case foreign:
 			// A replacement PR cannot inherit an earlier PR's unknown holds.
 			if run.Status != "completed" {
-				e.cancelTask(ctx, b, RecordedTask(run.Summary).ID, e.prLog(b, pr))
+				rec := RecordedTask(run.Summary)
+				owner := b
+				if rec.Interdiff {
+					owner = b.interdiffBinding()
+				}
+				e.cancelTask(ctx, owner, rec.ID, e.prLog(b, pr))
 			}
 			reviews[pr.Number] = e.holdSharedHead(ctx, b, pr, run, labels[pr.HeadSHA])
 			if reviews[pr.Number] != nil && recovered {
@@ -1822,6 +1860,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 // recorded is the attempt an in-progress check run records, its task once
 // sent and when it was sent.
 type recorded struct {
+	Interdiff       bool
 	DecisionComment int64 // Highest approver comment ID in the dispatched prompt.
 	Attempt         int
 	ID              string
@@ -1837,7 +1876,7 @@ type recorded struct {
 
 // The task marker is written only by the service; markerStart is stripped
 // from every text the agent or the PR supplies, and the last marker counts.
-var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))? -->`)
+var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))?( interdiff)? -->`)
 
 var quotaMarker = regexp.MustCompile(`<!-- factory-review:quota retry=([0-9]+) since=([0-9]+) -->(?:\n<!-- factory-review:sized ([a-f0-9]{64}) -->)?`)
 
@@ -1851,6 +1890,7 @@ func RecordedTask(summary string) recorded {
 	m := all[len(all)-1]
 	n, _ := strconv.Atoi(m[1])
 	rec := recorded{Attempt: max(n, 1), ID: m[2], Issues: m[4], Semgrep: m[5]}
+	rec.Interdiff = m[7] != ""
 	rec.DecisionComment, _ = strconv.ParseInt(m[6], 10, 64)
 	if sec, err := strconv.ParseInt(m[3], 10, 64); err == nil && sec > 0 {
 		rec.Sent = time.Unix(sec, 0)
@@ -1897,6 +1937,9 @@ func progressSummary(b *Binding, gate *Gate, rec recorded, note string) string {
 		}
 		if rec.DecisionComment > 0 {
 			s += fmt.Sprintf(" decision_comment=%d", rec.DecisionComment)
+		}
+		if rec.Interdiff {
+			s += " interdiff"
 		}
 		s += " -->"
 	}
@@ -2020,6 +2063,10 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 	local := *run
 	run = &local
 	rec := RecordedTask(run.Summary)
+	primary := b
+	if rec.Interdiff {
+		b = primary.interdiffBinding()
+	}
 	attempt := max(rec.Attempt, 1)
 	parent, root := ctx, trace.SpanFromContext(ctx)
 	round := 1
@@ -2111,6 +2158,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 		note := fmt.Sprintf("Attempt %d ended without a report: %s Attempt %d follows.", attempt, reason, attempt+1)
 		code.End()
 		attempt++
+		b = primary
 		ctx, code = startCode()
 		codeRecorded = false
 		rec, msg, sends = recorded{Attempt: attempt}, nil, 0
@@ -2281,6 +2329,12 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			}
 			rec.QuotaSince = time.Time{}
 			if msg == nil {
+				if attempt == 1 && primary.InterdiffAgent != "" && in.priorUnknown == "" && in.prior.ClearedComplete() {
+					d, err := e.interdiff(ctx, primary, pr, in, l)
+					if err == nil && smallInterdiff(d) && LaterScope(in.priorHead, d) != nil {
+						b = primary.interdiffBinding()
+					}
+				}
 				m, err := e.message(ctx, b, pr, run, in, attempt, rec.QuotaRetry, refused, l)
 				switch {
 				case err == nil:
@@ -2325,7 +2379,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			lastSend = e.cfg.Now()
 			switch {
 			case err == nil:
-				rec = recorded{Attempt: attempt, ID: t.ID, Sent: lastSend, QuotaRetry: rec.QuotaRetry}
+				rec = recorded{Attempt: attempt, ID: t.ID, Interdiff: b.primary != nil, Sent: lastSend, QuotaRetry: rec.QuotaRetry}
 				traceSession(ctx, t)
 				rec.DecisionComment = in.decisionComment
 				if (msg.ContextID == "" || msg.ContextID == t.ContextID) && e.bindReviewTask(ctx, b, msg.MessageID, t, l) {
@@ -3253,7 +3307,14 @@ heads:
 			if len(taskID) > 200 || len(reports) >= maxPreviousLookups {
 				return gap()
 			}
-			task, err := e.tasks.GetTask(ctx, b.Agent, taskID)
+			owner := b
+			if owner.primary != nil {
+				owner = owner.primary
+			}
+			if st.InterdiffTask {
+				owner = owner.interdiffBinding()
+			}
+			task, err := e.tasks.GetTask(ctx, owner.Agent, taskID)
 			if err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
 				return unread() // Only a missing task is expired history.
 			}
@@ -3923,6 +3984,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.ReviewCap = capped
 		st.Basis = in.basis
+		st.InterdiffTask = b.primary != nil || (in.reuse != nil && in.prior.InterdiffTask)
 		o := render(a, r, gate, footer, &st)
 		session := sessionAfter(b, pr, in, task)
 		if in.reuse != nil {

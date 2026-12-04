@@ -1220,7 +1220,8 @@ type State struct {
 	IssuesPending bool   `json:"issuesPending,omitempty"`
 	// Basis digests what the code review read besides the tree (reviewBasis).
 	// A head with the same tree and the same basis keeps this review.
-	Basis string `json:"basis,omitempty"`
+	Basis         string `json:"basis,omitempty"`
+	InterdiffTask bool   `json:"interdiff_task,omitempty"`
 	// Goal caches the goal check for this head and IssueDigest's evidence.
 	Goal *GoalCheck `json:"goal,omitempty"`
 	// GoalKey lets recovery account for goal findings without private text.
@@ -1830,7 +1831,7 @@ func encodeState(st State) string {
 			gate = &c
 		}
 		checkpoint := State{
-			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
+			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, InterdiffTask: st.InterdiffTask, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
 			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, Semgrep: st.Semgrep,
 			Decisions: st.Decisions, Gate: gate, ReviewCap: st.ReviewCap,
 		}
@@ -1843,7 +1844,7 @@ func encodeState(st State) string {
 		}
 		if len(out) > maxState {
 			// Malformed metadata is not a recoverable task checkpoint.
-			return enc(State{Incomplete: true, Overflow: true, Cleanup: st.Cleanup, Gate: gate})
+			return enc(State{Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, Gate: gate})
 		}
 		return out
 	}
