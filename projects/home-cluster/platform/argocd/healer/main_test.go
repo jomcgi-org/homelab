@@ -129,3 +129,38 @@ func TestTerminationRechecksChangedOptions(t *testing.T) {
 		t.Fatal("expected preflight refusal")
 	}
 }
+
+func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
+	db := database{}
+	path := t.TempDir() + "/budget.json"
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		body := ""
+		switch {
+		case r.URL.Path == "/api/v1/query":
+			if r.URL.Query().Get("query") != `ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"}` {
+				t.Fatal(r.URL)
+			}
+			body = `{"status":"success","data":{"result":[{"metric":{"name":"grafana"}}]}}`
+		case r.URL.Path == "/api/v1/applications":
+			body = `{"items":[{"metadata":{"resourceVersion":"42"},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running"}}}]}`
+		default:
+			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	for i := 0; i < 4; i++ {
+		if err := cycle(db, path); err != nil {
+			t.Fatal(err)
+		}
+		b := db["grafana"].Budgets["abc"]
+		b.Next = time.Time{}
+		db["grafana"].Budgets["abc"] = b
+	}
+	output := metrics.Load().(string)
+	for _, want := range []string{`argocd_healer_attempts_total{name="grafana"} 3`, `argocd_healer_outcomes_total{name="grafana",outcome="failed"} 3`, `argocd_healer_gave_up{name="grafana"} 1`} {
+		if !strings.Contains(output, want) {
+			t.Fatal(output)
+		}
+	}
+}

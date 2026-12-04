@@ -151,14 +151,17 @@ git push
 
 ## Healer activation and rollback
 
-After Argo CD reconciles the account, provision an API token for `sync-healer`
+On a release runner with Git and Docker Buildx, run
+`projects/home-cluster/platform/argocd/build-healer-server.sh` at the merged commit.
+The build applies the pinned server patch and runs its endpoint tests. Push the
+printed tag with `docker push` and record the registry digest. Then pin `argo-cd.server.image.repository` to `ghcr.io/jomcgi-org/homelab/argocd-factory` and its tag to the published digest-qualified tag. Wait until all server pods run that image, then set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"`. After the account reconciles, provision an API token for `sync-healer`
 in the `argocd` namespace Secret `sync-healer`, key `token`. Set the factory
 overlay's `healerImage` to the published healer image pinned by digest. Check
 `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds` before planting a
 stuck sync in the disposable default-project Application named `sync-healer-test`. Record its revision, the attempt
 counter, the recovered outcome, and its final sync and health status.
 
-Clearing `healerImage` stops the worker. A firing stuck alert then pages
+Before reverting the server image, clear `healerImage`, disable the account and verify its token is rejected. A firing stuck alert then pages
 through ArgoCDHealFailed. The StatefulSet retains its budget PVC across
 reinstalls. Revoke the account token and remove the separately provisioned
 Secret when retiring the healer.
@@ -173,9 +176,7 @@ The factory enrolls `default/grafana` and `default/sync-healer-test` by exact
 name. Other stuck Applications escalate through ArgoCDHealFailed. Multi-source
 recovery stops before render or termination on Argo CD v3.3.18.
 
-Argo CD uses the same server identity for operator and healer termination.
-For these two Applications, the API accepts termination only when the active
-operation matches the Running status and the controller's reconciliation
-timestamp is at least one hour after the operation started. Check those
-fields if an operator termination is denied. The guard applies while the
-worker is disabled as well.
+The factory Argo CD server checks the authenticated local account before each
+termination write, including a retry after an update conflict. For the healer
+it requires the same Running sync to be at least an hour old. Operators retain
+the normal Argo CD Terminate action during a recent rollout.
