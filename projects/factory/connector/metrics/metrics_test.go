@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -28,7 +29,11 @@ func TestActivationVerdicts(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	m := New(reg)
 	m.ActivationVerdicts.WithLabelValues("partial").Inc()
-	if n, err := testutil.GatherAndCount(reg, "factory_connector_activation_verdicts_total"); err != nil || n != 1 {
-		t.Fatalf("registered verdict series = %d, %v", n, err)
+	const expected = `# HELP factory_connector_activation_verdicts_total Recognized verdicts on activation turns completed without a pull request.
+# TYPE factory_connector_activation_verdicts_total counter
+factory_connector_activation_verdicts_total{verdict="partial"} 1
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(expected), "factory_connector_activation_verdicts_total"); err != nil {
+		t.Fatal(err)
 	}
 }
