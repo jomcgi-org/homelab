@@ -1,0 +1,159 @@
+import os
+from pathlib import Path
+import runpy
+
+check = runpy.run_path(
+    os.getenv("SCRIPT", Path(__file__).parent / "files/tla_check.py")
+)
+
+
+def test_repeat_failure(tmp_path):
+    writes = []
+    issues = []
+
+    def plan(path, payload=None):
+        if payload is not None:
+            writes.append((path, payload))
+        elif path.endswith("/board"):
+            return {"issues": issues}
+        else:
+            return {"columns": [{"id": 2, "stateType": "backlog"}]}
+
+    key = "invariant:writer:OneActive"
+    check["report"](plan, key, "commit A trace")
+    issues.append({"id": 9, "title": key, "columnId": 2})
+    check["report"](plan, key, "commit B trace")
+    assert writes == [
+        (
+            "/projects/HOME/issues",
+            {"title": key, "description": "commit A trace", "columnId": 2},
+        ),
+        ("/issues/9/comments", {"body": "commit B trace"}),
+    ]
+
+
+def test_unchanged(tmp_path):
+    checkpoint = tmp_path / "hourly"
+    checkpoint.write_text("abc")
+    assert check["run"]("abc", "hourly", checkpoint) is None
+
+
+def test_failed_checker_metrics_and_trace(tmp_path, monkeypatch):
+    import json
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    target = "//spec:writer"
+    folder = tmp_path / "bazel-testlogs/spec/writer/test.outputs"
+    folder.mkdir(parents=True)
+    verdict = {"status": "invariant", "name": "Safe", "trace": [1, 2], "distinct": 17}
+    (folder / "writer.json").write_text(json.dumps(verdict))
+    run = check["run"]
+    sent = []
+    requests = []
+    monkeypatch.setitem(run.__globals__, "output", lambda *args: target)
+    monkeypatch.setitem(run.__globals__, "report", lambda *args: sent.append(args[1:]))
+    monkeypatch.setitem(
+        run.__globals__,
+        "urlopen",
+        lambda req, timeout: nullcontext(requests.append(req)),
+    )
+    monkeypatch.setattr(
+        run.__globals__["subprocess"],
+        "run",
+        lambda args, **kwargs: SimpleNamespace(returncode=3),
+    )
+    monkeypatch.setenv("METRICS_URL", "http://metrics")
+    peak = tmp_path / "peak"
+    peak.write_text("512")
+    monkeypatch.setitem(
+        run.__globals__,
+        "Path",
+        lambda *args: peak if args == ("/sys/fs/cgroup/memory.peak",) else Path(*args),
+    )
+    checkpoint = tmp_path / "checkpoint"
+    result = run("abc", "hourly", checkpoint)
+    assert sent == [] and requests == [] and not checkpoint.exists()
+    result = json.loads(json.dumps(result))
+    assert check["publish"](result, "hourly", checkpoint) == 1
+    [(key, body)] = sent
+    assert key == "invariant://spec:writer:Safe"
+    assert "git checkout abc && bazel test" in body and json.dumps(verdict) in body
+    assert requests[0].data.decode().splitlines() == [
+        'factory_tla_commit_info{commit="abc"} 1',
+        "factory_tla_states 17",
+        "factory_tla_failures 1",
+        "factory_tla_memory_peak_bytes 512",
+    ]
+
+
+def test_daily_simulation(tmp_path, monkeypatch):
+    import subprocess
+    from contextlib import nullcontext
+
+    wrapper = Path(
+        os.getenv(
+            "WRAPPER", Path(__file__).resolve().parents[3] / "bazel/tla/everystate.sh"
+        )
+    ).resolve()
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "bazel-testlogs/spec/writer/test.outputs"
+    folder.mkdir(parents=True)
+    checker = tmp_path / "checker"
+    checker.write_text("""#!/bin/bash
+if [[ "$*" == "-workers 4 -json -config writer.cfg writer.tla" ]]; then
+  echo '{"status":"ok","distinct":5,"queue":0}'
+  exit 0
+fi
+[[ "$*" == "-simulate num=7 -seed 1 -workers 4 -json -config writer.cfg writer.tla" ]] || exit 2
+echo '{"status":"ok","mode":"simulate","traces":7,"distinct":-1,"queue":-1,"generated":42}'
+""")
+    checker.chmod(0o755)
+    for file in ("writer.tla", "writer.cfg"):
+        Path(file).touch()
+    invoke = subprocess.run
+
+    monkeypatch.setenv("PLAN_KEY", "fixture")
+
+    def bazel(args, env):
+        assert "PLAN_KEY" not in env
+        if "--test_env=TLA_SIMULATE_SEEDS=7" in args:
+            env["TLA_SIMULATE_SEEDS"] = "7"
+        return invoke(
+            ["bash", wrapper, checker, "writer.tla", "writer.cfg", "pass", "-", "10"],
+            env=dict(
+                env,
+                TEST_UNDECLARED_OUTPUTS_DIR=str(folder),
+            ),
+        )
+
+    run = check["run"]
+    metrics = []
+    monkeypatch.setattr(subprocess, "run", bazel)
+    monkeypatch.setitem(run.__globals__, "output", lambda *args: "//spec:writer")
+    monkeypatch.setitem(
+        run.__globals__,
+        "urlopen",
+        lambda req, timeout: nullcontext(metrics.append(req.data)),
+    )
+    monkeypatch.setenv("METRICS_URL", "http://metrics")
+    monkeypatch.setenv("DAILY_SEEDS", "7")
+    peak = tmp_path / "peak"
+    peak.write_text("123")
+    monkeypatch.setitem(
+        run.__globals__,
+        "Path",
+        lambda *args: peak if args == ("/sys/fs/cgroup/memory.peak",) else Path(*args),
+    )
+    checkpoint = tmp_path / "checkpoint"
+    result = run("abc", "daily", checkpoint)
+    assert check["publish"](result, "daily", checkpoint) == 0
+    assert b"factory_tla_states 47\nfactory_tla_failures 0\n" in metrics[0]
+
+
+def test_output_excludes_tracker_key(monkeypatch):
+    monkeypatch.setenv("PLAN_KEY", "fixture")
+    assert (
+        check["output"]("sh", "-c", 'test -z "${PLAN_KEY+x}" && echo clean') == "clean"
+    )

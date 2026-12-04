@@ -1,0 +1,125 @@
+{{- if .Values.tlaChecks.enabled }}
+{{- $cfg := .Values.tlaChecks }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: factory-tla
+  namespace: {{ .Values.itsaplan.namespace }}
+data:
+  check.py: |
+    {{- .Files.Get "files/tla_check.py" | nindent 4 }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: factory-tla
+  namespace: {{ .Values.itsaplan.namespace }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Mi
+{{- range $mode := list "hourly" "daily" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: factory-tla-{{ $mode }}
+  namespace: {{ $.Values.itsaplan.namespace }}
+spec:
+  schedule: {{ index $cfg $mode | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: factory-tla
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: amd64
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            fsGroup: 65532
+            {{- include "factory.itsaplanPodSecurity" $ | nindent 12 }}
+          shareProcessNamespace: false
+          initContainers:
+            - name: check
+              image: {{ $cfg.image }}
+              command: ["python3", "-I", "/scripts/check.py", "check", {{ $mode | quote }}]
+              workingDir: /tmp
+              securityContext:
+                {{- include "factory.itsaplanContainerSecurity" $ | nindent 16 }}
+              resources:
+                limits:
+                  memory: {{ $cfg.memory }}
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: DAILY_SEEDS, value: {{ $cfg.dailySeeds | quote }}}
+              volumeMounts:
+                - {name: state, mountPath: /state, readOnly: true}
+                - {name: results, mountPath: /results}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            - name: report
+              image: {{ $cfg.image }}
+              command: ["python3", "-I", "/scripts/check.py", "report", {{ $mode | quote }}]
+              securityContext:
+                {{- include "factory.itsaplanContainerSecurity" $ | nindent 16 }}
+              resources:
+                limits:
+                  memory: {{ $cfg.memory }}
+              env:
+                - {name: METRICS_URL, value: {{ $cfg.metricsURL | quote }}}
+                - {name: PLAN_URL, value: {{ include "factory.itsaplanInternalURL" $ | quote }}}
+                - name: PLAN_KEY
+                  valueFrom:
+                    secretKeyRef: {name: {{ $cfg.trackerSecret }}, key: apiKey}
+              volumeMounts:
+                - {name: state, mountPath: /state}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: results, mountPath: /results, readOnly: true}
+          volumes:
+            - name: results
+              emptyDir: {}
+            - name: state
+              persistentVolumeClaim: {claimName: factory-tla}
+            - name: scripts
+              configMap: {name: factory-tla}
+            - name: tmp
+              emptyDir: {}
+{{- end }}
+{{- if .Values.networkPolicy.cilium }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-tla
+  namespace: {{ .Values.itsaplan.namespace }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-tla
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            {{- include "factory.itsaplanSelector" (dict "root" . "component" "api") | nindent 12 }}
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus-pushgateway
+      toPorts:
+        - ports: [{port: "9091", protocol: TCP}]
+    - toFQDNs:
+        {{- range $cfg.fetchHosts }}
+        - matchName: {{ . | quote }}
+        {{- end }}
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+{{- end }}
+{{- end }}
