@@ -10,12 +10,18 @@ python3 - "$comparison" "$work" <<'PY'
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+import os
 import subprocess
 import sys
 import time
 from threading import Thread
 
 comparison, work = map(Path, sys.argv[1:])
+sys.path.insert(0, str(comparison))
+from compare import adopt_descendants
+
+# Adopt any orphan left by the capture so a leaked daemon fails this test.
+adopt_descendants()
 with HTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=comparison)) as server:
     Thread(target=server.serve_forever, daemon=True).start()
     command = [
@@ -40,5 +46,11 @@ with HTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=co
             time.sleep(0.02)
         if capture.returncode:
             raise subprocess.CalledProcessError(capture.returncode, command)
+        try:
+            child, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            pass
+        else:
+            raise RuntimeError(f"capture left a child process (waitpid returned {child})")
         print(f"Peak sampled capture process-tree RSS: {peak_kib} KiB")
 PY

@@ -76,17 +76,21 @@ if TEST_FAIL_INSTALL=1 bash "$bootstrap"; then
 	exit 1
 fi
 test ! -e "$env_file"
-if bash "$bootstrap"; then
+if bash "$bootstrap" --require-browser; then
 	echo 'accepted a browser checksum mismatch' >&2
 	exit 1
 fi
-test ! -e "$env_file"
+# Default bootstrap still succeeds and exposes core tools after browser failure.
+bash "$bootstrap"
+# shellcheck source=/dev/null
+source "$env_file"
+helm version --short
 printf '#!/bin/bash\nexit 0\n' | sha256sum | sed 's@  -@  usr/lib/chromium/chrome@' >"$fixture/repo/projects/factory/toolchain/browser/chromium.sha256"
 bash "$bootstrap"
-test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 3
+test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 6
 # A restored snapshot can use a healthy cache without fetching again.
 bash "$bootstrap"
-test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 3
+test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 6
 # shellcheck source=/dev/null
 source "$env_file"
 test "$TMPDIR" = "/var/tmp/homelab-sandbox-$(id -u)"
@@ -103,7 +107,7 @@ test "$(pytest --version)" = "python3 -m pytest --version"
 # Missing executables must cause a repair even when the inputs match.
 rm "$(command -v helm)"
 bash "$bootstrap"
-test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 4
+test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 8
 # shellcheck source=/dev/null
 source "$env_file"
 helm version --short
