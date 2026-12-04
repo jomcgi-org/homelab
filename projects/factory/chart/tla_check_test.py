@@ -92,6 +92,7 @@ def test_failed_checker_metrics_and_trace(tmp_path, monkeypatch):
 def test_daily_simulation(tmp_path, monkeypatch):
     import subprocess
     from contextlib import nullcontext
+    from types import SimpleNamespace
 
     wrapper = Path(
         os.getenv(
@@ -117,8 +118,13 @@ echo '{"status":"ok","mode":"simulate","traces":7,"distinct":-1,"queue":-1,"gene
 
     monkeypatch.setenv("PLAN_KEY", "fixture")
 
-    def bazel(args, env):
+    registry = []
+
+    def bazel(args, env, **kwargs):
         assert "PLAN_KEY" not in env
+        if args[0] == "python3":
+            registry.append(args)
+            return SimpleNamespace(returncode=0)
         if "--test_env=TLA_SIMULATE_SEEDS=7" in args:
             env["TLA_SIMULATE_SEEDS"] = "7"
         return invoke(
@@ -151,6 +157,21 @@ echo '{"status":"ok","mode":"simulate","traces":7,"distinct":-1,"queue":-1,"gene
     result = run("abc", "daily", checkpoint)
     assert check["publish"](result, "daily", checkpoint) == 0
     assert b"factory_tla_states 47\nfactory_tla_failures 0\n" in metrics[0]
+    assert registry == [["python3", "-I", "bazel/tools/ci/check_state_machines.py"]]
+
+
+def test_daily_registry_failure(monkeypatch):
+    from types import SimpleNamespace
+
+    registry = check["registry"]
+    monkeypatch.setattr(
+        registry.__globals__["subprocess"],
+        "run",
+        lambda args, **kwargs: SimpleNamespace(returncode=1),
+    )
+    [(key, body)] = registry("abc")
+    assert key == "registry:projects/state-machines.json"
+    assert "git checkout abc && python3 bazel/tools/ci/check_state_machines.py" in body
 
 
 def test_output_excludes_tracker_key(monkeypatch):
