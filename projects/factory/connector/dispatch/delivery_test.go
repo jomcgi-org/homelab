@@ -1709,7 +1709,7 @@ func TestConflictingHeadStartsOneRebaseRound(t *testing.T) {
 			if len(rounds) != 1 || rounds[0].Trigger != "rebase" {
 				t.Fatalf("rounds = %+v, want one rebase", rounds)
 			}
-			for _, want := range []string{"Rebase round 1", "conflicts with main", "rebase on origin/main", "resolve", "rerun the affected tests", "push", feedback} {
+			for _, want := range []string{"Rebase round 1", "conflicts with main", "rebase on origin/main", "resolve", "rerun the affected tests", "--force-with-lease", "Never merge the old head", feedback} {
 				if !strings.Contains(rounds[0].Prompt, want) {
 					t.Errorf("prompt lacks %q: %s", want, rounds[0].Prompt)
 				}
