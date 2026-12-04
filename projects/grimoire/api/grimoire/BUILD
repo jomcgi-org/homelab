@@ -45,3 +45,16 @@ py_test(
         "@pip//pytest",
     ],
 )
+
+py_test(
+    name = "models_test",
+    srcs = [
+        "models_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
