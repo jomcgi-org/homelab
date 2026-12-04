@@ -156,6 +156,8 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 	r.Unchecked = unchecked
 	budget := maxRules
 	loaded := map[string]bool{}
+	// Each of at most MaxRuleFiles sources contributes one bounded note.
+	omitted := map[string]int{}
 	reads := 0
 	var load func(p string, chain []string) (bool, error)
 	load = func(p string, chain []string) (bool, error) {
@@ -172,7 +174,7 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 			return false, nil
 		case reads >= MaxRuleFiles:
 			if len(chain) > 0 {
-				r.Notes = append(r.Notes, fmt.Sprintf("%s was skipped at the %d-file limit.", p, MaxRuleFiles))
+				omitted[chain[len(chain)-1]]++
 			}
 			r.Unchecked++
 			return true, nil
@@ -192,7 +194,7 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 		loaded[p] = true
 		incs := includes(string(b))
 		if len(incs) > maxIncludesEach {
-			r.Notes = append(r.Notes, fmt.Sprintf("%s includes %d files; only the first %d were read. Skipped: %q.", p, len(incs), maxIncludesEach, incs[maxIncludesEach:]))
+			omitted[p] += len(incs) - maxIncludesEach
 			incs = incs[:maxIncludesEach]
 		}
 		for _, inc := range incs {
@@ -222,6 +224,11 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 			if _, err := load(FallbackRules, nil); err != nil {
 				return nil, err
 			}
+		}
+	}
+	for _, f := range r.Files {
+		if count := omitted[f.Path]; count > 0 {
+			r.Notes = append(r.Notes, fmt.Sprintf("%s: omitted %d include paths at the include limits.", clip(f.Path, 128), count))
 		}
 	}
 	ctxBudget := maxContext
