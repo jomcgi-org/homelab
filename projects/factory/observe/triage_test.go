@@ -49,6 +49,34 @@ func triageDB(t *testing.T) (owner, observer *sql.DB) {
 	return owner, pgtest.AsRole(t, owner, "factory_observe")
 }
 
+func TestTriageOmitsWithheldIssue(t *testing.T) {
+	owner, db := triageDB(t)
+	_, err := owner.Exec(`INSERT INTO factory_private.issue_withheld(issue_key,issue_id,withheld)
+ VALUES ('HOME-9',9,true),('HOME-1',1,false);
+ INSERT INTO joe_decision(issue_key,field,new_value,joe_words,guild_id,channel_id,message_id,author_id,state,applied_at,rationale,verified_at,confirmed_at)
+ VALUES ('HOME-9','priority','high','private decision','1','2','3','4','done',now(),'private rationale',now(),now());
+ INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result,overrides,applied_at)
+ SELECT 'busy','set_priority','HOME-9','{}','private action','{}','done',id,now() FROM joe_decision`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := (&Reader{DB: db}).Triage(context.Background(), TriageArgs{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Open != 2 || len(out.Index) != 2 || out.Index[0].Key != "HOME-2" || out.Index[1].Key != "HOME-1" {
+		t.Fatalf("visible index = %+v, open = %d", out.Index, out.Open)
+	}
+	if len(out.Actions) != 2 || out.Actions[0].Op != "rank" || out.Actions[1].Target != "HOME-1" ||
+		len(out.Overrides) != 0 || out.Agreement.Overrides != 0 || out.Runs[0].Actions["set_priority:done"] != 1 {
+		t.Fatalf("visible triage = %+v", out)
+	}
+	var decisions int
+	if err := db.QueryRow(`SELECT count(*) FROM joe_decision`).Scan(&decisions); err != nil || decisions != 0 {
+		t.Fatalf("visible decisions = %d, err = %v", decisions, err)
+	}
+}
+
 // TestTriageShowsJoesDecisionsAndAgreement covers Joe's decisions in the
 // index and the override score (HOME-386): Joe set HOME-1 back to low, so
 // that override is reverted; the pin's override stands.
@@ -170,4 +198,71 @@ func TestTriageToolListedOnlyWithDatabase(t *testing.T) {
 	if !strings.Contains(text, `"key":"HOME-2"`) || strings.Contains(text, `"key":"HOME-9"`) || strings.Contains(text, "secret final message") {
 		t.Fatalf("triage text = %s", text)
 	}
+}
+
+func TestObserverReadableRelations(t *testing.T) {
+	_, db := triageDB(t)
+	var got string
+	err := db.QueryRow(`SELECT string_agg(n.nspname || '.' || c.relname, ',' ORDER BY n.nspname, c.relname)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname !~ '^pg_toast'
+		AND c.relkind IN ('r','p','v','m','f','S') AND has_schema_privilege(n.oid,'USAGE')
+		AND (has_table_privilege(c.oid,'SELECT') OR has_any_column_privilege(c.oid,'SELECT'))`).Scan(&got)
+	if err != nil || got != "public.joe_decision,public.triage_action,public.triage_index,public.triage_override,public.triage_run" {
+		t.Fatalf("readable relations = %q, err = %v", got, err)
+	}
+}
+
+func TestObserverTriageLinks(t *testing.T) {
+	owner, db := triageDB(t)
+	if _, err := owner.Exec(`UPDATE planner_run SET failure='error on HOME-9' WHERE run_id='quiet'`); err != nil {
+		t.Fatal(err)
+	}
+	var failure string
+	if err := db.QueryRow(`SELECT failure FROM triage_run WHERE run_id='quiet'`).Scan(&failure); err != nil || failure != "failed" {
+		t.Fatalf("failure = %q, err = %v", failure, err)
+	}
+	const index = "SELECT count(*) FROM triage_index WHERE issue_key='HOME-1'"
+	const decision = "SELECT count(*) FROM joe_decision WHERE message_id='3'"
+	const action = "SELECT count(*) FROM triage_action WHERE overrides IS NOT NULL"
+	const override = "SELECT count(*) FROM triage_override"
+	check := func(name, update string, reads ...string) {
+		t.Run(name, func(t *testing.T) {
+			owner, db := triageDB(t)
+			_, err := owner.Exec(`INSERT INTO factory_private.issue_withheld(issue_key,issue_id,withheld) VALUES ('HOME-9',9,true);
+	INSERT INTO joe_decision(issue_key,field,new_value,rationale,guild_id,channel_id,message_id,author_id)
+	VALUES ('HOME-1','note','value','reason','1','2','3','4');
+	UPDATE triage_action SET overrides=(SELECT id FROM joe_decision) WHERE reason='blocks two'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, read := range reads {
+				var count int
+				if err := db.QueryRow(read).Scan(&count); err != nil || count != 1 {
+					t.Fatalf("before %s: %s: count %d, err %v", update, read, count, err)
+				}
+			}
+			if _, err := owner.Exec(update); err != nil {
+				t.Fatal(err)
+			}
+			for _, read := range reads {
+				var count int
+				if err := db.QueryRow(read).Scan(&count); err != nil || count != 0 {
+					t.Fatalf("after %s: %s: count %d, err %v", update, read, count, err)
+				}
+			}
+		})
+	}
+	for _, field := range []string{"blocked_by", "title", "summary"} {
+		check("index "+field, "UPDATE triage_index SET "+field+"='HOME-9' WHERE issue_key='HOME-1'", index)
+	}
+	for _, assignment := range []string{`args='{"issue":"HOME-9"}'`, `state_before='{"issue":"HOME-9"}'`, "reason='HOME-9'", "target='HOME-9'"} {
+		check("action "+assignment, "UPDATE triage_action SET "+assignment+" WHERE overrides IS NOT NULL", action, override)
+	}
+	for _, field := range []string{"issue_key", "new_value", "old_value", "joe_words", "refusal", "rationale"} {
+		check("decision "+field, "UPDATE joe_decision SET "+field+"='HOME-9'", decision, action, override)
+	}
+	check("later decision", `INSERT INTO joe_decision(issue_key,field,new_value,rationale,guild_id,channel_id,message_id,author_id,state,verified_at,confirmed_at,applied_at)
+	VALUES ('HOME-1','priority','low','HOME-9','1','2','5','4','done',now(),now(),now()),
+	       ('HOME-1','priority','high','public','1','2','6','4','done',now(),now(),now())`, override)
 }
