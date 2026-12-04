@@ -241,7 +241,7 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 		}
 		cause = "ci_at_cap"
 		why = fmt.Sprintf("used all %d review rounds, and %s still fails on its head", p.roundCap(wi), failed.Context)
-		if ci, _, err = e.ciFailures(ctx, b, pr, d, d.HeadSHA, failed.URL); err != nil {
+		if ci, err = e.ciFailures(ctx, b, pr, d, d.HeadSHA, failed.URL); err != nil {
 			if fatal(err) {
 				return "", "", err
 			}

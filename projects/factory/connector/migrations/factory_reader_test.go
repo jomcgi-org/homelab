@@ -371,7 +371,7 @@ var reviewedColumns = map[string]string{
 	"planner_schedule": "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day decay_enabled",
 	"pull_request":     "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title",
 	"repo_binding":     "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
-	"review_event":     "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id failure_key",
+	"review_event":     "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id required_ci",
 	"review_verdict":   "pull_request_id head_sha number conclusion title summary completed_at",
 	"run":              "id agent_key work_item_id issue_id issue_key trigger prompt system_prompt attempt state event_attempt event_offset event_task_id event_task_base last_heartbeat_at seen_visible closed_reason created_at updated_at origin round_head_sha stopped_reason hold_reason hold_since admission_stops input_tokens cached_input_tokens output_tokens provenance_required guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class reviewer_message_id outcome_node queue_ci_fix admission_held reviewer_context_id reviewer_task_id round_head_tree",
 	"triage_action":    "id run_id op target args reason state_before result attempts applied_at overrides",
