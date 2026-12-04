@@ -39,6 +39,10 @@ spec:
             - name: ate
               mountPath: /var/lib/ate
               readOnly: true
+            # Sandbox CPU throttling: the gVisor leaves' cpu.stat (HOME-1659).
+            - name: cgroup
+              mountPath: /host/cgroup
+              readOnly: true
             - name: app
               mountPath: /app
               readOnly: true
@@ -46,6 +50,10 @@ spec:
         - name: ate
           hostPath:
             path: /var/lib/ate
+            type: Directory
+        - name: cgroup
+          hostPath:
+            path: /sys/fs/cgroup
             type: Directory
         - name: app
           configMap:

@@ -1,0 +1,7 @@
+{
+  "graph": "namespace:sandbox_cpu_throttled:ratio_1h{namespace=~@namespace}",
+  "check": "namespace:sandbox_cpu_throttled:ratio_1h{namespace=~@namespace}",
+  "condition": "lt",
+  "limit": 0.05,
+  "steps": "The gVisor sandboxes of this pool reach the actor CPU limit, kagent runtimeDefaults.cpu, often. That limit is one value for every runtime (HOME-1659).\n\n1. Read the pooled ratio in the graph above, and compare it with WorkerPoolCPUThrottled for the same pool.\n2. A few runaway turns: leave the limit. Normal turns in many pods: raising the limit is a runtime-wide change. It needs kagent runtimeDefaults.cpu, each agent's resources.cpu and every pool's worker CPU limit raised together, in one PR. The deploy values are on the REVIEW.md \"Joe decides\" list.\n3. Do not edit the cluster."
+}

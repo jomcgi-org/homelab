@@ -51,6 +51,8 @@ configMapGenerator:
       - runbooks/PodsUnschedulable.json
       - runbooks/CPURequestAboveUse.json
       - runbooks/CPURequestsBlockScheduling.json
+      - runbooks/WorkerPoolCPUThrottled.json
+      - runbooks/SandboxCPUThrottled.json
       - runbooks/KagentSuspendTimedOut.json
       - runbooks/FactoryCodexQuotaLow.json
       - runbooks/FactoryCodexQuotaExhausted.json

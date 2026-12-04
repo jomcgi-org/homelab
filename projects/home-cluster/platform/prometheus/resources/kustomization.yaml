@@ -38,6 +38,7 @@ configMapGenerator:
       - rules/container-memory.yml
       - rules/cpu-requests.yml
       - rules/cpu-scheduling.yml
+      - rules/cpu-throttle.yml
       - rules/discord-gateway.yml
       - rules/egress-scan.yml
       - rules/etcd-snapshots.yml

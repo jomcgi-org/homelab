@@ -1,0 +1,50 @@
+groups:
+  - name: cpu-throttle
+    rules:
+      # The agent worker pods: pods with gVisor sandbox counters from the
+      # ate-exporter on their node (HOME-1659).
+      - record: pod:ate_worker:info
+        expr: >-
+          group by (namespace, pod, uid) (kube_pod_info{job="kube-state-metrics"})
+          and on (uid)
+          group by (uid) (label_replace(ate_sandbox_cpu_periods_total{job="ate-filesystem"}, "uid", "$1", "pod_uid", "(.+)"))
+      - record: namespace:ate_worker_pods:count
+        expr: count by (namespace) (pod:ate_worker:info)
+      # Pooled over each pool's pods: the worker container's CFS throttling
+      # at its pod CPU limit.
+      - record: namespace:worker_pod_cpu_throttled:ratio_1h
+        expr: >-
+          sum by (namespace) (rate(container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",container!="",container!="POD"}[1h]) * on (namespace, pod) group_left () group by (namespace, pod) (pod:ate_worker:info))
+          / (sum by (namespace) (rate(container_cpu_cfs_periods_total{job="kubelet-cadvisor",container!="",container!="POD"}[1h]) * on (namespace, pod) group_left () group by (namespace, pod) (pod:ate_worker:info)) > 0)
+      # Pooled over each pool's pods: the gVisor sandboxes' throttling at the
+      # actor CPU limit (kagent runtimeDefaults).
+      - record: namespace:sandbox_cpu_throttled:ratio_1h
+        expr: >-
+          sum by (namespace) (rate(ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem"}[1h]) * on (pod_uid) group_left (namespace) label_replace(group by (namespace, uid) (pod:ate_worker:info), "pod_uid", "$1", "uid", "(.+)"))
+          / (sum by (namespace) (rate(ate_sandbox_cpu_periods_total{job="ate-filesystem"}[1h]) * on (pod_uid) group_left (namespace) label_replace(group by (namespace, uid) (pod:ate_worker:info), "pod_uid", "$1", "uid", "(.+)")) > 0)
+      - alert: WorkerPoolCPUThrottled
+        expr: >-
+          namespace:worker_pod_cpu_throttled:ratio_1h > 0.05
+          and on (namespace) namespace:ate_worker_pods:count >= 3
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.namespace }} worker pods were throttled at their pod CPU limit in {{ $value | humanizePercentage }} of CPU periods over 1 h (threshold 5%, 3 pods or more)'
+          action: 'Find the busy turns in the pool. Raise the worker pod CPU limit in Git only if normal work keeps hitting it.'
+          graph: 'namespace:worker_pod_cpu_throttled:ratio_1h{namespace={{ printf "%q" $labels.namespace }}}'
+          threshold: '0.05'
+          runbook: 'https://factory-runbooks.jomcgi.dev/WorkerPoolCPUThrottled'
+      - alert: SandboxCPUThrottled
+        expr: >-
+          namespace:sandbox_cpu_throttled:ratio_1h > 0.05
+          and on (namespace) namespace:ate_worker_pods:count >= 3
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.namespace }} gVisor sandboxes were throttled at the actor CPU limit in {{ $value | humanizePercentage }} of CPU periods over 1 h (threshold 5%, 3 pods or more)'
+          action: 'Find the busy turns in the pool. The actor limit is kagent runtimeDefaults.cpu and applies to every runtime; raising it means raising every pool''s worker CPU limit too.'
+          graph: 'namespace:sandbox_cpu_throttled:ratio_1h{namespace={{ printf "%q" $labels.namespace }}}'
+          threshold: '0.05'
+          runbook: 'https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled'

@@ -1,0 +1,7 @@
+{
+  "graph": "namespace:worker_pod_cpu_throttled:ratio_1h{namespace=~@namespace}",
+  "check": "namespace:worker_pod_cpu_throttled:ratio_1h{namespace=~@namespace}",
+  "condition": "lt",
+  "limit": 0.05,
+  "steps": "The worker pods of this pool reach their pod CPU limit often. The limit guards against a runaway turn; CPU above the request is free node CPU (HOME-1659).\n\n1. Read the pooled ratio in the graph above, and the busiest pods:\n\nexport KUBECONFIG=~/.kube/factory-sessions.yaml\nkubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=topk(5,rate(container_cpu_cfs_throttled_periods_total{container=\"worker\"}[1h])/rate(container_cpu_cfs_periods_total{container=\"worker\"}[1h]))'\n\n2. A few runaway turns: leave the limit. Normal turns in many pods: raise the worker pod CPU limit in the pool's chart values through a PR, with this evidence. The worker pod limit must stay at or above the actor limit (kagent runtimeDefaults.cpu).\n3. Do not edit the cluster."
+}
