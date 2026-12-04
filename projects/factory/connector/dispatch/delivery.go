@@ -417,33 +417,43 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			return err
 		}
 		id := fmt.Sprintf("stopped-grace/%d/%d/%d", wi.ID, stops, pr.Number)
+		validate := func() (bool, error) {
+			if _, err := e.stoppedPRCall(ctx, id+"/revalidate"); err != nil {
+				return false, err
+			}
+			fresh, err := e.deliveryDetail(ctx, b.repo(), pr.Number)
+			if err != nil {
+				return false, err
+			}
+			state := fresh.State
+			if fresh.Merged {
+				state = "merged"
+			}
+			held := b.Review.held(fresh.Labels) != ""
+			if state == "open" && fresh.HeadSHA == d.HeadSHA && fresh.MergeQueueState == "" && !held {
+				return true, nil
+			}
+			return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Title, state == "open" && held, e.cfg.Now())
+		}
+		if ok, err := validate(); !ok {
+			return err
+		}
 		if err := e.commentOnStoppedPR(ctx, b.repo(), pr.Number, d.Author, id+"/comment", "Closing this factory PR because delivery stopped and the grace period elapsed."); err != nil {
 			return err
 		}
-		if _, err := e.stoppedPRCall(ctx, id+"/revalidate"); err != nil {
+		if ok, err := validate(); !ok {
 			return err
-		}
-		fresh, err := e.deliveryDetail(ctx, b.repo(), pr.Number)
-		if err != nil {
-			return err
-		}
-		if fresh.State != "open" || fresh.Merged || fresh.HeadSHA != d.HeadSHA || fresh.MergeQueueState != "" || b.Review.held(fresh.Labels) != "" {
-			return nil
 		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
 		// Commit the reservation independently: GitHub may close the PR even
 		// when the response is lost and the surrounding transaction rolls back.
-		if fresh.ReopenCount == nil {
-			return errors.New("missing PR reopen count")
-		}
 		var claimed int
-		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome, reopen_count)
-			VALUES ($1, 'pending', $2) ON CONFLICT (message_id) DO UPDATE
-			SET attempts = stopped_pr_attempt.attempts + 1, close_outcome = 'pending', reopen_count = EXCLUDED.reopen_count
-			WHERE stopped_pr_attempt.close_outcome = 'rejected' OR (stopped_pr_attempt.close_outcome IN ('pending', 'unknown')
- AND stopped_pr_attempt.reopen_count = EXCLUDED.reopen_count) RETURNING attempts`, id+"/close", *fresh.ReopenCount).Scan(&claimed)
+		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome)
+			VALUES ($1, 'pending') ON CONFLICT (message_id) DO UPDATE
+			SET attempts = stopped_pr_attempt.attempts + 1, close_outcome = 'pending'
+			WHERE stopped_pr_attempt.close_outcome = 'rejected' RETURNING attempts`, id+"/close").Scan(&claimed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

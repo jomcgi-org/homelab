@@ -113,17 +113,16 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
-	reopenCount int
-	pr          github.PullRequest
-	body        string
-	reviews     []github.Review
-	threads     []github.ReviewThread
-	queue       string
-	groupSHA    string
-	mergeable   string
-	mergeSHA    string
-	mergedAt    time.Time
-	lagSHA      string // merged on the read after next
+	pr        github.PullRequest
+	body      string
+	reviews   []github.Review
+	threads   []github.ReviewThread
+	queue     string
+	groupSHA  string
+	mergeable string
+	mergeSHA  string
+	mergedAt  time.Time
+	lagSHA    string // merged on the read after next
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -491,7 +490,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 	}
 	return &github.PullRequestDetail{
 		HeadMessage: g.branches[p.pr.HeadRef].message,
-		ReopenCount: &p.reopenCount, PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
+		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
 	}, nil
@@ -818,7 +817,46 @@ func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
 			}
 			v.gh.rejectClose = nil
 			v.poll()
-			check(2, "closed", "closed")
+			if name == "unknown" || name == "pending" {
+				check(1, name, "open")
+			} else {
+				check(2, "closed", "closed")
+			}
+		})
+	}
+}
+
+func TestStoppedPRGraceRecordsTerminalRevalidation(t *testing.T) {
+	for _, state := range []string{"closed", "merged"} {
+		t.Run(state, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			reads := 0
+			v.gh.onRead = func(kind, key string) {
+				if kind == "detail" && key == "1" {
+					reads++
+					if reads == 2 {
+						p := v.gh.byNumber(1)
+						p.pr.State = "closed"
+						p.pr.Merged = state == "merged"
+					}
+				}
+			}
+			v.poll()
+			pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+			if err != nil || pr == nil || pr.State != state || v.gh.stopCommentCount != 0 {
+				t.Fatalf("recorded %+v, comments %d, error %v", pr, v.gh.stopCommentCount, err)
+			}
 		})
 	}
 }
@@ -861,7 +899,7 @@ func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
 	v.poll()
 	// An operator reopens the PR before the replacement writer observes it.
 	v.gh.byNumber(1).pr.State = "open"
-	v.gh.byNumber(1).reopenCount++
+
 	v.e.Release()
 	v.e = v.engine("connector-b")
 	v.poll()
