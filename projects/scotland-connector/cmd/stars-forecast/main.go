@@ -408,6 +408,7 @@ func run(ctx context.Context, mode string) error {
 	cutoff := now.Truncate(time.Hour)
 	client := &http.Client{Timeout: 30 * time.Second}
 	wait := pace()
+	publishConnector := os.Getenv("STARS_PUBLISH_CONNECTOR_SITES") == "true"
 	sites := make([]result, len(grid))
 	darkness := "none"
 	var latest *string
@@ -492,7 +493,9 @@ func run(ctx context.Context, mode string) error {
 				if dark {
 					r.Dark++
 				}
-				r.all = append(r.all, stars.CompactHour{Unix: h.Time.Unix(), Cloud: h.Cloud, Dark: dark})
+				if publishConnector {
+					r.all = append(r.all, stars.CompactHour{Unix: h.Time.Unix(), Cloud: h.Cloud, Dark: dark})
+				}
 				if len(r.Best) < 25 {
 					r.Best = append(r.Best, window{h.Time.UTC().Format("2006-01-02T15:04:05+00:00"), h.Cloud, dark})
 				}
@@ -535,14 +538,16 @@ func run(ctx context.Context, mode string) error {
 	if err != nil {
 		return err
 	}
-	full := make([]connectorSite, len(sites))
-	for i, row := range sites {
-		row.Best = nil
-		full[i] = connectorSite{row, row.all}
-	}
-	files["connectorSites"], err = dataset(ctx, public, "connector-sites", payload, full)
-	if err != nil {
-		return err
+	if publishConnector {
+		full := make([]connectorSite, len(sites))
+		for i, row := range sites {
+			row.Best = nil
+			full[i] = connectorSite{row, row.all}
+		}
+		files["connectorSites"], err = dataset(ctx, public, "connector-sites", payload, full)
+		if err != nil {
+			return err
+		}
 	}
 	delete(payload, "total_sites")
 	delete(payload, "nearby_place_source")

@@ -125,9 +125,9 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 	}
 	var index struct {
 		Files struct {
-			ConnectorSites string `json:"connectorSites"`
-			Sites          string `json:"sites"`
-			HistoryMap     string `json:"historyMap"`
+			ConnectorSites json.RawMessage `json:"connectorSites"`
+			Sites          string          `json:"sites"`
+			HistoryMap     string          `json:"historyMap"`
 		} `json:"files"`
 	}
 	if err := json.Unmarshal(manifest.Body, &index); err != nil {
@@ -137,7 +137,8 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if key := index.Files.ConnectorSites; key != "" {
+	var key string
+	if json.Unmarshal(index.Files.ConnectorSites, &key) == nil && key != "" {
 		if err := s.publishConnector(ctx, key, history, manifest.ETag); err != nil {
 			s.log.Warn("loading capped stars snapshot", "err", err)
 		} else {
@@ -152,7 +153,7 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 	if err := s.publish(sites, history, manifest.ETag); err != nil {
 		return err
 	}
-	if index.Files.ConnectorSites == "" {
+	if key == "" {
 		s.manifestTag = manifest.ETag
 	} else {
 		s.manifestTag = ""
