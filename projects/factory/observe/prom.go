@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -95,12 +96,24 @@ type MetricsResult struct {
 	Truncated  bool     `json:"truncated,omitempty"`
 }
 
+var metricName = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
+
 // Metrics runs one PromQL query: instant, or over range ending now (or at
 // time) with step.
 func (r *Reader) Metrics(ctx context.Context, a MetricsArgs, now time.Time) (MetricsResult, error) {
 	q := strings.TrimSpace(a.Query)
 	if q == "" || len(q) > MaxQuery {
 		return MetricsResult{}, &ParamError{"query", fmt.Sprintf("one PromQL expression of 1 to %d characters", MaxQuery)}
+	}
+	if r.restricted {
+		if !metricName.MatchString(q) || len(r.Namespaces) == 0 {
+			return MetricsResult{}, &ParamError{"query", "supply a metric name for the allowed namespaces"}
+		}
+		names := r.Namespaces.List()
+		for i, ns := range names {
+			names[i] = regexp.QuoteMeta(ns)
+		}
+		q += "{namespace=~" + strconv.Quote(strings.Join(names, "|")) + "}"
 	}
 	end := now
 	if a.Time != "" {
@@ -253,7 +266,7 @@ func (r *Reader) Alerts(ctx context.Context, a AlertsArgs) (AlertsResult, error)
 	}
 	out := AlertsResult{Alerts: []Alert{}}
 	for _, al := range data.Alerts {
-		if a.State != "" && al.State != a.State {
+		if (r.restricted && !r.Namespaces[al.Labels["namespace"]]) || (a.State != "" && al.State != a.State) {
 			continue
 		}
 		out.Count++

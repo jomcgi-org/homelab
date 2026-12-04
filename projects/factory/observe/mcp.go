@@ -54,8 +54,14 @@ type Handler struct {
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// Limits gives the only tools an atespace's actors may list and call.
-	// An atespace not in Limits gets every tool. Coders get ci_log only.
-	Limits map[string][]string
+	// An atespace not in Limits gets every tool.
+	Limits          map[string][]string
+	NamespaceLimits map[string]Namespaces
+}
+
+// RepositoryReads gives operational tools and namespace bounds to one repository actor.
+func RepositoryReads(atespace string) ([]string, Namespaces) {
+	return []string{"metrics", "alerts", "rollout_status", "k8s_get", "logs"}, NewNamespaces([]string{atespace, "factory", "argocd", "kargo"})
 }
 
 type request struct {
@@ -199,31 +205,45 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 		out any
 		err error
 	)
+	reader := h.Reader
+	if allowed, limited := h.NamespaceLimits[id.Atespace]; limited {
+		scoped := *reader
+		scoped.restricted = true
+		scoped.Namespaces = Namespaces{}
+		for ns := range allowed {
+			if reader.Namespaces[ns] {
+				scoped.Namespaces[ns] = true
+			}
+		}
+		reader = &scoped
+	}
 	switch p.Name {
 	case "metrics":
 		var a MetricsArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			out, err = h.Reader.Metrics(ctx, a, now())
+			out, err = reader.Metrics(ctx, a, now())
 		}
 	case "alerts":
 		var a AlertsArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			out, err = h.Reader.Alerts(ctx, a)
+			out, err = reader.Alerts(ctx, a)
 		}
 	case "logs":
 		var a LogsArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			out, err = h.Reader.Logs(ctx, a)
+			out, err = reader.Logs(ctx, a)
 		}
 	case "rollout_status":
 		var a RolloutArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			out, err = h.Reader.Rollout(ctx, a)
+			if err = reader.Namespaces.Check(reader.ArgoCDNS); err == nil {
+				out, err = reader.Rollout(ctx, a)
+			}
 		}
 	case "k8s_get":
 		var a GetArgs
 		if err = strictDecode(p.Arguments, &a); err == nil {
-			out, err = h.Reader.K8sGet(ctx, a)
+			out, err = reader.K8sGet(ctx, a)
 		}
 	case "triage":
 		if h.Reader.DB == nil {
@@ -419,6 +439,9 @@ func (h *Handler) tools(atespace string) []Tool {
 		case sqlTool(t.Name) && !h.Reader.sqlOn(atespace):
 		case t.Name == "ci_log" && (h.Reader == nil || h.Reader.CI == nil):
 		default:
+			if _, scoped := h.NamespaceLimits[atespace]; scoped && t.Name == "logs" {
+				t.Description = "Read log counts for a pod or selector. Select container connector in namespace factory to read recognized operational messages. Use since and tail to bound the window. Text search is unavailable."
+			}
 			out = append(out, t)
 		}
 	}

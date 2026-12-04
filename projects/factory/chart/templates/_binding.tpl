@@ -32,16 +32,26 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (list "recall")) }}
 {{- end }}
 {{- $servers = concat $servers ($r.mcpServers | default list) }}
-{{- /* factory-observe admits this atespace for ci_log only (CI_LOG_ATESPACES).
-The server is bound only where observe.yaml renders factory-observe with
-BuildBuddy; otherwise ciLog adds nothing. */}}
-{{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled ($.Values.observe.buildbuddy | default dict).enabled (include "factory.discordToolAtespaces" $ | fromJsonArray) }}
-{{- if and .coder $r.ciLog $observed }}
-{{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" (list "ci_log")) }}
+{{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled (include "factory.discordToolAtespaces" $ | fromJsonArray) }}
+{{- $repoReads := and (ne $r.agent "planner") (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
+{{- $reads := list }}
+{{- if and $observed $repoReads (or .coder (eq $r.agent "reviewer")) }}
+{{- $reads = list "metrics" "alerts" "rollout_status" "k8s_get" "logs" }}
+{{- end }}
+{{- if and $observed .coder $r.ciLog ($.Values.observe.buildbuddy | default dict).enabled }}
+{{- $reads = append $reads "ci_log" }}
+{{- end }}
+{{- if and $reads $repoReads }}
+{{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/repository/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe-repository")) "tools" $reads) }}
+{{- end }}
+{{- if and $reads (not $repoReads) }}
+{{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" $reads) }}
 {{- end }}
 {{- /* factory_sql for every coder, reviewer and planner binding (HOME-1163, templates/_factory_sql.tpl). */}}
+{{- if not $repoReads }}
 {{- with include "factory.factorySQLServer" $ }}
 {{- $servers = append $servers (fromJson .) }}
+{{- end }}
 {{- end }}
 {{- $names := dict }}
 ---
