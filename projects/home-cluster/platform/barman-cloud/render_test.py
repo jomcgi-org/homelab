@@ -37,3 +37,8 @@ def test_render():
     crd = objects["CustomResourceDefinition", "objectstores.barmancloud.cnpg.io"]
     options = crd["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
     assert {"Prune=false", "Delete=false"} <= set(options.split(","))
+    for (kind, name), obj in objects.items():
+        if kind in {"Role", "ClusterRole"}:
+            for rule in obj["rules"]:
+                if {"", "*"} & set(rule.get("apiGroups", [])):
+                    assert not {"secrets", "*"} & set(rule["resources"]), name

@@ -24,3 +24,12 @@ patches:
       - op: replace
         path: /data/SIDECAR_IMAGE
         value: Z2hjci5pby9jbG91ZG5hdGl2ZS1wZy9wbHVnaW4tYmFybWFuLWNsb3VkLXNpZGVjYXJAc2hhMjU2OmM2NjkyNTllMjBlZDFlMTFmYWQ4MjFmNzM1YzM5NmMxOWQ5Mjk5ODVhYTA1Yjk1NDRiMTNlY2M4YjVhMzg2ZDA=
+  - target:
+      kind: ClusterRole
+      name: plugin-barman-cloud
+    patch: |-
+      - op: test
+        path: /rules/0/resources
+        value: [secrets]
+      - op: remove
+        path: /rules/0
