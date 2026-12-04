@@ -64,13 +64,12 @@ kubectl -n factory get service/factory-connector-status \
 On **both** objects, verify that the Argo CD tracking ID names software-factory
 and that the sync options include Prune=false. Verify the signed-in landing page
 loads /api/status. After both Applications reconcile at their new pins and the checks
-pass, use a separate change to restore `automated.prune: true` in the landing Application so Argo CD
+pass, remove the handoff patch from `deploy/kustomization.yaml` so Argo CD
 can resume cleaning up obsolete landing resources. Recheck the signed-in `/api/status`
 after the root Application applies that change.
 
-While pruning is disabled, a pin rollback can leave the disruption budget behind.
-After confirming the rolled-back chart omits it, delete only the factory-landing
-PodDisruptionBudget in namespace factory-landing.
+With automated pruning restored, rolling back to a landing pin that omits the
+disruption budget removes it on sync.
 
 For rollback, pause software-factory auto-sync first. Restore and sync the
 previous landing chart that renders both objects. Verify factory-landing owns

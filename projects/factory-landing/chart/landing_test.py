@@ -159,3 +159,28 @@ def test_private_status_app():
 
     del docs["ResourceQuota"], docs["LimitRange"]
     assert without_annotations(docs) == without_annotations(before)
+
+
+def test_post_handoff_rollback():
+    chart = Path(__file__).parent
+    app = yaml.safe_load((chart.parent / "deploy/application.yaml").read_text())
+    # Chart packaged from 10067ae129b4f72d1ce3695a4f5d11b6a980cb5e, before the budget.
+    result = subprocess.run(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            "factory-landing",
+            str(chart / "testdata/pre-budget.tgz"),
+            "--namespace",
+            "factory-landing",
+            "--set",
+            f"image.digest={DIGEST}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    kinds = {doc["kind"] for doc in yaml.safe_load_all(result.stdout) if doc}
+    assert "Deployment" in kinds
+    assert "PodDisruptionBudget" not in kinds
+    assert app["spec"]["syncPolicy"]["automated"]["prune"] is True

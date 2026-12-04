@@ -29,7 +29,9 @@ py_test(
     name = "landing_test",
     srcs = ["landing_test.py"],
     data = [
+        "testdata/pre-budget.tgz",
         ":chart",
+        "//projects/factory-landing/deploy:application.yaml",
         "@multitool//tools/helm",
     ],
     env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
