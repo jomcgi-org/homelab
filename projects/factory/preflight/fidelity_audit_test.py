@@ -609,7 +609,7 @@ def test_a_model_exception_keeps_the_deterministic_findings(
     assert fidelity_audit.main(same + ["--enforce"]) == 0
 
 
-# The connector spec package before #9361 moved it to tla_spec_tests.
+# The current connector spec targets in the direct form used before #9361.
 DIRECT_FORM = """\
 load("//bazel/tla:defs.bzl", "tlc_test")
 
@@ -655,6 +655,7 @@ tlc_test(
         ("no_cancel_fence", "OneActiveWriter"),
         ("rerender_retry", "RetransmitSameBytes"),
         ("late_send", "OneActiveWriter"),
+        ("skip_resume", "WaitingRunCanResume"),
     ]
 ]
 
@@ -703,7 +704,7 @@ def test_a_move_between_declaration_forms_is_no_finding():
         fidelity_audit.tlc_targets(DIRECT_FORM),
         fidelity_audit.tlc_targets(macro),
     )
-    assert old == new and len(old) == 9
+    assert old == new and len(old) == 10
     assert new["work_item_writer_large_test"]["tags"] == "manual"
     for before, after in (
         (DIRECT_FORM, macro),
