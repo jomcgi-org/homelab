@@ -181,3 +181,11 @@ See `projects/missing` and [020](020-deprecate-context-forge-mcp-gateway.md).
         "a.md:7: missing repository path: projects/missing"
     ]
     assert c.find_relative_links(f"{PREFIX}agents/999-x.md", text) == [REAL]
+
+
+def test_ordered_marker_cannot_interrupt_paragraph(tmp_path):
+    text = "See the notes below.\n2. ~~~\n   See `projects/missing` and [003](003-context-forge.md)."
+    assert c.check_inline_paths("a.md", text, {"projects"}, tmp_path) == [
+        "a.md:3: missing repository path: projects/missing"
+    ]
+    assert c.find_relative_links(REAL, text) == [GONE]

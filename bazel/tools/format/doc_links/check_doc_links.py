@@ -40,24 +40,30 @@ _REL_MD_LINK_RE = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
 # the (since harvested) static-docs-site ADR demonstrated link rewriting with
 # deliberately unresolvable example paths, and flagging those would be wrong.
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| )")
+_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?! )| )")
 
 
 def strip_code_fences(text: str) -> str:
     """Text with fenced code blocks removed, line count preserved for clarity."""
     out = []
     fence = ""
+    paragraph = False
     list_indents = [0]
     for line in text.splitlines():
         content = line.expandtabs(4)
         if content.strip():
             indent = len(content) - len(content.lstrip(" "))
             while list_indents[-1] > indent:
+                paragraph = False
                 list_indents.pop()
                 fence = ""
         content = content[list_indents[-1] :]
         if not fence:
             while item := _LIST_ITEM_RE.match(content):
+                # Only an ordered list starting at one can interrupt prose.
+                if paragraph and item[1] and int(item[1]) != 1:
+                    break
+                paragraph = False
                 list_indents.append(list_indents[-1] + item.end())
                 content = content[item.end() :]
         match = _FENCE_RE.match(content)
@@ -66,9 +72,20 @@ def strip_code_fences(text: str) -> str:
                 fence = ""
             out.append("")
         elif match and (match[1][0] == "~" or "`" not in match[2]):
+            paragraph = False
             fence = match[1]
             out.append("")
         else:
+            # Blank lines, headings and thematic breaks end a paragraph.
+            block_end = re.fullmatch(
+                r" {0,3}(?:#{1,6}(?: +.*)?|=+ *|-+ *|(?:[-] *){3,}|(?:[*] *){3,}|(?:_ *){3,})",
+                content,
+            )
+            paragraph = bool(
+                content.strip()
+                and not block_end
+                and (paragraph or not content.startswith("    "))
+            )
             out.append(line)
     return "\n".join(out)
 
