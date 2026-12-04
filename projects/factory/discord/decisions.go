@@ -3,6 +3,8 @@ package discord
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +42,7 @@ type interaction struct {
 	}
 }
 
-var pickID = regexp.MustCompile(`^pick:([A-Za-z0-9_-]+-[0-9]+):([0-9a-f]{64}):([1-4])$`)
+var pickID = regexp.MustCompile(`^pick:([A-Za-z0-9_-]+-[0-9]+):([1-9][0-9]*):([A-Za-z0-9_-]{43}):([1-4])$`)
 
 func (d *Decisions) Run(ctx context.Context, log *slog.Logger) {
 	seen := map[string]bool{}
@@ -79,10 +81,10 @@ func (d *Decisions) poll(ctx context.Context, seen map[string]bool) error {
 	}
 	var deliveryErr error
 	for _, e := range snapshot.NeedsYou {
-		if len(e.Choices) == 0 {
+		if e.HandoffID <= 0 || len(e.Choices) == 0 {
 			continue
 		}
-		ref := fmt.Sprintf("-# ref %x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%s", e.Key, e.HandoffID, e.ChoiceRevision))))
+		ref := fmt.Sprintf("-# ref %x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d", e.Key, e.HandoffID))))
 		if seen[ref] {
 			continue
 		}
@@ -126,12 +128,16 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 	}
 	reply := NewReply(clipRunes(e.Key+" "+e.Title, 400), "")
 	row := ReplyComponent{Type: 1}
+	revision, err := hex.DecodeString(e.ChoiceRevision)
+	if err != nil || len(revision) != sha256.Size {
+		return fmt.Errorf("invalid revision")
+	}
 	for i, label := range e.Choices {
 		style := 2
 		if i == 0 {
 			style = 1
 		}
-		id := fmt.Sprintf("pick:%s:%s:%d", e.Key, e.ChoiceRevision, i+1)
+		id := fmt.Sprintf("pick:%s:%d:%s:%d", e.Key, e.HandoffID, base64.RawURLEncoding.EncodeToString(revision), i+1)
 		if len(id) > 100 || !pickID.MatchString(id) {
 			return fmt.Errorf("invalid choice identifier")
 		}
@@ -164,10 +170,18 @@ func (d *Decisions) handle(ctx context.Context, t interaction) error {
 	retry := func() error {
 		return d.REST.do(ctx, "POST", "/webhooks/"+t.ApplicationID+"/"+t.Token, map[string]any{"flags": 64, "content": "Could not confirm your decision. Please try again."}, nil)
 	}
-	choice, _ := strconv.Atoi(parts[3])
+	handoff, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil {
+		return err
+	}
+	revision, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil {
+		return err
+	}
+	choice, _ := strconv.Atoi(parts[4])
 	requestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"key": parts[1], "choice": choice})
+	body, _ := json.Marshal(map[string]any{"key": parts[1], "choice": choice, "handoffId": handoff})
 	req, err := http.NewRequestWithContext(requestCtx, "POST", d.Base+"/decide", strings.NewReader(string(body)))
 	if err != nil {
 		return retry()
@@ -177,7 +191,7 @@ func (d *Decisions) handle(ctx context.Context, t interaction) error {
 		return retry()
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("If-Match", strconv.Quote(parts[2]))
+	req.Header.Set("If-Match", strconv.Quote(hex.EncodeToString(revision)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
