@@ -3104,42 +3104,71 @@ const (
 // outboxMaxTries.
 // invariant: FACT-16
 func (e *Engine) flushOutbox(ctx context.Context) error {
-	items, err := e.st.PendingOutbox(ctx, e.cfg.Now(), outboxBatch, os.Getenv("FACTORY_MEMORY_KEY") != "")
+	now := e.cfg.Now()
+	retain := os.Getenv("FACTORY_MEMORY_KEY") != ""
+	depths, err := e.st.DueOutboxDepth(ctx, now, retain)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, it := range items {
-		if err := e.deliver(ctx, it); err != nil {
-			if fatal(err) {
-				return err
-			}
-			if errors.Is(err, itsaplan.ErrBackoff) {
-				now := e.cfg.Now()
-				if saveErr := e.w.Tx(ctx, func(tx *sql.Tx) error {
-					return e.st.OutboxCooldown(ctx, tx, it.ID, clip(err.Error(), maxErrorText), now, now.Add(time.Minute))
-				}); saveErr != nil {
-					return errors.Join(err, saveErr)
+	var after, through int64
+	e.m.OutboxDue.Reset()
+	e.m.OutboxOldest.Reset()
+	for _, d := range depths {
+		through = max(through, d.LastID)
+		e.m.OutboxDue.WithLabelValues(d.Kind).Set(float64(d.Count))
+		e.m.OutboxOldest.WithLabelValues(d.Kind).Set(d.OldestSeconds)
+	}
+	for after < through {
+		items, err := e.st.DueOutboxPage(ctx, now, outboxBatch, retain, after, through)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if len(items) == 0 {
+			break
+		}
+		after = items[len(items)-1].ID
+		for _, it := range items {
+			if it.FirstAttemptPending {
+				var seconds float64
+				err := e.st.DB.QueryRowContext(ctx, `UPDATE outbox SET first_attempt_at=clock_timestamp() WHERE id=$1 AND first_attempt_at IS NULL RETURNING extract(epoch from first_attempt_at-created_at)`, it.ID).Scan(&seconds)
+				if err == nil {
+					e.m.OutboxFirst.WithLabelValues(it.Kind).Observe(seconds)
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					return err
 				}
-			} else if it.Tries+1 >= outboxMaxTries {
-				if aerr := e.abandonItem(ctx, it, err); aerr != nil {
-					if fatal(aerr) {
-						return aerr
+			}
+			if err := e.deliver(ctx, it); err != nil {
+				if fatal(err) {
+					return err
+				}
+				if errors.Is(err, itsaplan.ErrBackoff) {
+					now := e.cfg.Now()
+					if saveErr := e.w.Tx(ctx, func(tx *sql.Tx) error {
+						return e.st.OutboxCooldown(ctx, tx, it.ID, clip(err.Error(), maxErrorText), now, now.Add(time.Minute))
+					}); saveErr != nil {
+						return errors.Join(err, saveErr)
 					}
-					e.log.ErrorContext(ctx, "abandoning outbox item failed", "outbox", it.ID, "kind", it.Kind, "error", aerr)
+				} else if it.Tries+1 >= outboxMaxTries {
+					if aerr := e.abandonItem(ctx, it, err); aerr != nil {
+						if fatal(aerr) {
+							return aerr
+						}
+						e.log.ErrorContext(ctx, "abandoning outbox item failed", "outbox", it.ID, "kind", it.Kind, "error", aerr)
+					}
+				} else {
+					backoff := min(time.Duration(1<<min(it.Tries, 10))*time.Second, 10*time.Minute)
+					now := e.cfg.Now()
+					var since *time.Time
+					if itsaplan.IsUnavailable(err) {
+						since = &now
+					}
+					if saveErr := e.recordOutboxFailure(ctx, it.ID, clip(err.Error(), maxErrorText), now.Add(backoff), since); saveErr != nil {
+						return errors.Join(err, saveErr)
+					}
 				}
-			} else {
-				backoff := min(time.Duration(1<<min(it.Tries, 10))*time.Second, 10*time.Minute)
-				now := e.cfg.Now()
-				var since *time.Time
-				if itsaplan.IsUnavailable(err) {
-					since = &now
-				}
-				if saveErr := e.recordOutboxFailure(ctx, it.ID, clip(err.Error(), maxErrorText), now.Add(backoff), since); saveErr != nil {
-					return errors.Join(err, saveErr)
-				}
+				errs = append(errs, fmt.Errorf("outbox %d: %w", it.ID, err))
 			}
-			errs = append(errs, fmt.Errorf("outbox %d: %w", it.ID, err))
 		}
 	}
 	since, readErr := e.st.PendingOutage(ctx)
