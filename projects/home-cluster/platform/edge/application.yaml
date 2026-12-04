@@ -16,6 +16,9 @@ spec:
     path: projects/home-cluster/platform/edge/chart
     helm:
       releaseName: edge
+      valuesObject:
+        githubHooks:
+          enabled: true
   destination:
     server: https://kubernetes.default.svc
     namespace: edge
