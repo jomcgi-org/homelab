@@ -93,6 +93,10 @@ func summitNames(heading *html.Node) *[]string {
 	if block == nil || (block.Data != "div" && block.Data != "dl") {
 		return nil
 	}
+	return summitBlockNames(block)
+}
+
+func summitBlockNames(block *html.Node) *[]string {
 	names := []string{}
 	none := false
 scan:
@@ -125,6 +129,8 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 	}
 	var links []string
 	var w walk
+	var legacyNames []string
+	hillsEnabled := os.Getenv("HIKES_HILLS_ENABLED") == "true"
 	haveCoords, haveDistance, haveAscent := false, false, false
 	for n := range doc.Descendants() {
 		if n.Type != html.ElementNode {
@@ -184,8 +190,10 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 			}
 		case "dt", "h2":
 			if n.Data == "h2" && strings.EqualFold(content(n), "Summits Climbed") {
-				if os.Getenv("HIKES_HILLS_ENABLED") == "true" && (inside(n, "id", "col") || inside(n, "class", "route-main-col")) {
-					w.SummitNames = summitNames(n)
+				if hillsEnabled && (inside(n, "id", "col") || inside(n, "class", "route-main-col")) {
+					if names := summitNames(n); names != nil {
+						w.SummitNames = names
+					}
 				}
 				continue
 			}
@@ -206,6 +214,17 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 			if n.Data == "h2" && !inside(n.Parent, "class", label) {
 				continue
 			}
+			if hillsEnabled && n.Data == "dt" && w.SummitNames == nil {
+				switch strings.TrimSuffix(strings.TrimSuffix(label, ":"), "s") {
+				case "munro", "munro top", "corbett", "graham", "donald", "summit":
+					if names := summitBlockNames(value); names != nil {
+						if legacyNames == nil {
+							legacyNames = []string{}
+						}
+						legacyNames = append(legacyNames, (*names)...)
+					}
+				}
+			}
 			v := strings.ToLower(content(value))
 			switch {
 			case strings.Contains(label, "distance"):
@@ -222,6 +241,9 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 				w.Duration = hours(v)
 			}
 		}
+	}
+	if w.SummitNames == nil && legacyNames != nil {
+		w.SummitNames = &legacyNames
 	}
 	if level == 3 {
 		var missing missingFields
