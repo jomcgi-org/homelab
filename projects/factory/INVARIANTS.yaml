@@ -53,7 +53,8 @@ invariants:
   statement: The broker writes only its grant Secret and github-git Secrets.
   mechanism:
   - projects/factory/chart/templates/broker-admission.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_admission_test
+  state: live
 - id: FACT-8
   statement: No pod runs as the broker operator ServiceAccount.
   mechanism:
