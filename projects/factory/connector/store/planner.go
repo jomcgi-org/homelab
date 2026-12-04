@@ -17,10 +17,10 @@ func (w *Writer) SyncPlannerSchedules(ctx context.Context, schedules []planner.S
 		for _, s := range schedules {
 			_, err := tx.ExecContext(ctx, `INSERT INTO planner_schedule
 				(name, namespace, ceiling, min_interval, cooldown, per_run, issue_title, instructions, prompt, enabled,
-				 max_per_day, max_per_week, max_delegated_per_day, decay_enabled)
+				 max_per_day, max_per_week, max_delegated_per_day)
 				VALUES ($1, $2, $3, $4::bigint * interval '1 microsecond',
 					$5::bigint * interval '1 microsecond', $6, $7, $8, $9, true,
-					nullif($10, 0), nullif($11, 0), nullif($12, 0), $1 = 'delivery-metrics')
+					nullif($10, 0), nullif($11, 0), nullif($12, 0))
 				ON CONFLICT (name) DO UPDATE SET namespace = EXCLUDED.namespace,
 					ceiling = EXCLUDED.ceiling, min_interval = EXCLUDED.min_interval,
 					cooldown = EXCLUDED.cooldown, per_run = EXCLUDED.per_run,
