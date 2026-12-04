@@ -88,12 +88,16 @@ workloads:
         value: /tmp
       - name: TMPDIR
         value: /tmp
+    # One Chromium checks every page at two widths and both themes. Dev
+    # checks every page (prod only its routes); in the 7 days to 2026-12-04
+    # many dev runs peaked at 1.0-1.5 GiB, and from 08:43Z that day each run
+    # was OOMKilled at 1536Mi, so the sync retried 51 times (ArgoCDAppStuck).
     resources:
       requests:
         cpu: 250m
         memory: 512Mi
       limits:
-        memory: 1536Mi
+        memory: 3Gi
     writablePaths:
       - name: tmp
         mountPath: /tmp
