@@ -567,9 +567,15 @@ def heal_orphan_block_refs(now=None):
     )
     orphaned, settled, live = {}, {}, []
     for node, block in stuck:
-        info = garage(
-            "POST", "GetBlockInfo", {"blockHash": block}, query={"node": node}
-        )["success"][node]
+        info = (
+            garage("POST", "GetBlockInfo", {"blockHash": block}, query={"node": node})
+            .get("success", {})
+            .get(node)
+        )
+        if info is None:
+            # The node answered with an error (it may be restarting): next run.
+            print(f"node {node[:16]}: block {block[:16]} unreadable; skipped")
+            continue
         refs = [v for v in info["versions"] if not v["refDeleted"]]
         if info["refcount"] == 0 or not refs:
             settled.setdefault(node, []).append(block)
