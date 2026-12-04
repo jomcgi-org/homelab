@@ -2147,6 +2147,18 @@ item. The 1Password operator updates the Secret and restarts the exporter
 of result with its HTTP status:
 `kubectl -n <namespace> logs deploy/cloudflare-exporter`.
 
+#### Node readiness and memory or PID pressure
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `NodeNotReady` | Ready is false or unknown for 5 min | Critical |
+| `NodeMemoryPressure` | MemoryPressure is true for 5 min | Warning |
+| `NodePIDPressure` | PIDPressure is true for 5 min | Warning |
+| `NodeMemoryHigh` | The node working set exceeds 90% of machine memory for 30 min | Warning |
+
+While `NodeNotReady` fires, Alertmanager suppresses `NodeMemoryPressure`
+and `NodePIDPressure` notifications for that node.
+
 #### NodeDiskFilling, NodeDiskCritical, NodeDiskPressure and PodsUnschedulable
 
 On 2026-11-23 the kubelet tainted node-1 for disk pressure twice (at 86% and
