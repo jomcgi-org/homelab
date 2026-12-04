@@ -1,3 +1,11 @@
+{{- $argo := index .Values "argo-cd" }}
+{{- $accountEnabled := eq (toString (index $argo.configs.cm "accounts.sync-healer.enabled")) "true" }}
+{{- if or $accountEnabled .Values.healerImage }}
+{{- $image := $argo.server.image | default dict }}
+{{- if not (and $accountEnabled (eq ($image.repository | default "") "ghcr.io/jomcgi-org/homelab/argocd-factory") (regexMatch "@sha256:[0-9a-f]{64}$" ($image.tag | default ""))) }}
+{{- fail "Enabling the healer requires its enabled account and digest-pinned factory argocd-server" }}
+{{- end }}
+{{- end }}
 # Argo CD resolves branch names before it writes the operation. Validate that
 # write atomically against the Application snapshot used for the render.
 apiVersion: admissionregistration.k8s.io/v1
@@ -55,48 +63,4 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
   policyName: argocd-sync-healer
-  validationActions: [Deny]
-
----
-# Termination does not carry the local Argo CD caller to Kubernetes. Apply
-# this check to every argocd-server termination of an enrolled Application.
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: argocd-healer-termination
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["argoproj.io"]
-        apiVersions: ["v1alpha1"]
-        operations: ["UPDATE"]
-        resources: ["applications"]
-  matchConditions:
-    - name: server-termination
-      expression: >-
-        request.namespace == 'argocd' && request.name in ['grafana', 'sync-healer-test'] &&
-        oldObject.spec.project == 'default' &&
-        request.userInfo.username == 'system:serviceaccount:argocd:argocd-server' &&
-        has(oldObject.operation) && has(object.status.operationState) &&
-        object.status.operationState.phase == 'Terminating' &&
-        oldObject.status.operationState.phase != 'Terminating'
-  validations:
-    - expression: >-
-        oldObject.status.operationState.phase == 'Running' &&
-        oldObject.operation == oldObject.status.operationState.operation &&
-        object.operation == oldObject.operation && oldObject.spec == object.spec &&
-        timestamp(oldObject.status.reconciledAt) - timestamp(oldObject.status.operationState.startedAt) >= duration('1h')
-      message: "Termination requires the same Running operation observed for at least one hour."
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: argocd-healer-termination
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-spec:
-  policyName: argocd-healer-termination
   validationActions: [Deny]

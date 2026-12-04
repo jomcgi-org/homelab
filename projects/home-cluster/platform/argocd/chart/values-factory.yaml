@@ -84,6 +84,7 @@ argo-cd:
       # (projects/home-cluster/README.md).
       admin.enabled: "false"
       accounts.sync-healer: apiKey
+      accounts.sync-healer.enabled: "false"
       timeout.reconciliation: "180s"
       # Job health, as ArgoCD's built-in check (Failed is Degraded, Complete
       # is Healthy, Suspended is Suspended, else Progressing), with one

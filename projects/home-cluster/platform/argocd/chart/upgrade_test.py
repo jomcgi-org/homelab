@@ -202,13 +202,8 @@ def test_healer_operation_guards(resources):
         "!has(object.operation.sync.manifests)",
     ):
         assert guard in sync
-    term = policies["argocd-healer-termination"]
-    binding = resources[
-        "ValidatingAdmissionPolicyBinding", "argocd-healer-termination"
-    ]["spec"]
-    assert term["failurePolicy"] == "Fail" and binding["validationActions"] == ["Deny"]
-    assert binding["policyName"] == "argocd-healer-termination"
-    check = term["validations"][0]["expression"]
-    assert "oldObject.operation == oldObject.status.operationState.operation" in check
-    assert "duration('1h')" in check
-    assert "phase == 'Running'" in check
+    assert "argocd-healer-termination" not in policies
+    assert (
+        resources["ConfigMap", "argocd-cm"]["data"]["accounts.sync-healer.enabled"]
+        == "false"
+    )

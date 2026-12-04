@@ -99,13 +99,13 @@ func readSnapshot(path string, a *application) error {
 	return nil
 }
 
-func (d database) save() {
+func (d database) save(path string) {
 	b, err := json.Marshal(d)
 	if err == nil {
-		err = os.WriteFile(stateFile+".tmp", b, 0o600)
+		err = os.WriteFile(path+".tmp", b, 0o600)
 	}
 	if err == nil {
-		err = os.Rename(stateFile+".tmp", stateFile)
+		err = os.Rename(path+".tmp", path)
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -227,7 +227,7 @@ func heal(path, rev string, a application, attempt int) error {
 	return request("POST", path+"/sync", body, nil)
 }
 
-func cycle(d database) error {
+func cycle(d database, pathOnDisk string) error {
 	var response struct {
 		Status string
 		Data   struct {
@@ -281,14 +281,14 @@ func cycle(d database) error {
 		}
 		h.Budgets[rev] = b
 		h.Pending = true
-		d.save()
+		d.save(pathOnDisk)
 		if err := heal(path, rev, a, b.Tries); err != nil {
 			log.Printf("%s attempt %d: %v", name, b.Tries, err)
 			h.Failed++
 		} else {
 			h.Accepted++
 		}
-		d.save()
+		d.save(pathOnDisk)
 	}
 	var out strings.Builder
 	for name, h := range d {
@@ -315,7 +315,7 @@ func cycle(d database) error {
 			fmt.Fprintf(&out, "argocd_healer_outcomes_total{name=%q,outcome=%q} %d\n", name, label, count)
 		}
 	}
-	d.save()
+	d.save(pathOnDisk)
 	fmt.Fprintf(&out, "argocd_healer_last_poll_seconds %d\n", time.Now().Unix())
 	metrics.Store(out.String())
 	return nil
@@ -338,7 +338,7 @@ func main() {
 	})
 	go func() { log.Fatal(http.ListenAndServe(":9091", nil)) }()
 	for {
-		if err := cycle(d); err != nil {
+		if err := cycle(d, stateFile); err != nil {
 			log.Print(err)
 		}
 		time.Sleep(time.Minute)
