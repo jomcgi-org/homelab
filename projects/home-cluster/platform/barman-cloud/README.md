@@ -9,6 +9,8 @@ belongs to each database Cluster. [Upstream installation guide](https://github.c
 The overlay removes the upstream cluster-wide Secret grant. The kubelet supplies
 the plugin configuration and TLS mounts. Add any Secret permissions needed for
 backups in the participating database namespace when integrating that Cluster.
+The plugin can read Roles and RoleBindings cluster-wide. Grant any required
+RBAC writes through a RoleBinding in each participating namespace at opt-in.
 
 ## Upgrade
 

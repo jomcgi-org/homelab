@@ -42,3 +42,8 @@ def test_render():
             for rule in obj["rules"]:
                 if {"", "*"} & set(rule.get("apiGroups", [])):
                     assert not {"secrets", "*"} & set(rule["resources"]), name
+                if kind == "ClusterRole" and {"rbac.authorization.k8s.io", "*"} & set(
+                    rule.get("apiGroups", [])
+                ):
+                    if {"roles", "rolebindings", "*"} & set(rule["resources"]):
+                        assert set(rule["verbs"]) <= {"get", "list", "watch"}, name

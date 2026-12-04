@@ -33,3 +33,9 @@ patches:
         value: [secrets]
       - op: remove
         path: /rules/0
+      - op: test
+        path: /rules/5/resources
+        value: [rolebindings, roles]
+      - op: replace
+        path: /rules/5/verbs
+        value: [get, list, watch]
