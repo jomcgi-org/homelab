@@ -492,6 +492,6 @@ fail fast; a rule every author must follow lives in CI or a git hook.
 
 ## State machines
 
-Register each state machine in [the registry](../../projects/state-machines.json) with its implementation paths, specification and simulation.
+Register each state machine in [the registry](../../projects/state-machines.json) with its implementation paths, specification and simulation; CI and the daily TLA check validate it.
 Link a HOME modeling ticket for any missing artifact.
 When a PR changes a covered path without changing its specification, the reviewer asks whether the model needs updating and treats the question as advisory.
