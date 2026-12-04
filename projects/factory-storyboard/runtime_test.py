@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import sys
 import types
@@ -113,6 +115,56 @@ PROJECT = {
     "labels": LABELS,
     "assignees": [{"userId": "private-user"}],
 }
+
+
+@pytest.mark.parametrize("migrated", [False, True])
+def test_snapshot_reads_installed_delivery_projection(monkeypatch, migrated):
+    monkeypatch.setattr(runtime, "messages_view_ready", lambda cursor: True)
+    monkeypatch.setattr(runtime, "reviews_view_ready", lambda cursor: False)
+    monkeypatch.setattr(runtime, "session_messages", lambda *args: [])
+
+    # Run the publisher SQL against a relation with the installed columns.
+    # SQLite supplies column resolution; adapt the PostgreSQL catalog and
+    # psycopg parameter markers for this in-memory fixture.
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            ATTACH ':memory:' AS public;
+            ATTACH ':memory:' AS pg_catalog;
+            CREATE TABLE public.storyboard_delivery (
+                itsaplan_project, issue_id, issue_key, state, review_rounds,
+                pr_number, merged_at
+            );
+            INSERT INTO public.storyboard_delivery VALUES
+                ('HOME', 4, 'HOME-4', 'done', 0, 10, 'merged');
+            CREATE TABLE pg_catalog.pg_attribute (attrelid, attname, attisdropped);
+        """)
+        if migrated:
+            db.execute("ALTER TABLE public.storyboard_delivery ADD COLUMN reverted_at")
+            db.execute(
+                "INSERT INTO pg_catalog.pg_attribute VALUES (1, 'reverted_at', 0)"
+            )
+        db.create_function("to_regclass", 1, {"public.storyboard_delivery": 1}.get)
+
+        class Cursor(sqlite3.Cursor):
+            def execute(self, sql, params=()):
+                return super().execute(sql.replace("%s", "?"), params)
+
+            def fetchone(self):
+                row = dict(super().fetchone())
+                if "merged_at" in row:
+                    row["merged_at"] = datetime.now(timezone.utc)
+                return row
+
+        docs = runtime.documents(
+            db.cursor(Cursor), "HOME", PROJECT, board((4, 1, [])), no_secrets
+        )
+
+    validate(docs)
+    story, _, issues, _ = docs
+    assert issues["HOME-4"]["state"] == "Shipped"
+    assert story["stats"]["sevenDayMerges"]["value"] == 1
+    assert ("changeFailureRate" in story["stats"]) == migrated
 
 
 def test_private_and_security_issues_never_reach_the_connector(monkeypatch):
