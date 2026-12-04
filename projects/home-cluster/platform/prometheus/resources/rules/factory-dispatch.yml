@@ -31,6 +31,26 @@ groups:
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
           summary: "Runnable factory runs have waited 30 minutes without a successful send."
 
+      # Coders sit idle because nothing is delegated. On 2026-12-04 at 12:32Z,
+      # 0 of 30 coder runs were busy and every claim for an hour came back
+      # empty: each delegated item already had a run (HOME-1634). Fewer than
+      # 8 busy runs (a quarter of the task-agent concurrency) with no
+      # runnable run for 2 h fires. The 20 min windows bridge the sample gap
+      # of a connector rollout.
+      - alert: FactoryNoRunnableWork
+        expr: |
+          max(max_over_time(factory_connector_runnable_runs{job="factory-connector"}[20m])) == 0
+          and on() sum(max by (agent) (max_over_time(factory_connector_busy_runs{job="factory-connector"}[20m]))) < 8
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          action: "Check the delegated Todo items, the admission holds and the planner breakers, then delegate ready Backlog items."
+          graph: 'sum(max by (agent) (factory_connector_busy_runs{job="factory-connector"}))'
+          threshold: "8"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+          summary: "Factory coders have had no runnable work and fewer than 8 busy runs for 2 hours"
+
       # The send wait (intervals.workerWait) holds a send until its pool has a
       # free worker. "timeout" sent after the bound with no worker, and
       # "unknown" sent with no fresh capacity row: either way the send can fail

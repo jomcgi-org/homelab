@@ -7,8 +7,13 @@ groups:
       # With rolling decay (HOME-993) a pilot's breaker closes by itself
       # within a day, so the alert fires only for a breaker open for 24 h.
       # Joe's decision: https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623
+      # A connector rollout leaves the gauge without samples for up to
+      # 16 min. On 2026-12-03 and 12-04, 38 rollouts in 30 h restarted the
+      # 24 h wait each time, so the triage and delivery-metrics breakers
+      # stayed open for over 30 h with the alert still pending (HOME-1634).
+      # The 20 min window bridges those gaps.
       - alert: FactoryPlannerBreakerOpen
-        expr: max by (schedule) (factory_connector_planner_breaker_open{job="factory-connector"}) == 1
+        expr: max by (schedule) (max_over_time(factory_connector_planner_breaker_open{job="factory-connector"}[20m])) == 1
         for: 24h
         keep_firing_for: 15m
         labels:
