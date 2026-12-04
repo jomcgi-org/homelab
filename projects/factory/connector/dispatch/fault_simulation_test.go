@@ -285,8 +285,11 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 			}
 		}
 		if v.work(101).State == store.WorkActive {
-			rounds := v.rounds()
-			if len(rounds) == 0 || rounds[0].State == store.RunClosed {
+			round, err := v.st.LastRound(v.ctx, v.work(101).ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if round == nil || round.State == store.RunClosed {
 				return fmt.Errorf("seed %d waiting on a closed or absent run: %v", seed, trace)
 			}
 			head = fmt.Sprintf("sha-%d-%d", step+2, rng.Intn(10000))
