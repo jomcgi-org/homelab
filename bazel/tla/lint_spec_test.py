@@ -23,6 +23,10 @@ WITNESS = TlcTest(f"{DATA}/jobs_witness.cfg", "fail", "NeverDone", witness=True)
 TESTS = [PASS, BROKEN, WITNESS]
 
 WRITER_BUGS = {
+    "skip_scan": "BusyRunCanAdvance",
+    "skip_wire": "QueuedSendCanWire",
+    "fence_wire": "QueuedSendCanWire",
+    "skip_resume": "BusyRunCanAdvance",
     "close_on_timeout": "ClosedMeansStopped",
     "expiry_without_scan": "ClosedMeansStopped",
     "no_cancel_fence": "OneActiveWriter",

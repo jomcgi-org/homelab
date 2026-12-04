@@ -122,4 +122,15 @@ NoLeaseAfterRelease ==
         /\ lockDepth[s] = 1
         /\ t # s
         /\ connState[t] = "idle"
+
+\* No human gate is modeled. A free session can serve an unconnected owner.
+ReaperCanCheckout ==
+    \A o \in Owners, s \in Sessions :
+        ((\A t \in Sessions : connOwner[t] # o) /\ connState[s] \in {"closed", "idle"}) =>
+            ENABLED Checkout(o, s)
+
+ReaperCanRelease ==
+    \A o \in Owners, s \in Sessions : connOwner[s] = o =>
+        ENABLED (Close(o, s) \/ Unlock(o, s) \/ Discard(o, s))
+
 =============================================================================

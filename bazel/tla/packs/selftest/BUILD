@@ -10,6 +10,13 @@ _PACKS = {
     "GitHubPR": (
         "NoMergeAfterPush",
         [
+            ("clear_all_passes", "FailedRunCanReport"),
+            ("keep_failed_queue", "FailedRunCanReport"),
+            ("skip_failure", "FailedRunCanReport"),
+            ("skip_removal", "QueuedHeadCanBeRemoved"),
+            ("skip_stale_removal", "QueuedHeadCanBeRemoved"),
+            ("skip_auto_approval", "PrCanAdvance"),
+            ("skip_enqueue", "PrCanAdvance"),
             ("approval_binds_latest", "ApprovalNamesItsHead"),
             ("check_binds_latest", "PassNamesItsHead"),
             ("push_clears_hold", "HoldBlocksMerge"),
@@ -19,6 +26,8 @@ _PACKS = {
     "GoSqlAdvisoryLock": (
         "NoLeaseBesideIdleSession",
         [
+            ("skip_checkout", "LockCanCheckout"),
+            ("skip_release", "LockCanRelease"),
             ("bare_close", "IdleConnHoldsNoLock"),
             ("bare_close_stacked", "LockDepthAtMostOne"),
             ("bare_close_unacquirable", "LeaseAcquirableWhenUnowned"),
@@ -27,6 +36,8 @@ _PACKS = {
     "K8sController": (
         "NoSecondGenerationReady",
         [
+            ("skip_create", "CtlCanReconcile"),
+            ("skip_status", "CtlCanReconcile"),
             ("alias_already_exists", "AdoptedIsCurrent"),
             ("delete_without_uid", "AdoptedIsCurrent"),
             ("partial_status", "StatusConsistent"),
@@ -35,6 +46,7 @@ _PACKS = {
     "PostgresTx": (
         "NoDeduplicatedRetry",
         [
+            ("stop_retries", "TxCanAdvance"),
             ("fresh_key_retry", "EffectAtMostOnce"),
             ("rpc_before_commit", "EffectImpliesCommitted"),
             ("split_commit", "CommittedHasJournal"),
@@ -43,6 +55,9 @@ _PACKS = {
     "SubstratePool": (
         "NoGoneChildPruned",
         [
+            ("skip_prune", "PoolCanPrune"),
+            ("skip_create", "PoolCanPrune"),
+            ("skip_list", "PoolCanPrune"),
             ("prune_without_grace", "NoLostChild"),
             ("prune_without_grace_capacity", "CapacityRespected"),
             ("short_grace", "NoLostChild"),

@@ -24,7 +24,7 @@ CONSTANTS
     NoSession,  \* model value: no session recorded or targeted
     Bug         \* "none" or one deliberately broken protocol (README.md)
 
-Bugs == {"none", "close_on_timeout", "expiry_without_scan",
+Bugs == {"none", "skip_scan", "skip_resume", "skip_wire", "fence_wire", "close_on_timeout", "expiry_without_scan",
          "rerender_retry", "no_cancel_fence", "late_send"}
 
 ASSUME Bug \in Bugs
@@ -37,6 +37,7 @@ AttemptStates == {"none", "sending", "ambiguous", "accepted", "closed"}
 RunStates == {"idle", "dispatched", "waiting", "canceling", "closed"}
 
 VARIABLES
+    scans,      \* attempts with a factory task-status lookup in flight
     epoch,      \* writer epoch in Postgres; each takeover increments it
     alive,      \* alive[e]: the process that took epoch e still runs
     sendQ,      \* sendQ[e]: attempts process e committed as issued, not yet on the wire
@@ -53,13 +54,14 @@ VARIABLES
     sentLog,    \* history: every <<attempt, bytes>> put on the wire
     turnLog     \* history: the send that started each task (witness only)
 
-vars == <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text, net,
+vars == <<scans, epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text, net,
           replies, task, taskSess, windowOver, sentLog, turnLog>>
 
 NoAttempt == [state |-> "none", wep |-> 0, sess |-> NoSession, bytes |-> 0,
               refused |-> FALSE]
 
 TypeOK ==
+    /\ scans \subseteq Attempts
     /\ epoch \in Epochs
     /\ alive \in [Epochs -> BOOLEAN]
     /\ sendQ \in [Epochs -> SUBSET Attempts]
@@ -78,6 +80,7 @@ TypeOK ==
     /\ \A t \in turnLog : t.id \in Attempts /\ t.ep \in Epochs /\ t.afterClose \in BOOLEAN
 
 Init ==
+    /\ scans = {}
     /\ epoch = 1
     /\ alive = [e \in Epochs |-> e = 1]
     /\ sendQ = [e \in Epochs |-> {}]
@@ -132,7 +135,7 @@ SupersededClosed(a) ==
 
 \* The witness record of a task that message m started: the epoch of the
 \* process that sent m, and whether the superseded run had closed by then.
-TurnOf(m) == [id |-> m.id, ep |-> m.to, afterClose |-> m.afterClose]
+TurnOf(m) == [id |-> m.id, ep |-> IF m.to = 0 THEN MaxEpoch ELSE m.to, afterClose |-> m.afterClose]
 
 \* A closed attempt stops recording a session; a finished turn keeps it.
 SessionAfterClose(a) ==
@@ -160,14 +163,27 @@ Claim(e, r) ==
     /\ UNCHANGED <<epoch, alive, sendQ, wiSession, att, text, net, replies,
                    task, taskSess, windowOver, sentLog, turnLog>>
 
+AttemptBudgetAvailable(r) ==
+    /\ Cardinality(Recorded(r)) < MaxSeq
+    /\ Cardinality({a \in Attempts : att[a].state # "none"}) < MaxAttempts
+
+\* End the bounded run once its last attempt is closed.
+CompleteRun(e, r) ==
+    /\ Fenced(e)
+    /\ runState[r] = "dispatched"
+    /\ OpenOf(r) = {}
+    /\ ~AttemptBudgetAvailable(r)
+    /\ runState' = [runState EXCEPT ![r] = "closed"]
+    /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, att, text,
+                   net, replies, task, taskSess, windowOver, sentLog, turnLog>>
+
 \* recordNext: record the next attempt, message ID and bytes before any send.
 \* It continues in the recorded session, or opens a new one.
 RecordNext(e, r) ==
     /\ Fenced(e)
     /\ runState[r] = "dispatched"
     /\ OpenOf(r) = {}
-    /\ Cardinality(Recorded(r)) < MaxSeq
-    /\ Cardinality({a \in Attempts : att[a].state # "none"}) < MaxAttempts
+    /\ AttemptBudgetAvailable(r)
     /\ LET a == <<r, Cardinality(Recorded(r)) + 1>>
        IN att' = [att EXCEPT ![a] = [state |-> "sending", wep |-> wiEpoch,
                                      sess |-> wiSession, bytes |-> text,
@@ -195,6 +211,8 @@ Issue(e, a) ==
 \* can still be inside this call. It can also stall (GC, a paused pod)
 \* for any time before the request leaves; SendDeadline bounds that.
 Wire(e, a) ==
+    /\ Bug # "skip_wire"
+    /\ (Bug # "fence_wire" \/ e = epoch)
     /\ alive[e]
     /\ a \in sendQ[e]
     /\ LET bytes == IF Bug = "rerender_retry" /\ att[a].refused
@@ -261,6 +279,7 @@ ConfirmCancel(e, r) ==
 
 \* A waiting run continues once no cancellation is pending.
 Resume(e, r) ==
+    /\ Bug # "skip_resume"
     /\ Fenced(e)
     /\ runState[r] = "waiting"
     /\ ~Canceling
@@ -358,6 +377,18 @@ Takeover ==
     /\ UNCHANGED <<sendQ, wiEpoch, wiSession, runState, att, text, net,
                    replies, task, taskSess, windowOver, sentLog, turnLog>>
 
+\* Reuse the final epoch slot only after its owner has exited. Outstanding
+\* RPCs can still reach kagent. Their replies belong to the dead process
+\* (destination 0), so the replacement cannot consume them.
+RestartFinalWriter ==
+    /\ epoch = MaxEpoch
+    /\ ~alive[epoch]
+    /\ alive' = [alive EXCEPT ![epoch] = TRUE]
+    /\ replies' = {rep \in replies : rep.to # epoch}
+    /\ net' = {IF m.to = epoch THEN [m EXCEPT !.to = 0] ELSE m : m \in net}
+    /\ UNCHANGED <<epoch, sendQ, wiEpoch, wiSession, runState, att, text,
+                   task, taskSess, windowOver, sentLog, turnLog>>
+
 \* A process exits and loses its memory.
 Crash(e) ==
     /\ alive[e]
@@ -373,9 +404,36 @@ EditIssue ==
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
                    net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
-Next ==
+\* While kagent is working, or an ambiguous send is inside its dispatch
+\* window, the connector can query task status. Separate starting the read
+\* from consuming an unchanged observation. Once definitive evidence is
+\* available the invariant requires the writer to act on it.
+AwaitingEvidence(a) ==
+    \/ att[a].state = "accepted" /\ task[a] = "working"
+    \/ att[a].state = "ambiguous" /\ task[a] = "none" /\ ~windowOver[a] /\ ~Queued(a)
+
+StartScan(a) ==
+    /\ Bug # "skip_scan"
+    /\ Fenced(epoch)
+    /\ AwaitingEvidence(a)
+    /\ a \notin scans
+    /\ scans' = scans \cup {a}
+    /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text,
+                   net, replies, task, taskSess, windowOver, sentLog, turnLog>>
+
+ReadScan(a) ==
+    /\ Fenced(epoch)
+    /\ AwaitingEvidence(a)
+    /\ a \in scans
+    /\ scans' = scans \ {a}
+    /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text,
+                   net, replies, task, taskSess, windowOver, sentLog, turnLog>>
+
+ScanTask(a) == StartScan(a) \/ ReadScan(a)
+
+ProtocolNext ==
     \/ \E e \in Epochs :
-          \/ \E r \in Runs : Claim(e, r) \/ RecordNext(e, r) \/ ConfirmCancel(e, r) \/ Resume(e, r)
+          \/ \E r \in Runs : Claim(e, r) \/ RecordNext(e, r) \/ CompleteRun(e, r) \/ ConfirmCancel(e, r) \/ Resume(e, r)
           \/ \E a \in Attempts : Issue(e, a) \/ Wire(e, a) \/ Reconcile(e, a) \/ CloseAttempt(e, a)
           \/ \E rep \in replies : HandleReply(e, rep)
           \/ Crash(e)
@@ -383,7 +441,12 @@ Next ==
     \/ \E a \in Attempts : Finish(a) \/ SendDeadline(a) \/ WindowElapse(a)
     \/ \E rep \in replies : LoseReply(rep)
     \/ Takeover
+    \/ RestartFinalWriter
     \/ EditIssue
+
+Next ==
+    \/ ProtocolNext /\ scans' = {a \in scans : att'[a] = att[a] /\ epoch' = epoch /\ alive'[epoch]}
+    \/ \E a \in Attempts : ScanTask(a)
 
 Spec == Init /\ [][Next]_vars
 
@@ -396,7 +459,7 @@ Symmetry == Permutations(Runs) \cup Permutations(Sessions)
 \* changes any action, so the view is sound for the invariants below,
 \* which never read them.
 SafetyView ==
-    <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text,
+    <<scans, epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text,
       {[id |-> m.id, bytes |-> m.bytes, sess |-> m.sess, to |-> m.to] : m \in net},
       replies, task, taskSess, windowOver, sentLog>>
 
@@ -426,4 +489,33 @@ ClosedMeansStopped ==
 \* of the last epoch sent it) and the superseded run's close.
 NoReassignedTurnAfterTakeover ==
     ~ \E t \in turnLog : t.ep = MaxEpoch /\ t.afterClose
+
+ObserveAttempt(a) ==
+    \/ ScanTask(a)
+    \/ Reconcile(epoch, a)
+    \/ \E e \in Epochs : Wire(e, a)
+
+CancelStep(r) ==
+    \/ ConfirmCancel(epoch, r)
+    \/ \E a \in OpenOf(r) :
+           ObserveAttempt(a)
+
+DispatchStep(r) ==
+    \/ RecordNext(epoch, r)
+    \/ CompleteRun(epoch, r)
+    \/ \E a \in OpenOf(r) :
+           Issue(epoch, a) \/ CloseAttempt(epoch, a) \/ ObserveAttempt(a)
+
+QueuedSendCanWire ==
+    \A e \in Epochs : alive[e] => \A a \in sendQ[e] : ENABLED Wire(e, a)
+
+BusyRunCanAdvance ==
+    \A r \in Runs : Busy(r) =>
+        IF ~alive[epoch] THEN ENABLED (Takeover \/ RestartFinalWriter)
+        ELSE IF runState[r] = "dispatched" THEN ENABLED DispatchStep(r)
+        ELSE IF runState[r] = "canceling" THEN ENABLED CancelStep(r)
+        ELSE IF Canceling THEN
+            ENABLED (\E q \in Runs : runState[q] = "canceling" /\ CancelStep(q))
+        ELSE ENABLED Resume(epoch, r)
+
 =============================================================================
