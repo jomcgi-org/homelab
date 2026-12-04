@@ -199,7 +199,9 @@ snapshot makes it `stale`; a value equal to the snapshot's is refused. `grant_ro
 same way: the connector reads the work item, the PR, its head review check
 and `pr-checks` again, and acts only when the table's preconditions hold
 ([Joe, 2026-12-01](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328)).
-Removing an op from the schedule's `applyActions` stops new writes. Pending rows reconcile against tracker receipts. An explicit empty list observes all five board ops. For HOME triage schedules without this field, only set_priority in the reviewed actions list enables a board write. Every other op stays observed; reviewed values turn on
+A board write requires the op in both the schedule's `actions` and `applyActions`.
+Removing it from either list puts pending actions into receipt-only reconciliation.
+An omitted or empty `applyActions` observes all five board ops. Reviewed values enable
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
 `stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,

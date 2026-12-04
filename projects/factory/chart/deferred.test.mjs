@@ -205,3 +205,17 @@ test("split partitions cover exactly the parent items and keep continuations", (
   for (const groups of [[[1], [1]], [[1], [3]], [[1], []], [[1, 2]]])
     assert.equal(splitDescriptions(parent, groups), undefined);
 });
+
+test("split preserves code and markup around a real checklist", () => {
+  const prefix =
+    "<summary>Goal</summary>\n~~~md\n## Done when\n- example\n~~~\n**Done when:**";
+  const one = "  - Check <code>one</code>\n    ~~~\n    - sample\n    ~~~";
+  const two = "  - Two.";
+  const suffix = "## Notes\n<!-- archived example\n## Done when\n-->";
+  const parent = [prefix, one, two, suffix].join("\n");
+  assert.deepEqual(
+    splitDescriptions(parent, [[2], [1]])?.descriptions,
+    [two, one].map((item) => [prefix, item, suffix].join("\n")),
+  );
+  assert.equal(splitDescriptions(parent, [[1], [2, 3]]), undefined);
+});

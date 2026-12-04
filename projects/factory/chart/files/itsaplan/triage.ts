@@ -1,15 +1,39 @@
-export function hasDoneWhen(description: string) {
+// Keep original lines for child descriptions, but ignore literal blocks when
+// looking for Markdown headings and list markers.
+function literalLines(lines: string[]) {
   let fence = "";
-  let heading = false;
-  for (const line of description.split(/\r?\n/)) {
+  let htmlEnd = "";
+  return lines.map((line) => {
+    if (htmlEnd) {
+      if (line.toLowerCase().includes(htmlEnd)) htmlEnd = "";
+      return true;
+    }
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (marker && marker[1].startsWith(fence) && !marker[2].trim())
         fence = "";
-      continue;
+      return true;
     }
     if (marker) {
       fence = marker[1];
+      return true;
+    }
+    const html = /^\s*<(pre|script|style|textarea)\b/i.exec(line);
+    if (html || /^\s*<!--/.test(line)) {
+      const close = html ? "</" + html[1].toLowerCase() + ">" : "-->";
+      if (!line.toLowerCase().includes(close)) htmlEnd = close;
+      return true;
+    }
+    return false;
+  });
+}
+
+export function hasDoneWhen(description: string) {
+  const lines = description.split(/\r?\n/);
+  const literal = literalLines(lines);
+  let heading = false;
+  for (const [i, line] of lines.entries()) {
+    if (literal[i]) {
       heading = false;
       continue;
     }
@@ -23,21 +47,35 @@ export function hasDoneWhen(description: string) {
 // A partition contains only 1-based item numbers. All child text is sliced
 // from the authenticated parent description, including continuation lines.
 export function splitDescriptions(description: string, partition: number[][]) {
-  if (/```|~~~|<\/?[a-z!]/i.test(description)) return;
   const lines = description.split(/\r?\n/);
+  const literal = literalLines(lines);
   const headings = lines.flatMap((line, i) =>
-    /^(?:#{1,6} +)?(?:\*\*)?Done when(?:\*\*)?:?\s*$/i.test(line) ? [i] : [],
+    !literal[i] &&
+    /^ {0,3}(?:#{1,6} +)?(?:\*\*)?Done when:?(?:\*\*)?:?\s*$/i.test(line)
+      ? [i]
+      : [],
   );
   if (headings.length !== 1 || partition.length < 2) return;
-  const start = headings[0] + 1;
-  let end = start;
+  let end = headings[0] + 1;
+  let start = end;
   const items: string[][] = [];
-  while (end < lines.length && !/^#{1,6} /.test(lines[end])) {
-    const line = lines[end++];
-    if (/^(?:[-*+] |\d+[.)] )\S/.test(line)) items.push([line]);
-    else if (items.length && (/^\s/.test(line) || !line))
+  let indent: number | undefined;
+  while (end < lines.length) {
+    const line = lines[end];
+    if (!literal[end] && /^ {0,3}#{1,6} /.test(line)) break;
+    const bullet =
+      !literal[end] && /^( {0,3})(?:[-*+] |\d+[.)] )\s*\S/.exec(line);
+    if (bullet && (indent === undefined || bullet[1].length === indent)) {
+      if (indent === undefined) start = end;
+      indent = bullet[1].length;
+      items.push([line]);
+    } else if (items.length && (literal[end] || /^\s/.test(line) || !line)) {
       items[items.length - 1].push(line);
-    else if (line.trim()) return;
+    } else if (items.length) {
+      if (!lines[end - 1].trim()) break;
+      items[items.length - 1].push(line);
+    }
+    end++;
   }
   const used = new Set<number>();
   const results: string[] = [];

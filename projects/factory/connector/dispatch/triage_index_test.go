@@ -249,7 +249,7 @@ func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.e.Release()
-	v.cfg.PlannerSchedules[0].ApplyActions = nil
+	v.cfg.PlannerSchedules[0].Actions = []string{"index"}
 	v.e = v.engine("move-disabled")
 	// The second action has no receipt and would now pass its column check.
 	v.its.issues[2].ColumnID = 1

@@ -823,11 +823,13 @@ func (e *Engine) scheduleActions(name string) []string {
 func (e *Engine) scheduleApplyActions(name string) []string {
 	for _, s := range e.cfg.PlannerSchedules {
 		if s.Name == name {
-			// Legacy HOME triage values enabled priority through actions alone.
-			if s.ApplyActions == nil && name == "triage" && s.Namespace == "homelab:factory" && slices.Contains(s.Actions, "set_priority") {
-				return []string{"set_priority"}
+			var allowed []string
+			for _, op := range s.ApplyActions {
+				if slices.Contains(s.Actions, op) {
+					allowed = append(allowed, op)
+				}
 			}
-			return s.ApplyActions
+			return allowed
 		}
 	}
 	return nil

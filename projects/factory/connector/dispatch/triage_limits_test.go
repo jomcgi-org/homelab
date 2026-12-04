@@ -81,14 +81,14 @@ func TestLegacyHomePrioritySchedule(t *testing.T) {
 	s.Name, s.Namespace = "triage", "homelab:factory"
 	s.Actions = []string{"set_priority", "move"}
 	s.ApplyActions = nil
-	if got := e.scheduleApplyActions("triage"); len(got) != 1 || got[0] != "set_priority" {
+	if got := e.scheduleApplyActions("triage"); len(got) != 0 {
 		t.Fatalf("legacy writes: %v", got)
 	}
 	s.ApplyActions = []string{}
 	if len(e.scheduleApplyActions("triage")) != 0 {
 		t.Fatal("empty list enabled writes")
 	}
-	s.ApplyActions = nil
+	s.ApplyActions = []string{"set_priority"}
 	s.Actions = []string{"move"}
 	if len(e.scheduleApplyActions("triage")) != 0 {
 		t.Fatal("removed priority enabled writes")
