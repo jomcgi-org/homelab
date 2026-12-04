@@ -37,3 +37,18 @@ spec:
               labelName: phase
               path: [status, operationState, phase]
               list: [Running, Terminating, Failed, Error, Succeeded]
+    - groupVersionKind:
+        group: postgresql.cnpg.io
+        version: v1
+        kind: Cluster
+      metricNamePrefix: cnpg_cluster
+      labelsFromPath:
+        cluster: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: created_timestamp_seconds
+          help: Creation time of the CNPG Cluster in Unix seconds.
+          each:
+            type: Gauge
+            gauge:
+              path: [metadata, creationTimestamp]

@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: factory-monitoring-query
+  annotations:
+    config.kubernetes.io/local-config: "true"
+data:
+  query: |
+    pg_wal_senders:
+      primary: true
+      query: |
+        SELECT count(*) FILTER (WHERE state = 'streaming') AS streaming
+        FROM pg_catalog.pg_stat_replication
+      metrics:
+        - streaming:
+            usage: GAUGE
+            description: WAL senders currently in streaming state
