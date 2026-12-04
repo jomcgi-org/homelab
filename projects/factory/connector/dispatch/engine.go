@@ -2505,15 +2505,20 @@ func (e *Engine) engineeringFailure(ctx context.Context, r *store.Run, wi *store
 // no session and only fails the attempt.
 func (e *Engine) refusedFailure(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
 	if a.ContextID != "" && wi.SessionID == a.ContextID && wi.Epoch == a.WorkItemEpoch {
+		var dropped bool
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			return e.st.DropSession(ctx, tx, wi.ID, a.ContextID)
+			var err error
+			dropped, err = e.st.DropSession(ctx, tx, wi.ID, a.ContextID)
+			return err
 		}); err != nil {
 			return err
 		}
 		wi.SessionID = ""
-		e.m.SessionRecoveries.WithLabelValues("replace").Inc()
-		e.log.WarnContext(ctx, "dropped a session that refused every send; the retry opens a fresh one", "run", r.ID,
-			"attempt", a.Seq, "context_id", a.ContextID, "issues", a.Issues)
+		if dropped {
+			e.m.SessionRecoveries.WithLabelValues("replace").Inc()
+			e.log.WarnContext(ctx, "dropped a session that refused every send; the retry opens a fresh one", "run", r.ID,
+				"attempt", a.Seq, "context_id", a.ContextID, "issues", a.Issues)
+		}
 	}
 	return e.engineeringFailure(ctx, r, wi, a, "kagent definitively refused every send")
 }

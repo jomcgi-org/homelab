@@ -152,7 +152,7 @@ tests:
         alertname: FactoryUnresolvedPRCreate
         exp_alerts: []
 
-  # Refused force deletes: 1 a minute from 10m. The 30 min increase reaches
+  # Refused force deletes: 1 a minute from 11m. The 30 min increase reaches
   # 3 at 13m; with for: 15m the alert fires at 28m.
   - interval: 1m
     input_series:
