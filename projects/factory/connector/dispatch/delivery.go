@@ -1053,9 +1053,6 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	checks, err := e.gh.CheckRuns(ctx, repo, d.HeadSHA)
 	if err == nil {
 		e.recordVerdict(ctx, b, pr, d.HeadSHA, checks)
-		if _, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET review_wait=$4 WHERE id=$1 AND head_sha=$2 AND node_id=$3`, pr.ID, d.HeadSHA, pr.NodeID, currentReviewWait(&b.Review, d, checks)); err != nil {
-			return err
-		}
 		var acted bool
 		if acted, err = e.capOutcome(ctx, wi, b, pr, d, checks); err != nil || acted {
 			if errors.Is(err, store.ErrNotReview) {
@@ -1074,8 +1071,8 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if err != nil {
 		return err
 	}
-	_, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET ci_failing=$3 WHERE id=$1 AND head_sha=$2 AND node_id=$4`,
-		pr.ID, d.HeadSHA, requiredCIFailing(&b.Review, d.HeadSHA, checks, statuses), pr.NodeID)
+	_, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET ci_failing=$3, review_wait=$5 WHERE id=$1 AND head_sha=$2 AND node_id=$4`,
+		pr.ID, d.HeadSHA, requiredCIFailing(&b.Review, d.HeadSHA, checks, statuses), pr.NodeID, currentReviewWait(&b.Review, d, checks, statuses))
 	if err != nil {
 		return err
 	}
@@ -2135,11 +2132,25 @@ func humanReviewWait(p *ReviewPolicy, d *github.PullRequestDetail) string {
 	return ""
 }
 
-func currentReviewWait(p *ReviewPolicy, d *github.PullRequestDetail, checks []github.CheckRun) string {
+func currentReviewWait(p *ReviewPolicy, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) string {
 	human := humanReviewWait(p, d)
 	want := p.ReviewerCheck
 	if want == nil {
 		return human
+	}
+	if want.StatusCreator != "" {
+		for _, status := range statuses { // newest first
+			if status.Context != want.Name || status.SHA != d.HeadSHA || !strings.EqualFold(status.Creator, want.StatusCreator) {
+				continue
+			}
+			switch status.State {
+			case "error", "failure":
+				return "review_failing"
+			case "success":
+				return human
+			}
+			break
+		}
 	}
 	var latest *github.CheckRun
 	for i := range checks {
