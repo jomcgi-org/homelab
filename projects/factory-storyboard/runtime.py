@@ -365,15 +365,24 @@ def main():
         return
     s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
     now = datetime.now(timezone.utc)
-    accepted = None
     if url := os.environ.get("STORYBOARD_AGENT_URL"):
-        accepted = narrative.refresh(
+        state_store = boto3.client(
+            "s3",
+            endpoint_url=os.environ["NARRATIVE_AWS_ENDPOINT_URL"],
+            region_name=os.environ["NARRATIVE_AWS_REGION"],
+            aws_access_key_id=os.environ["NARRATIVE_AWS_ACCESS_KEY_ID"],
+            aws_secret_access_key=os.environ["NARRATIVE_AWS_SECRET_ACCESS_KEY"],
+        )
+        narrative.refresh(
             s3,
             os.environ["BUCKET"],
+            state_store,
+            os.environ["NARRATIVE_BUCKET"],
             now,
             docs[0],
             docs[1],
             lambda facts: narrative.invoke(url, facts, now.isoformat()),
+            gitleaks,
         )
     publish(
         s3,
@@ -381,9 +390,6 @@ def main():
         now,
         *docs,
     )
-
-    if accepted:
-        narrative.record_publication(s3, os.environ["BUCKET"], accepted)
 
 
 if __name__ == "__main__":

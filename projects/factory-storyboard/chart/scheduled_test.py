@@ -148,6 +148,19 @@ def test_narrative_agent():
         "--set-string",
         "narrative.relayURL=https://relay.example",
     )
+    state_secret = "factory-storyboard-storyboard-state-s3"
+    assert any(
+        d["kind"] == "ConfigMap"
+        and d.get("data", {}).get("bucket") == "storyboard-state"
+        and d["data"]["secretName"] == state_secret
+        and d["data"]["access"] == "readwrite"
+        for d in enabled
+    )
+    (job,) = [d for d in enabled if d["kind"] == "CronJob"]
+    container = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+    assert {"prefix": "NARRATIVE_", "secretRef": {"name": state_secret}} in container[
+        "envFrom"
+    ]
     policies = {
         d["metadata"]["name"]: d["spec"]
         for d in enabled

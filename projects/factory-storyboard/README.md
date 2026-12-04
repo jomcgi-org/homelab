@@ -297,9 +297,11 @@ checks the dedicated audience and the publisher service account. The connector
 quotes the facts in a new SendMessage to the storyboard Agent, which uses the
 broker model relay. Deploy the updated connector before enabling generation.
 The scheduled writer records the input digest and attempt time in
-`narrative-attempt.json` before dispatch. It waits at least one hour between attempts. Failed inputs can retry after
-the cooldown. Once the snapshot commits, the writer records the successful
-input digest in `narrative-published.json` and skips it while inputs stay unchanged. A valid answer supplies the headline and paragraphs for the story
+`narrative-attempt.json` in the private Garage bucket `storyboard-state` before dispatch.
+The enabled chart declares its read-write Garage claim. The publisher needs the
+claim credential before its first generated story. Each attempt
+requires changed facts and at least one hour since the previous attempt.
+The writer secret-scans candidate prose before accepting it. A valid answer supplies the headline and paragraphs for the story
 and each project. The headline limit is 120 characters. Each section allows
 one to four paragraphs of up to 400 characters. Numbers require known
 `{{stat:key}}` references. Issue identifiers, links and markup are excluded.

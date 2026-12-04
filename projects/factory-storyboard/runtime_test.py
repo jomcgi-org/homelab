@@ -571,7 +571,9 @@ def test_generated_prose_survives_invalid_update(bad):
 
     class Store:
         exceptions = types.SimpleNamespace(NoSuchKey=KeyError)
-        data = {}
+
+        def __init__(self):
+            self.data = {}
 
         def get_object(self, Bucket, Key):
             return {"Body": BytesIO(self.data[Key])}
@@ -583,6 +585,7 @@ def test_generated_prose_survives_invalid_update(bad):
             return types.SimpleNamespace(paginate=lambda **kwargs: [])
 
     store = Store()
+    state = Store()
     answer = dict(
         headline="Shipped {{stat:merged}}",
         narrative=["Delivery advanced."],
@@ -600,12 +603,12 @@ def test_generated_prose_survives_invalid_update(bad):
         )
         goals = {"home": dict(chapter=[])}
         now = FINISHED + timedelta(hours=hours)
-        accepted = runtime.narrative.refresh(
-            store, "bucket", now, story, goals, response
+        runtime.narrative.refresh(
+            store, "bucket", state, "private", now, story, goals, response, secret_scan
         )
-        runtime.publish(store, "bucket", now, story, goals, {}, {}, scan=no_secrets)
-        if accepted:
-            runtime.narrative.record_publication(store, "bucket", accepted)
+        runtime.publish(store, "bucket", now, story, goals, {}, {}, scan=secret_scan)
+        assert "narrative-attempt.json" not in store.data
+        assert "narrative-attempt.json" in state.data
         manifest = json.loads(store.data["manifest.json"])
         assert manifest["generatedAt"] == now.isoformat(timespec="seconds").replace(
             "+00:00", "Z"
@@ -625,9 +628,11 @@ def test_generated_prose_survives_invalid_update(bad):
     cycle(2, 2, lambda facts: dict(answer, chapters={"home": [bad]}))
     cycle(3, None, lambda facts: dict(answer, headline="Invalid 3"))
     cycle(3.5, None, lambda facts: pytest.fail("retried before cooldown"))
+    cycle(4, None, lambda facts: pytest.fail("retried unchanged rejected input"))
+    cycle(5, 3, lambda facts: dict(answer, headline="SECRET"))
     answer["headline"] = "Delivery resumed"
-    cycle(4, None, lambda facts: answer)
-    cycle(5, None, lambda facts: pytest.fail("retried published facts"))
+    cycle(6, 4, lambda facts: answer)
+    cycle(7, 4, lambda facts: pytest.fail("retried published facts"))
 
 
 @pytest.mark.parametrize("source", ["message", "status", "history", "artifacts"])

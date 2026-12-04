@@ -82,15 +82,15 @@ def answer_text(result):
     )
 
 
-def refresh(s3, bucket, now, story, goals, call):
-    def read(key):
+def refresh(s3, bucket, state_store, state_bucket, now, story, goals, call, scan):
+    def read(store, source, key):
         try:
-            return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
-        except s3.exceptions.NoSuchKey:
+            return json.loads(store.get_object(Bucket=source, Key=key)["Body"].read())
+        except store.exceptions.NoSuchKey:
             return None
 
-    manifest = read("manifest.json")
-    previous = read(manifest["story"]) if manifest else None
+    manifest = read(s3, bucket, "manifest.json")
+    previous = read(s3, bucket, manifest["story"]) if manifest else None
     facts = dict(
         stats=story["stats"],
         projects=[
@@ -101,23 +101,22 @@ def refresh(s3, bucket, now, story, goals, call):
     )
     digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     key = "narrative-attempt.json"
-    state = read(key)
-    published = (
-        read("narrative-published.json") if previous and previous["narrative"] else None
-    )
-    accepted = None
+    state = read(state_store, state_bucket, key)
     answer = None
-    if digest != published and (not state or now.timestamp() - state["at"] >= 3600):
-        s3.put_object(
-            Bucket=bucket,
+    if not state or (
+        digest != state["digest"] and now.timestamp() - state["at"] >= 3600
+    ):
+        state_store.put_object(
+            Bucket=state_bucket,
             Key=key,
             Body=json.dumps(dict(at=now.timestamp(), digest=digest)).encode(),
         )
         try:
             candidate = call(facts)
             validate(candidate, story["stats"], goals)
+            if scan([json.dumps(candidate, ensure_ascii=False).encode()]):
+                raise ValueError("secret detected in generated prose")
             answer = candidate
-            accepted = digest
         except (
             ValueError,
             TypeError,
@@ -142,10 +141,3 @@ def refresh(s3, bucket, now, story, goals, call):
         for goal in story["goals"]:
             chapter = answer["chapters"].get(goal["goalId"], [])
             goal["chapter"] = goals[goal["goalId"]]["chapter"] = chapter
-    return accepted
-
-
-def record_publication(s3, bucket, digest):
-    s3.put_object(
-        Bucket=bucket, Key="narrative-published.json", Body=json.dumps(digest).encode()
-    )

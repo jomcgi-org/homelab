@@ -553,8 +553,7 @@ func run(log *slog.Logger) error {
 		decision.Projects = append(decision.Projects, b.ItsaplanProject)
 	}
 	statusMux := http.NewServeMux()
-	storyReviewer := auth.Reviewer{Client: kube, Audience: "factory-storyboard-narrative"}
-	statusMux.Handle("POST /storyboard/narrative", storyReviewer.Require([]string{"system:serviceaccount:factory:factory-storyboard"}, storyboardNarrative(cfg.KagentURL, tokens, beginAttempt)))
+	registerStoryboardRoute(statusMux, kube, storyboardNarrative(cfg.KagentURL, tokens, beginAttempt))
 	statusMux.Handle("/status", statusHandler)
 	statusMux.Handle("POST /decide", decisionAccess(kube, decision))
 	statusServer := &http.Server{
@@ -798,6 +797,11 @@ func storyboardNarrative(base string, tokens *kagent.TokenSource, begin func(con
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.Copy(w, io.LimitReader(res.Body, 131073))
 	}
+}
+
+func registerStoryboardRoute(mux *http.ServeMux, kube kubernetes.Interface, dispatch http.Handler) {
+	reviewer := auth.Reviewer{Client: kube, Audience: "factory-storyboard-narrative"}
+	mux.Handle("POST /storyboard/narrative", reviewer.Require([]string{"system:serviceaccount:factory:factory-storyboard"}, dispatch))
 }
 
 func decisionAccess(kube kubernetes.Interface, handler http.Handler) http.Handler {
