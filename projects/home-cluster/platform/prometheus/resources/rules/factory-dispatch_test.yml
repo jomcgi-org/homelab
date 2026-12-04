@@ -151,3 +151,45 @@ tests:
       - eval_time: 18m
         alertname: FactoryUnresolvedPRCreate
         exp_alerts: []
+
+  # Refused force deletes: 1 a minute from 10m. The 30 min increase reaches
+  # 3 at 13m; with for: 15m the alert fires at 28m.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_stuck_turns_total{job="factory-connector",step="refused"}'
+        values: "0x10 1+1x40"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryStuckTurnDeleteRefused
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: FactoryStuckTurnDeleteRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Find the run in the connector log line 'kagent refused to delete a stuck turn's session', then read the actor's Substrate state and the ate-api-server DeleteActor error."
+              graph: 'sum(increase(factory_connector_stuck_turns_total{job="factory-connector",step="refused"}[30m]))'
+              threshold: "3"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+              summary: "kagent refused 3 or more force deletes of stuck turns in 30 min; their runs keep coder slots"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_session_deletes_refused{job="factory-connector"}'
+        values: "0x10 2x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactorySessionDeletesRefused
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: FactorySessionDeletesRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Read the connector's 'sessions' phase errors, then the ate-api-server DeleteActor error for one session."
+              graph: 'max(factory_connector_session_deletes_refused{job="factory-connector"})'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+              summary: "2 kagent session deletes have been refused for over an hour"
