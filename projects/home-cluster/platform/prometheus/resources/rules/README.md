@@ -17,7 +17,7 @@ has the Discord path and the runbooks.
 | Alert | Fires when |
 | --- | --- |
 | [FactoryReviewerGitHubFailing](reviewer-github.md) | A binding exceeds 30 failed pull request head reads per 15 minutes for 15 minutes. |
-| [FactoryReviewStarved](reviewer-starved.md) | A green head has waited more than 2 hours for a review, past the reviewer's 45-minute aging, for 15 minutes. |
+| [FactoryReviewStarved](reviewer-starved.md) | A green head has no review 2 hours after its push, past the reviewer's 45-minute aging, for 15 minutes. |
 
 | Review session alert | Runbook |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 | Alert | Fires when |
 | --- | --- |
-| `FactoryReviewStarved` | A binding has a head with green required checks and no running review that has waited more than 2 hours, for 15 minutes (warning). |
+| `FactoryReviewStarved` | A binding has a head with green required checks and no running review, more than 2 hours after its push or ready time, for 15 minutes (warning). |
 
 The reviewer heals this case itself. A head that has waited 45 minutes
 (`StarveAfter`) starts before fresher heads, oldest wait first, whatever the
@@ -16,5 +16,7 @@ cannot act.
    quota holds in the reviewer logs.
 2. If slots are free, read the reviewer logs for the waiting PR. A failed
    GitHub call (`create_check`, `statuses`) or a quota hold stops its start.
-3. The wait counts from when the head arrived. A rebase or an empty commit
-   starts a new wait, so do not push to make a review start.
+3. The wait counts from the head's push or ready time, so it includes CI
+   time. A slow CI run can make the alert fire soon after CI turns green.
+   A rebase or an empty commit starts a new wait, so do not push to make a
+   review start.

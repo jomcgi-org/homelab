@@ -363,9 +363,9 @@ type Engine struct {
 	// backlog (polling goroutine only) holds the heads that found every
 	// review slot taken. A focused tick re-examines them when a slot frees.
 	backlog map[headKey]bool
-	// greenHeads (polling goroutine only) caches starved heads whose
-	// required checks passed, for observeStarved.
-	greenHeads map[headKey]bool
+	// checksRead (under mu) holds the required-check results begin read
+	// since the last observeStarved, so that pass reads no head twice.
+	checksRead map[headKey]bool
 	// freed (under mu) holds the heads whose review ended since the last
 	// Freed read; slotFree signals that it is not empty.
 	freed    map[string]bool
@@ -537,7 +537,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
-		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), greenHeads: map[headKey]bool{},
+		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), checksRead: map[headKey]bool{},
 		modelSlot: make(chan struct{}, 1),
 	}
 }
@@ -951,14 +951,18 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 
 // observeStarved sets the starvation gauges from a full poll's starts: heads
 // with no running review that have waited StarveAfter or longer and, when
-// the binding reviews after checks, have green required checks. Ordering
-// lets such a head take the next free slot, so the gauges stay at zero
-// unless that cannot happen. Only green results are cached, per head, for
-// the heads still waiting.
+// the binding reviews after checks, have green required checks. The wait
+// counts from the head's push or ready time, as the start order does.
+// Ordering lets such a head take the next free slot, so the gauges stay at
+// zero unless that cannot happen. A head that begin checked this poll is
+// not read again.
 func (e *Engine) observeStarved(ctx context.Context, b *Binding, start []candidate) {
 	now := e.cfg.Now()
 	count, oldest := 0, time.Duration(0)
-	keep := map[headKey]bool{}
+	e.mu.Lock()
+	read := e.checksRead
+	e.checksRead = map[headKey]bool{}
+	e.mu.Unlock()
 	for _, c := range start {
 		key := headKey{b.Name, c.pr.HeadSHA}
 		w := e.waiting[prKey{b.Name, c.pr.Number}]
@@ -969,21 +973,22 @@ func (e *Engine) observeStarved(ctx context.Context, b *Binding, start []candida
 		if wait < e.cfg.StarveAfter {
 			continue
 		}
-		if b.ReviewAfterChecks && !e.greenHeads[key] {
-			green, err := e.requiredGreen(ctx, b, c.pr.HeadSHA, e.prLog(b, c.pr))
-			if err != nil || !green {
+		if b.ReviewAfterChecks {
+			// Reuse this poll's read from begin; read only heads it did not reach.
+			green, ok := read[key]
+			if !ok {
+				var err error
+				green, err = e.requiredGreen(ctx, b, c.pr.HeadSHA, e.prLog(b, c.pr))
+				if err != nil {
+					continue
+				}
+			}
+			if !green {
 				continue
 			}
-			e.greenHeads[key] = true
 		}
-		keep[key] = true
 		count++
 		oldest = max(oldest, wait)
-	}
-	for key := range e.greenHeads {
-		if key.binding == b.Name && !keep[key] {
-			delete(e.greenHeads, key)
-		}
 	}
 	e.m.StarvedHeads.WithLabelValues(b.Name).Set(float64(count))
 	e.m.OldestStarvedSeconds.WithLabelValues(b.Name).Set(oldest.Seconds())
@@ -1731,6 +1736,11 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		// A new model review waits for green checks. A failed check starts
 		// the author's revision round without a review; a pending one only waits.
 		green, err := e.requiredGreen(ctx, b, pr.HeadSHA, e.prLog(b, pr))
+		if err == nil {
+			e.mu.Lock()
+			e.checksRead[headKey{b.Name, pr.HeadSHA}] = green
+			e.mu.Unlock()
+		}
 		if err != nil || !green {
 			e.prLog(b, pr).DebugContext(ctx, "review waits for required checks", "head", short(pr.HeadSHA))
 			return false, false, false
