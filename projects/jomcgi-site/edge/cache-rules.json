@@ -1,5 +1,6 @@
 {
   "zone": "jomcgi.dev",
+  "scotlandRollbackDigest": null,
   "rules": [
     {
       "description": "Monolith",

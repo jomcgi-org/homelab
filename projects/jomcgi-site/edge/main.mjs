@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { apply, client } from "./apply.mjs";
 
-import { ensureControls } from "./scotland-controls.mjs";
+import { scotlandPolicy } from "./scotland-controls.mjs";
 
 const read = (name) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -16,14 +16,10 @@ const serve = process.env.EDGE_SERVE_ROUTES;
 if (serve !== "true" && serve !== "false") {
   throw new Error('EDGE_SERVE_ROUTES must be "true" or "false"');
 }
-const log = await apply(
-  client(token),
-  read("./routes.json"),
-  read("./cache-rules.json"),
-  {
-    beforeCache: ensureControls,
-    dryRun: process.argv.includes("--dry-run"),
-    serveRoutes: serve === "true",
-  },
-);
+const { rulesFile, beforeCache } = scotlandPolicy(read("./cache-rules.json"));
+const log = await apply(client(token), read("./routes.json"), rulesFile, {
+  beforeCache,
+  dryRun: process.argv.includes("--dry-run"),
+  serveRoutes: serve === "true",
+});
 for (const line of log) console.log(line);

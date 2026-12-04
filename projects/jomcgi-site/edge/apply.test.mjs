@@ -13,6 +13,8 @@ import {
   sameRule,
 } from "./apply.mjs";
 
+import { scotlandPolicy, phases } from "./scotland-controls.mjs";
+
 const read = (name) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 const ROUTES = read("./routes.json");
@@ -680,12 +682,12 @@ test("Scotland GETs respect the origin's edge and browser cache policy", () => {
 });
 
 test("rollback removes the staged Scotland rule even alongside a dashboard rule", async () => {
-  const staged = RULES.rules.filter((r) => r.description === "Scotland API");
-  const rollback = {
+  const { rulesFile: rollback, beforeCache } = scotlandPolicy({
     ...RULES,
-    stagedRules: staged,
-    rules: RULES.rules.filter((r) => !staged.includes(r)),
-  };
+    scotlandRollbackDigest: null,
+  });
+  assert.equal(beforeCache, undefined);
+  const staged = rollback.stagedRules;
   const other = [...rollback.rules, DASHBOARD_RULE];
   const zone = fakeZone({
     rules: [...other, { ...staged[0], id: "scotland" }],
@@ -701,7 +703,18 @@ test("rollback removes the staged Scotland rule even alongside a dashboard rule"
 });
 
 test("the Job verifies warm-cache controls before any cache write", async () => {
-  const { ensureControls, phases } = await import("./scotland-controls.mjs");
+  const { rulesFile, beforeCache } = scotlandPolicy({
+    ...RULES,
+    scotlandRollbackDigest: "sha256:" + "a".repeat(64),
+  });
+  const aggregate = phases.http_ratelimit[0];
+  assert.equal(
+    aggregate.expression,
+    '(http.host eq "scotland-mcp.jomcgi.dev")',
+  );
+  assert.deepEqual(aggregate.ratelimit.characteristics, ["cf.colo.id"]);
+  assert.equal(aggregate.ratelimit.period, 60);
+  assert.equal(aggregate.ratelimit.requests_per_period, 120);
   const zone = fakeZone();
   const installed = {};
   const call = async (method, path, body) => {
@@ -717,12 +730,12 @@ test("the Job verifies warm-cache controls before any cache write", async () => 
     return zone.call(method, path, body);
   };
   await assert.rejects(
-    apply(call, ROUTES, RULES, { beforeCache: ensureControls }),
+    apply(call, ROUTES, rulesFile, { beforeCache }),
     /failed read-back in http_ratelimit/,
   );
   assert.deepEqual(zone.state.writes, []);
   installed.http_ratelimit.rules[0].ratelimit.requests_to_origin = false;
-  await apply(call, ROUTES, RULES, { beforeCache: ensureControls });
+  await apply(call, ROUTES, rulesFile, { beforeCache });
   assert.ok(
     zone.state.rules.some((rule) => rule.description === "Scotland API"),
   );
