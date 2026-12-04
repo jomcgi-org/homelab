@@ -342,7 +342,6 @@ finding still blocks as before.
   and connector and broker code outside the permission config get normal
   review ([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6884458635)).
 - Changes to any of the following paths require approval of the head.
-  - `projects/factory/deploy/values.yaml`
   - `projects/factory/chart/values-homelab.yaml`
   - `projects/factory/chart/templates/_reviewer.tpl`
   - `projects/factory/chart/templates/broker.yaml`

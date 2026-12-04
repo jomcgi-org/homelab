@@ -199,7 +199,6 @@ var (
 		"projects/factory/reviewer/review/gate.go", "projects/factory/reviewer/review/rules.go",
 		"projects/factory/reviewer/review/issues.go",
 		"projects/factory/broker/config/**",
-		"projects/factory/deploy/values.yaml",
 		"projects/factory/chart/values-homelab.yaml",
 		"projects/factory/chart/templates/_reviewer.tpl",
 		"projects/factory/chart/templates/broker.yaml",

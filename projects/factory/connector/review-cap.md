@@ -95,7 +95,7 @@ flowchart TD
 
 ## Rollout
 
-The homelab binding enables `deferAtReviewCap` in `deploy/values.yaml` for
+The homelab binding enables `deferAtReviewCap` in `chart/values-homelab.yaml` for
 both services. This requires merge-time filing of deferred findings
 ([#8446](https://github.com/jomcgi-org/homelab/pull/8446)).
 `maxRecuts: 0` stops delivery at the first failed capped review instead of

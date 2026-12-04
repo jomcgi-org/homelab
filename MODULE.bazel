@@ -597,7 +597,7 @@ http_file(
 
 # Base of the private Codex+mandoline harness image (projects/factory/harness/codex).
 # Keep the digest equal to kagent.config.harnessImages.codex in
-# projects/factory/deploy/values.yaml; harness_image_test checks it.
+# projects/factory/chart/values-homelab.yaml; harness_image_test checks it.
 oci.pull(
     name = "codex_harness",
     digest = "sha256:407249f91ba0041dae48a4755c81fc5c93d9dc44ec23ee17c41dfa56ea1ca903",
@@ -631,7 +631,7 @@ oci.pull(
 use_repo(oci, "hermes_agent", "hermes_agent_linux_amd64")
 
 # The kagent-hermes runner from the kagent fork build the controller runs
-# (kagent.controller.image in projects/factory/deploy/values.yaml): a scratch
+# (kagent.controller.image in projects/factory/chart/values-homelab.yaml): a scratch
 # image whose one layer holds only /usr/local/bin/kagent-hermes. The Hermes
 # harness image reuses that layer. Move it with the controller. It is at
 # fork commit 296c73d91061 (jomcgi-org/kagent#15 on #9 to #14): image

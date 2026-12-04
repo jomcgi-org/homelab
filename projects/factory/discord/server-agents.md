@@ -1111,7 +1111,7 @@ bind the server to the turn.
 `//projects/home-cluster/platform/authentik/chart:discord_server_groups_test` checks that they
 match:
 
-1. `projects/factory/deploy/values.yaml` `discord.bridge.policy.guilds`
+1. `projects/factory/chart/values-homelab.yaml` `discord.bridge.policy.guilds`
    (a Joe-gated path).
 2. `projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-auth.yaml`: a
    `discord-<id>` group with attribute `discord_server_id: "<id>"`, and its

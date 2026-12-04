@@ -15,7 +15,7 @@ The reviewer dispatcher obtains its installation token through
 so the comment credential stays inside the review broker. Deploy values enable
 `commentContentsWrite` for resolving threads. The reviewer and planner actors
 receive only the git credential. [Review broker](../chart/templates/review-broker.yaml)
-and [deployment values](../deploy/values.yaml)
+and [deployment values](../chart/values-homelab.yaml)
 
 ## Model access and task pins
 

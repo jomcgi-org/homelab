@@ -4,11 +4,7 @@ Includes: projects/home-cluster/platform/REVIEW.md
 
 Rules for `projects/factory/` on top of the root `REVIEW.md`.
 
-- **Chart before values.** `deploy/values.yaml` names only fields rendered by
-  the chart version pinned in `deploy/application.yaml` on `main`, and the
-  broker rejects unknown config keys. A PR that adds a chart field or broker
-  setting does not also set it in deploy values; the values follow CI's
-  chart write-back (#7852 then #7853, #7913 then #7915).
+- **Bundled values.** The chart and its homelab values ship together. Verify the pinned chart accepts its bundled settings.
 - **Render diff.** A change to a chart template or to deploy values changes
   what the cluster runs. Name what changes from the chart and values diff,
   and check the PR says the same. For people, pr-checks posts the rendered

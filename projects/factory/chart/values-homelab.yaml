@@ -563,7 +563,7 @@ connector:
         Compare the factory's trust rules with the code and config on main.
         The rules are in AGENTS.md, REVIEW.md, projects/factory/REVIEW.md,
         CODEOWNERS and .github. The code and config are the reviewer and
-        connector in projects/factory and projects/factory/deploy/values.yaml.
+        connector in projects/factory and projects/factory/chart/values-homelab.yaml.
         Report a confirmed drift where code or config weakens a written rule:
         a required check, independent review, the human gate, an author or
         reviewer allowlist, or a credential scope. App installations, App

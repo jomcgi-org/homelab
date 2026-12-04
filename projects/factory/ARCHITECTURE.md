@@ -32,13 +32,13 @@ flowchart LR
 | itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.13.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
 | connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
 | taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
-| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork 6d75d008f7f4 | Tasks and session messages | Controller ServiceAccount |
+| kagent | Owns agents and sessions | `chart/Chart.yaml`, `chart/values-homelab.yaml` | Charts 1.0.1, controller fork 6d75d008f7f4 | Tasks and session messages | Controller ServiceAccount |
 | Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `1e7a877d0` | Workspace traffic | Actor identity and credentials scoped by policy |
 | browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
 | toolchain | Installs local checks for the coding binding | `toolchain/` | Built from this repo | Tool downloads | None |
 | t3_usage | Aggregates a supplied local T3 Codex export | `t3_usage/` | Built from this repo | Local usage deltas | None |
 | push-guard | Inspects blobs before forwarding factory work branches | `push-guard/` | Staged receiver hook | Private fingerprint index and Git objects | Upstream Git write credential |
-| Codex CLI | Edits and checks the bound repository | `deploy/values.yaml`, `toolchain/` | 0.169.1 | Task and checkout | Gateway placeholders |
+| Codex CLI | Edits and checks the bound repository | `chart/values-homelab.yaml`, `toolchain/` | 0.169.1 | Task and checkout | Gateway placeholders |
 | codex-code-mode | Runs the Codex tool-mode trial | `codex-code-mode/` | Built from this repo | Task and checkout | Gateway placeholders |
 | Claude Code | Claude harness supported by the staged relay | Upstream kagent harness | 2.1.285 | Session messages | Gateway placeholder |
 | broker | Relays model calls and mints repository credentials | `broker/` | Built from this repo | Actor requests | Codex OAuth grant, author App private key and optional Claude OAuth token |
@@ -58,14 +58,14 @@ flowchart LR
 
 ## Current state
 
-Component paths are relative to `projects/factory/`. [Deployment values](deploy/values.yaml) configure this installation.
+Component paths are relative to `projects/factory/`. [Deployment values](chart/values-homelab.yaml) configure this installation.
 
 ### Umbrella chart
 
-Argo CD installs the factory chart with the homelab binding in `deploy/values.yaml`. The chart renders itsaplan, the broker, connector and reviewer, plus kagent resources for each repository binding. Substrate, Authentik, the edge gateway, Postgres and Garage run as separate installations.
+Argo CD installs the factory chart with the homelab binding in `chart/values-homelab.yaml`. The chart renders itsaplan, the broker, connector and reviewer, plus kagent resources for each repository binding. Substrate, Authentik, the edge gateway, Postgres and Garage run as separate installations.
 
 At cutover time, read the chart pin from the current software-factory Application and identify the intended rollback pin from deployment history. If either pin changes before the switch, repeat its archive check.
-From the repository root, set `current_pin` and `rollback_pin` to those revisions. Run the comparison in Bash and record both output lines with the cutover. Each digest is labeled with the pin whose two renders matched.
+Before merge, set `previous_git_values` to a copy of the values file from the deployed Git revision. From the repository root, set `current_pin` and `rollback_pin` to those revisions. Run the comparison in Bash and record both output lines with the cutover. Each digest is labeled with the pin whose two renders matched.
 
 ```bash
 (
@@ -77,14 +77,14 @@ From the repository root, set `current_pin` and `rollback_pin` to those revision
     archive="$output/factory-$pin.tgz"
     tar -xOf "$archive" factory/values-homelab.yaml > "$output/bundled.yaml"
     helm template factory "$archive" --namespace kagent -f "$output/bundled.yaml" > "$output/$pin.manifest"
-    helm template factory "$archive" --namespace kagent -f projects/factory/deploy/values.yaml > "$output/git.manifest"
+    helm template factory "$archive" --namespace kagent -f "${previous_git_values:?}" > "$output/git.manifest"
     cmp "$output/$pin.manifest" "$output/git.manifest"
     (cd "$output" && sha256sum "$pin.manifest")
   done
 )
 ```
 
-Confirm the chart-local source also renders after lowering the pin. Until the Git source is removed, both values paths require approval under [REVIEW.md](../../REVIEW.md) and [reviewer configuration](reviewer/config/config.go), with a [coverage test](reviewer/config/config_test.go). After the switch, verify the Application is Synced and Healthy at the expected revision.
+Confirm the chart-local source also renders after lowering the pin. Verify the deployed reviewer requires exact-head approval for the bundled values. After the switch, verify the Application is Synced and Healthy at the expected revision.
 
 A binding can hold new coder claims until the issue description contains a
 countable Done when list. After Joe approves the hold and the supporting chart and connector are deployed, set
@@ -612,7 +612,7 @@ ServiceAccount tokens. Coder, reviewer and planner actors use their
 namespace's git credential. Their model calls go through the author broker
 with a Substrate actor JWT. The scheduled planner gets its prompt from
 the connector and its repository access from the review broker.
-[Deployment values](deploy/values.yaml) and [planner inputs](connector/planner.md).
+[Deployment values](chart/values-homelab.yaml) and [planner inputs](connector/planner.md).
 
 ### Factory front page
 

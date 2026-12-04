@@ -27,7 +27,7 @@ entries:
       is_superuser: false
 
   # One group per Discord server in the bridge allowlist
-  # (projects/factory/deploy/values.yaml discord.bridge.policy.guilds).
+  # (projects/factory/chart/values-homelab.yaml discord.bridge.policy.guilds).
   # Discord sign-in (factory-social.yaml) sets a member's groups to match
   # the servers they are in, at enrollment and at every sign-in. The
   # discord_server_id attribute marks a group for that sync. The edge-app

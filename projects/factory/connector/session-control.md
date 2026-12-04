@@ -7,7 +7,7 @@ cannot take the occupied actor. It neither appends input nor starts a parallel
 turn. After completion, a fresh message ID in that context with no task ID
 requests a new task. A matching task waiting for input has a separate resume
 path. The Codex driver uses `turn/start` for accepted input.
-[Connector](kagent/a2a.go) · [Configured image](../deploy/values.yaml) ·
+[Connector](kagent/a2a.go) · [Configured image](../chart/values-homelab.yaml) ·
 [Runtime admission](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/go/harness/runtime/a2a/executor.go#L729-L754) ·
 [Codex driver](https://github.com/jomcgi-org/kagent/blob/ce4e068bc4a044aee57da5e33d24b4f33db5a46c/go/harness/codex/internal/driver/process.go)
 

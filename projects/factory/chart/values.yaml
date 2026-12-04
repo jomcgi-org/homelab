@@ -189,7 +189,7 @@ broker:
   accounting:
     secretName: factory-broker-accounting-db
   # Off by default, so an install renders nothing new until its values turn
-  # it on (projects/factory/deploy/values.yaml).
+  # it on (projects/factory/chart/values-homelab.yaml).
   enabled: false
   # The connector's namespace too (networkPolicy.connector). This chart owns
   # it and keeps it.

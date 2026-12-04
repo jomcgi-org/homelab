@@ -16,7 +16,7 @@ _CHART = Path(__file__).resolve().parent
 _APPLICATION = Path(
     os.environ.get("APPLICATION", _CHART.parent / "deploy/application.yaml")
 )
-_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
+_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART / "values-homelab.yaml"))
 _IMAGES = {
     "broker": "image",
     "codexTrial": "image",
@@ -44,24 +44,15 @@ def package(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     return archive, values
 
 
-def test_application_keeps_git_values_until_a_compatible_release_exists() -> None:
-    # This preparation release must still render with the pre-bundle chart
-    # pin, including when an operator lowers the pin after publication.
-    # The cutover PR changes this contract only after a bundled release is
-    # published and available as its previous-release rollback target.
+def test_application_uses_bundled_values() -> None:
     app = yaml.safe_load(_APPLICATION.read_text())
-    source, git_values = app["spec"]["sources"]
+    (source,) = app["spec"]["sources"]
     helm = source["helm"]
     assert source["repoURL"] == "ghcr.io/jomcgi/homelab/charts"
     assert source["chart"] == "factory"
-    assert helm["valueFiles"] == ["$values/projects/factory/deploy/values.yaml"]
+    assert helm["valueFiles"] == ["values-homelab.yaml"]
     assert helm["skipCrds"] is True
     assert set(helm) == {"releaseName", "skipCrds", "valueFiles"}
-    assert git_values == {
-        "repoURL": "https://github.com/jomcgi-org/homelab.git",
-        "targetRevision": "HEAD",
-        "ref": "values",
-    }
     assert _DEPLOY.is_file()
 
 
@@ -93,8 +84,6 @@ def test_homelab_values_are_packaged_without_becoming_defaults(
     package: tuple[Path, Path],
 ) -> None:
     _, values = package
-    # Both paths remain checked in during preparation. This fails if a later
-    # edit updates the live git values without updating the bundled copy.
     assert (values / "values-homelab.yaml").read_bytes() == _DEPLOY.read_bytes()
     expected = yaml.safe_load((_CHART / "values.yaml").read_text())
     published = yaml.safe_load((values / "values.yaml").read_text())

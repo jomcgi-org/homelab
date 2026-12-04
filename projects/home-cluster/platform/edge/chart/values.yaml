@@ -106,7 +106,7 @@ artifacts:
   garageHost: bosun-artifacts.web.garage.internal
   # Discord servers with a folder at /<server-id>/, for members of Authentik
   # group discord-<server-id> and authentik Admins. The same list as
-  # projects/factory/deploy/values.yaml discord.bridge.policy.guilds and the
+  # projects/factory/chart/values-homelab.yaml discord.bridge.policy.guilds and the
   # groups in projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-auth.yaml
   # (discord_server_groups_test.py checks all three). Every other path,
   # private/ included, is for authentik Admins only. The notes viewer

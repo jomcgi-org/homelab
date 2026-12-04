@@ -4,7 +4,7 @@ Supply the baseline and rendered workload policies together, for example
 ```bash
 set -o pipefail
 ( cat projects/home-cluster/platform/network-policy/resources/baseline.yaml &&
-  helm template factory projects/factory/chart -n kagent -f projects/factory/deploy/values.yaml
+  helm template factory projects/factory/chart -n kagent -f projects/factory/chart/values-homelab.yaml
 ) | python3 projects/home-cluster/platform/network-policy/dns_preflight.py --namespace kagent
 ```
 

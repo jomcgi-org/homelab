@@ -16,6 +16,7 @@ ci test -- //...  # explicit full-suite escape hatch
 helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
 ```
 
+The software-factory Application loads `values-homelab.yaml` from its pinned chart.
 For factory values changes, `//projects/factory/deploy:deploy_values` supplies
 the bundled chart values to Bazel consumers. To verify a deployment or rollback
 pin, compare renders of the published archive as described in the

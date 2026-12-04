@@ -66,7 +66,7 @@ func TestParseAppliesDefaults(t *testing.T) {
 	gated := "REVIEW.md,**/REVIEW.md,.github/CODEOWNERS,projects/factory/reviewer/config/**," +
 		"projects/factory/reviewer/review/report.go,projects/factory/reviewer/review/gate.go," +
 		"projects/factory/reviewer/review/rules.go,projects/factory/reviewer/review/issues.go,projects/factory/broker/config/**," +
-		"projects/factory/deploy/values.yaml,projects/factory/chart/values-homelab.yaml," +
+		"projects/factory/chart/values-homelab.yaml," +
 		"projects/factory/chart/templates/_reviewer.tpl," +
 		"projects/factory/chart/templates/broker.yaml,projects/factory/reviewer/review/engine.go," +
 		"projects/factory/reviewer/review/authorapproved.go," +

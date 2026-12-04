@@ -218,7 +218,7 @@ before the 11-22 fix. The pool leaves 5 only after 30 min with no actor.
 4. Enable the reviewer pool, after the chart and connector image that
    publish `pending` at 0 are live (chart 0.126.4): `autoscaling: {enabled:
    true, minReplicas: 3, spare: 2, maxReplicas: 5}` under `agents.reviewer` in
-   `deploy/values.yaml` (and its `values-homelab.yaml` mirror), an
+   `chart/values-homelab.yaml`, an
    `ignoreDifferences` entry for `homelab-reviewer` in `application.yaml`. The
    pool starts at 5. After the 30 min window the
    HPA removes 2 workers, one per 5 min, and the deletion cost keeps the
