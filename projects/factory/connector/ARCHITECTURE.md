@@ -110,6 +110,32 @@ goes by due date, wait and priority ([admission order](admission-order.md)).
 The heartbeat renews the lease. itsaplan reads live connector phases via `factory-run-phases`.
 A stop counter fences older delegations across restart and reassignment. A new work item gets a weighted coder arm ([trial arms](../run-provenance.md)); the homelab split ships off until HOME-444 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-247#comment-4565)).
 
+**Start on merge.** A blocker satisfies admission when it is Done, or when
+its delivery merged and its only open work is the connector's Activate
+follow-up ([model](specs/admission/README.md), HOME-1741). The blocker does
+not change: it stays In Progress, and its activation still happens.
+
+```
+blocker Done ─────────────────────────────────────────────▶ satisfied
+blocker started + only an Activate follow-up open ─┬─ no open PR names it,
+  (follow-up recorded for its merged work item       no human/needs-human ─▶ satisfied
+   or merged session PR)                           └─ otherwise ───────────▶ holds
+blocker canceled, unmerged, or other open blockers ───────────────────────▶ holds
+```
+
+Each release logs `admission started a run before its blocker's activation`,
+counts `factory_connector_admission_activation_releases_total{blocker,activation}`
+and comments once on the dependent's issue.
+
+**Why.** Coders cannot verify most activations, so dependents waited on
+work that only a person or a cluster-capable agent finishes. On 2026-12-04
+eight chains waited this way, and Joe chose "Start on merge"
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1741#comment-26436)).
+When a dependent needs the blocker's activated live state, for example a
+Done-when check of live behaviour that the blocker turns on, the
+dependent's own review and its own activation step cover that check.
+Admission does not.
+
 For a new session the coordinator reads the issue and attachment names. The
 attempt stores a bounded brief with quoted issue text, checklists and links.
 Resends reuse the recorded prompt. [Issue brief decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-126#comment-841)
@@ -597,3 +623,4 @@ a suspended session holds only disk, and old context is rarely worth more.
 | Record a verdict for each delivery-metrics fix, from the verified rollout | 2026-12-04 | [HOME-1522](https://factory-plan.jomcgi.dev/factory/issue/HOME-1522#comment-22983) |
 | Only a `Closes` line closes an issue on a session merge; `Refs` stays related | 2026-12-04 | [HOME-1572](https://factory-plan.jomcgi.dev/factory/issue/HOME-1572#comment-23938) |
 | Joe's own PR closes an issue assigned to Joe with no delegate | 2026-12-04 | [HOME-1706](https://factory-plan.jomcgi.dev/factory/issue/HOME-1706#comment-25768) |
+| A merged blocker that waits only for its activation satisfies admission | 2026-12-04 | [HOME-1741](https://factory-plan.jomcgi.dev/factory/issue/HOME-1741#comment-26436) |

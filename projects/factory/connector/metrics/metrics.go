@@ -20,7 +20,10 @@ type Metrics struct {
 	ItsaplanUnavailable *prometheus.GaugeVec
 	TickErrors          *prometheus.CounterVec // phase
 	HeldRuns            prometheus.Gauge
-	OldestHold          prometheus.Gauge
+	// ActivationReleases counts runs that admission started before a
+	// blocker's activation finished (HOME-1741).
+	ActivationReleases *prometheus.CounterVec // blocker, activation
+	OldestHold         prometheus.Gauge
 
 	PullRequests          *prometheus.CounterVec // outcome
 	ReviewEvents          *prometheus.CounterVec // kind, disposition
@@ -98,6 +101,10 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_held_runs",
 			Help: "Runs waiting for admission (issue brief or dependencies).",
 		}),
+		ActivationReleases: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_connector_admission_activation_releases_total",
+			Help: "Runs admitted while a blocker's delivery had merged and only its Activate follow-up was open, by blocker and follow-up key (HOME-1741).",
+		}, []string{"blocker", "activation"}),
 		OldestHold: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "factory_connector_oldest_hold_seconds",
 			Help: "Age of the oldest current admission hold, zero when none are held.",
@@ -310,7 +317,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
 			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
-			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
+			m.HeldRuns, m.ActivationReleases, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
 			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck, m.SessionMergesUnclosed)
 	}
 	return m
