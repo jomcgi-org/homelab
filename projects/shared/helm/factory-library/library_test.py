@@ -718,9 +718,13 @@ CHECK = b"a listed payload left Garage before the copy"
 class Mirror:
     """One mirror job, its Garage bucket and its R2 prefix, as directories."""
 
-    def __init__(self, chart, tmp_path, name, source, repair_cache_key=None):
+    def __init__(
+        self, chart, tmp_path, name, source, repair_cache_key=None, retain=False
+    ):
         config = bucket_config()
         entry = {"bucket": "hikes", "r2Prefix": "hikes", "manifestName": name}
+        if retain:
+            entry["retainPrevious"] = True
         if repair_cache_key is not None:
             entry["repairCacheKey"] = repair_cache_key
         config["buckets"][0]["public"]["sources"] = [entry]
@@ -1438,3 +1442,22 @@ def test_namespace_policy_override(chart):
     policy["enabled"] = False
     docs = objects(render(chart, config))
     assert {"ResourceQuota/consumer", "LimitRange/consumer"}.isdisjoint(docs)
+
+
+def test_reader_after_source_retention_expires(chart, tmp_path):
+    mirror = Mirror(chart, tmp_path, "latest.json", True, retain=True)
+    ledger = "retention.json"
+    (mirror.bucket / ledger).write_text("{}")
+    first = write_generation(mirror.bucket, 1, mirror.name)
+    assert mirror.run().returncode == 0
+    second = write_generation(mirror.bucket, 2, mirror.name)
+    for key in first:
+        (mirror.bucket / key).unlink()
+        os.utime(mirror.public() / key, (1, 1))
+    assert mirror.run().returncode == 0
+    assert mirror.view() == second
+    assert mirror.stored() == first | second | {mirror.name}
+    for key in first | second:
+        os.utime(mirror.public() / key, (1, 1))
+    assert mirror.run().returncode == 0
+    assert mirror.stored() == second | {mirror.name}

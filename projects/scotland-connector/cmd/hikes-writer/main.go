@@ -318,7 +318,11 @@ func run(mode string) error {
 	}
 	m.Walks = key
 	index, _ := json.Marshal(m)
-	return c.Put(ctx, bucket, "latest.json", index, "public, max-age=60")
+	ledger, err := r2.New(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), r2.Credentials{AccessKeyID: os.Getenv("STATE_AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("STATE_AWS_SECRET_ACCESS_KEY")}, nil)
+	if err != nil {
+		return err
+	}
+	return c.PublishLatest(ctx, bucket, ledger, os.Getenv("STATE_BUCKET"), index)
 }
 
 // publishHills downloads DoBIH, writes the content-named hill index and

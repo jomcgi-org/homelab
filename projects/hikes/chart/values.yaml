@@ -6,6 +6,8 @@ buckets:
   # chart holds no R2 credential.
   - name: hikes
     access: readwrite
+  - name: hikes-state
+    access: readwrite
   # The roadworks job writes latest.json here. The factory-public release
   # mirrors it to R2 factory-public/roadworks/ (HOME-1123).
   - name: roadworks

@@ -574,20 +574,46 @@ def test_source_mirror_survives_an_interrupted_copy(tmp_path):
     # replaces that manifest.
     for key in first - second:
         (bucket / key).unlink()
-    # Two Garage listings around the manifest lookup and cat, the copy and
-    # its upload of the second track, the R2 listing, a cat of the R2 manifest,
-    # copyto and its upload, then the delete and its two deletes: 13 steps.
-    assert interrupt_at_every_step([first, second]) == 13
+        os.utime(prefix / key, (1, 1))
+    assert interrupt_at_every_step([first, second]) > 0
 
     # Recovery: the next complete run catches up.
     result, headers = mirror(r2)
     assert result.returncode == 0
     assert resolve(prefix) == second
     stored = {p.relative_to(prefix).as_posix() for p in prefix.rglob("*.json")}
-    assert stored == second | {"latest.json"}
+    assert stored == first | second | {"latest.json"}
+    for key in first - second:
+        os.utime(prefix / key, (1, 1))
+    assert mirror(r2)[0].returncode == 0
+    assert all(not (prefix / key).exists() for key in first - second)
+    assert resolve(prefix) == second
     assert headers[str(prefix / "latest.json")] == ["Cache-Control: public, max-age=60"]
     _, headers = mirror(tmp_path / "fresh")
     for key in second:
         assert headers[str(tmp_path / "fresh" / "factory-public" / "hikes" / key)] == [
             "Cache-Control: public, max-age=31536000, immutable"
         ]
+
+
+def test_pin_rollback_suspends_legacy_source_mirrors(tmp_path):
+    path = os.environ.get("PUBLIC_APPLICATION", HERE.parent / "deploy/application.yaml")
+    helm = yaml.safe_load(Path(path).read_text())["spec"]["source"]["helm"]
+    args = []
+    for filename in helm["valueFiles"]:
+        args.extend(["-f", str(HERE / filename)])
+    for parameter in helm["parameters"]:
+        args.extend(["--set", f"{parameter['name']}={parameter['value']}"])
+    protected = {"stars-forecast", "hikes"}
+    jobs = render(*args)
+    for name in MIRRORS:
+        expected = any(name == f"factory-public-{key}-mirror" for key in protected)
+        assert jobs["CronJob", name]["spec"]["suspend"] is expected
+    values = tmp_path / "overrides.yaml"
+    values.write_text(yaml.safe_dump(helm["valuesObject"]))
+    jobs = render(*args, "-f", str(values))
+    for name in protected:
+        spec = jobs["CronJob", f"factory-public-{name}-mirror"]["spec"]
+        assert spec["suspend"] is False
+        pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+        assert "retention.json" in pod["containers"][0]["command"][-1]

@@ -102,10 +102,22 @@ their object keys. The forecast samples used different fetch times
 (15:05 UTC on the hub, 16:06 UTC on the factory). The replay below compares the
 same inputs.
 
+## Generation retention
+
+The writer keeps the payloads named by the current `latest.json`. Once it
+observes a content-addressed payload outside both the current and incoming
+manifest, it retains it for at least another 24 hours. Reusing the payload
+resets that window. The prefix mirror publishes the replacement manifest
+and retains its retiring references in R2 for at least 24 hours after the switch.
+
+The writer stores its retirement timers in `stars-state/retention.json`.
+The public mirror reads a separate bucket, including after a mirror rollback.
+The writer resets its timers if an older writer published a manifest.
+
 ## Rollback
 
 1. To stop the refresh, set `refreshEnabled: false`. Argo CD removes the refresh CronJob and the `inputs` hook.
-2. To stop the mirror, set the `stars-forecast` source in `projects/factory-public/chart/values.yaml` to `suspend: true`. R2 keeps what it has.
+2. To stop the mirror, remove `stars-forecast` from `activeRetainedSources` in `projects/factory-public/deploy/application.yaml`. R2 keeps what it has.
 
 Before stopping the factory writer or mirror, restore the site's legacy Stars source and verify the site snapshot reads it.
 

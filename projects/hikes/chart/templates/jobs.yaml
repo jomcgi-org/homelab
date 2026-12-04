@@ -7,6 +7,9 @@
 {{- if .Values.campingMembership.enabled }}
 {{- $garage = append $garage (dict "name" "CAMPING_MEMBERSHIP_ENABLED" "value" "true") }}
 {{- end }}
+{{- range list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
+{{- $garage = append $garage (dict "name" (printf "STATE_%s" .) "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-hikes-state-s3" "key" .))) }}
+{{- end }}
 {{- $walkhighlands := dict "peer" "walkhighlands" "fqdn" "www.walkhighlands.co.uk" "port" 443 }}
 {{- $resources := dict "requests" (dict "cpu" "50m" "memory" "64Mi") "limits" (dict "memory" "256Mi") }}
 {{- $hills := list }}

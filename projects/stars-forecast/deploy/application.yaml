@@ -15,6 +15,7 @@ spec:
     targetRevision: 0.77.24
     helm:
       releaseName: stars-forecast
+      valuesObject: {refreshEnabled: false}
   destination:
     server: https://kubernetes.default.svc
     namespace: stars-forecast

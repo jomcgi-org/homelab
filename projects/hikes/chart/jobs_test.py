@@ -49,6 +49,7 @@ def assert_no_r2(result, documents):
         d["metadata"]["name"] for d in documents if d["kind"] == "Secret"
     ) == [
         "hikes-hikes-s3",
+        "hikes-hikes-state-s3",
         "hikes-roadworks-s3",
         "hikes-sepa-s3",
         "hikes-ukv-summits-s3",
@@ -78,6 +79,7 @@ def test_writer_schedules_and_credentials():
     # namespace holds no R2 credential and runs no mirror.
     assert claims == {
         "hikes-hikes-s3": ("hikes", "readwrite"),
+        "hikes-hikes-state-s3": ("hikes-state", "readwrite"),
         "hikes-sepa-s3": ("sepa", "readwrite"),
         "hikes-roadworks-s3": ("roadworks", "readwrite"),
         "hikes-ukv-summits-s3": ("ukv-summits", "readwrite"),
@@ -111,7 +113,7 @@ def test_writer_schedules_and_credentials():
             e["valueFrom"]["secretKeyRef"]["name"]
             for e in container["env"]
             if "valueFrom" in e
-        } == {"hikes-hikes-s3"}
+        } == {"hikes-hikes-s3", "hikes-hikes-state-s3"}
 
 
 def test_bootstrap_seeds_before_the_writers():
@@ -142,7 +144,7 @@ def test_bootstrap_seeds_before_the_writers():
         e["valueFrom"]["secretKeyRef"]["name"]
         for e in container["env"]
         if "valueFrom" in e
-    } == {"hikes-hikes-s3"}
+    } == {"hikes-hikes-s3", "hikes-hikes-state-s3"}
     policy = next(
         d
         for d in documents
