@@ -36,8 +36,8 @@ export const phases = {
   ],
 };
 
-export async function ensureControls(call, zone, dryRun) {
-  async function request(method, path, body) {
+function rulesetClient(call) {
+  return async function request(method, path, body) {
     const { status, data } = await call(method, path, body);
     if (method === "GET" && status === 404) return null;
     if (status >= 300 || !data.success)
@@ -45,7 +45,28 @@ export async function ensureControls(call, zone, dryRun) {
         `${method} ${path} failed: ${status} ${JSON.stringify(data.errors)}`,
       );
     return data.result;
+  };
+}
+
+async function removeRateLimits(call, zone) {
+  const request = rulesetClient(call);
+  const base = `/zones/${zone}/rulesets`;
+  const path = `${base}/phases/http_ratelimit/entrypoint`;
+  const current = await request("GET", path);
+  const refs = new Set(phases.http_ratelimit.map((rule) => rule.ref));
+  const managed = (ruleset) =>
+    (ruleset?.rules || []).filter((rule) => refs.has(rule.ref));
+  const rules = managed(current);
+  if (!rules.length) return;
+  for (const rule of rules) {
+    await request("DELETE", `${base}/${current.id}/rules/${rule.id}`);
   }
+  if (managed(await request("GET", path)).length)
+    throw new Error("Scotland rate limits remain after rollback");
+}
+
+export async function ensureControls(call, zone, dryRun) {
+  const request = rulesetClient(call);
   for (const [phase, desired] of Object.entries(phases)) {
     const base = `/zones/${zone}/rulesets`;
     const path = `${base}/phases/${phase}/entrypoint`;
@@ -95,6 +116,7 @@ export function scotlandPolicy(file) {
     (rule) => rule.description === "Scotland API",
   );
   return {
+    afterCacheRemoval: removeRateLimits,
     rulesFile: {
       ...file,
       stagedRules,

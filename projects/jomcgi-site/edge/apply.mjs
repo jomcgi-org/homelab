@@ -154,7 +154,7 @@ export async function apply(
   call,
   routesFile,
   rulesFile,
-  { dryRun = false, serveRoutes = true, beforeCache } = {},
+  { dryRun = false, serveRoutes = true, beforeCache, afterCacheRemoval } = {},
 ) {
   if (routesFile.zone !== rulesFile.zone)
     throw new Error("routes and rules name different zones");
@@ -192,6 +192,12 @@ export async function apply(
         `/zones/${zone}/rulesets/${entrypoint.id}/rules/${rule.id}`,
       );
     }
+  }
+  if (!dryRun && afterCacheRemoval) {
+    const verified = await liveRules(call, zone);
+    if (verified.rules?.some((rule) => staged.has(ruleKey(rule))))
+      throw new Error("staged cache rule remains after rollback");
+    await afterCacheRemoval(call, zone);
   }
   const rules = planCacheRules(live, rulesFile.rules);
   const routesBlocked = routes.conflicts.map(

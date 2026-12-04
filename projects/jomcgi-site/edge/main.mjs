@@ -16,9 +16,12 @@ const serve = process.env.EDGE_SERVE_ROUTES;
 if (serve !== "true" && serve !== "false") {
   throw new Error('EDGE_SERVE_ROUTES must be "true" or "false"');
 }
-const { rulesFile, beforeCache } = scotlandPolicy(read("./cache-rules.json"));
+const { rulesFile, beforeCache, afterCacheRemoval } = scotlandPolicy(
+  read("./cache-rules.json"),
+);
 const log = await apply(client(token), read("./routes.json"), rulesFile, {
   beforeCache,
+  afterCacheRemoval,
   dryRun: process.argv.includes("--dry-run"),
   serveRoutes: serve === "true",
 });
