@@ -25,12 +25,13 @@ groups:
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage.md"
       - alert: GarageResyncErrors
         expr: 'max by (pod) (block_resync_errored_blocks{job="garage"}) > 0'
-        for: 1h
+        # The bootstrap CronJob repairs stale block references once an hour.
+        for: 2h
         labels:
           severity: warning
         annotations:
           summary: "Garage pod {{ $labels.pod }} has errored resync blocks"
-          action: "Check the reporting pod logs for block or I/O errors."
+          action: "Healing failed. Read the garage-bootstrap CronJob log for 'missing for a live object version', then the reporting pod logs for block or I/O errors."
           graph: 'max by (pod) (block_resync_errored_blocks{job="garage"})'
           threshold: "0"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage.md"

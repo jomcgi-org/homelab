@@ -539,6 +539,61 @@ def restart_broken_node(nodes):
     return pod
 
 
+# A block whose only references point at deleted object versions (an aborted
+# multipart upload, for one) can keep refcount 1 when the reference is not
+# marked deleted with its version. Garage then tries to fetch the block from
+# every node forever and GarageResyncErrors fires. On 2026-12-04, 4 such
+# blocks had failed resync since 2026-12-03 00:40 (HOME-1535). `garage repair
+# block-refs` marks those references deleted; the refcount falls to 0 and
+# the resync drops the error. A block with a reference to a live version is
+# missing data, so the healer leaves it and the alert stays.
+RESYNC_ERRORS_BEFORE_REPAIR = 3
+# The CronJob runs every 10 minutes; the repair scans the whole block_ref
+# table, so it starts at most once an hour (the run in the first 10 minutes).
+REPAIR_MINUTES = range(0, 10)
+
+
+def heal_orphan_block_refs(now=None):
+    """Repair stale block references behind failed resyncs. Returns the
+    block hashes with a reference to a live object version: those are
+    missing data, which only a person can recover."""
+    now = now or time.gmtime()
+    errors = garage("GET", "ListBlockErrors", query={"node": "*"})
+    stuck = sorted(
+        (node, err["blockHash"])
+        for node, blocks in (errors.get("success") or {}).items()
+        for err in blocks or []
+        if err["errorCount"] >= RESYNC_ERRORS_BEFORE_REPAIR
+    )
+    orphaned, settled, live = {}, {}, []
+    for node, block in stuck:
+        info = garage(
+            "POST", "GetBlockInfo", {"blockHash": block}, query={"node": node}
+        )["success"][node]
+        refs = [v for v in info["versions"] if not v["refDeleted"]]
+        if info["refcount"] == 0 or not refs:
+            settled.setdefault(node, []).append(block)
+        elif all(v["versionDeleted"] for v in refs):
+            orphaned.setdefault(node, []).append(block)
+        else:
+            live.append(block)
+    for node, blocks in sorted(settled.items()):
+        garage("POST", "RetryBlockResync", {"blockHashes": blocks}, query={"node": node})
+        print(f"node {node[:16]}: retried {len(blocks)} block(s) whose references are gone")
+    if orphaned and now.tm_min in REPAIR_MINUTES:
+        for node, blocks in sorted(orphaned.items()):
+            garage("POST", "LaunchRepairOperation", {"repairType": "blockRefs"}, query={"node": node})
+            print(
+                f"node {node[:16]}: {len(blocks)} block(s) referenced only by deleted "
+                f"versions ({', '.join(b[:16] for b in blocks)}); started repair block-refs"
+            )
+    elif orphaned:
+        print(f"{sum(map(len, orphaned.values()))} block(s) with stale references; repair waits for the hourly run")
+    for block in live:
+        print(f"ERROR: block {block[:16]} is missing for a live object version; it needs a person")
+    return live
+
+
 def ensure_layout(nodes):
     layout = garage("GET", "GetClusterLayout")
     if layout["roles"]:
@@ -826,6 +881,10 @@ def bootstrap():
         except (Exception, SystemExit) as e:
             print(f"ERROR: expiry sweep {name}: {e}")
             failed.append(f"expiry sweep {name}")
+    try:
+        heal_orphan_block_refs()
+    except (Exception, SystemExit) as e:
+        print(f"ERROR: block resync repair: {e}")
     health = garage("GET", "GetClusterHealth")
     print(
         f"cluster {health['status']}: {health['storageNodesUp']}/{health['storageNodes']} "
