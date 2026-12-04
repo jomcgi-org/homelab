@@ -21,13 +21,25 @@ kubelet cAdvisor. Collection requires Linux PSI and kubelet PSI metrics.
 Use `pidstat -d 1` during a checkpoint to identify competing writers and
 check `journalctl -u k3s` for slow etcd operations and leadership loss.
 
-The node installer sets the k3s service's IO weight to 1000 (systemd default 100). Check the backing
-device's scheduler in `/sys/block/<device>/queue/scheduler`; weighted sharing requires a weight-aware scheduler such as BFQ
-and the cgroup v2 IO controller. Weights apply among siblings at each level. On existing servers install
-the updated `nodes/k3s-gogc.conf` at
-`/etc/systemd/system/k3s.service.d/10-gogc.conf`, reload systemd and restart
-one server at a time, checking etcd quorum and node readiness between servers.
-Verify with `cat /sys/fs/cgroup/system.slice/k3s.service/io.weight`.
-Compare peak full IO pressure and suspend timeouts over comparable checkpoint
-loads before and after rollout. To revert, restore the previous drop-in and
-repeat the rolling restart; historical pressure samples age out normally.
+The node installer stages `nodes/k3s-io.conf` in the k3s drop-in directory
+as `30-io.conf.disabled`. On existing servers copy it there before the trial.
+Confirm the backing device uses a weight-aware scheduler such as BFQ and
+the cgroup v2 IO controller is enabled. Inspect `systemd-cgls`: weights
+divide bandwidth among siblings, so record where competing writers run.
+
+With the baseline configuration, record the node, checkpoint count and bytes,
+elapsed time, suspend timeouts, and peak full IO pressure during the window.
+For a one-hour window use the following Prometheus query.
+
+```promql
+max by (node) (max_over_time(rate(container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/"}[2m])[1h:30s]))
+```
+
+On one server with healthy etcd quorum, enable the policy by copying the
+staged file to `/etc/systemd/system/k3s.service.d/30-io.conf`. Run
+`systemctl daemon-reload` and restart k3s. Verify node readiness, etcd
+health and weight 1000 in `/sys/fs/cgroup/system.slice/k3s.service/io.weight`.
+Repeat the baseline measurement on that server with comparable checkpoint
+load before extending the rollout. Record both windows and results in the
+tracker. If stalls persist or peers regress, remove the active copy, reload
+systemd and restart k3s. The staged file and historical metrics remain.

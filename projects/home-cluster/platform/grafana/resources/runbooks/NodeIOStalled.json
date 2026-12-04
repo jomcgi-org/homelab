@@ -1,0 +1,13 @@
+{
+  "graph": "max by (node) (rate(container_pressure_io_stalled_seconds_total{job=\"kubelet-cadvisor\",id=\"/\",node=~@node}[2m]))",
+  "check": "max by (node) (rate(container_pressure_io_stalled_seconds_total{job=\"kubelet-cadvisor\",id=\"/\",node=~@node}[2m]))",
+  "condition": "le",
+  "limit": 0.2,
+  "steps": "Inspect checkpoint writers with pidstat -d 1 and check the k3s journal for slow etcd operations. Verify that the full IO stall ratio falls to 0.2 or below.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+    }
+  ]
+}
