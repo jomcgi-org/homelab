@@ -52,6 +52,16 @@ def storage():
     return boto3.client("s3", region_name=os.environ["AWS_REGION"])
 
 
+@cache
+def derivative_storage():
+    return boto3.client(
+        "s3",
+        region_name=os.environ["AWS_REGION"],
+        aws_access_key_id=os.environ["DERIVATIVES_AWS_ACCESS_KEY_ID"],
+        aws_secret_access_key=os.environ["DERIVATIVES_AWS_SECRET_ACCESS_KEY"],
+    )
+
+
 def _get(client, bucket, key):
     try:
         return client.get_object(Bucket=bucket, Key=key)["Body"]
@@ -62,14 +72,14 @@ def _get(client, bucket, key):
 
 
 def derivative(key, preset):
-    client = storage()
-    bucket = os.environ["BUCKET"]
+    client = derivative_storage()
+    bucket = os.environ["DERIVATIVES_BUCKET"]
     digest = sha256(key.encode()).hexdigest()
     target = f"derivatives/{preset}/{digest}.webp"
     cached = _get(client, bucket, target)
     if cached is not None:
         return iter_body(cached)
-    source = _get(client, bucket, key)
+    source = _get(storage(), os.environ["BUCKET"], key)
     if source is None:
         return None
     try:
