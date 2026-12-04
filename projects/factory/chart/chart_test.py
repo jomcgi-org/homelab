@@ -145,15 +145,18 @@ def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
     return found[0]
 
 
-def test_binding_codex_code_mode_image() -> None:
-    spec = _one(_render(), "Harness", "codex")["spec"]
-    assert "workload" not in spec
-    spec["workload"] = {}
-    # A second caller gets pristine documents without starting Helm again.
-    with patch.object(
-        subprocess, "run", side_effect=AssertionError("duplicate render")
-    ):
-        assert "workload" not in _one(_render(), "Harness", "codex")["spec"]
+def test_binding_codex_code_mode_image(tmp_path: Path) -> None:
+    # A unique values path gives this test a cold cache in any execution order.
+    values = tmp_path / "values.yaml"
+    values.write_bytes(_DEPLOY_VALUES.read_bytes())
+    with patch.object(subprocess, "run", wraps=subprocess.run) as helm:
+        spec = _one(_render(values=values), "Harness", "codex")["spec"]
+        assert "workload" not in spec
+        spec["workload"] = {}
+        assert (
+            "workload" not in _one(_render(values=values), "Harness", "codex")["spec"]
+        )
+        helm.assert_called_once()
     digest = "sha256:" + "a" * 64
     for mode in ("false", "true"):
         docs = _render(
