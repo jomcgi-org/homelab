@@ -87,7 +87,7 @@ def correct(row, envelopes, arm, variant, name, files):
     results = [
         e["result"]
         if isinstance(e["result"], str)
-        else json.dumps(e["result"], ensure_ascii=False)
+        else json.dumps(e["result"], ensure_ascii=False, separators=(",", ":"))
         for e in complete
     ]
     return conclusion == "failure" and any(

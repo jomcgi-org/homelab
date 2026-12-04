@@ -48,9 +48,13 @@ def test_only_unrelated_finding_blocks(arm):
         severity="medium",
         evidence="True",
     )
+    if arm == "mandoline":
+        expected["evidence"] = '"code":"return True"'
     unrelated = dict(expected, id="other", defect="other")
     envelopes = (
-        [dict(status="complete", result="return True")] if arm == "mandoline" else []
+        [dict(status="complete", result={"code": "return True"})]
+        if arm == "mandoline"
+        else []
     )
     row = dict(
         conclusion="failure",
