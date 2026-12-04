@@ -105,7 +105,12 @@ groups:
               kube_job_status_start_time{namespace="factory",job_name=~"factory-intsec-(audit|triage)-[0-9]+"}
               and on (namespace, job_name) (kube_job_failed{namespace="factory",condition="true"} == 1),
               "pool", "$1", "job_name", "factory-(intsec-(audit|triage))-[0-9]+"
-            )) > max by (pool) (cnpg_intsec_accepted_at)
+            )) > max by (pool) (
+              cnpg_intsec_accepted_at or label_replace(
+                kube_cronjob_status_last_successful_time{namespace="factory",cronjob=~"factory-intsec-(audit|triage)"},
+                "pool", "$1", "cronjob", "factory-(intsec-(audit|triage))"
+              )
+            )
           )
         for: 1h
         labels:

@@ -335,3 +335,25 @@ tests:
       - eval_time: 120h
         alertname: IntsecPoolNoAcceptedSend
         exp_alerts: []
+
+  # The failed Job remains after a later idle success.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_intsec_accepted_at{pool="intsec-triage"}'
+        values: "60x62"
+      - series: 'cnpg_intsec_accepted_at{pool="intsec-audit"}'
+        values: "0x62"
+      - series: 'cnpg_intsec_attempted_at{pool="intsec-audit"}'
+        values: "0x62"
+      - series: 'cnpg_intsec_attempted_at{pool="intsec-triage"}'
+        values: "50x62"
+      - series: 'kube_job_status_start_time{namespace="factory",job_name="factory-intsec-triage-123"}'
+        values: "_ 61x61"
+      - series: 'kube_job_failed{namespace="factory",job_name="factory-intsec-triage-123",condition="true"}'
+        values: "_ 1x61"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="factory",cronjob="factory-intsec-triage"}'
+        values: "0x14 900x47"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: IntsecPoolNoAcceptedSend
+        exp_alerts: []

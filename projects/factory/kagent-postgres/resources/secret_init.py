@@ -135,17 +135,16 @@ def write_pool_creators():
                 "GET",
                 f"/api/v1/namespaces/factory/serviceaccounts/factory-intsec-{kind}",
             )
-            creator = ""
-            if account:
-                creator = (
-                    encode("kubernetes:factory-home")
-                    + "."
-                    + encode(account["metadata"]["uid"])
+            if not account:
+                raise SystemExit(
+                    f"waiting for factory-intsec-{kind} account and metrics RBAC"
                 )
-            else:
-                print(
-                    f"intsec-{kind} account unavailable; resync after factory install"
-                )
+            creator = (
+                encode("kubernetes:factory-home")
+                + "."
+                + encode(account["metadata"]["uid"])
+            )
+            print(f"resolved factory-intsec-{kind} creator")
             print(f"\\set {kind}_creator '{creator}'", file=output)
 
 
