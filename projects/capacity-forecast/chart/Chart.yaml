@@ -2,4 +2,4 @@ apiVersion: v2
 name: capacity-forecast
 description: Shadow memory forecasts for factory reviewers
 type: application
-version: 0.59.6
+version: 0.60.30
