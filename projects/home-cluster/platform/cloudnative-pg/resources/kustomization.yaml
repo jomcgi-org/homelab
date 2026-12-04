@@ -3,6 +3,7 @@ kind: Kustomization
 
 # The CloudNativePG 0.29.0 render (README.md), split by tests/*.awk.
 resources:
+  - monitoring-query.yaml
   - network-policy.yaml
   - upstream/crds.yaml
   - upstream/operator.yaml
@@ -18,3 +19,18 @@ patches:
       - op: add
         path: /metadata/annotations/argocd.argoproj.io~1sync-options
         value: Prune=false,Delete=false
+
+# Prepend the factory query to the upstream monitoring queries.
+replacements:
+  - source:
+      kind: ConfigMap
+      name: factory-monitoring-query
+      fieldPath: data.query
+    targets:
+      - select:
+          kind: ConfigMap
+          name: cnpg-default-monitoring
+        fieldPaths: [data.queries]
+        options:
+          delimiter: "\n"
+          index: -1
