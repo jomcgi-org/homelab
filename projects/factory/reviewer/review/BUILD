@@ -86,6 +86,7 @@ go_test(
         "s3_test.go",
         "semgrep_test.go",
         "session_test.go",
+        "simulation_test.go",
     ],
     data = [
         # keep
@@ -100,6 +101,7 @@ go_test(
         "MODEL_SERVER": "$(rootpath //projects/factory/harness/codex:model-server)",
         "MODEL_RUNNER": "$(rootpath //projects/factory/harness/codex:factory-model)",
     },
+    visibility = ["//projects/factory/connector/dispatch:__pkg__"],
     deps = [
         "//projects/factory/broker/config",
         "//projects/factory/broker/github",
@@ -111,6 +113,7 @@ go_test(
         "//projects/factory/connector/provenance",
         "//projects/factory/reviewer/config",
         "//projects/factory/reviewer/metrics",
+        "//projects/factory/reviewer/reviewsim",
         "@com_github_bazelbuild_buildtools//build",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_opentelemetry_go_otel//:otel",

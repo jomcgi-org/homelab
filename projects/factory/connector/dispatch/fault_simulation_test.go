@@ -1,11 +1,19 @@
 package dispatch_test
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/reviewer/reviewsim"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -156,14 +164,57 @@ func TestSeededReviewCarriedFindingMutant(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := simulateReview(t, seed, "fix", true)
-	if first == nil {
-		t.Fatal("a permanently carried finding escaped the terminal-state bound")
+	if !errors.Is(first, errTerminalBound) {
+		t.Fatalf("expected the carried finding at the terminal bound, got %v", first)
 	}
 	replay := simulateReview(t, seed, "fix", true)
-	if replay == nil || first.Error() != replay.Error() {
+	if !errors.Is(replay, errTerminalBound) || first.Error() != replay.Error() {
 		t.Fatalf("seed %d: first failure %v, replay %v", seed, first, replay)
 	}
 }
+
+// Start the actual reviewer test binary with its fake GitHub and fake model.
+func reviewPeer(t *testing.T) func(reviewsim.Poll) reviewsim.Check {
+	t.Helper()
+	path := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("REVIEW_PEER"))
+	cmd := exec.Command(path, "-test.run=^TestConnectorReviewPeer$")
+	cmd.Env = append(os.Environ(), "CONNECTOR_REVIEW_PEER=1")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.ExtraFiles = []*os.File{writer}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	t.Cleanup(func() {
+		input.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Error(err)
+		}
+		output.Close()
+	})
+	send, receive := json.NewEncoder(input), json.NewDecoder(output)
+	return func(p reviewsim.Poll) reviewsim.Check {
+		t.Helper()
+		if err := send.Encode(p); err != nil {
+			t.Fatal(err)
+		}
+		var c reviewsim.Check
+		if err := receive.Decode(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+}
+
+var errTerminalBound = errors.New("terminal bound with carried main.go:correctness")
 
 func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 	t.Helper()
@@ -171,11 +222,12 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 	v.cfg.Bindings[0].Review.DeferAtReviewCap = fault == "round_cap"
 	v.e.Release()
 	v.e = v.engine("connector-a")
-	v.delivered()
+	head := fmt.Sprintf("%040x", 1)
+	v.deliverHead("fix(test): deliver work", head)
+	pollReview := reviewPeer(t)
 	rng := rand.New(rand.NewSource(int64(seed)))
-	head := "sha-1"
 	finding := review.Finding{ID: "main.go:correctness", Title: "Missing check", Severity: review.SeverityMedium, Path: "main.go", Line: 1}
-	var prior []review.Finding
+	var check reviewsim.Check
 	var trace []string
 	if fault == "failed_batch" {
 		// A second, independently queued PR shares the first synthetic head.
@@ -191,59 +243,38 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 	batchFailed := false
 	capObserved := false
 	for step := range 10 {
-		report := review.Report{Summary: "Scripted review"}
+		report := review.Report{Summary: "Scripted review", Findings: []review.Finding{}}
 		if step == 0 || fault == "round_cap" {
 			report.Findings = []review.Finding{finding}
 		} else {
 			report.Previous = []review.Previous{{ID: finding.ID, Status: review.StatusFixed, Note: "Checked on the new head."}}
 		}
-		a := review.Assess(&report, prior)
-		if mutant && len(a.Fixed) > 0 {
-			// Mutate the reconciliation result, keeping resolved blockers.
-			for _, f := range a.Fixed {
-				a.Blocking = append(a.Blocking, review.Blocked{Finding: f, Carried: true})
-			}
-			a.Fixed = nil
-			a.Conclusion = review.ConclusionFailure
+		reply, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if github.HasReviewCapMarker(v.gh.PRs()[0].body) {
-			capObserved = true
-			a.AtCap()
+		request := reviewsim.Poll{Head: head, Body: v.gh.PRs()[0].body, Reply: reply, Gated: fault == "stale_approval", RetainBlocker: mutant}
+		if request.Gated && step == 0 {
+			request.Approval = head
 		}
-		out := review.Render(a, &report, nil, "")
-		st, ok := review.LoadState(out.Output.Text)
-		if !ok {
-			t.Fatal("review checkpoint unreadable")
+		publish := func() {
+			check = pollReview(request)
+			v.gh.check(head, "semgrep-review", 200, check.Conclusion)
+			v.gh.summarize(head, "semgrep-review", check.Summary)
 		}
-		prior = st.Previous()
 		v.gh.check(head, "test", 100, "success")
-		if fault == "stale_approval" && step == 1 {
-			b := &review.Binding{HumanApprovers: []string{"owner"}}
-			approval := github.PullRequestReview{Author: "owner", State: "APPROVED", CommitSHA: "sha-1"}
-			gate := &review.Gate{Paths: []string{"main.go"}}
-			checkGate := func() review.Outcome {
-				gate.Approver = review.ApprovedBy(b, []github.PullRequestReview{approval}, head, time.Time{}, nil, nil)
-				assessment := a
-				gate.Apply(b, "coder", &assessment)
-				if len(assessment.Blocking) > 0 {
-					assessment.Conclusion = review.ConclusionFailure
-				}
-				return review.Render(assessment, &report, gate, "")
-			}
-			held := checkGate()
-			v.gh.check(head, "semgrep-review", 200, held.Conclusion)
-			v.gh.summarize(head, "semgrep-review", held.Output.Summary)
+		publish()
+		if request.Gated && step == 1 {
 			v.poll()
-			if v.gh.queued(1) || len(v.rounds()) != 1 {
+			if check.Conclusion != "failure" || v.gh.queued(1) || len(v.rounds()) != 1 {
 				t.Fatal("stale approval escaped the human hold")
 			}
-			approval.CommitSHA = head
-			out = checkGate()
+			request.Approval = head
+			publish()
 		}
-		v.gh.check(head, "semgrep-review", 200, out.Conclusion)
-		v.gh.summarize(head, "semgrep-review", out.Output.Summary)
+		capObserved = capObserved || check.Capped
 		v.poll()
-		trace = append(trace, fmt.Sprintf("%s/%s/%s", head, out.Conclusion, v.work(101).State))
+		trace = append(trace, fmt.Sprintf("%s/%s/%s", head, check.Conclusion, v.work(101).State))
 		if v.gh.queued(1) {
 			group := "batch-" + head
 			var batch []int
@@ -292,12 +323,15 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 			if round == nil || round.State == store.RunClosed {
 				return fmt.Errorf("seed %d waiting on a closed or absent run: %v", seed, trace)
 			}
-			head = fmt.Sprintf("sha-%d-%d", step+2, rng.Intn(10000))
+			head = fmt.Sprintf("%032x%08x", step+2, rng.Uint32())
 			v.gh.push("factory/HL-7", head, "fix(test): revise")
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
 			v.clk.Advance(5 * time.Second)
 			v.tick(v.e)
 		}
+	}
+	if slices.Contains(check.Blocking, finding.ID) {
+		return fmt.Errorf("%w: seed %d %v", errTerminalBound, seed, trace)
 	}
 	return fmt.Errorf("seed %d ended without merge, refusal or owned hold: %v", seed, trace)
 }

@@ -585,9 +585,9 @@ func gateLabels(b *Binding, labels []string) []string {
 	return slices.Compact(out)
 }
 
-// ApprovedBy is the configured human whose latest decision on the PR is an
+// approvedBy is the configured human whose latest decision on the PR is an
 // APPROVED review of exactly head, submitted after a nonzero cutoff, or empty.
-func ApprovedBy(b *Binding, reviews []github.PullRequestReview, head string, after time.Time, snapshot *ReviewSnapshot, acknowledged map[int64]bool) string {
+func approvedBy(b *Binding, reviews []github.PullRequestReview, head string, after time.Time, snapshot *ReviewSnapshot, acknowledged map[int64]bool) string {
 	latest := latestDecisions(reviews)
 	for _, a := range b.HumanApprovers {
 		if r, ok := latest[strings.ToLower(a)]; ok && r.State == "APPROVED" && r.CommitSHA == head &&
@@ -738,23 +738,5 @@ func SplitOutcome(b *Binding, d DiffSize, footer string) Outcome {
 			Verdict: VerdictChanges, Headline: "Split this PR",
 			Note: fmt.Sprintf("%s; the budget is %d lines in %d files.", size, b.MaxDiffLines, b.MaxDiffFiles),
 		},
-	}
-}
-
-// Apply adds the verified human gate decision to the model assessment.
-func (gate *Gate) Apply(b *Binding, author string, a *Assessment) {
-	if gate.approved() {
-		a.Approved, a.Approver = gate.Findings, gate.Approver
-		if gate.Authorship != "" {
-			a.Approver = author
-		}
-	} else {
-		if gate.held() {
-			a.Blocking = append(a.Blocking, Blocked{Finding: gateFinding(b, gate)})
-		}
-		for _, f := range gate.Findings {
-			a.Blocking = append(a.Blocking, Blocked{Finding: f})
-		}
-		sortBlocked(a.Blocking)
 	}
 }

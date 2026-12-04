@@ -610,10 +610,14 @@ func (v *env) delivered() string {
 }
 
 func (v *env) deliverSubject(subject string) string {
+	return v.deliverHead(subject, "sha-1")
+}
+
+func (v *env) deliverHead(subject, head string) string {
 	v.t.Helper()
 	v.its.add(1, "coder", 101, "HL-7", "Fix the flaky test.")
 	v.tick(v.e)
-	v.gh.push("factory/HL-7", "sha-1", subject)
+	v.gh.push("factory/HL-7", head, subject)
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
