@@ -22,9 +22,10 @@ type Schedule struct {
 	// schedule. Prompt is what the connector sends the planner Agent: reviewed
 	// text on main, so no run takes its task from itsaplan. A schedule with no
 	// prompt admits no run.
-	Actions []string `yaml:"actions,omitempty"`
-	Cron    string   `yaml:"cron"`
-	Prompt  string   `yaml:"prompt"`
+	Conversation bool     `yaml:"conversation,omitempty"`
+	Actions      []string `yaml:"actions,omitempty"`
+	Cron         string   `yaml:"cron"`
+	Prompt       string   `yaml:"prompt"`
 	// BatchSize bounds the open issues one triage run reads (HOME-386).
 	// Zero means DefaultBatchSize.
 	BatchSize int `yaml:"batchSize,omitempty"`

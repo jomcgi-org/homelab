@@ -187,15 +187,20 @@ const (
 // Description appends a single JSON-quoted evidence line to trusted
 // instructions. It returns false when the result exceeds MaxDescriptionBytes.
 func (p Proposal) Description(instructions string) (string, bool) {
-	quoted, _ := json.Marshal(p)
+	d := instructions + QuotedEvidence(p)
+	return d, len(d) <= MaxDescriptionBytes
+}
+
+// QuotedEvidence encloses JSON on one sanitized evidence line.
+func QuotedEvidence(value any) string {
+	quoted, _ := json.Marshal(value)
 	line := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r
 	}, string(quoted))
-	d := instructions + evidencePrefix + line + evidenceSuffix
-	return d, len(d) <= MaxDescriptionBytes
+	return evidencePrefix + line + evidenceSuffix
 }
 
 // FingerprintMarker is the trusted line every filed issue carries after its

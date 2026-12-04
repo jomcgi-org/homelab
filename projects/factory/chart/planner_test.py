@@ -377,10 +377,19 @@ _CLAUDE = [
 
 @pytest.fixture(scope="module")
 def claude() -> list[dict]:
-    return _helm(*_CLAUDE)
+    schedules = [dict(_SCHEDULES[0], conversation=True), _SCHEDULES[1]]
+    return _helm(
+        *_CLAUDE,
+        f"connector.plannerSchedules={json.dumps(schedules)}",
+        f"broker.claude.modelAllowlist.actor/{_NS}/session-*={json.dumps(['claude-model-under-test'])}",
+    )
 
 
 def test_claude_planner_calls_the_brokers_claude_relay(claude: list[dict]) -> None:
+    schedules = _config(claude, "factory-connector")["plannerSchedules"]
+    assert schedules[0]["conversation"] is True
+    allowed = _config(claude, "factory-broker")["claude"]["modelAllowlist"]
+    assert allowed[f"actor/{_NS}/session-*"] == ["claude-model-under-test"]
     model = _in(claude, "ModelConfig", _NS, "planner")
     # Anthropic credential target: kagent puts the actor JWT in x-api-key for
     # this base URL; Claude Code appends /v1/messages.
@@ -473,6 +482,10 @@ def test_codex_planner_render_is_unchanged(on: list[dict]) -> None:
             [*_CLAUDE[:3], f"planner.harnessImage={_CODEX_IMAGE}"],
             "needs planner.harnessImage",
         ),
+        (
+            ["connector.plannerSchedules[0].conversation=true"],
+            "conversation requires the Claude planner relay",
+        ),
         (["agents.codex.harness=claude"], "supported only for agents.planner"),
         (["agents.reviewer.harness=claude"], "supported only for agents.planner"),
     ],
@@ -545,6 +558,7 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
 
 _FABLE = {"fable": {"kagentNamespace": "factory-fable", "kagentAgent": "fable"}}
 _FABLE_SET = "connector.plannerAgents=" + json.dumps(_FABLE)
+_OTHER = {"other": {"kagentNamespace": "factory-other", "kagentAgent": "other"}}
 
 
 def test_planner_agents_are_absent_until_values_name_one(on: list[dict]) -> None:
@@ -627,6 +641,19 @@ def test_planner_agents_reach_the_connector_exactly() -> None:
                 + json.dumps([{**_SCHEDULES[0], "reproGates": True}])
             ],
             "Additional property reproGates is not allowed",
+        ),
+        # A conversation needs the Claude relay: of the selectable Agents,
+        # only fable runs on it, whatever the planner Agent's harness.
+        (
+            [
+                *_CLAUDE,
+                "connector.plannerAgents=" + json.dumps(_OTHER),
+                "connector.plannerSchedules="
+                + json.dumps(
+                    [{**_SCHEDULES[0], "agent": "other", "conversation": True}]
+                ),
+            ],
+            "conversation requires the Claude planner relay",
         ),
     ],
 )
