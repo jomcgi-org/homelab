@@ -34,3 +34,8 @@ exports_files(
     ["namespace.yaml"],
     visibility = ["//bazel/helm/content_rules:__pkg__"],
 )
+
+exports_files(
+    ["application.yaml"],
+    visibility = ["//projects/home-cluster/platform/network-policy:__pkg__"],
+)

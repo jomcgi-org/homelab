@@ -76,6 +76,11 @@ EOF
 cat >"$tmp/bin/bazel" <<'EOF'
 #!/usr/bin/env bash
 set -eu
+if [[ "$1" == run && "${3:-}" == //projects/home-cluster/platform/network-policy:consumer_dns_inventory ]]; then
+    [[ $# == 5 && "$2" == --config=ci && "$4" == -- && "$5" == "$PWD/projects" ]]
+    echo consumer-dns-inventory >>"$LOG"
+    exit "${DNS_INVENTORY_STATUS:-0}"
+fi
 if [[ "$1" == run ]]; then
     [[ $# == 6 && "$2" == //projects/factory/reviewer/cmd/check-invariants && "$3" == --config=ci && "$4" == -- ]]
     [[ "$5" == "$PWD/INVARIANTS.yaml" && "$6" == "$PWD/a b/INVARIANTS.yaml" ]]
@@ -116,7 +121,7 @@ run() {
 }
 export GIT_BASE_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=7455 GIT_BRANCH=factory/test PATTERNS=//p:unit_test WRITE_BACK_ONLY=false
 run 0
-expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
+expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
 BROWSER_INPUTS_CHANGED=1 run 0
@@ -147,6 +152,8 @@ for guard in check_state_machines.py chart_version_guard.py source_ratchet.py; d
 	! grep -qE 'selector|subset|reached' "$LOG"
 done
 echo 'PASS workflow each guard failure stops all subsequent work'
+DNS_INVENTORY_STATUS=7 run 7
+[[ "$(tail -n 1 "$LOG")" == consumer-dns-inventory ]]
 INVARIANT_STATUS=7 run 7
 [[ "$(tail -n 1 "$LOG")" == invariants ]]
 MISSING_BASE=1 run 8
