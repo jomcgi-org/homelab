@@ -164,3 +164,10 @@ data:
         - session: {usage: LABEL, description: Session ID}
         - executor: {usage: LABEL, description: Executor ID}
         - pending: {usage: GAUGE, description: Pending quiescence claim}
+    intsec:
+      primary: true
+      target_databases: [kagent]
+      query: SELECT pool, accepted_at FROM kagent.intsec_last_send()
+      metrics:
+        - pool: {usage: LABEL, description: INTSEC worker pool}
+        - accepted_at: {usage: GAUGE, description: Unix time of the last accepted send}

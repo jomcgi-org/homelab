@@ -95,3 +95,13 @@ groups:
             Each failed suspend can leave its session locked.
             KagentSessionsWedged fires if the claim persists. Runbook:
             projects/home-cluster/README.md, "KagentSuspendTimedOut".
+      - alert: IntsecPoolNoAcceptedSend
+        expr: time() - max by (pool) (cnpg_intsec_accepted_at) >= 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pool }} has had no accepted send for one hour"
+          action: "Inspect the CronJob schedule, session cleanup logs and worker availability."
+          graph: 'time() - max by (pool) (cnpg_intsec_accepted_at{pool={{ printf "%q" $labels.pool }}})'
+          threshold: "3600"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/kagent.md#intsecpoolnoacceptedsend"
