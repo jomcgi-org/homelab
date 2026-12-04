@@ -41,6 +41,7 @@ configMapGenerator:
       - rules/factory-dispatch.yml
       - rules/factory-health.yml
       - rules/factory-semgrep-sync.yml
+      - rules/garage.yml
       - rules/kagent.yml
       - rules/nodes.yml
       - rules/prometheus.yml

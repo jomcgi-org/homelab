@@ -1,0 +1,117 @@
+rule_files: [garage.yml]
+evaluation_interval: 1m
+tests:
+  - name: one pod disappears
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage", pod="garage-0"}'
+        values: "1x15"
+      - series: 'up{job="garage", pod="garage-1"}'
+        values: "1x15"
+      - series: 'up{job="garage", pod="garage-2"}'
+        values: "1 stale"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GarageNodeDown", alertstate="firing"}'
+        eval_time: 10m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageNodeDown", alertstate="firing"}'
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GarageNodeDown",alertstate="firing",severity="warning"}'
+            value: 1
+  - name: one node sees a disconnected peer
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage", pod="garage-0"}'
+        values: "1x15"
+      - series: 'up{job="garage", pod="garage-1"}'
+        values: "1x15"
+      - series: 'up{job="garage", pod="garage-2"}'
+        values: "1x15"
+      - series: 'cluster_connected_nodes{job="garage", pod="garage-0"}'
+        values: "3x15"
+      - series: 'cluster_connected_nodes{job="garage", pod="garage-1"}'
+        values: "2x15"
+      - series: 'cluster_connected_nodes{job="garage", pod="garage-2"}'
+        values: "3x15"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GarageNodeDown", alertstate="firing"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GarageNodeDown",alertstate="firing",severity="warning"}'
+            value: 1
+  - name: one node reports unhealthy
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage", pod="garage-0"}'
+        values: "1x15"
+      - series: 'up{job="garage", pod="garage-1"}'
+        values: "1x15"
+      - series: 'up{job="garage", pod="garage-2"}'
+        values: "1x15"
+      - series: 'cluster_healthy{job="garage", pod="garage-0"}'
+        values: "1x15"
+      - series: 'cluster_healthy{job="garage", pod="garage-1"}'
+        values: "0x15"
+      - series: 'cluster_healthy{job="garage", pod="garage-2"}'
+        values: "1x15"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GarageClusterUnhealthy", alertstate="firing"}'
+        eval_time: 9m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageClusterUnhealthy", alertstate="firing"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GarageClusterUnhealthy",alertstate="firing",severity="critical"}'
+            value: 1
+  - name: all pods restart and recover within ten minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage", pod="garage-0"}'
+        values: "1 0x8 1x10"
+      - series: 'up{job="garage", pod="garage-1"}'
+        values: "1 0x8 1x10"
+      - series: 'up{job="garage", pod="garage-2"}'
+        values: "1 0x8 1x10"
+      - series: 'cluster_healthy{job="garage", pod="garage-0"}'
+        values: "1 0x8 1x10"
+      - series: 'cluster_healthy{job="garage", pod="garage-1"}'
+        values: "1 0x8 1x10"
+      - series: 'cluster_healthy{job="garage", pod="garage-2"}'
+        values: "1 0x8 1x10"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GarageNodeDown", alertstate="firing"}'
+        eval_time: 9m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageClusterUnhealthy", alertstate="firing"}'
+        eval_time: 9m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageNodeDown", alertstate="firing"}'
+        eval_time: 10m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageClusterUnhealthy", alertstate="firing"}'
+        eval_time: 10m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageNodeDown", alertstate="firing"}'
+        eval_time: 11m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageClusterUnhealthy", alertstate="firing"}'
+        eval_time: 11m
+        exp_samples: []
+  - name: resync errors persist then clear
+    interval: 1m
+    input_series:
+      - series: 'block_resync_errored_blocks{job="garage", pod="garage-0"}'
+        values: "2x60 0"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GarageResyncErrors", alertstate="firing"}'
+        eval_time: 59m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageResyncErrors", alertstate="firing"}'
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GarageResyncErrors",alertstate="firing",pod="garage-0",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertname="GarageResyncErrors", alertstate="firing"}'
+        eval_time: 61m
+        exp_samples: []
