@@ -332,9 +332,7 @@ def test_the_dependabot_flag_mounts_a_write_token_in_the_job_pod_only():
     pod = _pod(docs)
     assert "dependabot" not in {v["name"] for v in pod["volumes"]}
     assert not [
-        d
-        for d in docs
-        if d["metadata"]["name"].startswith("factory-dependabot-triage")
+        d for d in docs if d["metadata"]["name"].startswith("factory-dependabot-triage")
     ]
 
     docs = _render()
