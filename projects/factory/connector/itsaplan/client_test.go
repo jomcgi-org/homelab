@@ -524,7 +524,17 @@ func TestBackoffAfterItsaplanFailure(t *testing.T) {
 					t.Fatalf("error = %v", err)
 				}
 			}
-			if calls != 1 {
+			attempts := 0
+			ctx := WithBeforeSend(context.Background(), func(context.Context) error { attempts++; return nil })
+			if _, err := c.GetIssue(ctx, 1); !errors.Is(err, ErrBackoff) || attempts != 0 {
+				t.Fatalf("cooldown attempt count = %d, err = %v", attempts, err)
+			}
+			window, _ := c.Limits.agents.Load("coord")
+			window.(*keyWindow).resume = time.Time{}
+			if _, err := c.GetIssue(ctx, 1); !IsUnavailable(err) || attempts != 1 {
+				t.Fatalf("resumed attempt count = %d, err = %v", attempts, err)
+			}
+			if calls != 2 {
 				t.Fatalf("sent %d requests during cooldown", calls)
 			}
 		})
