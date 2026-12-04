@@ -76,7 +76,7 @@ func TestToolRetainTagsEachLesson(t *testing.T) {
 		t.Fatalf("%+v", first)
 	}
 	tags := strings.Join(first["tags"].([]string), ",")
-	if tags != "kind:tool-usage,tool:mandoline,role:planner,subcommand:outline,schedule:triage" {
+	if tags != "kind:tool-usage,tool:mandoline,role:planner,trust:checked,subcommand:outline,schedule:triage" {
 		t.Fatalf("tags %s", tags)
 	}
 	if (Field{}).ToolRetain("x", "coder") != nil {
