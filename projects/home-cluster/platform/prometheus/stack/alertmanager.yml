@@ -1,6 +1,5 @@
-# Alertmanager's configuration (alertmanager.yaml mounts it). Every alert
-# goes to the homelab Discord channel through one webhook; the URL comes from
-# 1Password item factory-alerts-discord (Secret alertmanager-discord).
+# Relay receivers forward to alert-relay. The direct Discord receiver reads
+# its own webhook from the direct-webhook-url field in the mounted Secret.
 route:
   receiver: relay
   group_by: [alertname, node]

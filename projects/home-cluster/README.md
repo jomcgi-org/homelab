@@ -1868,8 +1868,9 @@ stateDiagram-v2
 - `connector.alertTickets` in the factory chart sets the timings;
   `enabled: false` turns it off. The itsaplan bootstrap creates the label.
 
-The webhook URL comes from 1Password item `factory-alerts-discord` in vault
-`k8s-homelab`, field `webhook-url`. To create it, in the Discord channel open
+The relay reads `webhook-url` and the direct receiver reads
+`direct-webhook-url` from the same 1Password item. Create a distinct webhook
+for each field: in the Discord channel open
 Edit Channel, Integrations, Webhooks, New Webhook, and copy the URL. If the
 item is missing, Alertmanager starts but logs a failed send for each alert.
 Main publishes the relay image, packages its digest in the alert-relay OCI chart,
