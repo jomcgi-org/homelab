@@ -205,3 +205,67 @@ func TestPendingRecoveryMetrics(t *testing.T) {
 		t.Fatalf("pending=%v oldest=%v", testutil.ToFloat64(v.snapshot.PendingRecoveryHolds), testutil.ToFloat64(v.snapshot.OldestRecoveryHold))
 	}
 }
+
+// continuationHold finishes the first turn, crashes its session and asks for
+// a continuation: prepareSession holds the unsent continuation (state
+// sending) under the sticky lifecycle reason, as on 2026-12-04 when a
+// suspend timed out (holds 66 and 67).
+func (v *env) continuationHold() (*store.Attempt, *store.Recovery) {
+	v.t.Helper()
+	v.dispatchReconciliationInitial()
+	first := v.latest(1)
+	v.kg.finish(first.TaskID, kagent.StateCompleted, "done", nil)
+	v.tickReconciliation(1, 5*time.Second)
+	v.its.add(2, "coder", 101, "HL-1", "Continue.")
+	v.kg.crash(first.ContextID)
+	v.tickReconciliation(1, time.Minute)
+	h := v.currentRecovery()
+	if h.Reason != "session lifecycle requires fencing" || h.State != "pending" {
+		v.t.Fatalf("no pending lifecycle hold: %+v", h)
+	}
+	if len(h.Snapshot.Attempts) != 1 || h.Snapshot.TaskID != "" || h.Snapshot.TargetState != store.AttemptSending {
+		v.t.Fatalf("held continuation is not one unsent attempt: %+v", h.Snapshot)
+	}
+	return first, h
+}
+
+// A continuation kagent never accepted is no execution. After the runbook
+// healer reverts the crashed session to READY, auto-attest deletes the idle
+// session and then retries in a fresh one; no person attests it.
+func TestAutoAttestFencesARefusedContinuation(t *testing.T) {
+	claims := &fakeClaims{}
+	v := newAutoAttestEnv(t, claims)
+	a, h := v.continuationHold()
+	s := v.kg.sessions[a.ContextID]
+	s.State, s.Operation, s.FailureReason = kagent.RuntimeReady, kagent.OperationNone, ""
+	v.tickReconciliation(1, v.cfg.DispatchWindow)
+	if got := v.attested(h.ID); got.State != "pending" || len(v.kg.Deleted()) != 1 || v.kg.Deleted()[0] != a.ContextID {
+		t.Fatalf("idle session of a refused continuation not deleted first: %+v deleted=%v", got, v.kg.Deleted())
+	}
+	v.tickReconciliation(3, v.cfg.DispatchWindow)
+	got := v.attested(h.ID)
+	if got.State != "consumed" || got.By != "connector:auto-attest" || !strings.Contains(got.Evidence, "not found (deleted)") {
+		t.Fatalf("refused continuation not auto-attested: %+v", got)
+	}
+	if next := v.latest(2); next.ContextID == a.ContextID || next.ID == got.Snapshot.AttemptID {
+		t.Fatal("retry reused the fenced session")
+	}
+}
+
+// A send whose outcome is unknown may still be accepted: its idle session is
+// never deleted by auto-attest. The changed attempt state replaces the hold
+// with fresh evidence, which stays pending.
+func TestAutoAttestKeepsAnAmbiguousContinuation(t *testing.T) {
+	v := newAutoAttestEnv(t, &fakeClaims{})
+	a, h := v.continuationHold()
+	if _, err := v.st.DB.Exec(`UPDATE delivery_attempt SET state = 'ambiguous', issues = 1, sent_at = now() WHERE id = $1`, h.Snapshot.AttemptID); err != nil {
+		t.Fatal(err)
+	}
+	s := v.kg.sessions[a.ContextID]
+	s.State, s.Operation, s.FailureReason = kagent.RuntimeReady, kagent.OperationNone, ""
+	v.tickReconciliation(4, v.cfg.DispatchWindow)
+	got := v.currentRecovery()
+	if got.State != "pending" || len(got.Snapshot.Attempts) != 1 || got.Snapshot.Attempts[0].State != store.AttemptAmbiguous || len(v.kg.Deleted()) != 0 {
+		t.Fatalf("ambiguous continuation fenced on an idle session: %+v deleted=%v", got, v.kg.Deleted())
+	}
+}
