@@ -2145,13 +2145,20 @@ func TestETagCacheEntriesAndRestore(t *testing.T) {
 }
 
 func FuzzGraphQLResponse(f *testing.F) {
-	for _, seed := range []string{`{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"no"}]}`, `{"data":{}}`, `{"data":null}`, `{}`, ""} {
+	for _, seed := range []string{
+		`{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"no"}]}`,
+		`{"data":{},"errors":[0],"errors":[]}`,
+		`{"data":{}}`,
+		`{"data":null}`,
+		`{}`,
+		"",
+	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, input string) {
 		var envelope struct {
 			Data   json.RawMessage
-			Errors []json.RawMessage
+			Errors []gqlError
 		}
 		var want map[string]any
 		invalid := json.Unmarshal([]byte(input), &envelope) != nil || json.Unmarshal(envelope.Data, &want) != nil || want == nil || len(envelope.Errors) > 0
