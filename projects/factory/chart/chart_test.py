@@ -1232,7 +1232,19 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
     activation = (
         (_CHART_DIR / "testdata/activation.rendered.txt").read_text().rstrip("\n")
     )
-    assert activation in prompt.split("\n\n")
+    expected_guidance = " ".join(activation.split())
+    assert "a switch it ships off by default" in expected_guidance
+    assert (
+        "Name the switch, who or what turns it on, and the check to run afterward"
+        in expected_guidance
+    )
+    assert "Unfinished implementation is never an activation step" in expected_guidance
+    untooled_agent = _in(off, "Agent", ns, "homelab-codex")["spec"]
+    for rendered_prompt in (
+        prompt,
+        untooled_agent["template"]["inline"]["systemPrompt"],
+    ):
+        assert activation in rendered_prompt.split("\n\n")
     assert "delegated activation issue" in prompt
     assert "independent reviewer must assess the remaining step" in prompt
     assert "its precondition before enqueueing" in prompt
