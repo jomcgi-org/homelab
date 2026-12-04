@@ -17,9 +17,11 @@ Discord bridge are on, as for the server itself.
 {{- $out := list -}}
 {{- if include "factory.factorySQLOn" . -}}
 {{- range $r := .Values.repositories -}}
+{{- if not (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) -}}
 {{- $out = append $out $r.namespace -}}
 {{- if $.Values.reviewer.enabled -}}
 {{- $out = append $out (include "factory.reviewerNamespace" (dict "root" $ "binding" $r)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if .Values.planner.enabled -}}

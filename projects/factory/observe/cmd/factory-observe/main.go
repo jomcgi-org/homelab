@@ -61,16 +61,13 @@ func run(log *slog.Logger) error {
 	defer stop()
 
 	atespaces := list("ACTOR_JWT_ATESPACES")
-	// Coder atespaces may use ci_log (HOME-566), and the factory's coder,
-	// reviewer and planner atespaces factory_schema and factory_sql
-	// (HOME-1163), and no other tool. They are admitted only with that
-	// limit, never through ACTOR_JWT_ATESPACES.
+	// Keep ci_log on the original audience until a repository opts into reads.
 	factoryAtespaces := list("FACTORY_AGENT_ATESPACES")
 	limits := observe.AtespaceLimits(list("CI_LOG_ATESPACES"), factoryAtespaces)
 	admitted := append([]string(nil), atespaces...)
 	for a := range limits {
 		if contains(atespaces, a) {
-			return errorString("CI_LOG_ATESPACES and FACTORY_AGENT_ATESPACES must not repeat an ACTOR_JWT_ATESPACES entry")
+			return errorString("FACTORY_AGENT_ATESPACES must not repeat an ACTOR_JWT_ATESPACES entry")
 		}
 		admitted = append(admitted, a)
 	}
@@ -184,6 +181,9 @@ func run(log *slog.Logger) error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", &observe.Handler{Reader: reader, Verifier: verifier, Log: log, Limits: limits})
+	if err := registerRepository(ctx, mux, reader, log, limits, atespaces); err != nil {
+		return err
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -201,6 +201,35 @@ func run(log *slog.Logger) error {
 	log.Info("listening", "addr", addr, "namespaces", namespaces, "atespaces", atespaces, "ci_log_atespaces", list("CI_LOG_ATESPACES"), "factory_atespaces", reader.FactoryAtespaces, "prometheus", promURL, "triage", reader.DB != nil, "factory_sql", reader.SQL != nil, "factory_sql_gloves_off", reader.SQL != nil && reader.SQL.GlovesOff != nil, "factory_sql_factory_agents", reader.SQL != nil && reader.SQL.Factory != nil, "ci_log", reader.CI != nil)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
+	}
+	return nil
+}
+
+func registerRepository(ctx context.Context, mux *http.ServeMux, reader *observe.Reader, log *slog.Logger, limits map[string][]string, atespaces []string) error {
+	repoLimits := observe.AtespaceLimits(list("REPOSITORY_CI_LOG_ATESPACES"), nil)
+	namespaceLimits := map[string]observe.Namespaces{}
+	for _, a := range list("OBSERVE_READ_ATESPACES") {
+		if _, overlap := limits[a]; overlap {
+			return errorString("repository readers cannot have legacy endpoint grants")
+		}
+		reads, namespaces := observe.RepositoryReads(a)
+		repoLimits[a] = append(repoLimits[a], reads...)
+		namespaceLimits[a] = namespaces
+	}
+	var repoActors []string
+	for a := range repoLimits {
+		if contains(atespaces, a) || strings.Contains(a, "discord") {
+			return errorString("repository readers require separate non-Discord atespaces")
+		}
+		repoActors = append(repoActors, a)
+	}
+	if len(repoActors) > 0 {
+		repoVerifier, err := actorjwt.New(actorjwt.Options{Issuer: os.Getenv("ACTOR_JWT_ISSUER"), Audience: "factory-observe-repository", CAFile: os.Getenv("ACTOR_JWT_CA_FILE"), AllowedAtespaces: repoActors, Logger: log})
+		if err != nil {
+			return err
+		}
+		go repoVerifier.Run(ctx)
+		mux.Handle("/repository/mcp", &observe.Handler{Reader: reader, Verifier: repoVerifier, Log: log, Limits: repoLimits, NamespaceLimits: namespaceLimits})
 	}
 	return nil
 }

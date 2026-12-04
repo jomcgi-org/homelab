@@ -67,7 +67,7 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- $_ := set $binding $k $v }}
 {{- end }}
 {{- /* The review Agent's prompt depends on its image (the Mandoline section), so provenance renders with it too. */}}
-{{- $agentBinding := dict "agent" "reviewer" "workloadImage" ($.Values.reviewer.harnessImage | default "") }}
+{{- $agentBinding := dict "agent" "reviewer" "name" $r.name "workloadImage" ($.Values.reviewer.harnessImage | default "") }}
 {{- $_ := set $binding "runtime" (include "factory.runRuntime" (dict "root" $ "binding" $agentBinding) | fromJson) }}
 {{- $bindings = append $bindings $binding }}
 {{- end }}

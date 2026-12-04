@@ -78,17 +78,31 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- end }}
 {{- /* Coder atespaces with repositories[].ciLog may call ci_log only. */}}
 {{- $ciLog := list }}
+{{- $repoCI := list }}
 {{- if $bb }}
 {{- range $r := .Values.repositories }}
 {{- if $r.ciLog }}
 {{- if has $r.namespace $atespaces }}
 {{- fail (printf "repositories %s: a ciLog namespace must not be a Discord tool atespace" $r.name) }}
 {{- end }}
+{{- if (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
+{{- $repoCI = append $repoCI $r.namespace }}
+{{- else }}
 {{- $ciLog = append $ciLog $r.namespace }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if or $atespaces $factoryAgents }}
+{{- end }}
+{{- $readers := list }}
+{{- range $r := .Values.repositories }}
+{{- if (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
+{{- $readers = append $readers $r.namespace }}
+{{- if $.Values.reviewer.enabled }}
+{{- $readers = append $readers (include "factory.reviewerNamespace" (dict "root" $ "binding" $r)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if or $atespaces $factoryAgents $readers }}
 {{- $traces := $o.traces.enabled }}
 {{- if $traces }}
 ---
@@ -263,6 +277,14 @@ spec:
               value: /run/substrate-servicedns/trust-bundle.pem
             - name: ACTOR_JWT_ATESPACES
               value: {{ join "," $atespaces | quote }}
+            {{- if $readers }}
+            - name: OBSERVE_READ_ATESPACES
+              value: {{ join "," $readers | quote }}
+            {{- end }}
+            {{- if $repoCI }}
+            - name: REPOSITORY_CI_LOG_ATESPACES
+              value: {{ join "," $repoCI | quote }}
+            {{- end }}
             {{- if $ciLog }}
             - name: CI_LOG_ATESPACES
               value: {{ join "," ($ciLog | uniq | sortAlpha) | quote }}

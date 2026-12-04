@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -434,5 +435,133 @@ func TestRenderCapsText(t *testing.T) {
 	}
 	if !strings.HasPrefix(text, `{"lines":"`) || strings.ContainsRune(text, '�') {
 		t.Errorf("render cut badly: %q", text)
+	}
+}
+
+func TestRepositoryNamespaceLimits(t *testing.T) {
+	r, _ := newReader(t, nil)
+	for _, ns := range []string{"factory-r-homelab", "factory-r-homelab-review"} {
+		r.Namespaces[ns] = true
+		r.Namespaces["factory-discord"] = true
+		reads, namespaces := RepositoryReads(ns)
+		r.FactoryAtespaces = []string{ns}
+		r.SQL = &FactorySQL{Factory: &FactoryDB{}}
+		r.CI = &CI{}
+		want := slices.Clone(ToolNames[:5])
+		if ns == "factory-r-homelab" {
+			reads = append(reads, "ci_log")
+			want = append(want, "ci_log")
+		}
+		if !slices.Equal(namespaces.List(), []string{"argocd", "factory", ns, "kargo"}) {
+			t.Fatal(namespaces)
+		}
+		h := &Handler{
+			Reader: r, Verifier: fakeVerifier{atespace: ns}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Limits: map[string][]string{ns: reads}, NamespaceLimits: map[string]Namespaces{ns: namespaces},
+		}
+		_, out := call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+		var names []string
+		for _, tool := range out["result"].(map[string]any)["tools"].([]any) {
+			names = append(names, tool.(map[string]any)["name"].(string))
+		}
+		if !slices.Equal(names, want) {
+			t.Fatal(names)
+		}
+		for _, target := range []string{"factory-discord", "kargo-demo"} {
+			_, out = call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"k8s_get","arguments":{"kind":"pods","namespace":"`+target+`"}}}`)
+			msg := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+			if !strings.Contains(msg, "not in the allowlist") {
+				t.Fatal(msg)
+			}
+		}
+	}
+}
+
+func TestRepositoryNodeReads(t *testing.T) {
+	r, _ := newReader(t, nil)
+	r.restricted = true
+	for _, name := range []string{"", "worker"} {
+		_, err := r.K8sGet(context.Background(), GetArgs{Kind: "nodes", Name: name})
+		var pe *ParamError
+		if !errors.As(err, &pe) {
+			t.Fatalf("nodes %q: %v", name, err)
+		}
+	}
+}
+
+func TestRepositoryApplicationReads(t *testing.T) {
+	const body = `{"spec":{"destination":{"namespace":"kagent"}},"status":{"sync":{"status":"Synced","revision":"abc"},"health":{"status":"Healthy","message":"private"},"summary":{"images":["private"]},"operationState":{"message":"private"},"conditions":[{"message":"private"}],"resources":[{"namespace":"factory","name":"allowed"},{"namespace":"factory-r-homelab-review","name":"excluded"},{"name":"cluster-wide"}]}}`
+	apps := Kinds["applications"]
+	r, api := newReader(t, map[string]string{
+		apps.Path("argocd", "software-factory"): body,
+		apps.Path("argocd", "other"):            body,
+	})
+	r.restricted = true
+	ctx := context.Background()
+	out, err := r.Rollout(ctx, RolloutArgs{App: "software-factory"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"images", "lastOperation", "conditions", "healthDetail", "sources"} {
+		if _, found := out.App[field]; found {
+			t.Fatalf("unexpected aggregate field %s", field)
+		}
+	}
+	if out.App["revision"] != "abc" || out.App["health"] != "Healthy" {
+		t.Fatal(out)
+	}
+	if out.App["resources"] != 1 || out.App["notReady"].([]map[string]any)[0]["name"] != "allowed" {
+		t.Fatal(out)
+	}
+	if _, err := r.Rollout(ctx, RolloutArgs{App: "other"}); err == nil {
+		t.Fatal("unexpected access to other kagent application")
+	}
+	for _, query := range []string{"argocd_application_sync_status", "argocd_application_health_status", "argocd_application_operation_phase"} {
+		var denied *ParamError
+		if _, err := r.Metrics(ctx, MetricsArgs{Query: query}, time.Now()); !errors.As(err, &denied) {
+			t.Fatalf("Application metric %s: %v", query, err)
+		}
+	}
+	for _, name := range []string{"", "other"} {
+		if _, err := r.K8sGet(ctx, GetArgs{Kind: "applications", Namespace: "argocd", Name: name}); err == nil {
+			t.Fatal("generic application read allowed")
+		}
+	}
+	if len(api.paths) != 2 {
+		t.Fatal(api.paths)
+	}
+}
+
+func TestRepositoryApplicationEvents(t *testing.T) {
+	r, _ := newReader(t, map[string]string{Kinds["events"].Path("argocd", ""): `{"items":[{"involvedObject":{"kind":"Application","name":"factory-db"},"message":"excluded destination"},{"involvedObject":{"kind":"Pod","name":"controller"}}]}`})
+	r.restricted = true
+	out, err := r.K8sGet(context.Background(), GetArgs{Kind: "events", Namespace: "argocd"})
+	if err != nil || out.Count != 1 || len(out.Items) != 1 || strings.Contains(fmt.Sprint(out.Items), "factory-db") {
+		t.Fatalf("events: %+v %v", out, err)
+	}
+}
+
+func TestRepositoryLogSummary(t *testing.T) {
+	r, _ := newReader(t, map[string]string{"/api/v1/namespaces/factory/pods/p/log": `2026-01-01T00:00:00Z {"msg":"writer acquired","error":"private github text"}
+2026-01-01T00:00:00Z {"msg":"migrations failed; retrying","err":"private database details"}
+2026-01-01T00:00:01Z {"msg":"private github text"}`})
+	r.restricted = true
+	args := LogsArgs{Namespace: "factory", Pod: "p"}
+	out, err := r.Logs(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := out.Pods[0]
+	if len(pod.Lines) != 0 || pod.LineCount == nil || *pod.LineCount != 3 {
+		t.Fatal(pod)
+	}
+	args.Container = "connector"
+	out, err = r.Logs(context.Background(), args)
+	if err != nil || !slices.Equal(out.Pods[0].Lines, []string{"writer acquired", "migrations failed; retrying"}) {
+		t.Fatalf("connector messages: %v %v", out, err)
+	}
+	args.Grep = "private"
+	if _, err := r.Logs(context.Background(), args); err == nil {
+		t.Fatal("text search allowed")
 	}
 }

@@ -40,6 +40,12 @@ func (r *Reader) Rollout(ctx context.Context, a RolloutArgs) (RolloutResult, err
 		return RolloutResult{}, err
 	}
 	spec, status := mapAt(app, "spec"), mapAt(app, "status")
+	destination := asString(mapAt(spec, "destination")["namespace"])
+	if r.restricted && !(a.App == "software-factory" && destination == "kagent") {
+		if err := r.Namespaces.Check(destination); err != nil {
+			return RolloutResult{}, err
+		}
+	}
 	sync, health, op := mapAt(status, "sync"), mapAt(status, "health"), mapAt(status, "operationState")
 	out := map[string]any{
 		"name":         a.App,
@@ -47,48 +53,53 @@ func (r *Reader) Rollout(ctx context.Context, a RolloutArgs) (RolloutResult, err
 		"revision":     sync["revision"],
 		"revisions":    sync["revisions"],
 		"health":       health["status"],
-		"healthDetail": health["message"],
 		"reconciledAt": status["reconciledAt"],
-		"images":       mapAt(status, "summary")["images"],
 	}
-	var sources []map[string]any
-	srcs := listAt(spec, "sources")
-	if s := mapAt(spec, "source"); s != nil {
-		srcs = append(srcs, s)
-	}
-	for _, s := range srcs {
-		m, _ := s.(map[string]any)
-		src := map[string]any{"repoURL": m["repoURL"], "targetRevision": m["targetRevision"]}
-		for _, f := range []string{"chart", "path", "ref"} {
-			if v, ok := m[f]; ok {
-				src[f] = v
+	if !r.restricted {
+		out["healthDetail"] = health["message"]
+		out["images"] = mapAt(status, "summary")["images"]
+		var sources []map[string]any
+		srcs := listAt(spec, "sources")
+		if s := mapAt(spec, "source"); s != nil {
+			srcs = append(srcs, s)
+		}
+		for _, s := range srcs {
+			m, _ := s.(map[string]any)
+			src := map[string]any{"repoURL": m["repoURL"], "targetRevision": m["targetRevision"]}
+			for _, f := range []string{"chart", "path", "ref"} {
+				if v, ok := m[f]; ok {
+					src[f] = v
+				}
+			}
+			sources = append(sources, src)
+		}
+		out["sources"] = sources
+		if op != nil {
+			out["lastOperation"] = map[string]any{
+				"phase":      op["phase"],
+				"message":    op["message"],
+				"startedAt":  op["startedAt"],
+				"finishedAt": op["finishedAt"],
+				"revision":   mapAt(op, "syncResult")["revision"],
 			}
 		}
-		sources = append(sources, src)
-	}
-	out["sources"] = sources
-	if op != nil {
-		out["lastOperation"] = map[string]any{
-			"phase":      op["phase"],
-			"message":    op["message"],
-			"startedAt":  op["startedAt"],
-			"finishedAt": op["finishedAt"],
-			"revision":   mapAt(op, "syncResult")["revision"],
+		var conds []string
+		for _, c := range listAt(status, "conditions") {
+			m, _ := c.(map[string]any)
+			conds = append(conds, strings.TrimSpace(asString(m["type"])+": "+asString(m["message"])))
 		}
-	}
-	var conds []string
-	for _, c := range listAt(status, "conditions") {
-		m, _ := c.(map[string]any)
-		conds = append(conds, strings.TrimSpace(asString(m["type"])+": "+asString(m["message"])))
-	}
-	if len(conds) > 0 {
-		out["conditions"] = conds
+		if len(conds) > 0 {
+			out["conditions"] = conds
+		}
 	}
 	// Resources that are not Synced and Healthy.
 	var bad []map[string]any
 	total := 0
 	for _, res := range listAt(status, "resources") {
 		m, _ := res.(map[string]any)
+		if r.restricted && !r.Namespaces[asString(m["namespace"])] {
+			continue
+		}
 		total++
 		hs := asString(mapAt(m, "health")["status"])
 		if asString(m["status"]) == "Synced" && (hs == "" || hs == "Healthy") {
@@ -113,7 +124,7 @@ func (r *Reader) Rollout(ctx context.Context, a RolloutArgs) (RolloutResult, err
 	}
 	result := RolloutResult{App: dropNil(out)}
 
-	if stage := asString(mapAt(mapAt(app, "metadata"), "annotations")[stageAnnotation]); stage != "" {
+	if stage := asString(mapAt(mapAt(app, "metadata"), "annotations")[stageAnnotation]); stage != "" && !r.restricted {
 		result.Kargo = r.stage(ctx, stage)
 	}
 	result.App = RedactValue(result.App).(map[string]any)
