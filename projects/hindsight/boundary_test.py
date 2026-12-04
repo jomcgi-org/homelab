@@ -178,7 +178,7 @@ def server(observed_retains):
     policies["TEST_BINDING"] = {
         **policies["HOMELAB_MCP_TOKEN"],
         "role": "test-writer",
-        "retainPerHour": 1,
+        "retainPerHour": 2,
     }
     env["MCP_BINDINGS"] = json.dumps(policies)
     env["TEST_BINDING"] = "b" * 64
@@ -383,18 +383,19 @@ def observed_tags(path, content):
 def test_retain_stamps_tags_and_caps_binding(server, observed_retains):
     client = MCP(server, "/mcp/homelab/", "b" * 64)
     tags = ["app:factory", "role:admin", "trust:checked", "source:pr", "binding:other"]
-    reply = client.call(
-        "tools/call",
-        {"name": "retain", "arguments": {"content": "stamp", "tags": tags}},
-    )
-    assert "accepted" in json.dumps(reply), reply
-    assert observed_tags(observed_retains, "stamp")[0] == [
-        "app:factory",
-        "binding:TEST_BINDING",
-        "role:test-writer",
-        "trust:agent",
-        "source:mcp",
-    ]
+    for content, supplied in [("stamp", tags), ("encoded", json.dumps(tags))]:
+        reply = client.call(
+            "tools/call",
+            {"name": "retain", "arguments": {"content": content, "tags": supplied}},
+        )
+        assert "accepted" in json.dumps(reply), reply
+        assert observed_tags(observed_retains, content)[0] == [
+            "app:factory",
+            "binding:TEST_BINDING",
+            "role:test-writer",
+            "trust:agent",
+            "source:mcp",
+        ]
     other_session = MCP(server, "/mcp/homelab/", "b" * 64)
     reply = other_session.call(
         "tools/call", {"name": "retain", "arguments": {"content": "over cap"}}
