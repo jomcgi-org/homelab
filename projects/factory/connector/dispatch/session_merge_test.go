@@ -64,16 +64,20 @@ func sessionEnv(t *testing.T) *env {
 func (v *env) issue(id int64, key, assignee string, labels ...int64) {
 	v.its.mu.Lock()
 	defer v.its.mu.Unlock()
-	v.its.issues[id] = &itsaplan.Issue{ID: id, Identifier: key, ColumnID: 2, Title: "Issue " + key,
-		AssigneeUserID: assignee, LabelIDs: labels, Links: []itsaplan.IssueLink{}}
+	v.its.issues[id] = &itsaplan.Issue{
+		ID: id, Identifier: key, ColumnID: 2, Title: "Issue " + key,
+		AssigneeUserID: assignee, LabelIDs: labels, Links: []itsaplan.IssueLink{},
+	}
 }
 
 // merge lists a merged session PR with one commit.
 func (v *env) merge(number int, body, commitMessage string) {
 	sha := fmt.Sprintf("%040d", number)
-	pr := github.PullRequest{Number: number, URL: fmt.Sprintf("https://github.com/jomcgi-org/homelab/pull/%d", number),
+	pr := github.PullRequest{
+		Number: number, URL: fmt.Sprintf("https://github.com/jomcgi-org/homelab/pull/%d", number),
 		State: "closed", Merged: true, HeadSHA: sha, BaseRef: "main", Title: "fix: session work", Body: body,
-		Author: "jomcgi", MergeSHA: fmt.Sprintf("%040x", number)}
+		Author: "jomcgi", MergeSHA: fmt.Sprintf("%040x", number),
+	}
 	c := github.PullRequestCommit{SHA: sha}
 	c.Commit.Message = commitMessage
 	c.Commit.Author.Email = "noreply@example.com"
@@ -187,8 +191,10 @@ func TestSessionMergeLeavesHumanAndClosedIssues(t *testing.T) {
 			t.Fatalf("issue %d changed", id)
 		}
 	}
-	for key, want := range map[string]string{"HL-1": "skipped/human_owned", "HL-2": "skipped/human_owned",
-		"HL-3": "skipped/already_done", "HL-404": "skipped/not_found"} {
+	for key, want := range map[string]string{
+		"HL-1": "skipped/human_owned", "HL-2": "skipped/human_owned",
+		"HL-3": "skipped/already_done", "HL-404": "skipped/not_found",
+	} {
 		if got := v.outcome(51, key); got != want {
 			t.Errorf("%s outcome = %s, want %s", key, got, want)
 		}
