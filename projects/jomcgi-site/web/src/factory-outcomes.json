@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "arm": "control",
+    "n": 311,
+    "merge_rate": {
+      "value": 0.8746,
+      "low": 0.83316,
+      "high": 0.90689
+    },
+    "revert_rate": {
+      "value": 0.0,
+      "low": 0,
+      "high": 0.01393
+    },
+    "median_rounds": 0,
+    "median_minutes": 32.828520424999994
+  }
+]
