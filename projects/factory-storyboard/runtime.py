@@ -21,7 +21,14 @@ from connector_source import (
     session_messages,
 )
 from delivery_stats import delivery_statistics
-from publisher import gitleaks, public_issue, public_texts, public_turns, publish
+from publisher import (
+    cached_turn_scan,
+    gitleaks,
+    public_issue,
+    public_texts,
+    public_turns,
+    publish,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -74,7 +81,9 @@ def read_board(key):
     return project, get("/issues/board")["issues"]
 
 
-def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
+def documents(
+    cursor, key, project, board, scan=gitleaks, review_detail=False, turn_scan=None
+):
     """Return the snapshot documents, or None if the connector view is absent.
 
     review_detail adds PR titles and review findings. The site's schema must
@@ -275,7 +284,7 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
         public_turns(
             [turn for session in sessions.values() for turn in session["turns"]],
             users,
-            scan,
+            turn_scan or scan,
         )
     )
     for session in sessions.values():
@@ -362,6 +371,14 @@ def main():
 
     key = os.environ["PUBLIC_PROJECT"]
     project, board = read_board(key)
+    state_store = boto3.client(
+        "s3",
+        endpoint_url=os.environ["NARRATIVE_AWS_ENDPOINT_URL"],
+        region_name=os.environ["NARRATIVE_AWS_REGION"],
+        aws_access_key_id=os.environ["NARRATIVE_AWS_ACCESS_KEY_ID"],
+        aws_secret_access_key=os.environ["NARRATIVE_AWS_SECRET_ACCESS_KEY"],
+    )
+
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as db:
         with db.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -370,6 +387,9 @@ def main():
                 key,
                 project,
                 board,
+                turn_scan=lambda bodies: cached_turn_scan(
+                    bodies, state_store, os.environ["NARRATIVE_BUCKET"]
+                ),
                 review_detail=os.environ.get("PUBLISH_REVIEW_DETAIL") == "true",
             )
     if docs is None:
@@ -377,13 +397,6 @@ def main():
     s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
     now = datetime.now(timezone.utc)
     if url := os.environ.get("STORYBOARD_AGENT_URL"):
-        state_store = boto3.client(
-            "s3",
-            endpoint_url=os.environ["NARRATIVE_AWS_ENDPOINT_URL"],
-            region_name=os.environ["NARRATIVE_AWS_REGION"],
-            aws_access_key_id=os.environ["NARRATIVE_AWS_ACCESS_KEY_ID"],
-            aws_secret_access_key=os.environ["NARRATIVE_AWS_SECRET_ACCESS_KEY"],
-        )
         narrative.refresh(
             s3,
             os.environ["BUCKET"],

@@ -5,6 +5,8 @@ buckets:
   - name: factory-public
     # Retention lists content-addressed objects after writing the manifest.
     access: readwrite
+  - {name: storyboard-state, access: readwrite}
+engineImage: ghcr.io/jomcgi-org/homelab/substrate-fork/engine-pro:1.186.0-0adcac4b1419@sha256:2235edd728528d00ae623be2200d9c29e44e8015300ad2368f7a303b4492f481
 workloads:
   factory-storyboard:
     kind: CronJob
@@ -13,16 +15,20 @@ workloads:
     backoffLimit: 0
     resources:
       requests: {cpu: 100m, memory: 128Mi}
-      limits: {memory: 512Mi}
+      limits: {memory: 2Gi}
     # The root filesystem is read-only. Each cycle's gitleaks run reads one
     # file per text from a temporary directory here.
     writablePaths:
-      - {name: tmp, mountPath: /tmp, sizeLimit: 256Mi}
+      - {name: tmp, mountPath: /tmp, sizeLimit: 1Gi}
     network:
       egress:
         - {peer: factory-db, port: 5432}
         - {peer: itsaplan-api, port: 3000}
+        - {peer: semgrep, fqdn: semgrep.dev, port: 443}
     env:
+      - name: SEMGREP_APP_TOKEN
+        valueFrom:
+          secretKeyRef: {name: storyboard-semgrep, key: API_TOKEN}
       - {name: PUBLIC_PROJECT, value: HOME}
       # PR titles and review findings (HOME-965). The site rejects unknown
       # fields: jomcgi.dev prod accepts them from chart 0.165.6.

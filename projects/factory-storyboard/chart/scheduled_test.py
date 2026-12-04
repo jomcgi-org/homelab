@@ -55,11 +55,13 @@ def test_scheduled_writer():
         "factory-storyboard-factory-public-s3",
         "factory-itsaplan-agent-factory-storyboard",
         "factory-storyboard-db",
+        "storyboard-semgrep",
     }
     (claim,) = [
         d["data"]
         for d in docs
         if d["kind"] == "ConfigMap"
+        and d["data"].get("bucket") == "factory-public"
         and d["metadata"].get("labels", {}).get("factory.jomcgi.dev/garage-claim")
         == "true"
     ]
@@ -72,8 +74,14 @@ def test_scheduled_writer():
     # The root filesystem stays read-only; the secret scan writes to /tmp.
     (container,) = pod["containers"]
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
-    assert container["volumeMounts"] == [{"name": "tmp", "mountPath": "/tmp"}]
-    assert pod["volumes"] == [{"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}]
+    assert container["volumeMounts"] == [
+        {"name": "tmp", "mountPath": "/tmp"},
+        {"name": "engine", "mountPath": "/engine", "readOnly": True},
+    ]
+    assert [volume["name"] for volume in pod["volumes"]] == ["tmp", "engine"]
+    assert pod["volumes"][0]["emptyDir"] == {"sizeLimit": "1Gi"}
+    assert "@sha256:" in pod["volumes"][1]["image"]["reference"]
+    assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
 
 
 def test_itsaplan_key_comes_from_the_bootstrap_secret():
@@ -94,6 +102,8 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "ITSAPLAN_KEY",
         "ITSAPLAN_URL",
         "PUBLIC_PROJECT",
+        "SEMGREP_APP_TOKEN",
+        "SCAN_IMAGES",
         "PUBLISH_REVIEW_DETAIL",
     }
     # The CronJob can run before that PostSync bootstrap. An optional
@@ -111,7 +121,10 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         for name, var in env.items()
         if var.get("valueFrom", {}).get("secretKeyRef", {}).get("optional")
     ] == ["ITSAPLAN_KEY"]
-    # The chart owns no copy of that Secret and no 1Password item.
+    assert env["SEMGREP_APP_TOKEN"]["valueFrom"]["secretKeyRef"] == {
+        "name": "storyboard-semgrep",
+        "key": "API_TOKEN",
+    }
     kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
     assert not any(kind == "OnePasswordItem" for kind, _ in kinds)
     assert not any(name.startswith("factory-itsaplan") for _, name in kinds)
@@ -135,7 +148,11 @@ def test_no_pod_reaches_the_kagent_controller():
     assert policy["enableDefaultDeny"] == {"egress": True, "ingress": True}
     assert "ingress" not in policy
     peers = set()
+    hosts = []
     for rule in policy["egress"]:
+        if "toFQDNs" in rule:
+            hosts.append(rule)
+            continue
         assert set(rule) == {"toEndpoints", "toPorts"}
         ports = [p["port"] for r in rule["toPorts"] for p in r["ports"]]
         for endpoint in rule["toEndpoints"]:
@@ -143,7 +160,18 @@ def test_no_pod_reaches_the_kagent_controller():
             peers.update(
                 (labels["k8s:io.kubernetes.pod.namespace"], port) for port in ports
             )
-    assert peers == {("factory-db", "5432"), ("factory", "3000"), ("garage", "3900")}
+    assert hosts == [
+        {
+            "toFQDNs": [{"matchName": "semgrep.dev"}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+    assert peers == {
+        ("factory-db", "5432"),
+        ("factory", "3000"),
+        ("garage", "3900"),
+        ("kube-system", "53"),
+    }
 
 
 def test_narrative_agent():

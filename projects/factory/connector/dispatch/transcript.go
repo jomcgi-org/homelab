@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -58,6 +59,7 @@ func appendContent(out []itsaplan.Event, id, text string) []itsaplan.Event {
 // acknowledgements and restarts. Artifact byte cursors advance in the same
 // transaction as the events they produce, independently of delivery progress.
 type transcriptState struct {
+	SecretRead    bool             `json:"secretRead"`
 	ArtifactText  bool             `json:"artifactText"`
 	Events        []itsaplan.Event `json:"events"`
 	HistoryEvents int              `json:"historyEvents"`
@@ -78,9 +80,34 @@ func artifactMessageID(taskID, artifactID string) string {
 
 func textHash(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 
+// Tool calls can arrive in a separate artifact from the prose of the same task.
+var secretReadCommand = regexp.MustCompile(`(?i)\bkubectl\b[^;&|\n]*\bget\b[^;&|\n]*\bsecrets?\b|\bop\s+(read|item\s+get)\b|(^|[^\w.-])(env|printenv)($|[^\w.-])|\.env\b|/var/run/secrets\b`)
+
+func readsSecrets(parts []kagent.Part) bool {
+	for _, part := range parts {
+		if part.Metadata[kagent.PartTypeKey] == kagent.PartToolCall {
+			input, err := json.Marshal(part.Data)
+			if err != nil || secretReadCommand.Match(input) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *transcriptState) appendTask(t *kagent.Task) error {
 	// History messages are complete and append-only. Retain the old rendering
 	// for rollout compatibility with offsets acknowledged before journals existed.
+	for _, message := range t.History {
+		if message != nil && readsSecrets(message.Parts) {
+			s.SecretRead = true
+		}
+	}
+	for _, artifact := range t.Artifacts {
+		if artifact != nil && readsSecrets(artifact.Parts) {
+			s.SecretRead = true
+		}
+	}
 	history := Events(t)
 	if len(history) < s.HistoryEvents {
 		return fmt.Errorf("task history shrank below the persisted transcript cursor")
@@ -190,10 +217,11 @@ func (e *Engine) prepareEvents(ctx context.Context, r *store.Run, t *kagent.Task
 		admitted := state.ArtifactText
 		state.ArtifactText = admitted || e.cfg.ArtifactTranscripts || len(state.Artifacts) > 0
 		previous := len(state.Events)
+		previousSecretRead := state.SecretRead
 		if err := state.appendTask(t); err != nil {
 			return err
 		}
-		if !fresh && len(state.Events) == previous && admitted == state.ArtifactText {
+		if !fresh && len(state.Events) == previous && admitted == state.ArtifactText && previousSecretRead == state.SecretRead {
 			return nil
 		}
 		journal.State, err = json.Marshal(state)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 // storyboardJournal encodes a journal as the connector stores it.
 func storyboardJournal(t *testing.T, events ...map[string]string) []byte {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"events": events, "historyEvents": len(events)})
+	b, err := json.Marshal(map[string]any{"secretRead": false, "events": events, "historyEvents": len(events)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +111,7 @@ func TestStoryboardMessages(t *testing.T) {
 	}
 	finished, err := json.Marshal(map[string]any{
 		"artifactText": true,
+		"secretRead":   false,
 		"artifacts": []map[string]any{
 			{"id": "prose", "closed": true},
 			{"id": "still-open", "closed": false},
@@ -166,8 +168,36 @@ func TestStoryboardMessages(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("messages =\n%s\nwant\n%s", got, want)
 	}
+	// A separate tool artifact can mark the journal after its prose arrived.
+	if _, err := st.DB.Exec(`UPDATE task_transcript SET state = convert_to(
+            replace(convert_from(state, 'UTF8'), '"secretRead":false', '"secretRead":true'), 'UTF8')
+            WHERE run_id = 414 AND attempt = 1 AND task_id = 'finished'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyboardMessages(t, reader); fmt.Sprint(got) != fmt.Sprint(want[:1]) {
+		t.Fatalf("prose after secret read = %v, want %v", got, want[:1])
+	}
+	// Include column-only SELECT grants: they can expose prose even when
+	// the role has no relation-level privilege.
+	var readable string
+	if err := reader.QueryRow(`SELECT string_agg(c.relname, ',' ORDER BY c.relname)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f')
+		AND has_any_column_privilege(current_user, c.oid, 'SELECT')`).Scan(&readable); err != nil {
+		t.Fatal(err)
+	}
+	const views = "storyboard_delivery,storyboard_messages,storyboard_prose_messages,storyboard_pull_requests,storyboard_reviews"
+	if readable != views {
+		t.Fatalf("storyboard readable relations = %s, want %s", readable, views)
+	}
+	for _, view := range strings.Split(views, ",") {
+		var exposed bool
+		if err := reader.QueryRow("SELECT EXISTS (SELECT FROM public." + view + " v WHERE row_to_json(v)::text LIKE '%Coded it%')").Scan(&exposed); err != nil || exposed {
+			t.Fatalf("marked journal text through %s: %t (%v)", view, exposed, err)
+		}
+	}
 	var previousProse int
-	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_messages WHERE text = 'Codex prose segment'`).Scan(&previousProse); err != nil || previousProse != 0 {
+	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_messages WHERE task_id = 'finished'`).Scan(&previousProse); err != nil || previousProse != 0 {
 		t.Fatalf("previous publisher's view includes prose: %d, %v", previousProse, err)
 	}
 
