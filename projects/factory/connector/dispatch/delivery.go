@@ -33,6 +33,7 @@ import (
 // GitHub is the subset of the GitHub client delivery uses.
 type GitHub interface {
 	IssueComments(context.Context, string, int) ([]github.Comment, bool, error)
+	PullRequestComments(context.Context, string, int) ([]github.Comment, error)
 	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, func(int) error) ([]github.CheckRun, error)
 	MergedSince(context.Context, string, string, time.Time, func(int) error) ([]github.PullRequest, error)
 	RevertedMerge(ctx context.Context, repo, branch, sha string, number int, since, until time.Time, before func(int) error) (*time.Time, error)
@@ -1303,6 +1304,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if wait, err := e.ownershipFeedback(ctx, wi, b, pr, d.HeadSHA, checks); err != nil || wait {
 		return err // A failed ownership read waits for the next poll.
 	}
+	if authorized, err := e.enqueueAuthorized(ctx, b, d, checks); err != nil || !authorized {
+		return err
+	}
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
@@ -2270,6 +2274,14 @@ func writeThreads(s *strings.Builder, threads []github.ReviewThread, p *ReviewPo
 	if omitted > 0 {
 		fmt.Fprintf(s, "\n%d review comments from authors this repository binding does not trust were omitted.\n", omitted)
 	}
+}
+
+func (e *Engine) enqueueAuthorized(ctx context.Context, b *Binding, d *github.PullRequestDetail, checks []github.CheckRun) (bool, error) {
+	c := mergedReviewerCheck(&b.Review, d, checks)
+	if c == nil || !github.RequiresMediumAuthorization(c.Text) {
+		return true, nil
+	}
+	return github.MediumPolicyAuthorized(ctx, e.gh, b.repo())
 }
 
 // gateOpen reports whether the head may enter the merge queue: no hold label

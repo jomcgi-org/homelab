@@ -93,6 +93,7 @@ type fakeCheck struct {
 // fakeGitHub serves the REST and GraphQL calls the reviewer makes for one
 // repository. Every GET carries an ETag and answers a match with 304.
 type fakeGitHub struct {
+	repo     string
 	t        *testing.T
 	mu       sync.Mutex
 	prs      map[int]*fakePR
@@ -150,7 +151,7 @@ type fakeGitHub struct {
 
 func newFakeGitHub(t *testing.T) (*fakeGitHub, *httptest.Server) {
 	f := &fakeGitHub{
-		t: t, prs: map[int]*fakePR{}, statuses: map[string][]map[string]any{}, baseHead: "base-1",
+		repo: testRepo, t: t, prs: map[int]*fakePR{}, statuses: map[string][]map[string]any{}, baseHead: "base-1",
 		baseFiles: map[string]string{}, headFiles: map[string]string{}, queued: map[int]string{}, queueHead: map[int]string{}, cited: map[int]map[string]any{},
 		fail: map[string]int{}, failGQL: map[string]bool{},
 		now: time.Now,
@@ -351,7 +352,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	prefix := "/repos/" + testRepo
+	prefix := "/repos/" + f.repo
 	path := strings.TrimPrefix(r.URL.Path, prefix)
 	q := r.URL.Query()
 	// The check token reads comments but cannot write them; the comment
@@ -1072,10 +1073,14 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type reviewerTokens struct{}
+type reviewerTokens struct{ repo string }
 
-func (reviewerTokens) Token(_ context.Context, repo string) (string, error) {
-	if repo != testRepo {
+func (t reviewerTokens) Token(_ context.Context, repo string) (string, error) {
+	want := t.repo
+	if want == "" {
+		want = testRepo
+	}
+	if repo != want {
 		return "", errors.New("repository is not bound to the reviewer")
 	}
 	return "ghs_reviewer", nil
@@ -1588,7 +1593,7 @@ func (h *harness) comments() *github.BrokerComments {
 // engine builds a fresh engine, as a new process would, sharing the fakes.
 // With a CommentAuthor and no Comments, it writes comments through the broker.
 func (h *harness) engine() *Engine {
-	gh := &github.Client{BaseURL: h.srv.URL, Tokens: reviewerTokens{}, ETags: &github.ETagCache{}}
+	gh := &github.Client{BaseURL: h.srv.URL, Tokens: reviewerTokens{repo: h.gh.repo}, ETags: &github.ETagCache{}}
 	log := slog.New(slog.NewJSONHandler(h.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	cfg := h.cfg
 	if cfg.Sessions == nil && h.sessions != nil {

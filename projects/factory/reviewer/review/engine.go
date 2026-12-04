@@ -3224,21 +3224,11 @@ func machineComment(body string) bool {
 	return false
 }
 
-const mediumPolicyDecision = "I authorize pre-cap deferral of eligible new and already-blocking medium findings for jomcgi-org/homelab."
-
 func (e *Engine) mediumPolicyAuthorized(ctx context.Context, b *Binding) (bool, error) {
-	const repo = "jomcgi-org/homelab"
-	if !b.DeferOrdinaryMedium || !strings.EqualFold(b.repo(), repo) {
+	if !b.DeferOrdinaryMedium {
 		return false, nil
 	}
-	comments, err := e.gh.PullRequestComments(ctx, repo, 9243)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(comments, func(c github.Comment) bool {
-		return strings.EqualFold(c.Author, "jomcgi") && c.CreatedAt != "" && c.CreatedAt == c.UpdatedAt &&
-			c.Body == mediumPolicyDecision
-	}), nil
+	return github.MediumPolicyAuthorized(ctx, e.gh, b.repo())
 }
 
 // joeDecisions are the trusted comments by a human approver: Joe's, not

@@ -5880,10 +5880,10 @@ func TestMediumPolicyAuthorization(t *testing.T) {
 		author, body, updated string
 		want                  bool
 	}{
-		{"jomcgi", mediumPolicyDecision, "created", true},
-		{"other", mediumPolicyDecision, "created", false},
+		{"jomcgi", github.MediumPolicyDecision, "created", true},
+		{"other", github.MediumPolicyDecision, "created", false},
 		{"jomcgi", "Approved", "created", false},
-		{"jomcgi", mediumPolicyDecision, "edited", false},
+		{"jomcgi", github.MediumPolicyDecision, "edited", false},
 	} {
 		e := Engine{gh: policyComments{comment: github.Comment{Author: tc.author, Body: tc.body, CreatedAt: "created", UpdatedAt: tc.updated}}}
 		if got, _ := e.mediumPolicyAuthorized(context.Background(), b); got != tc.want {
@@ -5900,7 +5900,7 @@ func TestCompletedMediumPolicyRevocation(t *testing.T) {
 		comment         policyComments
 		changed, unread bool
 	}{
-		{policyComments{comment: github.Comment{Author: "jomcgi", Body: mediumPolicyDecision, CreatedAt: "created", UpdatedAt: "created"}}, false, false},
+		{policyComments{comment: github.Comment{Author: "jomcgi", Body: github.MediumPolicyDecision, CreatedAt: "created", UpdatedAt: "created"}}, false, false},
 		{policyComments{}, true, false},
 		{policyComments{err: errors.New("read failed")}, true, true},
 	} {
@@ -5923,4 +5923,25 @@ func TestPreviouslyDeferredGoalGateRequiresReview(t *testing.T) {
 	if changed, _, _ := e.decisionsChanged(context.Background(), &Binding{}, github.PullRequest{}, run); !changed {
 		t.Fatal("pass with deferred goal gate was retained")
 	}
+}
+
+func TestPollWithdrawsUnreadableMediumPolicyPass(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	b := &h.cfg.Bindings[0]
+	b.Owner = "jomcgi-org"
+	b.DeferOrdinaryMedium = true
+	h.gh.repo = b.repo()
+	h.gh.failWith("GET /repos/"+b.repo()+"/issues/9243/comments", http.StatusServiceUnavailable)
+	f := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true}
+	pass := seedCheck(h, shaA, ConclusionSuccess, encodeState(State{DeferOrdinaryMedium: true, DeferredMedium: []Finding{f}}))
+	pass.ExternalID = MessageID(b.repo(), 7, shaA)
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	h.gh.withLock(func() {
+		if pass.Conclusion != ConclusionFailure || pass.Title != "Medium deferral authorization unavailable" {
+			t.Errorf("original check: %s %s", pass.Conclusion, pass.Title)
+		}
+	})
+	eventually(t, "fresh review dispatch", func() bool { return len(h.k.sent()) > 0 })
 }

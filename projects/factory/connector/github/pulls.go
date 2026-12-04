@@ -1020,6 +1020,27 @@ type Comment struct {
 	Body      string
 }
 
+const MediumPolicyDecision = "I authorize pre-cap deferral of eligible new and already-blocking medium findings for jomcgi-org/homelab."
+
+func MediumPolicyAuthorized(ctx context.Context, reader interface {
+	PullRequestComments(context.Context, string, int) ([]Comment, error)
+}, repo string,
+) (bool, error) {
+	if !strings.EqualFold(repo, "jomcgi-org/homelab") {
+		return false, nil
+	}
+	comments, err := reader.PullRequestComments(ctx, repo, 9243)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range comments {
+		if strings.EqualFold(c.Author, "jomcgi") && c.CreatedAt != "" && c.CreatedAt == c.UpdatedAt && c.Body == MediumPolicyDecision {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type restComment struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`

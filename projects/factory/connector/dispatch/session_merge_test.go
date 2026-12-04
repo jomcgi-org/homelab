@@ -474,3 +474,7 @@ func TestSessionMergeUnclosedWindowEnds(t *testing.T) {
 		t.Fatal("a skip counts for 24 h only")
 	}
 }
+
+func (g *fakeGitHub) PullRequestComments(context.Context, string, int) ([]github.Comment, error) {
+	return nil, errors.New("authorization unavailable")
+}

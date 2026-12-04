@@ -157,6 +157,9 @@ func (e *Engine) requeueAfterRemoval(ctx context.Context, wi *store.WorkItem, b 
 	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
 		return false, nil
 	}
+	if authorized, err := e.enqueueAuthorized(ctx, b, d, checks); err != nil || !authorized {
+		return false, err
+	}
 	if err := e.guard(ctx); err != nil {
 		return false, err
 	}

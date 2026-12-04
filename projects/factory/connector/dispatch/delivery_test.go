@@ -5585,3 +5585,25 @@ func TestIdleStaleBaseRebaseAlertsWithoutReviewerResult(t *testing.T) {
 		})
 	}
 }
+
+func TestUnreadableAuthorizationHoldsPublishedDeferredPass(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.check("sha-1", "test", 100, "success")
+	v.gh.check("sha-1", "semgrep-review", 200, "success")
+	state := []byte(`{"defer_ordinary_medium":true,"deferred_medium":[{"id":"read.go:missing-test"}]}`)
+	v.gh.mu.Lock()
+	for i, c := range v.gh.checks["sha-1"] {
+		if c.Name == "semgrep-review" {
+			v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(state) + github.ReviewStateSuffix
+		}
+	}
+	v.gh.mu.Unlock()
+	v.clk.Advance(61 * time.Second)
+	if err := v.e.Tick(v.ctx); err != nil && !strings.Contains(err.Error(), "authorization unavailable") {
+		t.Fatal(err)
+	}
+	if got := v.gh.Enqueues(); len(got) != 0 {
+		t.Fatalf("enqueued despite unreadable authorization: %v", got)
+	}
+}

@@ -277,6 +277,14 @@ type DeferredFinding struct {
 	Detail string `json:"detail"`
 }
 
+func RequiresMediumAuthorization(text string) bool {
+	var state struct {
+		Enabled  bool              `json:"defer_ordinary_medium"`
+		Deferred []DeferredFinding `json:"deferred_medium"`
+	}
+	return decodeReviewState(text, &state) && state.Enabled && len(state.Deferred) > 0
+}
+
 func ReviewedDeferred(text string) []DeferredFinding {
 	var state struct {
 		Deferred []DeferredFinding `json:"deferred"`
