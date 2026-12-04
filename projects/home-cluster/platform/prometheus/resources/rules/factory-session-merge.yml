@@ -4,7 +4,7 @@ groups:
       # HOME-1572, HOME-1706: the connector closes the issue of a merged
       # session PR itself. The gauge counts issues still open 2 h
       # (stuckAfter) after their scan: stuck, or skipped as human_owned or
-      # factory_active in the last 24 h with no later status change. A
+      # factory-active in the last 24 h with no later status change. A
       # skipped `Closes` line is a healer failure too.
       - alert: FactorySessionMergeUnclosed
         expr: max(factory_connector_session_merges_unclosed{job="factory-connector"}) > 0
