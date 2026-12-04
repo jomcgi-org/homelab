@@ -10,7 +10,7 @@
 set -euo pipefail
 
 render_tree() {
-	python3 "${BASH_SOURCE[0]%/*}/render-applications.py" "$1" "$2" "$HELM" "$KUSTOMIZE" "$YQ" || exit 1
+	python3 "${BASH_SOURCE[0]%/*}/render-applications.py" "$1" "$2" "$HELM" "$KUSTOMIZE" "$YQ" "${3:-}" || exit 1
 }
 
 check_duplicate_envs() {
@@ -244,8 +244,8 @@ main() {
 	MAIN_REF=$(git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
 	# Kustomizations may refer to bases outside the Application path.
 	git archive "$MAIN_REF" | tar -x -C "$MAIN_TREE_DIR" || exit 1
-	render_tree "$MAIN_TREE_DIR" "$MAIN_RENDER_DIR"
-	render_tree "$REPO_ROOT" "$PR_RENDER_DIR"
+	render_tree "$MAIN_TREE_DIR" "$MAIN_RENDER_DIR" "$(git rev-parse "$MAIN_REF")"
+	render_tree "$REPO_ROOT" "$PR_RENDER_DIR" "$(git rev-parse HEAD)"
 	check_duplicate_envs
 	# ── Phase 6: Diff and post comment ────────────────────────────────
 	echo ""
@@ -282,13 +282,23 @@ main() {
 			OMITTED=$((OMITTED + 1))
 		fi
 	}
+	for side in main pr; do
+		dir="$MAIN_RENDER_DIR"
+		if [[ $side == pr ]]; then dir="$PR_RENDER_DIR"; fi
+		for gap in "$dir"/*.coverage; do
+			[[ -f $gap ]] || continue
+			append_section "Offline coverage ($side): $(cat "$gap")
+
+"
+		done
+	done
 	PIN_CHANGES=0
 	while IFS= read -r pin_file; do
 		old_pins=$(cat "$MAIN_RENDER_DIR/$pin_file" 2>/dev/null || true)
 		new_pins=$(cat "$PR_RENDER_DIR/$pin_file" 2>/dev/null || true)
 		if [[ $old_pins != "$new_pins" ]]; then
 			PIN_CHANGES=$((PIN_CHANGES + 1))
-			pin_note="Offline coverage for ${pin_file%.pins}: registry pins changed from ${old_pins:-none} to ${new_pins:-none}. The preview uses local sources."
+			pin_note="Offline coverage for ${pin_file%.pins}: source revisions changed from ${old_pins:-none} to ${new_pins:-none}. The preview uses local sources."
 			echo "$pin_note"
 			append_section "$pin_note
 
@@ -370,23 +380,23 @@ ${local_diff}
 	done < <(find "$MAIN_RENDER_DIR" "$PR_RENDER_DIR" -type f -name "*.yaml" -exec basename {} \; | sort -u)
 
 	echo ""
-	echo "  $CHANGED_COUNT of $TOTAL_COUNT application(s) have manifest changes"
+	echo "  $CHANGED_COUNT of $TOTAL_COUNT offline preview(s) have manifest changes"
 
 	# Build the full comment
-	if ((CHANGED_COUNT == 0 && PIN_CHANGES == 0)); then
+	if ((CHANGED_COUNT == 0 && PIN_CHANGES == 0 && ${#DIFF_BODY} == 0 && OMITTED == 0)); then
 		COMMENT="${COMMENT_MARKER}
 ## Helm Manifest Diff
 
-No manifest changes detected across $TOTAL_COUNT application(s)."
+No manifest changes detected across $TOTAL_COUNT offline preview(s)."
 	else
 		COMMENT="${COMMENT_MARKER}
 ## Helm Manifest Diff
 
-**$CHANGED_COUNT** of **$TOTAL_COUNT** application(s) have manifest changes.
+**$CHANGED_COUNT** of **$TOTAL_COUNT** offline preview(s) have manifest changes.
 
 ${DIFF_BODY}"
 		if ((OMITTED)); then
-			COMMENT+="Not shown (comment size limit; the pr-checks log has them): ${OMITTED} application(s)
+			COMMENT+="Not shown (comment size limit; the pr-checks log has them): ${OMITTED} section(s)
 "
 		fi
 	fi

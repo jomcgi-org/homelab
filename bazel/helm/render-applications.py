@@ -14,7 +14,19 @@ def local_path(root, path):
     return path
 
 
-def local_refs(root, spec):
+def revision_available(src, checkout):
+    revision = str(src.get("targetRevision", "HEAD"))
+    if revision in ("HEAD", "main"):
+        return True
+    commit = subprocess.run(
+        ["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
+        capture_output=True,
+        text=True,
+    )
+    return commit.returncode == 0 and commit.stdout.strip() == checkout
+
+
+def local_refs(root, spec, checkout):
     sources = spec.get("sources", [spec.get("source", {})])
     return {
         "$" + src["ref"]: root
@@ -22,7 +34,7 @@ def local_refs(root, spec):
         if "ref" in src
         and src.get("repoURL", "").removesuffix(".git")
         == "https://github.com/jomcgi-org/homelab"
-        and src.get("targetRevision") in ("HEAD", "main")
+        and revision_available(src, checkout)
     }
 
 
@@ -110,7 +122,8 @@ def commands(root, src, refs, spec, name, helm, kustomize, yq):
 
 def main():
     root, output = map(Path, sys.argv[1:3])
-    helm, kustomize, yq = sys.argv[3:]
+    helm, kustomize, yq = sys.argv[3:6]
+    checkout = sys.argv[6] if len(sys.argv) > 6 else ""
     rendered = skipped = 0
     for app in sorted((root / "projects").rglob("*application*.yaml")):
         if "charts" in app.relative_to(root).parts:
@@ -123,23 +136,57 @@ def main():
             raise ValueError("invalid application name")
         dest = output / f"{name}.yaml"
         spec = document["spec"]
-        refs = local_refs(root, spec)
+        refs = local_refs(root, spec, checkout)
+        gaps = []
+        project_previews = []
         parts = []
         pins = []
         for src in spec.get("sources", [spec.get("source", {})]):
             if "chart" in src and "targetRevision" in src:
                 pins.append(f"{src['repoURL']}/{src['chart']}@{src['targetRevision']}")
+            elif "path" in src or "ref" in src:
+                location = src["path"] if "path" in src else "$" + src["ref"]
+                pins.append(
+                    f"{src.get('repoURL')}/{location}@{src.get('targetRevision', 'HEAD')}"
+                )
             try:
+                if "chart" not in src and not revision_available(src, checkout):
+                    raise ValueError(
+                        f"Git revision {src.get('targetRevision')} unavailable"
+                    )
                 steps = commands(root, src, refs, spec, name, helm, kustomize, yq)
                 preview = json.dumps(
                     {"image": {"digest": "sha256:" + "0" * 64}}
                 ).encode()
-                manifests = [
-                    subprocess.check_output(step, input=preview) for step in steps
-                ]
-                parts.extend(manifests)
+                for step in steps:
+                    parts.append(subprocess.check_output(step, input=preview))
+                    if "chart" in src and not src.get("helm", {}).get("valueFiles"):
+                        deploy = step[3].parent / "deploy" / "values.yaml"
+                        if deploy.is_file():
+                            # Keep project-values coverage separate from the Argo preview.
+                            args = [
+                                *step[:4],
+                                "--values",
+                                local_path(root, deploy),
+                                *step[4:],
+                            ]
+                            project_previews.append(
+                                subprocess.check_output(args, input=preview)
+                            )
             except (ValueError, subprocess.CalledProcessError) as error:
+                gaps.append(
+                    str(error) if isinstance(error, ValueError) else "render failed"
+                )
                 print(f"  SKIP {name} source ({error})")
+        if gaps or not parts:
+            status = "partially rendered" if parts else "skipped"
+            (output / f"{name}.coverage").write_text(
+                f"{name} {status} ({', '.join(gaps) or 'no rendered source'})"
+            )
+        if project_previews:
+            (output / f"{name} (project deploy values).yaml").write_bytes(
+                b"\n---\n".join(project_previews)
+            )
         if pins:
             (output / f"{name}.pins").write_text("\n".join(pins) + "\n")
         if parts:
