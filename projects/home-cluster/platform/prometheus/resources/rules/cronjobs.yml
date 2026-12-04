@@ -1,15 +1,37 @@
 groups:
   - name: cronjobs
     rules:
+      # Kubernetes names each controller-created Job <cronjob>-<scheduled Unix minute>.
+      - record: cronjob:latest_scheduled_job
+        expr: |
+          label_join(
+            count_values by (namespace, cronjob) ("minute",
+              floor(max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"}) / 60)
+            ), "job_name", "-", "cronjob", "minute"
+          )
       - alert: CronJobLatestRunUnsuccessful
         expr: |
           (
-            max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
-            unless
-            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-              >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
-            unless
-            max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
+            (
+              max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
+              unless
+              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+              or
+              max by (namespace, cronjob) (
+                cronjob:latest_scheduled_job
+                and on (namespace, cronjob, job_name) (
+                  label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
+                  unless on (namespace, job_name) kube_job_status_completion_time
+                )
+              )
+            )
+            unless (
+              max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
+              and
+              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                < max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+            )
           )
           and
           max by (namespace, cronjob) (kube_cronjob_spec_suspend) == 0
