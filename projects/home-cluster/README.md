@@ -811,7 +811,9 @@ ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
 
 #### Rollback
 
-Revert the cutover PR. The sidecars use the two-copy Garage again. Sessions
+Revert the cutover PR, and set `RETIRED = {}` in `garage_init.py` in the same
+revert: otherwise garage-init deletes the new snapshots in the two-copy
+Garage after 6 hours. The sidecars use the two-copy Garage again. Sessions
 that suspended after the cutover start again. If a golden tag made after the
 cutover is missing there, add the copy Job back in the revert with
 the endpoints and key Secrets of its `source` and `target` remotes swapped.
