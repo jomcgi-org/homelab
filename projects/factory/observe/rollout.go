@@ -34,7 +34,7 @@ func (r *Reader) Rollout(ctx context.Context, a RolloutArgs) (RolloutResult, err
 	}
 	var app map[string]any
 	if err := r.Kube.Get(ctx, Kinds["applications"].Path(r.ArgoCDNS, a.App), nil, &app); err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if !r.restricted && errors.Is(err, ErrNotFound) {
 			return RolloutResult{}, &ParamError{"app", "no Argo CD Application " + a.App + " in " + r.ArgoCDNS}
 		}
 		return RolloutResult{}, err
@@ -43,7 +43,7 @@ func (r *Reader) Rollout(ctx context.Context, a RolloutArgs) (RolloutResult, err
 	destination := asString(mapAt(spec, "destination")["namespace"])
 	if r.restricted && !(a.App == "software-factory" && destination == "kagent") {
 		if err := r.Namespaces.Check(destination); err != nil {
-			return RolloutResult{}, err
+			return RolloutResult{}, ErrNotFound
 		}
 	}
 	sync, health, op := mapAt(status, "sync"), mapAt(status, "health"), mapAt(status, "operationState")
