@@ -58,3 +58,13 @@ var FormatFailures = formatFailures
 func (e *Engine) PollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest) error {
 	return e.pollPR(ctx, wi, b, pr)
 }
+
+// FinishAdmission waits for the admission pass started by the last tick.
+func (e *Engine) FinishAdmission() error {
+	if e.admissionDone == nil {
+		return nil
+	}
+	err := <-e.admissionDone
+	e.admissionDone = nil
+	return err
+}
