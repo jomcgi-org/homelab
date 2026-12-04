@@ -3283,6 +3283,38 @@ func restartAfterPass(t *testing.T, h *harness, change func()) (*Engine, context
 	return h.start()
 }
 
+func TestRestartRecoveryBacksOffUnreadableHistory(t *testing.T) {
+	h := newPR7Harness(t)
+	h.startupRecovery = true
+	now := time.Now()
+	h.cfg.Now = func() time.Time { return now }
+	e, ctx, _ := h.start()
+	reader := &historyProbe{GitHub: e.gh, failed: true}
+	e.gh = reader
+	start := now
+	for _, poll := range []struct {
+		offset time.Duration
+		reads  int
+	}{
+		{0, 1},
+		{time.Second, 2},
+		{time.Minute, 2},
+		{time.Minute + time.Second, 3},
+		{3 * time.Minute, 3},
+		{3*time.Minute + time.Second, 4},
+	} {
+		now = start.Add(poll.offset)
+		e.Tick(ctx)
+		if got := reader.calls; got != poll.reads {
+			t.Fatalf("at %v: got %d history reads, want %d", poll.offset, got, poll.reads)
+		}
+		failIf(t, e.recoveryOf(&e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: shaA}) != recoveryPending, "unreadable history cleared recovery")
+		failIf(t, h.taskOn(7, shaA, 1) != "" || len(h.gh.enqueues()) != 0, "pending recovery started review or enqueue")
+		check := h.gh.check(shaA)
+		failIf(t, check != nil && check.Conclusion == ConclusionSuccess, "pending recovery passed")
+	}
+}
+
 func TestRestartRecoversContextWithoutAHold(t *testing.T) {
 	for _, running := range []bool{false, true} {
 		t.Run(fmt.Sprint("running ", running), func(t *testing.T) {
@@ -3385,6 +3417,8 @@ func TestMergeGroupWaitsForAReadableReviewState(t *testing.T) {
 		e.Tick(ctx)
 		failIf(t, h.gh.check("mg-7") != nil, "a second failed heads read concluded the merge group")
 		h.gh.failGraphQL("heads", false)
+		retryAt := e.cfg.Now().Add(time.Minute)
+		e.cfg.Now = func() time.Time { return retryAt }
 		e.Tick(ctx)
 		group := h.gh.check("mg-7")
 		failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "a confirmed pass did not pass its merge group: %+v", group)

@@ -1609,7 +1609,7 @@ func (e *Engine) recoveryScan(b *Binding, prs []github.PullRequest) *recentPRs {
 
 // recoverPR reads, once per process, whether a restart could have lost a
 // hold on the PR. It reports false after a failed read: the PR then gets
-// no review, pass or enqueue this poll, and the next poll reads again.
+// no review, pass or enqueue this poll, and retries follow the history backoff.
 func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) bool {
 	if e.recoveryOf(b, pr) != recoveryPending {
 		return true
@@ -1632,11 +1632,17 @@ func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullReques
 // The open PRs GitHub associates with the current head, into any base,
 // show a duplicate that moved on from it or retargeted. A bounded or
 // truncated read leaves the context unknown.
-func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (recovery, error) {
+func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (result recovery, err error) {
 	l := e.prLog(b, pr)
 	if pr.CreatedAt.IsZero() {
 		return recoveryUnknown, nil
 	}
+	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, false}
+	if e.historyDeferred(key) {
+		return recoveryPending, errPriorStateUnread
+	}
+	defer func() { e.recordHistoryRead(key, err != nil) }()
+
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
 	if err == nil && hist.HeadSHA != pr.HeadSHA {
 		err = errors.New("PR head changed during history read")
