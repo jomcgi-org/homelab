@@ -63,6 +63,15 @@
 {{- if and .agent (not (hasKey $plannerAgents .agent)) }}
 {{- fail (printf "connector.plannerSchedules %s: agent %s is not in connector.plannerAgents" .name .agent) }}
 {{- end }}
+{{- if .conversation }}
+{{- $claude := eq $a.harness "claude" }}
+{{- if .agent }}
+{{- $claude = eq ((get $plannerAgents .agent) | default dict).kagentNamespace (include "factory.fableNamespace" $) }}
+{{- end }}
+{{- if not $claude }}
+{{- fail (printf "connector.plannerSchedules %s: conversation requires the Claude planner relay" .name) }}
+{{- end }}
+{{- end }}
 {{- if or (and .cron (not .prompt)) (and .prompt (not .cron)) }}
 {{- fail (printf "connector.plannerSchedules %s: set both cron and prompt, or neither" .name) }}
 {{- end }}
