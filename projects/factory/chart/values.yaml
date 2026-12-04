@@ -2289,3 +2289,8 @@ tlaChecks:
     - mirror.bazel.build
     - storage.googleapis.com
     - releases.bazel.build
+
+# Mint a parallel coder token and independently permit Substrate injection.
+homelabGitToken:
+  enabled: false
+  injectable: false

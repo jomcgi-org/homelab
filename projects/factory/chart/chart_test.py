@@ -4439,3 +4439,62 @@ def test_escalation_buttons(enabled: bool) -> None:
     env = {entry["name"] for entry in pod["containers"][0]["env"]}
     assert ("DISCORD_DECISION_CONNECTOR" in env) == enabled
     assert ("factory-decide" in str(pod["volumes"])) == enabled
+
+
+@pytest.mark.parametrize(
+    "enabled,injectable", [(False, False), (False, True), (True, False), (True, True)]
+)
+def test_homelab_git_token(enabled, injectable):
+    app_item = (
+        yaml.safe_load(_DEPLOY_VALUES.read_text())["broker"]["githubApp"]["itemPath"]
+        + "-test"
+    )
+    opts = [f"homelabGitToken.injectable={str(injectable).lower()}"]
+    if enabled:
+        opts += [
+            "homelabGitToken.enabled=true",
+            f"broker.githubApp.itemPath={app_item}",
+        ]
+    docs = [
+        d
+        for d in _render(opts)
+        if d["metadata"]["name"].startswith("factory-homelab-git")
+    ]
+    if not enabled:
+        assert not docs
+        return
+
+    item = next(d for d in docs if d["kind"] == "OnePasswordItem")
+    assert item["spec"]["itemPath"] == app_item
+
+    fixture = (
+        _CHART_DIR.parents[1]
+        / "home-cluster/platform/external-secrets/checks/allowed.yaml"
+    )
+    assert next(d for d in docs if d["kind"] == "GithubAccessToken") == next(
+        yaml.safe_load_all(fixture.read_text())
+    )
+    by_kind_ns = {(d["kind"], d["metadata"]["namespace"]): d for d in docs}
+    role = by_kind_ns["Role", "factory-credentials"]
+    minted = by_kind_ns["ExternalSecret", "factory-credentials"]["spec"]
+    assert minted["refreshInterval"] == "20m"
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": [minted["target"]["name"]],
+            "verbs": ["get"],
+        }
+    ]
+    copy = by_kind_ns["ExternalSecret", "factory-r-homelab"]["spec"]
+    assert copy["refreshInterval"] == "2m"
+    assert copy["target"]["name"] == "github-git-eso"
+    template = copy["target"]["template"]
+    # github/minter.go writes this sole key to github-git. The copy shares
+    # its injection label only on opt-in and never claims broker ownership.
+    assert template["data"] == {
+        "basic": '{{ printf "x-access-token:%s" .token | b64enc }}'
+    }
+    assert template.get("metadata", {}).get("labels", {}) == (
+        {"substrate.ate.dev/injectable": "true"} if injectable else {}
+    )
