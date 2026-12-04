@@ -92,5 +92,8 @@ py_test(
         "//projects/home-cluster/platform/network-policy:resources/baseline.yaml",
         "//projects/home-cluster/platform/substrate/gvisor-fork:kustomize_inputs",
     ],
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
