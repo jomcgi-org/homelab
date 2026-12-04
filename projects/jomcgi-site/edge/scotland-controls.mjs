@@ -113,7 +113,7 @@ export function scotlandPolicy(file) {
     return { rulesFile: file, beforeCache: ensureControls };
   }
   const stagedRules = file.rules.filter(
-    (rule) => rule.description === "Scotland API",
+    (rule) => rule.ref === "scotland_api_cache",
   );
   return {
     afterCacheRemoval: removeRateLimits,

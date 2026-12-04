@@ -34,6 +34,7 @@
     },
     {
       "description": "Scotland API",
+      "ref": "scotland_api_cache",
       "expression": "(http.host eq \"scotland-mcp.jomcgi.dev\" and http.request.method eq \"GET\")",
       "action": "set_cache_settings",
       "action_parameters": {
