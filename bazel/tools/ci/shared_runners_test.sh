@@ -28,6 +28,8 @@ printf 'git %s\n' "$*" >>"$LOG"
 case "$*" in
     'diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison') exit "${BROWSER_INPUTS_CHANGED:-0}" ;;
     'archive HEAD projects/factory/toolchain projects/factory/browser-comparison bazel/tools package.json projects/jomcgi-site/web/package.json') echo browser-archive ;;
+    'diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD')
+        printf '%s\n' "${DISPATCH_DIFF:-}" ;;
     'diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http') exit "${HTTP_INPUTS_CHANGED:-0}" ;;
     'fetch origin main --quiet' | 'fetch --quiet origin refs/heads/release') ;;
     'rev-parse FETCH_HEAD') echo release-base ;;
@@ -53,6 +55,8 @@ cat >"$tmp/bin/python3" <<'EOF'
 set -eu
 printf 'guard %s\n' "$*" >>"$LOG"
 case "$1" in
+    bazel/tools/ci/report_dispatch_shards.py)
+        [[ $# == 4 && "$2" == frozen-base && -f "$3" && -f "$4" ]] ;;
     bazel/tools/ci/pr_content_scan.py) [[ "$*" == "$1 frozen-base HEAD" || "$*" == "$1 release-base HEAD" ]] ;;
     ./bazel/tools/ci/check_state_machines.py) [[ $# == 1 ]] ;;
     ./bazel/tools/ci/chart_version_guard.py|./bazel/tools/ci/source_ratchet.py)
@@ -79,6 +83,8 @@ if [[ "$1" == run ]]; then
     exit "${INVARIANT_STATUS:-0}"
 fi
 case "$*" in
+    'test --config=ci --nocache_test_results --test_arg=-test.v --test_output=all --build_event_json_file='*' //projects/factory/connector/dispatch:dispatch_test')
+        echo dispatch-test >>"$LOG"; exit "${DISPATCH_STATUS:-0}" ;;
     'build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64')
         echo goose-build >>"$LOG"; exit "${GOOSE_BUILD_STATUS:-0}" ;;
     'test --config=ci //bazel/tools/http/test:archive_mode_test')
@@ -110,13 +116,23 @@ run() {
 }
 export GIT_BASE_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=7455 GIT_BRANCH=factory/test PATTERNS=//p:unit_test WRITE_BACK_ONLY=false
 run 0
-expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
+expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
 BROWSER_INPUTS_CHANGED=1 run 0
 grep -qxF browser-test "$LOG"
 BROWSER_INPUTS_CHANGED=1 BROWSER_STATUS=3 run 3
 [[ "$(tail -n 1 "$LOG")" == browser-test ]]
+DISPATCH_DIFF='+    shard_count = 6,  # keep' run 0
+grep -qxF dispatch-test "$LOG"
+grep -q '^guard bazel/tools/ci/report_dispatch_shards.py frozen-base ' "$LOG"
+DISPATCH_DIFF='+    shard_count = 6,  # keep' DISPATCH_STATUS=3 run 1
+[[ "$(tail -n 1 "$LOG")" == dispatch-test ]]
+for replacement in '+    shard_count = 4,' ''; do
+	DISPATCH_DIFF="$(printf '%s\n%s' '-    shard_count = 6,  # keep' "$replacement")" run 0
+	[[ "$(cat "$LOG")" != *dispatch-test* ]]
+	grep -qxF 'subset //p:unit_test' "$LOG"
+done
 HTTP_INPUTS_CHANGED=1 run 0
 [[ "$(cat "$LOG")" == *$'goose-build\narchive-mode-test\ngit ls-files --others --exclude-standard\nselector '* ]]
 HTTP_INPUTS_CHANGED=1 GOOSE_BUILD_STATUS=3 run 3

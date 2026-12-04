@@ -248,6 +248,20 @@ actions:
               test "$passes" -eq 200
             done
           fi
+          # Benchmark the transition to six dispatch shards with fresh remote results.
+          dispatch_dir=projects/factory/connector/dispatch
+          if [ "${GIT_PR_NUMBER:-0}" != "0" ] && git diff -U0 "$base_ref" HEAD -- "$dispatch_dir/BUILD" |
+              grep -E '^[+][[:space:]]*shard_count = 6,([[:space:]]*(#.*)?)$' >/dev/null; then
+            dispatch_events=$(mktemp)
+            dispatch_output=$(mktemp)
+            bazel test --config=ci --nocache_test_results --test_arg=-test.v --test_output=all \
+              --build_event_json_file="$dispatch_events" "//$dispatch_dir:dispatch_test" >"$dispatch_output" 2>&1 || {
+              cat "$dispatch_output"
+              exit 1
+            }
+            python3 bazel/tools/ci/report_dispatch_shards.py "$base_ref" "$dispatch_events" "$dispatch_output"
+            rm -f "$dispatch_events" "$dispatch_output"
+          fi
           if ! git diff --quiet "$base_ref" HEAD -- MODULE.bazel bazel/tools/http; then
             bazel build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64
             bazel test --config=ci //bazel/tools/http/test:archive_mode_test

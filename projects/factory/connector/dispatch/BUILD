@@ -119,6 +119,7 @@ go_test(
     ],  # keep
     embed = [":dispatch"],
     env = {"REVIEW_PEER": "$(rootpath //projects/factory/reviewer/review:review_test)"},
+    shard_count = 6,  # keep
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/broker/grant",

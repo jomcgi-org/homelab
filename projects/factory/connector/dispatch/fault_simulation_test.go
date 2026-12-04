@@ -179,7 +179,12 @@ func reviewPeer(t *testing.T) func(reviewsim.Poll) reviewsim.Check {
 	t.Helper()
 	path := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("REVIEW_PEER"))
 	cmd := exec.Command(path, "-test.run=^TestConnectorReviewPeer$")
-	cmd.Env = append(os.Environ(), "CONNECTOR_REVIEW_PEER=1")
+	// The peer runs one named test regardless of the parent dispatch shard.
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return key == "TEST_TOTAL_SHARDS" || key == "TEST_SHARD_INDEX" || key == "TEST_SHARD_STATUS_FILE"
+	})
+	cmd.Env = append(env, "CONNECTOR_REVIEW_PEER=1")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
