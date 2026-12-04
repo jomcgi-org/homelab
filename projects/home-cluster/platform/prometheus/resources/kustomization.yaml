@@ -48,6 +48,7 @@ configMapGenerator:
       - rules/otel.yml
       - rules/prometheus.yml
       - rules/relay.yml
+      - rules/review-session-deletes.yml
       - rules/reviewer-github.yml
       - rules/reviewer-quota.yml
       - rules/workloads.yml

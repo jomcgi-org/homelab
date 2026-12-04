@@ -1,0 +1,27 @@
+rule_files: [review-session-deletes.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 4m
+    input_series:
+      - series: 'factory_reviewer_kagent_errors_total{binding="steady",call="delete_session",pod="reviewer"}'
+        values: "0+1x75"
+      - series: 'factory_reviewer_kagent_errors_total{binding="burst",call="delete_session"}'
+        values: "0+0x30 2+2x14 30+0x30"
+      - series: 'factory_reviewer_kagent_errors_total{binding="burst",call="list_sessions"}'
+        values: "0+3x75"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: FactoryReviewSessionDeletesFailing
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: FactoryReviewSessionDeletesFailing
+        exp_alerts:
+          - exp_labels:
+              binding: steady
+              severity: warning
+            exp_annotations:
+              summary: "steady has 30 failed review session deletes in 2h (threshold 20)"
+              action: "Inspect the review sessions and their actors for this binding."
+              graph: 'sum by (binding) (increase(factory_reviewer_kagent_errors_total{call="delete_session",binding="steady"}[2h]))'
+              threshold: "20"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryReviewSessionDeletesFailing"
