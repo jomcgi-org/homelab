@@ -2354,6 +2354,20 @@ tlaChecks:
     # //bazel/tla loads the Python rules, which fetch their wheels.
     - pypi.org
     - files.pythonhosted.org
+    # Toolchain resolution for any test fetches the Bazel Central Registry
+    # mirror (.bazelrc --module_mirrors), the Go SDK, and archives hosted
+    # outside GitHub (rules_diff on gitlab.arm.com).
+    - bcr.cloudflaremirrors.com
+    - gitlab.arm.com
+    - go.dev
+    - dl.google.com
+    - golang.org
+    - proxy.golang.org
+    - sum.golang.org
+    - objects.githubusercontent.com
+    - ftpmirror.gnu.org
+    - registry.npmjs.org
+    - cdn.azul.com
 
 # Mint a parallel coder token and independently permit Substrate injection.
 homelabGitToken:
