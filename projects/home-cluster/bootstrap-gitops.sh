@@ -30,7 +30,8 @@ apply() { kubectl apply --server-side --force-conflicts -f -; }
 
 # 0. Cilium, the CNI. Nothing else can schedule until it runs.
 helm template cilium cilium --repo https://helm.cilium.io --version "${CILIUM_VERSION}" \
-	-n kube-system -f "${ROOT}/projects/home-cluster/platform/cilium/values.yaml" | apply
+	-n kube-system -f "${ROOT}/projects/home-cluster/platform/cilium/values.yaml" \
+	-f "${ROOT}/projects/home-cluster/platform/cilium/images-active.yaml" | apply
 kubectl -n kube-system rollout status ds/cilium --timeout=10m
 kubectl wait --for=condition=Ready nodes --all --timeout=5m
 

@@ -1,0 +1,3 @@
+# The delivery owner replaces this empty overlay with images-ghcr.yaml after
+# verifying that the nodes can pull every published digest in images.lock.
+{}

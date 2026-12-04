@@ -1,0 +1,30 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/upstream-images/cilium/cilium
+  tag: v1.20.4
+  digest: sha256:20fe92e4c86641233a450098c158d2d29085f3419931ab6bf681d2485dedf16e
+  useDigest: true
+operator:
+  image:
+    repository: ghcr.io/jomcgi/homelab/upstream-images/cilium/operator
+    tag: v1.20.4
+    genericDigest: sha256:7a7a3489dc66ad67e420d285c8a8d2e169b0957ad15e120f593d27081bf38d82
+    useDigest: true
+envoy:
+  image:
+    repository: ghcr.io/jomcgi/homelab/upstream-images/cilium/cilium-envoy
+    tag: v1.39.5-1792733054-8c73b2816bc8239e27f1fd53b271884688137459
+    digest: sha256:547ab45f6092f681d9f54f3be9fa8fb1e705c9c5dc2df388efe3a52aa6965629
+    useDigest: true
+certgen:
+  image:
+    repository: ghcr.io/jomcgi/homelab/upstream-images/cilium/certgen
+    tag: v0.4.13
+    digest: sha256:f0c16ea8abe251d448a7fd04bdd93fe0f85fb1c3a456a455e05f7bb107dc2ff1
+    useDigest: true
+hubble:
+  relay:
+    image:
+      repository: ghcr.io/jomcgi/homelab/upstream-images/cilium/hubble-relay
+      tag: v1.20.4
+      digest: sha256:cb23408209697ed30d2bc462e1f01eb622ea4423a891458f78bc88d7255bbfc1
+      useDigest: true
