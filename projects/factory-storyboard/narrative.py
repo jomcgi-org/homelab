@@ -101,16 +101,23 @@ def refresh(s3, bucket, state_store, state_bucket, now, story, goals, call, scan
     )
     digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     key = "narrative-attempt.json"
-    state = read(state_store, state_bucket, key)
-    answer = None
-    if not state or (
-        digest != state["digest"] and now.timestamp() - state["at"] >= 3600
-    ):
-        state_store.put_object(
-            Bucket=state_bucket,
-            Key=key,
-            Body=json.dumps(dict(at=now.timestamp(), digest=digest)).encode(),
+    try:
+        state = read(state_store, state_bucket, key)
+        dispatch = not state or (
+            digest != state["digest"] and now.timestamp() - state["at"] >= 3600
         )
+        if dispatch:
+            state_store.put_object(
+                Bucket=state_bucket,
+                Key=key,
+                Body=json.dumps(dict(at=now.timestamp(), digest=digest)).encode(),
+            )
+    except Exception:
+        logging.warning("Narrative attempt marker unavailable, skipping dispatch")
+        dispatch = False
+
+    answer = None
+    if dispatch:
         try:
             candidate = call(facts)
             validate(candidate, story["stats"], goals)
