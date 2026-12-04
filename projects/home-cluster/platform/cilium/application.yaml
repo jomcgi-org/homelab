@@ -14,9 +14,13 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://helm.cilium.io
+    # Our GHCR mirror of the upstream chart. chart-mirror.json pins the archive
+    # and the digest this tag must serve; CI checks both on every run. Argo CD
+    # Helm sources take no digest, so the tag stays.
+    - repoURL: ghcr.io/jomcgi/homelab/upstream-charts
       chart: cilium
-      # Keep in step with CILIUM_VERSION in projects/home-cluster/bootstrap-gitops.sh.
+      # Keep in step with chart-mirror.json and CILIUM_VERSION in
+      # projects/home-cluster/bootstrap-gitops.sh (cilium_test checks both).
       targetRevision: 1.20.4
       helm:
         releaseName: cilium
