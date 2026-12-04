@@ -258,14 +258,19 @@ func TestAutoAttestFencesARefusedContinuation(t *testing.T) {
 func TestAutoAttestKeepsAnAmbiguousContinuation(t *testing.T) {
 	v := newAutoAttestEnv(t, &fakeClaims{})
 	a, h := v.continuationHold()
-	if _, err := v.st.DB.Exec(`UPDATE delivery_attempt SET state = 'ambiguous', issues = 1, sent_at = now() WHERE id = $1`, h.Snapshot.AttemptID); err != nil {
+	if _, err := v.st.DB.Exec(`UPDATE delivery_attempt SET state = 'ambiguous', issues = 1, sent_at = $2 WHERE id = $1`, h.Snapshot.AttemptID, v.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
 	s := v.kg.sessions[a.ContextID]
 	s.State, s.Operation, s.FailureReason = kagent.RuntimeReady, kagent.OperationNone, ""
+	before := v.attestOutcome("unproven")
 	v.tickReconciliation(4, v.cfg.DispatchWindow)
 	got := v.currentRecovery()
 	if got.State != "pending" || len(got.Snapshot.Attempts) != 1 || got.Snapshot.Attempts[0].State != store.AttemptAmbiguous || len(v.kg.Deleted()) != 0 {
 		t.Fatalf("ambiguous continuation fenced on an idle session: %+v deleted=%v", got, v.kg.Deleted())
+	}
+	// The check ran past the dispatch window and found the evidence unproven.
+	if v.attestOutcome("unproven") <= before || v.attestOutcome("delete_requested") != 0 {
+		t.Fatalf("ambiguous continuation was not checked: unproven=%v delete_requested=%v", v.attestOutcome("unproven"), v.attestOutcome("delete_requested"))
 	}
 }
