@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -529,6 +530,27 @@ func TestRepositoryApplicationReads(t *testing.T) {
 	}
 	if len(api.paths) != 2 {
 		t.Fatal(api.paths)
+	}
+}
+
+func TestRepositoryRolloutDenials(t *testing.T) {
+	r, _ := newReader(t, map[string]string{Kinds["applications"].Path("argocd", "factory-db"): `{"spec":{"destination":{"namespace":"private-db"}}}`})
+	for _, ns := range []string{"factory-r-homelab", "factory-r-homelab-review"} {
+		reads, namespaces := RepositoryReads(ns)
+		h := &Handler{Reader: r, Verifier: fakeVerifier{atespace: ns}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Limits: map[string][]string{ns: reads}, NamespaceLimits: map[string]Namespaces{ns: namespaces}}
+		var first map[string]any
+		for _, name := range []string{"factory-db", "absent"} {
+			code, response := call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"rollout_status","arguments":{"app":"`+name+`"}}}`)
+			result := response["result"].(map[string]any)
+			msg := result["content"].([]any)[0].(map[string]any)["text"]
+			if code != http.StatusOK || result["isError"] != true || msg != "Not found." {
+				t.Fatalf("%s %s: %d %v", ns, name, code, response)
+			}
+			if first != nil && !reflect.DeepEqual(first, response) {
+				t.Fatalf("%s: responses differ: %v vs %v", ns, first, response)
+			}
+			first = response
+		}
 	}
 }
 
