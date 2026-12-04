@@ -98,6 +98,13 @@ scrape_configs:
     static_configs:
       - targets: [health-exporter:8080]
 
+  # Batch job results that the jobs push to prometheus-pushgateway: the factory
+  # TLA+ check (HOME-1382). honor_labels keeps each pushed job label.
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: [prometheus-pushgateway:9091]
+
   # The egress IP and the factory's Cloudflare credential checks (HOME-634):
   # one cloudflare-exporter in this namespace and one in the namespace of each
   # credential's Secret.

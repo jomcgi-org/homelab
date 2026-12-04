@@ -7,6 +7,8 @@ kind: Kustomization
 # each target. health-exporter reads the public factory health file.
 # cloudflare-exporter reads the egress IP and checks the factory's Cloudflare
 # credentials, each in the namespace of its Secret (HOME-634).
+# prometheus-pushgateway holds the factory TLA+ check's pushed results
+# (HOME-1382).
 resources:
   - network-policy.yaml
   - scrape-ingress.yaml
@@ -14,6 +16,7 @@ resources:
   - ate-exporter.yaml
   - health-exporter.yaml
   - cloudflare-exporter.yaml
+  - pushgateway.yaml
   - prometheus.yaml
   - alertmanager.yaml
 
