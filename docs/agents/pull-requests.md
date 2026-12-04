@@ -65,7 +65,6 @@ holds more than one change.
 ## Related
 
 Refs HOME-N
-Closes HOME-N
 - Follows #N: <what it built>.
 - Decision: <link to where Joe made it>.
 ```
@@ -79,7 +78,7 @@ Closes HOME-N
 | Evidence | always | Each line is a command and its result, with a failure's error inline. Raw output goes in a `<details>` block. List each check or claim you could not verify, and why. A docs-only change says so in one line. |
 | Rollout | deployable changes | What restarts, what data or schema changes, the rollback lever, and the live check after merge. The reviewer rates the risk from these facts. |
 | Review findings | after a round raised findings | One line per finding ID, with the head it was raised on and the answer. The reviewer's PR comment holds the detail. A medium or high finding about state the reviewer cannot read clears with Joe's decision (below). |
-| Related | always | `Refs HOME-N` on its own line when a HOME issue tracks the work. A session PR that finishes the issue adds `Closes HOME-N` on its own line; earlier PRs omit it (`reference.md` "Delivery mechanics"). Then one line per link. A small explicit request can use its PR as the record (`docs/agents/ship.md`). |
+| Related | always | `Refs HOME-N` on its own line when a HOME issue tracks the work. Only the session PR that finishes the issue adds `Closes HOME-N` on its own line, and `Activation: <step>` when a live step remains (`docs/agents/reference.md` "Delivery mechanics"). Then one line per link. A small explicit request can use its PR as the record (`docs/agents/ship.md`). |
 
 Update an invariant when the PR establishes or changes a system guarantee.
 Use the existing invariant ID when a fix restores that guarantee.
