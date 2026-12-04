@@ -236,7 +236,7 @@ func TestActivationContractUsesExistingRoundLimit(t *testing.T) {
 }
 
 const (
-	pendingActivation = "Enable transcripts after the bucket and workload identity are deployed."
+	pendingActivation = "After the transcript schema rolls out, the operator must backfill historical transcripts and verify that every recording has a transcript."
 	activationClass   = pendingActivation
 )
 
@@ -254,7 +254,7 @@ func (v *env) pendingActivation() {
 	v.gh.merge(1, "merge-activation")
 }
 
-func TestPendingActivationCreatesExactlyOneFinalizedBlockingFollowup(t *testing.T) {
+func TestBackfillActivationCreatesExactlyOneFinalizedBlockingFollowup(t *testing.T) {
 	for _, lost := range []string{"none", "create", "delegate"} {
 		t.Run(lost, func(t *testing.T) {
 			v := newDeliveryEnv(t)
