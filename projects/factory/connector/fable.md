@@ -9,7 +9,9 @@ job ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21
 The design is in [invariant agents](../../../docs/agents/invariant-agents.md).
 
 The deploy values turn the job on: the `fable` schedule runs on Mondays at
-04:35 UTC, with at most 2 proposals a week.
+04:35 UTC, with at most 2 proposals a week. Each run clones `main` and reads
+this file, so the first run after merge picks up a contract change.
+[Scheduled prompt](../deploy/values.yaml#L657-L660)
 
 ```mermaid
 flowchart TD
