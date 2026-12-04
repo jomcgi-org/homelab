@@ -225,16 +225,16 @@ def test_shared_task_read_checks_session_and_completion():
 
 def test_mention_redaction_preserves_markdown():
     texts = [
-        "`@reader` replied",
-        "`@scope/core` package",
+        "see`@reader` replied",
+        "see`@scope/core` package",
         "```text\n@reader\n```",
         "[@reader](https://example.org)",
-        "`reader@example.org` replied",
+        "**`reader@example.org`** replied",
     ]
     assert public_texts(texts, ["@reader"], lambda _: set()) == [
-        "`[redacted]` replied",
-        "`[redacted]/core` package",
+        "see`[redacted]` replied",
+        "see`[redacted]/core` package",
         "```text\n[redacted]\n```",
         "[[redacted]](https://example.org)",
-        "`[redacted]` replied",
+        "**`[redacted]`** replied",
     ]

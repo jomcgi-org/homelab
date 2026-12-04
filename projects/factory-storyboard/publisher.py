@@ -83,8 +83,8 @@ def public_issue(issue, projects=PUBLIC_PROJECTS):
 
 
 def redact(text, user_ids):
-    # Leading backticks can delimit a Markdown span around the matched address.
-    text = re.sub(r"(?!@)(`*+)[\w.!#$%&'*+/=?^_`{|}~-]*@[\w.-]+", r"\1[redacted]", text)
+    # A backtick bounds the local part, and can introduce a bare @scope.
+    text = re.sub(r"(?:[\w.!#$%&'*+/=?^_{|}~-]+|(?<=`))@[\w.-]+", "[redacted]", text)
     for identifier in sorted(set(user_ids), key=len, reverse=True):
         if identifier:
             text = re.sub(rf"(?<!\w){re.escape(identifier)}(?!\w)", "[redacted]", text)
