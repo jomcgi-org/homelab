@@ -87,9 +87,8 @@ block. Copied text stays quoted evidence. The rule is [REVIEW.md](../REVIEW.md) 
 exception". A single planner slot keeps a runaway schedule from taking coding
 capacity.
 
-After four consecutive low-yield completions, admission stops until a useful
-outcome clears the breaker or an operator resets it. At the eight daily runs
-of `delivery-metrics`, that is about 12 hours with no issue that reached Done.
+For schedules with decay disabled, four consecutive low-yield completions stop
+admission until a useful outcome clears the breaker or an operator resets it.
 When FactoryPlannerBreakerOpen fires, inspect the schedule's recent runs.
 To clear its score immediately, connect to the connector database as an
 operator with schedule write access and run the following with the affected
@@ -105,7 +104,10 @@ streak is retained, so disabling decay restores the original policy immediately.
 Migration `HOME-1176_planner_decay_pilots` enabled decay for the three pilots
 and reset the delivery-health breaker
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
-The `delivery-metrics` schedule keeps the four-run stop on upgrade and first sync.
+Migration `HOME-1183_delivery_metrics_decay` enables rolling decay for
+`delivery-metrics`. After migrations on a fresh install, the first schedule sync
+enables decay when it creates the row. Later syncs preserve operator changes.
+Reverting the connector leaves the migrated flag and stored streak in place.
 Each metrics window reports `truncated` when the shared 2000-merge limit omits
 merges from that window. The newest merges take priority.
 FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours.
@@ -114,6 +116,6 @@ with schedule write access and verify the returned row.
 
 ```sql
 UPDATE planner_schedule SET decay_enabled = false
-WHERE name = 'delivery-health'
+WHERE name = 'delivery-metrics'
 RETURNING name, decay_enabled;
 ```
