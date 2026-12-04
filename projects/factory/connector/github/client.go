@@ -146,6 +146,7 @@ type ReviewComment struct {
 
 // PullRequestDetail is a PR's state, reviews and threads.
 type PullRequestDetail struct {
+	ReopenCount *int
 	PullRequest
 	// HeadMessage is the full message of headRefOid, including git trailers.
 	HeadMessage string
@@ -781,6 +782,7 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
     pullRequest(number: $number) {
       id number url state merged mergedAt isDraft title body headRefOid headRefName headRepository { nameWithOwner } baseRefName baseRefOid mergeable
       author { __typename login }
+      reopenEvents: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { totalCount }
       mergeCommit { oid }
       commits(last: 1) { nodes { commit { oid message tree { oid } parents(first: 2) { nodes { oid } } } } }
       mergeQueueEntry { state headCommit { oid } }
@@ -847,12 +849,15 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 				HeadRepository struct {
 					NameWithOwner string `json:"nameWithOwner"`
 				} `json:"headRepository"`
-				HeadRefName     string `json:"headRefName"`
-				BaseRefName     string `json:"baseRefName"`
-				BaseRefOid      string `json:"baseRefOid"`
-				Mergeable       string `json:"mergeable"`
-				Author          *login `json:"author"`
-				MergeCommit     *oid   `json:"mergeCommit"`
+				HeadRefName  string `json:"headRefName"`
+				BaseRefName  string `json:"baseRefName"`
+				BaseRefOid   string `json:"baseRefOid"`
+				Mergeable    string `json:"mergeable"`
+				Author       *login `json:"author"`
+				ReopenEvents struct {
+					TotalCount *int `json:"totalCount"`
+				} `json:"reopenEvents"`
+				MergeCommit     *oid `json:"mergeCommit"`
 				MergeQueueEntry *struct {
 					State      string `json:"state"`
 					HeadCommit *oid   `json:"headCommit"`
@@ -909,6 +914,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 		Number: p.Number, NodeID: p.ID, URL: p.URL, State: strings.ToLower(p.State), Merged: p.Merged,
 		HeadRepo: p.HeadRepository.NameWithOwner, Draft: p.IsDraft, Title: p.Title, Body: p.Body, HeadSHA: p.HeadRefOid, HeadRef: p.HeadRefName, BaseRef: p.BaseRefName, BaseSHA: p.BaseRefOid,
 	}}
+	d.ReopenCount = p.ReopenEvents.TotalCount
 	d.Mergeable = p.Mergeable
 	if p.Author != nil {
 		d.Author = p.Author.Login

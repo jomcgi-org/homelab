@@ -501,6 +501,9 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 				return false, err
 			}
 			held := b.Review.held(fresh.Labels) != ""
+			if fresh.ReopenCount == nil || d.ReopenCount == nil || *fresh.ReopenCount != *d.ReopenCount {
+				return false, nil
+			}
 			if state == "open" && fresh.HeadSHA == d.HeadSHA && fresh.MergeQueueState == "" && !held {
 				return true, nil
 			}
@@ -521,14 +524,21 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		// Commit the reservation independently: GitHub may close the PR even
 		// when the response is lost and the surrounding transaction rolls back.
 		var claimed int
-		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome)
-			VALUES ($1, 'pending') ON CONFLICT (message_id) DO UPDATE
+		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome, reopen_count)
+			VALUES ($1, 'pending', $2) ON CONFLICT (message_id) DO UPDATE
 			SET attempts = stopped_pr_attempt.attempts + 1, close_outcome = 'pending'
-			WHERE stopped_pr_attempt.close_outcome = 'rejected' RETURNING attempts`, id+"/close").Scan(&claimed)
+			WHERE stopped_pr_attempt.close_outcome IN ('pending','unknown','rejected')
+			AND stopped_pr_attempt.reopen_count = EXCLUDED.reopen_count RETURNING attempts`, id+"/close", *d.ReopenCount).Scan(&claimed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if ok, err := validate(); !ok {
+			return err
+		}
+		if err := e.guard(ctx); err != nil {
 			return err
 		}
 		closed := "closed"
@@ -2932,7 +2942,11 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			return err
 		}
 		if !done {
-			return nil
+			// Delivery was stopped: the person's decision on the issue stands.
+			return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/merged-stopped/%d", wi.ID), 0, "",
+				commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
+					"PR #%d (%s) merged as %s although delivery of %s was stopped (%s). "+
+						"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
 		}
 		if err := e.enqueueDeferred(ctx, tx, b, wi.ID, d.PullRequest, deferredCheck(b, d.PullRequest, checks)); err != nil {
 			return err

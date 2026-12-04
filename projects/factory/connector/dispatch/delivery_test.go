@@ -118,16 +118,17 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
-	pr        github.PullRequest
-	body      string
-	reviews   []github.Review
-	threads   []github.ReviewThread
-	queue     string
-	groupSHA  string
-	mergeable string
-	mergeSHA  string
-	mergedAt  time.Time
-	lagSHA    string // merged on the read after next
+	reopenCount int
+	pr          github.PullRequest
+	body        string
+	reviews     []github.Review
+	threads     []github.ReviewThread
+	queue       string
+	groupSHA    string
+	mergeable   string
+	mergeSHA    string
+	mergedAt    time.Time
+	lagSHA      string // merged on the read after next
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -508,9 +509,10 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 			}
 		}
 	}
+	reopens := p.reopenCount
 	return &github.PullRequestDetail{
 		HeadMessage: g.branches[p.pr.HeadRef].message, HeadTree: "tree-" + p.pr.HeadSHA,
-		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
+		ReopenCount: &reopens, PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
 	}, nil
@@ -841,10 +843,51 @@ func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
 			}
 			v.gh.rejectClose = nil
 			v.poll()
-			if name == "unknown" || name == "pending" {
-				check(1, name, "open")
-			} else {
-				check(2, "closed", "closed")
+			check(2, "closed", "closed")
+		})
+	}
+}
+
+func TestStoppedPRGraceRechecksReservation(t *testing.T) {
+	for _, change := range []string{"head", "hold", "queue"} {
+		t.Run(change, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			changed := false
+			v.gh.onRead = func(kind, key string) {
+				if kind != "detail" || key != "1" || changed {
+					return
+				}
+				var reserved bool
+				if err := v.st.DB.QueryRowContext(v.ctx, `SELECT EXISTS(SELECT 1 FROM stopped_pr_attempt WHERE close_outcome='pending')`).Scan(&reserved); err != nil {
+					t.Fatal(err)
+				}
+				if !reserved {
+					return
+				}
+				changed = true
+				switch change {
+				case "head":
+					v.gh.push("factory/HL-7", "sha-2", "fix: changed")
+				case "hold":
+					v.gh.label(1, "human")
+				case "queue":
+					v.gh.byNumber(1).queue = "QUEUED"
+				}
+			}
+			v.poll()
+			if !changed || v.gh.byNumber(1).pr.State != "open" {
+				t.Fatalf("reservation observed %v, PR state %s", changed, v.gh.byNumber(1).pr.State)
 			}
 		})
 	}
@@ -932,6 +975,7 @@ func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
 	v.poll()
 	// An operator reopens the PR before the replacement writer observes it.
 	v.gh.byNumber(1).pr.State = "open"
+	v.gh.byNumber(1).reopenCount++
 
 	v.e.Release()
 	v.e = v.engine("connector-b")
@@ -3853,7 +3897,7 @@ func TestCanceledIssueIsDequeuedAndNotMovedToDone(t *testing.T) {
 	for _, c := range v.its.Comments() {
 		said = said || strings.Contains(c.body, "left the issue where it is")
 	}
-	if said || v.work(101).State != store.WorkStopped {
+	if !said || v.work(101).State != store.WorkStopped {
 		t.Fatalf("comments = %+v state = %s", v.its.Comments(), v.work(101).State)
 	}
 }
