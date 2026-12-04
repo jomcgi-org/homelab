@@ -12,3 +12,48 @@ Each stdout row lists the declaring namespace, policy, external name and coverag
 Exit 1 indicates missing or wildcard-only coverage. Keep the output local.
 The comparison checks DNS name rules covering the factory CoreDNS peer on port 53 for identical endpoint selectors
 or matching subsets of workload labels. It does not simulate runtime reachability.
+
+### Factory-library consumers
+
+Run the following from the repository root to check each consumer using its
+Argo CD release name, destination namespace and Helm overrides. The fixture
+digest stands in for the digest supplied during packaging.
+
+Install Helm, pytest and PyYAML, then run:
+
+```bash
+pytest -q projects/home-cluster/platform/network-policy/consumer_dns_test.py
+```
+
+A workload DNS or FQDN pattern fails the test even when an exact allowance
+also exists. Keep the baseline wildcard in place during preparation.
+
+### Cluster-wide cutover
+
+The baseline selects every Cilium endpoint. After Argo CD syncs the workload
+policy revisions, inventory pods and policy selectors across all namespaces,
+including workloads installed outside the factory-library charts:
+
+```bash
+kubectl get pods --all-namespaces --show-labels
+kubectl get ciliumendpoints --all-namespaces -o wide
+kubectl get deployments,statefulsets,daemonsets,jobs,cronjobs --all-namespaces -o yaml
+kubectl get ciliumnetworkpolicies --all-namespaces -o yaml
+kubectl get ciliumclusterwidenetworkpolicies -o yaml
+```
+
+Include scaled-down deployments and scheduled jobs when identifying workload
+selectors. For each workload, match the pod template labels and namespace to
+the deployed rules. Exercise the DNS names the applications actually use, including short
+service names expanded by their resolver search paths. A successful lookup
+with the wildcard active also needs a matching workload policy rule. Once every required lookup has explicit coverage, narrow the DNS rule
+in `resources/baseline.yaml` and sync it. Then repeat those lookups and check a resolvable,
+undeclared name from each workload for a DNS policy denial.
+
+Record the synced application revisions, workload and namespace, resolver
+search list, query, matching policy rule and observed result for each probe.
+For the undeclared name, confirm it resolves from an allowed control and
+correlate the workload's failed query with a Cilium DNS policy denial.
+
+If required lookups fail after cutover, revert the baseline change, sync it
+and repeat the probes. This restores the wildcard and preserves workload allowances.

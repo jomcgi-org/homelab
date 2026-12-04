@@ -121,6 +121,9 @@ actions:
             )
           fi
 
+          # Compare the render inputs with Applications in the full checkout.
+          bazel run --config=ci //projects/home-cluster/platform/network-policy:consumer_dns_inventory -- "$PWD/projects"
+
           # Validate every tracked invariant file with the reviewer's parser.
           invariant_list=$(mktemp)
           git ls-files -z -- ':(glob)**/INVARIANTS.yaml' > "$invariant_list"

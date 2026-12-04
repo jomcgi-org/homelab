@@ -28,3 +28,8 @@ filegroup(
     ],
     visibility = ["//projects:__pkg__"],
 )
+
+exports_files(
+    ["application.yaml"],
+    visibility = ["//projects/home-cluster/platform/network-policy:__pkg__"],
+)
