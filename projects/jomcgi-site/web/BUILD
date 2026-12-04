@@ -251,6 +251,7 @@ js_test(
         ":node_modules/axe-core",
         ":node_modules/happy-dom",
         "//projects/jomcgi-site/edge:migration_routes",
+        "//projects/scotland-connector/plugin:scotland_trips_skill",
     ],
     entry_point = "scotland-built.test.mjs",
 )

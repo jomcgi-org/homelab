@@ -113,6 +113,49 @@ for (const page of pages) {
               setup.id,
             );
         }
+        const skill = readFileSync(
+          new URL(
+            "../../scotland-connector/plugin/skills/scotland-trips/SKILL.md",
+            import.meta.url,
+          ),
+          "utf8",
+        );
+        const names = (line) =>
+          [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort();
+        const tools = names(skill.match(/^Tools: (.+)$/m)[1]).filter(
+          (name) => name !== "aurora",
+        );
+        const label = [...root.querySelectorAll("dt")].find(
+          (dt) => dt.textContent === "Tools with published data",
+        );
+        assert.ok(label, "/scotland must label tools with published data");
+        assert.deepEqual(
+          label.nextElementSibling.textContent.split(", ").sort(),
+          tools,
+        );
+        const digest = readFileSync(join(dist, "llms.txt"), "utf8");
+        const published = digest.match(
+          /^- MCP endpoint: .+tools with published data: (.+)\)$/m,
+        );
+        assert.ok(published, "llms.txt must label tools with published data");
+        assert.deepEqual(names(published[1]), tools);
+        const terms = [...root.querySelectorAll("#data dt")];
+        assert.equal(terms.length, 9);
+        for (const [name, licence] of [
+          [
+            "Met Office weather warnings",
+            "Met Office website terms of use (RSS)",
+          ],
+          ["Met Office UKV", "CC BY-SA 4.0"],
+          ["OS Open Names", "Open Government Licence v3.0"],
+          ["OS Boundary-Line", "Open Government Licence v3.0"],
+        ]) {
+          const term = terms.find((dt) => dt.textContent === name);
+          assert.ok(
+            term?.nextElementSibling.textContent.includes(licence),
+            name,
+          );
+        }
         for (const source of hub.sources) {
           for (const value of Object.values(source))
             assert.ok(content.includes(value), value);
