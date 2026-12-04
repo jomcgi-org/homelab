@@ -2384,6 +2384,12 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				if handled {
 					return e.finishRun(ctx, tx, r, res)
 				}
+				// Capture the complete answer before the tracker output limit can hide a second verdict.
+				if verdict := activationOutcome(answer); verdict != "" {
+					if _, err := tx.ExecContext(ctx, "UPDATE delivery_attempt SET activation_verdict=$1 WHERE id=$2", verdict, a.ID); err != nil {
+						return err
+					}
+				}
 				// The turn finished; delivery opens or updates the PR from the
 				// pushed branch. The issue is Done only once the merge is seen.
 				if err := e.st.FinishTurn(ctx, tx, wi.ID, a.ID); err != nil {

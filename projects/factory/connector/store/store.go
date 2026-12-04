@@ -985,6 +985,8 @@ type Attempt struct {
 	// Reverted reports that the connector sent RevertSession for the
 	// attempt's session after kagent refused every send (HOME-141).
 	Reverted bool
+	// ActivationVerdict is the single recognized activation verdict from the completed turn.
+	ActivationVerdict string
 }
 
 // Open reports whether the attempt has not reached a final state.
@@ -999,7 +1001,7 @@ const attemptCols = `id, run_id, seq, run_attempt, work_item_epoch, decision_id,
 	event_count, event_at, coalesce(rendered_prompt, ''),
 	coalesce(model, ''), coalesce(reasoning_effort, ''), coalesce(arm, ''),
 	coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), coalesce(analysis_main_sha, ''),
-	reverted_at IS NOT NULL`
+	reverted_at IS NOT NULL, coalesce(activation_verdict, '')`
 
 func scanAttempt(row interface{ Scan(...any) error }) (*Attempt, error) {
 	a := &Attempt{}
@@ -1010,7 +1012,7 @@ func scanAttempt(row interface{ Scan(...any) error }) (*Attempt, error) {
 		&a.EventCount, &eventAt, &a.RenderedPrompt,
 		&a.Provenance.Model, &a.Provenance.ReasoningEffort, &a.Provenance.Arm,
 		&a.Provenance.BaseSHA, &a.Provenance.PromptHash, &a.Provenance.TaskClass, &a.AnalysisMainSHA,
-		&a.Reverted)
+		&a.Reverted, &a.ActivationVerdict)
 	a.EventAt = eventAt.Time
 	return a, err
 }

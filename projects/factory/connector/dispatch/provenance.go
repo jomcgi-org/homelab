@@ -66,6 +66,13 @@ func (e *Engine) ResolveAnalysisMain(ctx context.Context, namespace, session str
 
 func (e *Engine) prepareProvenance(ctx context.Context, r *store.Run, wi *store.WorkItem, b *Binding, a *store.Attempt, sendContext *string) (string, error) {
 	text := taskText(r, wi, b, a)
+	followup, lookupErr := e.st.IsActivationFollowup(ctx, wi.IssueID)
+	if lookupErr != nil {
+		return "", lookupErr
+	}
+	if followup && !strings.Contains(text, activationVerdictBrief) {
+		text += "\n\n" + activationVerdictBrief
+	}
 	// Runtime is mandatory in production. The store checks run eligibility
 	// separately when it records the attempt.
 	if b.Runtime == nil {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -1479,5 +1480,76 @@ func TestAssessmentAfterDone(t *testing.T) {
 				t.Fatalf("verdict comments %+v", v.its.Comments())
 			}
 		})
+	}
+}
+
+func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
+	for _, tc := range []struct{ answer, verdict string }{
+		{"Observed rollout.\nVerdict: verified", "verified"},
+		{"Verdict: partial", "partial"},
+		{"Verdict: not activated", "not activated"},
+		{"Verdict: obsolete", "obsolete"},
+		{"No observations", ""},
+		{"Verdict: verified\nVerdict: partial", ""},
+	} {
+		t.Run(tc.answer, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.pendingActivation()
+			v.poll()
+			v.its.moveTo(1001, 2, "")
+			v.its.issues[1001].Description = "Previously created activation follow-up."
+			v.its.add(2, "coder", 1001, "HL-1001", "Observe activation")
+			v.tick(v.e)
+			sends := v.kg.Sends()
+			if !strings.Contains(sends[len(sends)-1].msg.Parts[0].Text, dispatch.ActivationVerdictBrief) {
+				t.Fatal("activation worker missing verdict instructions")
+			}
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, tc.answer, nil)
+			v.poll()
+			v.poll()
+			v.tick(v.e)
+			wantColumn := int64(2)
+			if tc.verdict == "verified" {
+				wantColumn = 3
+			}
+			for _, id := range []int64{1001, 101} {
+				issue, err := v.its.GetIssue(v.ctx, id)
+				if err != nil || issue.ColumnID != wantColumn {
+					t.Fatalf("issue %d = %+v, %v; want column %d", id, issue, err, wantColumn)
+				}
+			}
+			if done := v.work(1001).State == store.WorkDone; done != (tc.verdict == "verified") {
+				t.Fatalf("follow-up work done = %v", done)
+			}
+			for _, c := range v.its.Comments() {
+				if c.issueID != 1001 {
+					continue
+				}
+				if tc.verdict == "" && strings.Contains(c.body, "no pull request yet") {
+					return
+				}
+				if tc.verdict != "" && strings.Contains(c.body, "Verdict: "+tc.verdict+"\n") && strings.Contains(c.body, "https://plan.example/runs/2") {
+					return
+				}
+			}
+			t.Fatalf("missing result in %+v", v.its.Comments())
+		})
+	}
+}
+
+func TestVerifiedActivationFollowupHumanTakeover(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.pendingActivation()
+	v.poll()
+	v.its.moveTo(1001, 2, "")
+	v.its.add(2, "coder", 1001, "HL-1001", "Observe activation")
+	v.tick(v.e)
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Verdict: verified", nil)
+	v.its.issues[1001].AssigneeUserID = "human-user"
+	v.its.issues[1001].DelegateUserID = nil
+	v.poll()
+	v.poll()
+	if v.work(1001).State == store.WorkDone || v.its.issues[1001].ColumnID != 2 || v.its.issues[101].ColumnID != 2 {
+		t.Fatal("verified verdict overrode human takeover")
 	}
 }
