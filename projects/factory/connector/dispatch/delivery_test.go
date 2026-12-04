@@ -37,6 +37,7 @@ import (
 // branch, reviews, check runs and statuses per commit, and a merge queue that
 // takes a PR only at its expected head.
 type fakeGitHub struct {
+	probeEnqueue    bool
 	mergedListing   []github.PullRequest
 	listedMergeTime time.Time
 	scanRevert      func(time.Time, time.Time, func(int) error) (*time.Time, error)
@@ -514,6 +515,8 @@ func (g *fakeGitHub) Statuses(_ context.Context, _, sha string) ([]github.Status
 	return append([]github.Status(nil), g.statuses[sha]...), nil
 }
 
+var errProbeEnqueue = errors.New("observed enqueue at expected head")
+
 func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -525,6 +528,9 @@ func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head strin
 		g.sync(p)
 		if p.pr.HeadSHA != head {
 			return "", errors.New("github: graphql UNPROCESSABLE: head changed")
+		}
+		if g.probeEnqueue {
+			return "", errProbeEnqueue
 		}
 		g.enqueues = append(g.enqueues, head)
 		p.queue = "QUEUED"
