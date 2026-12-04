@@ -23,3 +23,12 @@ func TestQueueRemovalNeedsPersonSeriesStartAtZero(t *testing.T) {
 		t.Fatalf("QueueRemovals series at startup = %d, want 14", got)
 	}
 }
+
+func TestActivationVerdicts(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := New(reg)
+	m.ActivationVerdicts.WithLabelValues("partial").Inc()
+	if n, err := testutil.GatherAndCount(reg, "factory_connector_activation_verdicts_total"); err != nil || n != 1 {
+		t.Fatalf("registered verdict series = %d, %v", n, err)
+	}
+}

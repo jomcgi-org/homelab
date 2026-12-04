@@ -316,16 +316,12 @@ func (e *Engine) gateIssueBody(ctx context.Context, b *Binding, pr *store.PullRe
 	if err != nil {
 		return body, err
 	}
-	for _, a := range project.Assignees {
-		if a.Kind == "member" && strings.EqualFold(a.Username, b.HumanGateAssignee) {
-			if body.AssigneeUserID != "" {
-				return body, fmt.Errorf("multiple members match @%s", b.HumanGateAssignee)
-			}
-			body.AssigneeUserID = a.UserID
-		}
+	body.AssigneeUserID, err = humanGateOwner(project, b)
+	if err != nil {
+		return body, err
 	}
 	body.ColumnID = columnNamed(project, h.State)
-	if body.ColumnID == 0 || body.AssigneeUserID == "" {
+	if body.ColumnID == 0 {
 		return body, fmt.Errorf("project %s needs column %s and human member @%s", b.ItsaplanProject, h.State, b.HumanGateAssignee)
 	}
 	body.Title = fmt.Sprintf("Merge #%d past the human gate", pr.Number)
@@ -566,4 +562,21 @@ func (e *Engine) markedHumanGateIssues(ctx context.Context, b *Binding, pr *stor
 		}
 	}
 	return marked, nil
+}
+
+func humanGateOwner(project *itsaplan.Project, b *Binding) (string, error) {
+	var owner string
+	for _, a := range project.Assignees {
+		if a.Kind == "member" && strings.EqualFold(a.Username, b.HumanGateAssignee) {
+			if owner != "" {
+				return "", fmt.Errorf("multiple members match @%s", b.HumanGateAssignee)
+			}
+			owner = a.UserID
+		}
+	}
+
+	if owner == "" || b.HumanGateAssignee == "" {
+		return "", fmt.Errorf("project %s needs human member @%s", b.ItsaplanProject, b.HumanGateAssignee)
+	}
+	return owner, nil
 }
