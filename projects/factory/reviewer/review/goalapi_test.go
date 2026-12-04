@@ -18,6 +18,7 @@ import (
 // query or another method.
 func TestGoalReasonsAPIServesTheSelectedReplyForAHead(t *testing.T) {
 	h, api := issueHarness(t)
+	api.issue.Description = "Done when\n1. Retry the operation\n2. Verify the result"
 	head, other := shaA, strings.Repeat("b", 40)
 	h.k.goalReplies = []string{
 		goalReply(`{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"not_met"}],"overall":"not_met"}`),
@@ -118,7 +119,8 @@ func TestJSONOnlyGoalAssessmentReturnsTicketFeedback(t *testing.T) {
 // GoalCheck.AuditID. The API answers 404 until a fresh goal call on the same
 // head records an AuditID; the stored verdict is not reused for it.
 func TestUnauditedGoalCheckRefreshesBeforeServingReasons(t *testing.T) {
-	h, _ := issueHarness(t)
+	h, api := issueHarness(t)
+	api.issue.Description = "Done when\n1. Retry the operation\n2. Verify the result"
 	h.k.goal = "Overall: retries fail.\nCriterion 1: missing retry.\n" + goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"},{"criterion":2,"verdict":"met"}],"overall":"not_met"}`)
 	e, ctx, _ := h.start()
 	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))

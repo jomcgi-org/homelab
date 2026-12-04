@@ -138,7 +138,7 @@ func TestGoalCheckSwitchlessBackfill(t *testing.T) {
 // check judges every criterion again.
 func TestEarlierGoalNeedsTheSameActivationStep(t *testing.T) {
 	const step = "set scan.enabled true; check: scan_runs_total rises"
-	prev := &GoalCheck{Head: "a", Digest: "d", Overall: goalLive, Criteria: []GoalVerdict{{1, goalLive}}, Activation: activationDigest(step)}
+	prev := &GoalCheck{Policy: goalPolicy, Head: "a", Digest: "d", Overall: goalLive, Criteria: []GoalVerdict{{1, goalLive}}, Activation: activationDigest(step)}
 	if earlierGoal(prev, "b", "d", step) != prev {
 		t.Fatal("the same step dropped the earlier answer")
 	}
@@ -147,7 +147,7 @@ func TestEarlierGoalNeedsTheSameActivationStep(t *testing.T) {
 			t.Errorf("%s step kept the earlier answer", name)
 		}
 	}
-	none := &GoalCheck{Head: "a", Digest: "d", Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}}}
+	none := &GoalCheck{Policy: goalPolicy, Head: "a", Digest: "d", Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}}}
 	if earlierGoal(none, "b", "d", step) != nil {
 		t.Fatal("an added step kept the earlier answer")
 	}

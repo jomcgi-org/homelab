@@ -562,7 +562,10 @@ func TestGoalCheckConfirmsEachNegativeAndFailsClosed(t *testing.T) {
 		`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`,
 	} {
 		for _, valid := range []bool{false, true} {
-			h, _ := issueHarness(t)
+			h, api := issueHarness(t)
+			if strings.Contains(initial, `"criterion":1`) {
+				api.issue.Description = "Done when\n1. Retry the operation"
+			}
 			second := "PRIVATE malformed confirmation"
 			if valid {
 				second = goalReply(initial)
@@ -614,7 +617,8 @@ func TestGoalConfirmationMustCoverInitialCriteria(t *testing.T) {
 		"omits unmet criterion": `[{"criterion":1,"verdict":"met"}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _ := issueHarness(t)
+			h, api := issueHarness(t)
+			api.issue.Description = "Done when\n1. Retry the operation\n2. Verify the result"
 			h.k.goalReplies = []string{
 				goalReply(`{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"not_met"}],"overall":"not_met"}`),
 				goalReply(`{"criteria":` + criteria + `,"overall":"met"}`),
@@ -660,7 +664,7 @@ func TestGoalCheckPublishesOnlyServiceWording(t *testing.T) {
 	withComments(h)
 	cleaner := &fakeCleaner{}
 	h.cfg.Cleaner = cleaner
-	api.issue.Description = "1. PRIVATE-ONE\n2. PRIVATE-TWO\n3. PRIVATE-THREE"
+	api.issue.Description = "Done when\n1. PRIVATE-ONE\n2. PRIVATE-TWO\n3. PRIVATE-THREE"
 	initial := "Criterion 2: PRIVATE-TWO is missing.\nCriterion 3: Searched manifest.yaml; missing PRIVATE-THREE image digest.\n\n```json\n" +
 		`{"criteria": [{"criterion": 1, "verdict": "met"}, {"criterion": 2, "verdict": "not_met"}, {"criterion": 3, "verdict": "unclear"}], "overall": "met"}` + "\n```"
 	replies := []string{initial, "Criterion 2: PRIVATE-TWO is missing.\n" + goalReply(`{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"not_met"},{"criterion":3,"verdict":"met"}],"overall":"met"}`)}
@@ -793,7 +797,8 @@ func TestGoalBlockersSurviveUnavailableAndUnclearAnswers(t *testing.T) {
 		"unclear":     "Overall: Searched retry.go; missing retry path.\nCriterion 1: Searched retry_test.go; missing retry test.\n" + goalReply(`{"criteria": [{"criterion": 1, "verdict": "unclear"}], "overall": "unclear"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _ := issueHarness(t)
+			h, api := issueHarness(t)
+			api.issue.Description = "Done when\n1. Test retries"
 			h.k.goal = goalReply(`{"criteria": [{"criterion": 1, "verdict": "not_met"}], "overall": "not_met"}`)
 			e, ctx, _ := h.start()
 			task := runReview(t, h, e, ctx, 7, shaA)
@@ -1228,4 +1233,56 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 			t.Fatalf("a code finding was held: pending=%v %q", st.IssuesPending, c.Summary)
 		}
 	})
+}
+
+func TestNoCountableListFindings(t *testing.T) {
+	for _, trusted := range []bool{false, true} {
+		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: trusted, Description: "## Problem\nA prose goal."}}
+		g := &GoalCheck{NoCountableList: trustedWithoutCriteria(in), UntrustedIssue: !trusted, Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalMet}}}
+		prior := []Finding{{ID: "HOME-1:goal:criterion-3"}, {ID: "HOME-1:goal:criterion-2"}}
+		var r Report
+		applyGoal(&r, prior, "HOME", "HOME-1", g)
+		if trusted {
+			if len(r.Findings) != 1 || r.Findings[0].ID != "HOME-1:goal" || len(r.Previous) != 2 {
+				t.Fatalf("trusted report: %+v", r)
+			}
+			for _, p := range r.Previous {
+				if p.Status != StatusJustified || p.Note != "Withdrawn: the trusted issue has no countable criteria list." {
+					t.Fatalf("prior criterion: %+v", p)
+				}
+			}
+		} else if len(r.Findings) != 2 || len(r.Previous) != 2 || r.Previous[0].Status != StatusOpen || r.Previous[1].Status != StatusOpen {
+			t.Fatalf("untrusted report: %+v", r)
+		}
+	}
+}
+
+func TestZeroCountRequiresEmptyAnswer(t *testing.T) {
+	for _, description := range []string{"Requirements\nRequired behavior.", "<h2>Done when</h2>\n- Required behavior", "Done when\n- Required behavior\n```mermaid\nexample\n```"} {
+		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
+		reply := goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
+		if _, err := parseIssueGoal(reply, in); err == nil {
+			t.Errorf("accepted numbered verdict for %q", description)
+		}
+		if _, err := parseIssueGoal(goalReply(`{"criteria":[],"overall":"met"}`), in); err != nil {
+			t.Errorf("rejected overall verdict for %q: %v", description, err)
+		}
+	}
+}
+
+func TestUntrustedGoalCannotReplacePriorBlocker(t *testing.T) {
+	prior := []Finding{{ID: "HOME-1:goal:criterion-1", Severity: SeverityMedium}}
+	g := &GoalCheck{UntrustedIssue: true, Overall: goalMet, Criteria: []GoalVerdict{{1, goalOwned}}}
+	var r Report
+	applyGoal(&r, prior, "HOME", "HOME-1", g)
+	if len(r.Findings) != 0 || len(r.Previous) != 1 || r.Previous[0].ID != prior[0].ID || r.Previous[0].Status != StatusOpen {
+		t.Fatalf("prior blocker replaced: %+v", r)
+	}
+}
+
+func TestLegacyGoalNeedsFreshAssessment(t *testing.T) {
+	legacy := &GoalCheck{Head: "a", Digest: "d", Overall: goalMet, Criteria: []GoalVerdict{{1, goalNotMet}}}
+	if legacy.currentPolicy() || earlierGoal(legacy, "b", "d", "") != nil {
+		t.Fatal("reused an answer whose overall verdict predates the prose policy")
+	}
 }
