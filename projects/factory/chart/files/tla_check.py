@@ -81,6 +81,17 @@ def spec_of(target):
     return f"{package}/{label.lstrip(':')}"
 
 
+def registry(commit):
+    """Check the state machine registry against the checkout (HOME-1385)."""
+    check = "bazel/tools/ci/check_state_machines.py"
+    # The diagnostic names registry entries, which the repository controls,
+    # so it stays in the checker log and the ticket gets fixed text only.
+    if command(["python3", "-I", check]).returncode == 0:
+        return []
+    body = f"Commit {commit}\n\nThe state machine registry check failed. Replay: git checkout {commit} && python3 {check}"
+    return [("registry:projects/state-machines.json", body)]
+
+
 def run(commit, mode, checkpoint, progress=None):
     if mode == "hourly" and checkpoint.exists() and checkpoint.read_text() == commit:
         return None
@@ -143,6 +154,8 @@ def run(commit, mode, checkpoint, progress=None):
             replay = shlex.join(["bazel", *args])
             body = f"Commit {commit}\n\nReplay: git checkout {commit} && {replay}\n\n{json.dumps(result)}"
             failures.append((fingerprint, body))
+    if mode == "daily":
+        failures.extend(registry(commit))
     peak = int(Path("/sys/fs/cgroup/memory.peak").read_text())
     return {"commit": commit, "failures": failures, "states": states, "peak": peak}
 

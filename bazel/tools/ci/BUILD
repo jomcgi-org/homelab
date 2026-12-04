@@ -140,3 +140,12 @@ py_test(
     ],
     deps = ["@pip//pytest"],
 )
+
+py_test(
+    name = "check_state_machines_test",
+    srcs = [
+        "check_state_machines.py",
+        "check_state_machines_test.py",
+    ],
+    deps = ["@pip//pytest"],
+)

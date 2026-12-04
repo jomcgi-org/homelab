@@ -1,0 +1,198 @@
+[
+  {
+    "name": "Connector writer",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/sessions.go",
+      "projects/factory/connector/store/sessions.go"
+    ],
+    "spec": "projects/factory/connector/specs/work_item_writer.tla",
+    "simulation": "projects/factory/connector/dispatch/writer_replay_test.go"
+  },
+  {
+    "name": "Work admission and recovery",
+    "owner_paths": [
+      "projects/factory/connector/dispatch",
+      "projects/factory/connector/store"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Delivery and review handoff",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/delivery.go",
+      "projects/factory/connector/dispatch/reviewing.go",
+      "projects/factory/connector/store/delivery.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Activation follow-up",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/activation.go",
+      "projects/factory/connector/store/activation.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Goal assessment",
+    "owner_paths": ["projects/factory/connector/dispatch/assessment.go"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Planner scheduling and circuit breaker",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/planner.go",
+      "projects/factory/connector/store/planner.go",
+      "projects/factory/connector/planner"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Triage queue",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/triage_queue.go",
+      "projects/factory/connector/dispatch/triage_delivery.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Worker lease and reaping",
+    "owner_paths": ["projects/factory/connector/internal/reaper"],
+    "spec": "projects/factory/connector/internal/reaper/specs/reaper_lease.tla",
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Review session and merge queue",
+    "owner_paths": ["projects/factory/reviewer/review"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Grant login and token refresh",
+    "owner_paths": ["projects/factory/broker/grant"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Discord session delivery and drain",
+    "owner_paths": [
+      "projects/factory/discord/sessions.go",
+      "projects/factory/discord/drain.go",
+      "projects/factory/discord/poll.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Bedroom sunrise and wind-down",
+    "owner_paths": ["projects/home-assistant/resources/bedroom-package.yaml"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Worker pool demand and scaling",
+    "owner_paths": [
+      "projects/factory/connector/store/pooldemand.go",
+      "projects/factory/connector/store/poolcapacity.go",
+      "projects/factory/chart/templates/_autoscaling.tpl"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Scan engine child claim and retirement",
+    "owner_paths": [
+      "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "projects/home-cluster/platform/substrate/egress-scan/gate/gate.go"
+    ],
+    "spec": "projects/home-cluster/platform/substrate/egress-scan/gate/specs/pool_sweep.tla",
+    "simulation": "projects/home-cluster/platform/substrate/egress-scan/gate/pool_replay_test.go"
+  },
+  {
+    "name": "Stars snapshot initial load and polling",
+    "owner_paths": ["projects/scotland-connector/cmd/connector/main.go"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Provider quota observation and expiry",
+    "owner_paths": ["projects/shared/go/tokenbroker/quota"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Kagent revert operation journal",
+    "owner_paths": ["projects/factory/connector/cmd/connector/runbook.go"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Alert firing, issue filing and recovery notification",
+    "owner_paths": ["projects/factory/connector/alerts/alerts.go"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Bosun request filing, retries and completion",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/bosun_requests.go",
+      "projects/factory/connector/store/bosun_requests.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Human review hold and tracker write settlement",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/human_gate.go",
+      "projects/factory/connector/store/human_gate.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Renovate major admission and attempt delivery",
+    "owner_paths": ["projects/factory/connector/store/renovate.go"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Blog embed loading and retry",
+    "owner_paths": ["projects/jomcgi-site/web/src/blog-embed.tsx"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Trip map loading and retry",
+    "owner_paths": ["projects/jomcgi-site/web/src/trips-ui.tsx"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  }
+]
