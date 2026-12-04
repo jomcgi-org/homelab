@@ -63,7 +63,7 @@ func actorFixture(uid string, state uint64, updated time.Time) []byte {
 }
 
 func TestScanDeletesOnlyCurrentSuspendingRevision(t *testing.T) {
-	for _, scenario := range []string{"stalled", "stranded", "fresh", "reassigned", "lost lease"} {
+	for _, scenario := range []string{"stalled", "stranded", "fresh", "reassigned", "lost lease", "lost during scan"} {
 		changed := scenario == "reassigned"
 		updated := time.Now().Add(-6 * time.Minute)
 		if scenario == "fresh" {
@@ -110,6 +110,22 @@ func TestScanDeletesOnlyCurrentSuspendingRevision(t *testing.T) {
 		t.Cleanup(func() { lease.Close() })
 		if other, err := TryLease(context.Background(), db); err != nil || other != nil {
 			t.Fatalf("a second reaper took the held lease: %v %v", other, err)
+		}
+		if scenario == "lost during scan" {
+			// Advance the epoch on the actor read, after the pass check. The
+			// missing fence table then makes the later evidence query fail.
+			if _, err := db.Exec(`ALTER TABLE scoped_worker_fence RENAME TO hidden_fence;
+				CREATE OR REPLACE FUNCTION public.scoped_reaper_actors() RETURNS TABLE(atespace text, name text, proto bytea)
+				LANGUAGE plpgsql VOLATILE AS $$BEGIN
+				UPDATE reaper_writer SET epoch = epoch + 1;
+				RETURN QUERY SELECT 'ns'::text,'session-held'::text,r.proto FROM revisions r WHERE id=1;
+				END$$`); err != nil {
+				t.Fatal(err)
+			}
+			if err := Scan(context.Background(), db, db, client, lease); !errors.Is(err, ErrNotLeader) {
+				t.Fatalf("scan lost its leadership error: %v", err)
+			}
+			continue
 		}
 		if scenario == "lost lease" {
 			// Another reaper took over: this one's epoch is stale.

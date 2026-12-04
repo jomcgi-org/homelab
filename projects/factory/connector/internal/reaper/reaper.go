@@ -88,6 +88,9 @@ func CurrentCrash(ctx context.Context, actors *sql.DB, space, session, uid strin
 // Worker deletions go through lease, which checks the reaper's writer epoch
 // and journals each one under a stable operation ID.
 func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, lease *Lease) error {
+	if err := lease.check(ctx); err != nil {
+		return err
+	}
 	// Capture eligible attempt identities before opening the actor snapshot.
 	// A continuation accepted during a scan needs a new placement observation.
 	attempts, err := journal.QueryContext(ctx, `SELECT id,kagent_namespace,context_id FROM delivery_attempt
@@ -121,7 +124,7 @@ func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, le
 		var key actorKey
 		var proto []byte
 		if err := rows.Scan(&key.atespace, &key.name, &proto); err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 		p, state, updated := actorPlacement(proto)
 		// A broker-authenticated call can identify the worker incarnation
@@ -194,11 +197,11 @@ func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, le
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	evidence, err := journal.QueryContext(ctx, `SELECT f.attempt_id,a.kagent_namespace,f.session_id,f.namespace,f.pod,f.uid FROM scoped_worker_fence f JOIN delivery_attempt a ON a.id=f.attempt_id WHERE f.gone_at IS NULL AND a.state IN ('accepted','ambiguous')`)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	defer evidence.Close()
 	for evidence.Next() {
@@ -206,7 +209,7 @@ func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, le
 		var atespace, session string
 		var p placement
 		if err := evidence.Scan(&id, &atespace, &session, &p.namespace, &p.pod, &p.uid); err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 		pod, err := pods.Pods(p.namespace).Get(ctx, p.pod, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) || (err == nil && string(pod.UID) != p.uid) {

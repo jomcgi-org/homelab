@@ -51,6 +51,21 @@ func TryLease(ctx context.Context, db *sql.DB) (*Lease, error) {
 	return &Lease{conn: conn, Epoch: epoch}, nil
 }
 
+// check reads the epoch on the session that acquired the advisory lock.
+func (l *Lease) check(ctx context.Context) error {
+	if l == nil || l.conn == nil {
+		return ErrNotLeader
+	}
+	var epoch int64
+	if err := l.conn.QueryRowContext(ctx, `SELECT epoch FROM reaper_writer WHERE id = 1`).Scan(&epoch); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotLeader, err)
+	}
+	if epoch != l.Epoch {
+		return ErrNotLeader
+	}
+	return nil
+}
+
 // Close releases the lease.
 func (l *Lease) Close() error {
 	if l == nil || l.conn == nil {

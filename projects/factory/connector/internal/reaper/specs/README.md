@@ -115,3 +115,12 @@ step it reads `pg_locks` from a third connection and checks
 | `Checkout`, `AcquireFails`, then the release path | `acquireFails`: the test renames `reaper_writer`, so the epoch write fails |
 | `Unlock`, `Close` | `closeLease`: `Lease.Close` |
 | `Discard` | `breakUnlock`, then `closeLease`: the role cannot run `pg_advisory_unlock` |
+
+At the start of every scan, the holder reads the writer epoch on the session
+that acquired the advisory lock. A failed read or epoch mismatch ends the
+pass with `ErrNotLeader`, including when there are no expired suspensions,
+configured pools or fresh census. The loop releases the lease before applying
+the census. Deletion still checks the epoch when it journals the operation.
+`Lease.finish` has no epoch check. It uses the same reserved session, which
+holds the lock until release. If PostgreSQL ends that session, the update
+fails and the next holder can retry the unfinished operation.

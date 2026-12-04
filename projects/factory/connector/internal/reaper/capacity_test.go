@@ -143,3 +143,37 @@ func TestApplyCensusDropsStaleLeaseBeforePatchingWorkers(t *testing.T) {
 		}
 	}
 }
+
+func TestIdlePassDetectsTerminatedLease(t *testing.T) {
+	ctx := context.Background()
+	db := pgtestDB(t)
+	if _, err := db.Exec(`CREATE FUNCTION public.scoped_reaper_actors() RETURNS TABLE(atespace text, name text, proto bytea)
+		LANGUAGE sql AS $$SELECT NULL::text,NULL::text,NULL::bytea WHERE false$$`); err != nil {
+		t.Fatal(err)
+	}
+	for _, pools := range [][]Pool{nil, {{"factory-r-homelab", "idle"}}} {
+		first, err := TryLease(ctx, db)
+		if err != nil || first == nil {
+			t.Fatalf("first lease: %v, %v", first, err)
+		}
+		var pid int
+		if err := first.conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("SELECT pg_terminate_backend($1, 5000)", pid); err != nil {
+			t.Fatal(err)
+		}
+		second, err := TryLease(ctx, db)
+		if err != nil || second == nil || second.Epoch <= first.Epoch {
+			t.Fatalf("successor lease: %v, %v", second, err)
+		}
+		client := fake.NewSimpleClientset().CoreV1()
+		err = Scan(ctx, db, db, client, first)
+		if !errors.Is(err, ErrNotLeader) {
+			retained := first.ApplyCensus(ctx, slog.Default(), client, pools, NewDemand(nil))
+			t.Errorf("pools %v: scan error %v, retained lease %t", pools, err, retained != nil)
+		}
+		first.Close()
+		second.Close()
+	}
+}
