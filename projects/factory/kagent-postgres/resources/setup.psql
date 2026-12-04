@@ -23,4 +23,22 @@ $$;
 REVOKE ALL ON FUNCTION kagent.pending_claims() FROM PUBLIC, kagent_readwrite;
 GRANT USAGE ON SCHEMA kagent TO pg_monitor;
 GRANT EXECUTE ON FUNCTION kagent.pending_claims() TO pg_monitor;
+-- Task creation records dispatch acceptance, including turns that later fail.
+CREATE OR REPLACE FUNCTION kagent.intsec_last_send()
+RETURNS TABLE(pool text, accepted_at double precision)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+  IF to_regclass('kagent.session_record') IS NULL OR to_regclass('kagent.session_task') IS NULL THEN
+    RETURN;
+  END IF;
+  RETURN QUERY
+    SELECT p.name, coalesce(extract(epoch FROM max(t.created_at)), 0)::double precision
+    FROM (VALUES ('intsec-triage'), ('intsec-audit')) AS p(name)
+    LEFT JOIN kagent.session_record s ON s.request_id LIKE p.name || '-%'
+    LEFT JOIN kagent.session_task t ON t.history_id = s.history_id
+    GROUP BY p.name;
+END
+$$;
+REVOKE ALL ON FUNCTION kagent.intsec_last_send() FROM PUBLIC, kagent_readwrite;
+GRANT EXECUTE ON FUNCTION kagent.intsec_last_send() TO pg_monitor;
 RESET ROLE;

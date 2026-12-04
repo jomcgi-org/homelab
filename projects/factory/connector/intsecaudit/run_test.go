@@ -85,11 +85,13 @@ type fakeKagent struct {
 	answer string
 	// artifacts, when set, replace the status message: the shape of a
 	// Claude harness task.
-	artifacts []*kagent.Artifact
-	state     string
-	prompt    string
-	sessions  []string
-	deleted   []string
+	artifacts     []*kagent.Artifact
+	state         string
+	prompt        string
+	sessions      []string
+	deleted       []string
+	earlier       []*kagent.Session
+	deletedAtSend []string
 	// refuse is how many sends kagent does not accept; -1 is every send.
 	refuse int
 	// sendErr, when set, replaces kagent.ErrPlacementWait for a refusal.
@@ -102,12 +104,17 @@ func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id 
 	return &kagent.Session{ID: "s1", ContextID: "s1", AgentNamespace: agent.Namespace, AgentName: agent.Name}, nil
 }
 
-func (k *fakeKagent) DeleteSession(_ context.Context, id string) (*kagent.Session, error) {
+func (k *fakeKagent) ListSessions(context.Context, kagent.AgentRef, string) ([]*kagent.Session, string, error) {
+	return k.earlier, "", nil
+}
+
+func (k *fakeKagent) ForceDeleteSession(_ context.Context, id string) (*kagent.Session, error) {
 	k.deleted = append(k.deleted, id)
 	return nil, nil
 }
 
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+	k.deletedAtSend = append([]string(nil), k.deleted...)
 	k.sends = append(k.sends, msg)
 	if k.refuse != 0 {
 		if k.refuse > 0 {
@@ -497,5 +504,13 @@ func TestNotAcceptedNamesOnlyFailuresBeforeTheModelRan(t *testing.T) {
 		if NotAccepted("triage", failure) != want {
 			t.Errorf("%q: want %v", failure, want)
 		}
+	}
+}
+
+func TestFailedTurnCleansSessions(t *testing.T) {
+	k := &fakeKagent{state: kagent.StateFailed, earlier: []*kagent.Session{{ID: "previous", AgentName: "intsec-triage", AgentNamespace: "factory-intsec"}}}
+	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "prompt")
+	if failure != "the triage task ended as failed" || strings.Join(k.deletedAtSend, ",") != "previous" || strings.Join(k.deleted, ",") != "previous,s1" {
+		t.Fatalf("failure %q, force deletes at send %v, final %v", failure, k.deletedAtSend, k.deleted)
 	}
 }

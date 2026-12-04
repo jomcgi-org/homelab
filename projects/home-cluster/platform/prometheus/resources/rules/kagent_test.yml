@@ -268,3 +268,22 @@ tests:
       - eval_time: 50m
         alertname: AteActorSuspendFailed
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_intsec_accepted_at{pool="intsec-triage"}'
+        values: "60x60 60 3720"
+      - series: 'cnpg_intsec_accepted_at{pool="intsec-audit"}'
+        values: "0+60x62"
+    promql_expr_test:
+      - expr: ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing"}
+        eval_time: 61m
+        exp_samples:
+          - labels: 'ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing", pool="intsec-triage", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing"}
+        eval_time: 62m
+        exp_samples: []

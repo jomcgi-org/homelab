@@ -30,7 +30,8 @@ type Tracker interface {
 // Sessions is the part of kagent's SessionService the job uses.
 type Sessions interface {
 	CreateSession(ctx context.Context, agent kagent.AgentRef, requestID string) (*kagent.Session, error)
-	DeleteSession(ctx context.Context, id string) (*kagent.Session, error)
+	ListSessions(ctx context.Context, agent kagent.AgentRef, pageToken string) ([]*kagent.Session, string, error)
+	ForceDeleteSession(ctx context.Context, id string) (*kagent.Session, error)
 }
 
 // Tasks is the part of kagent's A2A gateway the job uses.
@@ -287,12 +288,54 @@ const sendWait = 10 * time.Minute
 // kagent accepted the message: the model never ran.
 func NotAccepted(kind, failure string) bool {
 	switch failure {
-	case "kagent did not create the session",
+	case "kagent did not clear earlier sessions", "kagent did not create the session",
 		"the session does not belong to the " + kind + " Agent",
 		"kagent did not accept the " + kind + " message":
 		return true
 	}
 	return false
+}
+
+// The CronJobs forbid overlap and use dedicated principals. ListSessions
+// filters by caller and agent. Legacy sessions have UUIDs and no display name.
+func (s SessionRun) clearEarlier(ctx context.Context) error {
+	token := ""
+	for {
+		page, next, err := s.Sessions.ListSessions(ctx, s.Agent, token)
+		if err != nil {
+			return err
+		}
+		for _, old := range page {
+			if old == nil || old.ID == "" || old.State == kagent.RuntimeDeleted || old.AgentNamespace != s.Agent.Namespace || old.AgentName != s.Agent.Name {
+				continue
+			}
+			if err := s.forceDelete(ctx, old.ID); err != nil {
+				return err
+			}
+		}
+		if next == "" {
+			return nil
+		}
+		token = next
+	}
+}
+
+func (s SessionRun) forceDelete(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, kagent.DeleteSessionTimeout)
+	defer cancel()
+	for {
+		_, err := s.Sessions.ForceDeleteSession(ctx, id)
+		if err == nil || errors.Is(err, kagent.ErrSessionNotFound) {
+			s.Log.InfoContext(ctx, "INTSEC session removed", "session", id)
+			return nil
+		}
+		s.Log.WarnContext(ctx, "INTSEC force delete failed", "session", id, "error", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // RunTask is Run, and also returns the last task it read: nil when kagent
@@ -303,6 +346,10 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 	ref := s.Agent
 	name := "intsec-" + s.Kind
 	id := fmt.Sprintf("%s-%x", name, sha256.Sum256([]byte(s.RunID)))[:45]
+	if err := s.clearEarlier(ctx); err != nil {
+		s.Log.WarnContext(ctx, name+" cleanup", "error", err)
+		return "", "kagent did not clear earlier sessions", nil
+	}
 	sess, err := s.Sessions.CreateSession(ctx, ref, id)
 	if err != nil {
 		s.Log.WarnContext(ctx, name+" create session", "error", err)
@@ -311,14 +358,7 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 	if sess == nil || sess.ContextID == "" || sess.AgentNamespace != ref.Namespace || sess.AgentName != ref.Name {
 		return "", "the session does not belong to the " + s.Kind + " Agent", nil
 	}
-	defer func() {
-		// A fresh context: the run's may have ended.
-		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), kagent.DeleteSessionTimeout)
-		defer cancel()
-		if _, err := s.Sessions.DeleteSession(dctx, sess.ID); err != nil {
-			s.Log.WarnContext(ctx, name+" delete session", "session", sess.ID, "error", err)
-		}
-	}()
+	defer s.forceDelete(context.WithoutCancel(ctx), sess.ID)
 	msg := kagent.Message{
 		MessageID: id,
 		ContextID: sess.ContextID,

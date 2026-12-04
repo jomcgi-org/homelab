@@ -189,7 +189,13 @@ func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id 
 	return &kagent.Session{ID: "s1", ContextID: "s1", AgentNamespace: agent.Namespace, AgentName: agent.Name}, nil
 }
 
-func (k *fakeKagent) DeleteSession(context.Context, string) (*kagent.Session, error) { return nil, nil }
+func (k *fakeKagent) ListSessions(context.Context, kagent.AgentRef, string) ([]*kagent.Session, string, error) {
+	return nil, "", nil
+}
+
+func (k *fakeKagent) ForceDeleteSession(context.Context, string) (*kagent.Session, error) {
+	return nil, nil
+}
 
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	if k.refuse {
