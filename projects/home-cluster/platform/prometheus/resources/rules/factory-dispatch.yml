@@ -79,3 +79,18 @@ groups:
           threshold: "0"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
           summary: "{{ $value | humanize }} kagent session deletes have been refused for over an hour"
+      # The connector attests a recovery hold itself when every session it
+      # covers is deleted or provably idle (HOME-1557): 5 checks, 5 min
+      # apart, after the hold's dispatch window. A hold still pending after
+      # an hour is one the connector could not prove fenced.
+      - alert: FactoryRecoveryHoldUnattested
+        expr: max(factory_connector_oldest_recovery_hold_seconds{job="factory-connector"}) > 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          action: "Run `connector recovery inspect <issue>`, read the connector log line 'auto-attest gave up', then fence the session and attest by hand."
+          graph: 'max(factory_connector_oldest_recovery_hold_seconds{job="factory-connector"})'
+          threshold: "3600"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+          summary: "A recovery hold has waited {{ $value | humanizeDuration }} for a fencing attestation; auto-attest could not prove it fenced"

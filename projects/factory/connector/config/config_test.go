@@ -466,3 +466,28 @@ func TestParseDrainAgent(t *testing.T) {
 		t.Fatalf("binding a drain agent: err = %v", err)
 	}
 }
+
+func TestParseRecoveryAutoAttest(t *testing.T) {
+	const good = `
+recoveryAutoAttest:
+  prometheusURL: http://prometheus.prometheus.svc:9090
+  tries: 5
+  interval: 5m
+`
+	f, err := Parse([]byte(sample + good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := f.RecoveryAutoAttest; a == nil || a.Tries != 5 || a.Interval != Duration(5*time.Minute) {
+		t.Fatalf("recoveryAutoAttest = %+v", a)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "http://prometheus.prometheus.svc:9090", "https://prometheus.example.com", 1),
+		strings.Replace(good, "tries: 5", "tries: 0", 1),
+		strings.Replace(good, "interval: 5m", "interval: 10s", 1),
+	} {
+		if _, err := Parse([]byte(sample + bad)); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}

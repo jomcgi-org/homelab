@@ -1434,3 +1434,26 @@ func TestCriteriaCutoffPreservesAlreadyClaimedRun(t *testing.T) {
 		t.Fatal("claim predating the cutoff did not start")
 	}
 }
+
+// HOME-1557: a person moved a held run's issue to the backlog with no
+// delegate (Joe's deferral of HOME-1527). Admission ends the run instead of
+// holding it.
+func TestWithdrawnDelegationStopsHeldRun(t *testing.T) {
+	v := newEnv(t)
+	v.its.add(1, "coder", 101, "HL-1", "Do it.")
+	v.dependency(101, 102, "HL-2", 2)
+	v.tick(v.e)
+	v.held(1)
+	v.its.mu.Lock()
+	v.its.columns = append(v.its.columns, itsaplan.Column{ID: 5, Name: "Backlog", StateType: "backlog", Position: 4})
+	v.its.mu.Unlock()
+	v.its.moveTo(101, 5, "") // the fake issue has no delegate
+	v.tickReconciliation(2, time.Minute)
+	if r := v.run(1); r.State != store.RunClosed || v.kg.Executions() != 0 {
+		t.Fatalf("withdrawn run = %+v executions=%d", r, v.kg.Executions())
+	}
+	res := v.its.Results(1)
+	if len(res) != 1 || res[0].Status != "failed" || !strings.Contains(res[0].Error, "no delegate") {
+		t.Fatalf("withdrawn run result = %+v", res)
+	}
+}

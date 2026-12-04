@@ -109,7 +109,9 @@ connector quotes and sanitizes planner text. The rule is
 ## Dispatch and admission
 
 The connector claims assignment, mention and delegation runs by agent key.
-Blockers and missing briefs hold the run without taking a slot. A free slot
+Blockers and missing briefs hold the run without taking a slot. A run whose
+issue a person moved to a backlog column with no delegate, as a deferral
+does, ends at admission instead of waiting (HOME-1557). A free slot
 goes by due date, wait and priority ([admission order](admission-order.md)).
 The heartbeat renews the lease. itsaplan reads live connector phases via `factory-run-phases`.
 A stop counter fences older delegations across restart and reassignment. A new work item gets a weighted coder arm ([trial arms](../run-provenance.md)); the homelab split ships off until HOME-444 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-247#comment-4565)).
@@ -411,7 +413,25 @@ concurrency slot remain occupied, including an unsent continuation whose
 previous session is uncertain. The liveness lease settles a held turn by
 deleting its session with force; an operator's attestation outranks it.
 
-Inspect the hold for the caller, target, historical attempts, fingerprint and
+**Auto-attest (HOME-1557).** After the dispatch window the connector attests
+`retry` itself when every session the hold covers is deleted (NOT_FOUND or
+DELETED). For a lifecycle hold, an idle session also counts: READY or
+SUSPENDED with no failure or operation, every task terminal, and no fresh
+quiescence claim in Prometheus. A missing task can run unseen, so only
+deletion proves a missing-task or unknown-send hold. A caller-ownership hold
+always needs a person. Each hold gets `recoveryAutoAttest.tries` checks,
+`interval` apart; the attestation records `connector:auto-attest` and its
+evidence. A hold it cannot prove stays held, and
+`FactoryRecoveryHoldUnattested` pages after an hour
+([recovery_hold.tla](specs/README.md#recovery_holdtla)).
+
+```
+pending ─▶ window passed ─▶ every session deleted or idle? ─yes─▶ attested (retry)
+                                   │ no
+                                   └─▶ retry after interval; after tries, page a person
+```
+
+To attest by hand, inspect the hold for the caller, target, historical attempts, fingerprint and
 earliest confirmation time. Before confirming, fence every possible copy,
 including executions under historical principals that are no longer visible.
 Quiesce retired and in-flight dispatchers, keep them fenced and wait out the

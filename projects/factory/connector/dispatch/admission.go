@@ -299,6 +299,9 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	if done, err := e.terminalRoot(ctx, r, states[root.ColumnID]); err != nil || done {
 		return false, err
 	}
+	if withdrawn(root, states[root.ColumnID]) {
+		return false, e.failRun(ctx, e.st.DB, r, "delivery stopped: the issue has no delegate, so its delegation was withdrawn")
+	}
 	if states[root.ColumnID] == "" {
 		return false, e.holdAdmission(ctx, r, "Waiting for the issue's current workflow state.", nil)
 	}
@@ -489,6 +492,14 @@ func (e *Engine) terminalRoot(ctx context.Context, r *store.Run, state string) (
 	return true, e.failRun(ctx, e.st.DB, r, "delivery stopped: the issue is in a "+state+" column")
 }
 
+// withdrawn reports an issue that a person moved back to the backlog with
+// no delegate before its run started, as Joe's deferral does (HOME-1557).
+// Removing the delegate does not end the run in itsaplan, so admission ends
+// it instead of holding it forever.
+func withdrawn(is *itsaplan.Issue, state string) bool {
+	return state == "backlog" && (is.DelegateUserID == nil || *is.DelegateUserID == "")
+}
+
 func sameBlockers(a, b *itsaplan.Issue) bool {
 	ids := func(is *itsaplan.Issue) string {
 		var out []string
@@ -643,6 +654,12 @@ func (e *Engine) RefreshDispatchMetrics(ctx context.Context, snapshot *metrics.D
 		timestamp = float64(refused.Unix())
 	}
 	snapshot.OldestRefusedSend.Set(timestamp)
+	pending, age, err := e.st.PendingRecoveries(ctx)
+	if err != nil {
+		return err
+	}
+	snapshot.PendingRecoveryHolds.Set(float64(pending))
+	snapshot.OldestRecoveryHold.Set(age)
 	return nil
 }
 

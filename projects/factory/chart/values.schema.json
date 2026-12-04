@@ -1276,6 +1276,20 @@
             "maxWrites": { "type": "integer", "minimum": 1, "maximum": 20 }
           }
         },
+        "recoveryAutoAttest": {
+          "description": "Attest recovery holds with conclusive fencing evidence (HOME-1557).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "prometheusURL": {
+              "type": "string",
+              "pattern": "^http://[a-z0-9-]+\\.[a-z0-9-]+\\.svc(:[0-9]+)?/?$"
+            },
+            "tries": { "type": "integer", "minimum": 1, "maximum": 20 },
+            "interval": { "type": "string", "minLength": 1 }
+          }
+        },
         "database": {
           "type": "object",
           "additionalProperties": false,

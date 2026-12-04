@@ -207,6 +207,16 @@ func (s *Store) InvalidateRecovery(ctx context.Context, tx *sql.Tx, targetID int
 	return err
 }
 
+// PendingRecoveries counts holds that wait for an attestation and the age
+// of the oldest, for the FactoryRecoveryHoldUnattested alert (HOME-1557).
+// created_at is the database's clock, so the age uses it too.
+func (s *Store) PendingRecoveries(ctx context.Context) (count int, oldestSeconds float64, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT count(*),
+		coalesce(greatest(0, extract(epoch FROM (now() - min(created_at)))), 0)
+		FROM recovery_hold WHERE state = 'pending'`).Scan(&count, &oldestSeconds)
+	return
+}
+
 // InspectRecoveries returns the issue's complete audit trail, newest first.
 func (s *Store) InspectRecoveries(ctx context.Context, issueKey string) ([]*Recovery, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+recoveryCols+` FROM recovery_hold

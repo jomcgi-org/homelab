@@ -122,6 +122,40 @@ tla_spec_tests(
     ],
 )
 
+# Automatic fencing attestation of recovery holds (README.md,
+# recovery_hold.tla; HOME-1557). The CI bound finishes in seconds. Each
+# broken protocol must fail its property.
+tla_spec_tests(
+    name = "recovery_hold_lint_test",
+    spec = "recovery_hold.tla",
+    tests = [
+        {
+            "name": "recovery_hold_test",
+            "cfg": "recovery_hold.cfg",
+        },
+        # Non-vacuity: TLC must reach a hold that the connector released.
+        {
+            "name": "recovery_hold_witness_test",
+            "cfg": "recovery_hold_witness.cfg",
+            "expect": "fail",
+            "invariant": "NoAutoRelease",
+            "witness": True,
+        },
+    ] + [
+        {
+            "name": "recovery_hold_bug_%s_test" % bug,
+            "cfg": "recovery_hold_bug_%s.cfg" % bug,
+            "expect": "fail",
+            "invariant": invariant,
+        }
+        for bug, invariant in [
+            ("no_auto_attest", "FencedResolves"),
+            ("attest_without_claim", "NoUnfencedRelease"),
+            ("attest_missing_task", "NoUnfencedRelease"),
+        ]
+    ],
+)
+
 # The lock (tla-manifest.lock.json) matches the anchored Go code.
 # Observe mode: the test prints the drift and passes. Exit rule
 # (docs/agents/evolution.md): set observe = False after 10 PRs changed an
