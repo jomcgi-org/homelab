@@ -696,8 +696,17 @@ tla_spec_tests(
 """
 
 
+def writer_macro_form():
+    """The real BUILD up to the end of the work item writer's macro call.
+    Other specs in the package (session_slots, HOME-1516) are left out:
+    DIRECT_FORM declares only the writer's targets."""
+    build = real_specs()[f"{SPECS}/BUILD"]
+    start = build.index('tla_spec_tests(\n    name = "work_item_writer_lint_test"')
+    return build[: build.index("\n)\n", start) + 3]
+
+
 def test_a_move_between_declaration_forms_is_no_finding():
-    macro = real_specs()[f"{SPECS}/BUILD"]
+    macro = writer_macro_form()
     assert "tla_spec_tests(" in macro and "tlc_test(" in DIRECT_FORM
     old, new = (
         fidelity_audit.tlc_targets(DIRECT_FORM),
