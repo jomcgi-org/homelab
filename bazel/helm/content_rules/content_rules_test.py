@@ -11,7 +11,7 @@ import pytest
 
 from content_rules import check
 
-NS = "app"
+NS = "hikes"
 DIGEST = "ghcr.io/jomcgi/app@sha256:" + "0" * 64
 
 
@@ -339,7 +339,7 @@ def claim(labels, namespace=NS, secret="bucket", name=None):
         "data": {
             "namespace": namespace,
             "secretName": secret,
-            "bucket": "app-data",
+            "bucket": "hikes",
             "access": "read",
         },
     }
@@ -544,3 +544,18 @@ def test_mirror_into_another_r2_bucket_passes():
 @pytest.mark.parametrize("doc", [policy(), binding(), claim(LABEL)])
 def test_apps_project_rejects_library_namespace_exceptions(doc):
     assert check([doc], NS, restricted=True)
+
+
+# invariant: PLAT-8
+@pytest.mark.parametrize(
+    "namespace,access", [("other", "read"), ("factory-public", "write")]
+)
+def test_owner_policy_denies_claim(namespace, access):
+    doc = claim(LABEL, namespace=namespace)
+    doc["data"]["bucket"] = "factory-public"
+    doc["data"]["access"] = access
+    exempt = [f"ConfigMap/garage/{doc['metadata']['name']}"]
+    assert any(
+        "unauthorized Garage claim" in error
+        for error in check([doc], namespace, exempt)
+    )

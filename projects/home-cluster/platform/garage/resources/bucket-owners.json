@@ -1,0 +1,30 @@
+{
+  "ate-snapshots": {},
+  "authentik-pg-backups": {},
+  "bosun-artifacts": {},
+  "bosun-libs": {},
+  "bosun-notes": {},
+  "discord-media": { "hindsight-discord": "readwrite" },
+  "factory-db-backups": {},
+  "factory-evidence": {},
+  "factory-health": { "factory-public": "readwrite" },
+  "factory-itsaplan": {},
+  "factory-public": { "factory-public": "read", "factory": "readwrite" },
+  "factory-reviewer-goal-audit": { "factory": "readwrite" },
+  "grimoire-backups": { "grimoire": "readwrite" },
+  "grimoire-private": { "grimoire": "readwrite" },
+  "hikes": { "factory-public": "read", "hikes": "readwrite" },
+  "hikes-state": { "hikes": "readwrite" },
+  "home-assistant-backups": {},
+  "kagent-pg-backups": {},
+  "roadworks": { "factory-public": "read", "hikes": "readwrite" },
+  "sepa": { "hikes": "readwrite" },
+  "stars-forecast": { "factory-public": "read", "stars-forecast": "readwrite" },
+  "stars-state": { "stars-forecast": "readwrite" },
+  "trips-public": { "trips": "readwrite" },
+  "ukv-summits": { "factory-public": "read", "hikes": "readwrite" },
+  "weather-warnings": {
+    "factory-public": "read",
+    "scotland-connector": "write"
+  }
+}
