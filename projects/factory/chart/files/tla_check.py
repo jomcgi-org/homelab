@@ -16,6 +16,16 @@ REPO = "https://github.com/jomcgi-org/homelab.git"
 BAZEL = ["bazel", "--batch", "--output_user_root=/tmp/bazel"]
 
 
+# The result of a checker that stopped before it ran a target.
+STOPPED = {
+    "commit": None,
+    "failures": [("incomplete:checker", "Checker stopped before it ran a target.")],
+    "states": 0,
+    "peak": 0,
+    "interrupted": True,
+}
+
+
 def command(args, **kwargs):
     env = {
         key: os.environ[key]
@@ -137,9 +147,10 @@ def publish(result, mode, checkpoint):
         f"factory_tla_failures {len(failures)}",
         f"factory_tla_interrupted {int(interrupted)}",
     ]
-    # An interrupted run sampled its peak before the target that stopped it.
-    if not interrupted:
-        lines.append(f"factory_tla_memory_peak_bytes {result['peak']}")
+    # An interrupted run sampled its peak before the target that stopped it,
+    # so that sample is only a lower bound.
+    peak = "memory_peak_lower_bound_bytes" if interrupted else "memory_peak_bytes"
+    lines.append(f"factory_tla_{peak} {result['peak']}")
     metrics = "\n".join(lines) + "\n"
     url = (
         os.environ["METRICS_URL"].rstrip("/") + "/metrics/job/factory-tla/mode/" + mode
@@ -174,25 +185,12 @@ def main(role, mode):
     if role == "check":
         guard = activity.open("w")
         fcntl.flock(guard, fcntl.LOCK_EX)
+        # Until a target starts, a stopped checker is still a failure.
+        save(STOPPED)
         ready.touch()
         lock = os.open("/state", os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            # Until a target starts, a stopped checker is still a failure.
-            save(
-                {
-                    "commit": None,
-                    "failures": [
-                        (
-                            "incomplete:checker",
-                            "Checker stopped before it ran a target.",
-                        )
-                    ],
-                    "states": 0,
-                    "peak": 0,
-                    "interrupted": True,
-                }
-            )
             command(
                 ["git", "clone", "--depth=1", "--branch=main", REPO, "repo"], check=True
             )
@@ -215,7 +213,11 @@ def main(role, mode):
         fcntl.flock(guard, fcntl.LOCK_SH)
     with Path("/state/lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+        try:
+            stream = os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW))
+        except FileNotFoundError:
+            return publish(STOPPED, mode, checkpoint)
+        with stream:
             return publish(json.load(stream), mode, checkpoint)
 
 
