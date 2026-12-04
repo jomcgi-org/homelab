@@ -14,6 +14,8 @@ route:
     - matchers: ['alertname="FactoryConnectorStalled"']
       receiver: relay-no-resolved
       group_wait: 0s
+    - matchers: ['alertname="AlertNotificationsFailing"']
+      receiver: discord
     - matchers: ['alertname="AlertRelayDown"']
       receiver: discord
     # One alert for each controller pod; the summary gives the timeout

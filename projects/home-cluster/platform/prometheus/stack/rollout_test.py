@@ -74,6 +74,14 @@ def test_receiver_cutover(tmp_path):
     )
     config = alertmanager_config(desired)
     assert config["route"]["receiver"] == "relay"
+    assert {
+        "matchers": ['alertname="AlertNotificationsFailing"'],
+        "receiver": "discord",
+    } in config["route"]["routes"]
+    assert {r["name"] for r in config["receivers"] if "webhook_configs" in r} == {
+        "relay",
+        "relay-no-resolved",
+    }
     assert_inhibitions_and_quota_route(config)
     relay = deployment(
         render(
