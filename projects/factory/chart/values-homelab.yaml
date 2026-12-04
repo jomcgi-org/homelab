@@ -724,8 +724,10 @@ connector:
         Pin main to a commit and cite its SHA. Read projects/factory/connector/specs/README.md,
         TestWriterModelReplay in projects/factory/connector/dispatch/writer_replay_test.go,
         and recent connector changes through that commit. Propose at most two items.
-        Cite a TLC trace, a replay trace or an exact coverage gap for each. Use
-        homelab:invariants:<subsystem>/<invariant-id>:<cause> as its fingerprint.
+        Cite a TLC trace, a replay trace or an exact coverage gap for each. Record the invariant fingerprint
+        invariant:<subsystem>:<invariant-id>:<cause> in the proposal body. Use the same
+        three values in the JSON fingerprint field, encoded as
+        homelab:invariants:<subsystem>/<invariant-id>:<cause>.
         A model proof is not an implementation proof. Read CI results. Only
         the isolated runner may execute the 20-minute large bound. Use no
         production execution tools.

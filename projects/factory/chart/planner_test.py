@@ -539,6 +539,9 @@ def test_state_machines_prompt_uses_schedule_namespace() -> None:
     fingerprint = f"{schedule['namespace']}:<subsystem>/<invariant-id>:<cause>"
     assert schedule["namespace"] == "homelab:invariants"
     assert fingerprint in schedule["prompt"]
+    assert "invariant:<subsystem>:<invariant-id>:<cause>" in schedule["prompt"]
+    assert "Propose at most two items." in schedule["prompt"]
+    assert "A model proof is not an implementation proof." in schedule["prompt"]
 
 
 def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
