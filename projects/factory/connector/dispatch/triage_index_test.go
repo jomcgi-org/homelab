@@ -391,7 +391,7 @@ func TestTriageDelegationChecksStopAndUsesReviewedIdentity(t *testing.T) {
 
 func TestRevertCompletedBoardActionByID(t *testing.T) {
 	v := plannerRuntimeEnv(t)
-	id := v.triageDeliveryAction("set_priority")
+	id := v.insertTriageAction("set_priority", "board_queued")
 	var current *string = priority("high")
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -483,7 +483,7 @@ func TestSplitRefusesConnectorAttemptAndOpenPR(t *testing.T) {
 	for _, id := range []int64{11, 12} {
 		key := fmt.Sprintf("HOME-%d", id)
 		v.its.issues[id] = &itsaplan.Issue{ID: id, Identifier: key, ColumnID: 1, UpdatedAt: "snapshot"}
-		action := v.triageDeliveryAction("split")
+		action := v.insertTriageAction("split", "board_queued")
 		if _, err := v.st.DB.Exec(`UPDATE triage_action SET target=$1,state_before=jsonb_build_object('id',$2::bigint,'updatedAt',$3::text) WHERE id=$4`, key, id, v.its.issues[id].UpdatedAt, action); err != nil {
 			t.Fatal(err)
 		}

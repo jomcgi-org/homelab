@@ -58,9 +58,12 @@ func (g *fakeGitHub) PullRequestHeads(_ context.Context, _ string, number int, f
 	return h, nil
 }
 
-// triageDeliveryAction queues one pending triage action, as recordTriageActions
-// does for an allowed grant_round or recut.
 func (v *env) triageDeliveryAction(op string) int64 {
+	v.t.Helper()
+	return v.insertTriageAction(op, "pending")
+}
+
+func (v *env) insertTriageAction(op, result string) int64 {
 	v.t.Helper()
 	if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run)
  VALUES ('triage','homelab:factory','backlog','1h','1h',1) ON CONFLICT DO NOTHING`); err != nil {
@@ -71,7 +74,7 @@ func (v *env) triageDeliveryAction(op string) int64 {
 	}
 	var id int64
 	if err := v.st.DB.QueryRow(`INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result)
- VALUES ('triage-test',$1,'HL-7','{}','r','{}','pending') RETURNING id`, op).Scan(&id); err != nil {
+ VALUES ('triage-test',$1,'HL-7','{}','r','{}',$2) RETURNING id`, op, result).Scan(&id); err != nil {
 		v.t.Fatal(err)
 	}
 	return id
