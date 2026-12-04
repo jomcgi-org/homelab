@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import subprocess
 
 
 def check(root):
@@ -35,6 +36,30 @@ def check(root):
                 or (path in artifacts and not target.is_file())
             ):
                 raise ValueError(f"{name}: invalid registry path {path}")
+    registered = {e[k] for e in entries for k in ("spec", "simulation") if e[k]}
+    for path in sorted(model_files(root) - registered):
+        raise ValueError(f"Model {path} has no registry entry")
+
+
+MODELS = ("projects/**/*.tla", "projects/**/*_replay_test.go")
+
+
+def model_files(root):
+    """List spec and replay files, from git when root is a checkout."""
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", *MODELS],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        ).stdout
+        return {p for p in listed.decode().split("\0") if p}
+    except (OSError, subprocess.CalledProcessError):
+        return {
+            str(path.relative_to(root))
+            for pattern in MODELS
+            for path in root.glob(pattern)
+        }
 
 
 if __name__ == "__main__":

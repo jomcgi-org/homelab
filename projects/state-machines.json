@@ -25,9 +25,8 @@
       "projects/factory/connector/dispatch/reviewing.go",
       "projects/factory/connector/store/delivery.go"
     ],
-    "spec": null,
-    "simulation": null,
-    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+    "spec": "projects/factory/connector/specs/merge_queue/merge_queue.tla",
+    "simulation": "projects/factory/connector/dispatch/queue_replay_test.go"
   },
   {
     "name": "Activation follow-up",
@@ -83,7 +82,11 @@
   },
   {
     "name": "Grant login and token refresh",
-    "owner_paths": ["projects/factory/broker/grant"],
+    "owner_paths": [
+      "projects/factory/broker/grant",
+      "projects/shared/go/tokenbroker/broker/broker.go",
+      "projects/shared/go/tokenbroker/store/secret.go"
+    ],
     "spec": null,
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
@@ -142,7 +145,11 @@
   },
   {
     "name": "Kagent revert operation journal",
-    "owner_paths": ["projects/factory/connector/cmd/connector/runbook.go"],
+    "owner_paths": [
+      "projects/factory/connector/cmd/connector/runbook.go",
+      "projects/factory/connector/runbookadmission/handler.go",
+      "projects/factory/connector/cmd/connector/runbook_deadline.go"
+    ],
     "spec": null,
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
@@ -191,6 +198,20 @@
   {
     "name": "Trip map loading and retry",
     "owner_paths": ["projects/jomcgi-site/web/src/trips-ui.tsx"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Coder slots and kagent session lifecycle",
+    "owner_paths": ["projects/factory/connector/dispatch/liveness.go"],
+    "spec": "projects/factory/connector/specs/session_slots.tla",
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1516"
+  },
+  {
+    "name": "INTSEC finding sync and secret alert outbox",
+    "owner_paths": ["projects/factory/chart/files/semgrep_sync.py"],
     "spec": null,
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
