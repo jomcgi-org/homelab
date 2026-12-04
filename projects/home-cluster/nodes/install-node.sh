@@ -128,6 +128,8 @@ install -m 0644 "${HERE}/containerd-runsc.toml" \
 install -D -m 0644 "${HERE}/kubelet-swap.conf" \
 	/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-swap.conf
 install -D -m 0644 "${HERE}/k3s-gogc.conf" /etc/systemd/system/k3s.service.d/10-gogc.conf
+# Stage the optional IO policy until the device and baseline are verified.
+install -D -m 0644 "${HERE}/k3s-io.conf" /etc/systemd/system/k3s.service.d/30-io.conf.disabled
 systemctl daemon-reload
 
 # The install script is taken from the pinned release tag, not get.k3s.io.

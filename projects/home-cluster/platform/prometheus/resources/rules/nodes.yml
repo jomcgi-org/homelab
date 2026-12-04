@@ -208,4 +208,4 @@ groups:
           action: "Inspect checkpoint writers and etcd latency on the affected node."
           graph: 'max by (node) (rate(container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/",node={{ printf "%q" $labels.node }}}[2m]))'
           threshold: "0.2"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodeIOStalled"
