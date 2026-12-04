@@ -16,3 +16,50 @@ groups:
           threshold: '{{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }}'
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cnpgbackupretentionexceeded"
           summary: '{{ $labels.cluster }} first recoverability point is {{ printf "%.2f" $value }} days old (threshold {{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }} days)'
+      - alert: CNPGBackupFailed
+        expr: |
+          max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg"}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg"}) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The latest failed backup is newer than the latest successful backup for 1 hour on {{ $labels.cluster }}'
+          action: 'Inspect the failed Backup and its object store upload logs.'
+          graph: 'max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}})'
+          threshold: '0'
+          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
+      - alert: CNPGBackupStale
+        expr: |
+          (time() - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg"})) / 3600 > 30
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The latest successful backup is more than 30 hours old on {{ $labels.cluster }}'
+          action: 'Check the daily ScheduledBackup and the most recent Backup status.'
+          graph: '(time() - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}})) / 3600'
+          threshold: '30'
+          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
+      - alert: CNPGWALArchiveStuck
+        expr: |
+          max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",value="ready"}) > 10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than 10 WAL files have been ready to archive for 30 minutes on {{ $labels.cluster }}'
+          action: 'Check the instance archiver logs and verify the Garage credential is present.'
+          graph: 'max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }},value="ready"})'
+          threshold: '10'
+          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
+      - alert: CNPGReplicaMissing
+        expr: |
+          max by (namespace, cluster) (cnpg_pg_replication_streaming_replicas{job="cnpg",cluster=~"authentik-pg|factory-db|kagent-pg"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg"} == 0)) == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The primary of a configured two-instance cluster has no streaming replica for 30 minutes on {{ $labels.cluster }}'
+          action: 'Check the replica pod and its replication connection to the primary.'
+          graph: 'max by (namespace, cluster) (cnpg_pg_replication_streaming_replicas{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }},cluster=~"authentik-pg|factory-db|kagent-pg"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}} == 0))'
+          threshold: '0'
+          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
