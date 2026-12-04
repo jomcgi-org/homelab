@@ -4,6 +4,7 @@ go_library(
     name = "connector_lib",
     srcs = [
         "atedb.go",
+        "auto_attest.go",
         "heal.go",
         "intsec_audit.go",
         "intsec_triage.go",
@@ -60,6 +61,7 @@ go_test(
     name = "connector_test",
     srcs = [
         "atedb_test.go",
+        "auto_attest_test.go",
         "decision_test.go",
         "heal_test.go",
         "main_test.go",

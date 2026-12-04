@@ -38,6 +38,7 @@ type Metrics struct {
 	SessionDeletesRefused prometheus.Gauge
 	SessionsDeleted       *prometheus.CounterVec // reason
 	StuckTurns            *prometheus.CounterVec // step
+	AutoAttest            *prometheus.CounterVec // outcome
 	WorkerWaits           *prometheus.CounterVec // outcome
 
 	CredentialRefusals *prometheus.CounterVec // role, kind
@@ -66,6 +67,8 @@ type DispatchSnapshot struct {
 	BusyRuns                *prometheus.GaugeVec
 	DispatchedRuns          *prometheus.GaugeVec
 	RunnableRuns            prometheus.Gauge
+	PendingRecoveryHolds    prometheus.Gauge
+	OldestRecoveryHold      prometheus.Gauge
 }
 
 func NewDispatchSnapshot() *DispatchSnapshot {
@@ -75,6 +78,8 @@ func NewDispatchSnapshot() *DispatchSnapshot {
 		BusyRuns:                prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_busy_runs", Help: "Runs occupying scheduler slots by agent."}, []string{"agent"}),
 		DispatchedRuns:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_dispatched_runs", Help: "Runs currently dispatched by agent."}, []string{"agent"}),
 		RunnableRuns:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_runnable_runs", Help: "Queued runs without an admission, work item or grant block."}),
+		PendingRecoveryHolds:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_recovery_holds_pending", Help: "Recovery holds that wait for a fencing attestation."}),
+		OldestRecoveryHold:      prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_recovery_hold_seconds", Help: "Age of the oldest recovery hold that waits for a fencing attestation, or zero."}),
 		OldestRefusedSend:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_refused_send_timestamp_seconds", Help: "Unix timestamp of the first call of the oldest open run attempt whose every call kagent refused, or zero."}),
 	}
 }
@@ -203,6 +208,10 @@ func New(reg prometheus.Registerer) *Metrics {
 			Help: "Steps that free a turn past its liveness lease (HOME-141): lease, not_started, force_delete, " +
 				"refused, revert, deleted.",
 		}, []string{"step"}),
+		AutoAttest: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_connector_recovery_auto_attest_total",
+			Help: "Automatic fencing checks of recovery holds by outcome (HOME-1557): attested, unproven, error, gave_up.",
+		}, []string{"outcome"}),
 		WorkerWaits: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_worker_waits_total",
 			Help: "Send decisions against a pool's free workers by outcome: ready, waiting (send held), timeout (sent after the wait bound) and unknown (no fresh reading; sent).",
@@ -255,6 +264,9 @@ func New(reg prometheus.Registerer) *Metrics {
 			Buckets: []float64{0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600},
 		}),
 	}
+	for _, o := range []string{"attested", "unproven", "error", "gave_up"} {
+		m.AutoAttest.WithLabelValues(o)
+	}
 	// Establish the counter baseline before the first successful dispatch.
 	m.Sends.WithLabelValues("initial", "accepted")
 	m.Sends.WithLabelValues("continuation", "accepted")
@@ -268,7 +280,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
-			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
+			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
 			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag)
 	}
 	return m

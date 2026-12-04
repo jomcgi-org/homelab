@@ -22,11 +22,13 @@ import (
 // Session runtime states and operations (kagent.api.v1 RuntimeState and
 // RuntimeOperation).
 const (
-	RuntimeReady    = 2
-	RuntimeFailed   = 4
-	RuntimeDeleting = 5
-	RuntimeDeleted  = 6
+	RuntimeReady     = 2
+	RuntimeSuspended = 3
+	RuntimeFailed    = 4
+	RuntimeDeleting  = 5
+	RuntimeDeleted   = 6
 
+	OperationNone   = 5
 	OperationRevert = 6
 )
 

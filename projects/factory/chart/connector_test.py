@@ -1122,9 +1122,14 @@ def test_alert_tickets_read_prometheus_with_the_coordinator() -> None:
 
 def test_alert_tickets_off_removes_config_and_egress() -> None:
     docs = _render(
-        ["connector.alertTickets.enabled=false", "runbookRevert.enabled=false"]
+        [
+            "connector.alertTickets.enabled=false",
+            "connector.recoveryAutoAttest.enabled=false",
+            "runbookRevert.enabled=false",
+        ]
     )
     assert "alertTickets" not in _config(docs)
+    assert "recoveryAutoAttest" not in _config(docs)
     egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
         "egress"
     ]
@@ -1134,6 +1139,31 @@ def test_alert_tickets_off_removes_config_and_egress() -> None:
 def test_alert_tickets_reject_an_outside_prometheus() -> None:
     with pytest.raises(RuntimeError, match="prometheusURL"):
         _render(["connector.alertTickets.prometheusURL=http://prometheus.example.com"])
+
+
+def test_recovery_auto_attest_reads_claims_from_prometheus() -> None:
+    # HOME-1557: the connector attests conclusive fencing evidence itself.
+    docs = _render(
+        ["connector.alertTickets.enabled=false", "runbookRevert.enabled=false"]
+    )
+    assert _config(docs)["recoveryAutoAttest"] == {
+        "prometheusURL": "http://prometheus.prometheus.svc:9090",
+        "tries": 5,
+        "interval": "5m",
+    }
+    egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
+        "egress"
+    ]
+    assert {
+        "toEndpoints": _PROMETHEUS,
+        "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
+    } in egress
+    with pytest.raises(RuntimeError, match="prometheusURL"):
+        _render(
+            [
+                "connector.recoveryAutoAttest.prometheusURL=http://prometheus.example.com"
+            ]
+        )
 
 
 def test_buildbuddy_off_renders_nothing() -> None:

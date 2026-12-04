@@ -79,6 +79,33 @@ type File struct {
 	// AlertTickets, when set, files a HOME issue for each alert that keeps
 	// firing (HOME-1171). Absent, the connector reads no alerts.
 	AlertTickets *AlertTickets `yaml:"alertTickets"`
+	// RecoveryAutoAttest, when set, attests recovery holds whose fencing
+	// evidence is conclusive (HOME-1557). Absent, an operator attests each.
+	RecoveryAutoAttest *RecoveryAutoAttest `yaml:"recoveryAutoAttest"`
+}
+
+// RecoveryAutoAttest reads kagent's quiescence claims from Prometheus.
+type RecoveryAutoAttest struct {
+	// PrometheusURL is an in-cluster http://<service>.<namespace>.svc:<port>.
+	PrometheusURL string   `yaml:"prometheusURL"`
+	Tries         int      `yaml:"tries"`
+	Interval      Duration `yaml:"interval"`
+}
+
+func (r *RecoveryAutoAttest) validate() error {
+	if !inClusterHTTP(r.PrometheusURL) {
+		return fmt.Errorf("config: recoveryAutoAttest.prometheusURL must be a plain in-cluster http://<service>.<namespace>.svc:<port> URL")
+	}
+	if r.Tries < 1 || r.Tries > 20 || r.Interval < Duration(time.Minute) {
+		return fmt.Errorf("config: recoveryAutoAttest needs tries 1 to 20 and interval >= 1m")
+	}
+	return nil
+}
+
+func inClusterHTTP(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "http" && u.Host != "" && strings.HasSuffix(u.Hostname(), ".svc") &&
+		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil
 }
 
 // AlertTickets reads Prometheus's alerts and files issues as the coordinator.
@@ -96,9 +123,7 @@ type AlertTickets struct {
 }
 
 func (a *AlertTickets) validate() error {
-	u, err := url.Parse(a.PrometheusURL)
-	if err != nil || u.Scheme != "http" || u.Host == "" || !strings.HasSuffix(u.Hostname(), ".svc") ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+	if !inClusterHTTP(a.PrometheusURL) {
 		return fmt.Errorf("config: alertTickets.prometheusURL must be a plain in-cluster http://<service>.<namespace>.svc:<port> URL")
 	}
 	if g, err := url.Parse(a.GrafanaURL); a.GrafanaURL != "" && (err != nil || g.Scheme != "https" || g.Host == "") {
@@ -435,6 +460,11 @@ func Parse(b []byte) (*File, error) {
 	}
 	if f.AlertTickets != nil {
 		if err := f.AlertTickets.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if f.RecoveryAutoAttest != nil {
+		if err := f.RecoveryAutoAttest.validate(); err != nil {
 			return nil, err
 		}
 	}

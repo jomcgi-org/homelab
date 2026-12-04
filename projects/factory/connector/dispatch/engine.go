@@ -188,6 +188,10 @@ type Config struct {
 	// TriageQueue bounds first admissions to the top ready runs in triage
 	// rank order (triage_queue.go). Zero selects 15; negative turns it off.
 	TriageQueue int
+	// AutoAttest, when set, attests recovery holds whose fencing evidence
+	// is conclusive (auto_attest.go, HOME-1557). Nil leaves every hold to
+	// an operator.
+	AutoAttest *AutoAttest
 
 	PlannerSchedules []planner.Schedule
 	// PlannerTracked assigns fingerprints to the HOME issues that cover them.
@@ -248,6 +252,8 @@ type Engine struct {
 	// each bounded lookup. The heartbeat goroutine and the tick share it.
 	refusalsMu sync.Mutex
 	refusals   map[refusalKey]refusal
+	// attests is the auto-attest schedule of each pending recovery hold.
+	attests attestSchedule
 	// swept is when the tick last swept finished sessions.
 	swept time.Time
 	// quotaRead is when the tick last read the broker's quota.

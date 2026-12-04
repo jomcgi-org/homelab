@@ -59,8 +59,9 @@ spec:
       toPorts:
         - ports: [{port: "5432", protocol: TCP}]
     {{- end }}
-    {{- if or .Values.runbookRevert.enabled ($c.alertTickets | default dict).enabled }}
-    # Prometheus's alerts and ALERTS history (runbook revert, HOME-1171).
+    {{- if or .Values.runbookRevert.enabled ($c.alertTickets | default dict).enabled ($c.recoveryAutoAttest | default dict).enabled }}
+    # Prometheus's alerts and ALERTS history (runbook revert, HOME-1171) and
+    # quiescence claims (recovery auto-attest, HOME-1557).
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: prometheus

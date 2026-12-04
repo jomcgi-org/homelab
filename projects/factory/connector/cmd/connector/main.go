@@ -149,7 +149,8 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 		scrape.MustRegister(success)
 		if refresh(ctx, snapshot) == nil {
 			success.Set(1)
-			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp, snapshot.OldestRefusedSend)
+			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp, snapshot.OldestRefusedSend,
+				snapshot.PendingRecoveryHolds, snapshot.OldestRecoveryHold)
 		}
 		promhttp.HandlerFor(prometheus.Gatherers{reg, scrape}, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 	})
@@ -399,6 +400,7 @@ func run(log *slog.Logger) error {
 		PlannerSchedules:      cfg.File.PlannerSchedules,
 		PlannerTracked:        cfg.File.PlannerTracked,
 		Planner:               plannerRuntime(cfg.File.Planner),
+		AutoAttest:            autoAttest(cfg.File.RecoveryAutoAttest),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
 		URL: cfg.NotifyURL, AppPasswordFile: cfg.NotifyPasswordFile,

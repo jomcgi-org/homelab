@@ -189,6 +189,11 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- $_ := set $config "alertTickets" (omit . "enabled") }}
 {{- end }}
 {{- end }}
+{{- with $c.recoveryAutoAttest }}
+{{- if .enabled }}
+{{- $_ := set $config "recoveryAutoAttest" (omit . "enabled") }}
+{{- end }}
+{{- end }}
 {{- $configYAML := toYaml $config }}
 {{- if $bb.enabled }}
 # BuildBuddy's read-only API key; only the connector mounts it.

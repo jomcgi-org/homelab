@@ -211,6 +211,58 @@ The Go test `TestRefusedContinuationAfterRevertFails`
 `same_session_retry` trace on the real engine and store. It fails without
 `Engine.refusedFailure`.
 
+## recovery_hold.tla
+
+Automatic fencing attestation of recovery holds (HOME-1557). On 2026-12-04
+operators attested 11 holds by hand with `connector recovery
+confirm-fenced`. Each time they read the same evidence: the session was
+deleted, or it had only terminal tasks and no quiescence claim. The
+connector now reads that evidence itself
+([auto_attest.go](../dispatch/auto_attest.go)).
+
+```
+            window elapses           every execution proven?
+  pending ─────────────────▶ check ─────────────yes────────────▶ released
+     ▲                         │ no (tries < Tries)
+     └─────────────────────────┘
+                               │ no (tries = Tries)
+                               ▼
+                           surfaced ── person fences, OperatorAttest ─▶ released
+```
+
+An execution is proven when its session is deleted, or, for a lifecycle
+hold only, when it is idle and a fresh claim read shows no claim. A missing
+task can run unseen (`hidden`), so for a missing-task hold an idle-looking
+session proves nothing.
+
+### Properties
+
+| Property | Plain English |
+|---|---|
+| `NoUnfencedRelease` | A released hold has no execution that runs, runs unseen, holds a quiescence claim or can still start in its dispatch window. |
+| `FencedResolves` | Within `Tries` connector passes, a fenced hold is released or surfaced to a person. Each pass runs every tick (weak fairness), so the bound is a bound on time. |
+
+### Broken protocols
+
+| Config | Protocol | Fails |
+|---|---|---|
+| `recovery_hold_bug_no_auto_attest.cfg` | Only an operator releases a hold, as before HOME-1557. | `FencedResolves` |
+| `recovery_hold_bug_attest_without_claim.cfg` | The check skips the quiescence claim read. | `NoUnfencedRelease` |
+| `recovery_hold_bug_attest_missing_task.cfg` | An idle-looking session releases a missing-task hold. | `NoUnfencedRelease` |
+
+### Results
+
+On 2026-12-04, TLC 1.7.4 checked the CI bound (two holds, two executions
+each, two tries) in 1 s: 24,753 distinct states, no error. Each broken
+config and the witness fail in under 1 s.
+
+The Go tests in [auto_attest_test.go](../dispatch/auto_attest_test.go) run
+each broken trace on the real engine and store: a held claim or a running
+task never releases (`TestAutoAttestNeverReleasesUnprovenHolds`), an idle
+session never releases a missing-task hold
+(`TestAutoAttestNeedsDeletionForAMissingTask`), and without the config a
+deleted session waits for an operator (`TestNoAutoAttestLeavesHoldsToOperators`).
+
 ## Running
 
 ```
