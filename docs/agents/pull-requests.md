@@ -112,7 +112,9 @@ without following one. Prefix each line in Related with how it relates:
 - `Follows`: the PR or issue this builds on.
 - `Fixes`: the PR that introduced the bug, with its subject.
 - `Blocks`, `Blocked by` or `Replaces`: another PR or issue.
-- `Closes`: a GitHub issue this PR resolves. GitHub closes it on merge.
+- `Closes`: a GitHub issue this PR resolves. GitHub closes it on merge. A
+  HOME issue needs `Closes HOME-N` on its own line with no bullet, like
+  `Refs`; the connector ignores `- Closes HOME-N`.
 - `Decision`: where Joe made a decision that the change relies on. The
   code review never takes a decision from itsaplan or factory-db text. When
   the code review must rely on the decision, link Joe's comment on the PR.
