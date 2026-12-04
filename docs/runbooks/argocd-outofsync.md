@@ -94,7 +94,11 @@ default TCP during the server-side dry run when the upstream chart omits it.
 
 [ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) fires after one hour with a Running or Terminating operation, a Failed or Error operation on an unsynced app, or Degraded or Missing health. OutOfSync alone after a successful sync is drift.
 
-Factory Applications retry failed automated syncs indefinitely with backoff (`retry.limit: -1`). With `retry.refresh: true`, the next retry picks up a fix merged to main. If the cause was fixed outside Git while retries are running, an authorized Argo CD operator can select **Terminate**, then **Sync**. The factory grants admin access to the `factory-operators` and `authentik Admins` groups. [Factory RBAC](../../projects/home-cluster/platform/argocd/chart/values-factory.yaml)
+Factory Applications retry failed automated syncs indefinitely with backoff (`retry.limit: -1`). With `retry.refresh: true`, the next retry picks up a fix merged to main.
+
+After the fix lands on main, open the last sync result. If the old revision is still Running, check which resource it is waiting for. For example, inspect the PreSync hook Job and confirm it has stopped making progress. If the operation is wedged, ask an authorized Argo CD operator to terminate it. Wait until no operation is active, then recheck the app. Select Sync for the fixed revision only if the app still needs it.
+
+If the cause was fixed outside Git while retries are running, an authorized Argo CD operator can select **Terminate**, then **Sync**. The factory grants admin access to the `factory-operators` and `authentik Admins` groups. [Factory RBAC](../../projects/home-cluster/platform/argocd/chart/values-factory.yaml)
 
 ## Fleet-wide freeze via the root app
 
