@@ -962,9 +962,7 @@ def test_the_snapshot_garage_lays_out_both_agent_nodes(monkeypatch):
     with pytest.raises(SystemExit):
         snap.ensure_layout([{"id": "n0", "hostname": "garage-0"}])
     calls.clear()
-    snap.ensure_layout(
-        [{"id": f"n{i}", "hostname": f"garage-{i}"} for i in range(2)]
-    )
+    snap.ensure_layout([{"id": f"n{i}", "hostname": f"garage-{i}"} for i in range(2)])
     assert [c[0] for c in calls] == [
         "GetClusterLayout",
         "UpdateClusterLayout",
