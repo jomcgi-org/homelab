@@ -106,6 +106,8 @@ func TestRoleComesFromTheVerifiedAtespace(t *testing.T) {
 		"factory-r-homelab-review":  "reviewer",
 		"factory-r-homelab-planner": "planner",
 		"factory-intsec":            "intsec",
+		"factory-fable":             "fable",
+		"factory-arbiter":           "arbiter",
 		"factory-other":             "",
 	} {
 		if got := roleOf(atespace); got != want {

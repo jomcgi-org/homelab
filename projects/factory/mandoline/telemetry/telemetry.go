@@ -16,7 +16,7 @@ const Path = "/v1/telemetry/mandoline"
 const MaxBytes = 512
 
 // Roles are the actor roles. Every role except "coder" runs read-only.
-var Roles = []string{"coder", "reviewer", "planner", "fable", "mythos", "intsec", "unknown"}
+var Roles = []string{"coder", "reviewer", "planner", "fable", "arbiter", "mythos", "intsec", "unknown"}
 
 // Subcommands of the pinned Mandoline CLI (`mandoline agent-context`), plus
 // "version" for the bare version flag and "unknown" for anything else.

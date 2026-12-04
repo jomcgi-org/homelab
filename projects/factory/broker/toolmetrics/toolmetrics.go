@@ -62,8 +62,10 @@ func NewMetrics() *Metrics {
 var rejectReasons = []string{"method", "token", "busy", "actor", "body", "enum"}
 
 // RoleOf returns a role lookup for atespaces: coding binding namespaces are
-// "coder", review binding namespaces "reviewer", and names ending in
-// "-planner" or containing "intsec" are "planner" and "intsec".
+// "coder", review binding namespaces "reviewer", names ending in "-planner"
+// are "planner", the invariant agents' factory-fable and factory-arbiter
+// (docs/agents/invariant-agents.md) are "fable" and "arbiter", and names
+// containing "intsec" are "intsec".
 func RoleOf(coding, review []string) func(string) string {
 	roles := map[string]string{}
 	for _, ns := range coding {
@@ -78,6 +80,10 @@ func RoleOf(coding, review []string) func(string) string {
 			return roles[atespace]
 		case strings.HasSuffix(atespace, "-planner"):
 			return "planner"
+		case atespace == "factory-fable":
+			return "fable"
+		case atespace == "factory-arbiter":
+			return "arbiter"
 		case strings.Contains(atespace, "intsec"):
 			return "intsec"
 		}
