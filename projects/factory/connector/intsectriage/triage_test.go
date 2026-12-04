@@ -22,6 +22,7 @@ func TestParseFindingReadsTheSyncMarker(t *testing.T) {
 		{"sast/123", "sast", 123},
 		{"sca/77", "sca", 77},
 		{"secrets/abc%2Fdef", "secrets", 0},
+		{"secrets/691234", "secrets", 691234},
 		{"dependabot/GHSA-2345-6789-cfgh", "dependabot", 0},
 	}
 	for _, c := range cases {
@@ -248,5 +249,29 @@ func TestIntentAndRejectionCommentsRoundTrip(t *testing.T) {
 	}
 	if key, ok := RejectedKey(RejectedComment(f, true)); !ok || key != "sast/10" {
 		t.Fatalf("rejected key %q %v", key, ok)
+	}
+}
+
+func TestADependabotFindingCarriesItsAdvisoryAndAlerts(t *testing.T) {
+	data := `[{"alert": 3, "ecosystem": "npm", "package": "left-pad", "manifest": "a/package.json", "severity": "high"}, {"alert": 7, "ecosystem": "npm", "package": "left-pad", "manifest": "b/package.json", "severity": "critical"}]`
+	f, ok := ParseFinding(itsaplan.Issue{ID: 9, Description: syncDescription("dependabot/GHSA-2345-6789-cfgh", data)})
+	if !ok || f.GHSA != "GHSA-2345-6789-cfgh" || len(f.Alerts) != 2 || f.Alerts[0] != 3 || f.Alerts[1] != 7 {
+		t.Fatalf("%+v %v", f, ok)
+	}
+	for _, bad := range []string{sastData, `[{"alert": 0}]`, `[{"alert": "3"}]`} {
+		f, _ := ParseFinding(itsaplan.Issue{ID: 9, Description: syncDescription("dependabot/GHSA-2345-6789-cfgh", bad)})
+		if len(f.Alerts) != 0 {
+			t.Errorf("%s: alerts %v", bad, f.Alerts)
+		}
+	}
+}
+
+func TestNotUsedIsADependabotReasonOnly(t *testing.T) {
+	v := Verdict{Issue: 1, Verdict: FalsePositive, Reason: "not_used", Note: "n"}
+	if err := v.check(Finding{Product: "dependabot"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.check(Finding{Product: "sca"}); err == nil {
+		t.Fatal("sca took not_used")
 	}
 }

@@ -1960,9 +1960,16 @@ intsecTriage:
   fixProject: HOME
   # The member who gets each rotation task, with no delegate.
   assignee: joe
-  # The INTSEC label on a false positive that only Joe can dismiss (Semgrep
-  # Secrets, Dependabot).
+  # The INTSEC label on a false positive that the job cannot close itself:
+  # a Dependabot finding without the token below, or a Semgrep Secrets
+  # finding whose ID is not a number.
   dismissLabel: needs-dismissal
+  # Dismiss Dependabot false positives on GitHub. ESO mints a second token
+  # of the App factory-dependabot-sync (semgrepSync.dependabot) with
+  # Dependabot alerts write on homelab; only the triage job pod mounts it.
+  # Turn on only after the App has that permission.
+  dependabot:
+    enabled: false
   # The Secret and key in the job's namespace that hold a Semgrep Web API
   # key with triage rights. The default is the sync's key. Only the job pod
   # mounts it.
@@ -2222,8 +2229,9 @@ semgrepSync:
   deployment: ""
   # Mirror open Dependabot alerts too, one issue per advisory, deduplicated
   # against Supply Chain findings (HOME-1161). The token is an installation
-  # token of the GitHub App factory-dependabot-sync (only Dependabot alerts
-  # read, on homelab), minted by External Secrets Operator in
+  # token of the GitHub App factory-dependabot-sync (Dependabot alerts read,
+  # on homelab; intsecTriage.dependabot mints a second, write token from the
+  # same App for the triage job), minted by External Secrets Operator in
   # factory-credentials from 1Password item factory-dependabot-sync (field
   # private-key). Turn on only after that item exists. Off, or with either id
   # unset: no minting, no fetch, no api.github.com egress, and no Dependabot

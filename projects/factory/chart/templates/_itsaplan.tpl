@@ -190,6 +190,18 @@ volumeMounts:
 "true" when the INTSEC sync reads Dependabot alerts: the flag is on and the
 GitHub App's id and installation id are set (dependabot-token.yaml).
 */}}
+{{/* The INTSEC triage's Dependabot write token (HOME-86): the same App as
+the sync's token, so it needs that token on. */}}
+{{- define "factory.dependabotTriageToken" -}}
+{{- $t := .Values.intsecTriage -}}
+{{- if and .Values.intsecAudit.enabled $t.enabled $t.dependabot.enabled -}}
+{{- if not (include "factory.dependabotToken" .) -}}
+{{- fail "intsecTriage.dependabot needs semgrepSync.dependabot with the App's ids: both use the GitHub App factory-dependabot-sync" -}}
+{{- end -}}
+true
+{{- end }}
+{{- end }}
+
 {{- define "factory.dependabotToken" -}}
 {{- $d := .Values.semgrepSync.dependabot }}
 {{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled $d.enabled (gt (int64 $d.appId) 0) (gt (int64 $d.installationId) 0) -}}

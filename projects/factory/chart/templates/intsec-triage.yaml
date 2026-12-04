@@ -6,7 +6,9 @@ of the triage Agent below only when there is one, and acts on each verdict
 itself. Real findings become neutral HOME fix tickets (itsaplan agent
 homelab-intsec-fix, HOME read and create only); a live secret becomes a
 rotation task for Joe; a false positive is marked Ignored in Semgrep by the
-job, which holds the triage path's only Semgrep key. The job reads and comments in INTSEC
+job, which holds the triage path's only Semgrep key, or, with
+intsecTriage.dependabot, its Dependabot alerts are dismissed with the job's
+own GitHub token. The job reads and comments in INTSEC
 as homelab-intsec, the INTSEC audit identity (HOME-235).
 
 The Agent shares the audit's namespace, ModelConfig and broker allowlist
@@ -252,6 +254,10 @@ spec:
                   value: {{ include "factory.kagentControllerAddress" . | quote }}
                 - name: KAGENT_TOKEN_FILE
                   value: /var/run/secrets/kagent/token
+                {{- if include "factory.dependabotTriageToken" . }}
+                - name: DEPENDABOT_TOKEN_FILE
+                  value: /var/run/secrets/dependabot/token
+                {{- end }}
               resources:
                 {{- toYaml $t.job.resources | nindent 16 }}
               securityContext:
@@ -275,6 +281,11 @@ spec:
                 - name: kagent-token
                   mountPath: /var/run/secrets/kagent
                   readOnly: true
+                {{- if include "factory.dependabotTriageToken" . }}
+                - name: dependabot
+                  mountPath: /var/run/secrets/dependabot
+                  readOnly: true
+                {{- end }}
           volumes:
             - name: config
               configMap:
@@ -308,9 +319,22 @@ spec:
                       audience: kagent-invocation
                       expirationSeconds: 3600
                       path: token
+            {{- if include "factory.dependabotTriageToken" . }}
+            # Dependabot alerts write on homelab (templates/dependabot-token.yaml).
+            # Optional: without it the dismissals fail and the issues stay
+            # pending; the rest of the run goes on.
+            - name: dependabot
+              secret:
+                secretName: factory-dependabot-triage-token
+                optional: true
+                items:
+                  - key: token
+                    path: token
+            {{- end }}
 {{- if .Values.networkPolicy.cilium }}
 ---
-# The job reaches only the itsaplan api, the kagent controller and Semgrep.
+# The job reaches only the itsaplan api, the kagent controller, Semgrep and,
+# with intsecTriage.dependabot, the GitHub API.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -342,6 +366,9 @@ spec:
               protocol: TCP
     - toFQDNs:
         - matchName: semgrep.dev
+        {{- if include "factory.dependabotTriageToken" . }}
+        - matchName: api.github.com
+        {{- end }}
       toPorts:
         - ports:
             - port: "443"

@@ -163,6 +163,7 @@ flowchart LR
   cron -->|"homelab-intsec key"| intsec["INTSEC: verdict and run comments,<br/>needs-dismissal label"]
   cron -->|"homelab-intsec-fix key"| home["HOME: fix ticket,<br/>rotation task for Joe"]
   cron -->|"Semgrep key"| semgrep["Semgrep: Ignored"]
+  cron -->|"Dependabot write token"| github["GitHub: alert dismissed"]
 ```
 
 - **Input.** An issue is pending when the sync created it (its creation
@@ -193,21 +194,30 @@ flowchart LR
   finds the HOME issue by that reference and records it.
 - **Secret.** The job files a fixed rotation task in HOME Todo, assigned to
   Joe with no delegate. It names the INTSEC issue only.
-- **False positive.** For SAST and Supply Chain, the job marks the finding
-  Ignored in Semgrep with the reason and note (`connector/semgreptriage`,
-  shared with the reviewer). The finding ID comes from the sync's marker
-  line, never from model text. Semgrep also ignores the same-fingerprint
-  findings on other branches; the verdict comment lists their IDs. The next
-  sync run closes the issue. For
-  Semgrep Secrets and Dependabot, the job adds the `needs-dismissal` label
-  for Joe.
+- **False positive.** For SAST, Supply Chain and Secrets, the job marks the
+  finding Ignored in Semgrep with the reason and note
+  (`connector/semgreptriage`, shared with the reviewer). The finding ID
+  comes from the sync's marker line, never from model text. Semgrep also
+  ignores the same-fingerprint findings on other branches; the verdict
+  comment lists their IDs. The next sync run closes the issue. A Secrets ID
+  that is not a number gets the `needs-dismissal` label for Joe.
+- **Dependabot false positive.** With `intsecTriage.dependabot`, the job
+  dismisses each alert that the sync listed in the finding data
+  (`connector/intsectriage/dependabot.go`). It first reads the alert and
+  checks that it is open and belongs to the finding's advisory. The reason
+  maps to GitHub's `dismissed_reason`: `false_positive` to `inaccurate`,
+  `acceptable_risk` to `tolerable_risk`, `not_used` to `not_used`. The
+  comment is the note, cut to 280 characters. The next sync run closes the
+  issue. Without the flag, the job adds the `needs-dismissal` label for Joe.
 - **Reporting.** Each run with work adds a run comment to the job's parent
   issue in INTSEC. If itsaplan, HOME or Semgrep does not answer, the run
   writes an `unavailable` comment where it can and fails. It writes the
   same reason at most once in 24 hours. It never reports a clean run.
 - **Boundary.** `homelab-intsec-fix` has work_items read and create in HOME
   only. `homelab-intsec` keeps INTSEC only. Only the job pod mounts the
-  Semgrep key.
+  Semgrep key and the Dependabot write token
+  (`factory-dependabot-triage-token`, Dependabot alerts write on homelab,
+  minted from the App `factory-dependabot-sync`).
 
 ## Test
 
