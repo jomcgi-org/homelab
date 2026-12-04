@@ -106,6 +106,21 @@ actions:
           # Shared ordered guards stop at the first failure.
           ./bazel/tools/ci/ratchets.sh "$base_ref" HEAD
 
+          # Exercise the real Alpine installation when browser tooling changes.
+          if ! git diff --quiet "$base_ref" HEAD -- projects/factory/toolchain projects/factory/browser-comparison; then
+            (
+              set -o pipefail
+              git archive HEAD projects/factory/toolchain projects/factory/browser-comparison \
+                bazel/tools package.json projects/jomcgi-site/web/package.json |
+                docker run --rm -i alpine:3.22 sh -ec '
+                  mkdir /repo && cd /repo && tar xf -
+                  apk add --no-cache bash coreutils ca-certificates
+                  bash projects/factory/toolchain/bootstrap.sh --require-browser
+                  bash -ec "source ~/.cache/homelab-sandbox-tools/env.sh && bash projects/factory/toolchain/browser_test.sh"
+                '
+            )
+          fi
+
           # Validate every tracked invariant file with the reviewer's parser.
           invariant_list=$(mktemp)
           git ls-files -z -- ':(glob)**/INVARIANTS.yaml' > "$invariant_list"
