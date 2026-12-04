@@ -346,3 +346,20 @@ func TestAuditUnavailablePinProducesNoEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditMissingAssignedCommitObject(t *testing.T) {
+	workspace, root, assigned := checkout(t)
+	rootMain := filepath.Join(workspace, "main")
+	if err := os.Rename(root, rootMain); err != nil {
+		t.Fatal(err)
+	}
+	// Keep HEAD and the broker assignment intact while removing the object.
+	if err := os.Remove(filepath.Join(rootMain, ".git", "objects", assigned[:2], assigned[2:])); err != nil {
+		t.Fatal(err)
+	}
+	got := run(context.Background(), workspace, "/unused", true, Request{Command: "audit", Commit: assigned}, fixtureMain(assigned))
+	if got.Status != "error" || len(got.Gaps) != 1 || got.Gaps[0] != "assigned audit commit object unavailable" ||
+		len(got.Result) != 0 || got.ToolDigest != "" || len(got.PackDigests) != 0 {
+		t.Fatalf("missing assigned commit: %+v", got)
+	}
+}

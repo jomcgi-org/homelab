@@ -251,6 +251,9 @@ func verifyCheckout(ctx context.Context, root, main string, audit bool, req Requ
 		if main != req.Commit {
 			return "", errors.New("a whole-tree audit requires the trusted main commit")
 		}
+		if _, err := git("cat-file", "-e", main+"^{commit}"); err != nil {
+			return "", errors.New("assigned audit commit object unavailable")
+		}
 	} else {
 		if base, err := git("merge-base", main, req.Commit); err != nil || strings.TrimSpace(string(base)) != req.Base {
 			return "", errors.New("diff base must match the merge base with trusted main")
