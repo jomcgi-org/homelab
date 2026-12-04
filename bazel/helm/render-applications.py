@@ -84,6 +84,10 @@ def commands(root, src, refs, spec, name, helm, kustomize, yq):
         if json.loads(digest) == "":
             # Packaging stamps this digest. Use a preview value below Argo overrides.
             cmd.extend(["--values", "/dev/stdin"])
+    if "chart" in src and not values:
+        deploy_values = directory.parent / "deploy" / "values.yaml"
+        if deploy_values.is_file():
+            cmd.extend(["--values", local_path(root, deploy_values)])
     for value in values:
         first, _, rest = value.partition("/")
         if first.startswith("$") and first not in refs:
@@ -112,7 +116,7 @@ def main():
     root, output = map(Path, sys.argv[1:3])
     helm, kustomize, yq = sys.argv[3:]
     rendered = skipped = 0
-    for app in sorted((root / "projects").rglob("application*.yaml")):
+    for app in sorted((root / "projects").rglob("*application*.yaml")):
         if "charts" in app.relative_to(root).parts:
             continue
         document = json.loads(subprocess.check_output([yq, "-o=json", ".", app]))
@@ -125,7 +129,10 @@ def main():
         spec = document["spec"]
         refs = local_refs(root, spec)
         parts = []
+        pins = []
         for src in spec.get("sources", [spec.get("source", {})]):
+            if "chart" in src and "targetRevision" in src:
+                pins.append(f"{src['repoURL']}/{src['chart']}@{src['targetRevision']}")
             try:
                 steps = commands(root, src, refs, spec, name, helm, kustomize, yq)
                 preview = json.dumps(
@@ -137,6 +144,8 @@ def main():
                 parts.extend(manifests)
             except (ValueError, subprocess.CalledProcessError) as error:
                 print(f"  SKIP {name} source ({error})")
+        if pins:
+            (output / f"{name}.pins").write_text("\n".join(pins) + "\n")
         if parts:
             dest.write_bytes(b"\n---\n".join(parts))
             rendered += 1

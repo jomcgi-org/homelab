@@ -20,7 +20,9 @@ for app in helm registry overlay unsupported; do
 		chart="$project"
 		if [[ $app == registry ]]; then
 			chart="$project/chart"
-			src="chart: registry"
+			echo 'label: deploy-fixture' >"$project/deploy/values.yaml"
+			src="chart: registry
+    targetRevision: 1.2.3"
 			repo=ghcr.io/jomcgi/homelab/charts
 		fi
 		mkdir -p "$chart/templates"
@@ -52,7 +54,7 @@ spec:
   destination: {namespace: test}
 EOF
 done
-mv "$root/projects/overlay/deploy/application.yaml" "$root/projects/overlay/deploy/application-agents.yaml"
+mv "$root/projects/overlay/deploy/application.yaml" "$root/projects/overlay/deploy/root-application.yaml"
 cat >"$root/projects/registry/deploy/application-mixed.yaml" <<'EOF'
 kind: Application
 metadata: {name: mixed}
@@ -66,7 +68,8 @@ render_tree "$root" "$PR_RENDER_DIR" >"$root/log" 2>&1
 grep -F '4 rendered, 1 skipped' "$root/log"
 grep -F 'SKIP unsupported' "$root/log"
 if grep -F 'Chart.yaml file is missing' "$root/log"; then exit 1; fi
-grep -F 'fixture' "$PR_RENDER_DIR/registry.yaml"
+grep -F 'deploy-fixture' "$PR_RENDER_DIR/registry.yaml"
+grep -Fx 'ghcr.io/jomcgi/homelab/charts/registry@1.2.3' "$PR_RENDER_DIR/registry.pins"
 grep -F 'fixture' "$PR_RENDER_DIR/mixed.yaml"
 grep -F 'SKIP mixed source (external source)' "$root/log"
 grep -F 'fixture' "$PR_RENDER_DIR/helm.yaml"

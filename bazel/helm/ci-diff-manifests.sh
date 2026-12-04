@@ -282,6 +282,20 @@ main() {
 			OMITTED=$((OMITTED + 1))
 		fi
 	}
+	PIN_CHANGES=0
+	while IFS= read -r pin_file; do
+		old_pins=$(cat "$MAIN_RENDER_DIR/$pin_file" 2>/dev/null || true)
+		new_pins=$(cat "$PR_RENDER_DIR/$pin_file" 2>/dev/null || true)
+		if [[ $old_pins != "$new_pins" ]]; then
+			PIN_CHANGES=$((PIN_CHANGES + 1))
+			pin_note="Offline coverage for ${pin_file%.pins}: registry pins changed from ${old_pins:-none} to ${new_pins:-none}. The preview uses local sources."
+			echo "$pin_note"
+			append_section "$pin_note
+
+"
+		fi
+	done < <(find "$MAIN_RENDER_DIR" "$PR_RENDER_DIR" -type f -name "*.pins" -exec basename {} \; | sort -u)
+
 	while IFS= read -r filename; do
 		release_name=${filename%.yaml}
 
@@ -300,6 +314,7 @@ main() {
 		TOTAL_COUNT=$((TOTAL_COUNT + 1))
 
 		if [ ! -f "$main_file" ]; then
+			echo "  ADDED: $release_name"
 			CHANGED_COUNT=$((CHANGED_COUNT + 1))
 			append_section "<details>
 <summary><code>${release_name}</code> — new application</summary>
@@ -316,6 +331,7 @@ $(head -n 50 "$pr_file" | head -c "$MAX_APP_DIFF_CHARS")
 		fi
 
 		if [ ! -f "$pr_file" ]; then
+			echo "  REMOVED: $release_name"
 			CHANGED_COUNT=$((CHANGED_COUNT + 1))
 			append_section "<details>
 <summary><code>${release_name}</code> — removed application</summary>
@@ -357,7 +373,7 @@ ${local_diff}
 	echo "  $CHANGED_COUNT of $TOTAL_COUNT application(s) have manifest changes"
 
 	# Build the full comment
-	if [ "$CHANGED_COUNT" -eq 0 ]; then
+	if ((CHANGED_COUNT == 0 && PIN_CHANGES == 0)); then
 		COMMENT="${COMMENT_MARKER}
 ## Helm Manifest Diff
 
