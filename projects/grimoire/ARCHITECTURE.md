@@ -44,6 +44,8 @@ Each block lists routes relative to its prefix. Identical paths on different ups
 
 ### Live gated corpus under `/api/grimoire`
 
+The FastAPI package at `projects/grimoire/api/grimoire` serves the following reads. Image streaming is planned separately.
+
 ```text
 GET /adventures
 GET /adventures/{adventure_id}

@@ -31,6 +31,40 @@ py_test(
     ],
     deps = [
         ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "explore_test",
+    srcs = [
+        "explore_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "images_test",
+    srcs = ["images_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "library_test",
+    srcs = ["library_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
         "@pip//pytest",
     ],
 )
@@ -43,6 +77,44 @@ py_test(
     ],
     deps = [
         ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "public_test",
+    srcs = [
+        "public_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "router_public_test",
+    srcs = [
+        "router_public_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "routes_test",
+    srcs = ["routes_test.py"],
+    data = ["//projects/grimoire:ARCHITECTURE.md"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
         "@pip//pytest",
     ],
 )
@@ -50,8 +122,10 @@ py_test(
 py_test(
     name = "visibility_test",
     srcs = ["visibility_test.py"],
+    data = ["reveal-projections.json"],
     deps = [
         ":grimoire",
+        "@pip//httpx",
         "@pip//pytest",
     ],
 )

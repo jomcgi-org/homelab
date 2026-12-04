@@ -19,6 +19,9 @@ manifest:
     fastapi: fastapi
     google.protobuf: protobuf
     grpc: grpcio
+    h11: h11
+    httpcore: httpcore
+    httpx: httpx
     idna: idna
     iniconfig: iniconfig
     jmespath: jmespath
@@ -61,4 +64,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: a66af24ac31538f3232f2a366ecaee53ca78b5e0b487c57e172d55240c7409a8
+integrity: 2429e8c13b4faa493720d0a1efe0d33d188c751a2e41a25ad6b6b59d418c0cfc
