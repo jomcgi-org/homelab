@@ -217,6 +217,12 @@ symbol = "Parse"
 name = "T1"
 kind = "assumption"
 file = "projects/factory/connector/config/config.go"
+symbol = "File.validateAndDefault"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/config/config.go"
 symbol = "MinDispatchWindow"
 
 [[anchor]]
@@ -248,6 +254,12 @@ name = "T2"
 kind = "assumption"
 file = "projects/factory/connector/config/config.go"
 symbol = "Parse"
+
+[[anchor]]
+name = "T2"
+kind = "assumption"
+file = "projects/factory/connector/config/config.go"
+symbol = "File.validateAndDefault"
 
 [[anchor]]
 name = "T2"

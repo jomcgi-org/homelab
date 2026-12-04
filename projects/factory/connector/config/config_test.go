@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 const sample = `
@@ -513,4 +516,143 @@ recoveryAutoAttest:
 			t.Errorf("accepted:\n%s", bad)
 		}
 	}
+}
+
+func FuzzParse(f *testing.F) {
+	const minimal = "coordinator: {key: c, apiKeyFile: /c}\n"
+	const plannerStart = minimal + "planner: {agentKey: p, apiKeyFile: /p, kagentNamespace: ns, kagentAgent: p, agents: {"
+	const runtime = "{kagentNamespace: ns, kagentAgent: a}"
+	const plannerAgents = plannerStart + "a: " + runtime + "}}"
+	const nullAgent = plannerStart + "null: " + runtime + "}}"
+	const duplicateNames = "&name a: &runtime " + runtime + ", *name : *runtime"
+	const shadowedMerge = "coordinator: {key: c, apiKeyFile: /c, <<: {key: {}}}"
+	// Snapshot of config.yaml from the factory-connector ConfigMap rendered with deploy/values.yaml.
+	deploy, err := os.ReadFile("testdata/deploy.yaml")
+	if err != nil {
+		f.Fatal(err)
+	}
+	for _, seed := range []struct {
+		input string
+		valid bool
+	}{
+		{minimal, true},
+		{plannerAgents, true},
+		{plannerStart + duplicateNames + "}}", false},
+		{plannerStart + "<<: {" + duplicateNames + "}}}", false},
+		{plannerStart + "&name a: " + runtime + ", b: {kagentNamespace: ns, kagentAgent: *name}}}", true},
+		{shadowedMerge, true},
+		{minimal + "<<: [{coordinator: {key: other}}]", true},
+		{minimal + "<<: [{coordinator: {typo: other}}]", false},
+		{strings.Replace(shadowedMerge, "key: {}", "key: {typo: x}", 1), false},
+		{nullAgent, true},
+		{plannerStart + "null: {typo: a}}}", false},
+		{plannerStart + "null: {kagentAgent: a, kagentAgent: b}}}", false},
+		{"!!merge " + minimal, true},
+		{string(deploy), true},
+		{sample, true},
+		{minimal + "unknown: true", false},
+		{minimal + "coordinator: {}", false},
+		{minimal + "agents: wrong", false},
+		{minimal + "agents: " + strings.Repeat("[", 64) + "0" + strings.Repeat("]", 64), false},
+		{"coordinator: &agent {key: c, apiKeyFile: /c}\nagents: [*agent]\n", true},
+		{minimal + "---\nunknown: true", false},
+		{minimal + "buildbuddy: {}", false},
+		{minimal + "planner: {agentKey: p, apiKeyFile: /p, kagentNamespace: ns, kagentAgent: p, agents: {a: {}, b: {}}}", false},
+	} {
+		_, err := Parse([]byte(seed.input))
+		if (err == nil) != seed.valid {
+			f.Fatalf("unexpected seed result: %v", err)
+		}
+		f.Add([]byte(seed.input), uint32(0))
+		if seed.valid {
+			// Exercise a nested mapping during ordinary seed-only test runs.
+			f.Add([]byte(seed.input), uint32(1))
+		}
+	}
+	// Select the name-keyed map and its schema-defined entry in seed-only runs.
+	f.Add([]byte(plannerAgents), uint32(3))
+	f.Add([]byte(plannerAgents), uint32(4))
+	f.Add([]byte(shadowedMerge), uint32(3))
+	f.Add([]byte(nullAgent), uint32(4))
+	f.Fuzz(func(t *testing.T, input []byte, selector uint32) {
+		// An escaping panic fails the fuzz case and preserves its input.
+		got, err := Parse(input)
+		again, err2 := Parse(input)
+		if fmt.Sprint(err) != fmt.Sprint(err2) || !reflect.DeepEqual(got, again) {
+			t.Fatal("inconsistent parse results")
+		}
+		if err != nil {
+			if got != nil {
+				t.Fatal("error returned a partial config")
+			}
+			return
+		}
+		if got == nil {
+			t.Fatal("success returned nil")
+		}
+		if err := got.validateAndDefault(); err != nil || !reflect.DeepEqual(got, again) {
+			t.Fatalf("revalidation changed config or failed: %v", err)
+		}
+
+		var doc yaml.Node
+		if err := yaml.Unmarshal(input, &doc); err != nil {
+			t.Fatal(err)
+		}
+		type mapping struct {
+			node        *yaml.Node
+			namedAgents bool
+		}
+		var mappings []mapping
+		var visit func(*yaml.Node, string)
+		visit = func(n *yaml.Node, path string) {
+			if n.Kind == yaml.MappingNode {
+				mappings = append(mappings, mapping{n, path == "/planner/agents"})
+				for i := 0; i < len(n.Content); i += 2 {
+					key := n.Content[i]
+					if key.Kind == yaml.AliasNode {
+						key = key.Alias
+					}
+					if isMergeKey(n.Content[i]) {
+						visit(n.Content[i+1], path)
+						continue
+					}
+					var name string
+					if err := key.Decode(&name); err != nil {
+						t.Fatal(err)
+					}
+					visit(n.Content[i+1], path+"/"+name)
+				}
+				return
+			}
+			for _, child := range n.Content {
+				visit(child, path)
+			}
+		}
+		visit(&doc, "")
+		target := mappings[int(uint64(selector)%uint64(len(mappings)))]
+		m := target.node
+		original := m.Content
+		reject := func(key, value *yaml.Node) {
+			m.Content = append(original, key, value)
+			mutated, err := yaml.Marshal(&doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg, err := Parse(mutated); err == nil || cfg != nil {
+				t.Fatal("invalid mapping accepted")
+			}
+		}
+		if !target.namedAgents {
+			reject(&yaml.Node{Kind: yaml.ScalarNode, Value: "__unknown_field"}, &yaml.Node{Kind: yaml.ScalarNode, Value: "x"})
+		}
+		if len(original) > 0 {
+			reject(original[0], original[1])
+			const anchor = "fuzzDuplicateKey"
+			key := original[0]
+			if key.Kind == yaml.ScalarNode && key.Anchor == "" && !strings.Contains(string(input), anchor) {
+				key.Anchor = anchor
+				reject(&yaml.Node{Kind: yaml.AliasNode, Value: anchor, Alias: key}, original[1])
+			}
+		}
+	})
 }
