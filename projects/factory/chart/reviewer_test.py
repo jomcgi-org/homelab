@@ -1028,6 +1028,7 @@ def test_mandoline_prompt_rules_follow_review_image(repository: str) -> None:
             f"reviewer.harnessImage={image}",
             "reviewer.mandolineCallBudget=3",
             f"reviewer.modelChecks={str(bool(image)).lower()}",
+            f"reviewer.modelVerifierImage={_VERIFIER_IMAGE if image else ''}",
         ]
     )
     rules = (
@@ -1964,16 +1965,31 @@ def test_arbiter_config_fails_closed(overrides: list[str], message: str) -> None
         _render(overrides)
 
 
+_VERIFIER_IMAGE = "ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:" + "d" * 64
+
+
+def test_model_checks_require_the_model_verifier_image() -> None:
+    # The review Harness image has no python3; the sidecar never falls back to it.
+    with pytest.raises(
+        RuntimeError, match="reviewer.modelChecks requires reviewer.modelVerifierImage"
+    ):
+        _render(["reviewer.modelChecks=true", "reviewer.modelVerifierImage="])
+
+
 def test_model_checks_require_opt_in() -> None:
     off = _render(["reviewer.modelChecks=false"])
     assert "modelChecks" not in _config(off, "factory-reviewer")
-    enabled = _render(["reviewer.modelChecks=true"])
+    enabled = _render(
+        ["reviewer.modelChecks=true", f"reviewer.modelVerifierImage={_VERIFIER_IMAGE}"]
+    )
     assert _config(enabled, "factory-reviewer")["modelChecks"] is True
     containers = _in(enabled, "Deployment", "factory", "factory-reviewer")["spec"][
         "template"
     ]["spec"]["containers"]
     verifier = next(c for c in containers if c["name"] == "model-verifier")
+    assert verifier["image"] == _VERIFIER_IMAGE
     assert verifier["command"] == ["/usr/local/bin/model-server"]
+    assert verifier["securityContext"]["readOnlyRootFilesystem"] is True
     assert verifier["volumeMounts"] == [{"name": "model-work", "mountPath": "/tmp"}]
     # Explicit requests; a memory limit and no CPU limit (CPU requests policy).
     assert verifier["resources"] == {

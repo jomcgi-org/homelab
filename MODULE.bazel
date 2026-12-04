@@ -444,6 +444,16 @@ python.toolchain(
     ]
 ]
 
+# The same glibc CPython as the x86_64 toolchain above, as an image layer for
+# the reviewer's model-verifier (//projects/factory/harness/model). Keep the
+# URL and checksum equal to the toolchain override.
+http_file(
+    name = "factory_model_python",
+    downloaded_file_path = "cpython.tar.gz",
+    sha256 = "c0ccda275948c79996e46993c2c5476ff5cca606dee530f1dea712179131b348",
+    urls = ["https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.13.9+20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"],
+)
+
 pip.parse(
     hub_name = "pip",
     python_version = "3.13",

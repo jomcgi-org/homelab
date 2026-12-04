@@ -708,6 +708,10 @@
         "modelChecks": {
           "type": "boolean"
         },
+        "modelVerifierImage": {
+          "type": "string",
+          "pattern": "^(|[^\\s@]+@sha256:[0-9a-f]{64})$"
+        },
         "mandolineCallBudget": {
           "type": "integer",
           "minimum": 1
