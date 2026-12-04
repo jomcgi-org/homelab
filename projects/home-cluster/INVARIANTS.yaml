@@ -40,5 +40,5 @@ invariants:
   mechanism:
   - projects/home-cluster/nodes/pod-security.yaml
   - projects/home-cluster/nodes/k3s-config.yaml
-  test: //projects/home-cluster/nodes:pod_security_test
-  state: unproven
+  test: //projects/home-cluster/nodes:pod_security_baseline_test
+  state: live

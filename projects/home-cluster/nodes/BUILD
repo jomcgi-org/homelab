@@ -8,6 +8,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_ksm_off_test.py
+# gazelle:exclude pod_security_baseline_test.py
 # gazelle:exclude pod_security_test.py
 # The node installer executes this host helper outside Bazel.
 # gazelle:exclude factory-session-token.py
@@ -116,4 +117,17 @@ py_library(
         "scratch-observer.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+py_test(
+    name = "pod_security_baseline_test",
+    srcs = ["pod_security_baseline_test.py"],
+    data = [
+        "k3s-config.yaml",
+        "pod-security.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
