@@ -330,6 +330,7 @@ def test_website_is_turned_off_on_other_buckets(monkeypatch):
 def test_the_artifact_share_key_is_read_only(monkeypatch):
     granted = []
     monkeypatch.setattr(INIT, "LIFECYCLE", {})
+    monkeypatch.setattr(INIT, "RETIRED", {})
     monkeypatch.setattr(INIT, "wait_for_nodes", lambda: [])
     monkeypatch.setattr(INIT, "ensure_layout", lambda _: None)
     monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
@@ -1173,3 +1174,70 @@ def test_factory_drill_has_only_read_access():
     assert [grant for grant in INIT.GRANTS if grant[1] == "factory-db-drill"] == [
         ("factory-db-backups", "factory-db-drill", "factory-db-recovery-s3", "read")
     ]
+
+
+def test_retired_snapshot_prefixes_expire_after_six_hours():
+    # HOME-1696: only the coder and reviewer actor prefixes of the old bucket;
+    # golden tags and assets stay for a revert of #9373.
+    days, prefixes = INIT.RETIRED["ate-snapshots"]
+    assert days * 24 == 6
+    assert prefixes == [
+        "factory-r-homelab/atespaces/factory-r-homelab/actors/",
+        "factory-r-homelab-review/atespaces/factory-r-homelab-review/actors/",
+    ]
+    assert all("tags/" not in p for p in prefixes)
+
+
+def test_the_snapshot_garage_retires_nothing(monkeypatch):
+    snap = load_profile(monkeypatch, "snapshots")
+    assert snap.RETIRED == {}
+
+
+def test_bootstrap_sweeps_retired_prefixes_with_their_age(monkeypatch):
+    health = {"status": "healthy", "storageNodesUp": 3, "storageNodes": 3,
+              "partitionsAllOk": 256, "partitions": 256}
+    swept = []
+    monkeypatch.setattr(INIT, "LIFECYCLE", {})
+    monkeypatch.setattr(INIT, "garage", lambda method, endpoint, *a, **k: health)
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
+    monkeypatch.setattr(INIT, "restart_broken_node", lambda nodes: None)
+    monkeypatch.setattr(INIT, "ensure_layout", lambda nodes: None)
+    monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
+    monkeypatch.setattr(INIT, "ensure_website", lambda bucket_id, name: None)
+    monkeypatch.setattr(INIT, "discover_grants", lambda: [])
+    monkeypatch.setattr(INIT, "ensure_grant", lambda *a: None)
+    monkeypatch.setattr(INIT, "heal_orphan_block_refs", lambda now=None: [])
+    monkeypatch.setattr(INIT, "sweep", lambda bid, name, days, prefixes, deadline: swept.append((bid, name, days, prefixes)))
+    INIT.bootstrap()
+    assert swept == [("id-ate-snapshots", "ate-snapshots", 0.25, INIT.RETIRED["ate-snapshots"][1])]
+
+
+def test_a_six_hour_age_expires_an_old_snapshot_and_keeps_a_new_one(monkeypatch):
+    import datetime
+
+    now = datetime.datetime(2026, 12, 4, 21, 0, tzinfo=datetime.timezone.utc)
+    listing = (
+        b'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        b"<Contents><Key>factory-r-homelab/atespaces/factory-r-homelab/actors/a/old</Key>"
+        b"<LastModified>2026-12-04T14:00:00.000Z</LastModified></Contents>"
+        b"<Contents><Key>factory-r-homelab/atespaces/factory-r-homelab/actors/b/new</Key>"
+        b"<LastModified>2026-12-04T20:00:00.000Z</LastModified></Contents>"
+        b"<IsTruncated>false</IsTruncated></ListBucketResult>"
+    )
+    calls = []
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        calls.append((method, path))
+        if method == "GET":
+            return 200, {}, listing
+        if method == "HEAD":
+            return 200, {}, b""
+        return 204, {}, b""
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    deleted, skipped, complete = INIT.expire_by_receipt(
+        "ate-snapshots", 6 / 24, ["factory-r-homelab/atespaces/factory-r-homelab/actors/"], "k", "s", now=now
+    )
+    assert (deleted, skipped, complete) == (1, 0, True)
+    assert ("DELETE", "/ate-snapshots/factory-r-homelab/atespaces/factory-r-homelab/actors/a/old") in calls
+    assert not [c for c in calls if c[0] == "DELETE" and c[1].endswith("/new")]

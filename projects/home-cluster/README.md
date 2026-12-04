@@ -801,9 +801,12 @@ ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
    suspended sessions start again. It writes `cutover/copy-done` in the new
    bucket when it is done, and later syncs copy nothing. If the copy fails,
    the sync fails and Substrate stays on the two-copy Garage.
-3. After two days without restore errors, open a PR that removes the copy
-   Job and adds a 1-day expiry for `ate-snapshots` in the two-copy Garage.
-   A later PR removes that bucket and its grant. No step deletes objects by
+3. In the two-copy Garage, garage-init deletes the coder and reviewer
+   actor snapshots (`RETIRED` in `garage_init.py`) 6 hours after their
+   upload, within its sweep budget on each run. Golden tags and assets
+   stay, so the rollback below still works (Joe, 2026-12-04, HOME-1696).
+   After two days without restore errors, a PR removes the copy Job; a
+   later PR removes that bucket and its grant. No step deletes objects by
    hand.
 
 #### Rollback

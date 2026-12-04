@@ -244,7 +244,24 @@ PROFILES = {
         # Snapshot objects are never rewritten, so their upload time is
         # their age, and the rule alone expires them.
         "SWEEP": False,
+        # These are the live snapshots: nothing here is retired.
+        "RETIRED": {},
     },
+}
+
+
+# Prefixes whose objects moved to another store and expire here after a
+# short age. #9373 (2026-12-04 00:19Z) moved Substrate's actor snapshots to
+# the one-copy Garage, and nothing reads them here any more. Joe chose 6
+# hours on 2026-12-04 (HOME-1696). Only the coder and reviewer actor
+# prefixes: the golden tags and assets stay, so reverting #9373 still finds
+# them. A Garage lifecycle rule counts whole days, so the sweep below does
+# this, within the same time budget. Maps bucket -> (age in days, prefixes).
+RETIRED = {
+    "ate-snapshots": (
+        6 / 24,
+        [f"{ns}/atespaces/{ns}/actors/" for ns in SNAPSHOT_BINDINGS],
+    ),
 }
 
 
@@ -946,6 +963,17 @@ def bootstrap():
         except (Exception, SystemExit) as e:
             print(f"ERROR: expiry sweep {name}: {e}")
             failed.append(f"expiry sweep {name}")
+    # Retired prefixes get their own budget, so a long backlog there never
+    # starves the consumer expiry above.
+    deadline = time.monotonic() + SWEEP_BUDGET
+    for name, (days, prefixes) in sorted(RETIRED.items()):
+        try:
+            if name not in ids:
+                continue  # not one of this Garage's buckets
+            sweep(ids[name], name, days, prefixes, deadline)
+        except (Exception, SystemExit) as e:
+            print(f"ERROR: retired sweep {name}: {e}")
+            failed.append(f"retired sweep {name}")
     try:
         heal_orphan_block_refs()
     except (Exception, SystemExit) as e:
