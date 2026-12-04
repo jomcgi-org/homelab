@@ -1,9 +1,10 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
-import { TextInput } from "@astryxdesign/core/TextInput";
+import { Field } from "@astryxdesign/core/Field";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -64,6 +65,7 @@ const places = [
 ];
 
 export function HikesPlanner() {
+  const plannerId = useId();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -299,20 +301,16 @@ export function HikesPlanner() {
         <Collapsible defaultIsOpen={false} trigger="Limits">
           <div className="hikes-limits">
             {LIMITS.map(([key, label, step]) => (
-              <TextInput
-                key={key}
-                label={label}
-                ref={(input) => {
-                  // TextInput exposes the native field and reports each edit as a string.
-                  if (input) {
-                    input.type = "number";
-                    input.min = "0";
-                    input.step = step;
-                  }
-                }}
-                value={filters[key]}
-                onChange={(value) => set(key, value)}
-              />
+              <Field key={key} label={label} inputID={`${plannerId}-${key}`}>
+                <input
+                  id={`${plannerId}-${key}`}
+                  type="number"
+                  min={0}
+                  step={step}
+                  value={filters[key]}
+                  onChange={(event) => set(key, event.currentTarget.value)}
+                />
+              </Field>
             ))}
           </div>
         </Collapsible>
