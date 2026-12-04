@@ -4,12 +4,24 @@
 import json
 import subprocess
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
+
+checker_slot = Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
+        if not checker_slot.acquire(blocking=False):
+            self.send_error(503, "Checker busy")
+            return
+        try:
+            self.verify()
+        finally:
+            checker_slot.release()
+
+    def verify(self):
         try:
             length = int(self.headers["Content-Length"])
             if not 0 < length <= 4 << 20:
@@ -44,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-server = HTTPServer(
+server = ThreadingHTTPServer(
     ("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 8097), Handler
 )
 print(server.server_port, flush=True)

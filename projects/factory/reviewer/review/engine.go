@@ -5048,13 +5048,9 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		resp, err := requestModelCheck(ctx, &client, endpoint, payload)
 		if err != nil {
 			return err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return errors.New("checker unavailable")
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
 		resp.Body.Close()
@@ -5064,4 +5060,32 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 		}
 	}
 	return nil
+}
+
+// Busy replies have no checker process. Retry admission for up to one large
+// run, giving each admitted request its own full execution deadline.
+func requestModelCheck(ctx context.Context, client *http.Client, endpoint string, payload []byte) (*http.Response, error) {
+	until := time.Now().Add(1225 * time.Second)
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, errors.New("checker unavailable")
+		}
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			return resp, nil
+		}
+		resp.Body.Close()
+		if time.Until(until) < time.Second {
+			return nil, errors.New("checker admission timed out")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
