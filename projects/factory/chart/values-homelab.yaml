@@ -713,6 +713,27 @@ connector:
         Verify the cited finding on the current code. Make the smallest
         change that removes the cause, validate it, and keep every
         invariant and its proof.
+    - name: state-machines
+      namespace: homelab:invariants
+      ceiling: delegate
+      perRun: 2
+      cooldown: 336h
+      minInterval: 160h
+      cron: "0 3 * * 4"
+      prompt: >-
+        Pin main to a commit and cite its SHA. Read projects/factory/connector/specs/README.md,
+        TestWriterModelReplay in projects/factory/connector/dispatch/writer_replay_test.go,
+        and recent connector changes through that commit. Propose at most two items.
+        Cite a TLC trace, a replay trace or an exact coverage gap for each. Use
+        invariant:<subsystem>:<invariant-id>:<cause> as its fingerprint.
+        A model proof is not an implementation proof. Read CI results. Only
+        the isolated runner may execute the 20-minute large bound. Use no
+        production execution tools.
+      issueTitle: Add a state-machine regression the analyst found
+      instructions: >-
+        Reproduce the cited trace or coverage gap in a TLC config or
+        TestWriterModelReplay first. Then fix the cause or add the model
+        invariant and keep the reproducer in CI.
     # The planner's smoke run (HOME-40 "Done when"). `cron` fires once a
     # year, 14:00 UTC on 26 November; remove the entry after the smoke
     # passes. Its ceiling is backlog, so a proposal becomes a Backlog issue

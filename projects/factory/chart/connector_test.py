@@ -206,6 +206,7 @@ def test_deploy_values_turn_the_connector_on() -> None:
         "documentation-drift": "delegate",
         "delivery-metrics": "delegate",
         "fable": "delegate",
+        "state-machines": "delegate",
         "smoke": "backlog",
     }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
