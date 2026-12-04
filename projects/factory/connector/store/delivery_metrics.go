@@ -33,6 +33,7 @@ type DeliveryMetrics struct {
 // MetricsWindow holds the PRs merged in [From, To).
 type MetricsWindow struct {
 	Sent              *float64           `json:"sent_attempt_slot_hours"`
+	OverCapacity      *float64           `json:"over_capacity_slot_hours"`
 	Busy              *float64           `json:"busy_slot_hours"`
 	Held              map[string]float64 `json:"held_slot_hours_by_reason"`
 	Idle              *float64           `json:"idle_slot_hours"`
@@ -143,7 +144,7 @@ var metricsDefinitions = map[string]string{
 	"stopped":              "work items now stopped whose last update is in the window",
 	"coder_tokens":         "sum of non-reviewer run totals per merged item; cached input is part of input",
 	"reviewer_tokens":      "sum of reviewer run totals per merged item",
-	"coder_slots":          "Configured coder pools. Busy counts dispatcher occupancy from claim through release. Sent-attempt slot-hours are the portion of busy time covered by at least one sent attempt on the occupying run. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before capacity and hold history.",
+	"coder_slots":          "Configured coder pools. Busy counts occupied slots up to configured capacity. Over-capacity hours count excess occupied slots. Both measure claim through release. Sent-attempt hours count occupied time covered by a sent attempt, including excess occupancy. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before capacity and hold history.",
 	"at_cap":               "open items in review at the review-round or rebase-round cap",
 }
 
@@ -545,7 +546,7 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 		if !covered || len(periods) == 0 || !periods[0].from.Equal(w.From) {
 			continue
 		}
-		w.Sent, w.Busy, w.Idle, w.Held = ptr(0), ptr(0), ptr(0), map[string]float64{}
+		w.Sent, w.Busy, w.OverCapacity, w.Idle, w.Held = ptr(0), ptr(0), ptr(0), ptr(0), map[string]float64{}
 		for _, p := range periods {
 			for agent, capacity := range p.pools {
 				if err := s.slotWindow(ctx, agent, capacity, w, p.from, p.to); err != nil {
@@ -594,7 +595,8 @@ func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *M
 		}
 		hours := at.Sub(prev).Hours()
 		*w.Sent += hours * float64(sent)
-		*w.Busy += hours * float64(busy)
+		*w.Busy += hours * float64(min(capacity, busy))
+		*w.OverCapacity += hours * float64(max(0, busy-capacity))
 		if w.Idle != nil && hours > 0 {
 			spare := max(0, capacity-busy)
 			*w.Idle += hours * float64(max(0, spare-held))
