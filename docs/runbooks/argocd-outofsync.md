@@ -151,15 +151,12 @@ git push
 
 ## Healer activation and rollback
 
-On a release runner with Git and Docker Buildx, run
-`projects/home-cluster/platform/argocd/build-healer-server.sh` at the merged commit.
-The build applies the pinned server patch and runs its endpoint tests. Push the
-printed tag with `docker push` and record the registry digest. Then pin `argo-cd.server.image.repository` to `ghcr.io/jomcgi-org/homelab/argocd-factory` and its tag to the published digest-qualified tag. Wait until all server pods run that image, then set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"`. After the account reconciles, provision an API token for `sync-healer`
+Keep the healer disabled until release CI has passed the patched endpoint tests and published both server and worker digests. Pin `argo-cd.server.image.repository` to `ghcr.io/jomcgi-org/homelab/argocd-factory` and its tag to the published digest-qualified tag. Wait until all server pods run that digest. Verify the argocd-sync-healer admission policy and Deny binding, the get and sync grants for default/grafana and default/sync-healer-test, and the worker network policies. Then set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"`. After the account reconciles, provision an API token for `sync-healer`
 in the `argocd` namespace Secret `sync-healer`, key `token`. Set the factory
 overlay's `healerImage` to the published healer image pinned by digest. Check
 `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds` before planting a
-stuck sync in the disposable default-project Application named `sync-healer-test`. Record its revision, the attempt
-counter, the recovered outcome, and its final sync and health status.
+stuck sync in the disposable default-project Application named `sync-healer-test` with a branch-tracking source and an apply-strategy sync (hook-capable operations escalate). Record its revision, the attempt
+counter before and after restarting the worker, the recovered outcome, and its final sync and health status.
 
 Before reverting the server image, clear `healerImage`, disable the account and verify its token is rejected. A firing stuck alert then pages
 through ArgoCDHealFailed. The StatefulSet retains its budget PVC across
