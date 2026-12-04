@@ -1,6 +1,24 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 
+from grimoire.admission import router as admission_router
 from grimoire.router_public import router
 
 app = FastAPI(openapi_url=None)
 app.include_router(router)
+app.include_router(admission_router)
+
+
+@app.middleware("http")
+async def private_cache(request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.exception_handler(Exception)
+async def server_error(request, exc):
+    return Response(
+        "Internal Server Error",
+        status_code=500,
+        headers={"Cache-Control": "private, no-store"},
+    )

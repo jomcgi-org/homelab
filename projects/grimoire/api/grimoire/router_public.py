@@ -7,11 +7,16 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
+from grimoire.admission import require_admission
 from grimoire.db import get_session
 from grimoire import explore, library, public
 from grimoire.models import EntityType, KnowledgeChunk
 
-router = APIRouter(prefix="/api/grimoire", tags=["grimoire-public"])
+router = APIRouter(
+    prefix="/api/grimoire",
+    tags=["grimoire-public"],
+    dependencies=[Depends(require_admission)],
+)
 
 
 # --- Library / corpus (book + section reads, corpus-global) --------------
