@@ -2750,6 +2750,7 @@ func (v *env) idleComments() []string {
 // head's checks still running.
 func (v *env) idleRound() {
 	v.t.Helper()
+	// delivered reads the last accepted task. A tick can return before acceptance.
 	v.finishAdmission = true
 	v.delivered()
 	v.gh.check("sha-1", "test", 100, "")

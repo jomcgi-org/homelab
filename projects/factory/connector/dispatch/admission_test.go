@@ -739,6 +739,8 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 			return ctx.Err()
 		}
 	}
+	// Time remaining at callback entry includes scheduler delay. Compare the
+	// absolute deadlines against the times at which the reads became possible.
 	var firstDeadline time.Time
 	earliest := time.Now().Add(v.cfg.AdmissionReadTimeout)
 	v.tick(v.e)
