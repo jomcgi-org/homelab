@@ -11,6 +11,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
+	"github.com/jomcgi/homelab/projects/factory/reviewer/review"
 )
 
 var faults = [...]string{"lost_reply", "worker_death", "suspend_wedge", "quota_hang", "tracker_rate_limit", "dropped_pr_webhook"}
@@ -135,4 +136,165 @@ func simulateDispatch(t *testing.T, seed int, fault string, mutant bool, sample 
 func ownedHold(v *env) bool {
 	w := v.work(101)
 	return w.State == store.WorkBlocked && w.BlockedClass != ""
+}
+
+// Each seed starts at admission. A model report and the checkpoint recovered
+// from the previous check feed the same assessment used by the reviewer.
+func TestSeededReviewDelivery(t *testing.T) {
+	for seed, fault := range []string{"round_cap", "stale_approval", "failed_batch", "stop_queued"} {
+		t.Run(fmt.Sprintf("seed_%d_%s", seed, fault), func(t *testing.T) {
+			if err := simulateReview(t, seed, fault, false); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSeededReviewCarriedFindingMutant(t *testing.T) {
+	const seed = 17
+	if err := simulateReview(t, seed, "fix", false); err != nil {
+		t.Fatal(err)
+	}
+	first := simulateReview(t, seed, "fix", true)
+	if first == nil {
+		t.Fatal("a permanently carried finding escaped the terminal-state bound")
+	}
+	replay := simulateReview(t, seed, "fix", true)
+	if replay == nil || first.Error() != replay.Error() {
+		t.Fatalf("seed %d: first failure %v, replay %v", seed, first, replay)
+	}
+}
+
+func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
+	t.Helper()
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.DeferAtReviewCap = fault == "round_cap"
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	rng := rand.New(rand.NewSource(int64(seed)))
+	head := "sha-1"
+	finding := review.Finding{ID: "main.go:correctness", Title: "Missing check", Severity: review.SeverityMedium, Path: "main.go", Line: 1}
+	var prior []review.Finding
+	var trace []string
+	if fault == "failed_batch" {
+		// A second, independently queued PR shares the first synthetic head.
+		v.gh.push("peer", "peer-sha", "fix(test): independent change")
+		peer, err := v.gh.CreatePullRequest(v.ctx, "example-org/homelab", github.NewPullRequest{Head: "peer", Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.gh.EnqueuePullRequest(v.ctx, peer.HeadRepo, peer.NodeID, peer.HeadSHA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batchFailed := false
+	capObserved := false
+	for step := range 10 {
+		report := review.Report{Summary: "Scripted review"}
+		if step == 0 || fault == "round_cap" {
+			report.Findings = []review.Finding{finding}
+		} else {
+			report.Previous = []review.Previous{{ID: finding.ID, Status: review.StatusFixed, Note: "Checked on the new head."}}
+		}
+		a := review.Assess(&report, prior)
+		if mutant && len(a.Fixed) > 0 {
+			// Mutate the reconciliation result, keeping resolved blockers.
+			for _, f := range a.Fixed {
+				a.Blocking = append(a.Blocking, review.Blocked{Finding: f, Carried: true})
+			}
+			a.Fixed = nil
+			a.Conclusion = review.ConclusionFailure
+		}
+		if github.HasReviewCapMarker(v.gh.PRs()[0].body) {
+			capObserved = true
+			a.AtCap()
+		}
+		out := review.Render(a, &report, nil, "")
+		st, ok := review.LoadState(out.Output.Text)
+		if !ok {
+			t.Fatal("review checkpoint unreadable")
+		}
+		prior = st.Previous()
+		v.gh.check(head, "test", 100, "success")
+		if fault == "stale_approval" && step == 1 {
+			b := &review.Binding{HumanApprovers: []string{"owner"}}
+			approval := github.PullRequestReview{Author: "owner", State: "APPROVED", CommitSHA: "sha-1"}
+			gate := &review.Gate{Paths: []string{"main.go"}}
+			checkGate := func() review.Outcome {
+				gate.Approver = review.ApprovedBy(b, []github.PullRequestReview{approval}, head, time.Time{}, nil, nil)
+				assessment := a
+				gate.Apply(b, "coder", &assessment)
+				if len(assessment.Blocking) > 0 {
+					assessment.Conclusion = review.ConclusionFailure
+				}
+				return review.Render(assessment, &report, gate, "")
+			}
+			held := checkGate()
+			v.gh.check(head, "semgrep-review", 200, held.Conclusion)
+			v.gh.summarize(head, "semgrep-review", held.Output.Summary)
+			v.poll()
+			if v.gh.queued(1) || len(v.rounds()) != 1 {
+				t.Fatal("stale approval escaped the human hold")
+			}
+			approval.CommitSHA = head
+			out = checkGate()
+		}
+		v.gh.check(head, "semgrep-review", 200, out.Conclusion)
+		v.gh.summarize(head, "semgrep-review", out.Output.Summary)
+		v.poll()
+		trace = append(trace, fmt.Sprintf("%s/%s/%s", head, out.Conclusion, v.work(101).State))
+		if v.gh.queued(1) {
+			group := "batch-" + head
+			var batch []int
+			for _, pr := range v.gh.PRs() {
+				if v.gh.queued(pr.pr.Number) {
+					batch = append(batch, pr.pr.Number)
+					v.gh.mergeGroup(pr.pr.Number, group)
+				}
+			}
+			v.poll()
+			switch {
+			case fault == "failed_batch" && !batchFailed:
+				v.gh.check(group, "test", 100, "failure")
+				if len(batch) != 2 {
+					t.Fatalf("failed group members = %v, want both PRs", batch)
+				}
+				for _, pr := range batch {
+					v.gh.eject(pr)
+				}
+				batchFailed = true
+				v.poll()
+			case fault == "stop_queued":
+				v.its.moveTo(101, 4, "")
+				v.poll()
+				if v.work(101).State != store.WorkStopped || v.gh.queued(1) || len(v.gh.Dequeues()) != 1 {
+					t.Fatal("stopped item retained queue membership")
+				}
+				return nil
+			default:
+				v.gh.green(group)
+				for _, pr := range batch {
+					v.gh.merge(pr, group)
+				}
+				v.poll()
+				if v.work(101).State != store.WorkDone || (fault == "round_cap" && !capObserved) {
+					t.Fatalf("unexpected merge outcome: %v", trace)
+				}
+				return nil
+			}
+		}
+		if v.work(101).State == store.WorkActive {
+			rounds := v.rounds()
+			if len(rounds) == 0 || rounds[0].State == store.RunClosed {
+				return fmt.Errorf("seed %d waiting on a closed or absent run: %v", seed, trace)
+			}
+			head = fmt.Sprintf("sha-%d-%d", step+2, rng.Intn(10000))
+			v.gh.push("factory/HL-7", head, "fix(test): revise")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+		}
+	}
+	return fmt.Errorf("seed %d ended without merge, refusal or owned hold: %v", seed, trace)
 }
