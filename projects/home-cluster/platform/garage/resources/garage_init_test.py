@@ -1194,8 +1194,13 @@ def test_the_snapshot_garage_retires_nothing(monkeypatch):
 
 
 def test_bootstrap_sweeps_retired_prefixes_with_their_age(monkeypatch):
-    health = {"status": "healthy", "storageNodesUp": 3, "storageNodes": 3,
-              "partitionsAllOk": 256, "partitions": 256}
+    health = {
+        "status": "healthy",
+        "storageNodesUp": 3,
+        "storageNodes": 3,
+        "partitionsAllOk": 256,
+        "partitions": 256,
+    }
     swept = []
     monkeypatch.setattr(INIT, "LIFECYCLE", {})
     monkeypatch.setattr(INIT, "garage", lambda method, endpoint, *a, **k: health)
@@ -1207,9 +1212,17 @@ def test_bootstrap_sweeps_retired_prefixes_with_their_age(monkeypatch):
     monkeypatch.setattr(INIT, "discover_grants", lambda: [])
     monkeypatch.setattr(INIT, "ensure_grant", lambda *a: None)
     monkeypatch.setattr(INIT, "heal_orphan_block_refs", lambda now=None: [])
-    monkeypatch.setattr(INIT, "sweep", lambda bid, name, days, prefixes, deadline: swept.append((bid, name, days, prefixes)))
+    monkeypatch.setattr(
+        INIT,
+        "sweep",
+        lambda bid, name, days, prefixes, deadline: swept.append(
+            (bid, name, days, prefixes)
+        ),
+    )
     INIT.bootstrap()
-    assert swept == [("id-ate-snapshots", "ate-snapshots", 0.25, INIT.RETIRED["ate-snapshots"][1])]
+    assert swept == [
+        ("id-ate-snapshots", "ate-snapshots", 0.25, INIT.RETIRED["ate-snapshots"][1])
+    ]
 
 
 def test_a_six_hour_age_expires_an_old_snapshot_and_keeps_a_new_one(monkeypatch):
@@ -1236,8 +1249,16 @@ def test_a_six_hour_age_expires_an_old_snapshot_and_keeps_a_new_one(monkeypatch)
 
     monkeypatch.setattr(INIT, "s3", s3)
     deleted, skipped, complete = INIT.expire_by_receipt(
-        "ate-snapshots", 6 / 24, ["factory-r-homelab/atespaces/factory-r-homelab/actors/"], "k", "s", now=now
+        "ate-snapshots",
+        6 / 24,
+        ["factory-r-homelab/atespaces/factory-r-homelab/actors/"],
+        "k",
+        "s",
+        now=now,
     )
     assert (deleted, skipped, complete) == (1, 0, True)
-    assert ("DELETE", "/ate-snapshots/factory-r-homelab/atespaces/factory-r-homelab/actors/a/old") in calls
+    assert (
+        "DELETE",
+        "/ate-snapshots/factory-r-homelab/atespaces/factory-r-homelab/actors/a/old",
+    ) in calls
     assert not [c for c in calls if c[0] == "DELETE" and c[1].endswith("/new")]
