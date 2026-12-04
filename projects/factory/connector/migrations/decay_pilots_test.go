@@ -63,7 +63,7 @@ func TestDecayPilotsMigration(t *testing.T) {
 	}
 }
 
-func TestDeliveryMetricsUpgradeKeepsDecayDisabled(t *testing.T) {
+func TestDeliveryMetricsDecayMigration(t *testing.T) {
 	db, err := sql.Open("postgres", pgtest.NewDB(t))
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,11 @@ func TestDeliveryMetricsUpgradeKeepsDecayDisabled(t *testing.T) {
 	if _, err := db.Exec(`
 		INSERT INTO planner_schedule(name, namespace, ceiling, min_interval, cooldown, per_run, low_yield, decay_enabled)
 		VALUES ('delivery-metrics', 'homelab:metrics', 'delegate', interval '1 hour', interval '1 day', 1, 4, false);
-		DELETE FROM schema_migrations WHERE version IN ('HOME-1176_planner_decay_pilots', 'HOME-1183_delivery_metrics_decay')`); err != nil {
+		DROP FUNCTION admit_planner_run_with_decay(text, text);
+		DROP FUNCTION planner_breaker_open(planner_schedule);
+		DROP FUNCTION reset_planner_breaker(text);
+		ALTER TABLE planner_schedule DROP COLUMN decay_enabled;
+		DELETE FROM schema_migrations WHERE version IN ('HOME-993_planner_decay', 'HOME-1183_delivery_metrics_decay')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrations.Apply(context.Background(), db); err != nil {
@@ -83,7 +87,7 @@ func TestDeliveryMetricsUpgradeKeepsDecayDisabled(t *testing.T) {
 	if err := db.QueryRow(`SELECT decay_enabled, low_yield FROM planner_schedule WHERE name = 'delivery-metrics'`).Scan(&decay, &streak); err != nil {
 		t.Fatal(err)
 	}
-	if decay || streak != 4 {
+	if !decay || streak != 4 {
 		t.Fatalf("after upgrade: decay = %v, streak = %d", decay, streak)
 	}
 }

@@ -25,7 +25,17 @@ func Versions() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(entries)
+	// HOME-1183 updates the column created by HOME-993. Keep the lexical
+	// order of all other migrations, including on a pre-decay database.
+	orderKey := func(name string) string {
+		if name == "HOME-1183_delivery_metrics_decay.sql" {
+			return "HOME-993_planner_decay.sql/1"
+		}
+		return name
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return orderKey(entries[i]) < orderKey(entries[j])
+	})
 	versions := make([]string, 0, len(entries))
 	for _, e := range entries {
 		versions = append(versions, strings.TrimSuffix(e, ".sql"))

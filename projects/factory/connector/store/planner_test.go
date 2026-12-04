@@ -135,7 +135,7 @@ func TestPlannerScheduleCapsAreIndependent(t *testing.T) {
 	}
 }
 
-func TestDeliveryMetricsFirstSyncKeepsDecayDisabled(t *testing.T) {
+func TestDeliveryMetricsFirstSyncEnablesDecay(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()
 	w, err := st.TryAcquireWriter(ctx, "test")
@@ -151,7 +151,7 @@ func TestDeliveryMetricsFirstSyncKeepsDecayDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	var decay bool
-	if err := st.DB.QueryRow(`SELECT decay_enabled FROM planner_schedule WHERE name = 'delivery-metrics'`).Scan(&decay); err != nil || decay {
+	if err := st.DB.QueryRow(`SELECT decay_enabled FROM planner_schedule WHERE name = 'delivery-metrics'`).Scan(&decay); err != nil || !decay {
 		t.Fatalf("first sync: decay = %v, err = %v", decay, err)
 	}
 }
