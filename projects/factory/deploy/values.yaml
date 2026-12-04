@@ -65,6 +65,8 @@ broker:
   claude:
     enabled: true
     modelAllowlist:
+      actor/storyboard-agent/session-*:
+        - claude-sonnet-5-5
       actor/discord-explorer/session-*:
         - claude-opus-5-5
       # The weekly INTSEC audit (intsecAudit, HOME-235): Mythos for this
@@ -99,7 +101,7 @@ kagent:
   # Agents and the controller's watch: kagent's own namespace plus each
   # repository binding's.
   rbac:
-    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe, factory-intsec, factory-fable, factory-arbiter]
+    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe, factory-intsec, factory-fable, factory-arbiter, storyboard-agent]
   # The controller's metrics for Prometheus
   # (projects/home-cluster/platform/prometheus): HTTPS on 8443, admitting a token
   # whose subject may GET /metrics.

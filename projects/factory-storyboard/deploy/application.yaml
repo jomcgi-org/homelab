@@ -16,6 +16,10 @@ spec:
     helm:
       releaseName: factory-storyboard
       valuesObject:
+        narrative:
+          enabled: false
+          snapshotLocation: s3://ate-snapshots/storyboard-agent/
+          relayURL: http://factory-broker.factory.svc.cluster.local/anthropic
         factory-library:
           namespacePolicy:
             enabled: false # This release shares the platform namespace.
