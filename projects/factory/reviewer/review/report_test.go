@@ -1669,13 +1669,13 @@ func TestLargeModelTraceReferencesTaskEvidence(t *testing.T) {
 		fmt.Fprintf(&text, "%x", sha256.Sum256([]byte(fmt.Sprint(i))))
 	}
 	raw, _ := json.Marshal(text.String())
-	run := modelRun{Head: shaA, Mode: "check", Config: "pool_sweep.cfg", Status: "violation", Trace: base64.StdEncoding.EncodeToString(raw)}
+	run := modelRun{Head: shaA, Mode: "conform", Input: "-observed.jsonl", Config: "pool_sweep.cfg", Status: "violation", Trace: base64.StdEncoding.EncodeToString(raw)}
 	r := Report{ModelRuns: []modelRun{run}}
 	if err := r.applyModelRuns(shaA, nil); err != nil {
 		t.Fatal(err)
 	}
 	f := r.Findings[0]
-	if len(f.Detail) > maxDetail || !strings.Contains(f.Detail, fmt.Sprintf("%x", sha256.Sum256(raw))) || !strings.Contains(f.Detail, "--config pool_sweep.cfg") || r.ModelRuns[0].Trace != run.Trace {
+	if len(f.Detail) > maxDetail || !strings.Contains(f.Detail, fmt.Sprintf("%x", sha256.Sum256(raw))) || !strings.Contains(f.Detail, "--config pool_sweep.cfg --trace=-observed.jsonl") || r.ModelRuns[0].Trace != run.Trace {
 		t.Fatal(f)
 	}
 }

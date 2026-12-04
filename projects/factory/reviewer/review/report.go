@@ -2203,7 +2203,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 			}
 			replay := fmt.Sprintf("factory-model %s %s --config %s", head, run.Mode, run.Config)
 			if run.Input != "" {
-				replay += " --trace " + run.Input
+				replay += " --trace=" + run.Input
 			}
 			m := modelForConfig(run.Config)
 			path := m.dir + m.name + ".tla"
