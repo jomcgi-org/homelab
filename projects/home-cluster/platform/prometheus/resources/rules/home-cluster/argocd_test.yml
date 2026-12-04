@@ -144,17 +144,19 @@ tests:
   # Before activation, while polling, and after rollback.
   - interval: 1m
     input_series:
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",name="test",phase="Running"}'
+        values: "1x65"
       - series: 'up{job="sync-healer"}'
-        values: "0 1 0"
+        values: "0x60 1 0"
       - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
-        values: "_ 60 60"
+        values: "_x61 3660 3660"
     promql_expr_test:
-      - expr: 'count(ALERTS{alertname="ArgoCDHealerReady"}) or vector(0)'
-        eval_time: 0m
-        exp_samples: [{ labels: "{}", value: 0 }]
-      - expr: 'count(ALERTS{alertname="ArgoCDHealerReady"}) or vector(0)'
-        eval_time: 1m
+      - expr: 'count(ALERTS{alertname="ArgoCDHealFailed"}) or vector(0)'
+        eval_time: 60m
         exp_samples: [{ labels: "{}", value: 1 }]
-      - expr: 'count(ALERTS{alertname="ArgoCDHealerReady"}) or vector(0)'
-        eval_time: 2m
+      - expr: 'count(ALERTS{alertname="ArgoCDHealFailed"}) or vector(0)'
+        eval_time: 61m
         exp_samples: [{ labels: "{}", value: 0 }]
+      - expr: 'count(ALERTS{alertname="ArgoCDHealFailed"}) or vector(0)'
+        eval_time: 62m
+        exp_samples: [{ labels: "{}", value: 1 }]

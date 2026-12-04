@@ -162,3 +162,24 @@ def test_healer_permissions(resources):
         ("p", "sync-healer", "applications", verb, "*/*", "allow")
         for verb in ("get", "sync")
     }
+
+
+def test_healer_operation_admission_precedes_activation(resources):
+    name = "argocd-sync-healer"
+    policy = resources["ValidatingAdmissionPolicy", name]
+    binding = resources["ValidatingAdmissionPolicyBinding", name]
+    assert policy["spec"]["failurePolicy"] == "Fail"
+    assert binding["spec"] == {"policyName": name, "validationActions": ["Deny"]}
+    for resource in (policy, binding):
+        assert (
+            int(resource["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < 0
+        )
+    checks = [rule["expression"] for rule in policy["spec"]["validations"]]
+    assert "oldObject.metadata.resourceVersion" in checks[0]
+    assert (
+        "object.operation.sync.revisions == oldObject.status.sync.revisions"
+        in checks[1]
+    )
+    assert (
+        "object.operation.sync.revision == oldObject.status.sync.revision" in checks[1]
+    )
