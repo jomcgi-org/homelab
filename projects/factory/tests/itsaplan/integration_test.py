@@ -226,7 +226,14 @@ def test_upstream_factory_contracts(tmp_path):
                 "--single-transaction",
                 "--set=ON_ERROR_STOP=1",
             ]
-            for migration in sorted((connector / "migrations").glob("*.sql")):
+            migration_dir = connector / "migrations"
+            migrations = sorted(migration_dir.glob("*.sql"))
+            # Match migrations.Versions: HOME-1183 updates a HOME-993 column.
+            enable_decay = migration_dir / "HOME-1183_delivery_metrics_decay.sql"
+            migrations.remove(enable_decay)
+            prerequisite = migration_dir / "HOME-993_planner_decay.sql"
+            migrations.insert(migrations.index(prerequisite) + 1, enable_decay)
+            for migration in migrations:
                 if migration.name == "20261119110000_delivery_outcomes.sql":
                     fixtures = Path(__file__).parent
                     migration_args.extend(

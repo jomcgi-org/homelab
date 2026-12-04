@@ -134,3 +134,24 @@ func TestPlannerScheduleCapsAreIndependent(t *testing.T) {
 		t.Fatalf("caps unset = %v, %v", unset, err)
 	}
 }
+
+func TestDeliveryMetricsFirstSyncEnablesDecay(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	w, err := st.TryAcquireWriter(ctx, "test")
+	if err != nil || w == nil {
+		t.Fatalf("acquire writer = %v, %v", w, err)
+	}
+	defer w.Release()
+	schedule := planner.Schedule{
+		Name: "delivery-metrics", Namespace: "homelab:metrics", Ceiling: "delegate",
+		MinInterval: time.Hour, Cooldown: 24 * time.Hour, PerRun: 1,
+	}
+	if err := w.SyncPlannerSchedules(ctx, []planner.Schedule{schedule}); err != nil {
+		t.Fatal(err)
+	}
+	var decay bool
+	if err := st.DB.QueryRow(`SELECT decay_enabled FROM planner_schedule WHERE name = 'delivery-metrics'`).Scan(&decay); err != nil || !decay {
+		t.Fatalf("first sync: decay = %v, err = %v", decay, err)
+	}
+}
