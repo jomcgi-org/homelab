@@ -1802,7 +1802,7 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 				// A continuation gets one RevertSession and one more
 				// refusal budget before it fails (HOME-141).
 				if a.Reverted || a.Kind != "continuation" || a.ContextID == "" || e.sessions == nil {
-					return e.engineeringFailure(ctx, r, wi, a, "kagent definitively refused every send")
+					return e.refusedFailure(ctx, r, wi, a)
 				}
 				if sent, err := e.revertRefused(ctx, r, wi, a); err != nil || !sent {
 					return err
@@ -2440,8 +2440,11 @@ func (e *Engine) engineeringFailure(ctx context.Context, r *store.Run, wi *store
 	if wi.EngineeringRetries < budget && wi.SessionID == "" {
 		brief = a.Context
 		var err error
-		if !hasIssueBrief(brief, wi.IssueKey) && a.ErrorClass == ClassAbandoned {
-			// An abandoned continuation recorded no brief; its session did.
+		if !hasIssueBrief(brief, wi.IssueKey) && (a.ErrorClass == ClassAbandoned || a.Kind == "continuation") {
+			// A continuation recorded no brief; its session did. A retry
+			// in a fresh session needs it: an abandoned turn's session is
+			// gone, and refusedFailure dropped a session that refused
+			// every send.
 			if brief, err = e.recordedBrief(ctx, wi); err != nil {
 				return err
 			}
@@ -2452,7 +2455,7 @@ func (e *Engine) engineeringFailure(ctx context.Context, r *store.Run, wi *store
 				return err
 			}
 		}
-		if a.ErrorClass == ClassAbandoned {
+		if a.ErrorClass == ClassAbandoned || a.Kind == "continuation" {
 			brief += replacementNote
 		}
 	}
@@ -2498,6 +2501,29 @@ func (e *Engine) engineeringFailure(ctx context.Context, r *store.Run, wi *store
 	}
 	e.m.Retries.WithLabelValues("sent").Inc()
 	return e.issue(ctx, r, &nextWork, b, next)
+}
+
+// refusedFailure fails an attempt whose session refused every send, also
+// after RevertSession. Such a runtime cannot resume (on 2026-12-04 its
+// snapshot was gone), so a retry in the same session is refused again and
+// keeps the run's slot for another full budget (HOME-1516). The work item
+// drops the session first, so the retry opens a fresh one with the recorded
+// brief, and the finished-session sweep deletes the old session. The drop
+// is idempotent: after a crash between the two steps, the next pass finds
+// no session and only fails the attempt.
+func (e *Engine) refusedFailure(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
+	if a.ContextID != "" && wi.SessionID == a.ContextID && wi.Epoch == a.WorkItemEpoch {
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			return e.st.DropSession(ctx, tx, wi.ID, a.ContextID)
+		}); err != nil {
+			return err
+		}
+		wi.SessionID = ""
+		e.m.SessionRecoveries.WithLabelValues("replace").Inc()
+		e.log.WarnContext(ctx, "dropped a session that refused every send; the retry opens a fresh one", "run", r.ID,
+			"attempt", a.Seq, "context_id", a.ContextID, "issues", a.Issues)
+	}
+	return e.engineeringFailure(ctx, r, wi, a, "kagent definitively refused every send")
 }
 
 // stepCancellations drives pending cancellations until kagent reports each
