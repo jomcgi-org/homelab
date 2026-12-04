@@ -161,9 +161,6 @@ func (e *Engine) stepDelivery(ctx context.Context) error {
 	if e.gh == nil {
 		return nil
 	}
-	if _, err := e.prepareGitHubWakes(ctx); err != nil {
-		return err
-	}
 	return e.deliverDue(ctx)
 }
 
@@ -192,8 +189,8 @@ const githubReconcileInterval = 10 * time.Minute
 
 // WakeGitHub runs on the dispatch goroutine, including after LISTEN reconnects.
 func (e *Engine) WakeGitHub(ctx context.Context) error {
-	due, err := e.prepareGitHubWakes(ctx)
-	if err != nil || !due || e.gh == nil {
+	err := e.wakeFromGitHubFacts(ctx)
+	if err != nil || e.gh == nil {
 		return err
 	}
 	ctx = context.WithValue(ctx, deferAdmissionKey{}, true)
@@ -201,45 +198,6 @@ func (e *Engine) WakeGitHub(ctx context.Context) error {
 	err = e.deliverDue(ctx)
 	tracing.FinishPoll(ctx, span, err)
 	return err
-}
-
-func (e *Engine) prepareGitHubWakes(ctx context.Context) (bool, error) {
-	var due bool
-	for binding, repo := range e.cfg.GitHubWakeRepositories {
-		changed, err := e.prepareGitHubWake(ctx, binding, repo)
-		if err != nil {
-			return false, err
-		}
-		due = due || changed
-	}
-	return due, nil
-}
-
-// Atomically make matching PRs due and acknowledge the committed facts.
-func (e *Engine) prepareGitHubWake(ctx context.Context, binding string, repo int64) (bool, error) {
-	var due bool
-	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `
-			WITH changed AS (
-				SELECT * FROM github_fact WHERE repository = $2
-				AND change_version > coalesce((SELECT change_version FROM github_consumer_checkpoint
-					WHERE consumer = $3), 0)
-			), due AS (
-				UPDATE pull_request p SET polled_at = NULL
-				FROM work_item w WHERE w.id = p.work_item_id AND w.binding_name = $1
-				AND p.state = 'open' AND EXISTS (SELECT 1 FROM changed f WHERE
-					(f.kind = 'pull_request' AND f.object_key->>0 = p.number::text)
-					OR (f.kind = 'pull_request_review' AND f.object_key->>0 = p.number::text
-						AND f.object_key->>1 = p.head_sha)
-					OR (f.kind IN ('check_run','check_suite','status','merge_group')
-						AND f.object_key->>0 IN (p.head_sha, p.merge_group_sha))) RETURNING p.id
-			), acknowledged AS (
-			INSERT INTO github_consumer_checkpoint (consumer, change_version)
-			SELECT $3, max(change_version) FROM changed HAVING count(*) > 0
-			ON CONFLICT (consumer) DO UPDATE SET change_version = excluded.change_version)
-			SELECT EXISTS (SELECT 1 FROM due)`, binding, repo, fmt.Sprintf("connector:%d:%s", repo, binding)).Scan(&due)
-	})
-	return due, err
 }
 
 func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
@@ -277,7 +235,7 @@ func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
 		return e.stopWork(ctx, wi, "its turn finished without a pull request, so delivery had nothing to review")
 	}
 	interval := e.cfg.ReviewPoll
-	if _, enabled := e.cfg.GitHubWakeRepositories[wi.BindingName]; enabled {
+	if _, enabled := e.cfg.GitHubWakeRepositories[wi.BindingName]; enabled && wi.State != store.WorkMerging {
 		interval = githubReconcileInterval
 	}
 	if pr == nil || e.cfg.Now().Sub(pr.PolledAt) < interval {

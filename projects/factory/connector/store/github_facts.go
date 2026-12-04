@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // RepollSoon makes a PR's delivery poll due gap after now, for a state that
@@ -39,7 +37,14 @@ func (w GitHubFactsWoken) More() bool { return w.more }
 // GitHub and applies the existing gates. The checkpoint moves in the same
 // transaction, so a crash replays the batch, which is idempotent.
 func (s *Store) WakeFromGitHubFacts(ctx context.Context, now time.Time, reviewPoll, gap time.Duration, limit int) (GitHubFactsWoken, error) {
-	due := now.Add(-reviewPoll) // a poll time at or before due is due
+	return s.WakeScopedGitHubFacts(ctx, now, reviewPoll, gap, limit, nil, true, reviewPoll)
+}
+
+func (s *Store) WakeScopedGitHubFacts(ctx context.Context, now time.Time, reviewPoll, gap time.Duration, limit int, repos map[string]int64, legacy bool, reconcile time.Duration) (GitHubFactsWoken, error) {
+	bindings, err := json.Marshal(repos)
+	if err != nil {
+		return GitHubFactsWoken{}, err
+	}
 	var w GitHubFactsWoken
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -51,77 +56,64 @@ func (s *Store) WakeFromGitHubFacts(ctx context.Context, now time.Time, reviewPo
 		WHERE consumer = 'connector' FOR UPDATE`).Scan(&cp); err != nil {
 		return w, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT kind, object_key, fact, change_version, received_at FROM github_fact
+	rows, err := tx.QueryContext(ctx, `SELECT change_version, received_at,
+		kind = 'pull_request' AND fact @> '{"merged":true}'::jsonb FROM github_fact
 		WHERE change_version > $1 ORDER BY change_version LIMIT $2`, cp, limit)
 	if err != nil {
 		return w, err
 	}
-	var numbers []int64
-	var shas []string
 	w.Last = cp
 	for rows.Next() {
-		var kind string
-		var key, data []byte
 		var version int64
 		var received time.Time
-		if err := rows.Scan(&kind, &key, &data, &version, &received); err != nil {
+		var merged bool
+		if err := rows.Scan(&version, &received, &merged); err != nil {
 			rows.Close()
 			return w, err
+		}
+		if merged {
+			w.Merged++
 		}
 		w.Facts++
 		w.Last = version
 		w.Received = append(w.Received, received)
-		var k []any
-		var d map[string]any
-		_ = json.Unmarshal(key, &k)
-		_ = json.Unmarshal(data, &d)
-		if len(k) == 0 {
-			continue
-		}
-		switch kind {
-		case "pull_request", "pull_request_review", "issue_comment":
-			if n, ok := k[0].(float64); ok && n > 0 {
-				numbers = append(numbers, int64(n))
-			}
-			if kind == "pull_request" && d["merged"] == true {
-				w.Merged++
-			}
-		case "check_run", "check_suite", "status":
-			if sha, ok := k[0].(string); ok {
-				shas = append(shas, sha)
-			}
-		case "merge_group":
-			if sha, ok := k[0].(string); ok {
-				shas = append(shas, sha)
-			}
-			if n, ok := d["pr"].(float64); ok && n > 0 {
-				numbers = append(numbers, int64(n))
-			}
-		}
+
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return w, err
 	}
 	w.more = w.Facts == limit
-	if len(numbers)+len(shas) > 0 {
-		// A time after $4 (due + gap) is a poll not yet moved: move it to
-		// gap after that poll. A moved time is at or before $4, so a second
-		// fact does not move it again.
-		res, err := tx.ExecContext(ctx, `UPDATE pull_request SET
-				polled_at = CASE WHEN polled_at > $4 THEN GREATEST($3, polled_at - $5 * interval '1 microsecond') ELSE polled_at END,
-				human_gate_polled_at = CASE WHEN human_gate_polled_at > $4
-					THEN GREATEST($3, human_gate_polled_at - $5 * interval '1 microsecond') ELSE human_gate_polled_at END
-			WHERE state = 'open' AND (number = ANY($1) OR head_sha = ANY($2) OR merge_group_sha = ANY($2))
-				AND (polled_at > $4 OR human_gate_polled_at > $4)`,
-			pq.Array(numbers), pq.Array(shas), due, due.Add(gap), (reviewPoll - gap).Microseconds())
+	if w.Last > cp {
+		res, err := tx.ExecContext(ctx, `WITH timing AS (
+			SELECT $5::timestamptz AS clock, $6::float8 * interval '1 second' AS review,
+				$7::float8 * interval '1 second' AS reconcile, $8::float8 * interval '1 second' AS gap
+		), candidates AS (
+			SELECT p.id, CASE WHEN ($3::jsonb ->> w.binding_name) IS NOT NULL AND w.state <> 'merging'
+				THEN reconcile ELSE review END AS cadence
+			FROM pull_request p JOIN work_item w ON w.id = p.work_item_id CROSS JOIN timing
+			WHERE p.state = 'open' AND EXISTS (
+				SELECT 1 FROM github_fact f WHERE f.change_version > $1 AND f.change_version <= $2
+				AND coalesce(f.repository = ($3::jsonb ->> w.binding_name)::bigint, $4::boolean)
+				AND ((f.kind IN ('pull_request','issue_comment') AND f.object_key->>0 = p.number::text)
+					OR (f.kind = 'pull_request_review' AND f.object_key->>0 = p.number::text
+						AND (($3::jsonb ->> w.binding_name) IS NULL OR f.object_key->>1 = p.head_sha))
+					OR (f.kind IN ('check_run','check_suite','status','merge_group')
+						AND f.object_key->>0 IN (p.head_sha,p.merge_group_sha))
+					OR (f.kind = 'merge_group' AND f.fact->>'pr' = p.number::text))))
+			UPDATE pull_request p SET
+				polled_at = CASE WHEN polled_at > clock - cadence + gap
+					THEN greatest(clock - cadence, polled_at - cadence + gap) ELSE polled_at END,
+				human_gate_polled_at = CASE WHEN human_gate_polled_at > clock - review + gap
+					THEN greatest(clock - review, human_gate_polled_at - review + gap) ELSE human_gate_polled_at END
+			FROM candidates c CROSS JOIN timing WHERE c.id = p.id AND
+			(polled_at > clock - cadence + gap OR human_gate_polled_at > clock - review + gap)`,
+			cp, w.Last, string(bindings), legacy, now, reviewPoll.Seconds(), reconcile.Seconds(), gap.Seconds())
 		if err != nil {
 			return w, err
 		}
 		n, _ := res.RowsAffected()
 		w.PRs = int(n)
-	}
-	if w.Last > cp {
 		if _, err := tx.ExecContext(ctx, `UPDATE github_consumer_checkpoint SET change_version = $1 WHERE consumer = 'connector'`, w.Last); err != nil {
 			return w, err
 		}
