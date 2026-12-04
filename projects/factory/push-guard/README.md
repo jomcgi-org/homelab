@@ -41,3 +41,13 @@ Use a synthetic index and harmless fixtures to verify normal pushes and
 rejections from the active coder binding. Switch the index pin to the
 production index and verify the new receiver is Ready before selecting the
 private coder image.
+
+For a guarded-route rollout, keep existing coders on their working revision.
+After the candidate gateway policy, receiver, index and binding credential
+are ready, run `bash projects/factory/push-guard/canary.sh` inside one coder
+with the candidate binding configuration. Require a successful exit before
+promoting that configuration to the remaining coders. The probe checks the
+push rewrite, pushes a unique empty commit through the receiver, reads the
+exact tip from GitHub, then deletes the branch through the same route.
+On failure, hold promotion and inspect the gateway and receiver logs. If a
+canary branch remains, verify its tip before deleting it.
