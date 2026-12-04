@@ -242,7 +242,7 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := v.gh.EnqueuePullRequest(v.ctx, peer.HeadRepo, peer.NodeID, peer.HeadSHA); err != nil {
+		if _, err := v.gh.EnqueueReviewedPullRequest(v.ctx, peer.HeadRepo, peer.NodeID, peer.HeadSHA, peer.BaseRef); err != nil {
 			t.Fatal(err)
 		}
 	}
