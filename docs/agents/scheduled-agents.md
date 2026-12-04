@@ -320,7 +320,7 @@ only for a novel failing case or a changed risky surface lacking coverage.
 Production snapshots can detect a violation; they cannot prove a temporal
 property. Missing traces or inconsistent capture epochs are inconclusive.
 
-Fingerprint `invariant:<subsystem>:<invariant-id>:<cause>`; two proposals
+Fingerprint `homelab:invariants:<subsystem>/<invariant-id>:<cause>`; two proposals
 with replayable seeds or an exact coverage gap. Success requires a reproducer
 and an accepted CI regression or model invariant. Stop the analyst after
 four runs with neither; retain CI. Prerequisites beyond #7935 are the
