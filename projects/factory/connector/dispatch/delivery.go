@@ -222,8 +222,8 @@ func (e *Engine) prepareGitHubWake(ctx context.Context, binding string, repo int
 		return tx.QueryRowContext(ctx, `
 			WITH changed AS (
 				SELECT * FROM github_fact WHERE repository = $2
-				AND change_version > coalesce((SELECT change_version FROM connector_github_checkpoint
-					WHERE binding = $1 AND repository = $2), 0)
+				AND change_version > coalesce((SELECT change_version FROM github_consumer_checkpoint
+					WHERE consumer = $3), 0)
 			), due AS (
 				UPDATE pull_request p SET polled_at = NULL
 				FROM work_item w WHERE w.id = p.work_item_id AND w.binding_name = $1
@@ -234,11 +234,10 @@ func (e *Engine) prepareGitHubWake(ctx context.Context, binding string, repo int
 					OR (f.kind IN ('check_run','check_suite','status','merge_group')
 						AND f.object_key->>0 IN (p.head_sha, p.merge_group_sha))) RETURNING p.id
 			), acknowledged AS (
-			INSERT INTO connector_github_checkpoint (binding, repository, change_version)
-			SELECT $1, $2, max(change_version) FROM changed HAVING count(*) > 0
-			ON CONFLICT (binding) DO UPDATE SET repository = excluded.repository,
-				change_version = excluded.change_version)
-			SELECT EXISTS (SELECT 1 FROM due)`, binding, repo).Scan(&due)
+			INSERT INTO github_consumer_checkpoint (consumer, change_version)
+			SELECT $3, max(change_version) FROM changed HAVING count(*) > 0
+			ON CONFLICT (consumer) DO UPDATE SET change_version = excluded.change_version)
+			SELECT EXISTS (SELECT 1 FROM due)`, binding, repo, fmt.Sprintf("connector:%d:%s", repo, binding)).Scan(&due)
 	})
 	return due, err
 }
