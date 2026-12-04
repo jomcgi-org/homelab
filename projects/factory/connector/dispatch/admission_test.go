@@ -1360,7 +1360,7 @@ func TestQueuedRunsAreClaimedOnlyWhileASlotIsFree(t *testing.T) {
 	}
 }
 
-func (f *fakeItsaplan) IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error) {
+func (f *fakeItsaplan) IssueTextAuthors(context.Context, *itsaplan.Issue, func(int) error) ([]string, error) {
 	return []string{"joe-id", f.criteriaEditor}, nil
 }
 

@@ -117,7 +117,7 @@ func (a *issueAPI) IssueAuthor(context.Context, int64) (string, error) {
 	return a.author, nil
 }
 
-func (a *issueAPI) IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error) {
+func (a *issueAPI) IssueTextAuthors(context.Context, *itsaplan.Issue, func(int) error) ([]string, error) {
 	if a.fail == "history" {
 		return nil, errors.New("private API failure body")
 	}

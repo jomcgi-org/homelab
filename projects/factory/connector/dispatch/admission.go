@@ -188,7 +188,12 @@ func (e *Engine) admitCriteria(ctx context.Context, r *store.Run, b *Binding, is
 		var authors []string
 		err := e.readAdmission(ctx, r, "criteria-authors", r.IssueKey, func(ctx context.Context) error {
 			var err error
-			authors, err = e.its.IssueTextAuthors(ctx, issue)
+			authors, err = e.its.IssueTextAuthors(ctx, issue, func(page int) error {
+				if page == 0 {
+					return nil // readAdmission recorded the first request.
+				}
+				return e.beginAdmissionRead(ctx, r, "criteria-authors", fmt.Sprintf("%s/page/%d", r.IssueKey, page))
+			})
 			return err
 		})
 		if err != nil {
