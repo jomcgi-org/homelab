@@ -31,7 +31,10 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
         "PUBLIC_APPLICATION": "$(rootpath //projects/factory-public/deploy:application.yaml)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(
