@@ -157,3 +157,60 @@ def test_output_excludes_tracker_key(monkeypatch):
     assert (
         check["output"]("sh", "-c", 'test -z "${PLAN_KEY+x}" && echo clean') == "clean"
     )
+
+
+def test_interrupted_report_continues(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import pytest
+
+    publish = check["publish"]
+    attempts = []
+
+    def report(_, fingerprint, body):
+        attempts.append(fingerprint)
+        if fingerprint == "first":
+            raise ValueError("rejected")
+
+    monkeypatch.setitem(publish.__globals__, "report", report)
+    monkeypatch.setitem(
+        publish.__globals__,
+        "urlopen",
+        lambda *a, **kw: nullcontext(attempts.append("metrics")),
+    )
+    monkeypatch.setenv("METRICS_URL", "http://metrics")
+    result = dict(
+        commit="abc",
+        states=3,
+        peak=4,
+        interrupted=True,
+        failures=[("first", ""), ("incomplete://spec:B", "")],
+    )
+    checkpoint = tmp_path / "hourly"
+    with pytest.raises(RuntimeError, match="first: rejected"):
+        publish(result, "hourly", checkpoint)
+    assert attempts == ["first", "incomplete://spec:B", "metrics"]
+    assert not checkpoint.exists()
+
+
+def test_interruption_preserves_active_target(tmp_path, monkeypatch):
+    import pytest
+
+    run = check["run"]
+    monkeypatch.setitem(run.__globals__, "output", lambda *args: "//spec:active")
+    peak = tmp_path / "peak"
+    peak.write_text("42")
+    monkeypatch.setitem(run.__globals__, "Path", lambda *args: peak)
+
+    def killed(args):
+        raise InterruptedError
+
+    monkeypatch.setitem(run.__globals__, "command", killed)
+    saved = []
+    checkpoint = tmp_path / "hourly"
+    with pytest.raises(InterruptedError):
+        run("abc", "hourly", checkpoint, saved.append)
+    [result] = saved
+    [(key, replay)] = result["failures"]
+    assert result["interrupted"] and key == "incomplete://spec:active"
+    assert "git checkout abc && bazel test" in replay
+    assert not checkpoint.exists()

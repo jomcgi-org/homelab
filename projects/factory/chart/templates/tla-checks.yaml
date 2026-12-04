@@ -45,7 +45,7 @@ spec:
             fsGroup: 65532
             {{- include "factory.itsaplanPodSecurity" $ | nindent 12 }}
           shareProcessNamespace: false
-          initContainers:
+          containers:
             - name: check
               image: {{ $cfg.image }}
               command: ["python3", "-I", "/scripts/check.py", "check", {{ $mode | quote }}]
@@ -63,7 +63,6 @@ spec:
                 - {name: results, mountPath: /results}
                 - {name: scripts, mountPath: /scripts, readOnly: true}
                 - {name: tmp, mountPath: /tmp}
-          containers:
             - name: report
               image: {{ $cfg.image }}
               command: ["python3", "-I", "/scripts/check.py", "report", {{ $mode | quote }}]
