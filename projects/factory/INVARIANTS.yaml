@@ -431,6 +431,6 @@ invariants:
   statement: With idle retry enabled, a blocked review round that loses one push can repeat on the unchanged head after the guard recovers, unless a person holds the PR.
   mechanism:
   - projects/factory/connector/dispatch/delivery.go
-  - projects/factory/connector/specs/review_round.tla
+  - projects/factory/connector/specs
   test: //projects/factory/connector/specs:review_round_test
   state: live

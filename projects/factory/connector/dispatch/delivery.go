@@ -1812,6 +1812,8 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	return nil
 }
 
+// invariant: HOME-1524-1
+
 // retryIdleRound starts the one retry of an idle round on this PR head. On
 // 2026-12-03 a push guard refused coder pushes for 12 hours, the coders
 // reported success, and 83 PRs parked after one idle round each. The retry
