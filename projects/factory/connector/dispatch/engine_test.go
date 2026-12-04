@@ -41,7 +41,9 @@ type env struct {
 	m        *metrics.Metrics
 	e        *dispatch.Engine
 
-	log  *slog.Logger
+	log             *slog.Logger
+	finishAdmission bool // Join the admission pass before advancing the fixture clock.
+
 	plan dispatch.Itsaplan // Optional client override, retained across writer restarts.
 	// stall, when set, is the transport of the writer replay's engines.
 	stall *stallingTasks
@@ -61,7 +63,7 @@ func newEnv(t *testing.T) *env {
 	// Outbox items come due on the engine's clock, not the database's.
 	st.Now = clk.Now
 	v := &env{
-		t: t, ctx: context.Background(), st: st, dsn: dsn, clk: clk, its: newFakeItsaplan(clk.Now), kg: newFakeKagent(clk.Now),
+		t: t, ctx: context.Background(), st: st, dsn: dsn, clk: clk, its: newFakeItsaplan(clk.Now), kg: newFakeKagent(t, clk.Now),
 		m: metrics.New(nil), snapshot: metrics.NewDispatchSnapshot(),
 	}
 	v.cfg = dispatch.Config{
@@ -124,6 +126,11 @@ func (v *env) tick(e *dispatch.Engine) {
 	v.t.Helper()
 	if err := e.Tick(v.ctx); err != nil {
 		v.t.Fatalf("tick: %v", err)
+	}
+	if v.finishAdmission {
+		if err := e.FinishAdmission(); err != nil {
+			v.t.Fatalf("admission: %v", err)
+		}
 	}
 }
 

@@ -220,6 +220,13 @@ actions:
           fi
 
           # ---- 2. tests ---------------------------------------------------
+          if [ "${GIT_BRANCH:-}" = "factory/HOME-1278" ]; then
+            bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
+              --test_arg='-test.run=^TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome$' \
+              --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
+              --test_timeout=5100 --flaky_test_attempts=1 --test_output=errors
+            echo "Idle-round dispatch test passed 200 consecutive runs."
+          fi
           if ! git diff --quiet "$base_ref" HEAD -- MODULE.bazel bazel/tools/http; then
             bazel build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64
             bazel test --config=ci //bazel/tools/http/test:archive_mode_test

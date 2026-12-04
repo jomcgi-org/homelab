@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
@@ -525,6 +526,7 @@ func (f *fakeItsaplan) Comments() []fakeComment {
 // message ID, a session belongs to the Agent that created it and runs one
 // non-quiescent task at a time, and cancellation completes asynchronously.
 type fakeKagent struct {
+	t               *testing.T
 	onSessionRead   func(string)
 	onPromptRead    func()
 	createdRevision string
@@ -624,8 +626,9 @@ type fakeSend struct {
 // late first save.
 const reservation = 2 * time.Minute
 
-func newFakeKagent(now func() time.Time) *fakeKagent {
+func newFakeKagent(t *testing.T, now func() time.Time) *fakeKagent {
 	return &fakeKagent{
+		t:        t,
 		identity: kagent.CallerIdentity{Issuer: "https://cluster.example", ServiceAccountUID: "connector-uid", Authority: "test-cluster", A2AEndpoint: "http://controller.example", GRPCTarget: "controller.example:80"},
 		now:      now,
 		tasks:    map[string]*fakeTask{}, contexts: map[string]kagent.AgentRef{},
@@ -1113,8 +1116,12 @@ func (k *fakeKagent) Calls() int {
 }
 
 func (k *fakeKagent) lastTask() string {
+	k.t.Helper()
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if len(k.order) == 0 {
+		k.t.Fatal("lastTask called before any task was accepted")
+	}
 	return k.order[len(k.order)-1]
 }
 

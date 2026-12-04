@@ -2830,6 +2830,7 @@ func TestIdleRoundOfAnActivationFollowupIsNotRetried(t *testing.T) {
 
 func TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome(t *testing.T) {
 	v := newDeliveryEnv(t)
+	v.finishAdmission = true
 	v.idleRound()
 	v.gh.green("sha-1")
 	before := len(v.its.Comments())
