@@ -1,0 +1,89 @@
+import os
+from pathlib import Path
+
+import pytest
+import yaml
+
+from projects.factory.chart.render_helper import render
+
+CHART = Path(__file__).parent
+SCRAPE = Path("projects/home-cluster/platform/prometheus/resources/scrape-ingress.yaml")
+NS = "k8s:io.kubernetes.pod.namespace"
+NAME = "app.kubernetes.io/name"
+INSTANCE = "app.kubernetes.io/instance"
+
+
+def assert_ingress(rules, expected):
+    actual = {}
+    for rule in rules:
+        assert set(rule) == {"fromEndpoints", "toPorts"}
+        (ports,) = rule["toPorts"]
+        (port,) = ports["ports"]
+        assert port["protocol"] == "TCP"
+        assert set(port) == {"port", "protocol"}
+        peers = actual.setdefault(port["port"], set())
+        assert rule["fromEndpoints"]
+        for peer in rule["fromEndpoints"]:
+            assert set(peer) == {"matchLabels"}
+            peers.add(frozenset(peer["matchLabels"].items()))
+    assert actual == {
+        port: {frozenset(labels.items()) for labels in peers}
+        for port, peers in expected.items()
+    }
+
+
+@pytest.mark.parametrize("leaderboard", [True, False])
+def test_broker_ingress(leaderboard):
+    (policy,) = render(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(CHART),
+            "-n",
+            "kagent",
+            "-f",
+            os.environ.get("DEPLOY_VALUES", str(CHART.parent / "deploy/values.yaml")),
+            "--set",
+            f"leaderboard.enabled={str(leaderboard).lower()}",
+            "-s",
+            "templates/broker-network-policy.yaml",
+        ]
+    )
+    assert policy["kind"] == "CiliumNetworkPolicy"
+    assert policy["metadata"]["namespace"] == "factory"
+    assert policy["spec"]["endpointSelector"] == {
+        "matchLabels": {NAME: "factory-broker", INSTANCE: "factory"}
+    }
+    admin = [
+        {NS: "factory", NAME: "factory-connector"},
+        {
+            NS: "edge",
+            "gateway.envoyproxy.io/owning-gateway-name": "edge",
+            "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+        },
+        {NS: "factory", NAME: "factory-reviewer", INSTANCE: "factory"},
+    ]
+    if leaderboard:
+        admin.append({NS: "factory", NAME: "factory-leaderboard"})
+    expected = {"8081": admin, "8080": [{NS: "ate-system", "app": "atenet-egress"}]}
+    rules = policy["spec"]["ingress"]
+    assert_ingress(rules, expected)
+    with pytest.raises(AssertionError):
+        assert_ingress([*rules, {"fromEntities": ["all"]}], expected)
+
+
+def test_prometheus_scrape_ingress():
+    with SCRAPE.open() as stream:
+        (policy,) = [
+            doc
+            for doc in yaml.safe_load_all(stream)
+            if doc["metadata"]["name"] == "prometheus-scrape-factory-broker"
+        ]
+    assert policy["kind"] == "CiliumClusterwideNetworkPolicy"
+    assert policy["spec"]["endpointSelector"] == {
+        "matchLabels": {NS: "factory", NAME: "factory-broker"}
+    }
+    assert_ingress(
+        policy["spec"]["ingress"], {"8081": [{NS: "prometheus", NAME: "prometheus"}]}
+    )

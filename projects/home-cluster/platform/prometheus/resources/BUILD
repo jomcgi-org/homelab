@@ -10,6 +10,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(["cloudflare_exporter.py"])
 
+exports_files(
+    ["scrape-ingress.yaml"],
+    visibility = ["//projects/factory/chart:__pkg__"],
+)
+
 # The alert rules' unit tests. rules/ has one rule file for each group, with
 # its promtool tests beside it: <group>_test.yml (1 min rule grid) and, for
 # some, <group>_30s_test.yml (the production 30 s grid). The globs take a new
