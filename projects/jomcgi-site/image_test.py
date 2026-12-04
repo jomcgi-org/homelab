@@ -165,7 +165,7 @@ def job_container():
     }
     assert container["volumeMounts"] == [{"name": "tmp", "mountPath": "/tmp"}]
     assert pod["volumes"] == [{"name": "tmp", "emptyDir": {"sizeLimit": "1Gi"}}]
-    assert container["resources"]["limits"]["memory"] == "1536Mi"
+    assert container["resources"]["limits"]["memory"] == "3Gi"
     assert container["command"] == ["/app/projects/jomcgi-site/check/site-check"]
     assert container["env"] == [
         {"name": "HOME", "value": "/tmp"},
