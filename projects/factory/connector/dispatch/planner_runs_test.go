@@ -854,8 +854,8 @@ func TestTriageDeliverySnapshot(t *testing.T) {
 	// spent its grant and re-cut, and the fourth PR is held.
 	_, err := v.st.DB.Exec(`WITH work AS (
  INSERT INTO work_item(binding_name,issue_id,issue_key,branch,agent_key,kagent_namespace,kagent_agent,state,review_rounds,rebase_rounds,granted_rounds,recuts)
- SELECT 'homelab',i,'HOME-'||i,'factory/HOME-'||i,'coder','factory','coder','review',CASE WHEN i=5 THEN 0 ELSE 3 END,3,(i=3)::int,(i=3)::int
- FROM generate_series(1,21) i ORDER BY i RETURNING id,issue_id)
+ SELECT 'homelab',i,'HOME-'||i,'factory/HOME-'||i,'coder','factory','coder','review',CASE WHEN i IN (5,22) THEN 0 ELSE 3 END,CASE WHEN i=22 THEN 0 ELSE 3 END,(i=3)::int,(i=3)::int
+ FROM generate_series(1,22) i ORDER BY i RETURNING id,issue_id)
  INSERT INTO pull_request(work_item_id,number,node_id,head_sha,state,held_since)
  SELECT id,issue_id,'pr'||issue_id,'head','open',CASE WHEN issue_id=4 THEN now() END FROM work`)
 	if err != nil {
@@ -864,6 +864,11 @@ func TestTriageDeliverySnapshot(t *testing.T) {
 	_, err = v.st.DB.Exec(`INSERT INTO run(id,agent_key,issue_key,trigger,prompt,system_prompt,attempt,state,created_at)
  VALUES (800,'coder','HOME-2','recut','','',1,'closed',$1),
  (801,'coder','HOME-1','recut','','',1,'closed',$2)`, v.cfg.Now().Add(-6*24*time.Hour), v.cfg.Now().Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.st.DB.Exec(`INSERT INTO run(id,agent_key,work_item_id,issue_id,issue_key,trigger,prompt,system_prompt,attempt,state,origin,round_head_sha,updated_at)
+ SELECT 802,'coder',id,issue_id,issue_key,'review','','',1,'closed','connector','head',$1 FROM work_item WHERE issue_id=22`, v.cfg.Now().Add(-2*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -880,10 +885,14 @@ func TestTriageDeliverySnapshot(t *testing.T) {
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Delivery) != 20 {
+	if len(snapshot.Delivery) != 21 {
 		t.Fatalf("delivery rows = %d", len(snapshot.Delivery))
 	}
-	for i, item := range snapshot.Delivery {
+	stalled := snapshot.Delivery[20]
+	if stalled.Key != "HOME-22" || strings.Join(stalled.Ops, ",") != "recut" {
+		t.Fatalf("below-cap idle row = %+v, want HOME-22 with recut", stalled)
+	}
+	for i, item := range snapshot.Delivery[:20] {
 		want := "grant_round,recut"
 		switch i + 1 {
 		case 2:
