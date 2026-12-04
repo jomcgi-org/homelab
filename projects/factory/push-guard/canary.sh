@@ -3,7 +3,9 @@
 set -euo pipefail
 
 repo=https://github.com/jomcgi-org/homelab.git
-receiver=https://factory-push-guard.factory-r-homelab.svc.cluster.local/jomcgi-org/homelab.git
+receiver_origin=${1:?supply the receiver HTTPS origin from the candidate EgressPolicy}
+[[ $receiver_origin =~ ^https://[a-zA-Z0-9.-]+$ && $receiver_origin != https://github.com ]]
+receiver=$receiver_origin/jomcgi-org/homelab.git
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp"
