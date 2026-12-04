@@ -47,7 +47,7 @@ if ! "${bwrap[@]}" --unshare-user --unshare-pid --clearenv --ro-bind / / --proc 
 fi
 # Some workers assign the loopback address when creating the namespace.
 # Bring up that link before bubblewrap drops capabilities.
-/bin/busybox unshare -Urn /bin/sh -ec '/bin/busybox ip link set lo up; exec "$@"' sh \
+/opt/explorer/busybox unshare -Urn /bin/sh -ec '/opt/explorer/busybox ip link set lo up; exec "$@"' sh \
 	"${bwrap[@]}" --unshare-user --unshare-pid --unshare-ipc --unshare-uts --new-session --die-with-parent \
 	--cap-drop ALL --clearenv --setenv HOME /home/pi --setenv PATH "$path" \
 	--setenv FACTORY_EXPLORER_URL "$url" "${mounts[@]}" --dev /dev "${proc[@]}" --tmpfs /tmp \

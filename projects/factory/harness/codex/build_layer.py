@@ -10,7 +10,17 @@ from pathlib import Path
 
 
 def build(
-    output, release, ubuntu, bwrap, libcap, musl, launcher, offload, relay, patchelf
+    output,
+    release,
+    ubuntu,
+    bwrap,
+    busybox,
+    libcap,
+    musl,
+    launcher,
+    offload,
+    relay,
+    patchelf,
 ):
     layout = Path(ubuntu)
 
@@ -75,6 +85,7 @@ def build(
             raise ValueError(f"Missing glibc files: {sorted(needed)}")
 
         for archive_path, source, target in [
+            (busybox, "bin/busybox.static", "opt/explorer/busybox"),
             (musl, "lib/ld-musl-x86_64.so.1", "opt/explorer/musl"),
             (bwrap, "usr/bin/bwrap", "opt/explorer/bwrap"),
             (libcap, "usr/lib/libcap.so.2.78", "opt/explorer/libcap.so.2"),
