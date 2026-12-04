@@ -312,6 +312,11 @@ agents:
 # (projects/home-cluster/platform/substrate/values/substrate.yaml).
 repositories:
   - name: homelab
+    # Uncomment after the scoped review exception and compatible chart pin.
+    # mcpServers:
+    #   - name: tracker
+    #     secret: homelab-codex-reader
+    #     tools: [get_issue, list_issue_activity]
     owner: jomcgi-org
     repo: homelab
     baseBranch: main

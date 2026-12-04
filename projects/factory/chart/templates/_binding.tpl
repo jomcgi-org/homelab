@@ -31,7 +31,16 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $secret := ternary "hindsight-recall" $r.memory.secret $cutover }}
 {{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (list "recall")) }}
 {{- end }}
-{{- $servers = concat $servers ($r.mcpServers | default list) }}
+{{- range $r.mcpServers }}
+{{- if or (not (hasKey . "enabled")) .enabled }}
+{{- if eq .name "tracker" }}
+{{- $url := printf "http://%s-api.%s.svc.%s:3000/mcp/reader" (include "factory.itsaplanName" $) $.Values.itsaplan.namespace $.Values.clusterDomain }}
+{{- $servers = append $servers (merge (dict "url" $url) .) }}
+{{- else }}
+{{- $servers = append $servers . }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled }}
 {{- $repoReads := and (ne $r.agent "planner") (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
 {{- $reads := list }}

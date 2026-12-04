@@ -1468,3 +1468,29 @@ built and trialled before these arrive.
 ## Factory trace reads
 
 With `observe.traces.enabled`, factory-observe exposes `traces` for span summaries and `trace` for a parent-linked span tree. Both query the Honeycomb environment across service datasets with a fixed factory environment filter. Activation requires a key with Run Queries permission and access to the Honeycomb Query Data API. Honeycomb documents the Enterprise plan requirement in its [query result provider documentation](https://github.com/honeycombio/terraform-provider-honeycombio/blob/main/docs/data-sources/query_result.md).
+
+## Homelab coder tracker access
+
+Both homelab values files ship the tracker entry disabled. After Joe records
+the scoped exception under `REVIEW.md`, a compatible chart is deployed and the
+HOME API is ready, uncomment the entry in both files and sync. Remove the entry
+before reverting to a chart pin that does not support it.
+
+PostSync bootstrap provisions the HOME-only `homelab-codex-reader` with
+`work_items` read access and no triggers. The coder binds only `get_issue`
+and `list_issue_activity` through the API's private `/mcp/reader` route.
+That route calls the upstream MCP endpoint with the injected bearer and returns
+only quoted JSON inside an untrusted block, escaping delimiters and line breaks.
+The reviewer uses its own binding.
+
+Bootstrap writes the bearer header into a named Secret in the coder namespace.
+The staged gateway policy permits the private API service on port 3000. The public gateway continues to deny
+`/backend/mcp`. Disabling the entry and pruning removes the coder binding and
+gateway access. Bootstrap retains the tracker account and its original key
+Secret. Revoke the key in the tracker when retiring the identity.
+
+After sync, confirm PostSync populated the injectable reader Secret without
+printing its contents. Start a fresh coder dispatch and verify prompt validation
+passes. From that dispatch, list tools on the tracker server and confirm the
+list contains exactly `get_issue` and `list_issue_activity`. Call each with a
+HOME issue and verify both replies contain quoted data in the untrusted block.

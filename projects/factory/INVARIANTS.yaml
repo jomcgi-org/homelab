@@ -547,3 +547,15 @@ invariants:
   - projects/factory/reviewer/eval/score.py
   test: //projects/factory/reviewer/eval:score_test
   state: live
+- id: HOME-82-1
+  statement: The private coder tracker route exposes only get_issue and list_issue_activity and returns successful replies as escaped JSON quoted inside an untrusted_tracker block.
+  mechanism:
+  - projects/factory/chart/files/itsaplan/reader.ts
+  test: //projects/factory/tests/itsaplan:integration_test
+  state: live
+- id: HOME-82-2
+  statement: Enabling the coder tracker reader grants the bootstrap service account get and update on the named reader Secret and scopes the tracker gateway egress rule to the private API pods on TCP port 3000.
+  mechanism:
+  - projects/factory/chart/templates/tracker-reader.yaml
+  test: //projects/factory/chart:itsaplan_test
+  state: live
