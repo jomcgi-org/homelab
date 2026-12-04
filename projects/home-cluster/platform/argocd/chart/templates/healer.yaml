@@ -72,4 +72,31 @@ spec:
             app.kubernetes.io/name: prometheus
       toPorts:
         - ports: [{ port: "9090", protocol: TCP }]
+    - toEndpoints:
+        - matchLabels: { app.kubernetes.io/name: argocd-server }
+      toPorts:
+        - ports: [{ port: "8080", protocol: TCP }]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports: [{ port: "53", protocol: ANY }]
+          rules:
+            dns:
+              - matchName: argocd-server.argocd.svc.cluster.local
+              - matchName: prometheus.prometheus.svc.cluster.local
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sync-healer-server-ingress
+spec:
+  endpointSelector:
+    matchLabels: { app.kubernetes.io/name: argocd-server }
+  ingress:
+    - fromEndpoints:
+        - matchLabels: { app: sync-healer }
+      toPorts:
+        - ports: [{ port: "8080", protocol: TCP }]
 {{- end }}

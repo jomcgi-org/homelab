@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -18,7 +17,7 @@ import (
 
 const (
 	stateFile = "/state/budgets.json"
-	api       = "http://argocd-server/api/v1/applications/"
+	api       = "http://argocd-server.argocd.svc.cluster.local./api/v1/applications/"
 )
 
 var (
@@ -150,29 +149,16 @@ func checkedSync(path, rev string, a application) (string, error) {
 	}
 	q := url.Values{}
 	payload := map[string]any{"prune": false, "retryStrategy": map[string]int{"limit": 0}, "strategy": map[string]any{"apply": map[string]bool{"force": false}}}
-	if len(a.Spec.Sources) == 0 {
-		q.Set("revision", rev)
-		payload["revision"] = rev
-	} else {
-		positions := []int{}
-		for i, r := range a.Status.Sync.Revisions {
-			if r == "" {
-				return "", fmt.Errorf("missing source revision")
-			}
-			q.Add("revisions", r)
-			q.Add("sourcePositions", strconv.Itoa(i+1))
-			positions = append(positions, i+1)
-		}
-		payload["revisions"] = a.Status.Sync.Revisions
-		payload["sourcePositions"] = positions
+	if len(a.Spec.Sources) > 0 {
+		return "", fmt.Errorf("multi-source render requires an isolated source copy")
 	}
+	q.Set("revision", rev)
+	payload["revision"] = rev
 	// The server resolves the configured targets for automated applications.
 	// Admission checks the resulting operation before the controller can see it.
 	auto := a.Spec.SyncPolicy.Automated
 	if auto != nil && (auto.Enabled == nil || *auto.Enabled) {
 		delete(payload, "revision")
-		delete(payload, "revisions")
-		delete(payload, "sourcePositions")
 	}
 	payload["infos"] = []map[string]string{{"name": "healer-resource-version", "value": a.Metadata.ResourceVersion}}
 	var render struct{ Manifests []string }
@@ -249,7 +235,7 @@ func cycle(d database) error {
 		}
 	}
 	query := url.QueryEscape(`ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"}`)
-	if err := request("GET", "http://prometheus.prometheus:9090/api/v1/query?query="+query, "", &response); err != nil {
+	if err := request("GET", "http://prometheus.prometheus.svc.cluster.local.:9090/api/v1/query?query="+query, "", &response); err != nil {
 		return err
 	}
 	if response.Status != "success" {
