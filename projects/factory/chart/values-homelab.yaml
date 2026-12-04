@@ -333,18 +333,17 @@ repositories:
 
 # The private Git push receiver for the homelab coder (HOME-651, HOME-804;
 # projects/factory/push-guard/README.md). The digest is the image CI
-# published from main. indexSHA256 pins a synthetic index, made privately
-# from random reference files; the index itself is never in Git. The
-# receiver starts only after the operator puts `<indexSHA256>.json` in
-# indices/ on its volume. The homelab coder pushes through it
-# (repositories[].guardedPush). The production index is on the volume
-# (2026-12-03); a later change pins it, then selects the coder's Mandoline
-# image.
+# published from main. indexSHA256 pins the production index, made
+# privately from the Mandoline 0.27.1 binary, its private layer and the
+# harness libexec layer; the index itself is never in Git. The receiver
+# starts only after the operator puts `<indexSHA256>.json` in indices/ on
+# its volume (done 2026-12-03, HOME-804). Rebuild it on every Mandoline pin
+# change. The homelab coder pushes through it (repositories[].guardedPush).
 pushGuard:
   enabled: true
   image:
     digest: sha256:07479ad69dbd20d1bbf1a1b6aa213aeefa83ded6059b1b225ad5f4083d92382f
-  indexSHA256: 6a2432d6823dced0028c52b43aac6d8b314c556f9c31007c669ce091d77c5d65
+  indexSHA256: ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed
 
 # itsaplan at factory-plan.jomcgi.dev, behind the edge's Authentik sign-in.
 # Its database is factory-db (projects/factory/db), whose
