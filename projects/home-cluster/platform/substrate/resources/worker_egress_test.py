@@ -31,14 +31,41 @@ def check_gateway(policy, expressions):
 
 @pytest.mark.parametrize("path", ["microvm-spike.yaml", "../gvisor-fork/kvm-pool.yaml"])
 def test_pool_egress(path):
-    docs = documents(path)
+    check_pool(documents(path))
+
+
+def check_pool(docs):
     (namespace,) = [d["metadata"] for d in docs if d["kind"] == "Namespace"]
     (pool,) = [d for d in docs if d["kind"] == "WorkerPool"]
     assert namespace["labels"][NS_LABEL] == "true"
     assert pool["metadata"]["namespace"] == namespace["name"]
-    (policy,) = [d for d in docs if d["kind"] == "CiliumNetworkPolicy"]
+    # Kubernetes and Cilium grants are additive, including across policy kinds.
+    policies = [
+        d
+        for d in docs
+        if d["kind"]
+        in {"NetworkPolicy", "CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy"}
+        and any("egress" in spec for spec in [d.get("spec", {}), *d.get("specs", [])])
+    ]
+    assert len(policies) == 1, "unexpected worker egress policy"
+    (policy,) = policies
+    assert policy["kind"] == "CiliumNetworkPolicy"
     assert policy["metadata"]["namespace"] == namespace["name"]
     check_gateway(policy, [POOL])
+
+
+def test_additional_pool_egress_policy_breaks_boundary():
+    docs = documents("microvm-spike.yaml")
+    docs.append(
+        {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "extra", "namespace": "substrate-microvm-spike"},
+            "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{}]},
+        }
+    )
+    with pytest.raises(AssertionError, match="unexpected worker egress policy"):
+        check_pool(docs)
 
 
 def cluster_policy():
