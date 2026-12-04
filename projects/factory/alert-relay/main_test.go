@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -213,5 +214,51 @@ func TestRetryBatchAndMetrics(t *testing.T) {
 		if !strings.Contains(w.Body.String(), line) {
 			t.Errorf("missing %q", line)
 		}
+	}
+}
+
+func TestOverlappingBatches(t *testing.T) {
+	var attempts atomic.Int32
+	limited := make(chan struct{})
+	discord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.Contains(req.FormValue("payload_json"), "limited") && attempts.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			close(limited)
+		}
+	}))
+	defer discord.Close()
+	file := t.TempDir() + "/webhook"
+	if err := os.WriteFile(file, []byte(discord.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := relay{client: discord.Client(), webhookFile: file}
+	send := func(key string) <-chan int {
+		done := make(chan int, 1)
+		go func() {
+			body := fmt.Sprintf(`{"version":"4","alerts":[{"fingerprint":%q,"annotations":{"summary":%q}}]}`, key, key)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+			done <- w.Code
+		}()
+		return done
+	}
+	first := send("limited")
+	select {
+	case <-limited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first batch never reached Discord")
+	}
+	duplicate := send("limited")
+	if status := <-send("other"); status != 204 || attempts.Load() != 1 {
+		t.Errorf("unrelated batch returned %d after %d limited attempts", status, attempts.Load())
+	}
+	for _, done := range []<-chan int{first, duplicate} {
+		if status := <-done; status != 204 {
+			t.Errorf("limited batch returned %d", status)
+		}
+	}
+	if attempts.Load() != 2 || r.skipped.Load() != 1 {
+		t.Errorf("got %d limited attempts and %d skips", attempts.Load(), r.skipped.Load())
 	}
 }
