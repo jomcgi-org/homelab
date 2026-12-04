@@ -1,0 +1,43 @@
+rule_files:
+  - cronjobs.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup",instance="exporter"}'
+        values: "0+60x121"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup",instance="exporter"}'
+        values: "0x121"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="healthy",instance="exporter"}'
+        values: "0+60x121"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="healthy",instance="exporter"}'
+        values: "0x121"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="healthy",instance="exporter"}'
+        values: "0 30+60x120"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="paused",instance="exporter"}'
+        values: "0+60x121"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="paused",instance="exporter"}'
+        values: "1x121"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="factory-semgrep-sync",instance="exporter"}'
+        values: "0+60x121"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="factory-semgrep-sync",instance="exporter"}'
+        values: "0x121"
+    alert_rule_test:
+      - eval_time: 119m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - (kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"} or kube_cronjob_created{namespace="apps",cronjob="backup"})'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"

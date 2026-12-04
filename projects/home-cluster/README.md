@@ -1837,6 +1837,13 @@ from Alertmanager to Discord. The path uses nothing in the hub, so an
 alert arrives while the hub is down. Alertmanager keeps silences in an
 emptyDir: a restart forgets them.
 
+#### CronJobLatestRunUnsuccessful
+
+An active CronJob alerts after two hours of scheduled work without a success.
+The alert names the namespace and CronJob. Inspect its latest Job and pod
+logs for the failure. The alert stays firing for 15 minutes after recovery
+to absorb flapping. The dedicated Semgrep sync alert covers `factory-semgrep-sync`.
+
 #### Alert issues
 
 An alert that keeps firing gets a HOME issue, so it has an owner
