@@ -183,7 +183,7 @@ func (e *Engine) admitCriteria(ctx context.Context, r *store.Run, b *Binding, is
 	if err != nil || exempt {
 		return exempt, err
 	}
-	if len(criteria.Parse(issue.Description, false)) > 0 {
+	if criteria.HasAdmissionItem(issue.Description) {
 		var authors []string
 		err := e.readAdmission(ctx, r, "criteria-authors", r.IssueKey, func(ctx context.Context) error {
 			var err error
