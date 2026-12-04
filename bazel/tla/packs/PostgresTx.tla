@@ -17,17 +17,19 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS
     Ops,        \* units of work, each with one state change and one effect
-    MaxSends,   \* sends of one op: MaxSends - 1 retries
+    MaxSends,   \* upper bound of the finite send counter
     MaxCrashes, \* process crashes
     Bug         \* "none" or one value of TxBugs
 
-TxBugs == {"none", "skip_send", "split_commit", "rpc_before_commit", "fresh_key_retry"}
+ASSUME MaxSends \in Nat \ {0}
+
+TxBugs == {"none", "stop_retries", "split_commit", "rpc_before_commit", "fresh_key_retry"}
 
 VARIABLES
     dbState,    \* dbState[op]: "pending" or "done", durable
     journal,    \* journal[op]: "none", "queued" or "delivered", durable
     intent,     \* intent[op]: the process still plans to write op's journal row (memory)
-    sends,      \* sends[op]: times a process sent op's RPC
+    sends,      \* sends[op]: send counter, wraps after MaxSends
     wire,       \* RPC messages in flight: [op, key]
     acks,       \* acknowledgements in flight
     seenKeys,   \* idempotency keys the receiver applied
@@ -82,16 +84,15 @@ TxJournalLate(op) ==
 
 \* The idempotency key of op's next send. The correct protocol stores one
 \* key with the journal row. Bug fresh_key_retry makes a key for each send.
-TxKey(op) == IF Bug = "fresh_key_retry" THEN <<op, sends[op]>> ELSE <<op, 0>>
+TxKey(op) == IF Bug = "fresh_key_retry" THEN <<op, sends[op] % MaxSends>> ELSE <<op, 0>>
 
 \* The relay sends a queued journal row, again after any timeout. Bug
 \* rpc_before_commit sends from the request path before the commit.
 TxSend(op) ==
-    /\ Bug # "skip_send"
     /\ \/ journal[op] = "queued"
        \/ Bug = "rpc_before_commit" /\ dbState[op] = "pending"
-    /\ sends[op] < MaxSends
-    /\ sends' = [sends EXCEPT ![op] = @ + 1]
+    /\ Bug # "stop_retries" \/ sends[op] < MaxSends
+    /\ sends' = [sends EXCEPT ![op] = IF @ = MaxSends THEN 0 ELSE @ + 1]
     /\ wire' = wire \cup {[op |-> op, key |-> TxKey(op)]}
     /\ UNCHANGED <<dbState, journal, intent, acks, seenKeys, effects, crashes>>
 
@@ -163,7 +164,7 @@ DeliveredMeansApplied ==
 TxCanAdvance ==
     \A op \in Ops :
         /\ (dbState[op] = "pending" => ENABLED TxCommit(op))
-        /\ (journal[op] = "queued" /\ sends[op] < MaxSends => ENABLED TxSend(op))
+        /\ (journal[op] = "queued" => ENABLED TxSend(op))
         /\ (op \in acks => ENABLED TxAck(op))
 
 =============================================================================

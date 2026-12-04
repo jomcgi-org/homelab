@@ -207,12 +207,14 @@ HoldBlocksMerge == merged # 0 => ~holdWanted
 HumanWait(hold, roundCapReached, needsHuman) ==
     hold \/ roundCapReached \/ needsHuman
 
+\* Once checks pass and review has started, the reviewer owns the next step.
+PrAwaitingApproval == head \in passRec /\ head \in reviewing /\ head \notin approveRec
+
 PrCanAdvance ==
-    PrOpen /\ ~HumanWait(holdWanted, FALSE, FALSE) =>
+    PrOpen /\ ~HumanWait(holdWanted, FALSE, PrAwaitingApproval) =>
         ENABLED (\/ head \notin passRec /\
                        (IF head \in running THEN PrCheckPass(head) ELSE PrCheckStart)
-                 \/ head \notin approveRec /\
-                       (IF head \in reviewing THEN PrApprove(head) ELSE PrReviewStart)
+                 \/ head \notin approveRec /\ head \notin reviewing /\ PrReviewStart
                  \/ PrEnqueue
                  \/ PrMerge)
 

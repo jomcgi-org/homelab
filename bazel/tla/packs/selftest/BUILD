@@ -40,7 +40,7 @@ _PACKS = {
     "PostgresTx": (
         "NoDeduplicatedRetry",
         [
-            ("skip_send", "TxCanAdvance"),
+            ("stop_retries", "TxCanAdvance"),
             ("fresh_key_retry", "EffectAtMostOnce"),
             ("rpc_before_commit", "EffectImpliesCommitted"),
             ("split_commit", "CommittedHasJournal"),
