@@ -70,6 +70,25 @@ KUBECONFORM_ARGS=(
 	-skip "apiextensions.k8s.io/v1/CustomResourceDefinition"
 )
 
+# The retired operator has no pinned schema. If a chart starts rendering its
+# resources again, validation must surface the missing schema.
+if atlas_output=$(
+	"$KUBECONFORM" "${KUBECONFORM_ARGS[@]}" - 2>&1 <<'YAML'
+apiVersion: db.atlasgo.io/v1alpha1
+kind: AtlasMigration
+metadata:
+  name: missing-schema-control
+YAML
+); then
+	echo "negative control accepted AtlasMigration without a schema"
+	exit 1
+fi
+if ! grep -Fiq 'could not find schema for AtlasMigration' <<<"$atlas_output"; then
+	echo "missing-schema control failed for an unexpected reason"
+	echo "$atlas_output"
+	exit 1
+fi
+
 failures=0
 for manifest in "${MANIFESTS[@]}"; do
 	if output=$("$KUBECONFORM" "${KUBECONFORM_ARGS[@]}" "$manifest" 2>&1); then
