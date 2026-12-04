@@ -24,6 +24,8 @@ cat >"$tmp/bin/git" <<'EOF'
 set -eu
 printf 'git %s\n' "$*" >>"$LOG"
 case "$*" in
+    'diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison') exit "${BROWSER_INPUTS_CHANGED:-0}" ;;
+    'archive HEAD projects/factory/toolchain projects/factory/browser-comparison bazel/tools package.json projects/jomcgi-site/web/package.json') echo browser-archive ;;
     'diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http') exit "${HTTP_INPUTS_CHANGED:-0}" ;;
     'fetch origin main --quiet' | 'fetch --quiet origin refs/heads/release') ;;
     'rev-parse FETCH_HEAD') echo release-base ;;
@@ -34,6 +36,15 @@ case "$*" in
     'ls-files --others --exclude-standard') ;;
     *) echo "unexpected git: $*" >&2; exit 99 ;;
 esac
+EOF
+cat >"$tmp/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ "$#" == 7 && "${*:1:6}" == 'run --rm -i alpine:3.22 sh -ec' ]]
+[[ "$7" == *'bootstrap.sh --require-browser'* && "$7" == *'toolchain/browser_test.sh'* ]]
+[[ "$(cat)" == browser-archive ]]
+echo browser-test >>"$LOG"
+exit "${BROWSER_STATUS:-0}"
 EOF
 cat >"$tmp/bin/python3" <<'EOF'
 #!/usr/bin/env bash
@@ -97,9 +108,13 @@ run() {
 }
 export GIT_BASE_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=7455 GIT_BRANCH=factory/test PATTERNS=//p:unit_test WRITE_BACK_ONLY=false
 run 0
-expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
+expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
+BROWSER_INPUTS_CHANGED=1 run 0
+grep -qxF browser-test "$LOG"
+BROWSER_INPUTS_CHANGED=1 BROWSER_STATUS=3 run 3
+[[ "$(tail -n 1 "$LOG")" == browser-test ]]
 HTTP_INPUTS_CHANGED=1 run 0
 [[ "$(cat "$LOG")" == *$'goose-build\narchive-mode-test\ngit ls-files --others --exclude-standard\nselector '* ]]
 HTTP_INPUTS_CHANGED=1 GOOSE_BUILD_STATUS=3 run 3
