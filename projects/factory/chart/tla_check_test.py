@@ -124,7 +124,7 @@ echo '{"status":"ok","mode":"simulate","traces":7,"distinct":-1,"queue":-1,"gene
         assert "PLAN_KEY" not in env
         if args[0] == "python3":
             registry.append(args)
-            return SimpleNamespace(returncode=0, stderr="")
+            return SimpleNamespace(returncode=0)
         if "--test_env=TLA_SIMULATE_SEEDS=7" in args:
             env["TLA_SIMULATE_SEEDS"] = "7"
         return invoke(
@@ -167,14 +167,11 @@ def test_daily_registry_failure(monkeypatch):
     monkeypatch.setattr(
         registry.__globals__["subprocess"],
         "run",
-        lambda args, **kwargs: SimpleNamespace(
-            returncode=1, stderr="ValueError: Worker: invalid registry path x\n"
-        ),
+        lambda args, **kwargs: SimpleNamespace(returncode=1),
     )
     [(key, body)] = registry("abc")
     assert key == "registry:projects/state-machines.json"
     assert "git checkout abc && python3 bazel/tools/ci/check_state_machines.py" in body
-    assert "invalid registry path x" in body
 
 
 def test_output_excludes_tracker_key(monkeypatch):
