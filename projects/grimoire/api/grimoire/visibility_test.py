@@ -1,7 +1,13 @@
 """Unit tests for grimoire.visibility: the grant-overlay predicate query and
 the scope-projection function every read path shares."""
 
+import json
+from datetime import datetime
+import os
+from pathlib import Path
+
 import pytest
+from fastapi.encoders import jsonable_encoder
 from sqlmodel import Session, SQLModel, create_engine
 
 from grimoire.models import (
@@ -14,6 +20,9 @@ from grimoire.models import (
     PlayerCharacter,
 )
 from grimoire.visibility import (
+    _SPINE_FIELDS,
+    _SPINE_IDENTITY_FIELDS,
+    project_entity,
     visible_entities_query,
 )
 
@@ -174,3 +183,138 @@ def test_dm_sees_global_and_current_campaign_entities(session: Session):
         seed.spell.id,
     }
     assert seed.faction.id not in visible
+
+
+def test_global_entity_projects_with_detail_for_any_player(session: Session):
+    seed = seed_campaign(session)
+
+    for viewer in (seed.alice.id, seed.bob.id):
+        result = project_entity(
+            seed.creature, seed.creature_detail, grant=None, viewer=viewer
+        )
+        assert result["name"] == "Umbrasyl"
+        assert result["ac"] == 19
+        assert result["size"] == "Gargantuan"
+
+
+def test_full_grant_includes_detail_columns(session: Session):
+    seed = seed_campaign(session)
+
+    result = project_entity(
+        seed.npc, seed.npc_detail, seed.full_grant, viewer=seed.alice.id
+    )
+
+    assert result["name"] == "Yasha"
+    assert result["race"] == "Human"
+    assert result["disposition"] == "loyal"
+
+
+def test_partial_grant_excludes_detail_columns(session: Session):
+    seed = seed_campaign(session)
+
+    result = project_entity(
+        seed.location, seed.location_detail, seed.partial_grant, viewer=seed.alice.id
+    )
+
+    assert result["id"] == seed.location.id
+    assert result["name"] == "Zadash Sewers"
+    assert result["entity_type"] == "location"
+    assert result["revealed_details"] == {"note": "seen at night"}
+    assert "location_type" not in result
+
+
+def test_name_only_grant_suppressed_in_lookup_context(session: Session):
+    seed = seed_campaign(session)
+
+    result = project_entity(
+        seed.spell, None, seed.name_only_grant, viewer=seed.alice.id, context="lookup"
+    )
+
+    assert result is None
+
+
+def test_name_only_grant_stub_in_relationship_context(session: Session):
+    seed = seed_campaign(session)
+
+    result = project_entity(
+        seed.spell,
+        None,
+        seed.name_only_grant,
+        viewer=seed.alice.id,
+        context="relationship",
+    )
+
+    assert result == {
+        "id": seed.spell.id,
+        "name": "Forbiddance",
+        "entity_type": "spell",
+        "recognition_only": True,
+    }
+
+
+def test_dm_projection_includes_everything_and_grant_annotation(session: Session):
+    seed = seed_campaign(session)
+
+    result = project_entity(
+        seed.location, seed.location_detail, seed.partial_grant, viewer="dm"
+    )
+
+    assert result["name"] == "Zadash Sewers"
+    assert result["location_type"] == "ruin"
+    assert result["grant"] == {
+        "player_character_id": seed.alice.id,
+        "grant_scope": "partial",
+        "revealed_details": {"note": "seen at night"},
+    }
+
+    ungranted = project_entity(seed.faction, None, grant=None, viewer="dm")
+    assert ungranted["name"] == "The Myriad"
+    assert ungranted["grant"] is None
+
+
+# Golden projections shared with the frontend renderer test. A server change
+# fails here; a renderer change fails the vitest that reads the same file.
+_FIXTURES = Path(__file__).parent
+if "TEST_SRCDIR" in os.environ:
+    _FIXTURES = (
+        Path(os.environ["TEST_SRCDIR"])
+        / os.environ["TEST_WORKSPACE"]
+        / "projects/grimoire/api/grimoire"
+    )
+_PROJECTION_FIXTURE = json.loads((_FIXTURES / "reveal-projections.json").read_text())
+
+
+def test_projection_fixture_spine_matches_server_constants():
+    assert tuple(_PROJECTION_FIXTURE["spine_fields"]) == _SPINE_FIELDS
+    assert tuple(_PROJECTION_FIXTURE["identity_fields"]) == _SPINE_IDENTITY_FIELDS
+
+
+@pytest.mark.parametrize(
+    "case", _PROJECTION_FIXTURE["cases"], ids=lambda case: case["name"]
+)
+def test_project_entity_matches_golden_fixture(case):
+    fixture = _PROJECTION_FIXTURE
+    row = {
+        **fixture["entities"][case["entity"]],
+        "created_at": datetime.fromisoformat(
+            fixture["entities"][case["entity"]]["created_at"]
+        ),
+    }
+    entity = Entity(**row)
+    detail = EntityNpc(entity_id=entity.id, **fixture["details"][case["entity"]])
+    grant = (
+        None
+        if case["grant"] is None
+        else KnowledgeGrant(
+            campaign_id="55555555-5555-4555-8555-555555555555",
+            entity_id=entity.id,
+            player_character_id=fixture["viewer"],
+            **case["grant"],
+        )
+    )
+
+    result = project_entity(
+        entity, detail, grant, viewer=fixture["viewer"], context=case["context"]
+    )
+
+    assert jsonable_encoder(result) == case["expected"]
