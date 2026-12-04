@@ -194,21 +194,37 @@ func TestSessionMergeModelReplay(t *testing.T) {
 		setup func(is map[string]*smIssue)
 		steps []smStep
 	}{
-		{"no_scan counterexample: lost webhook", nil,
-			[]smStep{smPass, smMerge("i1", false), smPass, smPass, smDone("i1", 1)}},
-		{"duplicate events and a reopen move once", nil,
-			[]smStep{smMerge("i1", true), smPass, smDone("i1", 1), smReopen("i1"), smRepeat("i1"), smPass, smPass, smDone("i1", 1)}},
-		{"a person takes the issue first", nil,
-			[]smStep{smPass, smMerge("i1", false), smTake("i1"), smPass, smPass, smPass, smDone("i1", 0)}},
-		{"activation step, then the follow-up completes", func(is map[string]*smIssue) { is["i1"].act = true },
-			[]smStep{smMerge("i1", true), smPass, smPass, smDone("i1", 0), smFinishFollowup("i1", "completed"), smPass, smPass, smDone("i1", 1)}},
-		{"activation follow-up canceled", func(is map[string]*smIssue) { is["i1"].act = true },
-			[]smStep{smMerge("i1", true), smPass, smFinishFollowup("i1", "canceled"), smPass, smPass, smDone("i1", 0)}},
-		{"a Refs line closes nothing", func(is map[string]*smIssue) { is["i2"].related = true },
-			[]smStep{smMerge("i2", true), smPass, smPass, smPass, smDone("i2", 0)}},
-		{"a lost settle and a reopen move once", nil,
-			[]smStep{smMerge("i1", true), smPass, smDone("i1", 1), smCrash("i1"), smReopen("i1"), smPass, smPass, smDone("i1", 1),
-				smExpect("reopened", func(r *smReplay) bool { return r.v.outcome(50, "HL-7") == "skipped/reopened" })}},
+		{
+			"no_scan counterexample: lost webhook", nil,
+			[]smStep{smPass, smMerge("i1", false), smPass, smPass, smDone("i1", 1)},
+		},
+		{
+			"duplicate events and a reopen move once", nil,
+			[]smStep{smMerge("i1", true), smPass, smDone("i1", 1), smReopen("i1"), smRepeat("i1"), smPass, smPass, smDone("i1", 1)},
+		},
+		{
+			"a person takes the issue first", nil,
+			[]smStep{smPass, smMerge("i1", false), smTake("i1"), smPass, smPass, smPass, smDone("i1", 0)},
+		},
+		{
+			"activation step, then the follow-up completes", func(is map[string]*smIssue) { is["i1"].act = true },
+			[]smStep{smMerge("i1", true), smPass, smPass, smDone("i1", 0), smFinishFollowup("i1", "completed"), smPass, smPass, smDone("i1", 1)},
+		},
+		{
+			"activation follow-up canceled", func(is map[string]*smIssue) { is["i1"].act = true },
+			[]smStep{smMerge("i1", true), smPass, smFinishFollowup("i1", "canceled"), smPass, smPass, smDone("i1", 0)},
+		},
+		{
+			"a Refs line closes nothing", func(is map[string]*smIssue) { is["i2"].related = true },
+			[]smStep{smMerge("i2", true), smPass, smPass, smPass, smDone("i2", 0)},
+		},
+		{
+			"a lost settle and a reopen move once", nil,
+			[]smStep{
+				smMerge("i1", true), smPass, smDone("i1", 1), smCrash("i1"), smReopen("i1"), smPass, smPass, smDone("i1", 1),
+				smExpect("reopened", func(r *smReplay) bool { return r.v.outcome(50, "HL-7") == "skipped/reopened" }),
+			},
+		},
 	}
 	for _, tr := range traces {
 		t.Run(tr.name, func(t *testing.T) {

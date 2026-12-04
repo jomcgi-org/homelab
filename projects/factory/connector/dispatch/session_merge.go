@@ -76,8 +76,10 @@ const (
 )
 
 // SessionMergeSkipReasons lists every skip reason, for metric seeding.
-var SessionMergeSkipReasons = []string{skipOtherProject, skipRelatedOnly, skipNotFound, skipArchived, skipAlreadyDone,
-	skipCanceled, skipHumanOwned, skipFactoryActive, skipActivationIssue, skipFollowupGone, skipClosedElsewhere, skipReopened}
+var SessionMergeSkipReasons = []string{
+	skipOtherProject, skipRelatedOnly, skipNotFound, skipArchived, skipAlreadyDone,
+	skipCanceled, skipHumanOwned, skipFactoryActive, skipActivationIssue, skipFollowupGone, skipClosedElsewhere, skipReopened,
+}
 
 var (
 	closesLine     = regexp.MustCompile(`^Closes:?\s+([A-Z][A-Z0-9]*-[1-9][0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*-[1-9][0-9]*)*)\.?$`)
@@ -276,8 +278,10 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 	if done, err := e.st.SessionMergeScanned(ctx, b.Name, pr.Number); err != nil || done {
 		return nil, err
 	}
-	scanned := store.SessionMerge{Binding: b.Name, Number: pr.Number, PRURL: pr.URL, MergeSHA: pr.MergeSHA,
-		Outcome: store.SessionMergeScanned, SeenAt: now, Activation: "none"}
+	scanned := store.SessionMerge{
+		Binding: b.Name, Number: pr.Number, PRURL: pr.URL, MergeSHA: pr.MergeSHA,
+		Outcome: store.SessionMergeScanned, SeenAt: now, Activation: "none",
+	}
 	owned, err := e.st.FactoryOwnsPR(ctx, b.Name, pr.Number)
 	if err != nil {
 		return nil, err
@@ -572,8 +576,10 @@ func (e *Engine) activateSessionIssue(ctx context.Context, it *store.OutboxItem,
 	if isActivationIssue(is) {
 		// The tracker keeps one activation level: a note, and both stay open.
 		key := fmt.Sprintf("comment/session-merge-activation-issue/%s/%d/%s", p.Binding, p.Number, p.IssueKey)
-		if err := e.st.Enqueue(ctx, e.st.DB, store.OutboxComment, key, 0, "", commentPayload{IssueID: is.ID, Once: true,
-			Body: activationTicketNote(p.IssueKey, cmp.Or(p.Step, activationPending)) + "\n\n" + p.evidence()}); err != nil {
+		if err := e.st.Enqueue(ctx, e.st.DB, store.OutboxComment, key, 0, "", commentPayload{
+			IssueID: is.ID, Once: true,
+			Body: activationTicketNote(p.IssueKey, cmp.Or(p.Step, activationPending)) + "\n\n" + p.evidence(),
+		}); err != nil {
 			return err
 		}
 		return e.settleSession(ctx, it, p, store.SessionMergeSkipped, skipActivationIssue)
