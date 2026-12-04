@@ -243,7 +243,17 @@ func assessmentOutcome(answer string) string {
 }
 
 func activationOutcome(answer string) string {
-	return verdictOutcome(answer, "verified", "partial", "not activated", "obsolete")
+	var candidate string
+	for _, line := range strings.Split(answer, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Verdict:") {
+			if candidate != "" {
+				return ""
+			}
+			candidate = line
+		}
+	}
+	return verdictOutcome(candidate, "verified", "partial", "not activated", "obsolete")
 }
 
 func verdictOutcome(answer string, values ...string) string {
