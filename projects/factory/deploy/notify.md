@@ -101,3 +101,17 @@ names the run, and `factory_connector_oldest_refused_send_timestamp_seconds`
 gives the first refused call. Check that run's kagent session for a task that
 still runs, and check that its worker pool has a ready worker. A send that
 kagent accepts, or a run that closes, clears the alert.
+
+## BosunDiscordGatewayDisconnected
+
+Check the bridge target on Prometheus's Targets page, then inspect the bridge pod's logs in the `factory-discord` namespace. Repeated
+gateway URL errors point to Discord API access. For connection errors, check
+the bridge's outbound WebSocket access and Discord service status. The bridge
+retries automatically. A READY or RESUMED dispatch restores the gauge to 1.
+
+## BosunDiscordBridgeMissing
+
+Check pod status and events in `factory-discord`. For a restarting bridge,
+inspect the previous container's logs for a fatal gateway close code. If
+the pod is running, inspect the bridge target on Prometheus's Targets page
+for discovery and scrape errors.

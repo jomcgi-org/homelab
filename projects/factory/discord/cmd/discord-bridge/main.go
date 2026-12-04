@@ -278,19 +278,6 @@ func run(log *slog.Logger) error {
 		close(backfillDone)
 	}
 
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, fileValue("/var/run/secrets/factory-notify/app-password"), rest))
-	mux.Handle("GET /sessions/{id}", bridge.SessionPlaces)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	server := &http.Server{Addr: cfg.health, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("health server", "error", err)
-		}
-	}()
-	defer server.Close()
-
 	gateway := &discord.Gateway{
 		REST:      rest,
 		Token:     botToken,
@@ -314,6 +301,29 @@ func run(log *slog.Logger) error {
 	if archiver != nil {
 		gateway.OnArchive = archiver.Event
 	}
+	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "factory_discord_gateway_connected",
+		Help: "Whether the current Discord gateway session is ready or resumed.",
+	}, func() float64 {
+		if gateway.Connected() {
+			return 1
+		}
+		return 0
+	}))
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, fileValue("/var/run/secrets/factory-notify/app-password"), rest))
+	mux.Handle("GET /sessions/{id}", bridge.SessionPlaces)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	server := &http.Server{Addr: cfg.health, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("health server", "error", err)
+		}
+	}()
+	defer server.Close()
+
 	log.Info("discord bridge starting", "guilds", len(policy.Guilds), "agent", cfg.agent, "intents", intents,
 		"backfill", backfill != nil, "archive", archiver != nil)
 	err = gateway.Run(ctx)
