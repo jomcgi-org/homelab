@@ -578,19 +578,32 @@ def heal_orphan_block_refs(now=None):
         else:
             live.append(block)
     for node, blocks in sorted(settled.items()):
-        garage("POST", "RetryBlockResync", {"blockHashes": blocks}, query={"node": node})
-        print(f"node {node[:16]}: retried {len(blocks)} block(s) whose references are gone")
+        garage(
+            "POST", "RetryBlockResync", {"blockHashes": blocks}, query={"node": node}
+        )
+        print(
+            f"node {node[:16]}: retried {len(blocks)} block(s) whose references are gone"
+        )
     if orphaned and now.tm_min in REPAIR_MINUTES:
         for node, blocks in sorted(orphaned.items()):
-            garage("POST", "LaunchRepairOperation", {"repairType": "blockRefs"}, query={"node": node})
+            garage(
+                "POST",
+                "LaunchRepairOperation",
+                {"repairType": "blockRefs"},
+                query={"node": node},
+            )
             print(
                 f"node {node[:16]}: {len(blocks)} block(s) referenced only by deleted "
                 f"versions ({', '.join(b[:16] for b in blocks)}); started repair block-refs"
             )
     elif orphaned:
-        print(f"{sum(map(len, orphaned.values()))} block(s) with stale references; repair waits for the hourly run")
+        print(
+            f"{sum(map(len, orphaned.values()))} block(s) with stale references; repair waits for the hourly run"
+        )
     for block in live:
-        print(f"ERROR: block {block[:16]} is missing for a live object version; it needs a person")
+        print(
+            f"ERROR: block {block[:16]} is missing for a live object version; it needs a person"
+        )
     return live
 
 
