@@ -225,6 +225,8 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         # Kept while the Semgrep sync is off, so the Application has no
         # extraneous Secret (HOME-950).
         "factory-itsaplan-agent-intsec-sync",
+        # The scheduled TLA+ check's report key (HOME-1382).
+        "factory-itsaplan-agent-factory-tla",
     }
     for s in secrets:
         assert "data" not in s and "stringData" not in s
@@ -336,6 +338,7 @@ def test_job_roles_name_only_their_secrets() -> None:
         "factory-itsaplan-agent-factory-reviewer",
         "factory-itsaplan-agent-homelab-planner",
         "factory-itsaplan-agent-intsec-sync",
+        "factory-itsaplan-agent-factory-tla",
     ]
     assert bootstrap[1]["verbs"] == ["get", "update"]
 
@@ -422,6 +425,7 @@ def test_bootstrap_config_lists_the_agents() -> None:
         "factory-reviewer",
         "homelab-planner",
         "intsec-sync",
+        "factory-tla",
     ]
     read_only = {a["username"] for a in config["agents"] if a.get("readOnly")}
     assert read_only == set(_READ_ONLY)
@@ -911,7 +915,7 @@ def test_tla_agent_cannot_be_read_only(bootstrap):
 
 def test_tla_checks_provision_their_tracker_agent() -> None:
     off = json.loads(
-        _one(_render(), "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+        _one(_render(["tlaChecks.enabled=false"]), "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
     )
     assert "factory-tla" not in [a["username"] for a in off["agents"]]
     docs = _render(["tlaChecks.enabled=true"])
