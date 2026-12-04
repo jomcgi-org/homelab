@@ -134,9 +134,9 @@ async function ok(call, method, path, body) {
 async function liveRules(call, zone) {
   const path = `/zones/${zone}/rulesets/phases/${PHASE}/entrypoint`;
   const { status, data } = await call("GET", path);
-  if (status === 404) return []; // The zone has no entrypoint yet.
+  if (status === 404) return { rules: [] }; // The zone has no entrypoint yet.
   if (status >= 300) throw new Error(`GET ${path}: ${status}`);
-  return data.result.rules || [];
+  return data.result;
 }
 
 /**
@@ -175,14 +175,30 @@ export async function apply(
     patterns,
     script,
   );
-  const live = await liveRules(call, zone);
+  const entrypoint = await liveRules(call, zone);
+  const staged = new Set((rulesFile.stagedRules || []).map(ruleKey));
+  const live = [];
+  for (const rule of entrypoint.rules || []) {
+    if (!staged.has(ruleKey(rule))) {
+      live.push(rule);
+      continue;
+    }
+    log.push(`delete staged cache rule "${rule.description}"`);
+    if (!dryRun) {
+      await ok(
+        call,
+        "DELETE",
+        `/zones/${zone}/rulesets/${entrypoint.id}/rules/${rule.id}`,
+      );
+    }
+  }
   const rules = planCacheRules(live, rulesFile.rules);
   const routesBlocked = routes.conflicts.map(
     (p) => `route ${p} belongs to another Worker; no route was changed`,
   );
   const rulesBlocked = rules.unknown.map(
     (r) =>
-      `live cache rule "${r.description}" is not in cache-rules.json; no cache rule was changed; import it first`,
+      `live cache rule "${r.description}" is not in cache-rules.json; entrypoint write skipped; import it first`,
   );
 
   if (!routesBlocked.length) {
@@ -236,7 +252,7 @@ export async function apply(
     script,
   );
   const afterRules = planCacheRules(
-    await liveRules(call, zone),
+    (await liveRules(call, zone)).rules || [],
     rulesFile.rules,
   );
   const routesOk =

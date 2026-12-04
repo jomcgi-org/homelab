@@ -700,7 +700,7 @@ grid before the moon added about 13%), so the full assistant MCP budget across b
 400 requests a second on average, is a fraction of one core; a burst of the
 whole minute's budget queues briefly rather than failing. The ceiling is the shared
 hub (one core node, two Envoy replicas, the tunnel), not this service, and
-the [Scotland cache rule](../jomcgi-site/edge/cache-rules.json) makes GETs on
+the staged [Scotland cache rule](../jomcgi-site/edge/cache-rules.json) will, after equivalent Worker denials and rate limits run before cache lookup, make GETs on
 `scotland-mcp.jomcgi.dev` eligible for caching with the origin's edge and
 browser lifetimes. This covers outlook, the OpenAPI document, the method page
 and errors marked public. With warnings enabled, plan and light return

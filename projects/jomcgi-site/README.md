@@ -65,7 +65,7 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   `respect_strong_etags`: Cloudflare does not compress a response whose strong
   ETag it keeps, so every page, script and data file on jomcgi.dev went out
   uncompressed, and the prod site-check failed the JS budget (HOME-437).
-- **Scotland API cache.** After the prod edge Job applies the rule, run these
+- **Scotland API cache.** First sync the staged Job image with zone cache-rule write access and retain its pin for rollback. Before moving the rule from `stagedRules` to `rules` in a later image, enforce and verify the Scotland route’s Worker denials and rate limits before cache lookup. After syncing that image, run these
   GETs from the same location. The second OpenAPI response should show
   `cf-cache-status: HIT`. With warnings enabled, the plan response should
   show `DYNAMIC` or `BYPASS`.
@@ -77,8 +77,7 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   done
   ```
 
-  After a revert, remove the Scotland API rule from the zone before the
-  next reconciliation because the Job protects unknown live rules.
+  To roll back, sync the staged image. Its Job deletes the matching Scotland rule by ID and preserves unrelated rules.
 - **Pre-render.** `build.mjs` runs the Vite build, then renders each page
   with React at build time into its HTML entry, in place of `<!--ssr-->`.
   A page reads fully, with its preview tags, before any script runs, and the
