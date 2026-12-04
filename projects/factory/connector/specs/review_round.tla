@@ -36,6 +36,6 @@ Cap == /\ state = "parked" /\ retries = 1 /\ ~hold /\ CapEnabled
 
 Next == Round \/ NoEffect \/ Push \/ Retry \/ Cap
 Spec == Init /\ [][Next]_vars
-ParkedPR == (state = "parked" /\ GuardUp /\ ~hold) => ENABLED (Round \/ Retry \/ Cap)
+ParkedPR == (state = "parked" /\ ~hold) => ENABLED (Round \/ Retry \/ Cap)
 NoRetryPush == ~(retries = 1 /\ head = 1)
 =============================================================================
