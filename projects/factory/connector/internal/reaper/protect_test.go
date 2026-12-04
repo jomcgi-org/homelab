@@ -28,11 +28,19 @@ func TestProtectBusyWorkersMarksOnlyWorkersThatHostAnActor(t *testing.T) {
 	other := worker("other", "homelab-reviewer", corev1.PodRunning, corev1.ConditionTrue, false)
 	client := fake.NewSimpleClientset(busyPod, idle, freed, leaving, other)
 
-	busy := map[Pool]map[string]struct{}{coder: {"busy": {}}}
+	rows := [][]byte{actorIn(coder.Namespace, coder.Name, busyPod.Name, stateSuspending)}
+	busy, err := BusyPods(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor, err := BusyWorkers(rows)
+	if err != nil || floor[coder] != 1 {
+		t.Fatalf("suspending worker floor = %v, %v", floor, err)
+	}
 	if err := ProtectBusyWorkers(context.Background(), client.CoreV1(), []Pool{coder}, busy); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"busy": "1", "idle": "", "freed": "0", "leaving": "", "other": ""} {
+	for name, want := range map[string]string{"busy": "1", "idle": "0", "freed": "0", "leaving": "", "other": ""} {
 		if got := costOf(t, client, coder.Namespace, name); got != want {
 			t.Fatalf("deletion cost of %s = %q, want %q", name, got, want)
 		}
