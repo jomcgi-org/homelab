@@ -76,6 +76,11 @@ broker:
       # lists it.
       actor/factory-fable/session-*:
         - claude-fable-5-2
+      # The Arbiter (arbiter, HOME-1445): Opus 5.5 for this actor only. The
+      # chart refuses another model here, and it refuses the Fable model:
+      # the arbiter never judges with the proposer's model.
+      actor/factory-arbiter/session-*:
+        - claude-opus-5-5
 
 kagent:
   # The pinned chart reads these Git values before the replacement chart ships.
@@ -94,7 +99,7 @@ kagent:
   # Agents and the controller's watch: kagent's own namespace plus each
   # repository binding's.
   rbac:
-    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe, factory-intsec, factory-fable]
+    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe, factory-intsec, factory-fable, factory-arbiter]
   # The controller's metrics for Prometheus
   # (projects/home-cluster/platform/prometheus): HTTPS on 8443, admitting a token
   # whose subject may GET /metrics.
@@ -763,6 +768,29 @@ reviewer:
   # for coders) and 63% of model time, because every new head got a full xhigh
   # review (projects/factory/reviewer/review/reuse.go).
   reuseUnchangedTree: true
+  # The arbiter session (HOME-1445, reviewer/review/arbiter.md), in observe
+  # mode: after the service posts a head's review result, it asks the
+  # Arbiter Agent (arbiter below) about a head that weakens a TLA+ model
+  # check or a protocol invariant row. The answer goes to the PR comment and
+  # the private audit store only. There is no enforce switch: no value here
+  # lets the answer change a check, a finding or the human gate. Joe asked
+  # for this and accepted the defaults on 2026-12-03 (HOME-1445 comment
+  # 21868): Agent factory-arbiter/arbiter, timeout 15m. vetoWindow (24h),
+  # overturnThreshold (2) and overturnWindow (10) are validated and logged;
+  # nothing enforces them (HOME-1467).
+  # The arbiter never decides on its own or a Fable proposal. Neither Agent
+  # holds a GitHub or itsaplan credential, so neither has a PR login or a
+  # branch prefix. The connector files each Fable proposal as a HOME issue
+  # with its own itsaplan account (connector.coordinator), and a coder opens
+  # the PR as the factory App. So the issue's creator is the one mechanical
+  # mark of Fable-originated work. It is wider than Fable: the same account
+  # files every planner schedule's proposals and the alert tickets, and the
+  # service skips those PRs too (record self_proposal). It misses a PR that
+  # names no such issue, and a PR whose issue the service cannot read.
+  arbiter:
+    enabled: true
+    proposerIssueAuthors:
+      - factory-coordinator
   bindings:
     homelab:
       # Joe 2026-11-24: his own PRs pass without a model review (his sessions
@@ -1029,6 +1057,18 @@ fable:
   enabled: true
   workersAI: true
   harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+
+# The Arbiter (HOME-1445, chart templates/arbiter.yaml): a Claude Code Agent
+# in factory-arbiter on Opus 5.5 at effort max (the chart defaults). The
+# reviewer service starts its sessions (reviewer.arbiter above). It holds no
+# GitHub or itsaplan token and no merge, approval or write authority, and it
+# reads the public repository. The image is Fable's. Workers AI is on for
+# Clef and Clairic (Joe, HOME-1438 comment 21864): the token stays at the
+# egress gateway, and Substrate's credential policy has this namespace.
+arbiter:
+  enabled: true
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  workersAI: true
 
 # The scheduled planner (HOME-40): one read-only Agent in
 # factory-r-homelab-planner, started by itsaplan cron runs, on kagent's Codex

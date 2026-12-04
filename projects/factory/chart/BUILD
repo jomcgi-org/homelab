@@ -340,6 +340,7 @@ py_test(
         "Chart.yaml",
         "values.schema.json",
         "values.yaml",
+        "//projects/factory/chart/configcheck",
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
     ] + glob([
@@ -349,6 +350,7 @@ py_test(
         "templates/**",
     ]),
     env = {
+        "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },

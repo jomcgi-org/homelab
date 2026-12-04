@@ -88,6 +88,12 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         # planner Agent entry.
         "--set",
         "fable.enabled=false",
+        # arbiter_test.py renders the deploy values' Arbiter and the
+        # reviewer's arbiter block (HOME-1445).
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}",
         # --set-json, so a test's own --set-json map replaces it.
         "--set-json",
         "connector.plannerAgents=null",

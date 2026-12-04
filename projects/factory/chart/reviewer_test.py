@@ -114,6 +114,13 @@ def _helm_args(
         "intsecTriage.enabled=false",
         "--set",
         "fable.enabled=false",
+        # arbiter_test.py renders the deploy values' Arbiter and the
+        # reviewer's arbiter block (HOME-1445). --set-json, so a test's own
+        # block replaces the empty one.
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}",
         # The receiver needs Cilium, which some renders turn off;
         # chart_test.py covers it.
         "--set",
@@ -1837,12 +1844,12 @@ _ARBITER = {
 
 def test_arbiter_config_is_absent_until_values_set_it() -> None:
     # A reviewer image without the arbiter block rejects the key, so the
-    # default (an empty block) renders none.
+    # default (an empty block) renders none. The deploy values set the block
+    # (HOME-1445); arbiter_test.py renders it.
     assert (
         yaml.safe_load((_CHART / "values.yaml").read_text())["reviewer"]["arbiter"]
         == {}
     )
-    assert "arbiter" not in yaml.safe_load(_DEPLOY.read_text())["reviewer"]
     assert "arbiter" not in _config(_render(), "factory-reviewer")
 
 
