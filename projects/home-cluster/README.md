@@ -679,6 +679,8 @@ KUBECONFIG=~/.kube/factory.yaml argocd app list --core
 ## Object storage
 
 Check Garage membership and provisioning.
+For node loss, unhealthy membership, or resync errors, see the
+[Garage alert runbook](platform/prometheus/resources/rules/garage.md).
 
 ```bash
 KUBECONFIG=~/.kube/factory.yaml kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml status
