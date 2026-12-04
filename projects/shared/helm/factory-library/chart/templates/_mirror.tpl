@@ -230,6 +230,7 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{- with $source.shortCacheKey -}}
 {{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9][a-z0-9-]*\\.json$" .)) (eq . ($source.manifestName | default "manifest.json")) -}}{{- fail "factory-library: shortCacheKey must be a distinct root JSON key" -}}{{- end -}}
 {{- if and $source.retainPrevious (eq . "retention.json") -}}{{- fail "factory-library: retained sources cannot publish retention.json" -}}{{- end -}}
+{{- if or (ne $source.bucket "hikes") (ne . "public-transport.json") -}}{{- fail "factory-library: undeclared standalone mutable key for this source" -}}{{- end -}}
 {{- $copy = list (dict "remote" "GARAGE" "bucket" $source.bucket "key" .) -}}
 {{- end }}
 {{ include "factory-library.mirrorJob" (dict "root" $.root "name" (printf "%s-%s-mirror" $.root.Release.Name $source.r2Prefix) "bucket" $source.bucket "r2Bucket" $r2Bucket "prefix" $source.r2Prefix "excludePrefixes" (list) "itemPath" $path "image" $image "manifestName" (get $source "manifestName" | default "manifest.json") "copy" $copy "copySecrets" (dict) "schedule" $source.schedule "suspend" $source.suspend "retainPrevious" $source.retainPrevious "repairCacheKey" $source.repairCacheKey) }}
