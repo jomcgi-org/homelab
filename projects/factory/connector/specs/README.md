@@ -299,3 +299,18 @@ checker=$(bazel info execution_root)/$(bazel cquery --output=files @everystate_l
 
 [`tla-manifest.toml`](tla-manifest.toml) maps each model action to its Go
 symbol.
+
+## Review rounds
+
+The review-round model follows one eligible review on one blocked PR. It assumes a
+configured idle retry, a coder that pushes once the guard recovers, and no new
+feedback during the outage. A hold is fixed for the episode. The retry spends
+no review budget. The model ends when the head advances.
+
+Run the four `review_round*_test` targets in this package. The one-turn
+configuration exhausts cleanly. The witness reaches a new head after retry.
+Disabling retry violates `ParkedPR` after one refused push. With retry enabled,
+two refused pushes violate it after the retry consumes its once-per-head key.
+The delivery follow-up is tracked under [HOME-1524](https://factory-plan.jomcgi.dev/factory/issue/HOME-1524).
+The dispatch tests `TestReviewRoundModelReplay` and `TestReviewRoundModelRetryPush`
+replay both outcomes against the engine.

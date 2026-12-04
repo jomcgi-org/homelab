@@ -1,3 +1,4 @@
+load("//bazel/tla:defs.bzl", "tlc_test")
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
@@ -144,4 +145,34 @@ filegroup(
         "*.tla",
     ]),
     visibility = ["//projects/factory/preflight:__pkg__"],
+)
+
+tlc_test(
+    name = "review_round_test",
+    cfg = "review_round.cfg",
+    spec = "review_round.tla",
+)
+
+tlc_test(
+    name = "review_round_witness_test",
+    cfg = "review_round_witness.cfg",
+    expect = "fail",
+    invariant = "NoRetryPush",
+    spec = "review_round.tla",
+)
+
+tlc_test(
+    name = "review_round_no_retry_test",
+    cfg = "review_round_no_retry.cfg",
+    expect = "fail",
+    invariant = "ParkedPR",
+    spec = "review_round.tla",
+)
+
+tlc_test(
+    name = "review_round_two_turn_test",
+    cfg = "review_round_two_turn.cfg",
+    expect = "fail",
+    invariant = "ParkedPR",
+    spec = "review_round.tla",
 )

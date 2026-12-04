@@ -2773,10 +2773,11 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	}
 }
 
-// TestIdleRoundRetriesOnceInANewSession covers the 2026-12-03 push-guard
+// TestReviewRoundModelReplay covers the 2026-12-03 push-guard
 // incident: a round that pushed nothing repeats once in a new session,
 // without a round from the budget, and an idle retry parks the PR.
-func TestIdleRoundRetriesOnceInANewSession(t *testing.T) {
+// The two-turn trace in review_round.tla is Round, NoEffect, Retry, NoEffect.
+func TestReviewRoundModelReplay(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.IdleRetry = true
 	v.idleRound()
@@ -2825,6 +2826,28 @@ func TestIdleRoundRetriesOnceInANewSession(t *testing.T) {
 	}
 	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkReview {
 		t.Fatalf("work item = %+v, want it parked in review", w)
+	}
+}
+
+// Replay the witness Round, NoEffect, Retry, Push against the same fixtures.
+func TestReviewRoundModelRetryPush(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	v.gh.green("sha-1")
+	v.poll()
+	if n := len(v.rounds()); n != 2 {
+		t.Fatalf("rounds before push = %d, want the first round and its retry", n)
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: address review")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.green("sha-2")
+	v.poll()
+	pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+	if err != nil || pr == nil || pr.HeadSHA != "sha-2" || len(v.idleComments()) != 0 {
+		t.Fatalf("PR = %+v, err = %v, idle comments = %v, want the advanced head", pr, err, v.idleComments())
 	}
 }
 

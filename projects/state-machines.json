@@ -29,6 +29,15 @@
     "simulation": "projects/factory/connector/dispatch/queue_replay_test.go"
   },
   {
+    "name": "Connector review rounds",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/delivery.go",
+      "projects/factory/connector/store/delivery.go"
+    ],
+    "spec": "projects/factory/connector/specs/review_round.tla",
+    "simulation": "projects/factory/connector/dispatch/delivery_test.go"
+  },
+  {
     "name": "Activation follow-up",
     "owner_paths": [
       "projects/factory/connector/dispatch/activation.go",
