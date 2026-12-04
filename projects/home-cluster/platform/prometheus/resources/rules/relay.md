@@ -11,10 +11,9 @@ error, then check alert-relay logs for the downstream Discord response. For a
 failed scrape, inspect the alertmanager job on the Prometheus targets page and
 check that the alertmanager Service has a ready endpoint on port 9093.
 
-Alertmanager sends `AlertNotificationsFailing` to Discord directly. Both
-delivery paths use the webhook from the `factory-alerts-discord` 1Password
-item. If Discord revoked the webhook, replace it in that item and verify
-delivery through both paths.
+Alertmanager sends `AlertNotificationsFailing` to Discord directly. Provision a separate Discord
+webhook for this receiver in the `direct-webhook-url` field of the existing relay credential
+item. Rotate the relay’s `webhook-url` field independently.
 
 During an Alertmanager outage, inspect `AlertmanagerScrapeDown` on the
 Prometheus Alerts page. Discord delivery requires a reachable Alertmanager.

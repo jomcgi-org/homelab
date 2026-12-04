@@ -98,6 +98,13 @@ def test_receiver_cutover(tmp_path):
         ),
         "alert-relay",
     )
+    for workload, key in (
+        (relay, "webhook-url"),
+        (deployment(desired, "alertmanager"), "direct-webhook-url"),
+    ):
+        volumes = workload["spec"]["template"]["spec"]["volumes"]
+        webhook = next(v["secret"] for v in volumes if v["name"] == "discord")
+        assert webhook["items"] == [{"key": key, "path": "webhook-url"}]
     assert relay["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]
     assert sync_wave(relay) < sync_wave(deployment(desired, "alertmanager"))
 

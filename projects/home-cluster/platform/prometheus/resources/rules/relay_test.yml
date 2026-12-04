@@ -45,3 +45,23 @@ tests:
       - eval_time: 16m
         alertname: AlertNotificationsFailing
         exp_alerts: []
+  # No Alertmanager target exists during the first six evaluations.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="alertmanager"}'
+        values: "_ _ _ _ _ _ 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AlertmanagerScrapeDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Check the Alertmanager service endpoints and Prometheus scrape error."
+              graph: 'max(up{job="alertmanager"}) or vector(0)'
+              threshold: "1"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/relay.md"
+              summary: "Prometheus has no healthy Alertmanager scrape target"
+      - eval_time: 6m
+        alertname: AlertmanagerScrapeDown
+        exp_alerts: []

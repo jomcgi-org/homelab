@@ -3,7 +3,7 @@
 # the homelab, so an alert still arrives when the hub is down.
 #
 # The 1Password operator writes item factory-alerts-discord, field
-# webhook-url, into Secret alertmanager-discord. The volume is optional: if
+# direct-webhook-url, into Secret alertmanager-discord. The volume is optional: if
 # the item is missing, Alertmanager still starts, each Discord send fails and
 # it logs the missing file. The README's path test shows that.
 apiVersion: onepassword.com/v1
@@ -120,7 +120,7 @@ spec:
             secretName: alertmanager-discord
             optional: true
             items:
-              - key: webhook-url
+              - key: direct-webhook-url
                 path: webhook-url
         - name: data
           emptyDir: {}
