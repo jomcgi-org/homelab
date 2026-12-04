@@ -140,3 +140,21 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
               summary: "Prometheus has 0 Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
+
+  # Before activation, while polling, and after rollback.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="sync-healer"}'
+        values: "0 1 0"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "_ 60 60"
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="ArgoCDHealerReady"}) or vector(0)'
+        eval_time: 0m
+        exp_samples: [{ labels: "{}", value: 0 }]
+      - expr: 'count(ALERTS{alertname="ArgoCDHealerReady"}) or vector(0)'
+        eval_time: 1m
+        exp_samples: [{ labels: "{}", value: 1 }]
+      - expr: 'count(ALERTS{alertname="ArgoCDHealerReady"}) or vector(0)'
+        eval_time: 2m
+        exp_samples: [{ labels: "{}", value: 0 }]

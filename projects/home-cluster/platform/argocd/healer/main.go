@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,7 @@ var (
 )
 
 type (
+	source struct{ TargetRevision string }
 	budget struct {
 		Tries int
 		Next  time.Time
@@ -39,7 +41,12 @@ type (
 	database    map[string]*history
 	application struct {
 		Spec struct {
-			SyncPolicy struct{ SyncOptions []string }
+			Source     source
+			Sources    []source
+			SyncPolicy struct {
+				SyncOptions []string
+				Automated   *struct{ Enabled *bool }
+			}
 		}
 		Operation *json.RawMessage
 		Status    struct {
@@ -112,6 +119,71 @@ func reserve(b budget, now time.Time) (budget, bool) {
 	return b, true
 }
 
+// Render and sync the same reserved revision at every source position.
+func checkedSync(path, rev string, a application) (string, error) {
+	if rev == "" || a.revision() != rev || len(a.Spec.Sources) != len(a.Status.Sync.Revisions) {
+		return "", fmt.Errorf("incomplete source revisions")
+	}
+	// Argo CD rejects explicit revisions that differ from an automated
+	// application's configured target, even if HEAD currently resolves there.
+	auto := a.Spec.SyncPolicy.Automated
+	if auto != nil && (auto.Enabled == nil || *auto.Enabled) {
+		if len(a.Spec.Sources) == 0 && rev != a.Spec.Source.TargetRevision {
+			return "", fmt.Errorf("auto-sync target does not permit pinned revision")
+		}
+		for i, s := range a.Spec.Sources {
+			if s.TargetRevision != a.Status.Sync.Revisions[i] {
+				return "", fmt.Errorf("auto-sync source does not permit pinned revision")
+			}
+		}
+	}
+	q := url.Values{}
+	payload := map[string]any{"prune": false, "retryStrategy": map[string]int{"limit": 0}, "strategy": map[string]any{"apply": map[string]bool{"force": false}}}
+	if len(a.Spec.Sources) == 0 {
+		q.Set("revision", rev)
+		payload["revision"] = rev
+	} else {
+		positions := []int{}
+		for i, r := range a.Status.Sync.Revisions {
+			if r == "" {
+				return "", fmt.Errorf("missing source revision")
+			}
+			q.Add("revisions", r)
+			q.Add("sourcePositions", strconv.Itoa(i+1))
+			positions = append(positions, i+1)
+		}
+		payload["revisions"] = a.Status.Sync.Revisions
+		payload["sourcePositions"] = positions
+	}
+	var render struct{ Manifests []string }
+	if err := request("GET", path+"/manifests?"+q.Encode(), "", &render); err != nil {
+		return "", err
+	}
+	if len(render.Manifests) == 0 {
+		return "", fmt.Errorf("empty manifest set")
+	}
+	for _, raw := range render.Manifests {
+		var resource struct {
+			Kind     string
+			Metadata struct{ Annotations map[string]string }
+		}
+		if err := json.Unmarshal([]byte(raw), &resource); err != nil {
+			return "", err
+		}
+		if resource.Kind == "" || strings.HasSuffix(resource.Kind, "List") {
+			return "", fmt.Errorf("unsupported manifest kind")
+		}
+		for _, option := range strings.Split(resource.Metadata.Annotations["argocd.argoproj.io/sync-options"], ",") {
+			switch strings.TrimSpace(option) {
+			case "Force=true", "Replace=true":
+				return "", fmt.Errorf("destructive resource sync option")
+			}
+		}
+	}
+	body, err := json.Marshal(payload)
+	return string(body), err
+}
+
 func heal(path, rev string, a application, attempt int) error {
 	if attempt == 1 {
 		return request("GET", path+"?refresh=hard", "", nil)
@@ -120,6 +192,10 @@ func heal(path, rev string, a application, attempt int) error {
 		if option == "Force=true" || option == "Replace=true" {
 			return fmt.Errorf("destructive sync option configured")
 		}
+	}
+	body, err := checkedSync(path, rev, a)
+	if err != nil {
+		return err
 	}
 	if a.Operation != nil {
 		if a.Status.OperationState.Phase != "Terminating" {
@@ -141,7 +217,7 @@ func heal(path, rev string, a application, attempt int) error {
 			return fmt.Errorf("operation or revision changed")
 		}
 	}
-	return request("POST", path+"/sync", `{"prune":false,"retryStrategy":{"limit":0},"strategy":{"apply":{"force":false}}}`, nil)
+	return request("POST", path+"/sync", body, nil)
 }
 
 func cycle(d database) error {
