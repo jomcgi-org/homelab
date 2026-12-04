@@ -20,5 +20,4 @@ py_test(
         "guard_test.py",
         "pre-receive",
     ],
-    deps = ["@pip//pytest"],
 )
