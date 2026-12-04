@@ -6,6 +6,9 @@
 ---
 manifest:
   modules_mapping:
+    annotated_doc: annotated_doc
+    annotated_types: annotated_types
+    anyio: anyio
     attr: attrs
     attrs: attrs
     boto3: boto3
@@ -13,17 +16,37 @@ manifest:
     certifi: certifi
     colorama: colorama
     dateutil: python_dateutil
+    fastapi: fastapi
     google.protobuf: protobuf
     grpc: grpcio
+    h11: h11
+    httpcore: httpcore
+    httpx: httpx
+    idna: idna
     iniconfig: iniconfig
     jmespath: jmespath
     jsonschema: jsonschema
     jsonschema_specifications: jsonschema_specifications
+    opentelemetry.attributes: opentelemetry_api
+    opentelemetry.baggage: opentelemetry_api
+    opentelemetry.context: opentelemetry_api
+    opentelemetry.environment_variables: opentelemetry_api
+    opentelemetry.metrics: opentelemetry_api
+    opentelemetry.propagate: opentelemetry_api
+    opentelemetry.propagators.composite: opentelemetry_api
+    opentelemetry.propagators.textmap: opentelemetry_api
+    opentelemetry.trace: opentelemetry_api
+    opentelemetry.util.re: opentelemetry_api
+    opentelemetry.util.types: opentelemetry_api
+    opentelemetry.version: opentelemetry_api
     packaging: packaging
+    pgvector: pgvector
     pluggy: pluggy
     psycopg: psycopg
     psycopg_binary: psycopg_binary
     py: pytest
+    pydantic: pydantic
+    pydantic_core: pydantic_core
     pygments: pygments
     pyproj: pyproj
     pytest: pytest
@@ -31,10 +54,14 @@ manifest:
     rpds: rpds_py
     s3transfer: s3transfer
     six: six
+    sqlalchemy: sqlalchemy
+    sqlmodel: sqlmodel
+    starlette: starlette
     typing_extensions: typing_extensions
+    typing_inspection: typing_inspection
     tzdata: tzdata
     urllib3: urllib3
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 63f08263e483e354ab7a35d7cbb290a1360b1fb1a70b1e3d15a580b044ba3f87
+integrity: 2429e8c13b4faa493720d0a1efe0d33d188c751a2e41a25ad6b6b59d418c0cfc

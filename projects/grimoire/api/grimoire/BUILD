@@ -1,0 +1,47 @@
+# gazelle:ignore
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
+py_library(
+    name = "grimoire",
+    srcs = glob(
+        ["*.py"],
+        exclude = [
+            "*_test.py",
+            "sqlite_fixture.py",
+            "audience_matrix.py",
+        ],
+    ),
+    imports = [".."],
+    deps = [
+        "@pip//fastapi",
+        "@pip//pgvector",
+        "@pip//psycopg",
+        "@pip//psycopg_binary",
+        "@pip//sqlalchemy",
+        "@pip//sqlmodel",
+    ],
+)
+
+py_test(
+    name = "audience_test",
+    srcs = [
+        "audience_matrix.py",
+        "audience_test.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "images_test",
+    srcs = ["images_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
