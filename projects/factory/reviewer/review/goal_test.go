@@ -1264,10 +1264,8 @@ func TestZeroCountUsesOverallVerdict(t *testing.T) {
 		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || len(a.Criteria) != 0 {
 			t.Errorf("lost overall verdict for %q: %+v, %v", description, a, err)
 		}
-		g := &GoalCheck{Overall: goalMet}
-		g.setListState(in)
-		wantWithdrawal := description == "" || strings.HasPrefix(description, "Requirements")
-		if got := goalWithdrawn("HOME-1:goal:criterion-1", "HOME-1", g); (got != "") != wantWithdrawal {
+		g := &GoalCheck{Overall: goalMet, NoCountableList: trustedWithoutCriteria(in)}
+		if got := goalWithdrawn("HOME-1:goal:criterion-1", "HOME-1", g); got != "Withdrawn: the trusted issue has no countable criteria list." {
 			t.Errorf("withdrawal for %q: %q", description, got)
 		}
 		if _, err := parseIssueGoal(goalReply(`{"criteria":[],"overall":"met"}`), in); err != nil {
@@ -1290,5 +1288,12 @@ func TestLegacyGoalNeedsFreshAssessment(t *testing.T) {
 	legacy := &GoalCheck{Head: "a", Digest: "d", Overall: goalMet, Criteria: []GoalVerdict{{1, goalNotMet}}}
 	if legacy.currentPolicy() || earlierGoal(legacy, "b", "d", "") != nil {
 		t.Fatal("reused an answer whose overall verdict predates the prose policy")
+	}
+}
+
+func TestEmphasizedAcceptanceHeadingCounts(t *testing.T) {
+	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: "## **Acceptance** criteria\n- [ ] Required behavior"}}
+	if got := issueCriteria(in); got != 1 {
+		t.Fatalf("counted %d criteria, want 1", got)
 	}
 }
