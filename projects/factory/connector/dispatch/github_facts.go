@@ -17,12 +17,12 @@ const githubFactGap = 15 * time.Second
 // polls read GitHub as before, so a stale or repeated fact costs at most
 // one poll and acts on nothing by itself.
 func (e *Engine) wakeFromGitHubFacts(ctx context.Context) error {
-	if !e.cfg.GitHubFacts {
+	if !e.cfg.GitHubFacts && len(e.cfg.GitHubWakeRepositories) == 0 {
 		return nil
 	}
 	now := e.cfg.Now()
 	for range 4 {
-		w, err := e.st.WakeFromGitHubFacts(ctx, now, e.cfg.ReviewPoll, min(githubFactGap, e.cfg.ReviewPoll), githubFactBatch)
+		w, err := e.st.WakeScopedGitHubFacts(ctx, now, e.cfg.ReviewPoll, min(githubFactGap, e.cfg.ReviewPoll), githubFactBatch, e.cfg.GitHubWakeRepositories, e.cfg.GitHubFacts, githubReconcileInterval)
 		if err != nil {
 			return err
 		}

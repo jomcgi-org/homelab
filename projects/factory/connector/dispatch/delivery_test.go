@@ -5074,6 +5074,7 @@ func TestGitHubWakeAndRestart(t *testing.T) {
 	for _, mode := range []string{"notification", "restart"} {
 		t.Run(mode, func(t *testing.T) {
 			v := newDeliveryEnv(t)
+			v.cfg.GitHubFacts = true
 			v.cfg.GitHubWakeRepositories = map[string]int64{"homelab": 42}
 			v.e.Release()
 			v.e = v.engine("writer-a")
@@ -5094,6 +5095,7 @@ func TestGitHubWakeAndRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			v.clk.Advance(16 * time.Second)
 			fact(1)
 			wake()
 			if len(v.gh.Enqueues()) != 0 {
@@ -5104,13 +5106,21 @@ func TestGitHubWakeAndRestart(t *testing.T) {
 			if len(v.gh.Enqueues()) != 0 {
 				t.Fatal("replayed acknowledged fact")
 			}
+			if mode == "notification" {
+				fact(2)
+				wake()
+				if len(v.gh.Enqueues()) != 0 {
+					t.Fatal("second fact bypassed per-PR spacing")
+				}
+			}
+			v.clk.Advance(16 * time.Second)
 			if mode == "restart" {
 				v.e.Release()
-				fact(2)
+				fact(3)
 				v.e = v.engine("writer-b")
 				v.tick(v.e)
 			} else {
-				fact(2)
+				fact(3)
 				wake()
 			}
 			if q := v.gh.Enqueues(); len(q) != 1 || q[0] != "sha-1" {
@@ -5122,6 +5132,7 @@ func TestGitHubWakeAndRestart(t *testing.T) {
 
 func TestGitHubWakeMissedDelivery(t *testing.T) {
 	v := newDeliveryEnv(t)
+	v.cfg.GitHubFacts = true
 	v.cfg.GitHubWakeRepositories = map[string]int64{"homelab": 42}
 	v.e.Release()
 	v.e = v.engine("connector-a")
@@ -5135,5 +5146,24 @@ func TestGitHubWakeMissedDelivery(t *testing.T) {
 	v.tick(v.e)
 	if len(v.gh.Enqueues()) != 1 {
 		t.Fatal("missing delivery was not reconciled")
+	}
+}
+
+func TestGitHubWakeQueuedCancellation(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.GitHubWakeRepositories = map[string]int64{"homelab": 42}
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	v.gh.green("sha-1")
+	v.clk.Advance(10 * time.Minute)
+	v.tick(v.e)
+	if !v.gh.queued(1) {
+		t.Fatal("PR was not queued")
+	}
+	v.its.moveTo(101, 4, "")
+	v.poll()
+	if v.gh.queued(1) || v.work(101).State != store.WorkStopped {
+		t.Fatal("queued cancellation missed the configured review poll")
 	}
 }
