@@ -168,6 +168,10 @@ def run(commit, mode, checkpoint, progress=None):
             failures.append((fingerprint, body))
     if mode == "daily":
         failures.extend(registry(commit))
+    seed = os.environ.get("SEED_FAILURE")
+    if seed:
+        # An operator-set synthetic failure that tests ticket filing live.
+        failures.append((f"seed:{safe(seed)}", f"Commit {commit}\n\nSeeded failure."))
     peak = int(Path("/sys/fs/cgroup/memory.peak").read_text())
     return {"commit": commit, "failures": failures, "states": states, "peak": peak}
 

@@ -58,6 +58,9 @@ spec:
               env:
                 - {name: HOME, value: /tmp}
                 - {name: DAILY_SEEDS, value: {{ $cfg.dailySeeds | quote }}}
+                {{- with $cfg.seedFailure }}
+                - {name: SEED_FAILURE, value: {{ . | quote }}}
+                {{- end }}
               volumeMounts:
                 - {name: state, mountPath: /state, readOnly: true}
                 - {name: results, mountPath: /results}

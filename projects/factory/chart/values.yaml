@@ -2330,6 +2330,9 @@ tlaChecks:
   # factory-tla agent's Secret, which the itsaplan bootstrap writes when
   # this is enabled (HOME read, create and comment only).
   trackerSecret: ""
+  # A synthetic failure name. Each run then files seed:<name>, so an
+  # operator can test ticket filing and deduplication live. Keep it empty.
+  seedFailure: ""
   # Prometheus Pushgateway base URL.
   metricsURL: http://prometheus-pushgateway.prometheus.svc:9091
   fetchHosts:
