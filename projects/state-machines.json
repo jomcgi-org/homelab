@@ -210,6 +210,17 @@
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1516"
   },
   {
+    "name": "Recovery hold auto-attest",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/auto_attest.go",
+      "projects/factory/connector/dispatch/recovery.go",
+      "projects/factory/connector/store/recovery.go"
+    ],
+    "spec": "projects/factory/connector/specs/recovery_hold.tla",
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1557"
+  },
+  {
     "name": "INTSEC finding sync and secret alert outbox",
     "owner_paths": ["projects/factory/chart/files/semgrep_sync.py"],
     "spec": null,
