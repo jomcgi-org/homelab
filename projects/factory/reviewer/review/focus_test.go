@@ -90,7 +90,7 @@ func TestFocusedPassMergesItsQueueEntries(t *testing.T) {
 		{PullRequest: 1, Head: "a", Position: 1}, {PullRequest: 2, Head: "b", Position: 2}, other,
 	}, QuotaHeld: []QueueEntry{{PullRequest: 2, Head: "b"}}}
 	part := QueueSnapshot{ObservedAt: time.Unix(2, 0), Complete: true, Waiting: []QueueEntry{{PullRequest: 3, Head: "c", Position: 1}}}
-	got := mergeSnapshot(old, part, &Focus{PRs: map[int]bool{2: true, 3: true}})
+	got := mergeSnapshot(old, part, &Focus{PRs: map[int]bool{2: true, 3: true}}, nil)
 	if len(got.Waiting) != 3 || got.Waiting[0].PullRequest != 1 || got.Waiting[1].Head != other.Head || got.Waiting[2].PullRequest != 3 || got.Waiting[2].Position != 3 {
 		t.Fatalf("waiting = %+v", got.Waiting)
 	}
@@ -99,11 +99,11 @@ func TestFocusedPassMergesItsQueueEntries(t *testing.T) {
 	}
 	// A new head of a waiting PR replaces the old head's entry.
 	newHead := QueueSnapshot{ObservedAt: time.Unix(3, 0), Waiting: []QueueEntry{{PullRequest: 1, Head: "a2", Position: 1}}}
-	if again := mergeSnapshot(got, newHead, &Focus{Heads: map[string]bool{"a2": true}}); again.Complete || len(again.Waiting) != 3 || again.Waiting[0].Head != other.Head || again.Waiting[1].PullRequest != 3 || again.Waiting[2].Head != "a2" {
+	if again := mergeSnapshot(got, newHead, &Focus{Heads: map[string]bool{"a2": true}}, map[queuePR]bool{{"", 1}: true}); again.Complete || len(again.Waiting) != 3 || again.Waiting[0].Head != other.Head || again.Waiting[1].PullRequest != 3 || again.Waiting[2].Head != "a2" {
 		t.Fatalf("new head = %+v", again.Waiting)
 	}
 	// A first focused pass after a restart observes, but not completely.
-	if first := mergeSnapshot(QueueSnapshot{}, part, &Focus{PRs: map[int]bool{3: true}}); first.ObservedAt.IsZero() || first.Complete {
+	if first := mergeSnapshot(QueueSnapshot{}, part, &Focus{PRs: map[int]bool{3: true}}, nil); first.ObservedAt.IsZero() || first.Complete {
 		t.Fatalf("first = %+v", first)
 	}
 }
@@ -182,4 +182,23 @@ func TestFocusedHeadUpdateAcrossRepositories(t *testing.T) {
 	check(false, second.repo(), otherHead, testRepo, newHead)
 	e.Tick(ctx)
 	check(true, testRepo, newHead, second.repo(), otherHead)
+}
+
+func TestQueueSequenceAcrossRepositories(t *testing.T) {
+	a := QueueEntry{Repository: "org/a", PullRequest: 7, Head: "a1", Position: 1}
+	b := QueueEntry{Repository: "org/b", PullRequest: 7, Head: "b1", Position: 2}
+	snapshot := QueueSnapshot{Complete: true, Waiting: []QueueEntry{a, b}}
+	// The replacement head in A is already running, so the pass reports no waiting entry.
+	snapshot = mergeSnapshot(snapshot, QueueSnapshot{}, &Focus{Heads: map[string]bool{"a2": true}}, map[queuePR]bool{{a.Repository, 7}: true})
+	b.Position = 1
+	if snapshot.Complete || len(snapshot.Waiting) != 1 || snapshot.Waiting[0] != b {
+		t.Fatalf("after A started: %+v", snapshot)
+	}
+	held := b
+	held.Head = "b2"
+	held.Position = 0
+	snapshot = mergeSnapshot(snapshot, QueueSnapshot{QuotaHeld: []QueueEntry{held}}, &Focus{Heads: map[string]bool{"b2": true}}, map[queuePR]bool{{b.Repository, 7}: true})
+	if snapshot.Complete || len(snapshot.Waiting) != 0 || len(snapshot.QuotaHeld) != 1 || snapshot.QuotaHeld[0] != held {
+		t.Fatalf("after B held: %+v", snapshot)
+	}
 }
