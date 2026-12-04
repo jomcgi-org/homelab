@@ -2,7 +2,43 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
+
+
+def _pod_validation(spec):
+    expected = (
+        "object.spec.?serviceAccountName.orValue('') != 'kagent-controller' && "
+        "object.spec.?serviceAccount.orValue('') != 'kagent-controller'"
+    )
+    assert any(
+        rule["expression"].strip() == expected for rule in spec["validations"]
+    ), "missing protected service account validation"
+
+
+@pytest.fixture
+def pod_policy():
+    docs = yaml.safe_load_all(
+        (Path(__file__).parent / "kagent-identity-guard.yaml").read_text()
+    )
+    return next(
+        doc["spec"]
+        for doc in docs
+        if doc["kind"] == "ValidatingAdmissionPolicy"
+        and doc["metadata"]["name"] == "kagent-controller-pods"
+    )
+
+
+def test_protected_service_account_validation(pod_policy):
+    _pod_validation(pod_policy)
+
+
+def test_detects_permissive_validation(pod_policy):
+    pod_policy["validations"] = [{"expression": "true"}]
+    with pytest.raises(
+        AssertionError, match="missing protected service account validation"
+    ):
+        _pod_validation(pod_policy)
 
 
 def test_pod_policy_has_enforcing_binding():

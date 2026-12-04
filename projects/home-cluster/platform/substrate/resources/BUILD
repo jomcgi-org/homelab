@@ -105,5 +105,8 @@ py_test(
         "kagent-identity-guard.yaml",
         "kustomization.yaml",
     ],
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
