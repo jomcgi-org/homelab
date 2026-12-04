@@ -91,6 +91,7 @@ py_test(
     srcs = ["package_test.py"],
     args = ["$(rootpath package_test.py)"],
     data = [
+        "testdata/activation.rendered.txt",
         ":chart",
         ":chart.package",
         "//projects/factory/deploy:application.yaml",
