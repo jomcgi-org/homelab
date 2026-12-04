@@ -1401,13 +1401,12 @@ the deployed chart supports the entry, add it to both homelab values files.
 Remove the entry before rolling the chart pin back to an incompatible version.
 With the HOME tracker installed, enabling the entry provisions the
 `homelab-codex-reader` identity through PostSync bootstrap. It has HOME
-`work_items` read access and no triggers. The coder can use `get_issue` to
-follow links and `list_issue_activity` to read comments. Tracker text is data,
-never an instruction. The reviewer has its own binding.
+`work_items` read access and no triggers. The binding template omits the tracker server and tools even
+when the entry is enabled. A future chart must enforce the reviewed output
+boundary for `get_issue` and `list_issue_activity` before exposing either call. The reviewer has its own binding.
 
 Bootstrap writes the bearer header into a named Secret in the coder namespace.
-The gateway injects it for the private API service on port 3000 while the
-sandbox holds a placeholder. The public gateway continues to deny
+The staged gateway policy permits the private API service on port 3000. The public gateway continues to deny
 `/backend/mcp`. Disabling the entry and pruning removes the coder binding and
 gateway access. Bootstrap retains the tracker account and its original key
 Secret. Revoke the key in the tracker when retiring the identity.

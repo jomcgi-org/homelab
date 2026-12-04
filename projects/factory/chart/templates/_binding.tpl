@@ -32,12 +32,9 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (list "recall")) }}
 {{- end }}
 {{- range $r.mcpServers }}
-{{- if or (not (hasKey . "enabled")) .enabled }}
-{{- $server := . }}
-{{- if eq .name "tracker" }}
-{{- $server = merge (dict "url" (printf "http://%s-api.%s.svc.%s:3000/mcp" (include "factory.itsaplanName" $) $.Values.itsaplan.namespace $.Values.clusterDomain)) . }}
-{{- end }}
-{{- $servers = append $servers $server }}
+{{- /* Direct tracker replies require a reviewed output boundary before binding. */}}
+{{- if and (ne .name "tracker") (or (not (hasKey . "enabled")) .enabled) }}
+{{- $servers = append $servers . }}
 {{- end }}
 {{- end }}
 {{- /* factory-observe admits this atespace for ci_log only (CI_LOG_ATESPACES).

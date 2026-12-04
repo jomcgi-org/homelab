@@ -1374,7 +1374,6 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
         assert bool(readers) == enabled
         for kind, name in (
             ("Secret", reader),
-            ("RemoteMCPServer", "tracker"),
             ("CiliumNetworkPolicy", "tracker-reader"),
         ):
             assert (
@@ -1386,20 +1385,6 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
             assert (
                 not readers[0]["triggerOnAssign"] and not readers[0]["triggerOnMention"]
             )
-            server = _one(docs, "RemoteMCPServer", "tracker", ns)["spec"]
-            domain = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())[
-                "clusterDomain"
-            ]
-            assert (
-                server["url"]
-                == f"http://factory-itsaplan-api.factory.svc.{domain}:3000/mcp"
-            )
-            assert server["headersFrom"] == [
-                {
-                    "name": "Authorization",
-                    "valueFrom": {"type": "Secret", "name": reader, "key": "token"},
-                }
-            ]
             policy = _one(docs, "CiliumNetworkPolicy", "tracker-reader")["spec"]
             assert policy["endpointSelector"]["matchLabels"] == {"app": "atenet-egress"}
             (route,) = policy["egress"]
@@ -1412,10 +1397,10 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
             assert (
                 secret["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
             )
-            agent = _one(docs, "Agent", "homelab-codex", ns)
-            tools = agent["spec"]["template"]["inline"]["tools"]
-            assert [
-                t["mcp"]["tools"]
-                for t in tools
-                if t["mcp"]["server"]["name"] == "tracker"
-            ] == [["get_issue", "list_issue_activity"]]
+        assert not any(
+            d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "tracker"
+            for d in docs
+        )
+        agent = _one(docs, "Agent", "homelab-codex", ns)
+        tools = agent["spec"]["template"]["inline"]["tools"]
+        assert all(t["mcp"]["server"]["name"] != "tracker" for t in tools)
