@@ -41,8 +41,7 @@ type env struct {
 	m        *metrics.Metrics
 	e        *dispatch.Engine
 
-	log             *slog.Logger
-	finishAdmission bool // Join the admission pass before advancing the fixture clock.
+	log *slog.Logger
 
 	plan dispatch.Itsaplan // Optional client override, retained across writer restarts.
 	// stall, when set, is the transport of the writer replay's engines.
@@ -124,13 +123,18 @@ func (v *env) engineWithTasks(holder string, tasks dispatch.Tasks) *dispatch.Eng
 
 func (v *env) tick(e *dispatch.Engine) {
 	v.t.Helper()
+	v.tickAllowPendingAdmission(e)
+	if err := e.FinishAdmission(); err != nil {
+		v.t.Fatalf("admission: %v", err)
+	}
+}
+
+// tickAllowPendingAdmission returns when the production tick yields, so a
+// test can inspect or interrupt a dependency read that is still in flight.
+func (v *env) tickAllowPendingAdmission(e *dispatch.Engine) {
+	v.t.Helper()
 	if err := e.Tick(v.ctx); err != nil {
 		v.t.Fatalf("tick: %v", err)
-	}
-	if v.finishAdmission {
-		if err := e.FinishAdmission(); err != nil {
-			v.t.Fatalf("admission: %v", err)
-		}
 	}
 }
 
@@ -1136,9 +1140,6 @@ func TestLegacyPlaceholderWaitsForIssueBeforeRetry(t *testing.T) {
 		for _, status := range []int{401, 403, 404, 422, 503} {
 			t.Run(fmt.Sprintf("sends=%d/status=%d", sendsBeforeUpgrade, status), func(t *testing.T) {
 				v := newEnv(t)
-				// Reconciliation advances the fixture clock. Record the refusal first
-				// so the next retry is due at the expected time.
-				v.finishAdmission = true
 				// Exercise a tick that yields before the initial send is recorded.
 				v.cfg.AdmissionBudget = time.Nanosecond
 				v.cfg.MaxIssues, v.cfg.FinalLookups = 1, 1
