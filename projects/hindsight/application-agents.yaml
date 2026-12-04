@@ -40,6 +40,26 @@ spec:
       kind: Secret
       name: hindsight-auditor
       jsonPointers: [/data]
+    - group: ""
+      kind: Secret
+      name: hindsight-coder
+      jsonPointers: [/data]
+    - group: ""
+      kind: Secret
+      name: hindsight-reviewer
+      jsonPointers: [/data]
+    - group: ""
+      kind: Secret
+      name: hindsight-planner
+      jsonPointers: [/data]
+    - group: ""
+      kind: Secret
+      name: hindsight-fable
+      jsonPointers: [/data]
+    - group: ""
+      kind: Secret
+      name: hindsight-arbiter
+      jsonPointers: [/data]
   syncPolicy:
     automated:
       prune: true

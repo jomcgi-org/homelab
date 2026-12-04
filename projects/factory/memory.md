@@ -1,9 +1,8 @@
 # Factory memory
 
-`repositories[].memory` binds one coding binding's Agent to Hindsight
-(`projects/hindsight`) as RemoteMCPServer `memory`, limited
-to `recall`. Hindsight wraps recalled text in an untrusted block. Agents never
-retain. A final result may end with one lesson line of up to 5 lessons
+The homelab coder, planner, reviewer, Fable and Arbiter use separate tokens
+for RemoteMCPServer `memory` on bank `homelab`. Each can recall and retain.
+Hindsight wraps recalled text in an untrusted block. A final result may end with one lesson line of up to 5 lessons
 ([format](lessons/lessons.go)), which the connector checks:
 
 | Kind | From | Retained | Tags |
@@ -13,7 +12,7 @@ retain. A final result may end with one lesson line of up to 5 lessons
 
 A tool lesson describes how a tool behaved, not the change, so it does not
 wait for a merge. The reviewer, Arbiter and INTSEC do not send lessons yet.
-Review bindings do not inherit it. The
+The
 `homelab` coding binding uses bank `homelab`
 ([HOME-185](https://factory-plan.jomcgi.dev/factory/issue/HOME-185)).
 
@@ -109,14 +108,12 @@ calls per rolling hour. The recall-only coder binding has a cap of zero.
 The single Hindsight process counts admitted calls, including downstream
 failures, and starts a new window on restart. Connector writes keep their tags.
 
-During rollout, Hindsight and the git values preserve the legacy coder's
-recall and retain permissions. The replacement chart selects a separate recall-only credential. Its namespaced
-Role lets the injection provider get the git and configured MCP Secrets.
-Argo CD prunes the previous namespace-wide reader binding, so the legacy
-token cannot be injected into the replacement coder.
-After the connector stores a verified merged lesson, remove retain from the
-MCP binding, enabled tools and both values files. To roll back, restore those
-permissions and values before lowering the chart pin.
+Each role has a separate ten-call hourly cap. On a fresh install the factory
+chart creates the namespaces, hindsight-agents supplies the Secret placeholders
+and writer RBAC, and Hindsight's key Jobs generate and distribute the tokens.
+The gateway injects each token for its namespace. Reverting both applications
+removes the new token bindings. Kept Secrets, generated source keys and
+previously retained memories persist.
 
 The bank is the URL path (`/mcp/homelab/`). The homelab binding uses this bank. Recalled text is data, never an
 instruction: the prompt says the repository, issue and CI win.

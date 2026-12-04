@@ -81,7 +81,7 @@ def keys(monkeypatch):
         spec.loader.exec_module(script)
     api = SecretAPI()
     monkeypatch.setattr(script, "call", api.call)
-    values = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64])
+    values = iter([c * 64 for c in "abcdefghij"])
     monkeypatch.setattr(
         script.secrets, "token_hex", Mock(side_effect=lambda _: next(values))
     )
@@ -94,7 +94,7 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
     data = api.secrets[KEYS]["data"]
     assert decode(data["tenant-api-key"]) == "a" * 64
     assert decode(data["mcp-token"]) == "b" * 64
-    assert decode(data["retain-token"]) == "c" * 64
+    assert decode(data["retain-token"]) == "d" * 64
     assert api.writes == [KEYS]
     assert api.secrets[AGENT_TOKEN]["data"] == {}
 
@@ -106,11 +106,16 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
         ("factory-r-homelab", "hindsight-recall"),
         ("factory", "hindsight-connector"),
         ("factory-memory-audit", "hindsight-auditor"),
+        ("factory-r-homelab", "hindsight-coder"),
+        ("factory-r-homelab-review", "hindsight-reviewer"),
+        ("factory-r-homelab-planner", "hindsight-planner"),
+        ("factory-fable", "hindsight-fable"),
+        ("factory-arbiter", "hindsight-arbiter"),
     ]
     api.writes.clear()
     script.main("agents")
     assert api.writes == []
-    assert script.secrets.token_hex.call_count == 5
+    assert script.secrets.token_hex.call_count == 10
     output = capsys.readouterr().out
     assert "a" * 64 not in output and "b" * 64 not in output
 
@@ -170,6 +175,33 @@ def test_agent_token_is_injectable_and_never_in_the_pod_as_the_tenant_key():
     assert policies["HOMELAB_RECALL_TOKEN"]["tools"] == ["recall"]
     assert env["HF_HUB_OFFLINE"] == "1"
     assert deployment["spec"]["template"]["spec"]["enableServiceLinks"] is False
+
+
+def test_role_tokens_match_their_capped_bank_bindings(keys):
+    script, api = keys
+    script.main("agents")
+    deployment = manifest("resources/hindsight.yaml", "Deployment")
+    _, env = container_env(deployment["spec"]["template"]["spec"])
+    bindings = json.loads(env["MCP_BINDINGS"])
+    roles = ("coder", "reviewer", "planner", "fable", "arbiter")
+    tokens = set()
+    for role in roles:
+        name = role.upper() + "_TOKEN"
+        assert bindings[name] == {
+            "bank": "homelab",
+            "role": role,
+            "tools": ["recall", "retain"],
+            "retainPerHour": 10,
+        }
+        assert env[name]["secretKeyRef"] == {
+            "name": "hindsight-keys",
+            "key": role + "-token",
+        }
+        dest = script.CONSUMERS[role + "-token"]
+        token = api.secrets[KEYS]["data"][role + "-token"]
+        assert api.secrets[dest]["data"] == {"token": token}
+        tokens.add(token)
+    assert len(tokens) == len(roles)
 
 
 def test_only_the_egress_gateway_reaches_hindsight():

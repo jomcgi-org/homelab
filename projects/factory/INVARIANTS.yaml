@@ -140,7 +140,7 @@ invariants:
 - id: FACT-13
   statement: A reviewer harness image override affects only review Harness workloads.
   mechanism:
-  - projects/factory/chart/templates/reviewer-repositories.yaml
+  - projects/factory/chart/templates/_reviewer.tpl
   test: //projects/factory/chart:reviewer_test
   state: live
 - id: HOME-237-1

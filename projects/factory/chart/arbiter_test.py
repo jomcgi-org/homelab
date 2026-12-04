@@ -164,13 +164,23 @@ def test_enabled_renders_one_agent_at_the_highest_effort_and_nothing_else():
         ("EgressPolicy", "arbiter-sources"),
         ("Harness", "claude"),
         ("ModelConfig", "arbiter"),
+        ("RemoteMCPServer", "memory"),
+        ("Role", "factory-arbiter-secret-reader"),
+        ("RoleBinding", "factory-arbiter-secret-reader"),
         ("ServiceAccount", "arbiter-worker"),
         ("WorkerPool", "arbiter"),
     ]
     agent = _one(docs, "Agent", "arbiter", _NS)["spec"]
     assert agent["harnessRef"] == {"name": "claude"}
     assert agent["template"]["inline"]["modelConfig"] == {"name": "arbiter"}
-    assert "tools" not in agent["template"]["inline"]
+    assert agent["template"]["inline"]["tools"] == [
+        {
+            "mcp": {
+                "server": {"kind": "RemoteMCPServer", "name": "memory"},
+                "tools": ["recall", "retain"],
+            }
+        }
+    ]
     harness = _one(docs, "Harness", "claude", _NS)["spec"]
     assert harness["workload"] == {"image": _IMAGE}
     env = {e["name"]: e["value"] for e in harness["env"]}
@@ -203,9 +213,7 @@ def test_the_arbiter_has_no_credential_and_no_write_path():
     policy = _one(docs, "EgressPolicy", "arbiter-sources", _NS)
     assert policy["spec"]["destinations"] == [{"origin": "https://github.com"}]
     ours = [d for d in docs if d["metadata"].get("namespace") == _NS]
-    assert not [
-        d for d in ours if d["kind"] in ("Secret", "OnePasswordItem", "RemoteMCPServer")
-    ]
+    assert not [d for d in ours if d["kind"] in ("Secret", "OnePasswordItem")]
     assert "github-git" not in json.dumps(ours)
     sa = _one(docs, "ServiceAccount", "arbiter-worker", _NS)
     assert sa["automountServiceAccountToken"] is False
@@ -334,7 +342,7 @@ def test_workers_ai_opt_in_adds_one_destination_and_one_readable_secret():
         {
             "apiGroups": [""],
             "resources": ["secrets"],
-            "resourceNames": ["factory-workers-ai"],
+            "resourceNames": ["hindsight-arbiter", "factory-workers-ai"],
             "verbs": ["get"],
         }
     ]
@@ -482,6 +490,7 @@ def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
         ("Harness", "claude"),
         ("ModelConfig", "arbiter"),
         ("OnePasswordItem", "factory-workers-ai"),
+        ("RemoteMCPServer", "memory"),
         ("Role", "factory-arbiter-secret-reader"),
         ("RoleBinding", "factory-arbiter-secret-reader"),
         ("ServiceAccount", "arbiter-worker"),

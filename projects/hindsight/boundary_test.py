@@ -30,6 +30,11 @@ SECRET_VALUES = {
     "retain-token": "w" * 64,
     "mcp-token": MCP_TOKEN,
     "auditor-token": "a" * 64,
+    "coder-token": "z" * 64,
+    "reviewer-token": "v" * 64,
+    "planner-token": "c" * 64,
+    "fable-token": "d" * 64,
+    "arbiter-token": "e" * 64,
 }
 
 

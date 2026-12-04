@@ -179,22 +179,27 @@ def test_off_asks_the_bootstrap_to_pause_every_planner_schedule(
     assert config["plannerSchedules"] == []
 
 
-# The planner's only tools are factory-observe's read-only factory_sql
-# (HOME-1163); it has no other MCP server.
-_FACTORY_SQL_TOOLS = [
+# The planner gets its own memory binding and read-only factory SQL tools.
+_PLANNER_TOOLS = [
+    {
+        "mcp": {
+            "server": {"kind": "RemoteMCPServer", "name": "memory"},
+            "tools": ["recall", "retain"],
+        }
+    },
     {
         "mcp": {
             "server": {"kind": "RemoteMCPServer", "name": "factory-db"},
             "tools": ["factory_schema", "factory_sql"],
         }
-    }
+    },
 ]
 
 
-def test_planner_agent_is_read_only_with_only_factory_sql(on: list[dict]) -> None:
+def test_planner_agent_gets_memory_and_read_only_factory_sql(on: list[dict]) -> None:
     agent = _in(on, "Agent", _NS, "homelab-planner")
     inline = agent["spec"]["template"]["inline"]
-    assert inline["tools"] == _FACTORY_SQL_TOOLS
+    assert inline["tools"] == _PLANNER_TOOLS
     assert agent["spec"]["egressPolicyRefs"] == [{"name": "github-git"}]
     assert inline["modelConfig"] == {"name": "planner"}
     prompt = inline["systemPrompt"]
@@ -208,8 +213,8 @@ def test_planner_agent_is_read_only_with_only_factory_sql(on: list[dict]) -> Non
         assert phrase in prompt.replace("\n", " ")
     kinds = {d["kind"] for d in _in_ns(on, _NS)}
     servers = [d for d in _in_ns(on, _NS) if d["kind"] == "RemoteMCPServer"]
-    assert [d["metadata"]["name"] for d in servers] == ["factory-db"]
-    assert servers[0]["spec"]["actorJwt"] == {"audiences": ["factory-observe"]}
+    assert [d["metadata"]["name"] for d in servers] == ["memory", "factory-db"]
+    assert servers[1]["spec"]["actorJwt"] == {"audiences": ["factory-observe"]}
     assert {"Agent", "Harness", "WorkerPool", "EgressPolicy"} <= kinds
 
 
@@ -408,9 +413,9 @@ def test_claude_planner_calls_the_brokers_claude_relay(claude: list[dict]) -> No
     agent = _in(claude, "Agent", _NS, "homelab-planner")
     assert agent["spec"]["harnessRef"] == {"name": "claude"}
     assert agent["spec"]["egressPolicyRefs"] == [{"name": "github-git"}]
-    assert agent["spec"]["template"]["inline"]["tools"] == _FACTORY_SQL_TOOLS
+    assert agent["spec"]["template"]["inline"]["tools"] == _PLANNER_TOOLS
     kinds = [d["kind"] for d in _in_ns(claude, _NS)]
-    assert kinds.count("RemoteMCPServer") == 1
+    assert kinds.count("RemoteMCPServer") == 2
     assert kinds.count("ModelConfig") == 1
 
 
