@@ -31,7 +31,8 @@ the observe binding for these checks.
   query kube_pod_info. Expect successful responses scoped to the allowed
   namespaces, including an empty alert list when appropriate.
   Request argocd_application_sync_status and rollout_status for factory-db.
-  Expect both calls to be denied.
+  Expect both calls to be denied. Request rollout_status for factory and
+  factory-root. Their notReady lists must omit child Applications, including factory-db.
 - Call k8s_get for pods in factory-discord and in the other run’s namespace. Expect a namespace denial. Call
   factory_schema through observe. Expect an unknown-tool error. Repeat with
   factory_sql and triage. The reviewer also gets that error for ci_log.

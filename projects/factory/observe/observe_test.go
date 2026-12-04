@@ -491,7 +491,7 @@ func TestRepositoryNodeReads(t *testing.T) {
 }
 
 func TestRepositoryApplicationReads(t *testing.T) {
-	const body = `{"spec":{"destination":{"namespace":"kagent"}},"status":{"sync":{"status":"Synced","revision":"abc"},"health":{"status":"Healthy","message":"private"},"summary":{"images":["private"]},"operationState":{"message":"private"},"conditions":[{"message":"private"}],"resources":[{"namespace":"factory","name":"allowed"},{"namespace":"factory-r-homelab-review","name":"excluded"},{"name":"cluster-wide"}]}}`
+	const body = `{"spec":{"destination":{"namespace":"kagent"}},"status":{"sync":{"status":"Synced","revision":"abc"},"health":{"status":"Healthy","message":"private"},"summary":{"images":["private"]},"operationState":{"message":"private"},"conditions":[{"message":"private"}],"resources":[{"namespace":"factory","name":"allowed"},{"namespace":"factory-r-homelab-review","name":"excluded"},{"name":"cluster-wide"},{"kind":"Application","namespace":"argocd","name":"factory-db","status":"OutOfSync","health":{"status":"Degraded","message":"private"}}]}}`
 	apps := Kinds["applications"]
 	r, api := newReader(t, map[string]string{
 		apps.Path("argocd", "software-factory"): body,
@@ -511,7 +511,8 @@ func TestRepositoryApplicationReads(t *testing.T) {
 	if out.App["revision"] != "abc" || out.App["health"] != "Healthy" {
 		t.Fatal(out)
 	}
-	if out.App["resources"] != 1 || out.App["notReady"].([]map[string]any)[0]["name"] != "allowed" {
+	bad := out.App["notReady"].([]map[string]any)
+	if out.App["resources"] != 1 || len(bad) != 1 || bad[0]["name"] != "allowed" {
 		t.Fatal(out)
 	}
 	if _, err := r.Rollout(ctx, RolloutArgs{App: "other"}); err == nil {
