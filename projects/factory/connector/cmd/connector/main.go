@@ -527,6 +527,7 @@ func run(log *slog.Logger) error {
 		BaseURL: cfg.ItsaplanURL, KeyFunc: keys.Key,
 		Coordinator: cfg.File.Coordinator.Key, HTTP: statusHTTP,
 	}
+	eng.SetHoldReaders(statusPlan, nil)
 	var statusGitHub status.GitHub
 	if cfg.BrokerURL != "" {
 		reader := &github.Client{
@@ -536,6 +537,7 @@ func run(log *slog.Logger) error {
 				Bearer: &kagent.TokenSource{Path: cfg.BrokerTokenFile},
 			},
 		}
+		eng.SetHoldReaders(statusPlan, reader)
 		statusGitHub = reader
 		if u := cfg.File.ReviewerGoalURL; u != "" {
 			eng.EnableManualGoalFeedback(statusPlan, reader, &dispatch.GoalReasonsClient{BaseURL: u, HTTP: statusHTTP})

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
+	"github.com/lib/pq"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -31,6 +32,7 @@ import (
 
 // GitHub is the subset of the GitHub client delivery uses.
 type GitHub interface {
+	IssueComments(context.Context, string, int) ([]github.Comment, bool, error)
 	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, func(int) error) ([]github.CheckRun, error)
 	MergedSince(context.Context, string, string, time.Time, func(int) error) ([]github.PullRequest, error)
 	RevertedMerge(ctx context.Context, repo, branch, sha string, number int, since, until time.Time, before func(int) error) (*time.Time, error)
@@ -221,6 +223,9 @@ func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
 	if err != nil {
 		return err
 	}
+	if wi.State == store.WorkBlocked && pr == nil {
+		return e.pollCoderHold(ctx, b, wi, pr)
+	}
 	if wi.State == store.WorkStopped {
 		if err := e.checkStoppedCreate(ctx, wi, b); err != nil {
 			return err
@@ -229,7 +234,7 @@ func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
 	if wi.State == store.WorkDone {
 		return e.followUp(ctx, wi, b, pr)
 	}
-	if wi.State != store.WorkStopped && wi.TurnAttemptID != 0 && wi.TurnAttemptID != wi.SyncedAttemptID {
+	if wi.State != store.WorkStopped && wi.State != store.WorkBlocked && wi.TurnAttemptID != 0 && wi.TurnAttemptID != wi.SyncedAttemptID {
 		synced, err := e.syncPR(ctx, wi, b, pr)
 		if errors.Is(err, errDeliverySource) {
 			if pr != nil {
@@ -254,6 +259,122 @@ func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
 		return e.st.StopRefusedPR(ctx, wi.ID, pr.ID, err.Error())
 	}
 	return err
+}
+
+func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkItem, pr *store.PullRequest) error {
+	var since sql.NullTime
+	var watermark int64
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `UPDATE work_item SET coder_hold_polled_at=$2 WHERE id=$1 AND state='blocked' AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap') RETURNING coder_hold_at,coalesce(coder_history_id,0)`, wi.ID, e.cfg.Now()).Scan(&since, &watermark)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := e.guard(ctx); err != nil {
+		return err
+	}
+	if pr == nil {
+		reason, err := e.issueStopped(ctx, wi, b)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return e.stopWork(ctx, wi, reason)
+		}
+	}
+	if since.Valid {
+		release, err := e.coderReleaseSignal(ctx, b, wi, pr, since.Time, watermark)
+		if err != nil || !release {
+			return err
+		}
+	}
+	var head string
+	if pr != nil {
+		head = pr.HeadSHA
+	}
+	issue, err := e.holdPlan.GetIssue(ctx, wi.IssueID)
+	if err != nil {
+		return err
+	}
+	prompt := renderIssueBrief(e.gh != nil, "Resume the held turn using the current issue.", wi.IssueKey, issue, nil)
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		var queued []int64
+		err := tx.QueryRowContext(ctx, `SELECT review_rounds, granted_rounds,
+ ARRAY(SELECT run.id FROM run WHERE `+queuedDelegation+` ORDER BY run.id FOR UPDATE)
+ FROM work_item WHERE id=$1 AND state='blocked' AND coder_hold_at IS NOT DISTINCT FROM $2 AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap') FOR UPDATE`, wi.ID, since).Scan(&wi.ReviewRounds, &wi.GrantedRounds, pq.Array(&queued))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		available := max(0, b.Review.roundCap(wi)-wi.ReviewRounds)
+		if available == 0 && len(queued) > 0 && wi.GrantedRounds == 0 && pr != nil {
+			// The trusted signal cleared the coder hold. Only the budget now
+			// prevents admission. A later grant needs no second edit.
+			_, err = tx.ExecContext(ctx, `UPDATE work_item SET blocked_class='round-cap',coder_hold_at=NULL,coder_history_id=NULL WHERE id=$1`, wi.ID)
+			return err
+		}
+		if len(queued) > available {
+			_, err := tx.ExecContext(ctx, `UPDATE run SET stopped_reason='review round budget exhausted',updated_at=now()
+ WHERE id=ANY($1::bigint[])`, pq.Array(queued[available:]))
+			if err != nil {
+				return err
+			}
+		}
+		admitted := min(len(queued), available)
+		state := store.WorkReview
+		if admitted > 0 {
+			state = store.WorkActive
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET state=$2,blocked_class=NULL,coder_hold_at=NULL,coder_history_id=NULL,coder_hold_polled_at=NULL,
+ review_rounds=review_rounds+$3 WHERE id=$1`, wi.ID, state, admitted); err != nil {
+			return err
+		}
+		if available == 0 || len(queued) > 0 {
+			return nil
+		}
+		_, err = e.st.StartRound(ctx, tx, wi, prompt, head)
+		return err
+	})
+}
+
+func (e *Engine) coderReleaseSignal(ctx context.Context, b *Binding, wi *store.WorkItem, pr *store.PullRequest, since time.Time, watermark int64) (bool, error) {
+	project, err := e.holdPlan.Project(ctx, b.ItsaplanProject)
+	if err != nil {
+		return false, err
+	}
+	_, release, err := e.holdPlan.HistorySince(ctx, wi.IssueID, watermark, func(f itsaplan.FeedItem) bool {
+		if f.Action != "title" && f.Action != "description" {
+			return false
+		}
+		for _, account := range project.Assignees {
+			if f.ActorUserID != "" && account.UserID == f.ActorUserID && account.Kind == "member" && (account.Username == "joe" || account.Username == "joesessions") {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return false, err
+	}
+	if pr != nil && !release {
+		comments, _, err := e.holdGitHub.IssueComments(ctx, b.repo(), pr.Number)
+		if err != nil {
+			return false, err
+		}
+		for _, c := range comments {
+			created, err := time.Parse(time.RFC3339, c.CreatedAt)
+			if err == nil && created.After(since) && strings.EqualFold(c.Author, joeLogin) {
+				release = true
+				break
+			}
+		}
+	}
+	return release, nil
 }
 
 // syncPR opens or updates the work item's one PR for its latest finished
@@ -485,7 +606,11 @@ func (e *Engine) readIssueStopped(ctx context.Context, wi *store.WorkItem, b *Bi
 	}
 	// A 401 or 403 is returned like any error: delivery waits, holding no
 	// slot, and carries on once the key works again.
-	is, err := e.its.GetIssue(ctx, wi.IssueID)
+	reader := e.its
+	if wi.State == store.WorkBlocked {
+		reader = e.holdPlan
+	}
+	is, err := reader.GetIssue(ctx, wi.IssueID)
 	e.countRefusal(roleCoordinator, lookupIssue, err)
 	switch {
 	case errors.Is(err, itsaplan.ErrNotFound):
@@ -499,7 +624,7 @@ func (e *Engine) readIssueStopped(ctx context.Context, wi *store.WorkItem, b *Bi
 	if err := beforeRead("columns"); err != nil {
 		return "", err
 	}
-	cols, err := e.its.ProjectColumns(ctx, b.ItsaplanProject)
+	cols, err := reader.ProjectColumns(ctx, b.ItsaplanProject)
 	if err != nil {
 		e.countRefusal(roleCoordinator, lookupIssue, err)
 		return "", err
@@ -1038,7 +1163,11 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		}
 		return nil
 	}
-	d, err := e.gh.PullRequestDetailWithReviews(ctx, repo, pr.Number, limited, before)
+	reader := e.gh
+	if wi.State == store.WorkBlocked {
+		reader = e.holdGitHub
+	}
+	d, err := reader.PullRequestDetailWithReviews(ctx, repo, pr.Number, limited, before)
 	if err != nil {
 		return err
 	}
@@ -1074,6 +1203,11 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	case d.State != "open":
 		// Closed by a person, queued or not: delivery stops until a new run.
 		return e.stopWork(ctx, wi, fmt.Sprintf("PR #%d (%s) was closed without merging", pr.Number, pr.URL))
+	case wi.State == store.WorkBlocked:
+		if b.Review.held(d.Labels) != "" {
+			return nil
+		}
+		return e.pollCoderHold(ctx, b, wi, pr)
 	case wi.State == store.WorkMerging && d.MergeQueueState != "":
 		// A hold placed after the enqueue is the factory-reviewer's: it fails
 		// the merge group's required check, and the queue ejects the PR.
@@ -3168,7 +3302,7 @@ func (e *Engine) replacementContext(ctx context.Context, wi *store.WorkItem, b *
 	if err != nil {
 		return "", err
 	}
-	brief := renderIssueBrief(s.String(), wi.IssueKey, issue, attachments)
+	brief := renderIssueBrief(e.gh != nil, s.String(), wi.IssueKey, issue, attachments)
 	s.Reset()
 	s.WriteString(brief)
 	if e.gh == nil {

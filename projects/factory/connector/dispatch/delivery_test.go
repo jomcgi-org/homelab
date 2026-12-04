@@ -369,6 +369,10 @@ func (g *fakeGitHub) CreatePullRequest(_ context.Context, repo string, n github.
 	return &c, nil
 }
 
+func (g *fakeGitHub) IssueComments(context.Context, string, int) ([]github.Comment, bool, error) {
+	return nil, true, nil
+}
+
 func (g *fakeGitHub) PullRequestReviews(context.Context, string, int) ([]github.PullRequestReview, error) {
 	if g.delayedComment == "" {
 		return nil, nil
@@ -729,6 +733,164 @@ func TestFinishedTurnOpensOnePullRequestLinkingIssueRunSessionAttempt(t *testing
 	}
 	if moves := v.its.Moves(); len(moves) != 0 {
 		t.Fatalf("issue moved before any merge: %+v", moves)
+	}
+}
+
+func TestMismatchedCompletionWaitsForTranscript(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Investigate.")
+	v.tick(v.e)
+	id := v.kg.lastTask()
+	v.kg.finish(id, kagent.StateCompleted, "Finished.", nil)
+	v.kg.getTaskHooks = []func(){func() { artifactSnapshot(v, id, kagent.StateWorking) }}
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	if v.run(1).State != store.RunDispatched {
+		t.Fatal("mismatched observations closed the turn")
+	}
+	v.kg.mu.Lock()
+	v.kg.tasks[id].task.Status.State = kagent.StateCompleted
+	v.kg.mu.Unlock()
+	v.its.eventErr = errors.New("transcript unavailable")
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	if v.run(1).State != store.RunDispatched {
+		t.Fatal("failed transcript publication closed the turn")
+	}
+	v.its.eventErr = nil
+	v.tick(v.e)
+	v.tick(v.e)
+	if len(v.its.Results(1)) != 1 {
+		t.Fatal("matching poll did not finish")
+	}
+	for _, event := range v.its.Run(1).events[1] {
+		if event.Delta == "Finished." {
+			return
+		}
+	}
+	t.Fatal("turn finished without its transcript")
+}
+
+func TestCoderBlockedUntilTrustedEdit(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		rounds, granted, want int
+		state                 string
+		queued, fullPool      bool
+	}{
+		{"first", 0, 0, 1, store.WorkActive, false, false},
+		{"granted", 2, 1, 3, store.WorkActive, false, false},
+		{"exhausted", 3, 1, 3, store.WorkReview, false, false},
+		{"exhausted with delegation", 3, 1, 3, store.WorkReview, true, false},
+		{"exhausted before link", 3, 1, 3, store.WorkReview, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.e.Release()
+			v.cfg.ArtifactTranscripts = true
+			v.cfg.Agents[0].Concurrency = 1
+			v.e = v.engine("hold-writer")
+			v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
+			v.its.add(1, "coder", 101, "HL-7", "Investigate.")
+			v.tick(v.e)
+			artifactSnapshot(v, v.kg.lastTask(), kagent.StateWorking, textArtifact("answer", "Private explanation."))
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			for _, event := range v.its.Run(1).events[1] {
+				if strings.Contains(event.Delta, "Private explanation.") {
+					t.Fatal("partial answer reached tracker")
+				}
+			}
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Private explanation.\nFactory-blocked: decision", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			v.tick(v.e)
+			if results := v.its.Results(1); len(results) != 1 || results[0].Output != "Factory-blocked: decision" {
+				t.Fatalf("results = %+v", results)
+			}
+			v.its.historyEdit = itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "agent"}
+			v.clk.Advance(time.Hour)
+			v.tick(v.e)
+			if w := v.work(101); w.State != store.WorkBlocked || w.BlockedClass != "decision" || w.Recuts != 0 || w.ReviewRounds != 0 {
+				t.Fatalf("held work = %+v", w)
+			}
+			if _, err := v.st.DB.Exec(`UPDATE work_item SET review_rounds=$1, granted_rounds=$2 WHERE issue_id=101`, tc.rounds, tc.granted); err != nil {
+				t.Fatal(err)
+			}
+			if tc.fullPool {
+				v.its.add(3, "coder", 103, "HL-3", "Occupy the coder slot.")
+				v.tick(v.e)
+				v.its.add(2, "coder", 101, "HL-7", "Continue working.")
+				claim, err := v.its.Claim(v.ctx, "coder")
+				if err != nil || claim == nil {
+					t.Fatalf("claim: %v, %v", claim, err)
+				}
+				if err := v.e.HandleClaim(v.ctx, "coder", claim); err != nil {
+					t.Fatal(err)
+				}
+				v.tick(v.e)
+				if r := v.run(2); r.WorkItemID != 0 || r.State != store.RunWaiting {
+					t.Fatalf("capacity-queued delegation = %+v", r)
+				}
+			} else if tc.queued {
+				v.its.add(2, "coder", 101, "HL-7", "Continue working.")
+				v.tick(v.e)
+				if r := v.run(2); r.WorkItemID != v.work(101).ID || r.State != store.RunWaiting {
+					t.Fatalf("linked delegation = %+v", r)
+				}
+			}
+			v.its.historyEdit = itsaplan.FeedItem{ID: 2, Action: "description", ActorUserID: "member-1"}
+			v.poll()
+			if w := v.work(101); w.State != tc.state || w.BlockedClass != "" || w.ReviewRounds != tc.want {
+				t.Fatalf("released work = %+v", w)
+			}
+			if tc.queued {
+				executions := 1
+				if tc.fullPool {
+					executions++
+					v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Slot freed.", nil)
+				}
+				v.tick(v.e)
+				v.tick(v.e)
+				results := v.its.Results(2)
+				if len(results) != 1 || results[0].Status != "failed" || !strings.Contains(results[0].Error, "review round budget exhausted") || v.kg.Executions() != executions {
+					t.Fatalf("capped queued run: %+v", results)
+				}
+			}
+		})
+	}
+}
+
+func TestHumanLabelDefersCoderHoldRelease(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET state='blocked', blocked_class='decision', coder_hold_at=$1, coder_history_id=0, updated_at=$1 WHERE issue_id=101`, v.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
+	v.its.historyEdit = itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "member-1"}
+	v.gh.label(1, "Needs-Human")
+	v.poll()
+	if w := v.work(101); w.State != store.WorkBlocked || w.ReviewRounds != 0 {
+		t.Fatalf("human-held work = %+v", w)
+	}
+	v.gh.label(1)
+	v.poll()
+	if w := v.work(101); w.ReviewRounds != 1 {
+		t.Fatalf("released work = %+v", w)
+	}
+}
+
+func TestBrokerlessTurnCannotEnterCoderHold(t *testing.T) {
+	v := newEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Investigate.")
+	v.tick(v.e)
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Factory-blocked: decision", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.tick(v.e)
+	if w := v.work(101); w.State == store.WorkBlocked || w.BlockedClass != "" {
+		t.Fatalf("unreachable hold: %+v", w)
 	}
 }
 

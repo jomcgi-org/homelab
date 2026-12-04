@@ -423,7 +423,7 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 	if err := e.st.DB.QueryRowContext(ctx, `SELECT to_char(min(day),'YYYY-MM-DD') FROM (
  SELECT (applied_at AT TIME ZONE 'UTC')::date AS day FROM triage_action
  WHERE op='set_priority' AND result='done' AND (applied_at AT TIME ZONE 'UTC')::date < $1::date
- UNION ALL SELECT $1::date-1 WHERE EXISTS (SELECT FROM triage_index WHERE rank IS NOT NULL)) c
+ UNION ALL SELECT $1::date-1 WHERE EXISTS (SELECT FROM triage_index WHERE rank IS NOT NULL) OR EXISTS (SELECT FROM work_item WHERE state='blocked' AND coder_hold_at IS NOT NULL)) c
  WHERE NOT EXISTS (SELECT FROM triage_digest d WHERE d.day=c.day)`, today).Scan(&pendingDay); err != nil {
 		return err
 	}
@@ -752,8 +752,13 @@ func (e *Engine) writeTriageDigest(ctx context.Context, tx *sql.Tx, day string) 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO triage_digest(day,changes,issue_id) VALUES ($1::date,$2,$3)`, day, changes, issue); err != nil {
 		return err
 	}
-	// A day without changes posts the ranking only.
-	if !issue.Valid || changes == 0 {
+	var holds string
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(string_agg(summary, E'\n' ORDER BY summary),'') FROM
+ (SELECT blocked_class || ': ' || count(*) AS summary FROM work_item
+ WHERE state='blocked' AND coder_hold_at IS NOT NULL GROUP BY blocked_class) h`).Scan(&holds); err != nil {
+		return err
+	}
+	if !issue.Valid || (changes == 0 && holds == "") {
 		return nil
 	}
 	quoted, err := json.Marshal(reasons)
@@ -768,6 +773,9 @@ func (e *Engine) writeTriageDigest(ctx context.Context, tx *sql.Tx, day string) 
 	}, string(quoted))
 	body := fmt.Sprintf("Triage applied %d priority changes on %s (UTC):\n\n%s\n\nThe model's reasons, as untrusted data:\n\n%s\n> %s\n%s",
 		changes, day, strings.Join(lines, "\n"), planner.EvidenceOpen, line, planner.EvidenceClose)
+	if holds != "" {
+		body += "\n\nCoder holds by class:\n" + holds
+	}
 	return e.st.Enqueue(ctx, tx, store.OutboxComment, "triage-digest/"+day, 0, "", commentPayload{IssueID: issue.Int64, Body: body, Once: true})
 }
 
