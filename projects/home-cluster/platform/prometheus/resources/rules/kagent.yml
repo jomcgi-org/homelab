@@ -96,7 +96,8 @@ groups:
             KagentSessionsWedged fires if the claim persists. Runbook:
             projects/home-cluster/README.md, "KagentSuspendTimedOut".
       - alert: IntsecPoolNoAcceptedSend
-        expr: time() - max by (pool) (cnpg_intsec_accepted_at) >= 3600
+        expr: max by (pool) (cnpg_intsec_attempted_at) > max by (pool) (cnpg_intsec_accepted_at)
+        for: 1h
         labels:
           severity: warning
         annotations:
