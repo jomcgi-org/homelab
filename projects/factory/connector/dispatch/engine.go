@@ -269,6 +269,8 @@ type Engine struct {
 	// first; a merged-PR webhook fact sets sessionMergeWake (HOME-1572).
 	sessionMergeNext time.Time
 	sessionMergeWake bool
+	// sessionMergeFails counts failed commit reads per "repo#N".
+	sessionMergeFails map[string]int
 	// swept is when the tick last swept finished sessions.
 	swept time.Time
 	// quotaRead is when the tick last read the broker's quota.

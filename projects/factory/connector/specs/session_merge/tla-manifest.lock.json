@@ -9,10 +9,10 @@
       "file": "projects/factory/connector/dispatch/session_merge.go",
       "symbol": "Engine.pollSessionMerges",
       "body": "sha256:fe560f63c16d4e6f3aa4646dcf728b4ff43d552340aaef15397b62428ac7683c",
-      "callee_slice": "sha256:59e2e18d55bed99513a304f0cf2495ed58c7b805574361022733a03f2106f633",
+      "callee_slice": "sha256:260d35b869cc48624e0838ff1275f4fa02a7eefd04711b3c3db03f00d753dbb8",
       "callees": {
         "Engine.revisitStuckSessionMerges": "sha256:daf3f0479d21c31018af73356f0da29a8c03f8c224caec4c2fabeed0cd7e2bb3",
-        "Engine.scanSessionMerges": "sha256:7561624d6d4badc61181c9cc5dcf6525cb5fdcea602b9684994ae6e9a410cc03",
+        "Engine.scanSessionMerges": "sha256:c510b8005a667bb1c8c6699dd0b6078a99e3f22383fedf4537643bb34f48c1d7",
         "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1"
       }
     },
@@ -21,15 +21,16 @@
       "kind": "action",
       "file": "projects/factory/connector/dispatch/session_merge.go",
       "symbol": "Engine.deliverSessionMerge",
-      "body": "sha256:323b12f77dfe66a22017983b949a41dfcb7f13e1eb4695e242527c4946152e3a",
-      "callee_slice": "sha256:70fd01de00bb43ac2989dd7ed2be253719e7d25465ffff87559ba9c21dbce301",
+      "body": "sha256:c2ff1c425429adde2b718571401456329d0b1566e8b6b3b626231c85d1464e67",
+      "callee_slice": "sha256:c521004196e624543293e3b1125d7f36cbbacae3ceeb017a1e48aa93932f74a8",
       "callees": {
         "Engine.activateSessionIssue": "sha256:af48df07db61efa82785a8924372fda900d52f7f8631ba5e651697125d06eef9",
         "Engine.closeSessionIssue": "sha256:efd00d54ea686004b8c2fbdc2e4c322d04f7b44193e1d8baf585d04a64ecc534",
         "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
         "Engine.sessionSkip": "sha256:732b60c3aa6458d1ccf9392a88549e02be2ba522ae0c07358a747939121a32aa",
         "Engine.settleSession": "sha256:17fa3cbc69ddd0179e957ba43b0a46f9ffcac5e286901c9d9869c0a591ec95f2",
-        "keyNumber": "sha256:3dc7a3d6ad46ea94ad59d958a147c769f1b0dfcc8c24e9b41890d3b7d8cbcd78"
+        "keyNumber": "sha256:3dc7a3d6ad46ea94ad59d958a147c769f1b0dfcc8c24e9b41890d3b7d8cbcd78",
+        "openActivationBlocker": "sha256:535bc118567007a98abe153bbffe22f152029096211cfef4b2888b8def5a4816"
       }
     },
     {

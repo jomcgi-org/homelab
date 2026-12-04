@@ -13,16 +13,18 @@
    it starts, after a merged-PR fact or every Interval passes, then delivers
    each queued (PR, issue) item. Its reads and writes are atomic, as each
    outbox attempt reads the issue again before it writes (assumption A1).
-   A move can commit while its settle is lost (a crash). The row then shows
-   a started move ("moving"), and the next attempt writes nothing, even
-   when a person has reopened the issue since. GitHub may lose or repeat a webhook; people may take, close or
+   A crash can stop an attempt after it records a started move, before or
+   after the move commits. The row then shows the started move ("moving").
+   The next attempt writes nothing: it skips a closed issue, and an open one
+   becomes "error", which the stuck alert surfaces to a person, because the
+   connector cannot tell a lost move from a person's reopen. GitHub may lose or repeat a webhook; people may take, close or
    reopen an issue, and finish or cancel a follow-up at any time.
 
    Liveness is bounded progress, as in session_slots.tla, so that
    everystate can check it: each pass after which an owed issue is still
    open adds one to stall[i], and MergedResolves bounds it. An owed issue
    is merged, named in a Closes line, open, not human-owned, has no open
-   activation step, and its row is not settled. *)
+   activation step, and its row is neither settled nor surfaced. *)
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS
@@ -44,7 +46,7 @@ VARIABLES
     human,    \* per issue: a person owns it (label or assignment)
     st,       \* per issue: "open" or "done"
     follow,   \* per issue: Activate follow-up, "none", "open", "completed", "canceled"
-    row,      \* per issue: healer row, "none", "pending", "followup", "moving", "done", "skipped"
+    row,      \* per issue: healer row, "none", "pending", "followup", "moving", "done", "skipped", "error"
     via,      \* per issue: the scan that queued it
     started,  \* the start scan ran
     timer,    \* passes since the last scan
@@ -74,7 +76,7 @@ Init ==
     /\ stall = [i \in Issues |-> 0]
     /\ healed = FALSE
 
-Settled(i) == row[i] \in {"done", "skipped"}
+Settled(i) == row[i] \in {"done", "skipped", "error"}
 
 \* The healer owes this issue a close now.
 Owed(i) ==
@@ -115,6 +117,14 @@ Reopen(i) ==
     /\ st' = [st EXCEPT ![i] = "open"]
     /\ reopens' = [reopens EXCEPT ![i] = 1]
     /\ UNCHANGED <<ref, act, merged, hooks, human, follow, row, via, started, timer, moves, bad, stall, healed>>
+
+\* Another path files an Activate follow-up that blocks the issue: a factory
+\* merge with a step, or an earlier PR of the same issue.
+OtherFollowup(i) ==
+    /\ st[i] = "open" /\ follow[i] = "none"
+    /\ follow' = [follow EXCEPT ![i] = "open"]
+    /\ act' = [act EXCEPT ![i] = TRUE]
+    /\ UNCHANGED <<ref, merged, hooks, human, st, row, via, started, timer, reopens, moves, bad, stall, healed>>
 
 \* Someone finishes or cancels the Activate follow-up.
 FinishFollowup(i) ==
@@ -169,17 +179,20 @@ Faults(i) ==
             \/ f = "related" /\ Closes(i) /\ ref[i] = "related"}
     ELSE {}
 
-\* One connector tick. lost is the set of moves whose settle a crash lost.
+\* One connector tick. crash[i] stops a close after it records the started
+\* move: "before" the move commits, or "after" it.
+Moved(i, crash) == Closes(i) /\ crash[i] # "before"
+
 Pass ==
-    \E lost \in SUBSET Issues :
-        /\ st' = [i \in Issues |-> IF Closes(i) THEN "done" ELSE st[i]]
-        /\ moves' = [i \in Issues |-> IF Closes(i) /\ moves[i] < 2 THEN moves[i] + 1 ELSE moves[i]]
+    \E crash \in [Issues -> {"none", "before", "after"}] :
+        /\ st' = [i \in Issues |-> IF Moved(i, crash) THEN "done" ELSE st[i]]
+        /\ moves' = [i \in Issues |-> IF Moved(i, crash) /\ moves[i] < 2 THEN moves[i] + 1 ELSE moves[i]]
         /\ follow' = [i \in Issues |-> IF Files(i) THEN "open" ELSE follow[i]]
         /\ row' = [i \in Issues |->
-                     IF R(i) = "moving" THEN "skipped"
+                     IF R(i) = "moving" THEN (IF st[i] = "open" THEN "error" ELSE "skipped")
                      ELSE IF ~Delivers(i) THEN R(i)
                      ELSE IF Skip(i) THEN "skipped"
-                     ELSE IF Closes(i) THEN (IF i \in lost THEN "moving" ELSE "done")
+                     ELSE IF Closes(i) THEN (IF crash[i] = "none" THEN "done" ELSE "moving")
                      ELSE IF follow[i] = "canceled" THEN "skipped"
                      ELSE "followup"]
         /\ via' = [i \in Issues |-> IF i \in Queued THEN Via ELSE via[i]]
@@ -192,14 +205,14 @@ Pass ==
         /\ stall' = [i \in Issues |->
                        IF /\ merged[i] /\ ref[i] = "closes" /\ st'[i] = "open" /\ ~human[i]
                           /\ (~act[i] \/ follow'[i] = "completed")
-                          /\ row'[i] \notin {"done", "skipped"}
+                          /\ row'[i] \notin {"done", "skipped", "error"}
                        THEN (IF stall[i] > StallBound THEN stall[i] ELSE stall[i] + 1)
                        ELSE 0]
         /\ UNCHANGED <<ref, act, merged, human, reopens>>
 
 Next ==
     \/ Pass
-    \/ \E i \in Issues : Merge(i) \/ Repeat(i) \/ Take(i) \/ Close(i) \/ Reopen(i) \/ FinishFollowup(i)
+    \/ \E i \in Issues : Merge(i) \/ Repeat(i) \/ Take(i) \/ Close(i) \/ Reopen(i) \/ OtherFollowup(i) \/ FinishFollowup(i)
 
 Spec == Init /\ [][Next]_vars
 
@@ -214,7 +227,7 @@ TypeOK ==
     /\ human \in [Issues -> BOOLEAN]
     /\ st \in [Issues -> {"open", "done"}]
     /\ follow \in [Issues -> {"none", "open", "completed", "canceled"}]
-    /\ row \in [Issues -> {"none", "pending", "followup", "moving", "done", "skipped"}]
+    /\ row \in [Issues -> {"none", "pending", "followup", "moving", "done", "skipped", "error"}]
     /\ via \in [Issues -> {"none", "start", "webhook", "periodic"}]
     /\ timer \in 0..Interval
     /\ moves \in [Issues -> 0..2]
@@ -229,7 +242,8 @@ MovedOnce == "twice" \notin bad /\ "backwards" \notin bad
 RelatedUnchanged == "related" \notin bad
 
 \* Bounded liveness: a merged issue with no open activation step reaches
-\* Done within StallBound passes, even when its webhook was lost.
+\* Done, or is surfaced to a person, within StallBound passes, even when its
+\* webhook was lost.
 MergedResolves == \A i \in Issues : stall[i] <= StallBound
 
 \* Non-vacuity witness: a periodic scan heals a merge.
