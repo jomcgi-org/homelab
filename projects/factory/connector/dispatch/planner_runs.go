@@ -819,10 +819,6 @@ func (e *Engine) scheduleActions(name string) []string {
 func (e *Engine) scheduleApplyActions(name string) []string {
 	for _, s := range e.cfg.PlannerSchedules {
 		if s.Name == name {
-			// Older chart releases omit the write list and apply eligible priorities.
-			if s.ApplyActions == nil {
-				return []string{"set_priority"}
-			}
 			return s.ApplyActions
 		}
 	}

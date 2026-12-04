@@ -32,5 +32,9 @@ export function splitDescriptions(description: string, partition: number[][]) {
       [...lines.slice(0, start), ...own, ...lines.slice(end)].join("\n"),
     );
   }
-  if (used.size === items.length) return results;
+  if (used.size === items.length)
+    return {
+      descriptions: results,
+      checklist: items.map((lines) => lines.join("\n").trimEnd()),
+    };
 }

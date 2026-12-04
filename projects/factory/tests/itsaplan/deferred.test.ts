@@ -848,7 +848,7 @@ async function boardFixture() {
       ...fields,
     };
     const res = await app.handle(
-      new Request(`http://localhost/issues/${id}/factory-triage`, {
+      new Request(`http://localhost/issues/${id}/factory-triage-v2`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -862,7 +862,18 @@ async function boardFixture() {
   };
   const refused = async (op: string, check: string, changes = {}) =>
     expect(await apply(op, changes)).toEqual({ result: "refused", check });
-  return { ...f, apply, patch, read, refused, description, tracker };
+  const revert = async (op: string, actionId: string) =>
+    app.handle(
+      new Request(`http://localhost/issues/${f.id}/factory-triage-revert`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": f.coordinator.apiKey!,
+        },
+        body: JSON.stringify({ op, actionId }),
+      }),
+    );
+  return { ...f, apply, revert, patch, read, refused, description, tracker };
 }
 
 test("triage split commits only parent text, its partition, hashes and blocking links once", async () => {
@@ -886,6 +897,7 @@ test("triage split commits only parent text, its partition, hashes and blocking 
   expect(await f.apply("split", { updatedAt: "old" })).toEqual({
     result: "done",
   });
+  await f.refused("split", "already_split", { actionId: "132" });
   const parent = await f.read();
   expect(parent.subtasks).toHaveLength(2);
   expect(
@@ -966,6 +978,8 @@ test("delegate requires current eligible work, trusted fields, blockers and a fr
   expect((await f.read()).delegateUserId).toBe(f.coder.agent.userId);
   await f.refused("delegate", "no_delegate", { actionId: "132" });
   await f.refused("cancel", "active_work");
+  expect((await f.revert("delegate", "131")).status).toBe(200);
+  expect((await f.read()).delegateUserId).toBeNull();
 });
 
 test("cancel requires an open issue and a trusted outgoing duplicate", async () => {
@@ -987,4 +1001,44 @@ test("cancel requires an open issue and a trusted outgoing duplicate", async () 
     f.project.columns.find((c) => c.stateType === "canceled")!.id,
   );
   await f.refused("cancel", "open", { actionId: "132" });
+  expect((await f.revert("cancel", "131")).status).toBe(200);
+  expect((await f.read()).columnId).toBe(f.todo.id);
+});
+
+test("board receipt guards revision, disabled retries and conditional restoration", async () => {
+  const f = await boardFixture();
+  await f.patch({ priority: "low" });
+  const snapshot = await f.read();
+  await f.patch({ priority: "medium" });
+  expect(
+    await f.apply("set_priority", {
+      priority: "high",
+      updatedAt: snapshot.updatedAt,
+    }),
+  ).toEqual({ result: "stale" });
+  expect((await f.read()).priority).toBe("medium");
+  expect(
+    await f.apply("set_priority", { priority: "high", receiptOnly: true }),
+  ).toEqual({ result: "observed" });
+  expect((await f.read()).priority).toBe("medium");
+  expect(
+    await f.apply("set_priority", {
+      priority: "high",
+      beforePriority: "medium",
+    }),
+  ).toEqual({ result: "done" });
+  expect(await f.apply("set_priority", { receiptOnly: true })).toEqual({
+    result: "done",
+  });
+  expect((await f.revert("set_priority", "131")).status).toBe(200);
+  expect((await f.read()).priority).toBe("medium");
+  await f.patch({ priority: "urgent" });
+  expect((await f.revert("set_priority", "131")).status).toBe(409);
+  expect((await f.read()).priority).toBe("urgent");
+  expect(await f.apply("move", { column: f.todo.id, position: 120 })).toEqual({
+    result: "done",
+  });
+  await f.patch({ columnId: f.backlog.id });
+  expect((await f.revert("move", "131")).status).toBe(409);
+  expect((await f.read()).columnId).toBe(f.backlog.id);
 });

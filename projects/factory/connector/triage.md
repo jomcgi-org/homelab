@@ -199,8 +199,7 @@ snapshot makes it `stale`; a value equal to the snapshot's is refused. `grant_ro
 same way: the connector reads the work item, the PR, its head review check
 and `pr-checks` again, and acts only when the table's preconditions hold
 ([Joe, 2026-12-01](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328)).
-Removing `set_priority` from the schedule's `actions` stops new changes;
-pending ones finish on the next tick. Every other op stays observed; reviewed values turn on
+Removing an op from the schedule's `applyActions` stops new writes. Pending rows reconcile against tracker receipts. An omitted or empty list observes all five board ops. Every other op stays observed; reviewed values turn on
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
 `stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,

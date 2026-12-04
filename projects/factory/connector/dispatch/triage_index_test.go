@@ -242,13 +242,25 @@ func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
 	if err := v.st.DB.QueryRow("SELECT failed_check FROM triage_action WHERE target='HOME-2'").Scan(&check); err != nil || check != "same_column" {
 		t.Fatalf("move refusal %q: %v", check, err)
 	}
-	// Recreate a lost PATCH response: the tracker advanced its revision,
+	// Recreate a lost tracker response: the tracker advanced its revision,
 	// but the connector never committed the result.
 	v.its.issues[1].UpdatedAt = "2026-12-01T12:31:00Z"
 	if _, err := v.st.DB.Exec("UPDATE triage_action SET result='pending', applied_at=NULL WHERE target='HOME-1'"); err != nil {
 		t.Fatal(err)
 	}
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].ApplyActions = nil
+	v.e = v.engine("move-disabled")
+	// The second action has no receipt and would now pass its column check.
+	v.its.issues[2].ColumnID = 1
+	if _, err := v.st.DB.Exec("UPDATE triage_action SET result='pending',failed_check=NULL WHERE target='HOME-2'"); err != nil {
+		t.Fatal(err)
+	}
 	v.tick(v.e)
+	var disabled string
+	if err := v.st.DB.QueryRow("SELECT result FROM triage_action WHERE target='HOME-2'").Scan(&disabled); err != nil || disabled != "observed" || v.its.issues[2].Position != 5 {
+		t.Fatalf("disabled move: %s: %v", disabled, err)
+	}
 	var reconciled string
 	if err := v.st.DB.QueryRow("SELECT result FROM triage_action WHERE target='HOME-1'").Scan(&reconciled); err != nil || reconciled != "done" {
 		t.Fatalf("lost move response: %q, %v", reconciled, err)
@@ -256,21 +268,25 @@ func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
 }
 
 func TestTriagePriorityObservedWithoutApplyAction(t *testing.T) {
-	v := plannerRuntimeEnv(t)
-	v.e.Release()
-	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
-	v.cfg.PlannerSchedules[0].ApplyActions = []string{}
-	v.e = v.engine("triage-observe-priority")
-	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, Priority: priority("low")}
-	v.cron(901, planner.RunPromptPrefix+"smoke")
-	v.tick(v.e)
-	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"r"}],"proposals":[],"cards":[]}`)
-	for range 3 {
-		v.tick(v.e)
-	}
-	var result string
-	if err := v.st.DB.QueryRow(`SELECT result FROM triage_action WHERE op='set_priority'`).Scan(&result); err != nil || result != "observed" || v.its.priorityWrites != 0 {
-		t.Fatalf("result %s, writes %d: %v", result, v.its.priorityWrites, err)
+	for name, allow := range map[string][]string{"omitted": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			v := plannerRuntimeEnv(t)
+			v.e.Release()
+			v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
+			v.cfg.PlannerSchedules[0].ApplyActions = allow
+			v.e = v.engine("triage-observe-priority")
+			v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, Priority: priority("low")}
+			v.cron(901, planner.RunPromptPrefix+"smoke")
+			v.tick(v.e)
+			v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"r"}],"proposals":[],"cards":[]}`)
+			for range 3 {
+				v.tick(v.e)
+			}
+			var result string
+			if err := v.st.DB.QueryRow(`SELECT result FROM triage_action WHERE op='set_priority'`).Scan(&result); err != nil || result != "observed" || v.its.priorityWrites != 0 {
+				t.Fatalf("result %s, writes %d: %v", result, v.its.priorityWrites, err)
+			}
+		})
 	}
 }
 
@@ -339,16 +355,12 @@ func TestRevertCompletedBoardActionByID(t *testing.T) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/projects/HOME/issues/1":
 			fmt.Fprint(w, `{"id":57,"identifier":"HOME-1"}`)
-		case r.Method == "PATCH" && r.URL.Path == "/issues/57":
-			var patch map[string]*string
-			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-				t.Error(err)
+		case r.Method == "POST" && r.URL.Path == "/issues/57/factory-triage-revert":
+			var receipt map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&receipt); err != nil || receipt["actionId"] != fmt.Sprint(id) || receipt["op"] != "set_priority" {
+				t.Errorf("unexpected revert %v: %v", receipt, err)
 			}
-			var ok bool
-			current, ok = patch["priority"]
-			if !ok || len(patch) != 1 {
-				t.Error("missing prior value")
-			}
+			current = nil
 			w.WriteHeader(204)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -403,5 +415,42 @@ func TestPriorityPreconditionsRecordFailedCheck(t *testing.T) {
 	}
 	if v.its.priorityWrites != 0 {
 		t.Fatal("refused priority written")
+	}
+}
+
+func TestSplitRefusesConnectorAttemptAndOpenPR(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Name = "triage"
+	v.cfg.PlannerSchedules[0].Actions = []string{"split"}
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{"split"}
+	v.e = v.engine("split-busy")
+	v.tick(v.e)
+	_, err := v.st.DB.Exec(`INSERT INTO run(id,agent_key,issue_id,trigger,prompt,system_prompt,attempt,state)
+ VALUES (815,'coder',11,'recut','','',1,'closed');
+ INSERT INTO delivery_attempt(run_id,seq,run_attempt,work_item_epoch,decision_id,kind,message_id,kagent_namespace,kagent_agent,state,writer_epoch)
+ VALUES (815,1,1,1,'test','initial','busy-split','ns','coder','accepted',1);
+ WITH w AS (INSERT INTO work_item(binding_name,issue_id,issue_key,branch,agent_key,kagent_namespace,kagent_agent,state)
+ VALUES ('homelab',12,'HOME-12','factory/HOME-12','coder','factory','coder','review') RETURNING id)
+ INSERT INTO pull_request(work_item_id,number,node_id,head_sha,state) SELECT id,12,'pr12','head','open' FROM w`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions []int64
+	for _, id := range []int64{11, 12} {
+		key := fmt.Sprintf("HOME-%d", id)
+		v.its.issues[id] = &itsaplan.Issue{ID: id, Identifier: key, ColumnID: 1}
+		action := v.triageDeliveryAction("split")
+		if _, err := v.st.DB.Exec(`UPDATE triage_action SET target=$1,state_before=jsonb_build_object('id',$2::bigint) WHERE id=$3`, key, id, action); err != nil {
+			t.Fatal(err)
+		}
+		actions = append(actions, action)
+	}
+	v.tick(v.e)
+	for _, action := range actions {
+		var check string
+		if err := v.st.DB.QueryRow("SELECT failed_check FROM triage_action WHERE id=$1 AND result='refused'", action).Scan(&check); err != nil || check != "active_work" {
+			t.Fatalf("%d: %q: %v", action, check, err)
+		}
 	}
 }

@@ -2,7 +2,6 @@ package itsaplan
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -62,26 +61,8 @@ func (c *Client) UpdateIssue(ctx context.Context, id int64, in IssueUpdate) erro
 }
 
 // RestoreTriageField writes only the field changed by the audited operation.
-func (c *Client) RestoreTriageField(ctx context.Context, id int64, op string, before map[string]json.RawMessage) error {
-	var source, field string
-	switch op {
-	case "set_priority":
-		source, field = "priority", "priority"
-	case "move":
-		source, field = "position", "position"
-	case "cancel":
-		source, field = "column", "columnId"
-	case "delegate":
-		source, field = "delegate", "delegateUserId"
-	default:
-		return errors.New("action has no restorable board field")
-	}
-	value, ok := before[source]
-	if !ok {
-		return errors.New("action lacks prior field value")
-	}
-	// Explicit JSON null clears a previously unset priority or delegate.
-	return c.do(ctx, c.Coordinator, http.MethodPatch, "/issues/"+strconv.FormatInt(id, 10), map[string]json.RawMessage{field: value}, nil)
+func (c *Client) RestoreTriageField(ctx context.Context, issueID, actionID int64, op string) error {
+	return c.do(ctx, c.Coordinator, http.MethodPost, "/issues/"+strconv.FormatInt(issueID, 10)+"/factory-triage-revert", map[string]string{"op": op, "actionId": strconv.FormatInt(actionID, 10)}, nil)
 }
 
 // SearchIssues searches descriptions too, including archived issues. Hits
@@ -116,25 +97,30 @@ func (c *Client) CreateReviewFollowup(ctx context.Context, project, key string, 
 }
 
 type TriageRequest struct {
-	ActionID     string   `json:"actionId"`
-	Op           string   `json:"op"`
-	Target       string   `json:"target"`
-	UpdatedAt    string   `json:"updatedAt"`
-	Delegate     string   `json:"delegate"`
-	Slots        int      `json:"slots"`
-	Writers      []string `json:"writers"`
-	Partition    [][]int  `json:"partition"`
-	LocalRefusal string   `json:"localRefusal"`
+	BeforePriority string   `json:"beforePriority"`
+	ReceiptOnly    bool     `json:"receiptOnly"`
+	Priority       string   `json:"priority"`
+	Position       float64  `json:"position"`
+	Column         int64    `json:"column"`
+	ActionID       string   `json:"actionId"`
+	Op             string   `json:"op"`
+	Target         string   `json:"target"`
+	UpdatedAt      string   `json:"updatedAt"`
+	Delegate       string   `json:"delegate"`
+	Slots          int      `json:"slots"`
+	Writers        []string `json:"writers"`
+	Partition      [][]int  `json:"partition"`
+	LocalRefusal   string   `json:"localRefusal"`
 }
 
 func (c *Client) ApplyTriage(ctx context.Context, id int64, req TriageRequest) (string, error) {
 	var out struct{ Result, Check string }
-	err := c.do(ctx, c.Coordinator, http.MethodPost, "/issues/"+strconv.FormatInt(id, 10)+"/factory-triage", req, &out)
+	err := c.do(ctx, c.Coordinator, http.MethodPost, "/issues/"+strconv.FormatInt(id, 10)+"/factory-triage-v2", req, &out)
 	if err != nil {
 		return "", err
 	}
 	switch out.Result {
-	case "done", "stale":
+	case "done", "stale", "observed":
 		return out.Result, nil
 	case "refused":
 		if out.Check != "" {

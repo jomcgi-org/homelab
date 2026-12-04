@@ -67,6 +67,9 @@ await db.transaction(async (tx) => {
     issue_id integer not null references issue(id) on delete cascade,
     action_id text not null, op text not null, primary key(issue_id,action_id,op)
   )`);
+  await tx.execute(
+    sql`alter table factory_triage_receipt add column if not exists effect jsonb`,
+  );
   await tx.execute(sql`create table if not exists factory_triage_child (
     issue_id integer primary key references issue(id) on delete cascade,
     title_hash text not null, description_hash text not null
@@ -465,7 +468,7 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
     },
   )
   .post(
-    "/issues/:issueId/factory-triage",
+    "/issues/:issueId/factory-triage-v2",
     async ({ params, projectId, user, body }) =>
       factoryTransaction(async () => {
         const actor = user!.id,
@@ -491,6 +494,7 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
           sql`select 1 from factory_triage_receipt where issue_id=${id} and action_id=${body.actionId} and op=${body.op}`,
         );
         if (receipt.length) return { result: "done" };
+        if (body.receiptOnly) return { result: "observed" };
         if (current.updatedAt !== body.updatedAt) return { result: "stale" };
         if (body.localRefusal) return refused(body.localRefusal);
         const columns = await db
@@ -524,7 +528,7 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
         const links = await listIssueLinks(id);
         const digest = (s: string) =>
           createHash("sha256").update(s).digest("hex");
-        if (body.op !== "cancel") {
+        if (body.op === "delegate" || body.op === "split") {
           if (current.delegateUserId) return refused("no_delegate");
           if (
             column.name !== "Todo" &&
@@ -550,7 +554,25 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
             }
           }
         }
-        if (body.op === "delegate") {
+        let checklistHash: string | null = null;
+        if (body.op === "move") {
+          if (current.columnId !== body.column || body.position === undefined)
+            return refused("same_column");
+          await updateIssue(id, { position: body.position }, actor);
+        } else if (body.op === "set_priority") {
+          if (current.priority === "urgent") return refused("urgent");
+          if (
+            body.priority !== "high" &&
+            body.priority !== "medium" &&
+            body.priority !== "low"
+          )
+            return refused("priority_value");
+          if ((current.priority ?? "") !== body.beforePriority)
+            return { result: "stale" };
+          if (current.priority === body.priority)
+            return refused("priority_unchanged");
+          await updateIssue(id, { priority: body.priority }, actor);
+        } else if (body.op === "delegate") {
           if (tagged("deferred")) return refused("deferred");
           if (
             links.some(
@@ -627,12 +649,22 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
             if (!canceled) return refused("canceled_column");
             await updateIssue(id, { columnId: canceled.id }, actor);
           } else {
-            const descriptions = splitDescriptions(
+            const split = splitDescriptions(
               current.description,
               body.partition,
             );
-            if (!descriptions) return refused("partition");
+            if (!split) return refused("partition");
+            const { descriptions, checklist } = split;
+            checklistHash = digest(JSON.stringify(checklist));
             const scope = await getProjectById(projectId);
+            if (
+              (
+                await db.execute(
+                  sql`select 1 from factory_triage_receipt where issue_id=${id} and op='split' and (effect->>'checklistHash' is null or effect->>'checklistHash'=${checklistHash})`,
+                )
+              ).length
+            )
+              return refused("already_split");
             if (!scope || current.parentId) return refused("parent");
             for (const [index, description] of descriptions.entries()) {
               const title =
@@ -659,8 +691,24 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
             }
           }
         }
+        const after = await getIssue(id);
+        if (!after) throw conflict("Missing board issue");
+        const field =
+          body.op === "move"
+            ? "position"
+            : body.op === "cancel"
+              ? "columnId"
+              : body.op === "delegate"
+                ? "delegateUserId"
+                : "priority";
+        const effect = JSON.stringify({
+          checklistHash,
+          before: current[field],
+          applied: after[field],
+          column: after.columnId,
+        });
         await db.execute(
-          sql`insert into factory_triage_receipt values (${id},${body.actionId},${body.op})`,
+          sql`insert into factory_triage_receipt (issue_id,action_id,op,effect) values (${id},${body.actionId},${body.op},${effect}::jsonb)`,
         );
         return { result: "done" };
       }),
@@ -672,6 +720,8 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
           t.Literal("delegate"),
           t.Literal("cancel"),
           t.Literal("split"),
+          t.Literal("move"),
+          t.Literal("set_priority"),
         ]),
         actionId: t.String({ pattern: "^[1-9][0-9]*$" }),
         target: t.String(),
@@ -681,6 +731,67 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
         slots: t.Integer({ minimum: 0 }),
         partition: t.Array(t.Array(t.Integer({ minimum: 1 }))),
         localRefusal: t.String(),
+        receiptOnly: t.Optional(t.Boolean()),
+        beforePriority: t.Optional(t.String()),
+        priority: t.Optional(t.String()),
+        position: t.Optional(t.Number()),
+        column: t.Optional(t.Number()),
+      }),
+    },
+  )
+  .post(
+    "/issues/:issueId/factory-triage-revert",
+    async ({ params, projectId, user, body }) =>
+      factoryTransaction(async () => {
+        const id = params.issueId,
+          actor = user!.id;
+        const coordinator = await db.execute(
+          sql`select 1 from ai_agent a join project p on p.team_id=a.team_id where p.id=${projectId} and p.key='HOME' and a.username=${process.env.FACTORY_COORDINATOR ?? ""} and a.user_id=${actor}`,
+        );
+        if (!coordinator.length)
+          throw new HttpError(403, "Coordinator required");
+        await assertPermission(projectId, user, "work_items", "read");
+        await api.lockIssue(id);
+        const current = await getIssue(id);
+        const [row] = await db.execute<{
+          effect: {
+            before: string | number | null;
+            applied: string | number | null;
+            column: number;
+          };
+        }>(
+          sql`select effect from factory_triage_receipt where issue_id=${id} and action_id=${body.actionId} and op=${body.op}`,
+        );
+        const field =
+          body.op === "move"
+            ? "position"
+            : body.op === "cancel"
+              ? "columnId"
+              : body.op === "delegate"
+                ? "delegateUserId"
+                : "priority";
+        if (
+          !current ||
+          current.projectId !== projectId ||
+          !row?.effect ||
+          current[field] !== row.effect.applied ||
+          (body.op === "move" && current.columnId !== row.effect.column)
+        )
+          throw conflict("Board action no longer current");
+        await updateIssue(id, { [field]: row.effect.before }, actor);
+        return { result: "done" };
+      }),
+    {
+      workItem: "edit",
+      params: t.Object({ issueId: t.Numeric({ minimum: 1 }) }),
+      body: t.Object({
+        actionId: t.String(),
+        op: t.Union([
+          t.Literal("move"),
+          t.Literal("cancel"),
+          t.Literal("delegate"),
+          t.Literal("set_priority"),
+        ]),
       }),
     },
   )

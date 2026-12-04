@@ -71,6 +71,7 @@ type fakeItsaplan struct {
 	archivedReads  int
 	archivedErr    error
 	criteriaEditor string
+	boardDone      map[string]bool
 	boardRequests  []itsaplan.TriageRequest
 	reviewReceipts map[string]bool
 	// requestKeys maps FileRequest keys to issues; requestErr fails them.
@@ -1126,12 +1127,54 @@ func (k *fakeKagent) state(id string) string {
 	return k.tasks[id].task.Status.State
 }
 
-func (f *fakeItsaplan) ApplyTriage(_ context.Context, _ int64, r itsaplan.TriageRequest) (string, error) {
+func (f *fakeItsaplan) ApplyTriage(_ context.Context, id int64, r itsaplan.TriageRequest) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.boardRequests = append(f.boardRequests, r)
+	if f.issueErr != nil {
+		return "", f.issueErr
+	}
+	if f.boardDone[r.ActionID] {
+		return "done", nil
+	}
+	if r.ReceiptOnly {
+		return "observed", nil
+	}
+	is := f.issues[id]
+	if is == nil || is.Identifier != r.Target {
+		return "refused/target", nil
+	}
+	if is.UpdatedAt != r.UpdatedAt {
+		return "stale", nil
+	}
 	if r.LocalRefusal != "" {
 		return "refused/" + r.LocalRefusal, nil
 	}
+	if is.ColumnID == 3 {
+		return "refused/open", nil
+	}
+	if is.AssigneeUserID != "" && is.DelegateUserID == nil {
+		return "refused/human_owned", nil
+	}
+	switch r.Op {
+	case "set_priority":
+		if is.Priority != nil && *is.Priority == "urgent" {
+			return "refused/urgent", nil
+		}
+		if is.Priority != nil && *is.Priority == r.Priority {
+			return "refused/priority_unchanged", nil
+		}
+		is.Priority = &r.Priority
+		f.priorityWrites++
+	case "move":
+		if is.ColumnID != r.Column {
+			return "refused/same_column", nil
+		}
+		is.Position = r.Position
+	}
+	if f.boardDone == nil {
+		f.boardDone = map[string]bool{}
+	}
+	f.boardDone[r.ActionID] = true
 	return "done", nil
 }

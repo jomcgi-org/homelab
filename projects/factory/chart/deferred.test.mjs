@@ -198,7 +198,7 @@ test("transaction scope isolates concurrent requests from each other and the poo
 test("split partitions cover exactly the parent items and keep continuations", () => {
   const parent =
     "Goal text.\n## Done when\n- One.\n  - Detail one.\n- Two.\n## Context\nOriginal notes.";
-  assert.deepEqual(splitDescriptions(parent, [[2], [1]]), [
+  assert.deepEqual(splitDescriptions(parent, [[2], [1]])?.descriptions, [
     "Goal text.\n## Done when\n- Two.\n## Context\nOriginal notes.",
     "Goal text.\n## Done when\n- One.\n  - Detail one.\n## Context\nOriginal notes.",
   ]);
