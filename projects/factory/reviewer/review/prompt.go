@@ -185,7 +185,9 @@ func modelPaths(files []github.PullRequestFile) bool {
 				return true
 			}
 			switch path {
-			case "projects/factory/connector/dispatch/delivery.go", "projects/factory/connector/dispatch/reconciliation.go",
+			case "projects/factory/connector/config/config.go", "projects/factory/connector/dispatch/engine.go",
+				"projects/factory/connector/dispatch/liveness.go", "projects/factory/connector/kagent/a2a.go",
+				"projects/factory/connector/store/store.go", "projects/factory/connector/dispatch/delivery.go", "projects/factory/connector/dispatch/reconciliation.go",
 				"projects/factory/connector/dispatch/writer_replay_test.go", "projects/factory/connector/store/delivery.go":
 				return true
 			}

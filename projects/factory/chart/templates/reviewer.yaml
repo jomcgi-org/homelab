@@ -252,7 +252,25 @@ spec:
               mountPath: /var/run/secrets/itsaplan
               readOnly: true
             {{- end }}
+        {{- if $c.modelChecks }}
+        - name: model-verifier
+          image: {{ required "reviewer.modelChecks requires reviewer.harnessImage" $c.harnessImage | quote }}
+          command: ["/usr/local/bin/model-server"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            limits: {memory: 3Gi, cpu: "4"}
+          volumeMounts:
+            - {name: model-work, mountPath: /tmp}
+        {{- end }}
       volumes:
+        {{- if $c.modelChecks }}
+        - name: model-work
+          emptyDir: {sizeLimit: 64Mi}
+        {{- end }}
         {{- if ne $c.goalAudit.storage "bucket" }}
         - name: goal-audit
           persistentVolumeClaim:

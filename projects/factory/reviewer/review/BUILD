@@ -90,11 +90,13 @@ go_test(
         # keep
         "//projects:invariant_catalogues",
         "//projects/factory/harness/codex:factory-model",
+        "//projects/factory/harness/codex:model-server",
         "@everystate_linux_amd64//:everystate",
     ],
     embed = [":review"],
     env = {
         "MODEL_CHECKER": "$(rootpath @everystate_linux_amd64//:everystate)",
+        "MODEL_SERVER": "$(rootpath //projects/factory/harness/codex:model-server)",
         "MODEL_RUNNER": "$(rootpath //projects/factory/harness/codex:factory-model)",
     },
     deps = [
