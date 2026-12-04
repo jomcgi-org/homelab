@@ -804,14 +804,11 @@ type TriageRunDigest struct {
 }
 
 func (e *Engine) reportTriage(ctx context.Context) error {
-	if e.NotifyTriageRun == nil {
-		return nil
-	}
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		// Pin the oldest unfinished report so a later run cannot reorder the streak.
 		var run, schedule string
 		err := tx.QueryRowContext(ctx, `SELECT r.run_id,r.schedule FROM triage_report t JOIN planner_run r USING(run_id)
- WHERE NOT prepared AND NOT EXISTS (SELECT FROM triage_report WHERE prepared AND NOT sent) ORDER BY started_at,r.run_id LIMIT 1 FOR UPDATE OF t`).Scan(&run, &schedule)
+ WHERE NOT prepared ORDER BY started_at,r.run_id LIMIT 1 FOR UPDATE OF t`).Scan(&run, &schedule)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -834,17 +831,29 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 			return err
 		}
 		trip := streak == 3 && !held
+		if trip {
+			if _, err := tx.ExecContext(ctx, "UPDATE planner_schedule SET triage_observe=true WHERE name=$1", schedule); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, "UPDATE triage_report SET prepared=true,held=$2 WHERE run_id=$1", run, trip)
 		return err
 	})
 	if err != nil {
 		return err
 	}
+	if e.NotifyTriageRun == nil {
+		return nil
+	}
 	var d TriageRunDigest
-	err = e.st.DB.QueryRowContext(ctx, `SELECT run_id,(SELECT started_at FROM planner_run WHERE run_id=r.run_id),held,(SELECT count(DISTINCT number) FROM triage_card c WHERE c.run_id=r.run_id),
+	err = e.st.DB.QueryRowContext(ctx, `SELECT run_id,(SELECT started_at FROM planner_run WHERE run_id=r.run_id),held,(SELECT count(DISTINCT number) FROM triage_card c WHERE c.run_id=r.run_id AND published),
  (SELECT count(*) FROM planner_proposal WHERE run_id=r.run_id AND issue_key IS NOT NULL) + (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result='done' AND (op<>'rank' OR target='HOME')),
  (SELECT count(*) FROM planner_proposal WHERE run_id=r.run_id AND issue_key IS NULL AND filing_stopped) + (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result IN ('refused','stale'))
- FROM triage_report r WHERE prepared AND NOT sent ORDER BY run_id LIMIT 1`).Scan(&d.Run, &d.StartedAt, &d.Held, &d.Cards, &d.Done, &d.Refused)
+ FROM triage_report r WHERE prepared AND NOT sent AND NOT EXISTS (
+ SELECT FROM triage_card c JOIN pull_request p ON p.number=c.number AND p.state='open'
+ JOIN work_item w ON w.id=p.work_item_id JOIN repo_binding b ON b.name=w.binding_name
+ WHERE c.run_id=r.run_id AND c.published IS NULL AND c.repository=b.owner||'/'||b.repo
+ ) ORDER BY (SELECT started_at FROM planner_run WHERE run_id=r.run_id),run_id LIMIT 1`).Scan(&d.Run, &d.StartedAt, &d.Held, &d.Cards, &d.Done, &d.Refused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -857,7 +866,7 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		}
 		// Only fixed operation names and validated issue keys reach the sink.
 		if err := e.st.DB.QueryRowContext(ctx, `SELECT
- ARRAY(SELECT DISTINCT number FROM triage_card WHERE run_id=$1 ORDER BY number LIMIT 4),
+ ARRAY(SELECT DISTINCT number FROM triage_card WHERE run_id=$1 AND published ORDER BY number LIMIT 4),
  ARRAY(SELECT entry FROM (SELECT 'file '||issue_key AS entry FROM planner_proposal WHERE run_id=$1 AND issue_key IS NOT NULL UNION ALL SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result='done' AND (op<>'rank' OR target='HOME')) applied ORDER BY entry LIMIT 5),
  ARRAY(SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result IN ('refused','stale') ORDER BY id LIMIT 5)`, d.Run).Scan(pq.Array(&d.PRs), pq.Array(&d.Applied), pq.Array(&d.Rejected)); err != nil {
 			return err
@@ -867,11 +876,6 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		}
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
-		if d.Held {
-			if _, err := tx.ExecContext(ctx, `UPDATE planner_schedule SET triage_observe=true WHERE name=(SELECT schedule FROM planner_run WHERE run_id=$1)`, d.Run); err != nil {
-				return err
-			}
-		}
 		_, err := tx.ExecContext(ctx, "UPDATE triage_report SET sent=true WHERE run_id=$1", d.Run)
 		return err
 	})

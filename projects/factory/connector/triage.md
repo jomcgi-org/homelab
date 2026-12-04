@@ -212,7 +212,7 @@ day's overrides of Joe's decisions, each with its issue, field, values
 and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
 which restores the priority, position, column or delegate from that row.
 After three consecutive runs with a strict majority of refused or stale applied-action candidates,
-the connector sends a decision request in the run digest. Once the enabled sink acknowledges it, the connector holds the schedule in observe mode.
+the connector holds the schedule in observe mode and queues a decision request for delivery in the run digest.
 The hold survives restarts in `planner_schedule.triage_observe`. While held, new actions are
 audited and no fault proposals are reserved. For a manual revert, a `done` row's `state_before` holds the
 previous priority.

@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,12 +105,15 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 				verified = github.BlockingIDs(latest.Text)
 			}
 		}
-		if review := humanGateReady(b, d, checks, statuses); review != nil {
+		review := humanGateReady(b, d, checks, statuses)
+		if review != nil {
 			state = "Todo"
 			// Reflected review text cannot impersonate another PR's recovery marker.
 			summary = "Gated files and review findings:\n\n" + strings.NewReplacer(
 				humanHoldMarker, "", "<!-- factory-human-gate/", "&lt;!-- factory-human-gate/",
 			).Replace(review.Summary)
+		}
+		if review != nil || len(verified) > 0 {
 			if err := e.beginHumanGateRead(ctx, b, pr, "confirm-pr", fmt.Sprint(pr.Number)); err != nil {
 				return err
 			}
@@ -125,7 +129,7 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 			case latest.HeadSHA != d.HeadSHA || latest.Draft || latest.BaseRef != b.BaseBranch:
 				state, summary = "Backlog", "The current head is not ready for Joe's human-gate approval."
 			}
-			if latest.HeadSHA != d.HeadSHA {
+			if latest.HeadSHA != d.HeadSHA || latest.Merged || latest.State != "open" {
 				verified = nil
 			}
 			d = latest
@@ -137,7 +141,14 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 	key := fmt.Sprintf("factory-human-gate/%s/%d", b.repo(), pr.Number)
 	marker := "<!-- " + key + " -->"
 	var findings string
-	if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(finding,', ' ORDER BY finding),'') FROM triage_card WHERE repository=$1 AND number=$2 AND head_sha=$3 AND finding=ANY($4)`, b.repo(), pr.Number, d.HeadSHA, pq.Array(verified)).Scan(&findings); err != nil {
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(finding,', ' ORDER BY finding),'') FROM triage_card WHERE repository=$1 AND number=$2 AND head_sha=$3 AND published IS DISTINCT FROM false AND finding=ANY($4)`, b.repo(), pr.Number, d.HeadSHA, pq.Array(verified)).Scan(&findings); err != nil {
+		return err
+	}
+	// Resolve withdrawn and superseded requests even when no gate item exists.
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE triage_card SET published=false WHERE repository=$1 AND number=$2 AND published IS NULL AND (head_sha<>$3 OR NOT (finding=ANY($4)))`, b.repo(), pr.Number, d.HeadSHA, pq.Array(append([]string{}, verified...)))
+		return err
+	}); err != nil {
 		return err
 	}
 	if h == nil && state != "Todo" && (findings == "" || state != "Backlog") {
@@ -171,6 +182,14 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 		// POST can still commit a marked copy (ARCHITECTURE.md "Human gate"),
 		// so search on every poll. An adoption without a POST searches too.
 		if marked, err = e.markedHumanGateIssues(ctx, b, pr, marker); err != nil {
+			return err
+		}
+	}
+	if findings != "" {
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE triage_card SET published=true WHERE repository=$1 AND number=$2 AND head_sha=$3 AND finding=ANY($4) AND published IS NULL`, b.repo(), pr.Number, d.HeadSHA, pq.Array(verified))
+			return err
+		}); err != nil {
 			return err
 		}
 	}

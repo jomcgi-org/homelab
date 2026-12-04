@@ -7,6 +7,7 @@ CREATE TABLE triage_card (
  number integer NOT NULL,
  head_sha text NOT NULL,
  finding text NOT NULL,
+ published boolean,
  PRIMARY KEY(repository,number,head_sha,finding)
 );
 

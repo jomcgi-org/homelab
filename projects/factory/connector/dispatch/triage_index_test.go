@@ -255,7 +255,7 @@ func TestTriageReportsRefusalsThenObserves(t *testing.T) {
 				v.tick(v.e)
 			}
 			var held bool
-			if err := v.st.DB.QueryRow("SELECT triage_observe FROM planner_schedule WHERE name='smoke'").Scan(&held); err != nil || held {
+			if err := v.st.DB.QueryRow("SELECT triage_observe FROM planner_schedule WHERE name='smoke'").Scan(&held); err != nil || !held {
 				t.Fatalf("disabled sink, held=%v err=%v", held, err)
 			}
 			v.e.NotifyTriageRun = notify
@@ -267,7 +267,7 @@ func TestTriageReportsRefusalsThenObserves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(sent) != 3 || sent[0].Held || sent[1].Held || !sent[2].Held || sent[2].Refused != 2 || sent[0].Done != 1 || sent[0].Cards != 1 || sent[1].Cards != 0 {
+	if len(sent) != 3 || sent[0].Held || sent[1].Held || !sent[2].Held || sent[2].Refused != 2 || sent[0].Done != 1 || sent[0].Cards != 0 || sent[1].Cards != 0 {
 		t.Fatalf("digests=%+v", sent)
 	}
 	var result string
