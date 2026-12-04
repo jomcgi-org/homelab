@@ -65,6 +65,7 @@ Component paths are relative to `projects/factory/`. [Deployment values](deploy/
 Argo CD installs the factory chart with the homelab binding in `deploy/values.yaml`. The chart renders itsaplan, the broker, connector and reviewer, plus kagent resources for each repository binding. Substrate, Authentik, the edge gateway, Postgres and Garage run as separate installations.
 
 Before removing the Git values source in #7909, render both the published cutover chart and its rollback target with each archive’s own `values-homelab.yaml`. A release without the bundled file cannot render after the switch.
+For each pin, pull the archive once with `helm pull oci://ghcr.io/jomcgi/homelab/charts/factory --version "$pin"`. Extract its values with `tar -xOf "factory-$pin.tgz" factory/values-homelab.yaml > bundled.yaml`. Run `helm template factory "factory-$pin.tgz" --namespace kagent -f bundled.yaml`, then repeat with `-f projects/factory/deploy/values.yaml`. Save both successful outputs and require `cmp` to pass. Record each pin and its matching manifest digest with the cutover. Carry the existing human approval gate over to the bundled values before removing the Git source, then verify the Application is Synced and Healthy at the expected revision.
 
 A binding can hold new coder claims until the issue description contains a
 countable Done when list. After Joe approves the hold and the supporting chart and connector are deployed, set
