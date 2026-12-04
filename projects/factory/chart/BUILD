@@ -483,3 +483,8 @@ py_test(
     },
     deps = ["@pip//pytest"],
 )
+
+exports_files(
+    ["templates/semgrep-sync.yaml"],
+    visibility = ["//projects/home-cluster/platform/onepassword:__pkg__"],
+)
