@@ -348,7 +348,9 @@ repositories:
 pushGuard:
   enabled: true
   image:
-    digest: sha256:07479ad69dbd20d1bbf1a1b6aa213aeefa83ded6059b1b225ad5f4083d92382f
+    # 40a13f783 (#9392): refreshes refs/heads/factory/* from GitHub before
+    # each discovery and push, so a clean rebase is not rejected.
+    digest: sha256:61a0037521fbf2457aca2f4ced583b238c22e9b0cbdae5a14ff0a0f1ac2fb506
   indexSHA256: ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed
 
 # itsaplan at factory-plan.jomcgi.dev, behind the edge's Authentik sign-in.
