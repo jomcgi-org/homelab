@@ -3,3 +3,7 @@
 | Alert | Fires when |
 | --- | --- |
 | `CNPGBackupRetentionExceeded` | Oldest recoverable point exceeds 3 days for kagent-pg or 16 days for factory-db or authentik-pg for 1 hour |
+| `CNPGBackupFailed` | The latest failed backup is newer than the latest successful backup for 1 hour. Inspect the failed Backup and its object store upload logs. |
+| `CNPGBackupStale` | The latest successful backup is more than 30 hours old. Check the daily ScheduledBackup and the most recent Backup status. |
+| `CNPGWALArchiveStuck` | More than 10 WAL files have been ready to archive for 30 minutes. Check the instance archiver logs and verify the Garage credential is present. |
+| `CNPGReplicaMissing` | The primary of a configured two-instance cluster has no streaming replica for 30 minutes. Check the replica pod and its replication connection to the primary. |

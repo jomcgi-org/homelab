@@ -86,3 +86,129 @@ tests:
               threshold: "5"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cnpgbackupretentionexceeded"
               summary: "authentik-pg first recoverability point is 5.04 days old (threshold 5 days)"
+
+  - name: CNPGBackupFailed fires and recovers
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
+        values: "20x61"
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
+        values: "10x60 21"
+      - series: 'cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace="db",cluster="never",pod="pg-1"}'
+        values: "0x61"
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="never",pod="pg-1"}'
+        values: "0x61"
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: CNPGBackupFailed
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CNPGBackupFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'The latest failed backup is newer than the latest successful backup for 1 hour on factory-db'
+              action: 'Inspect the failed Backup and its object store upload logs.'
+              graph: 'max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db"}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db"})'
+              threshold: '0'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
+      - eval_time: 61m
+        alertname: CNPGBackupFailed
+        exp_alerts: []
+
+  - name: CNPGBackupStale fires and recovers
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
+        values: "1795024800x1 1795132800"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'The latest successful backup is more than 30 hours old on factory-db'
+              action: 'Check the daily ScheduledBackup and the most recent Backup status.'
+              graph: '(time() - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db"})) / 3600'
+              threshold: '30'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
+      - eval_time: 2m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+
+  - name: CNPGWALArchiveStuck fires and recovers
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1",value="ready"}'
+        values: "11x30 10"
+      - series: 'cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1",value="done"}'
+        values: "100x31"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CNPGWALArchiveStuck
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: CNPGWALArchiveStuck
+        exp_alerts:
+          - exp_labels:
+              namespace: db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'More than 10 WAL files have been ready to archive for 30 minutes on factory-db'
+              action: 'Check the instance archiver logs and verify the Garage credential is present.'
+              graph: 'max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",value="ready"})'
+              threshold: '10'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
+      - eval_time: 31m
+        alertname: CNPGWALArchiveStuck
+        exp_alerts: []
+
+  - name: CNPGReplicaMissing fires and recovers
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_streaming_replicas{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
+        values: "0x30 1"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
+        values: "0x31"
+      - series: 'cnpg_pg_replication_streaming_replicas{job="cnpg",namespace="db",cluster="factory-db",pod="pg-2"}'
+        values: "0x31"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db",pod="pg-2"}'
+        values: "1x31"
+      - series: 'cnpg_pg_replication_streaming_replicas{job="cnpg",namespace="db",cluster="single",pod="pg-1"}'
+        values: "0x31"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="single",pod="pg-1"}'
+        values: "0x31"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CNPGReplicaMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: CNPGReplicaMissing
+        exp_alerts:
+          - exp_labels:
+              namespace: db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'The primary of a configured two-instance cluster has no streaming replica for 30 minutes on factory-db'
+              action: 'Check the replica pod and its replication connection to the primary.'
+              graph: 'max by (namespace, cluster) (cnpg_pg_replication_streaming_replicas{job="cnpg",namespace="db",cluster="factory-db",cluster=~"authentik-pg|factory-db|kagent-pg"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db"} == 0))'
+              threshold: '0'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md'
+      - eval_time: 31m
+        alertname: CNPGReplicaMissing
+        exp_alerts: []
