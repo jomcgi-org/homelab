@@ -66,10 +66,15 @@ func (e *Engine) IssueReviewQueue(ctx context.Context, issueID int64, base strin
 	if current.State != "open" || current.Draft || current.BaseRef != binding.BaseBranch || current.HeadSHA != pr.HeadSHA {
 		return nil, errors.New("review queue head needs reconciliation")
 	}
+	return snapshot.ForHead(binding.repo(), pr.Number, pr.HeadSHA)
+}
+
+// ForHead projects a queue observation onto one current pull request head.
+func (snapshot ReviewSnapshot) ForHead(repository string, number int, head string) (*IssueReview, error) {
 	matches := func(item reviewSnapshotEntry) bool {
-		return item.Repository == binding.repo() && item.PullRequest == pr.Number && item.Head == pr.HeadSHA
+		return item.Repository == repository && item.PullRequest == number && item.Head == head
 	}
-	answer := IssueReview{PullRequest: pr.Number, Head: pr.HeadSHA, ObservedAt: snapshot.ObservedAt, Complete: snapshot.Complete}
+	answer := IssueReview{PullRequest: number, Head: head, ObservedAt: snapshot.ObservedAt, Complete: snapshot.Complete}
 	for _, item := range snapshot.Active {
 		if matches(item) {
 			answer.Phase = "reviewing"
@@ -119,7 +124,8 @@ type reviewSnapshotEntry struct {
 	Priority    string `json:"priority"`
 }
 
-type reviewSnapshot struct {
+// ReviewSnapshot is the queue observation received from the reviewer.
+type ReviewSnapshot struct {
 	ObservedAt time.Time             `json:"observedAt"`
 	Complete   bool                  `json:"complete"`
 	Waiting    []reviewSnapshotEntry `json:"waiting"`
@@ -127,8 +133,8 @@ type reviewSnapshot struct {
 	QuotaHeld  []reviewSnapshotEntry `json:"quotaHeld"`
 }
 
-func readReviewSnapshot(ctx context.Context, base string, client *http.Client) (reviewSnapshot, error) {
-	var snapshot reviewSnapshot
+func readReviewSnapshot(ctx context.Context, base string, client *http.Client) (ReviewSnapshot, error) {
+	var snapshot ReviewSnapshot
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(base, "/")+"/v1/review-queue", nil)
 	if err != nil {
 		return snapshot, err

@@ -106,6 +106,7 @@ go_test(
         "//projects/factory/broker/config",
         "//projects/factory/broker/github",
         "//projects/factory/broker/metrics",
+        "//projects/factory/connector/dispatch",
         "//projects/factory/connector/github",
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/itsaplan/criteria/criteriatest",
