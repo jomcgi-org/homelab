@@ -140,3 +140,34 @@ func TestStoryboardOnlySendsQuotedFacts(t *testing.T) {
 		t.Fatalf("status %d", res.StatusCode)
 	}
 }
+
+func TestStoryboardRouteAuthorization(t *testing.T) {
+	const publisher = "system:serviceaccount:factory:factory-storyboard"
+	const audience = "factory-storyboard-narrative"
+	for _, tc := range []struct {
+		subject, aud string
+		want         int
+	}{
+		{publisher, audience, 204}, {publisher, "factory-decide", 401}, {"system:serviceaccount:factory:factory-connector", audience, 403},
+	} {
+		kube := fake.NewSimpleClientset()
+		kube.PrependReactor("create", "tokenreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authenticationv1.TokenReview).DeepCopy()
+			if len(review.Spec.Audiences) != 1 || review.Spec.Audiences[0] != audience || review.Spec.Token != "fixture" {
+				t.Fatal("unexpected TokenReview")
+			}
+			review.Status = authenticationv1.TokenReviewStatus{Authenticated: true, Audiences: []string{tc.aud}, User: authenticationv1.UserInfo{Username: tc.subject}}
+			return true, review, nil
+		})
+		mux := http.NewServeMux()
+		called := false
+		registerStoryboardRoute(mux, kube, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(204) }))
+		req := httptest.NewRequest("POST", "/storyboard/narrative", nil)
+		req.Header.Set("Authorization", "Bearer fixture")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != tc.want || called != (tc.want == 204) || len(kube.Actions()) != 1 {
+			t.Errorf("%s %s: status %d, dispatched %v", tc.subject, tc.aud, rec.Code, called)
+		}
+	}
+}
