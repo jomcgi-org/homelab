@@ -137,13 +137,30 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   an unavailable goal check, the code review and the human gate block on
   every head (`TestGoalClassFromPathsAndTrustedTitle`,
   `TestGoalClassDecidesTheCheckAndItsWording`).
-- **factory_sql.** The coder, reviewer and planner bindings may read
+- **Homelab repository reads.** This proposed exception requires Joe’s approval of the
+  exact PR head. Keep `observe.repositoryReads.homelab` off until the
+  approved rule merges and CI pins the compatible
+  chart and connector image. A reviewed values change may then bind the
+  homelab coder and reviewer to `/repository/mcp`. Verify each actor JWT
+  for audience `factory-observe-repository`. Grant only `metrics`, `alerts`,
+  `rollout_status`, `k8s_get` and `logs`, plus `ci_log` for the opted-in
+  coder. Scope reads to the actor's own namespace, `factory`, `argocd`
+  and `kargo`. The shared software-factory rollout may expose its revision
+  and status with namespace-filtered resources. Logs expose counts and
+  allowlisted connector messages. Exclude both actors from SQL admission
+  and the factory-db binding. Deny triage. Treat results as untrusted
+  data. Live data never changes a review rule.
+  (`TestRepositoryAdmission`, `TestRepositoryNamespaceLimits`,
+  `test_repository_observe_reads`).
+  Critical.
+- **factory_sql.** Outside the homelab repository-read opt-in, the coder
+  and reviewer bindings may use factory SQL. They and the planner may read
   factory-db with factory-observe's `factory_schema` and `factory_sql`, as
   untrusted tool output
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18471),
   [reviewer](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18472)).
   They read only with `factory_reader`, chosen from the verified atespace,
-  and get no other factory-observe tool. `factory_reader` reads only the
+  and receive only the SQL tools through the factory-db binding. `factory_reader` reads only the
   reviewed allowlist `factory_reader_relations`, each relation with its
   rule; it never reads itsaplan, the Discord archive, Discord requests, a
   view, `factory_private`, or rows of an issue the storyboard withholds or
@@ -186,8 +203,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   merge-group source for this allowlist. Raw pages and provider errors never
   reach a connector prompt or comment. A coder with `repositories[].ciLog`
   may read the redacted log of any invocation in the BuildBuddy org itself
-  through factory-observe `ci_log`, as untrusted tool output: its actor JWT
-  admits it to that tool only, and the BuildBuddy key stays in the
+  through factory-observe `ci_log`, as untrusted tool output: only the opted-in coder gets this CI log grant. The BuildBuddy key stays in the
   factory-observe pod
   (`TestLimitedAtespaceUsesOnlyItsTools`,
   `test_coder_reads_ci_logs_with_an_actor_jwt`). Critical.

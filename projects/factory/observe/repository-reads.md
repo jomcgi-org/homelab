@@ -1,6 +1,7 @@
 # Verify repository reads after rollout
 
-After CI pins the compatible chart and connector image, enable
+After Joe approves the repository-read rule and it merges, wait for CI to
+pin the compatible chart and connector image. Then enable
 `observe.repositoryReads.homelab` in reviewed deploy values and their chart fixture. Wait for software-factory to be Synced and Healthy on both pins. Start a
 fresh homelab coder run and a fresh homelab reviewer run. In each run use
 the observe binding for these checks.
