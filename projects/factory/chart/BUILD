@@ -468,3 +468,16 @@ py_test(
     },
     deps = ["@pip//pytest"],
 )
+
+py_test(
+    name = "tla_check_test",
+    srcs = ["tla_check_test.py"],
+    data = [
+        "files/tla_check.py",
+        "//bazel/tla:everystate.sh",
+    ],
+    env = {
+        "SCRIPT": "$(rootpath files/tla_check.py)",
+        "WRAPPER": "$(rootpath //bazel/tla:everystate.sh)",
+    },
+)
