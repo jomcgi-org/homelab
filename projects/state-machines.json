@@ -146,5 +146,53 @@
     "spec": null,
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Alert firing, issue filing and recovery notification",
+    "owner_paths": ["projects/factory/connector/alerts/alerts.go"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Bosun request filing, retries and completion",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/bosun_requests.go",
+      "projects/factory/connector/store/bosun_requests.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Human review hold and tracker write settlement",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/human_gate.go",
+      "projects/factory/connector/store/human_gate.go"
+    ],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Renovate major admission and attempt delivery",
+    "owner_paths": ["projects/factory/connector/store/renovate.go"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Blog embed loading and retry",
+    "owner_paths": ["projects/jomcgi-site/web/src/blog-embed.tsx"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+  },
+  {
+    "name": "Trip map loading and retry",
+    "owner_paths": ["projects/jomcgi-site/web/src/trips-ui.tsx"],
+    "spec": null,
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
   }
 ]
