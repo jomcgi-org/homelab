@@ -2790,7 +2790,7 @@ func TestStoredFindingsSurviveTheCheckRun(t *testing.T) {
 	failIf(t, st.Basis == "", "stored state has no review basis")
 	st.Basis = ""
 	b, _ := json.Marshal(st)
-	if !ok || session == nil || string(b) != `{"optional_ids":["a.go#l1"],"round":1,"blocking":[{"id":"a.go#m1","severity":"medium","path":"a.go","title":"M1","detail":"Detail."}]}` {
+	if !ok || session == nil || string(b) != `{"optional_ids":["a.go#l1"],"round":1,"blocking":[{"id":"a.go#m1","severity":"medium","path":"a.go","title":"M1","detail":"Detail."}],"overallRequired":true}` {
 		t.Fatalf("stored = %s, %v, session %+v", b, ok, session)
 	}
 }
