@@ -412,7 +412,8 @@ agents:
     worker:
       resources:
         requests:
-          cpu: "1"
+          # CPU: the 7-day p95 with a floor; about 1m to 2026-12-04, peak 268m (HOME-1653).
+          cpu: 50m
           memory: 2Gi
         limits:
           cpu: "4"
@@ -1966,7 +1967,8 @@ intsecAudit:
   worker:
     resources:
       requests:
-        cpu: "1"
+        # CPU: the 7-day p95 with a floor; about 1m to 2026-12-04, and audit bursts use idle node CPU (HOME-1653).
+        cpu: 50m
         memory: 2Gi
       limits:
         cpu: "4"
@@ -2027,7 +2029,8 @@ intsecTriage:
   worker:
     resources:
       requests:
-        cpu: 500m
+        # CPU: the 7-day p95 with a floor; about 1m to 2026-12-04 (HOME-1653).
+        cpu: 50m
         memory: 1Gi
       limits:
         cpu: "4"
