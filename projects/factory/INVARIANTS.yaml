@@ -48,7 +48,8 @@ invariants:
   statement: The broker's token and admin port admits only the edge gateway, the connector, the reviewer, the enabled leaderboard publisher and Prometheus.
   mechanism:
   - projects/factory/chart/templates/broker-network-policy.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_ingress_test
+  state: live
 - id: FACT-7
   statement: The broker writes only its grant Secret and github-git Secrets.
   mechanism:

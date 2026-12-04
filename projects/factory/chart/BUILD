@@ -548,3 +548,31 @@ exports_files(
     ["files/leaderboard.sql"],
     visibility = ["//projects/factory/tests/itsaplan:__pkg__"],
 )
+
+py_test(
+    name = "broker_ingress_test",
+    srcs = ["broker_ingress_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "//projects/home-cluster/platform/prometheus/resources:scrape-ingress.yaml",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
