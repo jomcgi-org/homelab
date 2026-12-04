@@ -724,6 +724,8 @@ func TestModelCheckDispatch(t *testing.T) {
 		on, want bool
 	}{
 		{"README.md", true, false},
+		{"projects/factory/connector/specs/tla-manifest.lock.json", true, false},
+		{"projects/factory/connector/specs/observed.jsonl", true, true},
 		{"projects/factory/connector/dispatch/engine.go", true, true},
 		{"projects/factory/connector/store/store.go", true, true},
 		{"projects/factory/connector/specs/work_item_writer.cfg", false, false},

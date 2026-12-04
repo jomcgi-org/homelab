@@ -1634,7 +1634,7 @@ func TestFileListCountsBulkDeletionsPastTheLimit(t *testing.T) {
 }
 
 func TestModelPassRequiresEachCompletedHeadRun(t *testing.T) {
-	files := []github.PullRequestFile{{Path: "projects/factory/connector/specs/work_item_writer_edits.cfg"}}
+	files := []github.PullRequestFile{{Path: "projects/factory/connector/specs/work_item_writer_edits.cfg"}, {Path: "projects/factory/connector/specs/tla-manifest.lock.json"}}
 	r := Report{SimulationHead: shaA}
 	for _, mode := range []string{"check", "simulate"} {
 		r.ModelRuns = append(r.ModelRuns, modelRun{Head: shaA, Mode: mode, Config: "work_item_writer.cfg", Status: "complete"})

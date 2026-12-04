@@ -22,6 +22,7 @@ filegroup(
             "*.jsonl",
         ],
         allow_empty = True,
+        exclude = ["tla-manifest.lock.json"],
     ),
     visibility = ["//projects/factory/connector/dispatch:__pkg__"],
 )
