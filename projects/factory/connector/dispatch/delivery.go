@@ -2250,7 +2250,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 			}
 		}
 		why := ""
-		if r := removal.reason(); r != "" {
+		if r := removalReasonLabel(removal.reason()); r != "unread" {
 			why = fmt.Sprintf(" (%s)", r)
 		}
 		if requeues > 0 {

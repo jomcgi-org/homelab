@@ -168,7 +168,7 @@ func (e *Engine) requeueAfterRemoval(ctx context.Context, wi *store.WorkItem, b 
 		commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
 			"The merge queue removed PR #%d (%s) at %s (%s), and its required checks are still green on that head. "+
 				"The factory puts the same head back in the queue: re-queue %d of %d.",
-			pr.Number, pr.URL, short(d.HeadSHA), removal.reason(), n+1, queueRequeueCap)}); err != nil {
+			pr.Number, pr.URL, short(d.HeadSHA), removalReasonLabel(removal.reason()), n+1, queueRequeueCap)}); err != nil {
 		return true, err
 	}
 	qs, err := e.gh.EnqueuePullRequest(ctx, b.repo(), pr.NodeID, d.HeadSHA)

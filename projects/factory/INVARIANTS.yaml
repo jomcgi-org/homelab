@@ -420,7 +420,7 @@ invariants:
 # //projects/factory/connector/specs/merge_queue:merge_queue_test, and
 # :merge_queue_bug_bar_head_test is its negative control.
 - id: HOME-1513-1
-  statement: After a merge queue removal, a factory PR is re-queued at most twice at the same green head, sent to a round, merged, stopped or surfaced by an alert; it never parks silently, and a stopped delivery is never enqueued.
+  statement: After a merge queue removal, a factory PR is re-queued at most twice at the same green head, sent to a round, merged, stopped or surfaced by an alert; it never parks silently, and a stopped delivery never stays enqueued.
   mechanism:
   - projects/factory/connector/dispatch/queue_removal.go
   - projects/factory/connector/specs/merge_queue
