@@ -8,7 +8,7 @@ route:
   repeat_interval: 12h
   routes:
     # The healer polls the firing alert directly from Prometheus.
-    - matchers: ['alertname="ArgoCDAppStuck"']
+    - matchers: ['alertname="ArgoCDHealerReady"']
       receiver: sync-healer
     - matchers: ['alertname=~"Semgrep(NewSecret|AuthenticationFailed)"']
       receiver: relay-no-resolved
@@ -34,6 +34,8 @@ route:
       repeat_interval: 120h
 
 inhibit_rules:
+  - source_matchers: ['alertname="ArgoCDHealerReady"']
+    target_matchers: ['alertname="ArgoCDAppStuck"']
   - source_matchers: ['alertname="FactoryCodexQuotaExhausted"']
     target_matchers: ['alertname="FactoryCodexQuotaLow"']
     equal: [grant]

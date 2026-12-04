@@ -159,6 +159,12 @@ stuck sync in a disposable test Application. Record its revision, the attempt
 counter, the recovered outcome, and its final sync and health status.
 
 Clearing `healerImage` stops the worker. A firing stuck alert then pages
-through ArgoCDHealFailed. The StatefulSet retains its budget PVC across
+through ArgoCDAppStuck. The StatefulSet retains its budget PVC across
 reinstalls. Revoke the account token and remove the separately provisioned
 Secret when retiring the healer.
+
+Argo CD v3.3 rejects an explicit revision that differs from the configured
+target of an auto-sync Application. For an auto-sync app tracking a branch,
+the healer can hard-refresh but skips termination when it cannot submit the
+reserved revision. Check the configured target and the operation state after
+the failure alert.

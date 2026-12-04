@@ -17,7 +17,17 @@ func TestSequence(t *testing.T) {
 	var calls []string
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status":{"sync":{"revision":"abc"}}}`))}, nil
+		body := `{"status":{"sync":{"revision":"abc"}}}`
+		if strings.HasSuffix(r.URL.Path, "/manifests") {
+			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+		}
+		if r.Method == "POST" {
+			var payload struct{ Revision string }
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "abc" {
+				t.Fatal("unbound sync request")
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	defer func() { client.Transport = nil }()
 	path := api + "app"
@@ -25,11 +35,12 @@ func TestSequence(t *testing.T) {
 	if err := heal(path, "abc", a, 1); err != nil {
 		t.Fatal(err)
 	}
+	a.Status.Sync.Revision = "abc"
 	a.Operation = new(json.RawMessage)
 	if err := heal(path, "abc", a, 2); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"GET /api/v1/applications/app?refresh=hard", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "POST /api/v1/applications/app/sync"}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=abc", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "POST /api/v1/applications/app/sync"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatal(calls)
 	}
@@ -54,5 +65,36 @@ func TestRevisionBudget(t *testing.T) {
 	}
 	if b, ok := reserve(h.Budgets["b"], now); !ok || b.Tries != 1 {
 		t.Fatal(b)
+	}
+}
+
+func TestMultiSourcePreflight(t *testing.T) {
+	a := application{}
+	a.Spec.Sources = make([]source, 2)
+	a.Status.Sync.Revisions = []string{"abc", "def"}
+	for _, option := range []string{"", "Replace=true,Force=true"} {
+		posted := false
+		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if r.Method == "POST" {
+				posted = true
+				var body struct {
+					Revisions       []string
+					SourcePositions []int
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body.Revisions, a.Status.Sync.Revisions) || !reflect.DeepEqual(body.SourcePositions, []int{1, 2}) {
+					t.Fatal(body)
+				}
+			} else if r.URL.RawQuery != "revisions=abc&revisions=def&sourcePositions=1&sourcePositions=2" {
+				t.Fatal(r.URL)
+			}
+			resource := `{"kind":"Job","metadata":{"annotations":{"argocd.argoproj.io/sync-options":"` + option + `"}}}`
+			data, _ := json.Marshal(map[string][]string{"manifests": {resource}})
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+		})
+		defer func() { client.Transport = nil }()
+		err := heal(api+"app", a.revision(), a, 2)
+		if posted != (option == "") || (err == nil) != posted {
+			t.Fatal(option, err, posted)
+		}
 	}
 }
