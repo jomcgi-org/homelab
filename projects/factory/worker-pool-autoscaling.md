@@ -103,10 +103,13 @@ and registry write access runs
 `bash projects/home-cluster/platform/substrate/worker-retirement/build.sh --publish`.
 The script tests the patched worker syncer before publishing atecontroller.
 Pin the resulting tag and digest for atecontroller in the Substrate render
-script and rendered Deployment. Sync the controller, reaper and admission
-bindings before verifying both pools. The old controller cannot attest a
-drain, so excess pods stay in place. To revert, remove the pool opt-in and
-admission bindings together. Previously drained workers remain unavailable
+script and rendered Deployment. Roll out the controller and updated reaper first.
+The controller may patch only its drain marker on a worker in these pools.
+After verifying the controller digest and a successful census in both pools,
+set `workers.drainBeforeScaleDown: true` in the deployment values and sync
+the factory chart. It defaults to false so ordinary autoscaling continues
+through the first rollout. Revert by clearing the flag.
+Previously drained workers remain unavailable
 until their pods are replaced. Deletion-cost and drained-UID annotations
 persist for the lifetime of those pods.
 

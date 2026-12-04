@@ -46,7 +46,7 @@ func input(t *testing.T, key string) string {
 // Exercise the API server's RBAC authorizer against the actual chart grants.
 func TestActionPermissions(t *testing.T) {
 	ctx := context.Background()
-	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "-s", "templates/repositories.yaml", "-s", "templates/reviewer-repositories.yaml", "--set", "runbookRevert.enabled=true", "-f", input(t, "DEPLOY_VALUES")).Output()
+	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "-s", "templates/repositories.yaml", "-s", "templates/reviewer-repositories.yaml", "--set", "runbookRevert.enabled=true,workers.drainBeforeScaleDown=true", "-f", input(t, "DEPLOY_VALUES")).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,18 +308,41 @@ func testScaleDownAdmission(t *testing.T, cfg *rest.Config, client kubernetes.In
 			if err != nil {
 				t.Fatal(err)
 			}
+			controllerCfg := rest.CopyConfig(cfg)
+			controllerCfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:ate-system:ate-controller", Groups: []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:ate-system"}}
+			controller := kubernetes.NewForConfigOrDie(controllerCfg).CoreV1().Pods(pool.ns)
+			marker := map[string]string{"factory.jomcgi.dev/drained-worker-uid": string(created.UID)}
+			for _, mutation := range []map[string]any{
+				{"metadata": map[string]any{"annotations": marker}, "spec": map[string]any{"containers": []map[string]string{{"name": "worker", "image": "other"}}}},
+				{"metadata": map[string]any{"annotations": marker, "managedFields": []map[string]any{{}}}},
+				{"metadata": map[string]any{"annotations": marker, "finalizers": []string{"example.com/hold"}}},
+				{"metadata": map[string]any{"annotations": marker, "labels": map[string]string{"extra": "changed"}}},
+				{"metadata": map[string]any{"annotations": map[string]string{"factory.jomcgi.dev/drained-worker-uid": string(created.UID), "other": "changed"}}},
+			} {
+				data, err := json.Marshal(mutation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := controller.Patch(ctx, created.Name, types.MergePatchType, data, meta.PatchOptions{FieldManager: "factory-worker-retirement", DryRun: []string{meta.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "limit-drain-write") {
+					t.Fatalf("unrelated controller mutation: %v", err)
+				}
+			}
+			if tc.name == "outside" {
+				data, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": marker}})
+				if _, err := controller.Patch(ctx, created.Name, types.MergePatchType, data, meta.PatchOptions{FieldManager: "factory-worker-retirement", DryRun: []string{meta.DryRunAll}}); err == nil {
+					t.Fatal("attested unmanaged pod")
+				}
+			}
 			if tc.name == "idle" || tc.name == "busy" {
 				created.Annotations["factory.jomcgi.dev/drained-worker-uid"] = string(created.UID)
 				if _, err := client.CoreV1().Pods(pool.ns).Update(ctx, created, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "Only ate-controller") {
 					t.Fatalf("unauthorized drained marker: %v", err)
 				}
-				controllerCfg := rest.CopyConfig(cfg)
-				controllerCfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:ate-system:ate-controller", Groups: []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:ate-system"}}
 				patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": created.Annotations}})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := kubernetes.NewForConfigOrDie(controllerCfg).CoreV1().Pods(pool.ns).Patch(ctx, created.Name, types.MergePatchType, patch, meta.PatchOptions{}); err != nil {
+				if _, err := controller.Patch(ctx, created.Name, types.MergePatchType, patch, meta.PatchOptions{FieldManager: "factory-worker-retirement"}); err != nil {
 					t.Fatal(err)
 				}
 			}

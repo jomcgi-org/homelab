@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	retirementselection "github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/worker-retirement/selection"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -68,5 +70,49 @@ func TestBusyPodsNamesTheWorkersPerPool(t *testing.T) {
 	}
 	if _, ok := got[coder]["a"]; !ok || len(got[coder]) != 1 || len(got) != 1 {
 		t.Fatalf("busy pods = %v, want only a", got)
+	}
+}
+
+func TestSuspendingActorSetsFloorAndOnlyIdleSiblingRetires(t *testing.T) {
+	ctx := t.Context()
+	pool := Pool{"factory-r-homelab", "homelab-codex"}
+	pods := fake.NewSimpleClientset().CoreV1()
+	controller := true
+	for _, name := range []string{"a-suspending", "b-idle"} {
+		pod := worker(name, pool.Name, corev1.PodRunning, corev1.ConditionTrue, false)
+		pod.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", UID: "rs", Controller: &controller}}
+		if _, err := pods.Pods(pool.Namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := [][]byte{actorIn(pool.Namespace, pool.Name, "a-suspending", stateSuspending)}
+	floor, err := BusyWorkers(rows)
+	if err != nil || floor[pool] != 1 {
+		t.Fatalf("floor=%v err=%v", floor, err)
+	}
+	busy, err := BusyPods(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ProtectBusyWorkers(ctx, pods, []Pool{pool}, busy); err != nil {
+		t.Fatal(err)
+	}
+	list, err := pods.Pods(pool.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var peers []any
+	for i := range list.Items {
+		peers = append(peers, &list.Items[i])
+	}
+	var selected []string
+	for i := range list.Items {
+		pod := &list.Items[i]
+		if retirementselection.Candidate(pod, "rs", peers, floor[pool]) {
+			selected = append(selected, pod.Name)
+		}
+	}
+	if len(selected) != 1 || selected[0] != "b-idle" {
+		t.Fatalf("retirement candidates=%v, want only b-idle", selected)
 	}
 }

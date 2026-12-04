@@ -3,6 +3,8 @@ package workersync
 import (
 	"testing"
 
+	"go.ate.dev/substrate/internal/retirementselection"
+
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"google.golang.org/protobuf/proto"
 	appsv1 "k8s.io/api/apps/v1"
@@ -21,7 +23,7 @@ func TestRetireIdleSibling(t *testing.T) {
 	idle.Name = "b"
 	idle.Annotations[retirementCost] = "0"
 	peers := []any{busy, idle}
-	if retirementCandidate(busy, "rs", peers, 1) || !retirementCandidate(idle, "rs", peers, 1) || retirementCandidate(idle, "rs", peers, 2) {
+	if retirementselection.Candidate(busy, "rs", peers, 1) || !retirementselection.Candidate(idle, "rs", peers, 1) || retirementselection.Candidate(idle, "rs", peers, 2) {
 		t.Fatal("idle worker should retire only when the ReplicaSet has surplus")
 	}
 }
