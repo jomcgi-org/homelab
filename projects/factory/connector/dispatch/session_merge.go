@@ -96,7 +96,7 @@ var SessionMergeSkipReasons = []string{
 
 var (
 	// A `Closes` line may end with a `Refs` sentence: `Closes A-1. Refs B-2.`
-	closesLine     = regexp.MustCompile(`^Closes:?\s+([A-Z][A-Z0-9]*-[1-9][0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*-[1-9][0-9]*)*)\.?(?:\s+(Refs:?\s.*))?$`)
+	closesLine     = regexp.MustCompile(`^Closes:?\s+([A-Z][A-Z0-9]*-[1-9][0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*-[1-9][0-9]*)*)\.?(?:\s+(Refs\b.*))?$`)
 	refsLine       = regexp.MustCompile(`^Refs:?\s`)
 	closingKey     = regexp.MustCompile(`\b[A-Z][A-Z0-9]*-[1-9][0-9]*\b`)
 	activationLine = regexp.MustCompile(`^Activation:\s*(.*)$`)
@@ -427,12 +427,14 @@ func (e *Engine) revisitStuckSessionMerges(ctx context.Context, now time.Time) e
 		return err
 	}
 	var cols []itsaplan.Column
-	read := 0
+	// Failed and skipped rows have separate read budgets, so old failed
+	// rows never starve newer skips.
+	read := map[string]int{}
 	for _, m := range rows {
-		if m.Outcome == store.SessionMergePending || read >= sessionMergeRevisit {
+		if m.Outcome == store.SessionMergePending || read[m.Outcome] >= sessionMergeRevisit {
 			continue
 		}
-		read++
+		read[m.Outcome]++
 		if cols == nil {
 			if err := e.BeginStatusRead(ctx, "session-merges/revisit/columns"); err != nil {
 				return err
@@ -474,7 +476,14 @@ func (e *Engine) revisitStuckSessionMerges(ctx context.Context, now time.Time) e
 				return err
 			}
 		case m.Outcome == store.SessionMergeSkipped:
-			e.log.WarnContext(ctx, "a merged Closes line left its issue open", "issue", m.IssueKey, "pr", m.Number, "reason", m.Reason)
+			key := fmt.Sprintf("%s#%d/%s", m.Binding, m.Number, m.IssueKey)
+			if !e.sessionMergeWarned[key] {
+				if e.sessionMergeWarned == nil {
+					e.sessionMergeWarned = map[string]bool{}
+				}
+				e.sessionMergeWarned[key] = true // once per row and process
+				e.log.WarnContext(ctx, "a merged Closes line left its issue open", "issue", m.IssueKey, "pr", m.Number, "reason", m.Reason)
+			}
 		}
 	}
 	return nil

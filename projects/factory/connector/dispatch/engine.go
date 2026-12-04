@@ -275,6 +275,8 @@ type Engine struct {
 	sessionMergeWake bool
 	// sessionMergeFails counts failed commit reads per "repo#N".
 	sessionMergeFails map[string]int
+	// sessionMergeWarned holds the unclosed rows already logged.
+	sessionMergeWarned map[string]bool
 	// swept is when the tick last swept finished sessions.
 	swept time.Time
 	// quotaRead is when the tick last read the broker's quota.

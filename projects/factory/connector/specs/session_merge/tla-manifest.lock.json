@@ -9,9 +9,9 @@
       "file": "projects/factory/connector/dispatch/session_merge.go",
       "symbol": "Engine.pollSessionMerges",
       "body": "sha256:7d0eec247a39bad540a1f73d0ec0d7ad68a3254504ec50a1f94bc571ef983b73",
-      "callee_slice": "sha256:4e2a85317372467516128a49e92d0f0b3c1e7a9f856d617db846ed666dc4e650",
+      "callee_slice": "sha256:e5e6d6dbea4a9579708dd2a001c64dd77674a9f4ed4259976a14287b1ce40b9e",
       "callees": {
-        "Engine.revisitStuckSessionMerges": "sha256:658cc592a361ffc921b51de7147ffdd425459210eb7a28990a535e2620ddabe0",
+        "Engine.revisitStuckSessionMerges": "sha256:75032c261afaf38baa63a75b24e452e5bcd7a92562bccf45fbaa2d81f3fa34fd",
         "Engine.scanSessionMerges": "sha256:c510b8005a667bb1c8c6699dd0b6078a99e3f22383fedf4537643bb34f48c1d7",
         "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1"
       }
