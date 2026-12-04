@@ -1,7 +1,17 @@
 SET LOCAL lock_timeout = '10s';
 
-GRANT EXECUTE ON FUNCTION public.factory_reader_key_hidden(text),
-    public.factory_reader_text_hidden(text) TO factory_observe;
+-- Policies and views bind these functions by OID. The observer can execute
+-- those bound expressions but lacks USAGE to resolve a direct call.
+CREATE FUNCTION factory_private.factory_reader_key_hidden(text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT public.factory_reader_key_hidden($1) $$;
+CREATE FUNCTION factory_private.factory_reader_text_hidden(text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $$ SELECT public.factory_reader_text_hidden($1) $$;
+REVOKE ALL ON FUNCTION factory_private.factory_reader_key_hidden(text),
+    factory_private.factory_reader_text_hidden(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION factory_private.factory_reader_key_hidden(text),
+    factory_private.factory_reader_text_hidden(text) TO factory_observe;
 
 -- Apply the same issue and free-text predicates used by factory_sql.
 -- The observer may exist before factory_reader has been provisioned.
@@ -18,7 +28,7 @@ BEGIN
             EXECUTE format('CREATE POLICY factory_reader_rows ON public.%I USING (true) WITH CHECK (true)', rule.tbl);
         END IF;
         EXECUTE format('CREATE POLICY factory_observe_embargo ON public.%I AS RESTRICTIVE FOR SELECT TO factory_observe USING (%s)',
-                       rule.tbl, rule.visible);
+                       rule.tbl, replace(rule.visible, 'public.factory_reader_', 'factory_private.factory_reader_'));
     END LOOP;
 END
 $$;
@@ -46,11 +56,11 @@ LEFT JOIN LATERAL (
 ) AS n ON true
 WHERE a.result = 'done' AND a.applied_at IS NOT NULL
   AND (NOT pg_has_role(current_user, 'factory_observe', 'USAGE') OR (
-       NOT public.factory_reader_key_hidden(a.target)
-       AND NOT public.factory_reader_text_hidden(concat_ws(' ', a.args::text, a.state_before::text, a.reason))
-       AND NOT public.factory_reader_key_hidden(d.issue_key)
-       AND NOT public.factory_reader_text_hidden(concat_ws(' ', d.new_value, d.old_value, d.joe_words, d.refusal, d.rationale))
-       AND NOT public.factory_reader_text_hidden(concat_ws(' ', n.new_value, n.old_value, n.joe_words, n.refusal, n.rationale))
+       NOT factory_private.factory_reader_key_hidden(a.target)
+       AND NOT factory_private.factory_reader_text_hidden(concat_ws(' ', a.args::text, a.state_before::text, a.reason))
+       AND NOT factory_private.factory_reader_key_hidden(d.issue_key)
+       AND NOT factory_private.factory_reader_text_hidden(concat_ws(' ', d.new_value, d.old_value, d.joe_words, d.refusal, d.rationale))
+       AND NOT factory_private.factory_reader_text_hidden(concat_ws(' ', n.new_value, n.old_value, n.joe_words, n.refusal, n.rationale))
   ));
 
 CREATE OR REPLACE VIEW public.triage_run AS
