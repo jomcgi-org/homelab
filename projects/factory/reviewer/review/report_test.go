@@ -156,7 +156,11 @@ func TestMediumFollowup(t *testing.T) {
 		{ID: "read.go:missing-test"},
 	} {
 		f.Severity, f.Defer = SeverityMedium, true
-		a := Assess(&Report{Findings: []Finding{f}}, nil)
+		if a := Assess(&Report{Findings: []Finding{f}}, nil); a.Conclusion != ConclusionFailure {
+			t.Fatalf("default binding deferred %s", f.ID)
+		}
+		f.Defer = false
+		a := AssessDecided(&Report{Findings: []Finding{f}}, nil, Decisions{deferOrdinaryMedium: true})
 		wantDeferred := f.ID == "read.go:missing-test"
 		for round := 0; round < 2; round++ {
 			if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
@@ -170,13 +174,14 @@ func TestMediumFollowup(t *testing.T) {
 func TestDeferredMediumAcrossHeads(t *testing.T) {
 	medium := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true, Path: "read.go", Detail: "Missing regression coverage"}
 	high := Finding{ID: "read.go:crash", Severity: SeverityHigh}
-	first := Assess(&Report{Findings: []Finding{medium, high}}, nil)
+	policy := Decisions{deferOrdinaryMedium: true}
+	first := AssessDecided(&Report{Findings: []Finding{medium, high}}, nil, policy)
 	next := &Report{Previous: []Previous{{ID: high.ID, Status: StatusFixed}}}
 	stored, ok := LoadState(encodeState(stateOf(first, nil, nil)))
 	if !ok || stored.Incomplete || first.Conclusion != ConclusionFailure {
 		t.Fatalf("first head: %+v", stored)
 	}
-	second := Assess(next, stored.Previous())
+	second := AssessDecided(next, stored.Previous(), policy)
 	merged := stateOf(second, next, nil)
 	if second.Conclusion != ConclusionSuccess || len(merged.Deferred) != 1 || merged.Deferred[0].Detail != medium.Detail || merged.Previous()[0].Path != medium.Path {
 		t.Fatalf("second head: %+v", merged)
@@ -186,13 +191,13 @@ func TestDeferredMediumAcrossHeads(t *testing.T) {
 		t.Fatalf("fixed: %+v", fixed)
 	}
 	medium.Defer = false
-	report, err := ParseReport("```json\n" + `{"summary":"open","previous":[{"id":"read.go:missing-test","status":"open","defer":true}],"findings":[]}` + "\n```")
-	if err != nil {
-		t.Fatal(err)
-	}
-	open := Assess(report, []Finding{medium})
-	if open.Conclusion != ConclusionFailure || len(open.Blocking) != 1 {
-		t.Fatalf("legacy blocker: %+v", open)
+	report := &Report{Previous: []Previous{{ID: medium.ID, Status: StatusOpen}}}
+	for _, findings := range [][]Finding{nil, {medium}} {
+		report.Findings = findings
+		open := AssessDecided(report, []Finding{medium}, policy)
+		if open.Conclusion != ConclusionSuccess || len(open.Deferred) != 1 || !open.Deferred[0].Defer {
+			t.Fatalf("legacy blocker: %+v", open)
+		}
 	}
 }
 
@@ -1481,9 +1486,10 @@ func TestOverflowCheckpointKeepsTaskAndServiceGate(t *testing.T) {
 	}
 	after := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	st := State{
-		Blocking:  []Finding{finding("a.go:x", SeverityHigh)},
-		TaskID:    "task-1",
-		Decisions: stamps,
+		Blocking:            []Finding{finding("a.go:x", SeverityHigh)},
+		TaskID:              "task-1",
+		DeferOrdinaryMedium: true,
+		Decisions:           stamps,
 		Gate: &Gate{
 			SharedHead: true, ObservedLabels: []string{}, ApprovalAfter: after, ApprovalNonce: "nonce",
 			Findings: []Finding{finding("a.go:gate:human-gate", SeverityHigh)},
@@ -1491,6 +1497,7 @@ func TestOverflowCheckpointKeepsTaskAndServiceGate(t *testing.T) {
 	}
 	got, ok := LoadState(encodeState(st))
 	failIf(t, !ok || !got.Incomplete, "an oversized state was not marked incomplete")
+	failIf(t, !got.DeferOrdinaryMedium, "lost the reviewed binding policy")
 	failIf(t, got.TaskID != "task-1", "large decision stamps dropped the task reference")
 	failIf(t, len(got.Decisions) != 0, "oversized decision stamps were kept")
 	failIf(t, got.Gate == nil || !got.Gate.SharedHead || !got.Gate.ApprovalAfter.Equal(after) || got.Gate.ApprovalNonce != "nonce",
