@@ -13,7 +13,17 @@ func StartsItem(s string) bool   { return listItem.MatchString(s) }
 func ContainsHTML(s string) bool { return htmlStart.MatchString(s) }
 
 func Parse(description string, ownership bool) []string {
+	return parse(description, ownership, false)
+}
+
+// HasAdmissionItem requires at least one item with a space-only separator.
+func HasAdmissionItem(description string) bool {
+	return len(parse(description, false, true)) > 0
+}
+
+func parse(description string, ownership, admission bool) []string {
 	var criteria []string
+	hasSpaceSeparatedItem := false
 	items, state, style := 0, 0, "" // state: 0 before the heading, 1 in the list, 2 after it
 	content := 0                    // the column where the last item's text starts
 	text := strings.ReplaceAll(strings.ReplaceAll(description, "\r\n", "\n"), "\r", "\n")
@@ -47,15 +57,26 @@ func Parse(description string, ownership bool) []string {
 			if !strings.ContainsFunc(raw[len(m[1])+len(m[2])+len(m[3]):], func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 				return nil // An item needs words; "* * *" is a thematic break.
 			}
-			// Five or more columns, or a tab, after the marker start an
-			// indented code block in the item, not a task.
 			width := len(m[1]) + len(m[2]) + len(m[3])
 			gap := raw[width:]
-			spaces := len(gap) - len(strings.TrimLeft(gap, " "))
-			if ownership && (spaces >= 5 || strings.HasPrefix(gap[spaces:], "\t")) {
+			separator := gap[:len(gap)-len(strings.TrimLeft(gap, " \t"))]
+			content = width
+			for _, ch := range separator {
+				if ch == '\t' {
+					content += 4 - content%4
+				} else {
+					content++
+				}
+			}
+			if content-width >= 5 {
 				return nil
 			}
-			content = width + spaces
+			if ownership && strings.ContainsRune(separator, '\t') {
+				return nil
+			}
+			if !strings.ContainsRune(separator, '\t') {
+				hasSpaceSeparatedItem = true
+			}
 			kind := m[3]
 			if m[1] != "" {
 				if m[1] != strconv.Itoa(items+1) {
@@ -91,6 +112,9 @@ func Parse(description string, ownership bool) []string {
 		default:
 			return nil
 		}
+	}
+	if admission && !hasSpaceSeparatedItem {
+		return nil
 	}
 	return criteria
 }
