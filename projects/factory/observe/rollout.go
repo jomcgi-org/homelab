@@ -97,7 +97,8 @@ func (r *Reader) Rollout(ctx context.Context, a RolloutArgs) (RolloutResult, err
 	total := 0
 	for _, res := range listAt(status, "resources") {
 		m, _ := res.(map[string]any)
-		if r.restricted && !r.Namespaces[asString(m["namespace"])] {
+		// Child Applications live in Argo CD even when their destinations are excluded.
+		if r.restricted && (m["kind"] == "Application" || !r.Namespaces[asString(m["namespace"])]) {
 			continue
 		}
 		total++
