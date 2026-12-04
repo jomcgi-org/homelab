@@ -176,8 +176,6 @@ func (c *Client) findComment(ctx context.Context, issueID int64, beforePage func
 	})
 }
 
-var errFeedBound = errors.New("itsaplan: comment lookup exceeded feed bound")
-
 func (c *Client) findFeedItem(ctx context.Context, issueID int64, filter string, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {
 	q := url.Values{"order": {"desc"}, "limit": {"100"}}
 	if filter != "" {
@@ -209,7 +207,7 @@ func (c *Client) findFeedItem(ctx context.Context, issueID int64, filter string,
 		}
 		q.Set("cursor", string(cursor))
 	}
-	return nil, errFeedBound
+	return nil, errors.New("itsaplan: comment lookup exceeded feed bound")
 }
 
 // GoalReplyMarker binds a ticket comment to one repository, PR and commit.

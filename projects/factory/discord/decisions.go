@@ -14,10 +14,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 type Decisions struct {
+	edits          atomic.Uint64
 	REST           *REST
 	Base, Operator string
 	Token          func() (string, error)
@@ -45,10 +47,15 @@ type interaction struct {
 var pickID = regexp.MustCompile(`^pick:([A-Za-z0-9_-]+-[0-9]+):([1-9][0-9]*):([A-Za-z0-9_-]{43}):([1-4])$`)
 
 func (d *Decisions) Run(ctx context.Context, log *slog.Logger) {
-	seen := map[string]bool{}
+	seen := map[string]string{}
+	var generation uint64
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
+		if current := d.edits.Load(); current != generation {
+			clear(seen)
+			generation = current
+		}
 		if err := d.poll(ctx, seen); err != nil && ctx.Err() == nil {
 			log.Warn("escalation DM refresh failed")
 		}
@@ -60,7 +67,7 @@ func (d *Decisions) Run(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-func (d *Decisions) poll(ctx context.Context, seen map[string]bool) error {
+func (d *Decisions) poll(ctx context.Context, seen map[string]string) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", d.Base+"/status", nil)
@@ -85,14 +92,14 @@ func (d *Decisions) poll(ctx context.Context, seen map[string]bool) error {
 			continue
 		}
 		ref := fmt.Sprintf("-# ref %x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d", e.Key, e.HandoffID))))
-		if seen[ref] {
+		if seen[ref] == e.ChoiceRevision && e.ChoiceRevision != "" {
 			continue
 		}
 		if err := d.deliver(ctx, e, ref); err != nil {
 			deliveryErr = errors.Join(deliveryErr, err)
 			continue
 		}
-		seen[ref] = true
+		seen[ref] = e.ChoiceRevision
 	}
 	return deliveryErr
 }
@@ -105,26 +112,6 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 	me, err := d.REST.Me(ctx)
 	if err != nil {
 		return err
-	}
-	before := ""
-	for {
-		page, err := d.REST.MessagesBefore(ctx, dm.ID, before)
-		if err != nil {
-			return err
-		}
-		for _, m := range page {
-			if m.Author.ID == me.ID {
-				for _, c := range m.Components {
-					if c.Content == ref {
-						return nil
-					}
-				}
-			}
-		}
-		if len(page) < 100 {
-			break
-		}
-		before = page[len(page)-1].ID
 	}
 	reply := NewReply(clipRunes(e.Key+" "+e.Title, 400), "")
 	row := ReplyComponent{Type: 1}
@@ -148,6 +135,31 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 		row.Components = append(row.Components, ReplyComponent{Type: 2, Style: style, Label: label, CustomID: id})
 	}
 	reply.Components = append(reply.Components, row, ReplyComponent{Type: componentText, Content: ref})
+	before := ""
+	for {
+		page, err := d.REST.MessagesBefore(ctx, dm.ID, before)
+		if err != nil {
+			return err
+		}
+		for _, m := range page {
+			if m.Author.ID == me.ID {
+				for _, c := range m.Components {
+					if c.Content == ref {
+						for _, component := range m.Components {
+							if len(component.Components) > 0 && component.Components[0].CustomID == row.Components[0].CustomID {
+								return nil
+							}
+						}
+						return d.REST.Edit(ctx, dm.ID, m.ID, reply)
+					}
+				}
+			}
+		}
+		if len(page) < 100 {
+			break
+		}
+		before = page[len(page)-1].ID
+	}
 	reply.Nonce = strings.TrimPrefix(ref, "-# ref ")[:24]
 	reply.EnforceNonce = true
 	return d.REST.Send(ctx, dm.ID, reply)
@@ -213,5 +225,6 @@ func (d *Decisions) handle(ctx context.Context, t interaction) error {
 			reply.Components[i].Components[j].Disabled = true
 		}
 	}
+	defer d.edits.Add(1)
 	return d.REST.Edit(ctx, t.Channel, t.Message.ID, reply)
 }
