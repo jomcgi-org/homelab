@@ -65,8 +65,14 @@ def test_argocd_links_follow_alert_labels(monkeypatch):
     assert "?operation=true" in page
     assert "Open renovate in Argo CD" in page
     assert app["fill"](book["steps"], {"name": ["renovate"]}).startswith(
-        "Argo CD stopped syncing renovate."
+        "Argo CD reports renovate stuck."
     )
-    # A crafted label supplies no link and no markup.
-    assert app["link_buttons"](book, {"name": ['x"><script>']}) == ""
-    assert app["link_buttons"](book, {}) == ""
+    # Without a valid app name only the static documentation link remains.
+    for params in ({"name": ['x"><script>']}, {}):
+        links = app["link_buttons"](book, params)
+        assert links.count("<a ") == 1
+        assert (
+            'href="https://github.com/jomcgi-org/homelab/blob/main/docs/runbooks/argocd-outofsync.md"'
+            in links
+        )
+        assert "<script>" not in links
