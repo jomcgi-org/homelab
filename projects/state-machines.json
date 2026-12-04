@@ -250,6 +250,16 @@
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1572"
   },
   {
+    "name": "Review round classes",
+    "owner_paths": [
+      "projects/factory/reviewer/review/rounds.go",
+      "projects/factory/connector/store/delivery_metrics_rounds.go"
+    ],
+    "spec": "projects/factory/reviewer/specs/review_rounds.tla",
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1519"
+  },
+  {
     "name": "INTSEC finding sync and secret alert outbox",
     "owner_paths": ["projects/factory/chart/files/semgrep_sync.py"],
     "spec": null,

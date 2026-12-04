@@ -1242,6 +1242,9 @@ type State struct {
 	// Fidelity is the observe-mode record of weakened TLA+ model checks
 	// (fidelity_observe.go). Nothing reads it to decide a verdict.
 	Fidelity *FidelityObservation `json:"fidelity,omitempty"`
+	// Rounds is the observe-only record of why this head needed another
+	// round (rounds.go, HOME-1519). Nothing reads it to decide a verdict.
+	Rounds *RoundRecord `json:"rounds,omitempty"`
 }
 
 // TraceState is a review root span that a later process can continue.
@@ -1740,8 +1743,14 @@ func encodeState(st State) string {
 		return statePrefix + base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(b.String()))) + stateSuffix
 	}
 	out := enc(st)
+	// The observe-mode records go first, so they never cost a finding. The
+	// round record goes before the fidelity record, which is kept when it
+	// fits alone.
+	if len(out) > maxState && st.Rounds != nil {
+		st.Rounds = nil
+		out = enc(st)
+	}
 	if len(out) > maxState && st.Fidelity != nil {
-		// The observe-mode record goes first, so it never costs a finding.
 		st.Fidelity = nil
 		out = enc(st)
 	}

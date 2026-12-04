@@ -978,7 +978,9 @@ func TestReviewsCommentsAndCompare(t *testing.T) {
 		case "/repos/example-org/homelab/issues/7/comments":
 			_, _ = w.Write([]byte(`[{"user": {"login": "someone"}, "body": "hi"}]`))
 		case "/repos/example-org/homelab/compare/sha-0...sha-1":
-			_, _ = w.Write([]byte(`{"status": "ahead", "files": [{"filename": "a.go", "status": "modified", "additions": 2, "deletions": 1}]}`))
+			_, _ = w.Write([]byte(`{"status": "ahead", "commits": [{"parents": [{"sha": "sha-0"}]}], "files": [{"filename": "a.go", "status": "modified", "additions": 2, "deletions": 1}]}`))
+		case "/repos/example-org/homelab/compare/sha-1...sha-2":
+			_, _ = w.Write([]byte(`{"status": "ahead", "commits": [{"parents": [{"sha": "sha-1"}, {"sha": "main-9"}]}], "files": []}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -995,8 +997,12 @@ func TestReviewsCommentsAndCompare(t *testing.T) {
 		t.Fatalf("comments = %+v, %v", cm, err)
 	}
 	cmp, err := c.CompareCommits(ctx, "example-org/homelab", "sha-0", "sha-1")
-	if err != nil || cmp.Status != "ahead" || len(cmp.Files) != 1 || cmp.Files[0].Additions != 2 {
+	if err != nil || cmp.Status != "ahead" || len(cmp.Files) != 1 || cmp.Files[0].Additions != 2 || cmp.Merged {
 		t.Fatalf("compare = %+v, %v", cmp, err)
+	}
+	// A merge of the base branch is a commit with two parents (HOME-1519).
+	if merge, err := c.CompareCommits(ctx, "example-org/homelab", "sha-1", "sha-2"); err != nil || !merge.Merged {
+		t.Fatalf("compare over a merge commit = %+v, %v", merge, err)
 	}
 	if _, err := c.CompareCommits(ctx, "example-org/homelab", "gone", "sha-1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("compare with a missing commit = %v", err)

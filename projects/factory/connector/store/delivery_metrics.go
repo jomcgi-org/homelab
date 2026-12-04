@@ -45,6 +45,8 @@ type MetricsWindow struct {
 	ChangeFailureRate *float64       `json:"change_failure_rate"`
 	CoderTokens       TokenStats     `json:"coder_tokens"`
 	ReviewerTokens    TokenStats     `json:"reviewer_tokens"`
+	// RoundCauses says why the window's PRs needed extra rounds (HOME-1519).
+	RoundCauses *RoundCauses `json:"round_causes"`
 }
 
 // Quantiles are interpolated as PostgreSQL percentile_cont does.
@@ -77,6 +79,8 @@ type Outliers struct {
 	ByReviews []ItemRow `json:"by_reviews"`
 	ByTokens  []ItemRow `json:"by_coder_tokens"`
 	ByHours   []ItemRow `json:"by_hours"`
+	// ByLate ranks by late, then missed, blockers (HOME-1519).
+	ByLate []ItemRow `json:"by_late_blockers"`
 }
 
 // ItemRow names one work item by issue key and PR number, so the planner
@@ -90,6 +94,10 @@ type ItemRow struct {
 	RebaseRounds int     `json:"rebase_rounds"`
 	CoderTokens  *int64  `json:"coder_tokens,omitempty"`
 	Reverted     bool    `json:"reverted,omitempty"`
+	// LateBlockers and MissedBlockers count the item's blocking findings an
+	// earlier review of unchanged code missed (HOME-1519).
+	LateBlockers   int `json:"late_blockers,omitempty"`
+	MissedBlockers int `json:"missed_blockers,omitempty"`
 }
 
 // DeliveryMetricsQuery selects the project and the binding's round caps.
@@ -130,6 +138,7 @@ var metricsUnavailable = map[string]string{
 
 type mergedItem struct {
 	ItemRow
+	prID            int64
 	start, merged   time.Time
 	ciFix, recuts   int
 	coder, reviewer runUsage
@@ -163,6 +172,19 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 	if err != nil {
 		return nil, fmt.Errorf("delivery metrics: stopped: %w", err)
 	}
+	history, err := s.roundHistory(ctx, q.Project, from, now, items)
+	if err != nil {
+		return nil, err
+	}
+	var currentRounds, priorRounds []*prRounds
+	for i := range items {
+		if items[i].merged.Before(split) {
+			priorRounds = append(priorRounds, history[items[i].prID])
+		} else {
+			currentRounds = append(currentRounds, history[items[i].prID])
+		}
+	}
+	causes := []*RoundCauses{roundCauses(currentRounds), roundCauses(priorRounds)}
 	var current, prior []mergedItem
 	for _, it := range items {
 		if it.merged.Before(split) {
@@ -175,7 +197,9 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 		window("last_7d", split, now, current, stoppedNow),
 		window("prior_7d", from, split, prior, stoppedPrior),
 	}
+	m.Windows[0].RoundCauses, m.Windows[1].RoundCauses = causes[0], causes[1]
 	m.Outliers = outliers(current)
+	m.Outliers.ByLate = lateOutliers(current)
 	if m.Open, err = s.openWork(ctx, q, now); err != nil {
 		return nil, err
 	}
@@ -186,7 +210,7 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 }
 
 func (s *Store) mergedItems(ctx context.Context, project string, from, to time.Time) ([]mergedItem, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT w.issue_key, p.number, w.created_at, p.merged_at,
+	rows, err := s.DB.QueryContext(ctx, `SELECT p.id, w.issue_key, p.number, w.created_at, p.merged_at,
  w.review_rounds, w.rebase_rounds, w.ci_fix_rounds, w.recuts, coalesce(o.reverted_at IS NOT NULL, false),
  c.runs, c.unmeasured, c.i, c.ci, c.o, r.runs, r.unmeasured, r.i, r.ci, r.o
  FROM work_item w
@@ -210,7 +234,7 @@ func (s *Store) mergedItems(ctx context.Context, project string, from, to time.T
 	var items []mergedItem
 	for rows.Next() {
 		var it mergedItem
-		if err := rows.Scan(&it.Issue, &it.PR, &it.start, &it.merged, &it.ReviewRounds, &it.RebaseRounds,
+		if err := rows.Scan(&it.prID, &it.Issue, &it.PR, &it.start, &it.merged, &it.ReviewRounds, &it.RebaseRounds,
 			&it.ciFix, &it.recuts, &it.Reverted,
 			&it.coder.runs, &it.coder.unmeasured, &it.coder.in, &it.coder.cached, &it.coder.output,
 			&it.reviewer.runs, &it.reviewer.unmeasured, &it.reviewer.in, &it.reviewer.cached, &it.reviewer.output); err != nil {
@@ -365,7 +389,7 @@ func (m *DeliveryMetrics) Encode(max int) ([]byte, error) {
 	c := *m
 	o := c.Outliers
 	open := c.Open
-	lists := []*[]ItemRow{&o.ByReviews, &o.ByTokens, &o.ByHours, &open.Oldest, &open.AtCap}
+	lists := []*[]ItemRow{&o.ByReviews, &o.ByTokens, &o.ByHours, &o.ByLate, &open.Oldest, &open.AtCap}
 	fixes := c.FixVerdicts
 	for {
 		c.Outliers, c.Open, c.FixVerdicts = o, open, fixes

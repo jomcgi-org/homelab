@@ -497,7 +497,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 		}
 	}
 	return &github.PullRequestDetail{
-		HeadMessage: g.branches[p.pr.HeadRef].message,
+		HeadMessage: g.branches[p.pr.HeadRef].message, HeadTree: "tree-" + p.pr.HeadSHA,
 		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
@@ -1118,6 +1118,45 @@ func TestRecordVerdictTrustsOnlyTheReviewerCheck(t *testing.T) {
 				t.Fatalf("verdicts = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// TestPollRecordsRoundCauses: each poll keeps the required checks' result
+// on the head with its tree, and the verdict keeps the reviewer's round
+// record of that head (HOME-1519).
+func TestPollRecordsRoundCauses(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.check("sha-1", "test", 100, "failure")
+	v.poll()
+	// The CI round ends without a push, and a rerun on the same head passes.
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Rerun.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-1", "test", 100, "success")
+	v.poll()
+	var tree string
+	var failed, passed bool
+	err := v.st.DB.QueryRow(`SELECT tree_sha, failed_at IS NOT NULL, passed_at > failed_at FROM ci_head WHERE head_sha = 'sha-1'`).Scan(&tree, &failed, &passed)
+	if err != nil || tree != "tree-sha-1" || !failed || !passed {
+		t.Fatalf("ci_head = %q failed %v passed after %v, %v", tree, failed, passed, err)
+	}
+
+	state := func(head string) string {
+		raw := `{"blocking":[],"rounds":{"head":"` + head + `","later":true,"blockers":[{"id":"a.go:correctness","class":"late"}]}}`
+		return github.ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(raw)) + github.ReviewStateSuffix
+	}
+	v.gh.mu.Lock()
+	v.gh.checks["sha-1"] = append(v.gh.checks["sha-1"], github.CheckRun{
+		Name: "semgrep-review", AppID: 200, HeadSHA: "sha-1", Status: "completed", Conclusion: "success",
+		Title: "t", Summary: "s", Text: state("sha-1"), CompletedAt: time.Date(2026, 11, 14, 12, 30, 0, 0, time.UTC),
+	})
+	v.gh.mu.Unlock()
+	v.poll()
+	var rounds string
+	if err := v.st.DB.QueryRow(`SELECT rounds::text FROM review_verdict WHERE head_sha = 'sha-1'`).Scan(&rounds); err != nil ||
+		!strings.Contains(rounds, `"class": "late"`) {
+		t.Fatalf("rounds = %s, %v", rounds, err)
 	}
 }
 

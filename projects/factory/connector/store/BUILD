@@ -11,6 +11,7 @@ go_library(
         "deferred.go",
         "delivery.go",
         "delivery_metrics.go",
+        "delivery_metrics_rounds.go",
         "fix_verdicts.go",
         "github_facts.go",
         "human_gate.go",
@@ -48,6 +49,7 @@ go_test(
     name = "store_test",
     srcs = [
         "deferred_test.go",
+        "delivery_metrics_rounds_test.go",
         "delivery_metrics_test.go",
         "fix_verdicts_test.go",
         "github_facts_test.go",
@@ -95,5 +97,8 @@ filegroup(
         ["*.go"],
         exclude = ["*_test.go"],
     ),
-    visibility = ["//projects/factory/connector/specs:__subpackages__"],
+    visibility = [
+        "//projects/factory/connector/specs:__subpackages__",
+        "//projects/factory/reviewer/specs:__pkg__",
+    ],
 )

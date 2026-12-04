@@ -1111,6 +1111,9 @@ type CommitComparison struct {
 	Truncated bool
 	// MergeBase is the merge base commit of the two refs.
 	MergeBase string
+	// Merged is set when a commit in the range has two or more parents,
+	// such as a merge of the base branch into the PR branch.
+	Merged bool
 }
 
 // CompareCommits lists the files that differ between two commits (the first
@@ -1122,12 +1125,21 @@ func (c *Client) CompareCommits(ctx context.Context, repo, base, head string) (*
 		MergeBase struct {
 			SHA string `json:"sha"`
 		} `json:"merge_base_commit"`
+		Commits []struct {
+			Parents []struct {
+				SHA string `json:"sha"`
+			} `json:"parents"`
+		} `json:"commits"`
 	}
 	path := repoPath(repo) + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head) + "?per_page=100"
 	if err := c.do(ctx, repo, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
-	return &CommitComparison{Status: out.Status, Files: out.Files, Truncated: len(out.Files) >= MaxCompareFiles, MergeBase: out.MergeBase.SHA}, nil
+	merged := false
+	for _, cm := range out.Commits {
+		merged = merged || len(cm.Parents) > 1
+	}
+	return &CommitComparison{Status: out.Status, Files: out.Files, Truncated: len(out.Files) >= MaxCompareFiles, MergeBase: out.MergeBase.SHA, Merged: merged}, nil
 }
 
 // CommitTree is the SHA of the git tree a commit holds. Two commits with the

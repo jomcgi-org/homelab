@@ -1,5 +1,16 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
+# The package sources, for the spec drift check: ../specs/tla-manifest.toml
+# anchors symbols here, and //bazel/tla:drift.py reads their callees.
+filegroup(
+    name = "tla_anchored_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//projects/factory/reviewer/specs:__pkg__"],
+)
+
 go_library(
     name = "review",
     srcs = [
@@ -25,6 +36,7 @@ go_library(
         "queue.go",
         "report.go",
         "reuse.go",
+        "rounds.go",
         "rules.go",
         "s3.go",
         "semgrep.go",
@@ -82,6 +94,7 @@ go_test(
         "report_test.go",
         "reuse_test.go",
         "reviewscope_test.go",
+        "rounds_test.go",
         "rules_test.go",
         "s3_test.go",
         "semgrep_test.go",

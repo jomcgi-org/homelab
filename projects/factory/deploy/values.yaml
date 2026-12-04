@@ -638,6 +638,15 @@ connector:
         read its PR branch with git fetch origin pull/N/head, and read the
         code or prompt on main that adds the delay, the extra rounds or the
         cost.
+        Each window's round_causes says why later reviewed heads needed
+        another round. A high late or missed rate per later head points at
+        the reviewer prompt or rules: name the first reviewed head and the
+        late finding, and make the fix add them as a case in
+        projects/factory/reviewer/eval/cases.json, which score.py replays.
+        A high persistent rate points at the coder's repair prompt or at
+        finding text that is not clear. A target in ci.flaky_targets needs
+        a test fix, not a retry. An unknown class or an unrecorded head is
+        no data.
         Read reverts and fix-forwards in the git log on main for change
         failures. Report only a cause you can prove. In the body, name the
         metric, its value in both windows, the cause and a concrete fix.
