@@ -22,9 +22,9 @@
       "file": "projects/factory/connector/dispatch/session_merge.go",
       "symbol": "Engine.deliverSessionMerge",
       "body": "sha256:323b12f77dfe66a22017983b949a41dfcb7f13e1eb4695e242527c4946152e3a",
-      "callee_slice": "sha256:77a8d27ded34af47cdd220f861a0ee3fc0f25aea0134715a84512d2131547127",
+      "callee_slice": "sha256:70fd01de00bb43ac2989dd7ed2be253719e7d25465ffff87559ba9c21dbce301",
       "callees": {
-        "Engine.activateSessionIssue": "sha256:acc8e9fcac9b59ff7dcda64006a928ecb8c1f0b8f65fe3468e1cad54948ef969",
+        "Engine.activateSessionIssue": "sha256:af48df07db61efa82785a8924372fda900d52f7f8631ba5e651697125d06eef9",
         "Engine.closeSessionIssue": "sha256:efd00d54ea686004b8c2fbdc2e4c322d04f7b44193e1d8baf585d04a64ecc534",
         "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
         "Engine.sessionSkip": "sha256:732b60c3aa6458d1ccf9392a88549e02be2ba522ae0c07358a747939121a32aa",
