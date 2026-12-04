@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1112,8 +1113,8 @@ func TestWaitingHeadStartsBeforeUpdatedPRs(t *testing.T) {
 // Heads already waiting when the process starts must not tie by PR number.
 // Ref activity preserves their arrival order across polls and process restarts.
 func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
-	for _, restart := range []bool{false, true} {
-		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+	for _, sequence := range []string{"continuous", "restart-chunk-first", "restart-full-first"} {
+		t.Run(sequence, func(t *testing.T) {
 			h := newHarness(t)
 			h.cfg.Concurrency = 1
 			h.cfg.Timeout = time.Hour
@@ -1140,30 +1141,56 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 			}
 			e.Tick(ctx)
 			lastHead := fmt.Sprintf("%040d", 30)
-			if restart {
+			if sequence != "continuous" {
 				eventually(t, "the running task recorded for reattachment", func() bool {
 					return RecordedTask(h.gh.check(shaA).Summary).ID == running
 				})
 				stop()
 				e, ctx, _ = h.start()
+				foreign := QueueEntry{Repository: "other/repo", PullRequest: 30, Head: "foreign"}
+				var held []QueueEntry
 				checkQueue := func(complete bool, numbers ...int) {
 					t.Helper()
-					queue := e.QueueSnapshot()
+					response := httptest.NewRecorder()
+					e.ServeQueue(response, httptest.NewRequest("GET", QueuePath, nil))
+					var queue QueueSnapshot
+					if err := json.Unmarshal(response.Body.Bytes(), &queue); err != nil {
+						t.Fatalf("queue response (%d): %v", response.Code, err)
+					}
+					if !slices.Equal(queue.QuotaHeld, held) {
+						t.Fatalf("quota held = %+v, want %+v", queue.QuotaHeld, held)
+					}
 					if queue.ObservedAt.IsZero() || queue.Complete != complete || len(queue.Waiting) != len(numbers) {
 						t.Fatalf("queue = %+v, want complete=%v and PRs %v", queue, complete, numbers)
 					}
 					for i, number := range numbers {
 						entry := queue.Waiting[i]
-						if entry.PullRequest != number || (complete && entry.Position != i+1) {
+						wantHead := fmt.Sprintf("%040d", number)
+						if number == 30 {
+							wantHead = lastHead
+						}
+						if entry.Repository != testRepo || entry.Head != wantHead || entry.PullRequest != number || (complete && entry.Position != i+1) {
 							t.Fatalf("waiting = %+v, want PRs %v", queue.Waiting, numbers)
 						}
 					}
 				}
-				// The first chunk reattaches the worker and exposes one waiting head.
+				if sequence == "restart-full-first" {
+					e.Tick(ctx)
+					checkQueue(true, 20, 1, 30)
+				}
 				e.TickFocus(ctx, Focus{PRs: map[int]bool{7: true, 20: true}})
-				checkQueue(false, 20)
-				e.Tick(ctx)
-				checkQueue(true, 20, 1, 30)
+				if sequence == "restart-full-first" {
+					checkQueue(false, 1, 30, 20)
+				} else {
+					checkQueue(false, 20)
+					e.Tick(ctx)
+					checkQueue(true, 20, 1, 30)
+				}
+				// Seed the other binding's last observation in this single-repo fixture.
+				held = []QueueEntry{foreign}
+				e.mu.Lock()
+				e.queueSnapshot.QuotaHeld = slices.Clone(held)
+				e.mu.Unlock()
 				// Refreshing the oldest head appends it behind the other two.
 				e.TickFocus(ctx, Focus{PRs: map[int]bool{20: true}})
 				checkQueue(false, 1, 30, 20)
@@ -1178,6 +1205,7 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				if entry := e.QueueSnapshot().Waiting[2]; entry.Head != lastHead {
 					t.Fatalf("waiting PR 30 still has head %q, want %q", entry.Head, lastHead)
 				}
+				held = nil
 				e.Tick(ctx)
 				checkQueue(true, 20, 1, 30)
 			}
