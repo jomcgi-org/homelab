@@ -859,6 +859,7 @@ def claim_name(namespace, secret):
 # invariant: PLAT-8
 def discover_grants():
     """Read only protected declarations in Garage, never consumer metadata."""
+    denials = []
     owners = json.loads(Path(__file__).with_name("bucket-owners.json").read_text())
     path = f"/api/v1/namespaces/{NAMESPACE}/configmaps"
     query = {"limit": 100, "labelSelector": f"{CLAIM_LABEL}=true"}
@@ -887,12 +888,13 @@ def discover_grants():
                 raise ValueError(f"invalid Garage authorization {meta['name']}")
             maximum = owners.get(bucket, {}).get(ns)
             if maximum not in (access, "readwrite"):
-                raise ValueError(
-                    f"Garage owner policy denies {ns} {access} on {bucket}"
-                )
+                denials.append(f"Garage owner policy denies {ns} {access} on {bucket}")
+                continue
             yield bucket, ns, name, access
         token = page.get("metadata", {}).get("continue")
         if not token:
+            if denials:
+                raise ValueError("; ".join(denials))
             return
         query["continue"] = token
 
