@@ -313,3 +313,109 @@ tests:
       - eval_time: 35m
         alertname: GarageS3ServerErrors
         exp_alerts: []
+  - name: NodeNotReady fires after 5 minutes and clears on recovery
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{job="kube-state-metrics",condition="Ready",status="true",node="fixture-a"}'
+        values: "0x5 1"
+      - series: 'kube_node_status_condition{job="kube-state-metrics",condition="Ready",status="true",node="fixture-stale"}'
+        values: "0 stale"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeNotReady
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: NodeNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: fixture-a
+            exp_annotations:
+              summary: "fixture-a is not Ready"
+              action: "Check node heartbeats and kubelet logs."
+              graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\",node=\"fixture-a\"})"
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+      - eval_time: 6m
+        alertname: NodeNotReady
+        exp_alerts: []
+  - name: NodeMemoryPressure fires after 5 minutes and clears on recovery
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{job="kube-state-metrics",condition="MemoryPressure",status="true",node="fixture-a"}'
+        values: "1x5 0"
+      - series: 'kube_node_status_condition{job="kube-state-metrics",condition="MemoryPressure",status="true",node="fixture-stale"}'
+        values: "1 stale"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeMemoryPressure
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: NodeMemoryPressure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: fixture-a
+            exp_annotations:
+              summary: "fixture-a reports MemoryPressure"
+              action: "Inspect available memory and pod working sets."
+              graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"MemoryPressure\",status=\"true\",node=\"fixture-a\"})"
+              threshold: "1"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+      - eval_time: 6m
+        alertname: NodeMemoryPressure
+        exp_alerts: []
+  - name: NodePIDPressure fires after 5 minutes and clears on recovery
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{job="kube-state-metrics",condition="PIDPressure",status="true",node="fixture-a"}'
+        values: "1x5 0"
+      - series: 'kube_node_status_condition{job="kube-state-metrics",condition="PIDPressure",status="true",node="fixture-stale"}'
+        values: "1 stale"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodePIDPressure
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: NodePIDPressure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: fixture-a
+            exp_annotations:
+              summary: "fixture-a reports PIDPressure"
+              action: "Check process counts on the node and its pods."
+              graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"PIDPressure\",status=\"true\",node=\"fixture-a\"})"
+              threshold: "1"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+      - eval_time: 6m
+        alertname: NodePIDPressure
+        exp_alerts: []
+  - name: NodeMemoryHigh fires after 30 minutes and clears on recovery
+    interval: 1m
+    input_series:
+      - series: 'node_memory_working_set_bytes{job="kubelet-resource",node="fixture-a"}'
+        values: "91x30 90"
+      - series: 'machine_memory_bytes{job="kubelet-cadvisor",node="fixture-a"}'
+        values: "100x31"
+      - series: 'node_memory_working_set_bytes{job="kubelet-resource",node="fixture-missing-capacity"}'
+        values: "99x31"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: NodeMemoryHigh
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: NodeMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: fixture-a
+            exp_annotations:
+              summary: "fixture-a has a working set above 90% of machine memory"
+              action: "Inspect the largest pod working sets."
+              graph: "max by (node) (node_memory_working_set_bytes{job=\"kubelet-resource\",node=\"fixture-a\"}) / max by (node) (machine_memory_bytes{job=\"kubelet-cadvisor\",node=\"fixture-a\"})"
+              threshold: "0.9"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+      - eval_time: 31m
+        alertname: NodeMemoryHigh
+        exp_alerts: []
