@@ -115,6 +115,7 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
+	tree      string
 	pr        github.PullRequest
 	body      string
 	reviews   []github.Review
@@ -483,10 +484,14 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 		return nil, github.ErrNotFound
 	}
 	g.sync(p)
+	tree := p.tree
+	if tree == "" {
+		tree = "tree-" + p.pr.HeadSHA
+	}
 	if p.lagSHA != "" {
 		d := &github.PullRequestDetail{
 			PullRequest: p.pr, Reviews: p.reviews, Threads: p.threads,
-			HeadMessage: g.branches[p.pr.HeadRef].message,
+			HeadTree: tree, HeadMessage: g.branches[p.pr.HeadRef].message,
 		}
 		p.queue, p.pr.State, p.pr.Merged, p.mergeSHA, p.lagSHA = "", "closed", true, p.lagSHA, ""
 		return d, nil
@@ -501,7 +506,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 		}
 	}
 	return &github.PullRequestDetail{
-		HeadMessage: g.branches[p.pr.HeadRef].message, HeadTree: "tree-" + p.pr.HeadSHA,
+		HeadTree: tree, HeadMessage: g.branches[p.pr.HeadRef].message,
 		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
@@ -878,6 +883,10 @@ func TestHumanLabelDefersCoderHoldRelease(t *testing.T) {
 	v.poll()
 	if w := v.work(101); w.ReviewRounds != 1 {
 		t.Fatalf("released work = %+v", w)
+	}
+	var head, tree string
+	if err := v.st.DB.QueryRow("SELECT round_head_sha, round_head_tree FROM run WHERE work_item_id=$1 AND trigger='review'", v.work(101).ID).Scan(&head, &tree); err != nil || head != "sha-1" || tree != "tree-sha-1" {
+		t.Fatalf("released round: head=%q tree=%q err=%v", head, tree, err)
 	}
 }
 
@@ -5704,5 +5713,219 @@ func TestIdleStaleBaseRebaseAlertsWithoutReviewerResult(t *testing.T) {
 				t.Fatal("idle rebase should park once without another round")
 			}
 		})
+	}
+}
+
+func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
+	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{Targets: []string{"//projects/factory/chart:package_test"}}})
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 4
+	policy := &v.cfg.Bindings[0].Review
+	policy.RequiredChecks = append(policy.RequiredChecks, dispatch.Check{Name: "lint", AppID: 100})
+	pr := v.gh.byNumber(1)
+	pr.tree = "tree-a"
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	if len(v.rounds()) != 1 {
+		t.Fatal("first failure did not start a round")
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: retry")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.failStatus("sha-2", ciPrefix+"5d2f36f8-72a8-4c37-b831-4a100c9ff2a7")
+	v.poll()
+	v.poll()
+	events := v.events()
+	if len(v.rounds()) != 1 || events[len(events)-1].Disposition != "no_progress" {
+		t.Fatalf("unchanged tree: rounds=%v events=%v", v.rounds(), events)
+	}
+	// Each push has a fresh head and event ID, but still has tree-a.
+	for i := 0; i < 5; i++ {
+		head := fmt.Sprintf("empty-retry-%d", i)
+		v.gh.push("factory/HL-7", head, "fix: retry")
+		v.gh.check(head, "lint", 100, "failure")
+		v.poll()
+		events = v.events()
+		last := events[len(events)-1]
+		if last.CommitSHA != head || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
+			t.Fatalf("empty push %s: event=%+v", head, last)
+		}
+		if w := v.work(101); w.ReviewRounds != 1 || len(v.rounds()) != 1 || w.State != store.WorkReview {
+			t.Fatalf("empty push %s spent a round: work=%+v", head, w)
+		}
+	}
+	var comments int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE dedupe_key LIKE 'comment/no-progress/%'`).Scan(&comments); err != nil || comments != 1 {
+		t.Fatalf("comments=%d err=%v", comments, err)
+	}
+	v.cfg.Bindings[0].ItsaplanProject = "HOME"
+	raw, err := v.e.TriageSnapshot(v.ctx, "tree-snapshot", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct {
+		Delivery []struct{ Key, Reason string }
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil || !slices.Contains(snapshot.Delivery, struct{ Key, Reason string }{"HL-7", "no_progress"}) {
+		t.Fatalf("delivery=%v err=%v", snapshot.Delivery, err)
+	}
+	v.cfg.Bindings[0].ItsaplanProject = "HL"
+	pr.tree = "tree-b"
+	v.gh.push("factory/HL-7", "sha-3", "fix: change files")
+	v.failStatus("sha-3", ciPrefix+invocation)
+	v.poll()
+	if len(v.rounds()) != 2 {
+		t.Fatal("changed tree did not start a round")
+	}
+	v.gh.push("factory/HL-7", "sha-4", "fix: respond to review")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-4", "test", 100, "failure")
+	v.gh.check("sha-4", "semgrep-review", 200, "failure")
+	v.poll()
+	if len(v.rounds()) != 3 {
+		t.Fatal("reviewer check on unchanged tree did not start its own round")
+	}
+
+	v.gh.push("factory/HL-7", "sha-5", "fix: edit message")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-5", "lint", 100, "failure")
+	v.gh.check("sha-5", "test", 100, "failure")
+	v.gh.summarize("sha-5", "test", "invalid commit message")
+	v.poll()
+	rounds := v.rounds()
+	events = v.events()
+	if len(rounds) != 3 || len(events) < 2 || events[len(events)-1].Disposition != store.EventNoProgress || events[len(events)-2].Disposition != store.EventNoProgress {
+		t.Fatalf("new failures on unchanged tree: %v", rounds)
+	}
+}
+
+func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
+	for _, source := range []string{"check", "status"} {
+		t.Run(source, func(t *testing.T) {
+			logs := &fakeCILogs{failures: &buildbuddy.Failures{}}
+			v := ciEnv(t, logs)
+			v.gh.byNumber(1).tree = "same-tree"
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			head := strings.Repeat("b", 40)
+			v.gh.push("factory/HL-7", head, "fix: revise the commit message")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			line := "error: 'commit " + head + "': private IPv4 address"
+			if source == "check" {
+				v.gh.check(head, "test", 100, "failure")
+				v.gh.summarize(head, "test", line)
+			} else {
+				logs.failures = buildbuddy.Parse(line)
+				v.failStatus(head, ciPrefix+invocation)
+			}
+			v.poll()
+			events := v.events()
+			last := events[len(events)-1]
+			if len(v.rounds()) != 1 || last.CommitSHA != head || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
+				t.Fatalf("message-only push: rounds=%v event=%+v", v.rounds(), last)
+			}
+		})
+	}
+}
+
+func TestSameHeadRequiredStatusRerun(t *testing.T) {
+	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
+	v.gh.byNumber(1).tree = "tree-a"
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	events := v.events()
+	if len(v.rounds()) != 1 || len(events) != 2 || events[1].Disposition != store.EventDuplicate {
+		t.Fatalf("rounds=%v events=%v", v.rounds(), events)
+	}
+}
+
+func TestStatusRetryOnUnchangedTree(t *testing.T) {
+	const target = "//projects/factory/chart:package_test"
+	failed := buildbuddy.Parse(target + " FAILED")
+	for _, tc := range []struct {
+		name          string
+		first, second *buildbuddy.Failures
+		rounds        int
+		disposition   string
+	}{
+		{"setup", &buildbuddy.Failures{}, &buildbuddy.Failures{}, 1, "no_progress"},
+		{"truncated", &buildbuddy.Failures{Truncated: true}, &buildbuddy.Failures{Truncated: true}, 1, "no_progress"},
+		{"lost diagnostics", failed, &buildbuddy.Failures{}, 1, "no_progress"},
+		{"timeout", failed, buildbuddy.Parse(target + " TIMEOUT"), 1, "no_progress"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &fakeCILogs{failures: tc.first}
+			v := ciEnv(t, logs)
+			v.gh.byNumber(1).tree = "same-tree"
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			v.gh.push("factory/HL-7", "sha-2", "fix: retry")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			logs.failures = tc.second
+			v.failStatus("sha-2", ciPrefix+"5d2f36f8-72a8-4c37-b831-4a100c9ff2a7")
+			v.poll()
+			events := v.events()
+			if len(v.rounds()) != tc.rounds || events[len(events)-1].Disposition != tc.disposition {
+				t.Fatalf("rounds=%v events=%v", v.rounds(), events)
+			}
+		})
+	}
+}
+
+func TestRoundLimitPromotionUpdatesFailureKey(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 1
+	v.delivered()
+	v.gh.check("sha-1", "test", 100, "failure")
+	v.poll()
+	v.gh.push("factory/HL-7", "sha-2", "fix: retry")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.byNumber(1).tree = "changed-tree"
+	v.gh.check("sha-2", "test", 100, "failure")
+	v.poll()
+	var original, updated string
+	if err := v.st.DB.QueryRow("SELECT failure_key FROM review_event WHERE commit_sha='sha-2' AND disposition='round_limit'").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	v.gh.summarize("sha-2", "test", "different failing target")
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 2
+	v.poll()
+	if err := v.st.DB.QueryRow("SELECT failure_key FROM review_event WHERE commit_sha='sha-2' AND disposition='acted' AND round_run_id IS NOT NULL").Scan(&updated); err != nil || updated == original {
+		t.Fatalf("promotion: original=%q updated=%q err=%v", original, updated, err)
+	}
+}
+
+func TestActivationFeedbackPreservesFirstCIRetry(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.byNumber(1).tree = "tree-a"
+	v.gh.headMessage("factory/HL-7", "fix: ship")
+	v.poll()
+	if rounds := v.rounds(); len(rounds) != 1 || !strings.Contains(rounds[0].Prompt, "Activation: none") {
+		t.Fatalf("expected an activation round: %v", rounds)
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: add trailer")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-2", "test", 100, "failure")
+	v.poll()
+	if rounds := v.rounds(); len(rounds) != 2 || !strings.Contains(rounds[1].Prompt, `Check "test"`) {
+		t.Fatalf("expected the first required CI failure to act: %v", rounds)
 	}
 }

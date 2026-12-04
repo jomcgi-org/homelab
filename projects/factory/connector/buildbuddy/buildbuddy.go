@@ -35,8 +35,9 @@ const (
 
 // Failures holds candidate names from an invocation, or Filter's verified subset.
 type Failures struct {
-	Targets []string
-	Tests   []string
+	TargetOutcomes map[string]string
+	Targets        []string
+	Tests          []string
 	// Content holds PR content scan findings. The scan runs before the
 	// build, so its failure names no target or test.
 	Content []ContentFinding
@@ -346,7 +347,7 @@ var (
 	// Bazel's test summary ("//pkg:test   FAILED in 2 out of 2 ..."), its
 	// "FAILED: //pkg:test (Summary)" line, and an action that failed while
 	// building a target ("ERROR: ...: GoCompilePkg //pkg:lib failed: ...").
-	summaryLine = regexp.MustCompile(`^(` + label + `)\s+(?:\(cached\)\s+)?(?:FAILED|TIMEOUT|NO STATUS|INCOMPLETE)\b`)
+	summaryLine = regexp.MustCompile(`^(` + label + `)\s+(?:\(cached\)\s+)?(FAILED|TIMEOUT|NO STATUS|INCOMPLETE)\b`)
 	failedLine  = regexp.MustCompile(`^FAILED: (` + label + `) `)
 	buildError  = regexp.MustCompile(`^ERROR: .* (` + label + `) failed`)
 	// pytest's short summary, without the parameter ID: "FAILED path.py::test".
@@ -362,6 +363,7 @@ var (
 
 type parser struct {
 	partial   string
+	outcomes  map[string]string
 	targets   []string
 	tests     []string
 	content   []ContentFinding
@@ -393,6 +395,12 @@ func (p *parser) line(l string) {
 	for _, re := range []*regexp.Regexp{summaryLine, failedLine, buildError} {
 		if m := re.FindStringSubmatch(l); m != nil {
 			p.add(&p.targets, MaxTargets, m[1])
+			if re == summaryLine && p.seen[m[1]] {
+				if p.outcomes == nil {
+					p.outcomes = make(map[string]string)
+				}
+				p.outcomes[m[1]] = m[2]
+			}
 			return
 		}
 	}
@@ -438,5 +446,5 @@ func (p *parser) done(truncated bool) *Failures {
 		p.line(p.partial)
 		p.partial = ""
 	}
-	return &Failures{Targets: p.targets, Tests: p.tests, Content: p.content, Truncated: truncated || p.truncated}
+	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, Truncated: truncated || p.truncated}
 }
