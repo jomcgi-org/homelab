@@ -251,7 +251,7 @@ spec:
             - port: "8888"
               protocol: TCP
 ---
-# Every CloudNativePG instance: kagent-pg, factory-db and authentik-pg.
+# Every CloudNativePG instance: kagent-pg, factory-db, authentik-pg and grimoire.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -263,7 +263,7 @@ spec:
     matchExpressions:
       - key: k8s:io.kubernetes.pod.namespace
         operator: In
-        values: [kagent-pg, factory-db, authentik]
+        values: [kagent-pg, factory-db, authentik, grimoire]
   ingress:
     - fromEndpoints:
         - matchLabels:

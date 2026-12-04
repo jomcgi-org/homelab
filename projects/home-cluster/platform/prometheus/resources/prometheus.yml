@@ -502,7 +502,7 @@ scrape_configs:
     kubernetes_sd_configs:
       - role: pod
         namespaces:
-          names: [kagent-pg, factory-db, authentik]
+          names: [kagent-pg, factory-db, authentik, grimoire]
         selectors:
           - role: pod
             label: cnpg.io/podRole=instance

@@ -13,6 +13,7 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   instances: 1
+  priorityClassName: factory-platform
   # One instance: the operator's primary PodDisruptionBudget would block
   # every node drain, so it is off. A drain stops the database until the
   # node returns.
