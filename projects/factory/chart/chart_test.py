@@ -1134,16 +1134,10 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
     )
     assert "For example, `fix(factory): retry failed deliveries`." in prompt
     assert "literal public trailer Assess: 3d issue" in prompt
-    assert "End the trailer block with Activation: none" in prompt
-    guidance = " ".join(prompt.split())
-    assert (
-        "implements the criterion behind a switch it ships off by default" in guidance
+    activation = (
+        (_CHART_DIR / "testdata/activation.rendered.txt").read_text().rstrip("\n")
     )
-    assert (
-        "Name the switch, who or what turns it on, and the check to run afterward"
-        in guidance
-    )
-    assert "Unfinished implementation is never an activation step" in guidance
+    assert activation in prompt
     assert "delegated activation issue" in prompt
     assert "independent reviewer must assess the remaining step" in prompt
     assert "its precondition before enqueueing" in prompt
