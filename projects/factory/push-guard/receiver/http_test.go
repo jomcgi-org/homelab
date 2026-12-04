@@ -150,6 +150,13 @@ func TestGitPushIsCheckedBeforeItReachesUpstream(t *testing.T) {
 		return string(out), err
 	}
 	push := func(branch string) (string, error) { return pushTo(dest, branch) }
+	forcePush := func(branch string) (string, error) {
+		cmd := exec.Command("/usr/bin/git", "-c", "http.extraHeader=Authorization: Basic eC1hY2Nlc3MtdG9rZW46Zml4dHVyZQ==",
+			"push", "--force", dest, "HEAD:"+branch)
+		cmd.Dir = local
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
 	// A clone without the .git suffix, or with a trailing slash, reaches
 	// the same hook and upstream.
 	for _, url := range []string{srv.URL + bareRoute, srv.URL + bareRoute + "/"} {
@@ -194,6 +201,33 @@ func TestGitPushIsCheckedBeforeItReachesUpstream(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a clean rebase after the branch moved outside the receiver", func(t *testing.T) {
+		// HOME-804: with the guard off, the coder pushed straight to GitHub,
+		// so the staging ref kept an older tip.
+		git(t, local, "checkout", "-q", "--detach", good)
+		git(t, local, "commit", "--allow-empty", "-qm", "pushed while the guard was off")
+		outside := git(t, local, "rev-parse", "HEAD")
+		git(t, local, "push", "-q", upstream, "HEAD:"+ref)
+		if got := git(t, staging, "rev-parse", ref); got == outside {
+			t.Fatal("fixture: staging already has the outside push")
+		}
+		// The rebase round rewrites the branch: the new head does not
+		// contain the old upstream tip.
+		git(t, local, "checkout", "-q", "--detach", good)
+		git(t, local, "commit", "--allow-empty", "-qm", "rebased work")
+		rebased := git(t, local, "rev-parse", "HEAD")
+		if out, err := forcePush(ref); err != nil {
+			t.Fatalf("clean rebase was rejected: %v\n%s", err, out)
+		}
+		if got := git(t, upstream, "rev-parse", ref); got != rebased {
+			t.Fatalf("upstream got %s, want %s", got, rebased)
+		}
+		if n := git(t, upstream, "rev-list", "--merges", "--count", rebased); n != "0" {
+			t.Fatalf("rebased head holds %s merge commits", n)
+		}
+		good = rebased
+	})
 
 	t.Run("public base advances outside the receiver", func(t *testing.T) {
 		git(t, local, "checkout", "-q", "--detach", good)
