@@ -68,9 +68,10 @@ func New(endpoint, region string, creds Credentials, httpClient *http.Client) (*
 // Object is the result of a conditional GET. When NotModified is true, Body is
 // nil and ETag echoes the caller's value.
 type Object struct {
-	Body        []byte
-	ETag        string
-	NotModified bool
+	Body            []byte
+	ETag            string
+	NotModified     bool
+	retentionWriter bool
 }
 
 // Get fetches bucket/key. A non-empty ifNoneMatch makes the request
@@ -116,7 +117,7 @@ func (c *Client) Get(ctx context.Context, bucket, key, ifNoneMatch string, maxBy
 	if etag == "" {
 		return Object{}, fmt.Errorf("r2: %s/%s has no ETag", bucket, key)
 	}
-	return Object{Body: body, ETag: etag}, nil
+	return Object{Body: body, ETag: etag, retentionWriter: resp.Header.Get(retentionHeader) == "1"}, nil
 }
 
 // Put replaces a JSON object in the scoped bucket.
@@ -126,15 +127,15 @@ func (c *Client) Put(ctx context.Context, bucket, key string, body []byte, cache
 
 // PutReader uploads an object with an already computed length and SHA-256.
 func (c *Client) PutReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache string) error {
-	return c.putReader(ctx, bucket, key, body, size, digest, cache, "application/json", false)
+	return c.putReader(ctx, bucket, key, body, size, digest, cache, "application/json", false, false)
 }
 
 // PutParquet creates a private archive partition with a create-only precondition.
 func (c *Client) PutParquet(ctx context.Context, bucket, key string, body []byte) error {
-	return c.putReader(ctx, bucket, key, bytes.NewReader(body), int64(len(body)), fmt.Sprintf("%x", sha256.Sum256(body)), "private, immutable", "application/vnd.apache.parquet", true)
+	return c.putReader(ctx, bucket, key, bytes.NewReader(body), int64(len(body)), fmt.Sprintf("%x", sha256.Sum256(body)), "private, immutable", "application/vnd.apache.parquet", true, false)
 }
 
-func (c *Client) putReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache, contentType string, createOnly bool) error {
+func (c *Client) putReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache, contentType string, createOnly, retentionWriter bool) error {
 	u := *c.endpoint
 	u.Path = "/" + bucket + "/" + key
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), body)
@@ -150,7 +151,12 @@ func (c *Client) putReader(ctx context.Context, bucket, key string, body io.Read
 	date := c.now().UTC().Format("20060102T150405Z")
 	req.Header.Set("X-Amz-Date", date)
 	req.Header.Set("X-Amz-Content-Sha256", digest)
-	req.Header.Set("Authorization", authorization(req, []string{"host", "x-amz-content-sha256", "x-amz-date"}, date, c.region, c.creds))
+	signed := []string{"host", "x-amz-content-sha256", "x-amz-date"}
+	if retentionWriter {
+		req.Header.Set(retentionHeader, "1")
+		signed = append(signed, retentionHeader)
+	}
+	req.Header.Set("Authorization", authorization(req, signed, date, c.region, c.creds))
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
