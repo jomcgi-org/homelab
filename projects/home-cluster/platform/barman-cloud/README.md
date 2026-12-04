@@ -6,6 +6,10 @@ and Cilium. The release includes a self-signed Issuer and client and server Cert
 Installing the plugin registers its Service with the operator. Backup configuration
 belongs to each database Cluster. [Upstream installation guide](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/web/versioned_docs/version-0.16.0/installation.mdx)
 
+The overlay removes the upstream cluster-wide Secret grant. The kubelet supplies
+the plugin configuration and TLS mounts. Add any Secret permissions needed for
+backups in the participating database namespace when integrating that Cluster.
+
 ## Upgrade
 
 1. Check the release's operator requirements and download its published
