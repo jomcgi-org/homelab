@@ -329,6 +329,31 @@ metadata:
 # It calls no Kubernetes API; kagent gets an audience-bound token.
 automountServiceAccountToken: false
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $jobName }}-metrics
+  namespace: {{ $jobNs }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    resourceNames: [{{ $jobName }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $jobName }}-metrics
+  namespace: {{ $jobNs }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $jobName }}-metrics
+subjects:
+  - kind: ServiceAccount
+    name: kagent-pg-setup
+    namespace: kagent-pg
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -90,6 +90,7 @@ type fakeKagent struct {
 	prompt        string
 	sessions      []string
 	deleted       []string
+	listErr       error
 	earlier       []*kagent.Session
 	deletedAtSend []string
 	// refuse is how many sends kagent does not accept; -1 is every send.
@@ -105,7 +106,7 @@ func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id 
 }
 
 func (k *fakeKagent) ListSessions(context.Context, kagent.AgentRef, string) ([]*kagent.Session, string, error) {
-	return k.earlier, "", nil
+	return append(k.earlier, &kagent.Session{ID: "s1", AgentName: "intsec-triage", AgentNamespace: "factory-intsec"}), "", k.listErr
 }
 
 func (k *fakeKagent) ForceDeleteSession(_ context.Context, id string) (*kagent.Session, error) {
@@ -512,5 +513,13 @@ func TestFailedTurnCleansSessions(t *testing.T) {
 	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "prompt")
 	if failure != "the triage task ended as failed" || strings.Join(k.deletedAtSend, ",") != "previous" || strings.Join(k.deleted, ",") != "previous,s1" {
 		t.Fatalf("failure %q, force deletes at send %v, final %v", failure, k.deletedAtSend, k.deleted)
+	}
+}
+
+func TestCleanupFailureRecordsAttempt(t *testing.T) {
+	k := &fakeKagent{listErr: fmt.Errorf("list unavailable")}
+	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "prompt")
+	if failure != "kagent did not clear earlier sessions" || len(k.sessions) != 1 || len(k.sends) != 0 || strings.Join(k.deleted, ",") != "s1" {
+		t.Fatalf("failure %q, sessions %v, sends %d, deletes %v", failure, k.sessions, len(k.sends), k.deleted)
 	}
 }
