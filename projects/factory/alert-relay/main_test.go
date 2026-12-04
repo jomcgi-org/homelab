@@ -262,3 +262,37 @@ func TestOverlappingBatches(t *testing.T) {
 		t.Errorf("got %d limited attempts and %d skips", attempts.Load(), r.skipped.Load())
 	}
 }
+
+func TestScrapeDownWithoutAlertmanager(t *testing.T) {
+	var state atomic.Value
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/v1/alerts" {
+			t.Errorf("unexpected query %s", req.URL.Path)
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"alerts":[{"labels":{"alertname":"AlertmanagerScrapeDown"},"state":%q,"activeAt":"2026-01-01T00:00:00Z"}]}}`, state.Load())
+	}))
+	defer prom.Close()
+	var posts atomic.Int32
+	discord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPost || !strings.Contains(req.FormValue("payload_json"), "AlertmanagerScrapeDown") {
+			t.Error("missing outage notification")
+		}
+		posts.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer discord.Close()
+	file := t.TempDir() + "/webhook"
+	if err := os.WriteFile(file, []byte(discord.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := relay{client: prom.Client(), prometheus: prom.URL, webhookFile: file}
+	for i, next := range []string{"pending", "firing", "firing"} {
+		state.Store(next)
+		if err := r.pollScrapeDown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := posts.Load(); got != int32(min(i, 1)) {
+			t.Fatalf("poll %d: got %d posts", i, got)
+		}
+	}
+}
