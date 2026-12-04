@@ -1,3 +1,5 @@
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
 # The Cilium values, read by substrate/resources/resources_test.py: the egress
 # scanner runs under gVisor and reaches the engine gate only while
 # socketLB.hostNamespaceOnly stays true (substrate/egress-scan/gate/README.md).
@@ -13,4 +15,18 @@ filegroup(
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+py_test(
+    name = "cilium_test",
+    srcs = ["cilium_test.py"],
+    data = [
+        "application.yaml",
+        "chart-mirror.json",
+        "//projects:home-cluster/bootstrap-gitops.sh",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

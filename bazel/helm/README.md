@@ -214,6 +214,8 @@ lint tests run Helm's strict validation.
 | `crd-schemas.py` | Extract kubeconform schemas from CRDs |
 | `lint-inputs_test.sh` | Regression tests for lint inputs |
 | `lint_test.sh` | Regression tests for lint |
+| `mirror-chart.py` | Mirror a pinned upstream chart to `ghcr.io/jomcgi/homelab/upstream-charts` (see below) |
+| `mirror_chart_test.py` | Regression tests for the mirror, against a fake registry |
 | `publication-receipt.sh` | Summarize verified chart publication records |
 | `push_test.sh` | Regression tests for push |
 | `render_test.sh` | Regression tests for render |
@@ -222,6 +224,27 @@ lint tests run Helm's strict validation.
 | `verify-published-images_test.sh` | Regression tests for verify published images |
 | `write-back-versions.sh` | Update chart and Application versions after publication |
 | `write-back-versions_test.sh` | Regression tests for write back versions |
+
+## Upstream chart mirror
+
+A `chart-mirror.json` lock pins an upstream chart archive by sha256 and names
+the OCI manifest digest we publish for it. `mirror-chart.py` builds that
+manifest itself, so the digest depends only on the archive (`helm push`
+stamps the file's ctime). CI runs it with every lock under `projects/`:
+
+```mermaid
+flowchart LR
+    PR["PR or queue: check<br/>(--source when a lock changes)"] --> GHCR
+    MAIN["main: push<br/>(only when the tag is absent)"] --> GHCR
+    UP["upstream .tgz<br/>sha256 in lock"] --> PR
+    UP --> MAIN
+    GHCR[("ghcr.io/jomcgi/homelab/<br/>upstream-charts/&lt;chart&gt;:&lt;version&gt;")] -->|tag must serve the locked digest| ARGO[Argo CD]
+```
+
+To mirror a new version, set `source`, `sha256` and `version`, then run
+`python3 bazel/helm/mirror-chart.py digest <lock>` and copy the printed digest
+into the lock. A changed upstream archive fails the sha256 check; a GHCR tag
+that serves other bytes fails every CI run.
 
 ## Conventions
 

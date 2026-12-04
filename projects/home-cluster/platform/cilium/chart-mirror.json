@@ -1,0 +1,8 @@
+{
+  "source": "https://helm.cilium.io/cilium-1.20.4.tgz",
+  "sha256": "505abff8385811df1a949776fc42e9f10697989a332acc86d6e8933efcb855ed",
+  "repository": "ghcr.io/jomcgi/homelab/upstream-charts",
+  "chart": "cilium",
+  "version": "1.20.4",
+  "digest": "sha256:0b2c33b531ee67091ca7899caa3f1b725d55bdb9f863f4ee5af4b5a8cd891971"
+}
