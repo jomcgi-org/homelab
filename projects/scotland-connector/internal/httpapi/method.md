@@ -124,12 +124,15 @@ the nearest. Walks that do not fit are left out, and the day's `walk_note`
 says why when none fit.
 
 **In a check**, a walk is found by `walk_id` or by `walk_name`, which matches
-Walkhighlands names ignoring case, accents and apostrophes: every word given
-must start a word of the name. A name that starts with the whole query ranks
-first, then shorter names. Other matches are listed in `also_matched`. When
-the walk is not a go, `nearby_walks` offers up to two that fit better the
-same day: of similar length (half to one and a half times its time),
-starting within 20 km, nearest first.
+Walkhighlands names ignoring case, accents and apostrophes. It first looks for
+names where every query word starts a word of the name. A name that starts
+with the whole query ranks first, then shorter names. If no prefix match
+exists, lookup ignores linking words and handles possessives, then allows a
+single edit against a name word of five or more letters. An unresolved name
+can receive up to three suggestions. Other matches are listed in
+`also_matched`. When the walk is not a go, `nearby_walks` offers up to two
+that fit better the same day: of similar length (half to one and a half times
+its time), starting within 20 km, nearest first.
 
 ## Light windows
 
