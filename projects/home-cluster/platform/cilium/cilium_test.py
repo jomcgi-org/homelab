@@ -38,5 +38,6 @@ def test_cni_safety_settings_stay():
     assert policy["retry"]["limit"] == -1
     assert CHART["helm"]["releaseName"] == "cilium"
     assert CHART["helm"]["valueFiles"] == [
-        "$values/projects/home-cluster/platform/cilium/values.yaml"
+        "$values/projects/home-cluster/platform/cilium/values.yaml",
+        "$values/projects/home-cluster/platform/cilium/images-active.yaml",
     ]
