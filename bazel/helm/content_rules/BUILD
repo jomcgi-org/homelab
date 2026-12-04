@@ -32,6 +32,7 @@ APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) f
 py_library(
     name = "content_rules_lib",
     srcs = ["content_rules.py"],
+    data = ["//projects/home-cluster/platform/garage/resources:bucket-owners.json"],
     imports = ["."],
     deps = ["@pip//pyyaml"],
 )
@@ -39,6 +40,7 @@ py_library(
 py_venv_binary(
     name = "content_rules",
     srcs = ["content_rules.py"],  # keep
+    data = ["//projects/home-cluster/platform/garage/resources:bucket-owners.json"],
     main = "content_rules.py",
     visibility = ["//:__subpackages__"],
     deps = ["@pip//pyyaml"],  # keep

@@ -18,11 +18,11 @@ def authorization():
     return {
         "metadata": {
             "namespace": "garage",
-            "name": INIT.claim_name("public", "mirror-s3"),
+            "name": INIT.claim_name("factory-public", "mirror-s3"),
             "labels": {INIT.CLAIM_LABEL: "true"},
         },
         "data": {
-            "namespace": "public",
+            "namespace": "factory-public",
             "secretName": "mirror-s3",
             "bucket": "factory-public",
             "access": "read",
@@ -50,7 +50,7 @@ def test_discovery_reads_only_protected_authorizations_and_paginates(monkeypatch
 
     monkeypatch.setattr(INIT, "k8s", k8s)
     assert list(INIT.discover_grants()) == [
-        ("factory-public", "public", "mirror-s3", "read")
+        ("factory-public", "factory-public", "mirror-s3", "read")
     ]
     assert len(calls) == 2
 
@@ -92,7 +92,7 @@ def test_invalid_authorization_cannot_reach_grant(monkeypatch, field, value):
 
 def test_consumer_namespace_or_old_labels_cannot_authorize(monkeypatch):
     claim = authorization()
-    claim["metadata"]["namespace"] = "public"
+    claim["metadata"]["namespace"] = "factory-public"
     monkeypatch.setattr(INIT, "k8s", lambda *args: {"items": [claim]})
     with pytest.raises(ValueError, match="invalid Garage authorization"):
         list(INIT.discover_grants())
@@ -104,7 +104,7 @@ def test_consumer_namespace_or_old_labels_cannot_authorize(monkeypatch):
         }
     )
     assert list(INIT.discover_grants()) == [
-        ("factory-public", "public", "mirror-s3", "read")
+        ("factory-public", "factory-public", "mirror-s3", "read")
     ]
 
 
@@ -1262,3 +1262,16 @@ def test_a_six_hour_age_expires_an_old_snapshot_and_keeps_a_new_one(monkeypatch)
         "/ate-snapshots/factory-r-homelab/atespaces/factory-r-homelab/actors/a/old",
     ) in calls
     assert not [c for c in calls if c[0] == "DELETE" and c[1].endswith("/new")]
+
+
+# invariant: PLAT-8
+@pytest.mark.parametrize(
+    "bucket,access",
+    [("hikes-state", "read"), ("factory-public", "write"), ("unknown", "read")],
+)
+def test_owner_policy_denies_claim(monkeypatch, bucket, access):
+    claim = authorization()
+    claim["data"].update(bucket=bucket, access=access)
+    monkeypatch.setattr(INIT, "k8s", lambda *args: {"items": [claim]})
+    with pytest.raises(ValueError, match="owner policy denies"):
+        list(INIT.discover_grants())
