@@ -1357,8 +1357,14 @@ func TestCriteriaAdmission(t *testing.T) {
 		v.tick(v.e)
 		v.held(1)
 	}
-	if len(v.its.Comments()) != 1 {
-		t.Fatal("expected one criteria notice")
+	if reason := v.run(1).HoldReason; reason != criteriaReason {
+		t.Fatalf("hold reason = %q, want %q", reason, criteriaReason)
+	}
+	if cs := v.its.Comments(); len(cs) != 1 || cs[0].issueID != 101 || !strings.Contains(cs[0].body, criteriaReason) {
+		t.Fatalf("criteria notices = %+v", cs)
+	}
+	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {
+		t.Fatalf("slots with missing criteria = %d: %v", n, err)
 	}
 	for desc, count := range criteriatest.Counts {
 		if count > 0 {
