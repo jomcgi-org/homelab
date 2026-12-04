@@ -1238,11 +1238,11 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
         in expected_guidance
     )
     assert "Use Activation: none when only these steps remain." in expected_guidance
-    assert "a switch it ships off by default" in expected_guidance
     assert (
-        "Name the switch, who or what turns it on, and the check to run afterward"
+        "requires manual work after rollout, with or without a switch"
         in expected_guidance
     )
+    assert "running a backfill" in expected_guidance
     assert "Unfinished implementation is never an activation step" in expected_guidance
     untooled_agent = _in(off, "Agent", ns, "homelab-codex")["spec"]
     for rendered_prompt in (

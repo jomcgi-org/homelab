@@ -25,8 +25,9 @@ delivery, not activation, and file no follow-up:
 - Use `Activation: none` when only automatic merge, CI publish, chart write-back
   or Argo CD sync remains. The [ArgoCDAppStuck alert](../../home-cluster/README.md)
   covers a failed sync.
-- For a switch shipped off by default, record who or what enables it, the
-  precondition for enabling it and the check to run afterward.
+- Use a pending trailer whenever a complete change requires manual work after
+  rollout, with or without a switch. For a backfill or a default-off flag,
+  record the action, who performs it, its precondition and the check afterward.
 
 **Assessment.** A pending step enqueues only with the configured reviewer's
 assessment of the head, never on a human approval alone. The follow-up holds
