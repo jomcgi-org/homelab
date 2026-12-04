@@ -16,6 +16,11 @@ ci test -- //...  # explicit full-suite escape hatch
 helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
 ```
 
+For factory values changes, `//projects/factory/deploy:deploy_values` supplies
+the bundled chart values to Bazel consumers. To verify a deployment or rollback
+pin, compare renders of the published archive as described in the
+[factory architecture](../../projects/factory/ARCHITECTURE.md).
+
 `./bootstrap.sh` then `direnv allow` puts `ci`, `helm`, `crane`, `go`,
 `python`, `pnpm`, `node` and the formatters on PATH.
 
