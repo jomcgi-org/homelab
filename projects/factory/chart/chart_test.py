@@ -4415,7 +4415,8 @@ def test_coder_explorer_url_requires_opt_in() -> None:
 
 
 @pytest.mark.parametrize(
-    ("enabled", "provision"), [(False, False), (False, True), (True, False)]
+    ("enabled", "provision"),
+    [(False, False), (False, True), (True, False), (True, True)],
 )
 def test_claude_api_key_projection(enabled: bool, provision: bool) -> None:
     docs = _render(
@@ -4428,6 +4429,13 @@ def test_claude_api_key_projection(enabled: bool, provision: bool) -> None:
     )
     secret = "factory-anthropic-api"
     broker = _in(docs, "Deployment", "factory", "factory-broker")
+    oauth_items = [
+        doc
+        for doc in docs
+        if doc.get("kind") == "OnePasswordItem"
+        and doc["metadata"]["name"] == "factory-claude-cvp"
+    ]
+    assert len(oauth_items) == (0 if enabled else 1)
     item = None
     if enabled or provision:
         item = _in(docs, "OnePasswordItem", "factory", secret)
