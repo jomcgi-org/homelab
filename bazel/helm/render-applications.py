@@ -84,10 +84,6 @@ def commands(root, src, refs, spec, name, helm, kustomize, yq):
         if json.loads(digest) == "":
             # Packaging stamps this digest. Use a preview value below Argo overrides.
             cmd.extend(["--values", "/dev/stdin"])
-    if "chart" in src and not values:
-        deploy_values = directory.parent / "deploy" / "values.yaml"
-        if deploy_values.is_file():
-            cmd.extend(["--values", local_path(root, deploy_values)])
     for value in values:
         first, _, rest = value.partition("/")
         if first.startswith("$") and first not in refs:

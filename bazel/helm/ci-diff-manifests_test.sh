@@ -64,13 +64,26 @@ spec:
     - {chart: registry, repoURL: ghcr.io/jomcgi/homelab/charts}
   destination: {namespace: test}
 EOF
+cat >"$root/projects/registry/deploy/application-declared.yaml" <<'EOF'
+kind: Application
+metadata: {name: declared}
+spec:
+  sources:
+    - chart: registry
+      repoURL: ghcr.io/jomcgi/homelab/charts
+      helm:
+        valueFiles: [$values/projects/registry/deploy/values.yaml]
+    - {repoURL: https://github.com/jomcgi-org/homelab.git, targetRevision: HEAD, ref: values}
+  destination: {namespace: test}
+EOF
 render_tree "$root" "$PR_RENDER_DIR" >"$root/log" 2>&1
-grep -F '4 rendered, 1 skipped' "$root/log"
+grep -F '5 rendered, 1 skipped' "$root/log"
 grep -F 'SKIP unsupported' "$root/log"
 if grep -F 'Chart.yaml file is missing' "$root/log"; then exit 1; fi
-grep -F 'deploy-fixture' "$PR_RENDER_DIR/registry.yaml"
+grep -Fx 'metadata: {name: deploy-fixture}' "$PR_RENDER_DIR/declared.yaml"
+grep -Fx 'metadata: {name: fixture}' "$PR_RENDER_DIR/registry.yaml"
 grep -Fx 'ghcr.io/jomcgi/homelab/charts/registry@1.2.3' "$PR_RENDER_DIR/registry.pins"
-grep -F 'fixture' "$PR_RENDER_DIR/mixed.yaml"
+grep -Fx 'metadata: {name: fixture}' "$PR_RENDER_DIR/mixed.yaml"
 grep -F 'SKIP mixed source (external source)' "$root/log"
 grep -F 'fixture' "$PR_RENDER_DIR/helm.yaml"
 if (check_duplicate_envs) >"$root/guard"; then exit 1; fi
