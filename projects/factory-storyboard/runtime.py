@@ -365,8 +365,9 @@ def main():
         return
     s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
     now = datetime.now(timezone.utc)
+    accepted = None
     if url := os.environ.get("STORYBOARD_AGENT_URL"):
-        narrative.refresh(
+        accepted = narrative.refresh(
             s3,
             os.environ["BUCKET"],
             now,
@@ -380,6 +381,9 @@ def main():
         now,
         *docs,
     )
+
+    if accepted:
+        narrative.record_publication(s3, os.environ["BUCKET"], accepted)
 
 
 if __name__ == "__main__":

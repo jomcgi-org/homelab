@@ -600,8 +600,12 @@ def test_generated_prose_survives_invalid_update(bad):
         )
         goals = {"home": dict(chapter=[])}
         now = FINISHED + timedelta(hours=hours)
-        runtime.narrative.refresh(store, "bucket", now, story, goals, response)
+        accepted = runtime.narrative.refresh(
+            store, "bucket", now, story, goals, response
+        )
         runtime.publish(store, "bucket", now, story, goals, {}, {}, scan=no_secrets)
+        if accepted:
+            runtime.narrative.record_publication(store, "bucket", accepted)
         manifest = json.loads(store.data["manifest.json"])
         assert manifest["generatedAt"] == now.isoformat(timespec="seconds").replace(
             "+00:00", "Z"
@@ -620,3 +624,42 @@ def test_generated_prose_survives_invalid_update(bad):
     cycle(1, 1, lambda facts: pytest.fail("called with unchanged input"))
     cycle(2, 2, lambda facts: dict(answer, chapters={"home": [bad]}))
     cycle(3, None, lambda facts: dict(answer, headline="Invalid 3"))
+    cycle(3.5, None, lambda facts: pytest.fail("retried before cooldown"))
+    answer["headline"] = "Delivery resumed"
+    cycle(4, None, lambda facts: answer)
+    cycle(5, None, lambda facts: pytest.fail("retried published facts"))
+
+
+@pytest.mark.parametrize("source", ["message", "status", "history", "artifacts"])
+def test_completed_answer_envelope(source, monkeypatch):
+    from io import BytesIO
+
+    message = {
+        "role": "ROLE_AGENT",
+        "parts": [{"text": '{"headline":'}, {"text": '"Ready"}'}],
+    }
+    task = {
+        "status": {"state": "TASK_STATE_COMPLETED"},
+        "artifacts": [{"parts": [{"text": "invalid"}]}],
+    }
+    result = {"task": task}
+    if source == "message":
+        result = {"message": message}
+    elif source == "status":
+        task["status"]["message"] = message
+    elif source == "history":
+        task["history"] = [
+            message,
+            {"role": "ROLE_USER", "parts": [{"text": "invalid"}]},
+        ]
+    else:
+        task["artifacts"] = [message]
+    monkeypatch.setattr(Path, "read_text", lambda self: "fixture")
+    monkeypatch.setattr(
+        runtime.narrative,
+        "urlopen",
+        lambda req, timeout: BytesIO(json.dumps({"result": result}).encode()),
+    )
+    assert runtime.narrative.invoke("https://example.test", {}, "attempt") == {
+        "headline": "Ready"
+    }
