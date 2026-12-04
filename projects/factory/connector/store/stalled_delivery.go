@@ -65,7 +65,7 @@ func (s *Store) StalledDeliveries(ctx context.Context, q StalledDeliveryQuery) (
    ORDER BY created_at DESC, id ASC LIMIT 1) r ON true
  WHERE b.itsaplan_project = $1 AND w.state = 'review' AND p.state = 'open'
  AND r.state = 'closed' AND r.round_head_sha = p.head_sha AND r.updated_at < $2
- AND w.review_rounds < $3 + w.granted_rounds AND w.rebase_rounds < $4
+ AND w.review_rounds + w.idle_unused_rounds < $3 + w.granted_rounds AND w.rebase_rounds < $4
  AND NOT EXISTS (SELECT FROM run o WHERE o.work_item_id = w.id AND o.state <> 'closed')
  ORDER BY r.updated_at, w.id LIMIT $5`, q.Project, before, q.MaxReviewRounds, q.MaxRebaseRounds, q.Limit)
 	if err != nil {

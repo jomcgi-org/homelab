@@ -243,14 +243,13 @@ bounded per work item (`maxReviewRounds`, default 3); past the bound events
 are `round_limit` ([review cap](review-cap.md)). Events are read only while
 the work item is in review, not while a turn runs.
 
-A review round is a connector-initiated continuation, not an itsaplan
-mention-run: itsaplan v1.10.0 starts no run for an agent's comment.
-The round is a connector run (negative id, message IDs
-`factory-review/<n>/<decision>`) that dispatch sends like any other
-continuation in the mapped session, with no lease, transcript or result in
-itsaplan; its record lives in the connector database and on the issue. A round
-waits for a slot of its agent key's concurrency. A failed round returns the
-work item to review. An [idle round](idle-rounds.md) repeats up to twice.
+A review round is a connector run with a negative ID and message IDs `factory-review/<n>/<decision>`.
+It waits for an agent concurrency slot and normally continues the mapped session. Itsaplan v1.10.0
+starts no run for an agent comment. The connector database and issue retain the round record.
+A failed round returns the work item to review. If a review round closes on the same blocked head
+with budget left and `idleRetry` enabled (the default), the connector starts one fresh session with the same feedback and a fixed notice.
+It counts against `maxReviewRounds`. A second idle review retires unused budget for that PR head. A replacement head can spend the remaining rounds. Once checks settle, a blocked idle head can reach the cap outcome even when only required CI fails.
+Only rounds actually started qualify the PR for finding deferral. Hold labels, human-gate-only checks and stops block the follow-up. Activation follow-ups can close without a push and are exempt.
 
 ## Conflicts and size limits
 
