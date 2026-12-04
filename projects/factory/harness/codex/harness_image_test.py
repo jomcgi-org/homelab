@@ -9,7 +9,9 @@ import socket
 import subprocess
 import tarfile
 import tempfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 import yaml
 
@@ -125,8 +127,8 @@ def test_explorer_image_and_offload_sandbox(tmp_path: Path) -> None:
         layer.extractall(tmp_path, filter="data")
     checkout = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", checkout], check=True)
-    # Exercise the installed launcher twice, substituting a probe for Pi on
-    # the second invocation so no model endpoint or credential is needed.
+    # Run the pinned agent against a local streaming endpoint, then probe
+    # the environment and mounts at the same executable boundary.
     script = """
 set -eu
 mount --make-rprivate /
@@ -140,20 +142,16 @@ unset FACTORY_EXPLORER_URL
 status=0
 /usr/local/bin/offload question || status=$?
 test "$status" = 2
-export FACTORY_EXPLORER_URL=https://relay.test/v1
+export FACTORY_EXPLORER_URL=http://127.0.0.1:RELAY_PORT/v1
 export CREDENTIAL_CANARY=private
-mv /usr/local/bin/pi /usr/local/bin/pi-launcher
-printf '#!/bin/sh\nexec /usr/local/bin/pi-launcher --version\n' > /usr/local/bin/pi
-chmod +x /usr/local/bin/pi
-test "$(/usr/local/bin/offload question)" = 0.62.0
-mv /usr/local/bin/pi-launcher /usr/local/bin/pi
+test "$(/usr/local/bin/offload question)" = relay-ok
 cat > /opt/pi/pi <<'PROBE'
 #!/bin/sh
 set -eu
 env | cut -d= -f1 | sort > /tmp/vars
 # sh can initialize PWD, SHLVL and _ after exec.
 test -z "$(grep -Ev '^(FACTORY_EXPLORER_URL|HOME|PATH|PWD|SHLVL|_)$' /tmp/vars)"
-test "$FACTORY_EXPLORER_URL" = https://relay.test/v1
+test "$FACTORY_EXPLORER_URL" = http://127.0.0.1:RELAY_PORT/v1
 test -z "${LD_LIBRARY_PATH+x}"
 test "$HOME" = /home/pi
 if /bin/bash -c "echo probe >/dev/tcp/127.0.0.1/CODER_PORT"; then exit 1; fi
@@ -164,10 +162,35 @@ PROBE
 test "$(/usr/local/bin/offload question)" = probe-ok
 test ! -e probe
 """
-    with socket.socket() as listener:
+
+    class Relay(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path != "/v1/chat/completions" or body["model"] != "explorer":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for delta, finish in [
+                ({"role": "assistant", "content": "relay-ok"}, None),
+                ({}, "stop"),
+            ]:
+                chunk = {
+                    "id": "test",
+                    "model": "explorer",
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                }
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    with HTTPServer(("127.0.0.1", 0), Relay) as relay, socket.socket() as listener:
+        Thread(target=relay.serve_forever, daemon=True).start()
+        script = script.replace("RELAY_PORT", str(relay.server_port))
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         script = script.replace("CODER_PORT", str(listener.getsockname()[1]))
         subprocess.run(
             ["unshare", "-Urm", "sh", "-c", script, "sh", str(tmp_path)], check=True
         )
+        relay.shutdown()

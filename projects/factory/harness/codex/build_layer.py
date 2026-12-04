@@ -9,7 +9,9 @@ import tempfile
 from pathlib import Path
 
 
-def build(output, release, ubuntu, bwrap, libcap, musl, launcher, offload, patchelf):
+def build(
+    output, release, ubuntu, bwrap, libcap, musl, launcher, offload, relay, patchelf
+):
     layout = Path(ubuntu)
 
     def blob(entry):
@@ -79,6 +81,7 @@ def build(output, release, ubuntu, bwrap, libcap, musl, launcher, offload, patch
         ]:
             with tarfile.open(archive_path, ignore_zeros=True) as archive:
                 add(target, archive.extractfile(source).read())
+        add("opt/explorer/relay", Path(relay).read_bytes())
         add("usr/local/bin/pi", Path(launcher).read_bytes())
         add("usr/local/bin/offload", Path(offload).read_bytes())
 
