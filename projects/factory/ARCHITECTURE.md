@@ -566,18 +566,35 @@ credential with the OAuth beta flag. API-key mode reads the mounted key for
 each permitted request, sends it in `x-api-key`, and omits Authorization and
 the OAuth beta flag. Only the broker mounts the upstream credential.
 
-The relay, API-key mode and advance key provisioning default to off. With the
-1Password Operator installed, supply the item reference through private deployment
-values at `broker.claude.apiKeyItemPath`. Set `broker.claude.provisionApiKey=true` to sync the Secret while
-still using OAuth. Check for a nonempty field without printing its value:
+The relay, API-key mode and advance provisioning default to off. The
+software-factory Application in `deploy/application.yaml` currently loads
+only public deployment values. Before provisioning, the delivery owner must
+install the 1Password Operator, confirm the item has a nonempty `api-key`
+field, and deploy a chart and broker image that support API-key mode.
+
+Commit a Helm values file containing `broker.claude.apiKeyItemPath` to a
+private Git repository. Keep the API key itself in 1Password. Give Argo CD
+read access to that repository and allow its URL in the Application's project.
+In `deploy/application.yaml`, add a Git entry to `spec.sources` with the
+private repository's `repoURL`, its reviewed `targetRevision`, and
+`ref: privateValues`. Append `$privateValues/factory/claude.yaml` to the
+chart source's `helm.valueFiles` after the public values file, using the path
+of the committed file relative to the private repository root. Sync with both
+new switches off and verify Argo CD resolves both sources.
+
+With the relay enabled in OAuth mode, set `broker.claude.provisionApiKey=true`
+and sync. This adds the API-key OnePasswordItem alongside the OAuth item.
+Check for a nonempty field without printing its value:
 
 ```sh
 kubectl -n factory get secret factory-anthropic-api -o go-template='{{if index .data "api-key"}}ready{{end}}'
 ```
 
 After this prints `ready` and the deployed broker supports API-key mode, set
-`broker.claude.apiKeyMode=true` with the relay enabled. Check the broker
-rollout and an allowlisted actor request. To revert, set API-key mode to false
+`broker.claude.apiKeyMode=true` with the relay enabled. The desired manifests switch the broker
+configuration and credential mount and remove the OAuth OnePasswordItem. Verify
+the Application is Synced and Healthy, the broker runs the expected image,
+and an allowlisted actor completes a Claude request. To revert, set API-key mode to false
 with the OAuth item available. This removes the API key mount. Keeping
 `provisionApiKey` enabled retains the API key's OnePasswordItem.
 
