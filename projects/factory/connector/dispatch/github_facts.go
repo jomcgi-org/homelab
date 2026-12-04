@@ -2,7 +2,10 @@ package dispatch
 
 import (
 	"context"
+	"database/sql"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 // githubFactBatch bounds the facts one tick reads; the rest wait a tick.
@@ -22,7 +25,12 @@ func (e *Engine) wakeFromGitHubFacts(ctx context.Context) error {
 	}
 	now := e.cfg.Now()
 	for range 4 {
-		w, err := e.st.WakeScopedGitHubFacts(ctx, now, e.cfg.ReviewPoll, min(githubFactGap, e.cfg.ReviewPoll), githubFactBatch, e.cfg.GitHubWakeRepositories, e.cfg.GitHubFacts, githubReconcileInterval)
+		var w store.GitHubFactsWoken
+		err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			var err error
+			w, err = store.WakeScopedGitHubFacts(ctx, tx, now, e.cfg.ReviewPoll, min(githubFactGap, e.cfg.ReviewPoll), githubFactBatch, e.cfg.GitHubWakeRepositories, e.cfg.GitHubFacts, githubReconcileInterval)
+			return err
+		})
 		if err != nil {
 			return err
 		}

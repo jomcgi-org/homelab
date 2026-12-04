@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 )
@@ -37,20 +38,21 @@ func (w GitHubFactsWoken) More() bool { return w.more }
 // GitHub and applies the existing gates. The checkpoint moves in the same
 // transaction, so a crash replays the batch, which is idempotent.
 func (s *Store) WakeFromGitHubFacts(ctx context.Context, now time.Time, reviewPoll, gap time.Duration, limit int) (GitHubFactsWoken, error) {
-	return s.WakeScopedGitHubFacts(ctx, now, reviewPoll, gap, limit, nil, true, reviewPoll)
+	var w GitHubFactsWoken
+	err := s.Tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		w, err = WakeScopedGitHubFacts(ctx, tx, now, reviewPoll, gap, limit, nil, true, reviewPoll)
+		return err
+	})
+	return w, err
 }
 
-func (s *Store) WakeScopedGitHubFacts(ctx context.Context, now time.Time, reviewPoll, gap time.Duration, limit int, repos map[string]int64, legacy bool, reconcile time.Duration) (GitHubFactsWoken, error) {
+func WakeScopedGitHubFacts(ctx context.Context, tx *sql.Tx, now time.Time, reviewPoll, gap time.Duration, limit int, repos map[string]int64, legacy bool, reconcile time.Duration) (GitHubFactsWoken, error) {
 	bindings, err := json.Marshal(repos)
 	if err != nil {
 		return GitHubFactsWoken{}, err
 	}
 	var w GitHubFactsWoken
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return w, err
-	}
-	defer tx.Rollback()
 	var cp int64
 	if err := tx.QueryRowContext(ctx, `SELECT change_version FROM github_consumer_checkpoint
 		WHERE consumer = 'connector' FOR UPDATE`).Scan(&cp); err != nil {
@@ -118,5 +120,5 @@ func (s *Store) WakeScopedGitHubFacts(ctx context.Context, now time.Time, review
 			return w, err
 		}
 	}
-	return w, tx.Commit()
+	return w, nil
 }

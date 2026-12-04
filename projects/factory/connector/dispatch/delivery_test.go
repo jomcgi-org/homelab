@@ -5117,7 +5117,15 @@ func TestGitHubWakeAndRestart(t *testing.T) {
 			if mode == "restart" {
 				v.e.Release()
 				fact(3)
+				old := v.e
 				v.e = v.engine("writer-b")
+				if err := old.WakeGitHub(v.ctx); !errors.Is(err, store.ErrNotWriter) {
+					t.Fatalf("old writer wake = %v", err)
+				}
+				var checkpoint int64
+				if err := v.st.DB.QueryRowContext(v.ctx, "SELECT change_version FROM github_consumer_checkpoint WHERE consumer = 'connector'").Scan(&checkpoint); err != nil || checkpoint != 1 {
+					t.Fatalf("checkpoint after stale wake = %d, want 1 (err %v)", checkpoint, err)
+				}
 				v.tick(v.e)
 			} else {
 				fact(3)
@@ -5165,5 +5173,24 @@ func TestGitHubWakeQueuedCancellation(t *testing.T) {
 	v.poll()
 	if v.gh.queued(1) || v.work(101).State != store.WorkStopped {
 		t.Fatal("queued cancellation missed the configured review poll")
+	}
+}
+
+func TestScopedUnknownMergeabilityRetry(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.GitHubWakeRepositories = map[string]int64{"homelab": 42}
+	v.cfg.ReviewPoll = 2 * time.Minute
+	v.e.Release()
+	v.e = v.engine("writer-a")
+	v.delivered()
+	v.gh.green("sha-1")
+	v.gh.mergeability(1, "UNKNOWN")
+	v.clk.Advance(10 * time.Minute)
+	v.tick(v.e)
+	v.gh.conflict(1)
+	v.clk.Advance(15 * time.Second)
+	v.tick(v.e)
+	if len(v.rounds()) != 1 {
+		t.Fatal("scoped retry missed the 15-second mergeability deadline")
 	}
 }
