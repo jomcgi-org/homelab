@@ -1152,12 +1152,9 @@ githubReceiver:
   repositoryIds: [847803371]
   webhookItem: factory-github-webhook
 
-# The scheduled TLA+ check of main (HOME-1382). Until it is validated live,
-# the hourly check runs every 10 minutes (it skips a checked commit), the
-# daily check runs hourly and each run files one seeded failure. A
-# follow-up PR returns the defaults.
+# The scheduled TLA+ check of main (HOME-1382), on the chart's schedules:
+# hourly at :07 for a new commit, daily at 02:37 with the large bounds.
+# Validated live on 2026-12-04: hourly 1.03M states at 1.5 GB, daily
+# 26.8M states at 5.3 GB.
 tlaChecks:
   enabled: true
-  hourly: "*/10 * * * *"
-  daily: "37 * * * *"
-  seedFailure: live-validation
