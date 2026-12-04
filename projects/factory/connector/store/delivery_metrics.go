@@ -517,10 +517,8 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 // Sweep half-open occupancy and hold intervals per pool.
 func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *MetricsWindow, from, to time.Time) error {
 	rows, err := s.DB.QueryContext(ctx, `WITH intervals AS (
- SELECT '' AS reason,unnest(range_agg(tstzrange(greatest(first_sent_at,$2),least(coalesce(finished_at,$3),$3),'[)'))) AS span
- FROM delivery_attempt a JOIN run r ON r.id=a.run_id
- WHERE r.agent_key=$1 AND first_sent_at<$3 AND coalesce(finished_at,$3)>$2
- GROUP BY a.run_id
+ SELECT '' AS reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)') AS span
+ FROM coder_slot_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
  UNION ALL
  SELECT reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)')
  FROM admission_hold_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
