@@ -328,6 +328,20 @@ three days) takes about 0.9 ms, the widest (100 km, seven days, five options
 each) about 5 ms and a ten-item check about 2 ms. A plan ranks walks on their
 verdict alone and builds the full answer only for the ones it returns.
 
+The walk-name fallback keeps the existing ten-item `BenchmarkCheck` workload
+on the prefix-match path. Five alternating runs on the same i5-12500T host
+(linux/amd64, Go 1.26.11, CGO disabled, GOMAXPROCS=2) gave these times:
+
+| Revision | ns/op in run order | Median ns/op |
+| --- | --- | ---: |
+| Merge base `86cd2ac471c1` | 2132109, 2701573, 3897495, 2374543, 2504723 | 2504723 |
+| Fallback `cb53adf059ba` | 2721069, 3387495, 2178555, 2337286, 2348874 | 2348874 |
+
+The median fell by 6.2%. To reproduce, build the package test binary at
+each revision with `CGO_ENABLED=0 go test -c ./projects/scotland-connector/internal/connector`.
+Alternate running each binary five times with
+`GOMAXPROCS=2 ./connector.test -test.run='^$' -test.bench='^BenchmarkCheck$' -test.benchtime=1s`.
+
 **Why.** Reading Postgres would put a database credential and an egress path
 to CNPG in the namespace that takes public traffic, and make the database's
 load a function of the replica count. The existing snapshots change every three
