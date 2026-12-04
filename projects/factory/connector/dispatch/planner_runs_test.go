@@ -1081,3 +1081,32 @@ func TestPlannerToolLessonsAreQueuedAndProposalsStillParse(t *testing.T) {
 		}
 	}
 }
+
+func TestPlannerConversationAppliesContinuationAction(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Conversation = true
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
+	v.its.lease = time.Hour
+	v.e = v.engine("conversation-actions")
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, Priority: priority("low")}
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.endPlannerTask(kagent.StateCompleted, `"Plan for review"`)
+	v.tick(v.e)
+	if ok, err := v.e.ReplyPlannerRun(v.ctx, "itsaplan-901", "event-901", "Proceed"); err != nil || !ok {
+		t.Fatalf("accepted=%v err=%v", ok, err)
+	}
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	if len(sends) != 2 || !strings.Contains(sends[1].msg.Parts[0].Text, planner.ActionFormat) {
+		t.Fatal("continuation missing action format")
+	}
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"ready"}],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	if got := v.its.issues[1].Priority; got == nil || *got != "high" {
+		t.Fatal("continuation action did not raise HOME-1 priority")
+	}
+}
