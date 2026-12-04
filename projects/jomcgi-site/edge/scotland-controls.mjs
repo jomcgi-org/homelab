@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 
 // These zone phases execute before http_request_cache_settings.
 const host = '(http.host eq "scotland-mcp.jomcgi.dev")';
+const cacheGet =
+  '(http.host eq "scotland-mcp.jomcgi.dev" and http.request.method eq "GET")';
 const assistant = "(ip.src in {160.79.104.0/23 2607:6bc0::/48})";
 const limit = (ref, expression, characteristics, requests) => ({
   ref,
@@ -30,9 +32,14 @@ export const phases = {
     },
   ],
   http_ratelimit: [
-    limit("scotland_aggregate", host, [], 120),
-    limit("scotland_assistant", host + " and " + assistant, [], 12000),
-    limit("scotland_client", host + " and not " + assistant, ["ip.src"], 120),
+    limit("scotland_aggregate", cacheGet, [], 120),
+    limit("scotland_assistant", cacheGet + " and " + assistant, [], 12000),
+    limit(
+      "scotland_client",
+      cacheGet + " and not " + assistant,
+      ["ip.src"],
+      120,
+    ),
   ],
 };
 

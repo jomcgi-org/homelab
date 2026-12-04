@@ -713,8 +713,12 @@ test("the Job verifies warm-cache controls before any cache write", async () => 
   const aggregate = phases.http_ratelimit[0];
   assert.equal(
     aggregate.expression,
-    '(http.host eq "scotland-mcp.jomcgi.dev")',
+    '(http.host eq "scotland-mcp.jomcgi.dev" and http.request.method eq "GET")',
   );
+  // MCP POSTs must bypass every cache-path counter, including the shared 120/minute limit.
+  for (const rule of phases.http_ratelimit) {
+    assert.ok(rule.expression.startsWith(aggregate.expression));
+  }
   assert.deepEqual(aggregate.ratelimit.characteristics, ["cf.colo.id"]);
   assert.equal(aggregate.ratelimit.period, 60);
   assert.equal(aggregate.ratelimit.requests_per_period, 120);
