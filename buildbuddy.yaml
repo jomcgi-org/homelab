@@ -238,9 +238,9 @@ actions:
           fi
 
           # ---- 2. tests ---------------------------------------------------
-          # To run the stress check, open or update a PR from factory/HOME-1278
-          # with this workflow on its head. pr-checks then reports each pass count.
-          if [ "${GIT_BRANCH:-}" = "factory/HOME-1278" ]; then
+          # Run the stress check on pull requests that change the dispatch
+          # package. pr-checks then reports each pass count.
+          if [ "${GIT_PR_NUMBER:-0}" != "0" ] && ! git diff --quiet "$scan_base...HEAD" -- projects/factory/connector/dispatch; then
             bazel test --config=ci --test_sharding_strategy=disabled //projects/factory/connector/dispatch:dispatch_test \
               --test_arg='-test.run=^(TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
               --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
