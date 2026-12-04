@@ -33,7 +33,8 @@ stateDiagram-v2
     Coding --> Review: turn finishes and connector finds or opens PR
     Review --> Coding: revision round
     Review --> Queued: gate opens for current head
-    Queued --> Coding: queue ejection within round limit
+    Queued --> Queued: infrastructure removal, same head, at most 2
+    Queued --> Coding: queue removal within round limit
     Queued --> Merged: merge observed
     Waiting --> Stopped: delivery stopped
     Coding --> Stopped: delivery stopped
@@ -448,19 +449,15 @@ names and fixed failure states. Check links are built from the repository and
 numeric check ID; statuses link to the merge-group commit's checks page.
 CI-provided URLs, summaries and descriptions are omitted. If the queue entry
 disappeared before its commit was observed, the prompt says the evidence is
-unavailable. A conflicting ejection round asks the agent to rebase on
-`origin/<base>` and resolve. That review round consumes the head's conflict
-event. At the review cap the next poll handles the conflict against the
-separate rebase cap. HOME-460 traced premature `round_limit` events to
-`ejected` in [dispatch/delivery.go](dispatch/delivery.go). At the review cap
-it recorded `EventRoundLimit` even before GitHub reported a conflict. On the
-next poll, `reviewEvents` skipped the head's event ID at `SeenEvents`, before
-the rebase branch could set `limited` from `RebaseRounds >= MaxRebaseRounds`.
-For a CI infrastructure flake the agent can rebase and push the same change.
-The new head needs the usual checks and independent review.
+unavailable. The connector reads GitHub's removal reason first (HOME-1513,
+[model and table](specs/merge_queue/README.md)): an infrastructure removal
+re-queues the same green head at most twice; `merge_conflict` and
+`invalid_merge_commit` start a rebase round to one commit on the base. Each
+cap, and each idle round on a removed head, raises `FactoryMergeQueueNeedsPerson`.
+HOME-460: at the review cap a conflict is handled against the rebase cap.
 
 The ejection and round start commit together and are announced on the issue.
-An ejected head is never re-enqueued. A new head
+A barred head is never enqueued again. A new head
 returns to ordinary review without spending a round on the previous entry.
 Before starting a revision the connector reads the PR head's reviewer check
 for its human-gate marker, even when the synthetic commit was not observed,

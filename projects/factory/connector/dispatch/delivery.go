@@ -1491,6 +1491,11 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	}
 	if rebaseLimited {
 		e.m.RebaseRounds.WithLabelValues("limited").Inc()
+		// A conflicting head with no rebase round left cannot merge: the
+		// alert FactoryMergeQueueNeedsPerson hands it to a person (HOME-1513).
+		e.m.QueueParks.Inc()
+		e.log.WarnContext(ctx, "merge queue removal", "work_item", wi.ID, "pr", pr.Number, "head", d.HeadSHA,
+			"action", "rebase_limit", "needs_person", true)
 	}
 	if splitLimited {
 		e.m.SplitRounds.WithLabelValues("limited").Inc()
@@ -1789,6 +1794,13 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		return err
 	}
 	e.m.IdleRounds.Inc()
+	if d.HeadSHA == pr.EjectedHeadSHA || d.Mergeable == "CONFLICTING" {
+		// No later step acts on a removed or conflicting head: the alert
+		// FactoryMergeQueueNeedsPerson hands it to a person (HOME-1513).
+		e.m.QueueParks.Inc()
+		e.log.WarnContext(ctx, "merge queue removal", "work_item", wi.ID, "pr", pr.Number, "head", d.HeadSHA,
+			"action", "parked", "needs_person", true)
+	}
 	switch last.Trigger {
 	case "rebase":
 		e.m.RebaseRounds.WithLabelValues("idle").Inc()
@@ -2115,7 +2127,8 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	held := b.Review.held(d.Labels) != ""
 	var feedback string
 	var ciFailure bool
-	if !limited && !held {
+	// ciFailure also classifies the removal at the review cap.
+	if !held {
 		var err error
 		feedback, ciFailure, err = e.ejectionFeedback(ctx, b, pr, d)
 		if err != nil {
@@ -2172,17 +2185,53 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	case latest.HeadSHA != pr.EnqueuedHeadSHA:
 		return e.queueHeadChanged(ctx, pr)
 	}
+	held = held || b.Review.held(latest.Labels) != ""
+	// The removal reason decides the response (HOME-1513,
+	// specs/merge_queue/merge_queue.tla).
+	removal, err := e.queueRemoval(ctx, b, pr)
+	if err != nil {
+		return err
+	}
+	class := queueRemovalClass(removal.reason(), ciFailure)
+	requeues, err := e.requeueCount(ctx, pr)
+	if err != nil {
+		return err
+	}
+	if !held && class == removalInfra && requeues < queueRequeueCap {
+		done, err := e.requeueAfterRemoval(ctx, wi, b, pr, latest, removal, requeues)
+		if err != nil || done {
+			return err
+		}
+		// The head is no longer green: the removal bars it, as any other.
+	}
 	// Only the final read confirms the ejection; its root starts here.
 	ctx, _, finish := e.startQueueAction(ctx, wi, pr, latest, "ejection")
 	defer func() { finish(result) }()
-	held = held || b.Review.held(latest.Labels) != ""
+	rebuild := !held && (class == removalConflict || class == removalInvalid)
+	rebaseLeft := wi.RebaseRounds < b.Review.MaxRebaseRounds
+	action := queueActionReviewRound
 	var prompt string
-	if !limited && !held {
+	switch {
+	case held:
+		action = queueActionHeld
+	case rebuild && rebaseLeft:
+		action = queueActionRebaseRound
+		prompt = roundPrompt(&b.Review, wi, pr, latest,
+			[]*candidate{{text: feedback + "\n" + rebuildFeedback(b.BaseBranch, wi.Branch, removal.reason(), pr.EnqueuedHeadSHA) + "\n"}},
+			"Rebase", wi.RebaseRounds+1)
+	case rebuild:
+		action = queueActionCapped
+	case limited:
+		action = queueActionRoundLimit
+	default:
 		if latest.Mergeable == "CONFLICTING" {
 			feedback += "\n" + conflictFeedback(b.BaseBranch) + "\n"
 		}
 		prompt = roundPrompt(&b.Review, wi, pr, latest, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
 	}
+	// An infrastructure removal past the re-queue cap raises the alert too.
+	alert := action == queueActionCapped || action == queueActionRoundLimit ||
+		(!held && class == removalInfra)
 	head := pr.EnqueuedHeadSHA
 	var round *store.Run
 	var moved bool
@@ -2194,6 +2243,14 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		}
 		outcome := "The PR waits for a person."
 		switch {
+		case action == queueActionRebaseRound:
+			if round, err = e.startRebaseRound(ctx, tx, wi, b, pr, latest, prompt); err != nil {
+				return err
+			}
+			outcome = fmt.Sprintf("Rebase round %d of %d will rebuild the PR as one commit on %s in the mapped session.",
+				wi.RebaseRounds+1, b.Review.MaxRebaseRounds, b.BaseBranch)
+		case action == queueActionCapped:
+			outcome = "No rebase rounds remain, so the PR waits for a person."
 		case limited:
 			if err := e.reviewRoundLimit(ctx, tx, wi, b, pr); err != nil {
 				return err
@@ -2218,11 +2275,21 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 				return err
 			}
 		}
+		why := ""
+		if r := removal.reason(); r != "" {
+			why = fmt.Sprintf(" (%s)", r)
+		}
+		if requeues > 0 {
+			why += fmt.Sprintf(" after %d re-queues", requeues)
+		}
+		if alert {
+			outcome += " The factory alert FactoryMergeQueueNeedsPerson names this removal."
+		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/ejected/%d/%s", pr.ID, head), 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-				"PR #%d (%s) left the merge queue without merging at %s. "+
+				"PR #%d (%s) left the merge queue without merging at %s%s. "+
 					"The factory does not enqueue that head again. %s",
-				pr.Number, pr.URL, short(head), outcome)})
+				pr.Number, pr.URL, short(head), why, outcome)})
 	})
 	if errors.Is(err, store.ErrNotReview) {
 		return nil
@@ -2232,6 +2299,16 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	}
 	if moved {
 		e.m.MergeQueue.WithLabelValues("ejected").Inc()
+		if alert && action == queueActionReviewRound {
+			action = queueActionCapped // the re-queue cap, then a review round
+		}
+		e.m.QueueRemovals.WithLabelValues(removalReasonLabel(removal.reason()), action).Inc()
+		l := e.log.WarnContext
+		if !alert {
+			l = e.log.InfoContext
+		}
+		l(ctx, "merge queue removal", "work_item", wi.ID, "pr", pr.Number, "head", head,
+			"reason", removal.reason(), "class", class, "action", action, "requeues", requeues, "needs_person", alert)
 	}
 	if round == nil {
 		return nil

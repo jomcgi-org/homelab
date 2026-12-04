@@ -633,6 +633,40 @@ func TestPullRequestDetailAndEnqueue(t *testing.T) {
 	}
 }
 
+func TestMergeQueueRemoval(t *testing.T) {
+	var body string
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !strings.Contains(req.Query, "REMOVED_FROM_MERGE_QUEUE_EVENT") || req.Variables["number"] != float64(9276) ||
+			req.Variables["owner"] != "example-org" || req.Variables["name"] != "homelab" {
+			t.Errorf("query = %q, variables = %v", req.Query, req.Variables)
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	defer gh.Close()
+	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
+	ctx := context.Background()
+
+	body = `{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[
+		{"reason":"invalid_merge_commit","createdAt":"2026-12-04T05:02:49Z"}]}}}}}`
+	got, err := c.MergeQueueRemoval(ctx, "example-org/homelab", 9276)
+	if err != nil || got == nil || got.Reason != "invalid_merge_commit" || !got.At.Equal(time.Date(2026, 12, 4, 5, 2, 49, 0, time.UTC)) {
+		t.Fatalf("removal = %+v, %v", got, err)
+	}
+	body = `{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[]}}}}}`
+	if got, err := c.MergeQueueRemoval(ctx, "example-org/homelab", 9276); err != nil || got != nil {
+		t.Fatalf("no removal = %+v, %v", got, err)
+	}
+	body = `{"data":{"repository":{"pullRequest":null}}}`
+	if _, err := c.MergeQueueRemoval(ctx, "example-org/homelab", 9276); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing PR error = %v", err)
+	}
+}
+
 // slowBroker holds each mint until released, counting the mints.
 type slowBroker struct {
 	fakeBroker

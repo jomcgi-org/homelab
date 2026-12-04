@@ -92,5 +92,8 @@ filegroup(
         ["*.go"],
         exclude = ["*_test.go"],
     ),
-    visibility = ["//projects/factory/connector/specs:__pkg__"],
+    visibility = [
+        "//projects/factory/connector/specs:__pkg__",
+        "//projects/factory/connector/specs/merge_queue:__pkg__",
+    ],
 )

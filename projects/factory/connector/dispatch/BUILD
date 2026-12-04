@@ -24,6 +24,7 @@ go_library(
         "planner.go",
         "planner_runs.go",
         "provenance.go",
+        "queue_removal.go",
         "reconciliation.go",
         "recovery.go",
         "review_queue.go",
@@ -86,6 +87,7 @@ go_test(
         "planner_runs_test.go",
         "planner_test.go",
         "provenance_test.go",
+        "queue_replay_test.go",
         "reconciliation_test.go",
         "reconciliation_wire_test.go",
         "recovery_test.go",
@@ -142,5 +144,8 @@ filegroup(
         ["*.go"],
         exclude = ["*_test.go"],
     ),
-    visibility = ["//projects/factory/connector/specs:__pkg__"],
+    visibility = [
+        "//projects/factory/connector/specs:__pkg__",
+        "//projects/factory/connector/specs/merge_queue:__pkg__",
+    ],
 )

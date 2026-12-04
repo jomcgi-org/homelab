@@ -970,6 +970,55 @@ func (c *Client) DequeuePullRequest(ctx context.Context, repo, nodeID string) er
 	return c.graphql(ctx, repo, dequeueMutation, map[string]any{"id": nodeID}, &out)
 }
 
+// MergeQueueRemoval is a PR's latest RemovedFromMergeQueueEvent. GitHub
+// sets Reason to strings such as failed_checks, merge_conflict,
+// invalid_merge_commit, manual and merged.
+type MergeQueueRemoval struct {
+	Reason string
+	At     time.Time
+}
+
+const removalQuery = `query MergeQueueRemoval($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes { ... on RemovedFromMergeQueueEvent { reason createdAt } }
+      }
+    }
+  }
+}`
+
+// MergeQueueRemoval returns the PR's latest merge queue removal, or nil
+// when the queue never removed it.
+func (c *Client) MergeQueueRemoval(ctx context.Context, repo string, number int) (*MergeQueueRemoval, error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	var out struct {
+		Repository struct {
+			PullRequest *struct {
+				TimelineItems struct {
+					Nodes []struct {
+						Reason    string    `json:"reason"`
+						CreatedAt time.Time `json:"createdAt"`
+					} `json:"nodes"`
+				} `json:"timelineItems"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := c.graphql(ctx, repo, removalQuery, map[string]any{"owner": owner, "name": name, "number": number}, &out); err != nil {
+		return nil, err
+	}
+	pr := out.Repository.PullRequest
+	if pr == nil {
+		return nil, fmt.Errorf("%w: pull request %s#%d", ErrNotFound, repo, number)
+	}
+	nodes := pr.TimelineItems.Nodes
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	n := nodes[len(nodes)-1]
+	return &MergeQueueRemoval{Reason: n.Reason, At: n.CreatedAt}, nil
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s

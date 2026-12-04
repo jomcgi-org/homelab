@@ -78,6 +78,22 @@ GitHub credential. After you repair the cause, each parked PR still waits
 for a new commit or for feedback from a new source. Feedback from the same
 source on the same head does not act again.
 
+## FactoryMergeQueueNeedsPerson
+
+Find "merge queue removal" with `needs_person=true` in the connector log. It
+names the work item, PR, head, GitHub's removal reason and the action. The
+HOME issue has a comment for the same removal.
+
+- `action=capped` with `reason=failed_checks` or a timeout: the queue removed the
+  same green head 3 times. Read the merge-group checks on the PR. A shared
+  cause, such as a reviewer rate limit, can remove many PRs at once. After
+  you repair it, enqueue each head again by hand.
+- `action=round_limit` or `rebase_limit`: no round remains. Fix the branch,
+  or close the PR.
+- `action=parked`: a round pushed nothing on a removed or conflicting head.
+  A branch with a merge commit fails with `invalid_merge_commit`: rebuild it
+  as one commit on main and push with `--force-with-lease`.
+
 ## FactoryKagentSendRefused
 
 Find "kagent did not accept the send" in the connector log. The `run` field
