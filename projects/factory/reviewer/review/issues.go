@@ -27,7 +27,7 @@ type Itsaplan interface {
 	GetIssueByNumber(context.Context, string, int64) (*itsaplan.Issue, error)
 	FindIssue(context.Context, string) (*itsaplan.Issue, error)
 	IssueAuthor(context.Context, int64) (string, error)
-	IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error)
+	IssueTextAuthors(context.Context, *itsaplan.Issue, func(int) error) ([]string, error)
 	LinkedComment(context.Context, int64, int64) (*itsaplan.FeedItem, error)
 	RecentComments(context.Context, int64) ([]itsaplan.FeedItem, error)
 }
@@ -450,7 +450,7 @@ func (e *Engine) issueContext(ctx context.Context, b *Binding, pr github.PullReq
 				break
 			}
 			author, trusted := issueAccount(p, uid, b.TrustedItsaplanAuthors)
-			authors, textErr := e.cfg.Itsaplan.IssueTextAuthors(ctx, goal)
+			authors, textErr := e.cfg.Itsaplan.IssueTextAuthors(ctx, goal, nil)
 			if textErr != nil {
 				in.unread("author", "The issue's text history could not be read; no issue text was supplied. The service will retry.")
 				break
