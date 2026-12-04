@@ -1,3 +1,4 @@
+# invariant: PLAT-3
 {{- /*
 The authenticated edge: one Envoy proxy Deployment behind a ClusterIP Service.
 The cfgate tunnel route (tunnel-route.yaml) is the only way traffic reaches it
