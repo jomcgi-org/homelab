@@ -162,6 +162,11 @@ def test_packaged_render_matches_the_source_with_published_images(
             assert containers.pop("runbook-owner") == (
                 f"{owner['repository']}@{owner['digest']}"
             )
+        if service == "reviewer":
+            # The model-verifier sidecar runs the pinned review Harness
+            # image, not a published chart image (HOME-1384).
+            harness = containers.pop("model-verifier", None)
+            assert harness is None or "/reviewer/harness@sha256:" in harness
         (name,) = containers
         image = published[service][_IMAGES[service]]
         assert containers[name] == f"{image['repository']}@{image['digest']}"

@@ -344,7 +344,9 @@ def test_unchanged_tree_reuse_is_off_unless_set() -> None:
 
 
 def test_one_kept_identity_and_private_image() -> None:
-    docs = _render(["reviewer.image.digest=sha256:" + "c" * 64])
+    docs = _render(
+        ["reviewer.image.digest=sha256:" + "c" * 64, "reviewer.modelChecks=false"]
+    )
     deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
     assert deploy["spec"]["replicas"] == 1
     assert deploy["spec"]["strategy"] == {"type": "Recreate"}
@@ -943,7 +945,7 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
         r"ghcr\.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:[0-9a-f]{64}",
         deployed,
     )
-    empty = ["reviewer.harnessImage=", "repositories[0].harnessImage="]
+    empty = ["reviewer.harnessImage=", "reviewer.modelChecks=false", "repositories[0].harnessImage="]
     for docs in (_render(empty), _render(_TWO_REPOSITORIES + empty)):
         harnesses = [d for d in docs if d["kind"] == "Harness"]
         assert harnesses
@@ -981,7 +983,7 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
         }
 
     no_coder = ["repositories[0].harnessImage="]
-    assert prompts(_render(["reviewer.harnessImage="] + no_coder)) == {
+    assert prompts(_render(["reviewer.harnessImage=", "reviewer.modelChecks=false"] + no_coder)) == {
         "factory-r-homelab": False,
         "factory-r-homelab-review": False,
     }
@@ -1015,7 +1017,13 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
 def test_mandoline_prompt_rules_follow_review_image(repository: str) -> None:
     enabled = repository.endswith("/reviewer/harness")
     image = repository + "@sha256:" + "a" * 64 if repository else ""
-    docs = _render([f"reviewer.harnessImage={image}", "reviewer.mandolineCallBudget=3"])
+    docs = _render(
+        [
+            f"reviewer.harnessImage={image}",
+            "reviewer.mandolineCallBudget=3",
+            f"reviewer.modelChecks={str(bool(image)).lower()}",
+        ]
+    )
     rules = (
         "Start from the PR diff and ask one concrete question",
         "at most 3 factory-mandoline calls per review",
@@ -1090,7 +1098,7 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     docs = _render(
         _TWO_REPOSITORIES
         + [
-            "reviewer.harnessImage=",
+            "reviewer.harnessImage=", "reviewer.modelChecks=false",
             "repositories[0].harnessImage=" + image,
             "repositories[0].guardedPush=true",
             "pushGuard.enabled=true",
@@ -1809,7 +1817,7 @@ def test_codex_trial_stays_with_one_coding_binding() -> None:
         + [
             "repositories[0].codexCodeMode=true",
             "codexTrial.image.digest=sha256:" + "a" * 64,
-            "reviewer.harnessImage=",
+            "reviewer.harnessImage=", "reviewer.modelChecks=false",
             "repositories[0].harnessImage=",
         ]
     )
@@ -1949,7 +1957,8 @@ def test_arbiter_config_fails_closed(overrides: list[str], message: str) -> None
 
 
 def test_model_checks_require_opt_in() -> None:
-    assert "modelChecks" not in _config(_render(), "factory-reviewer")
+    off = _render(["reviewer.modelChecks=false"])
+    assert "modelChecks" not in _config(off, "factory-reviewer")
     enabled = _render(["reviewer.modelChecks=true"])
     assert _config(enabled, "factory-reviewer")["modelChecks"] is True
     containers = _in(enabled, "Deployment", "factory", "factory-reviewer")["spec"][
