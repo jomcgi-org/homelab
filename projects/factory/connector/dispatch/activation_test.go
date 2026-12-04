@@ -1491,6 +1491,7 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 		{"Verdict: obsolete", "obsolete"},
 		{"No observations", ""},
 		{"Verdict: verified\nVerdict: partial", ""},
+		{"Verdict: verified\nVerdict: unverified", ""},
 	} {
 		t.Run(tc.answer, func(t *testing.T) {
 			v := newDeliveryEnv(t)

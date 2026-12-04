@@ -323,14 +323,15 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if followup {
 			eligible := false
 			if a.ActivationVerdict == "verified" {
-				if err := e.guard(ctx); err != nil {
+				readKey := fmt.Sprintf("activation/verify/%d/%d", wi.ID, a.ID)
+				if err := e.BeginStatusRead(ctx, readKey+"/GetProject"); err != nil {
 					return nil, err
 				}
 				project, err := e.its.GetProject(ctx, b.ItsaplanProject)
 				if err != nil {
 					return nil, err
 				}
-				if err := e.guard(ctx); err != nil {
+				if err := e.BeginStatusRead(ctx, readKey+"/GetIssue"); err != nil {
 					return nil, err
 				}
 				issue, err := e.its.GetIssue(ctx, wi.IssueID)
