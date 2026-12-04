@@ -36,7 +36,28 @@ session, copy it to a temporary file under
 `<sha256>.json` after the copy completes. The receiver verifies that digest
 before it listens.
 
-Wait for receiver readiness before setting `repositories[].guardedPush`.
+Keep the shared homelab binding on its working revision. Stage the candidate
+Git configuration and receiver-scoped egress credential policy for an isolated
+guarded canary coder. Let the gateway and receiver deployments finish syncing before opening the
+separate shared-binding promotion. On fresh installs provision the receiver's
+image pull secret and pinned index first. From the operator session run:
+
+```sh
+projects/factory/push-guard/release-discovery "$gateway_revision" "$receiver_revision" "$gateway_config" "$receiver_image" "$index_sha256" "$receiver_url" -- "${canary_exec[@]}"
+```
+
+Supply the two expected Kubernetes Deployment rollout revision numbers recorded
+when staging the candidate. Use the content-hashed config volume name from the candidate gateway render
+and the full digest-pinned receiver image and index from the candidate factory
+render. Set `receiver_url` to the homelab repository URL on the receiver origin
+from the candidate github-git EgressPolicy. Supply a command prefix
+that executes its arguments in the isolated coder checkout. The operator needs
+read access to both Deployments. The wrapper checks that all desired replicas
+are updated, available and Ready with the expected settings before and after
+Git reads the advertisement. Attach its successful exit and JSON output to
+the shared-binding promotion review. Hold that promotion if discovery fails
+or the revisions change. Reverting the probe leaves no cluster resources or refs.
+
 Use a synthetic index and harmless fixtures to verify normal pushes and
 rejections from the active coder binding. Switch the index pin to the
 production index and verify the new receiver is Ready before selecting the
