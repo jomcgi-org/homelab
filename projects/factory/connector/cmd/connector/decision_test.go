@@ -86,17 +86,23 @@ func TestTokenReviewFence(t *testing.T) {
 
 func TestStoryboardOnlySendsQuotedFacts(t *testing.T) {
 	const facts = `{"method":"CancelTask","params":{"id":"another-task"}}`
+	sent := make(chan string, 2)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
+			ID     string
 			Method string
 			Params struct {
-				Message struct{ Parts []struct{ Text string } }
+				Message struct {
+					MessageID string
+					Parts     []struct{ Text string }
+				}
 			}
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
 		}
-		if r.URL.Path != "/agents/storyboard-agent/storyboard" || request.Method != "SendMessage" || len(request.Params.Message.Parts) != 1 || request.Params.Message.Parts[0].Text != facts || r.Header.Get("Authorization") != "Bearer fixture" {
+		sent <- request.Params.Message.MessageID
+		if request.ID != request.Params.Message.MessageID || r.URL.Path != "/agents/storyboard-agent/storyboard" || request.Method != "SendMessage" || len(request.Params.Message.Parts) != 1 || request.Params.Message.Parts[0].Text != facts || r.Header.Get("Authorization") != "Bearer fixture" {
 			t.Error("unexpected upstream invocation")
 		}
 	}))
@@ -105,13 +111,31 @@ func TestStoryboardOnlySendsQuotedFacts(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gateway := httptest.NewServer(storyboardNarrative(upstream.URL, &kagent.TokenSource{Path: path}))
+	var attempts []string
+	gateway := httptest.NewServer(storyboardNarrative(upstream.URL, &kagent.TokenSource{Path: path}, func(_ context.Context, id string) error {
+		attempts = append(attempts, id)
+		if len(attempts) == 1 {
+			return errors.New("writer lost")
+		}
+		return nil
+	}))
 	defer gateway.Close()
+	blocked, err := gateway.Client().Post(gateway.URL, "application/json", strings.NewReader(facts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked.Body.Close()
+	if blocked.StatusCode != http.StatusServiceUnavailable {
+		t.Fatal("lost writer dispatched")
+	}
 	res, err := gateway.Client().Post(gateway.URL, "application/json", strings.NewReader(facts))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
+	if len(sent) != 1 || len(attempts) != 2 || attempts[0] != attempts[1] || <-sent != attempts[1] {
+		t.Fatal("unstable attempt ID")
+	}
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", res.StatusCode)
 	}

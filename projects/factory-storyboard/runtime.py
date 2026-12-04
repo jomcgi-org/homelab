@@ -372,7 +372,7 @@ def main():
             now,
             docs[0],
             docs[1],
-            lambda facts: narrative.invoke(url, facts),
+            lambda facts: narrative.invoke(url, facts, now.isoformat()),
         )
     publish(
         s3,
