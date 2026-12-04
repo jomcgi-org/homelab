@@ -1568,6 +1568,9 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 				t.Fatalf("follow-up work done = %v", done)
 			}
 			if tc.verdict != "" && tc.verdict != "verified" {
+				if v.work(1001).State == store.WorkStopped {
+					t.Fatal("handoff stopped the follow-up work item")
+				}
 				child := v.its.issues[1001]
 				if child.AssigneeUserID != "joe-id" || child.DelegateUserID != nil {
 					t.Fatalf("handoff ownership = %+v", child)
