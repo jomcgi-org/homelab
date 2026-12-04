@@ -1141,6 +1141,39 @@ def test_alert_tickets_reject_an_outside_prometheus() -> None:
         _render(["connector.alertTickets.prometheusURL=http://prometheus.example.com"])
 
 
+def test_fix_verdicts_read_one_argo_application() -> None:
+    # HOME-1522: the deploy values turn fix verdicts on. The connector gets
+    # get on the factory's own Application and nothing else in argocd.
+    docs = _render()
+    assert _config(docs)["fixVerdicts"] == {
+        "chart": "projects/factory/chart",
+        "argoNamespace": "argocd",
+        "argoApplication": "software-factory",
+    }
+    role = _in(docs, "Role", "argocd", "factory-connector-fix-verdicts")
+    assert role["rules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["applications"],
+            "resourceNames": ["software-factory"],
+            "verbs": ["get"],
+        }
+    ]
+    binding = _in(docs, "RoleBinding", "argocd", "factory-connector-fix-verdicts")
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "namespace": _NS, "name": "factory-connector"}
+    ]
+    assert binding["roleRef"]["name"] == "factory-connector-fix-verdicts"
+
+
+def test_fix_verdicts_off_renders_nothing() -> None:
+    docs = _render(["connector.fixVerdicts.enabled=false"])
+    assert "fixVerdicts" not in _config(docs)
+    assert not [
+        d for d in docs if d["metadata"]["name"] == "factory-connector-fix-verdicts"
+    ]
+
+
 def test_recovery_auto_attest_reads_claims_from_prometheus() -> None:
     # HOME-1557: the connector attests conclusive fencing evidence itself.
     docs = _render(
@@ -1401,6 +1434,10 @@ def test_runbook_revert_permissions():
                 "factory-connector-decide",
             ):
                 # The decision API's TokenReview grant; pinned below.
+                continue
+            if (ref["kind"], ref["name"]) == ("Role", "factory-connector-fix-verdicts"):
+                # get on one Argo CD Application (HOME-1522); pinned in
+                # test_fix_verdicts_read_one_argo_application.
                 continue
             for rule in role["rules"]:
                 assert rule["apiGroups"] == [""]

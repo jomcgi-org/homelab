@@ -189,6 +189,15 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- $_ := set $config "alertTickets" (omit . "enabled") }}
 {{- end }}
 {{- end }}
+{{- /* Fix verdicts (HOME-1522): the Argo CD Application whose deployments verify a fix's rollout. */}}
+{{- $fv := $c.fixVerdicts | default dict }}
+{{- if $fv.enabled }}
+{{- $_ := set $config "fixVerdicts" (dict
+  "chart" (required "connector.fixVerdicts.chart is required" $fv.chart)
+  "argoNamespace" (required "connector.fixVerdicts.argoNamespace is required" $fv.argoNamespace)
+  "argoApplication" (required "connector.fixVerdicts.argoApplication is required" $fv.argoApplication)
+) }}
+{{- end }}
 {{- with $c.recoveryAutoAttest }}
 {{- if .enabled }}
 {{- $_ := set $config "recoveryAutoAttest" (omit . "enabled") }}
@@ -583,6 +592,40 @@ metadata:
 spec:
   itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "connector.triageDigestWebhook.item is required" $c.triageDigestWebhook.item) | quote }}
 {{- end }}
+{{- end }}
+{{- $fv := .Values.connector.fixVerdicts | default dict }}
+{{- if and .Values.connector.enabled $fv.enabled }}
+---
+# HOME-1522: the connector reads one Argo CD Application, the factory's own,
+# to verify a delivery-metrics fix's rollout. get on that name only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "factory.connectorName" . }}-fix-verdicts
+  namespace: {{ $fv.argoNamespace }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [{{ $fv.argoApplication | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "factory.connectorName" . }}-fix-verdicts
+  namespace: {{ $fv.argoNamespace }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "factory.connectorName" . }}-fix-verdicts
+subjects:
+  - kind: ServiceAccount
+    namespace: {{ .Values.broker.namespace }}
+    name: {{ include "factory.connectorName" . }}
 {{- end }}
 {{- if and .Values.connector.enabled .Values.broker.enabled }}
 ---

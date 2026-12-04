@@ -404,6 +404,7 @@ func run(log *slog.Logger) error {
 		PlannerSchedules:      cfg.File.PlannerSchedules,
 		PlannerTracked:        cfg.File.PlannerTracked,
 		Planner:               plannerRuntime(cfg.File.Planner),
+		FixVerdicts:           fixVerdicts(cfg.File.FixVerdicts),
 		AutoAttest:            autoAttest(cfg.File.RecoveryAutoAttest),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
@@ -435,6 +436,15 @@ func run(log *slog.Logger) error {
 	// messages. Unset, decisions stay pending.
 	if f := os.Getenv("FACTORY_CONNECTOR_JOE_ARCHIVE_URL_FILE"); f != "" {
 		eng.JoeMessages = &dispatch.ArchiveMessages{URLFile: f}
+	}
+	// Fix verdicts read the rollout from the factory's Argo CD Application
+	// (HOME-1522).
+	if fv := cfg.File.FixVerdicts; fv != nil {
+		releases, err := newArgoRelease(fv.ArgoNamespace, fv.ArgoApplication)
+		if err != nil {
+			return err
+		}
+		eng.Releases = releases
 	}
 	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
 	// The engine's poll loop is the only caller, so the map needs no lock.

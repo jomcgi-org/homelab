@@ -335,6 +335,9 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 	if e.plannerSchedule(r.Schedule).ReproGate {
 		prompt += " " + planner.ReproFormat
 	}
+	if e.plannerSchedule(r.Schedule).FixVerdicts {
+		prompt += " " + planner.MetricFormat
+	}
 	if ops := e.scheduleActions(r.Schedule); len(ops) > 0 && !r.SendStarted.Valid {
 		var raw []byte
 		if err := e.st.DB.QueryRowContext(ctx, "SELECT triage_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {

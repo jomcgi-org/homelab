@@ -3,6 +3,7 @@ package planner
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -44,6 +45,10 @@ type Schedule struct {
 	// ReproGate makes each proposal carry a verdict, and a confirmed bug its
 	// failing test and commit (HOME-1459). See ParseGated.
 	ReproGate bool `yaml:"reproGate,omitempty"`
+	// FixVerdicts makes each proposal name the delivery metric it should
+	// move and its cause. The connector then records the fix's baseline
+	// and its verdict after rollout (HOME-1522, ParseMetric).
+	FixVerdicts bool `yaml:"fixVerdicts,omitempty"`
 }
 
 // InputDeliveryMetrics is the delivery-metrics snapshot from the connector
@@ -174,6 +179,11 @@ func (s Schedule) Validate() error {
 		return fmt.Errorf("reproGate and actions cannot be combined")
 	case s.ReproGate && len(s.Instructions) > maxInstructionsBytes-maxVerdictBytes:
 		return fmt.Errorf("instructions must be at most %d bytes with reproGate", maxInstructionsBytes-maxVerdictBytes)
+	case s.FixVerdicts && (s.ReproGate || len(s.Actions) > 0):
+		return fmt.Errorf("fixVerdicts cannot be combined with reproGate or actions")
+	case s.FixVerdicts && !slices.Contains(s.Inputs, InputDeliveryMetrics):
+		// The planner reads past verdicts in the delivery-metrics input.
+		return fmt.Errorf("fixVerdicts needs the %s input", InputDeliveryMetrics)
 	}
 	seen := map[string]bool{}
 	for _, in := range s.Inputs {

@@ -33,6 +33,12 @@ func Versions() ([]string, error) {
 	return versions, nil
 }
 
+// Body returns the SQL of one embedded migration version.
+func Body(version string) (string, error) {
+	b, err := files.ReadFile(version + ".sql")
+	return string(b), err
+}
+
 // GrantReaders grants SELECT on the connector's tables, and by default on
 // later ones, to each factory_sql login that exists (HOME-1170), and returns
 // the number of grants it made. CloudNativePG may create the logins after

@@ -402,6 +402,10 @@ connector:
   # stays the reconcile (HOME-1096, Joe 2026-12-03: "webhook native for ALL
   # github interactions").
   githubStateWakeups: true
+  # A verdict for each delivery-metrics fix from its verified rollout
+  # (HOME-1522). The chart default names software-factory in argocd.
+  fixVerdicts:
+    enabled: true
   # task-agent claims up to 30 runs at once, two fewer than the coder pool's
   # maximum (agents.codex.autoscaling.maxReplicas, see there). It is the
   # only delegate. homelab-codex is retired (HOME-898) and drains: it claims
@@ -609,6 +613,9 @@ connector:
       maxDelegatedPerDay: 40
       cron: "35 1,5,7,11,13,17,19,23 * * *"
       inputs: [delivery-metrics]
+      # Each proposal names its metric and cause; the connector records the
+      # baseline and the verdict after rollout (HOME-1522).
+      fixVerdicts: true
       prompt: >-
         Find up to five repository changes that most improve the
         factory's delivery metrics: issue to merge time, review rounds per
@@ -616,6 +623,13 @@ connector:
         rate and time to deliver. The delivery-metrics input below compares
         last_7d with prior_7d and lists outliers by issue key and PR number.
         A null value or an unavailable entry has no data; it is not a zero.
+        Read fix_verdicts first: it lists the fixes this job filed, with
+        each fix's metric, state, before and after values and verdict. Do
+        not propose a fingerprint whose state is filed, merged or observing,
+        or whose verdict is accepted. Propose a rejected fingerprint again
+        only with a new cause that you prove, and say in the body why the
+        earlier fix did not move its metric. An inconclusive verdict is not
+        proof that a fix failed.
         Start from the largest change between the windows or the largest
         outlier group. Check the cause in git before you report it: find an
         outlier's commits on main with git log --grep for its issue key,
@@ -634,7 +648,9 @@ connector:
       instructions: >-
         Verify the cited cause and the metric it affects on the current code.
         Make the smallest change that removes the cause, validate it, and
-        state in the PR the metric that it should move.
+        state in the PR the metric that it should move. The connector
+        measures that metric for 72 hours from the verified rollout and
+        records the verdict on this issue.
     # The weekly Fable reliability job (HOME-1442, connector/fable.md) on the
     # Fable Agent. Its input is the week's reliability evidence, and the
     # repro gate needs a verdict on each proposal (HOME-1459). Its own caps:

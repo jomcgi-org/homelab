@@ -1,0 +1,115 @@
+spec = "fix_verdict.tla"
+
+[[anchor]]
+name = "File"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner.go"
+symbol = "Engine.preparePlannerResult"
+
+[[anchor]]
+name = "File"
+kind = "action"
+file = "projects/factory/connector/store/fix_verdicts.go"
+symbol = "FixAdmission.Admits"
+
+[[anchor]]
+name = "File"
+kind = "action"
+file = "projects/factory/connector/store/fix_verdicts.go"
+symbol = "FixAdmissions"
+
+[[anchor]]
+name = "File"
+kind = "action"
+file = "projects/factory/connector/store/fix_verdicts.go"
+symbol = "RecordFix"
+
+[[anchor]]
+name = "Merge"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.advanceFiledFix"
+
+[[anchor]]
+name = "Stop"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.advanceFiledFix"
+
+[[anchor]]
+name = "RevertBeforeRollout"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.verifyFixRollout"
+
+[[anchor]]
+name = "Verify"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.verifyFixRollout"
+
+[[anchor]]
+name = "Verify"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "firstFixDeployment"
+
+[[anchor]]
+name = "Extend"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.decideFix"
+
+[[anchor]]
+name = "Compute"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.decideFix"
+
+[[anchor]]
+name = "Compute"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.readFixFacts"
+
+[[anchor]]
+name = "Compute"
+kind = "action"
+file = "projects/factory/connector/planner/fixverdict.go"
+symbol = "ClassifyFix"
+
+[[anchor]]
+name = "Write"
+kind = "action"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.writeFixVerdict"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "firstFixDeployment"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "deploymentHolds"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.readFixFacts"
+
+[[anchor]]
+name = "A4"
+kind = "assumption"
+file = "projects/factory/connector/store/fix_verdicts.go"
+symbol = "Store.MeasureFix"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/fix_verdicts.go"
+symbol = "Engine.stepFixVerdicts"

@@ -46,7 +46,9 @@ flowchart TD
   issue key and PR number. The snapshot is at most 12 KiB, beside the 16 KiB
   prompt bound. A value with no data is null or listed in `unavailable`. The
   issue creation time is in itsaplan, so the window starts at the first coder
-  claim. Review counts match the public storyboard.
+  claim. Review counts match the public storyboard. It also lists
+  `fix_verdicts`: the fixes that the job filed and their verdicts
+  ([fix verdicts](fix-verdicts.md)).
   `reliability-evidence` (`store/reliability_evidence.go`) holds the last 7
   days for the [Fable job](fable.md): alert names with a ticket, stopped work
   items and failed attempts, open work older than 24 hours, work items

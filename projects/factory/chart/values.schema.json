@@ -1030,6 +1030,10 @@
                 "description": "Each proposal carries a verdict, and a confirmed bug its failing test and commit (HOME-1459).",
                 "type": "boolean"
               },
+              "fixVerdicts": {
+                "description": "Each proposal names the delivery metric it should move and its cause; the connector records the fix's verdict after rollout (HOME-1522).",
+                "type": "boolean"
+              },
               "ceiling": { "type": "string" },
               "minInterval": { "type": "string", "minLength": 1 },
               "cooldown": { "type": "string", "minLength": 1 },
@@ -1274,6 +1278,26 @@
             "window": { "type": "string", "minLength": 1 },
             "resolveAfter": { "type": "string", "minLength": 1 },
             "maxWrites": { "type": "integer", "minimum": 1, "maximum": 20 }
+          }
+        },
+        "fixVerdicts": {
+          "description": "Record a verdict for each delivery-metrics fix from its verified Argo CD rollout (HOME-1522).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "argoNamespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+            },
+            "argoApplication": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+            },
+            "chart": {
+              "type": "string",
+              "pattern": "^projects/[a-z0-9._/-]+/chart$"
+            }
           }
         },
         "recoveryAutoAttest": {
