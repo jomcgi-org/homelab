@@ -11,3 +11,14 @@ py_test(
     data = ["pre-receive"],
     deps = ["@pip//pytest"],
 )
+
+py_test(
+    name = "reachable_blobs_test",
+    srcs = ["reachable_blobs_test.py"],
+    args = ["$(rootpath reachable_blobs_test.py)"],
+    data = [
+        "guard_test.py",
+        "pre-receive",
+    ],
+    deps = ["@pip//pytest"],
+)

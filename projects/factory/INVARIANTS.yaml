@@ -145,8 +145,8 @@ invariants:
   statement: The private staging receiver checks new reachable blobs before accepting coder refs, including blobs removed at the tip.
   mechanism:
   - projects/factory/push-guard/pre-receive
-  test: //projects/factory/push-guard:guard_test
-  state: unproven
+  test: //projects/factory/push-guard:reachable_blobs_test
+  state: live
 - id: HOME-392-1
   statement: The INTSEC sync key can create issues only through the dedicated Semgrep finding route.
   mechanism:
