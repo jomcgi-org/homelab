@@ -7,13 +7,17 @@ metadata:
   name: argocd
   namespace: argocd
 spec:
-  endpointSelector: {}
+  endpointSelector:
+    matchExpressions:
+      - { key: app, operator: NotIn, values: [sync-healer] }
   ingress:
     - fromEndpoints:
-        - {}
+        - matchExpressions:
+            - { key: app, operator: NotIn, values: [sync-healer] }
   egress:
     - toEndpoints:
-        - {}
+        - matchExpressions:
+            - { key: app, operator: NotIn, values: [sync-healer] }
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:

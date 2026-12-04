@@ -155,7 +155,7 @@ After Argo CD reconciles the account, provision an API token for `sync-healer`
 in the `argocd` namespace Secret `sync-healer`, key `token`. Set the factory
 overlay's `healerImage` to the published healer image pinned by digest. Check
 `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds` before planting a
-stuck sync in a disposable test Application. Record its revision, the attempt
+stuck sync in the disposable default-project Application named `sync-healer-test`. Record its revision, the attempt
 counter, the recovered outcome, and its final sync and health status.
 
 Clearing `healerImage` stops the worker. A firing stuck alert then pages
@@ -168,3 +168,14 @@ admission policy accepts a healer operation only if the resolved revisions
 match the checked Application status and its resource version still matches
 the snapshot used for manifest inspection. A concurrent edit or branch
 advance can therefore consume an attempt without starting a sync.
+
+The factory enrolls `default/grafana` and `default/sync-healer-test` by exact
+name. Other stuck Applications escalate through ArgoCDHealFailed. Multi-source
+recovery stops before render or termination on Argo CD v3.3.18.
+
+Argo CD uses the same server identity for operator and healer termination.
+For these two Applications, the API accepts termination only when the active
+operation matches the Running status and the controller's reconciliation
+timestamp is at least one hour after the operation started. Check those
+fields if an operator termination is denied. The guard applies while the
+worker is disabled as well.

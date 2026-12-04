@@ -32,6 +32,20 @@ spec:
         object.operation.sync.revisions == oldObject.status.sync.revisions :
         object.operation.sync.revision == oldObject.status.sync.revision
       message: "Resolved target differs from the healer's reserved revision."
+    - expression: >-
+        object.spec.project == 'default' && request.name in ['grafana', 'sync-healer-test'] &&
+        (!has(object.operation.sync.prune) || !object.operation.sync.prune)
+      message: "Only non-pruning healer operations on enrolled Applications are permitted."
+    - expression: >-
+        !has(object.operation.sync.manifests) && !has(object.operation.sync.resources) &&
+        (!has(object.spec.sources) || size(object.spec.sources) == 0) &&
+        object.operation.sync.source == object.spec.source &&
+        has(object.operation.sync.syncStrategy.apply) && !has(object.operation.sync.syncStrategy.hook) &&
+        (!has(object.operation.sync.syncStrategy.apply.force) || !object.operation.sync.syncStrategy.apply.force) &&
+        (!has(object.operation.sync.syncOptions) || object.operation.sync.syncOptions.all(o,
+        o in ['CreateNamespace=true', 'RespectIgnoreDifferences=true', 'ServerSideApply=true', 'ApplyOutOfSyncOnly=true'])) &&
+        (!has(object.operation.retry) || !has(object.operation.retry.limit) || object.operation.retry.limit == 0)
+      message: "Healer operations require safe apply options and a bounded retry policy."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -41,4 +55,48 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
   policyName: argocd-sync-healer
+  validationActions: [Deny]
+
+---
+# Termination does not carry the local Argo CD caller to Kubernetes. Apply
+# this check to every argocd-server termination of an enrolled Application.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: argocd-healer-termination
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["UPDATE"]
+        resources: ["applications"]
+  matchConditions:
+    - name: server-termination
+      expression: >-
+        request.namespace == 'argocd' && request.name in ['grafana', 'sync-healer-test'] &&
+        oldObject.spec.project == 'default' &&
+        request.userInfo.username == 'system:serviceaccount:argocd:argocd-server' &&
+        has(oldObject.operation) && has(object.status.operationState) &&
+        object.status.operationState.phase == 'Terminating' &&
+        oldObject.status.operationState.phase != 'Terminating'
+  validations:
+    - expression: >-
+        oldObject.status.operationState.phase == 'Running' &&
+        oldObject.operation == oldObject.status.operationState.operation &&
+        object.operation == oldObject.operation && oldObject.spec == object.spec &&
+        timestamp(oldObject.status.reconciledAt) - timestamp(oldObject.status.operationState.startedAt) >= duration('1h')
+      message: "Termination requires the same Running operation observed for at least one hour."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: argocd-healer-termination
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  policyName: argocd-healer-termination
   validationActions: [Deny]

@@ -159,7 +159,8 @@ def test_healer_permissions(resources):
         if "sync-healer" in line
     }
     assert grants == {
-        ("p", "sync-healer", "applications", verb, "*/*", "allow")
+        ("p", "sync-healer", "applications", verb, f"default/{name}", "allow")
+        for name in ("grafana", "sync-healer-test")
         for verb in ("get", "sync")
     }
 
@@ -183,3 +184,31 @@ def test_healer_operation_admission_precedes_activation(resources):
     assert (
         "object.operation.sync.revision == oldObject.status.sync.revision" in checks[1]
     )
+
+
+def test_healer_operation_guards(resources):
+    policies = {
+        k[1]: v["spec"]
+        for k, v in resources.items()
+        if k[0] == "ValidatingAdmissionPolicy"
+    }
+    sync = " ".join(
+        rule["expression"] for rule in policies["argocd-sync-healer"]["validations"]
+    )
+    for guard in (
+        "!object.operation.sync.prune",
+        "!object.operation.sync.syncStrategy.apply.force",
+        "syncOptions.all",
+        "!has(object.operation.sync.manifests)",
+    ):
+        assert guard in sync
+    term = policies["argocd-healer-termination"]
+    binding = resources[
+        "ValidatingAdmissionPolicyBinding", "argocd-healer-termination"
+    ]["spec"]
+    assert term["failurePolicy"] == "Fail" and binding["validationActions"] == ["Deny"]
+    assert binding["policyName"] == "argocd-healer-termination"
+    check = term["validations"][0]["expression"]
+    assert "oldObject.operation == oldObject.status.operationState.operation" in check
+    assert "duration('1h')" in check
+    assert "phase == 'Running'" in check

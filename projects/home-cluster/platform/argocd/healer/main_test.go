@@ -74,35 +74,35 @@ func TestRevisionBudget(t *testing.T) {
 	}
 }
 
+func TestUnsafeManifest(t *testing.T) {
+	a := application{}
+	a.Metadata.ResourceVersion = "42"
+	a.Status.Sync.Revision = "abc"
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/manifests") {
+			t.Fatal(r.URL)
+		}
+		data, _ := json.Marshal(map[string][]string{"manifests": {`{"kind":"Job","metadata":{"annotations":{"argocd.argoproj.io/sync-options":"Replace=true,Force=true"}}}`}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := heal(api+"app", "abc", a, 2); err == nil {
+		t.Fatal("unsafe Job accepted")
+	}
+}
+
 func TestMultiSourcePreflight(t *testing.T) {
 	a := application{}
 	a.Metadata.ResourceVersion = "42"
 	a.Spec.Sources = make([]source, 2)
 	a.Status.Sync.Revisions = []string{"abc", "def"}
-	for _, option := range []string{"", "Replace=true,Force=true"} {
-		posted := false
-		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-			if r.Method == "POST" {
-				posted = true
-				var body struct {
-					Revisions       []string
-					SourcePositions []int
-				}
-				if json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body.Revisions, a.Status.Sync.Revisions) || !reflect.DeepEqual(body.SourcePositions, []int{1, 2}) {
-					t.Fatal(body)
-				}
-			} else if r.URL.RawQuery != "revisions=abc&revisions=def&sourcePositions=1&sourcePositions=2" {
-				t.Fatal(r.URL)
-			}
-			resource := `{"kind":"Job","metadata":{"annotations":{"argocd.argoproj.io/sync-options":"` + option + `"}}}`
-			data, _ := json.Marshal(map[string][]string{"manifests": {resource}})
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
-		})
-		defer func() { client.Transport = nil }()
-		err := heal(api+"app", a.revision(), a, 2)
-		if posted != (option == "") || (err == nil) != posted {
-			t.Fatal(option, err, posted)
-		}
+	client.Transport = transport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("multi-source request reached server")
+		return nil, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := heal(api+"app", a.revision(), a, 2); err == nil {
+		t.Fatal("multi-source render accepted")
 	}
 }
 

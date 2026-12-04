@@ -160,3 +160,17 @@ tests:
       - expr: 'count(ALERTS{alertname="ArgoCDHealFailed"}) or vector(0)'
         eval_time: 62m
         exp_samples: [{ labels: "{}", value: 1 }]
+
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_gave_up{name="grafana",job="sync-healer"}'
+        values: "0 1 0"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing"}'
+        eval_time: 1m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing",name="grafana",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing"}'
+        eval_time: 2m
+        exp_samples: []
