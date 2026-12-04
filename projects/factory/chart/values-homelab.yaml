@@ -341,6 +341,11 @@ repositories:
     # factory-observe's ci_log tool, with an actor JWT; the server admits
     # this atespace for ci_log only (HOME-566).
     ciLog: true
+    mcpServers:
+      - name: tracker
+        enabled: false
+        secret: homelab-codex-reader
+        tools: [get_issue, list_issue_activity]
 
 # The private Git push receiver for the homelab coder (HOME-651, HOME-804;
 # projects/factory/push-guard/README.md). The digest is the image CI
