@@ -3007,7 +3007,7 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 					"content":     lesson,
 					"document_id": doc,
 					"update_mode": "replace",
-					"tags":        []string{"issue:" + wi.IssueKey, "pr:" + doc},
+					"tags":        []string{"issue:" + wi.IssueKey, "pr:" + doc, "trust:merged"},
 				}
 				payload := map[string]any{"async": true, "items": []any{item}}
 				if err := e.st.Enqueue(ctx, tx, "retain", "retain/"+doc, 0, "", payload); err != nil {

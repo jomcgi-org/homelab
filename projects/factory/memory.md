@@ -8,8 +8,8 @@ retain. A final result may end with one lesson line of up to 5 lessons
 
 | Kind | From | Retained | Tags |
 |---|---|---|---|
-| `code` | coder (needs the pushed head) | after that head merges | `issue:`, `pr:` |
-| `tool-usage` | coder, planner, Fable | when the run ends | `kind:tool-usage`, `tool:`, `role:`, `subcommand:`, `issue:` or `schedule:` |
+| `code` | coder (needs the pushed head) | after that head merges | `issue:`, `pr:`, `trust:merged` |
+| `tool-usage` | coder, planner, Fable | when the run ends | `kind:tool-usage`, `tool:`, `role:`, `trust:checked`, `subcommand:`, `issue:` or `schedule:` |
 
 A tool lesson describes how a tool behaved, not the change, so it does not
 wait for a merge. The reviewer, Arbiter and INTSEC do not send lessons yet.

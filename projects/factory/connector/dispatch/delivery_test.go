@@ -5266,7 +5266,7 @@ func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
 		t.Fatalf("got %d retains", len(requests))
 	}
 	body := <-requests
-	for _, want := range []string{"issue:HL-7", "pr:" + v.cfg.Bindings[0].Owner + "/homelab#1", "Use the fixture clock."} {
+	for _, want := range []string{"issue:HL-7", "pr:" + v.cfg.Bindings[0].Owner + "/homelab#1", "trust:merged", "Use the fixture clock."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in %s", want, body)
 		}

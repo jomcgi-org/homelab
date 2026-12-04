@@ -134,13 +134,14 @@ func (f Field) CodeText() string {
 }
 
 // ToolRetain returns the Hindsight retain body for the tool-usage lessons,
-// or nil when there are none. docPrefix names the run, such as
+// or nil when there are none. Each is tagged trust:checked: the connector
+// checked it, but no merge did. docPrefix names the run, such as
 // "tool-usage/coder/HOME-12/a34"; each lesson gets docPrefix/<n>. role is a
 // telemetry role; extra tags are added as given.
 func (f Field) ToolRetain(docPrefix, role string, extra ...string) map[string]any {
 	var items []any
 	for i, x := range f.Of(ToolUsage) {
-		tags := []string{"kind:" + ToolUsage, "tool:" + x.Tool, "role:" + role}
+		tags := []string{"kind:" + ToolUsage, "tool:" + x.Tool, "role:" + role, "trust:checked"}
 		if x.Subcommand != "" {
 			tags = append(tags, "subcommand:"+x.Subcommand)
 		}
