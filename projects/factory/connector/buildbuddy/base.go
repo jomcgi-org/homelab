@@ -80,6 +80,12 @@ func Filter(ctx context.Context, f *Failures, files map[string]bool, read func(c
 		}
 		if definesTarget(file, data, name) {
 			out.Targets = append(out.Targets, id)
+			if outcome := f.TargetOutcomes[id]; outcome != "" {
+				if out.TargetOutcomes == nil {
+					out.TargetOutcomes = make(map[string]string)
+				}
+				out.TargetOutcomes[id] = outcome
+			}
 			packages[path.Dir(file)] = true
 		}
 	}
