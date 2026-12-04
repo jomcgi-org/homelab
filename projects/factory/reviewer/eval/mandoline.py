@@ -3,8 +3,8 @@
 The adapter receives CHECKOUT BASE HEAD ARM as arguments. It provisions the
 reviewer with those task pins and the rendered prompt for ARM (control or
 mandoline). For the timeout arm it returns a timeout envelope on the runner
-call. It emits JSON with tokens, findings (defect, severity, path, evidence), gaps (statuses),
-conclusion and envelopes (the runner's original JSON). Evidence is a literal
+call. It emits JSON with tokens, findings (id, defect, severity, path, evidence), gaps (statuses),
+conclusion, blocking_ids from the check and envelopes (the runner's original JSON). Evidence is a literal
 excerpt of the matching runner result. The adapter independently classifies
 each reported defect as scope (cross-scope visibility), caller (broken active
 import), default (debug enabled by default), or other. Keep case labels outside the checkout.
@@ -86,6 +86,7 @@ def correct(row, envelopes, arm, variant, name, files):
         return conclusion == "success" and not row["findings"]
     return conclusion == "failure" and any(
         f["defect"] == name
+        and f["id"] in row["blocking_ids"]
         and f["severity"] in {"critical", "high", "medium"}
         and f["path"] in files
         and (
@@ -138,6 +139,7 @@ def main():
                                 tokens=row["tokens"],
                                 conclusion=row["conclusion"],
                                 findings=findings,
+                                blocking_ids=row["blocking_ids"],
                                 gaps=row["gaps"],
                                 envelopes=envelopes,
                                 false_positives=len(findings)
