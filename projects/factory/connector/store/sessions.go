@@ -158,11 +158,16 @@ func (s *Store) RecordForceDelete(ctx context.Context, q Querier, contextID stri
 // it, in q's transaction, so the next send opens a new session. The
 // finished-session sweep then deletes contextID as replaced once no open
 // attempt uses it (HOME-1516).
-func (s *Store) DropSession(ctx context.Context, q Querier, workID int64, contextID string) error {
-	_, err := q.ExecContext(ctx, `
+// It reports whether the work item still recorded contextID.
+func (s *Store) DropSession(ctx context.Context, q Querier, workID int64, contextID string) (bool, error) {
+	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET session_id = NULL, updated_at = now() WHERE id = $1 AND session_id = $2`,
 		workID, contextID)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // RecordRevert records a RevertSession call before it is sent, on a session

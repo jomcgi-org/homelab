@@ -296,8 +296,8 @@ const notStartedWithin = time.Hour
 
 // replacementNote tells the agent in a fresh session why the previous one
 // ended. It is fixed text, so a resend stays identical.
-const replacementNote = "\n## Replacement session\nThe factory ended the previous turn because it showed no " +
-	"progress, and opened this session. Nothing from the previous session carries over: continue from this " +
+const replacementNote = "\n## Replacement session\nThe factory ended the previous session because it showed no " +
+	"progress or stopped accepting input, and opened this session. Nothing from the previous session carries over: continue from this " +
 	"context, the work branch and its pull request, if any.\n"
 
 // recordedBrief is the newest issue brief the work item's sends recorded,
