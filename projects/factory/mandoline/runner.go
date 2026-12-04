@@ -61,9 +61,17 @@ type Envelope struct {
 func Run(parent context.Context, workspace, tool string, audit bool, req Request) Envelope {
 	return runBounded(parent, runLimit, req, func(ctx context.Context) Envelope {
 		return run(ctx, workspace, tool, audit, req, func(ctx context.Context) (string, error) {
-			return readAssignedMain(ctx, taskPinURL)
+			return readAssignedMain(ctx, pinEndpoint(audit))
 		})
 	})
+}
+
+// Whole-tree analysis requires a route scoped to audit actors.
+func pinEndpoint(audit bool) string {
+	if audit {
+		return BrokerOrigin + "/v1/audit-analysis-pin"
+	}
+	return taskPinURL
 }
 
 func runBounded(parent context.Context, limit time.Duration, req Request, analyze func(context.Context) Envelope) Envelope {

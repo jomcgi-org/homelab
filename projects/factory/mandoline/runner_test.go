@@ -312,3 +312,37 @@ func TestBrokerOriginIsTheTaskPinOrigin(t *testing.T) {
 		t.Fatalf("origin %q", BrokerOrigin)
 	}
 }
+
+func TestAuditPinAfterMainAdvances(t *testing.T) {
+	if pinEndpoint(true) == pinEndpoint(false) || pinEndpoint(false) != taskPinURL {
+		t.Fatal("audit launcher must use a separate pin route")
+	}
+	_, root, assigned := checkout(t)
+	git(t, root, "commit", "--allow-empty", "-qm", "advanced main")
+	newMain := git(t, root, "rev-parse", "HEAD")
+	git(t, root, "update-ref", "refs/remotes/origin/main", newMain)
+	ctx := context.Background()
+	if _, err := verifyCheckout(ctx, root, assigned, true, Request{Commit: newMain}, nil); err == nil {
+		t.Fatal("audit accepted advanced main")
+	}
+	git(t, root, "checkout", "--detach", assigned)
+	if _, err := verifyCheckout(ctx, root, assigned, true, Request{Commit: assigned}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuditUnavailablePinProducesNoEvidence(t *testing.T) {
+	workspace, root, assigned := checkout(t)
+	if err := os.Rename(root, filepath.Join(workspace, "main")); err != nil {
+		t.Fatal(err)
+	}
+	for _, resolve := range []func(context.Context) (string, error){
+		func(context.Context) (string, error) { return "", os.ErrNotExist },
+		fixtureMain(strings.Repeat("a", 40)),
+	} {
+		got := run(context.Background(), workspace, "/unused", true, Request{Command: "audit", Commit: assigned}, resolve)
+		if got.Status != "error" || len(got.Result) != 0 || got.ToolDigest != "" {
+			t.Fatalf("unavailable audit pin produced evidence: %+v", got)
+		}
+	}
+}
