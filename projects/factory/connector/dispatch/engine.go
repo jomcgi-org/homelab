@@ -393,9 +393,8 @@ func (e *Engine) Acquire(ctx context.Context) (bool, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history(pools)
- SELECT $1::jsonb WHERE (SELECT pools FROM factory_private.coder_pool_history ORDER BY effective_at DESC LIMIT 1)
- IS DISTINCT FROM $1::jsonb`, string(pools))
+		_, err = tx.ExecContext(ctx, `UPDATE factory_private.coder_pool_history
+ SET pools=$1::jsonb WHERE writer_epoch=$2`, string(pools), w.Epoch)
 		return err
 	}); err != nil {
 		w.Release()

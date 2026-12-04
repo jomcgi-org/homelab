@@ -1,7 +1,19 @@
 CREATE TABLE factory_private.coder_pool_history (
     effective_at timestamptz PRIMARY KEY DEFAULT clock_timestamp(),
-    pools jsonb NOT NULL
+    pools jsonb,
+    writer_epoch bigint UNIQUE NOT NULL
 );
+
+-- Every connector, including an older binary, advances writer. A missing
+-- pool declaration for that epoch leaves the entire period uncovered.
+CREATE FUNCTION factory_private.start_pool_epoch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO factory_private.coder_pool_history(writer_epoch) VALUES (NEW.epoch);
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER coder_pool_epoch AFTER INSERT OR UPDATE OF epoch ON writer
+FOR EACH ROW EXECUTE FUNCTION factory_private.start_pool_epoch();
 
 CREATE TABLE factory_private.admission_hold_interval (
     run_id bigint NOT NULL,

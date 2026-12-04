@@ -142,7 +142,7 @@ var metricsDefinitions = map[string]string{
 	"stopped":              "work items now stopped whose last update is in the window",
 	"coder_tokens":         "sum of non-reviewer run totals per merged item; cached input is part of input",
 	"reviewer_tokens":      "sum of reviewer run totals per merged item",
-	"coder_slots":          "Configured coder pools. Each run occupies one slot from dispatcher claim through release, including finishing. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before capacity and hold history.",
+	"coder_slots":          "Configured coder pools. Busy counts sent delivery time per run within dispatcher claim-through-release intervals. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before capacity and hold history.",
 	"at_cap":               "open items in review at the review-round or rebase-round cap",
 }
 
@@ -479,7 +479,7 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 	}
 	m.Open.CoderCounts = &CoderCounts{Held: map[string]int{}}
 	for agent := range q.CoderPools {
-		_, runnable, running, err := s.DispatchCounts(ctx, agent)
+		running, runnable, _, err := s.DispatchCounts(ctx, agent)
 		if err != nil {
 			return err
 		}
@@ -518,6 +518,7 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 			from, to time.Time
 			pools    map[string]int
 		}
+		covered := true
 		var periods []period
 		for rows.Next() {
 			var p period
@@ -525,6 +526,10 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 			if err := rows.Scan(&p.from, &p.to, &raw); err != nil {
 				rows.Close()
 				return err
+			}
+			if raw == nil {
+				covered = false
+				continue
 			}
 			if err := json.Unmarshal(raw, &p.pools); err != nil {
 				rows.Close()
@@ -536,7 +541,7 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(periods) == 0 || !periods[0].from.Equal(w.From) {
+		if !covered || len(periods) == 0 || !periods[0].from.Equal(w.From) {
 			continue
 		}
 		w.Busy, w.Idle, w.Held = ptr(0), ptr(0), map[string]float64{}
@@ -554,8 +559,14 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 // Sweep half-open occupancy and hold intervals per pool.
 func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *MetricsWindow, from, to time.Time) error {
 	rows, err := s.DB.QueryContext(ctx, `WITH intervals AS (
- SELECT '' AS reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)') AS span
- FROM factory_private.coder_slot_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
+ SELECT '' AS reason, unnest(range_agg(tstzrange(
+   greatest(slot.started_at,a.first_sent_at,$2),
+   least(slot.ended_at,a.finished_at,$3),'[)'))) AS span
+ FROM factory_private.coder_slot_interval slot
+ JOIN delivery_attempt a ON a.run_id=slot.run_id
+ WHERE slot.agent_key=$1 AND a.first_sent_at IS NOT NULL
+ AND greatest(slot.started_at,a.first_sent_at,$2) < least(slot.ended_at,a.finished_at,$3)
+ GROUP BY slot.run_id
  UNION ALL
  SELECT reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)')
  FROM factory_private.admission_hold_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
