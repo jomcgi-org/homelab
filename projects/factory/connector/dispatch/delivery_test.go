@@ -2774,9 +2774,9 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 }
 
 // TestReviewRoundModelReplay covers the 2026-12-03 push-guard
-// incident: a round that pushed nothing repeats once in a new session,
-// without a round from the budget, and an idle retry parks the PR.
-// The two-turn trace in review_round.tla is Round, NoEffect, Retry, NoEffect.
+// incident: a round that pushed nothing gets up to two fresh sessions,
+// without a round from the budget, and two idle retries park the PR.
+// A third no-effect turn exhausts the two retry keys.
 func TestReviewRoundModelReplay(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.IdleRetry = true
@@ -2806,7 +2806,7 @@ func TestReviewRoundModelReplay(t *testing.T) {
 	}
 	var said bool
 	for _, c := range v.its.Comments() {
-		said = said || strings.Contains(c.body, "repeats that round once in a new kagent session")
+		said = said || strings.Contains(c.body, "repeats that round in a new kagent session")
 	}
 	if !said {
 		t.Fatal("the retry was not reported on the issue")
@@ -2817,19 +2817,26 @@ func TestReviewRoundModelReplay(t *testing.T) {
 	v.tick(v.e)
 	v.poll()
 	v.poll()
+	if w := v.work(101); len(v.rounds()) != 3 || w.ReviewRounds != 1 || w.State != store.WorkActive {
+		t.Fatalf("want a second retry within the original budget, got %+v", w)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Still no push.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
 	idle := v.idleComments()
 	if len(idle) != 1 || !strings.Contains(idle[0], "Review round 1 of 2 for HL-7") {
 		t.Fatalf("idle-round comments = %q, want one after the idle retry", idle)
 	}
-	if n := len(v.rounds()); n != 2 {
-		t.Fatalf("rounds = %d, want no second retry on the same head", n)
+	if n := len(v.rounds()); n != 3 {
+		t.Fatalf("rounds = %d, want no third retry on the same head", n)
 	}
 	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkReview {
 		t.Fatalf("work item = %+v, want it parked in review", w)
 	}
 }
 
-// Replay the witness Round, NoEffect, Retry, Push against the same fixtures.
+// Replay the witness Round, NoEffect, Retry, NoEffect, Retry, Push against the same fixtures.
 func TestReviewRoundModelRetryPush(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.IdleRetry = true
@@ -2838,6 +2845,13 @@ func TestReviewRoundModelRetryPush(t *testing.T) {
 	v.poll()
 	if n := len(v.rounds()); n != 2 {
 		t.Fatalf("rounds before push = %d, want the first round and its retry", n)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	if n := len(v.rounds()); n != 3 {
+		t.Fatalf("rounds before recovery push = %d, want three", n)
 	}
 	v.gh.push("factory/HL-7", "sha-2", "fix: address review")
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)

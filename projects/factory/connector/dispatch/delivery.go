@@ -86,7 +86,7 @@ type ReviewPolicy struct {
 	// on a critical or high finding closes the PR and starts the work again
 	// in a fresh session. Past the bound, the PR closes and delivery stops.
 	MaxRecuts int
-	// IdleRetry repeats, once per PR head, a round that closed without a
+	// IdleRetry repeats, up to twice per PR head, a round that closed without a
 	// new commit, in a new session and without a round from the budget.
 	IdleRetry bool
 	// DoneColumn names the itsaplan column a merged issue moves to; empty
@@ -1739,7 +1739,7 @@ func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 // head it was asked to change, once every check on that head has finished
 // and the gate is still closed, or the head still conflicts. The agent
 // pushed nothing, and no current event starts another round because the
-// round consumed its events. The first time on a head, retryIdleRound
+// round consumed its events. While a retry remains on a head, retryIdleRound
 // repeats the round. Otherwise the PR parks, and a comment reports it once
 // per round; without it the PR waits silently (HOME-15 and HOME-18 on
 // 2026-11-14). Independently new feedback can still act, and a new commit
@@ -1814,15 +1814,14 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 
 // invariant: HOME-1524-1
 
-// retryIdleRound starts the one retry of an idle round on this PR head. On
+// retryIdleRound starts a bounded retry of an idle round on this PR head. On
 // 2026-12-03 a push guard refused coder pushes for 12 hours, the coders
 // reported success, and 83 PRs parked after one idle round each. The retry
 // repeats the round's prompt in a new session, says that the last round
 // pushed nothing, and asks the coder to confirm its push. It spends no round
 // from the budget. An activation follow-up observes live state and can
 // correctly push nothing, and a held PR waits for a person, so neither
-// retries. The outbox key makes the retry once per head: an idle retry parks
-// the PR.
+// retries. A separate outbox key for each retry caps recovery at two per head.
 func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest,
 	d *github.PullRequestDetail, checks []github.CheckRun, last *store.Round,
 ) (bool, error) {
@@ -1834,8 +1833,15 @@ func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Bind
 		return false, err
 	}
 	key := fmt.Sprintf("comment/round-retry/%d/%d/%s", wi.ID, pr.ID, d.HeadSHA)
-	if done, err := e.st.OutboxKeyExists(ctx, key); err != nil || done {
+	usedFirst, err := e.st.OutboxKeyExists(ctx, key)
+	if err != nil {
 		return false, err
+	}
+	if usedFirst {
+		key += "/2"
+		if usedSecond, err := e.st.OutboxKeyExists(ctx, key); err != nil || usedSecond {
+			return false, err
+		}
 	}
 	prev, err := e.st.GetRun(ctx, last.RunID)
 	if err != nil || prev.Prompt == "" {
@@ -1855,13 +1861,14 @@ func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Bind
 	case "split":
 		kind = "Split"
 	}
-	prompt := idleRetryPrompt(wi, d.HeadSHA) + prev.Prompt
+	prefix := idleRetryPrompt(wi, d.HeadSHA)
+	prompt := prefix + strings.TrimPrefix(prev.Prompt, prefix)
 	var round *store.Run
 	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 		posted, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, key, 0, "",
 			commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
 				"%s round for %s pushed no commit: PR #%d (%s) is still at %s. "+
-					"The factory repeats that round once in a new kagent session, without a round from the budget, "+
+					"The factory repeats that round in a new kagent session, without a round from the budget, "+
 					"and asks the coder to confirm that its push reached %s.",
 				kind, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), wi.Branch)})
 		if err != nil || !posted {

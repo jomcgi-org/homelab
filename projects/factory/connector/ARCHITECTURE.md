@@ -252,7 +252,7 @@ The round is a connector run (negative id, message IDs
 continuation in the mapped session, with no lease, transcript or result in
 itsaplan; its record lives in the connector database and on the issue. A round
 waits for a slot of its agent key's concurrency. A failed round returns the
-work item to review. An [idle round](idle-rounds.md) repeats once.
+work item to review. An [idle round](idle-rounds.md) repeats up to twice.
 
 ## Conflicts and size limits
 

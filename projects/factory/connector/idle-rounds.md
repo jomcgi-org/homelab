@@ -6,20 +6,21 @@ another round on that head. [Round implementation](dispatch/delivery.go)
 
 ```mermaid
 flowchart TD
-    A[Round closes, PR still at its head] --> B{First idle round on this head?}
+    A[Round closes, PR still at its head] --> B{Retry available on this head?}
     B -->|yes, idleRetry on| C[Repeat the round in a new session]
-    C --> D[Coder pushes and confirms with git ls-remote]
+    C -->|push| D[Coder confirms with git ls-remote]
+    C -->|no push| A
     B -->|no| E[PR parks: one issue comment, idle counter]
 ```
 
 When the head's checks finish or it still conflicts, the connector repeats
-the round once per PR head (binding key `idleRetry`, default true). The
+the round up to twice per PR head (binding key `idleRetry`, default true). The
 retry uses the same prompt in a new session and spends no round from any
 bound. Its prompt says that the last round pushed nothing and asks the
 coder to confirm its push with `git ls-remote`. An activation follow-up and
 a held PR get no retry.
 
-If the retry is also idle, the PR parks. One issue comment says it waits
+If both retries are idle, the PR parks. One issue comment says it waits
 for new feedback or a person, and `factory_connector_idle_review_rounds_total`
 counts it. `factory_connector_idle_round_retries_total` counts retries.
 `FactoryIdleRoundsParked` fires at more than 3 parked rounds in 1 h

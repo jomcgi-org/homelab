@@ -384,10 +384,9 @@ configured idle retry, a coder that pushes once the guard recovers, and no new
 feedback during the outage. A hold is fixed for the episode. The retry spends
 no review budget. The model ends when the head advances.
 
-Run the four `review_round*_test` targets in this package. The one-turn
-configuration exhausts cleanly. The witness reaches a new head after retry.
-Disabling retry violates `ParkedPR` after one refused push. With retry enabled,
-two refused pushes violate it after the retry consumes its once-per-head key.
-The delivery follow-up is tracked under [HOME-1524](https://factory-plan.jomcgi.dev/factory/issue/HOME-1524).
-The dispatch tests `TestReviewRoundModelReplay` and `TestReviewRoundModelRetryPush`
-replay both outcomes against the engine.
+Run the five `review_round*_test` targets. The one-turn and two-turn outage
+configurations check recovery. The witness reaches a new head after two retries.
+The no-retry and legacy one-retry configurations violate `ParkedPR` after one
+and two refused pushes respectively. The dispatch tests
+`TestReviewRoundModelReplay` and `TestReviewRoundModelRetryPush` check the
+two-retry limit and the persisted head after recovery.

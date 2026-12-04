@@ -251,7 +251,7 @@ type Binding struct {
 	// critical or high finding (HOME-756, default 2). 0 stops delivery at
 	// the first such review instead.
 	MaxRecuts *int `yaml:"maxRecuts"`
-	// IdleRetry repeats once, in a new session and without a round from the
+	// IdleRetry repeats up to twice, in a new session and without a round from the
 	// budget, a round that closed with the PR still at its head (default
 	// true). false parks the PR after the first idle round.
 	IdleRetry  *bool  `yaml:"idleRetry"`
