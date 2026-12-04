@@ -36,12 +36,16 @@ import sys
 import tarfile
 import urllib.error
 import urllib.parse
+import time
 import urllib.request
 
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 CONFIG_TYPE = "application/vnd.cncf.helm.config.v1+json"
 LAYER_TYPE = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
 LOCK_KEYS = {"source", "sha256", "repository", "chart", "version", "digest"}
+# Seconds before each retry of a 5xx or a connection error (ghcr.io answered
+# EOF during the GitHub incident of 2026-12-02). Tests set this to zeros.
+RETRY_DELAYS = (2, 5, 15)
 
 
 class MirrorError(Exception):
@@ -126,24 +130,42 @@ def build(archive, lock):
     return config, manifest
 
 
+def with_retries(fn):
+    """Run fn, retrying connection errors and 5xx responses."""
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            return fn()
+        except urllib.error.HTTPError as err:
+            if err.code < 500 or delay is None:
+                raise
+        except urllib.error.URLError:
+            if delay is None:
+                raise
+        time.sleep(delay)
+
+
 def download(url):
-    with urllib.request.urlopen(url, timeout=60) as resp:
-        return resp.read()
+    def get():
+        with urllib.request.urlopen(url, timeout=60) as resp:
+            return resp.read()
+
+    return with_retries(get)
 
 
 class Registry:
     """Minimal OCI distribution client for one repository."""
 
-    def __init__(self, repository):
+    def __init__(self, repository, actions="pull"):
         host, _, self.path = repository.partition("/")
         self.base = f"https://{host}/v2/{self.path}"
         self.host = host
+        self.actions = actions
         self.token = None
 
     def _authenticate(self, challenge):
         params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
         query = {"service": params.get("service", self.host)}
-        query["scope"] = f"repository:{self.path}:pull,push"
+        query["scope"] = f"repository:{self.path}:{self.actions}"
         req = urllib.request.Request(
             params["realm"] + "?" + urllib.parse.urlencode(query)
         )
@@ -152,8 +174,12 @@ class Registry:
             user = os.environ.get("GHCR_USER", "jomcgi")
             basic = base64.b64encode(f"{user}:{secret}".encode()).decode()
             req.add_header("Authorization", "Basic " + basic)
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            self.token = json.load(resp)["token"]
+
+        def get():
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return json.load(resp)["token"]
+
+        self.token = with_retries(get)
 
     def request(self, method, url, data=None, headers=None, retry=True):
         req = urllib.request.Request(url, data=data, method=method)
@@ -161,9 +187,13 @@ class Registry:
             req.add_header(k, v)
         if self.token:
             req.add_header("Authorization", "Bearer " + self.token)
-        try:
+
+        def send():
             with urllib.request.urlopen(req, timeout=120) as resp:
                 return resp.status, dict(resp.headers), resp.read()
+
+        try:
+            return with_retries(send)
         except urllib.error.HTTPError as err:
             if err.code == 401 and retry:
                 self._authenticate(err.headers.get("WWW-Authenticate", ""))
@@ -243,7 +273,8 @@ def run(mode, path, source):
         rebuild(path, lock, show=mode == "digest")
         if mode == "digest":
             return
-    registry = Registry(lock["repository"] + "/" + lock["chart"])
+    actions = "pull,push" if mode == "push" else "pull"
+    registry = Registry(lock["repository"] + "/" + lock["chart"], actions)
     served = registry.get_manifest(lock["version"])
     if served is None:
         if mode == "check":

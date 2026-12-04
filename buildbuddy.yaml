@@ -278,9 +278,6 @@ actions:
           # Upstream charts mirrored to GHCR by a pinned lock (bazel/helm/mirror-chart.py).
           mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
           if [ "$ON_MAIN" = true ] && [ "$SKIP_MAIN_PUBLISH" = false ]; then
-            # Push each absent locked chart, then require the locked digest.
-            python3 ./bazel/helm/mirror-chart.py push "${chart_mirrors[@]}"
-
             # Publish changed images before chart versions are written back.
             ./bazel/images/push/push-changed.sh
 
@@ -289,13 +286,21 @@ actions:
             # Keep the existing authenticated chart-writeback path on main only.
             git remote set-url origin "https://x-access-token:${GHCR_TOKEN}@github.com/jomcgi-org/homelab.git"
             ./bazel/helm/write-back-versions.sh .chart-version-records --record-publication
+
+            # Last, so a GHCR or upstream outage cannot hold back the publish
+            # above: push each absent locked chart, then require its digest.
+            if [ "${#chart_mirrors[@]}" -gt 0 ]; then
+              python3 ./bazel/helm/mirror-chart.py push "${chart_mirrors[@]}"
+            fi
           elif [ "$ON_MAIN" = false ]; then
             # A changed lock is rebuilt from upstream; GHCR tags must match their locks.
-            mirror_source=()
-            if ! git diff --quiet "$base_ref" HEAD -- "${chart_mirrors[@]}" bazel/helm/mirror-chart.py; then
-              mirror_source=(--source)
+            if [ "${#chart_mirrors[@]}" -gt 0 ]; then
+              mirror_source=()
+              if ! git diff --quiet "$base_ref" HEAD -- "${chart_mirrors[@]}" bazel/helm/mirror-chart.py; then
+                mirror_source=(--source)
+              fi
+              python3 ./bazel/helm/mirror-chart.py check "${mirror_source[@]}" "${chart_mirrors[@]}"
             fi
-            python3 ./bazel/helm/mirror-chart.py check "${mirror_source[@]}" "${chart_mirrors[@]}"
 
             # PR and queue prove image builds without publishing.
             bazel build //bazel/images:push_all --config=ci

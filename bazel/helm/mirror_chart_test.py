@@ -7,6 +7,7 @@ import io
 import json
 import tarfile
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -32,10 +33,29 @@ SOURCE = "https://upstream.test"
 
 
 class Fake(BaseHTTPRequestHandler):
-    blobs, manifests, files, puts = {}, {}, {}, []
+    blobs, manifests, files, puts, scopes, fail_next = {}, {}, {}, [], [], []
+    realm = ""
 
     def log_message(self, *args):
         pass
+
+    def handle_one_request(self):
+        # Every registry call needs the bearer token from /token; a queued
+        # status fails the next call once, like a transient GHCR 5xx.
+        self.raw_requestline = self.rfile.readline(65537)
+        if not self.raw_requestline or not self.parse_request():
+            return
+        if self.path.startswith("/token"):
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            Fake.scopes.append(query["scope"][0])
+            self.reply(200, json.dumps({"token": "t"}).encode())
+        elif self.headers.get("Authorization") != "Bearer t":
+            challenge = f'Bearer realm="{Fake.realm}/token",service="ghcr.io"'
+            self.reply(401, headers={"WWW-Authenticate": challenge})
+        elif Fake.fail_next:
+            self.reply(Fake.fail_next.pop())
+        else:
+            getattr(self, "do_" + self.command)()
 
     def reply(self, code, body=b"", headers=None):
         self.send_response(code)
@@ -73,15 +93,19 @@ class Fake(BaseHTTPRequestHandler):
 def server(monkeypatch):
     for store in (Fake.blobs, Fake.manifests, Fake.files):
         store.clear()
-    Fake.puts.clear()
+    for log in (Fake.puts, Fake.scopes, Fake.fail_next):
+        log.clear()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{httpd.server_port}"
+    Fake.realm = url
     init = mirror.Registry.__init__
 
-    def local(self, repository):
-        init(self, repository)
+    def local(self, repository, actions="pull"):
+        init(self, repository, actions)
         self.base = self.base.replace("https://ghcr.io", url)
+
+    monkeypatch.setattr(mirror, "RETRY_DELAYS", (0, 0, 0))
 
     monkeypatch.setattr(mirror.Registry, "__init__", local)
     monkeypatch.setattr(
@@ -172,3 +196,25 @@ def test_archive_for_another_version_fails(server, tmp_path):
     }
     with pytest.raises(mirror.MirrorError, match="lock says demo 1.0.0"):
         mirror.build(data, lock)
+
+
+def test_check_asks_for_pull_only_and_push_for_push(server, tmp_path):
+    path, _ = write_lock(tmp_path, server, archive())
+    assert mirror.main(["check", str(path)]) == 0
+    assert Fake.scopes == ["repository:jomcgi/homelab/upstream-charts/demo:pull"]
+    assert mirror.main(["push", str(path)]) == 0
+    assert Fake.scopes[-1] == "repository:jomcgi/homelab/upstream-charts/demo:pull,push"
+
+
+def test_transient_registry_error_is_retried(server, tmp_path):
+    path, lock = write_lock(tmp_path, server, archive())
+    assert mirror.main(["push", str(path)]) == 0
+    Fake.fail_next.extend([503, 502])
+    assert mirror.main(["check", str(path)]) == 0
+    assert not Fake.fail_next
+
+
+def test_persistent_registry_error_fails(server, tmp_path):
+    path, _ = write_lock(tmp_path, server, archive())
+    Fake.fail_next.extend([503] * 8)
+    assert mirror.main(["check", str(path)]) == 1
