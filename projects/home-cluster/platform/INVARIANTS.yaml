@@ -106,8 +106,8 @@ invariants:
   statement: Admission reports application pod requests for host networking, host PID, hostPath volumes or privileged containers.
   mechanism:
   - projects/home-cluster/platform/pod-host-access/resources/policies.yaml
-  test: //projects/home-cluster/platform/pod-host-access:host_access_test
-  state: unproven
+  test: //projects/home-cluster/platform/pod-host-access:admission_validations_test
+  state: live
 - id: PLAT-18
   statement: The egress IP change alert counts and names addresses observed in the last hour,
     including after the exporter goes stale.
