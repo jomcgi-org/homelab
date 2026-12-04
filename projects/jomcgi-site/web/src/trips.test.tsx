@@ -148,6 +148,29 @@ describe("populated static trip pages", () => {
       8,
     );
   });
+  it("switches timeline views while preserving the rest of the URL", async () => {
+    vi.stubGlobal("fetch", fetchMock());
+    const original = location.href;
+    const path = "/trips/2025-trip/timeline?keep=1";
+    history.replaceState(null, "", path + "&view=map#day");
+    try {
+      render(
+        <Root>
+          <TripTimelinePage initial={timeline} />
+        </Root>,
+      );
+      const map = screen.getByRole("button", { name: "Map", pressed: true });
+      expect(map.classList.contains("astryx-toggle-button")).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Photos" }));
+      expect(location.pathname + location.search + location.hash).toBe(
+        path + "#day",
+      );
+      fireEvent.click(map);
+      expect(location.search + location.hash).toBe("?keep=1&view=map#day");
+    } finally {
+      history.replaceState(null, "", original);
+    }
+  });
   it("retains the existing trip after a refresh fails", async () => {
     vi.stubGlobal(
       "fetch",
