@@ -54,7 +54,7 @@ spec:
                 {{- include "factory.itsaplanContainerSecurity" $ | nindent 16 }}
               resources:
                 limits:
-                  memory: {{ $cfg.memory }}
+                  memory: {{ eq $mode "daily" | ternary ($cfg.dailyMemory | default $cfg.memory) $cfg.memory }}
               env:
                 - {name: HOME, value: /tmp}
                 - {name: DAILY_SEEDS, value: {{ $cfg.dailySeeds | quote }}}

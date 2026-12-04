@@ -942,6 +942,10 @@ def test_tla_checks_provision_their_tracker_agent() -> None:
             "name": "factory-itsaplan-agent-factory-tla",
             "key": "apiKey",
         }
+        # The daily bounds need more memory than the hourly ones.
+        (checker,) = [c for c in pod["containers"] if c["name"] == "check"]
+        limit = {"hourly": "4Gi", "daily": "12Gi"}[mode]
+        assert checker["resources"]["limits"]["memory"] == limit
     # No connector agent may use the TLA key.
     connector = _one(docs, "ConfigMap", "factory-connector")
     assert "factory-tla" not in json.dumps(connector["data"])
