@@ -426,3 +426,11 @@ invariants:
   - projects/factory/connector/specs/merge_queue
   test: //projects/factory/connector/dispatch:dispatch_test
   state: live
+# Replay: TestReviewRoundModelReplay in //projects/factory/connector/dispatch:dispatch_test.
+- id: HOME-1524-1
+  statement: With idle retry enabled, a blocked review round that loses one push can repeat on the unchanged head after the guard recovers, unless a person holds the PR.
+  mechanism:
+  - projects/factory/connector/dispatch/delivery.go
+  - projects/factory/connector/specs/review_round.tla
+  test: //projects/factory/connector/specs:review_round_test
+  state: live
