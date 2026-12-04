@@ -124,13 +124,6 @@ main() {
 	REPO_ROOT="$(git rev-parse --show-toplevel)"
 	cd "$REPO_ROOT"
 
-	# ── Configuration ──────────────────────────────────────────────────
-	COMMENT_MARKER="<!-- helm-manifest-diff -->"
-	# GitHub rejects a comment over 65536 characters. Each app's diff is cut
-	# at MAX_APP_DIFF_CHARS, and apps exceeding MAX_BODY_CHARS are counted.
-	MAX_APP_DIFF_CHARS=10000
-	MAX_BODY_CHARS=50000
-	OMITTED=0
 	MAIN_REF="origin/main"
 
 	TMPDIR_BASE=$(mktemp -d)
@@ -247,6 +240,19 @@ main() {
 	render_tree "$MAIN_TREE_DIR" "$MAIN_RENDER_DIR" "$(git rev-parse "$MAIN_REF")"
 	render_tree "$REPO_ROOT" "$PR_RENDER_DIR" "$(git rev-parse HEAD)"
 	check_duplicate_envs
+	build_manifest_comment
+	post_manifest_comment
+}
+
+build_manifest_comment() {
+	# ── Configuration ──────────────────────────────────────────────────
+	COMMENT_MARKER="<!-- helm-manifest-diff -->"
+	# GitHub rejects a comment over 65536 characters. Each app's diff is cut
+	# at MAX_APP_DIFF_CHARS, and apps exceeding MAX_BODY_CHARS are counted.
+	MAX_APP_DIFF_CHARS=10000
+	MAX_BODY_CHARS=50000
+	OMITTED=0
+
 	# ── Phase 6: Diff and post comment ────────────────────────────────
 	echo ""
 	echo "==> Comparing manifests..."
@@ -404,6 +410,9 @@ ${DIFF_BODY}"
 	COMMENT+="
 <sub>Rendered at $(git rev-parse --short HEAD) against $(git rev-parse --short "$MAIN_REF").</sub>"
 
+}
+
+post_manifest_comment() {
 	# Post or update PR comment. BUILDBUDDY_PULL_REQUEST_NUMBER is unset in this
 	# action's env (the other reason the comment never posted), so fall back to
 	# resolving the open PR from the checked-out branch via gh.

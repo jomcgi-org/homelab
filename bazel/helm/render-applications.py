@@ -120,17 +120,23 @@ def commands(root, src, refs, spec, name, helm, kustomize, yq):
         yield cmd
 
 
+def applications(root, yq):
+    for app in sorted((root / "projects").rglob("*application*.yaml")):
+        if "charts" in app.relative_to(root).parts:
+            continue
+        documents = subprocess.check_output([yq, "-o=json", "-I=0", ".", app])
+        for line in documents.splitlines():
+            document = json.loads(line)
+            if isinstance(document, dict) and document.get("kind") == "Application":
+                yield document
+
+
 def main():
     root, output = map(Path, sys.argv[1:3])
     helm, kustomize, yq = sys.argv[3:6]
     checkout = sys.argv[6] if len(sys.argv) > 6 else ""
     rendered = skipped = 0
-    for app in sorted((root / "projects").rglob("*application*.yaml")):
-        if "charts" in app.relative_to(root).parts:
-            continue
-        document = json.loads(subprocess.check_output([yq, "-o=json", ".", app]))
-        if document.get("kind") != "Application":
-            continue
+    for document in applications(root, yq):
         name = document["metadata"]["name"]
         if Path(name).name != name:
             raise ValueError("invalid application name")

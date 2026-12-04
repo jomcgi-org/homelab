@@ -102,3 +102,38 @@ grep -Fx 'metadata: {name: fixture}' "$root/invalid/registry.yaml"
 test ! -e "$root/invalid/registry.coverage"
 test ! -e "$root/invalid/registry (project deploy values).yaml"
 grep -Fx 'registry (project deploy values) skipped (registry: render failed)' "$root/invalid/registry (project deploy values).coverage"
+
+# One discovery file can mix Kubernetes resources and multiple Applications.
+preview="$root/preview"
+mkdir -p "$preview/projects" "$preview/pr" "$preview/main"
+git -C "$preview" init -q
+git -C "$preview" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m fixture
+cp -R "$root/projects/helm" "$preview/projects/"
+rm "$preview/projects/helm/deploy/application-pinned.yaml"
+application="$preview/projects/helm/deploy/application.yaml"
+cat >>"$application" <<'EOF'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: companion}
+---
+kind: Application
+metadata: {name: second}
+spec:
+  source: {repoURL: https://github.com/jomcgi-org/homelab, path: projects/helm}
+  destination: {namespace: test}
+EOF
+PR_RENDER_DIR="$preview/pr"
+MAIN_RENDER_DIR="$preview/main"
+render_tree "$preview" "$PR_RENDER_DIR"
+check_duplicate_envs
+(
+	cd "$preview"
+	MAIN_REF=HEAD build_manifest_comment
+	printf '%s\n' "$COMMENT" >"$preview/comment"
+)
+grep -Fx '<!-- helm-manifest-diff -->' "$preview/comment"
+for app in helm second; do
+	grep -F 'fixture' "$PR_RENDER_DIR/$app.yaml"
+	grep -Fx "<summary><code>$app</code> — new application</summary>" "$preview/comment"
+done
