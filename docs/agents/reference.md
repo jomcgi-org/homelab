@@ -13,6 +13,7 @@ ci ratchet      # commit titles, chart versions, source patterns, invariant mark
 ci test         # affected tests on one hosted Linux runner
 ci test -- //...  # explicit full-suite escape hatch
 
+helm template factory projects/factory/chart --namespace kagent -f projects/factory/chart/values-homelab.yaml
 helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
 ```
 

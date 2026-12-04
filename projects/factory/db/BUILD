@@ -11,6 +11,7 @@ py_test(
         "//projects/hindsight-discord/resources:secrets.yaml",
         "//projects/hindsight/resources:secrets.yaml",
     ],
+    env = {"DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)"},
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

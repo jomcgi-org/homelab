@@ -66,7 +66,29 @@ Component paths are relative to `projects/factory/`. [Deployment values](deploy/
 
 Argo CD installs the factory chart with the homelab binding in `deploy/values.yaml`. The chart renders itsaplan, the broker, connector and reviewer, plus kagent resources for each repository binding. Substrate, Authentik, the edge gateway, Postgres and Garage run as separate installations.
 
-Before removing the Git values source in #7909, render both the published cutover chart and its rollback target with each archive’s own `values-homelab.yaml`. A release without the bundled file cannot render after the switch.
+Keep the Git values source until the deployed reviewer requires approval from jomcgi on the exact head for changes to either values file.
+
+At cutover time, read the chart pin from the software-factory Application that will sync, including any CI pin write-back, and identify the intended rollback pin from deployment history. If either pin changes before the switch, repeat its archive check.
+Before merge, set `previous_git_values` to a copy of the values file from the deployed Git revision. From the repository root, set `current_pin` and `rollback_pin` to those revisions. Run the comparison in Bash and record both output lines with the cutover. Each digest is labeled with the pin whose two renders matched.
+
+```bash
+(
+  set -eu
+  output=$(mktemp -d)
+  trap 'rm -rf "$output"' EXIT
+  for pin in "${current_pin:?}" "${rollback_pin:?}"; do
+    helm pull oci://ghcr.io/jomcgi/homelab/charts/factory --version "$pin" --destination "$output"
+    archive="$output/factory-$pin.tgz"
+    tar -xOf "$archive" factory/values-homelab.yaml > "$output/bundled.yaml"
+    helm template factory "$archive" --namespace kagent -f "$output/bundled.yaml" > "$output/$pin.manifest"
+    helm template factory "$archive" --namespace kagent -f "${previous_git_values:?}" > "$output/git.manifest"
+    cmp "$output/$pin.manifest" "$output/git.manifest"
+    (cd "$output" && sha256sum "$pin.manifest")
+  done
+)
+```
+
+Before switching sources, verify the reviewer's effective binding at each pin. For each pin, check separate bot-authored changes to each values path and confirm each requires jomcgi's approval of that exact head. Record the reviewer image and review evidence alongside the pin and manifest digest. Use a rollback target from deployment history that passes both checks. Repeat these checks if CI changes either pin. Verify that lowering only the chart pin renders the single-source Application and preserves both approval gates. After merge, verify software-factory is Synced and Healthy at the expected revision.
 
 A binding can hold new coder claims until the issue description contains a
 countable Done when list. After Joe approves the hold and the supporting chart and connector are deployed, set

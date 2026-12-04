@@ -3,6 +3,7 @@
 import base64
 import copy
 import importlib.util
+import os
 from pathlib import Path
 from unittest.mock import Mock, mock_open, patch
 from urllib.parse import parse_qs, urlsplit
@@ -11,6 +12,9 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent
+_DEPLOY_VALUES = Path(
+    os.environ.get("DEPLOY_VALUES", ROOT.parent / "chart/values-homelab.yaml")
+)
 # (login Secret, login role, client namespace, connection-string Secret there)
 LOGINS = [
     ("factory-db-itsaplan-login", "itsaplan", "factory", "factory-itsaplan-db"),
@@ -404,7 +408,7 @@ def test_managed_roles_and_databases_use_the_provisioned_logins():
 
 def test_history_sql_logins_cover_the_discord_servers():
     """One history_sql login per bridge.policy.guilds server, each only in the group."""
-    values = yaml.safe_load((ROOT / "../../factory/deploy/values.yaml").read_text())
+    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
     guilds = set(values["discord"]["bridge"]["policy"]["guilds"])
     prefix = "factory_discord_sql_"
     logins = {login for _, login, _, _ in LOGINS if login.startswith(prefix)}
