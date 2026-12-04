@@ -29,14 +29,14 @@ Add a new alert as a new group in new files. Two PRs that add alerts then
 change different files and do not conflict. Put an alert in an existing file
 only when it reads a recording rule of that group.
 
-1. Write `<group>.yml` with one group named `<group>`. Follow
+1. In the owning project’s subdirectory, write `<group>.yml` with one group named `<group>`. Follow
    [Writing an alert](../../../../README.md#writing-an-alert).
 2. Write `<group>_test.yml` with `rule_files: [<group>.yml]`.
-3. Add `rules/<group>.yml` to the `prometheus-rules` list in
-   [`kustomization.yaml`](../kustomization.yaml), in name order. kustomize
-   takes no glob.
-4. Write `<group>.md` with one table row for each alert.
-5. Add the alert's JSON page to the Grafana runbooks ConfigMap and link its
+3. Add `<group>.yml` to that directory's `kustomization.yaml` in name order.
+   For a new project, register its directory under `components` in
+   [the parent kustomization](../kustomization.yaml).
+4. Write `<group>.md` in this runbook directory with one table row for each alert.
+5. Add the alertx27s JSON page to the Grafana runbooks ConfigMap and link its
    URL from the rule annotation and the [alert table](../../../../README.md#alerts).
 
 The Bazel targets take the new files from a glob.
@@ -46,7 +46,7 @@ promtool on every rule file and test file.
 list, the mount, the group name, the annotations and the labels.
 
 The scrape group is staged in `../staged-rules/`. Move its rule and test to
-`rules/x60 and register the rule after all three Cilium scrape jobs are healthy.
+`rules/home-cluster/` and register it in that component after all three Cilium scrape jobs are healthy.
 
 | Scrape alert | Fires when |
 | --- | --- |

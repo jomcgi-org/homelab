@@ -5,10 +5,10 @@ set -euo pipefail
 promtool="$1"
 dir="$2"
 
-shopt -s nullglob
+shopt -s nullglob globstar
 rules=()
 tests=()
-for file in "$dir"/*.yml; do
+for file in "$dir"/**/*.yml; do
 	case "$file" in
 	*_test.yml) tests+=("$file") ;;
 	*)
