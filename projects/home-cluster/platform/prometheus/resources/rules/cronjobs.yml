@@ -43,6 +43,12 @@ groups:
               max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
                 < max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
             )
+            # Progress reported for a predecessor must not reset the timer on
+            # the same unfinished Job. Match the schedule before dropping Job identity.
+            or max by (namespace, cronjob) (
+              (cronjob:latest_job_unfinished == 1)
+              and (cronjob:latest_job_unfinished offset 1m == 1)
+            )
           )
           and
           max by (namespace, cronjob) (kube_cronjob_spec_suspend) == 0

@@ -90,6 +90,42 @@ tests:
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
 
+  # A delayed update reports an earlier completion one minute before the deadline.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x150"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x178 3540x5 11100x25"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x150"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-0"}'
+        values: "_x59 3540x150"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-60"}'
+        values: "_x185 11100x25"
+    alert_rule_test:
+      - eval_time: 179m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: backup
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
+              threshold: "7200"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+      - eval_time: 201m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
   # The failed Job is deleted before the deadline. The next schedule succeeds.
   - interval: 1m
     input_series:
