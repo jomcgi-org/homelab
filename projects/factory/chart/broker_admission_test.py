@@ -1,4 +1,4 @@
-"""Check the complete rendered Secret write restriction for FACT-7."""
+"""Check the rendered broker admission policies for FACT-7 and FACT-8."""
 
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 from projects.factory.chart.render_helper import render
 
 
-def _policy():
+def _policy(name):
     chart = Path(__file__).resolve().parent
     docs = render(
         [
@@ -20,14 +20,16 @@ def _policy():
             "kagent",
             "-f",
             os.environ.get("DEPLOY_VALUES", str(chart.parent / "deploy/values.yaml")),
+            "--set",
+            "broker.operatorServiceAccount=factory-operator",
             "-s",
             "templates/broker-admission.yaml",
         ]
     )
-    return {doc["kind"]: doc for doc in docs}
+    return {doc["kind"]: doc for doc in docs if doc["metadata"]["name"] == name}
 
 
-def _check(docs):
+def _check_secret(docs):
     policy = docs["ValidatingAdmissionPolicy"]
     spec = policy["spec"]
     assert spec["failurePolicy"] == "Fail"
@@ -66,13 +68,50 @@ def _check(docs):
     }
 
 
-def test_broker_secret_writes():
-    _check(_policy())
+def _check_operator(docs):
+    policy = docs["ValidatingAdmissionPolicy"]
+    spec = policy["spec"]
+    assert spec["failurePolicy"] == "Fail"
+    assert not spec.get("matchConditions")
+    assert spec["matchConstraints"] == {
+        "resourceRules": [
+            {
+                "apiGroups": [""],
+                "apiVersions": ["v1"],
+                "operations": ["CREATE", "UPDATE"],
+                "resources": ["pods"],
+            }
+        ],
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "factory"}
+        },
+    }
+    (validation,) = spec["validations"]
+
+    assert (
+        validation["expression"].split()
+        == (
+            "!has(object.spec.serviceAccountName) || "
+            "object.spec.serviceAccountName != 'factory-operator'"
+        ).split()
+    )
+    assert docs["ValidatingAdmissionPolicyBinding"]["spec"] == {
+        "policyName": policy["metadata"]["name"],
+        "validationActions": ["Deny"],
+    }
 
 
-def test_unconditional_allow_fails_proof():
-    docs = _policy()
+@pytest.mark.parametrize(
+    ("name", "check"),
+    [
+        ("factory-broker-secrets", _check_secret),
+        ("factory-broker-operator-pods", _check_operator),
+    ],
+)
+def test_broker_admission(name, check):
+    docs = _policy(name)
+    check(docs)
     (validation,) = docs["ValidatingAdmissionPolicy"]["spec"]["validations"]
     validation["expression"] += " || true"
     with pytest.raises(AssertionError):
-        _check(docs)
+        check(docs)
