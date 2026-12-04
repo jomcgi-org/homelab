@@ -229,7 +229,7 @@ expect_contains "strict lint is retained" "--strict" "$BZL"
 # 6. Resolved input sets: application charts unchanged, library charts buildable.
 #    This mirrors Bazel's data resolution: required labels must exist, the
 #    default values.yaml is included only when the file exists.
-resolve_data() {
+resolve_data() (
 	local dir="$1"
 	[[ -f "$dir/Chart.yaml" ]] || {
 		echo "missing-required:Chart.yaml"
@@ -237,10 +237,11 @@ resolve_data() {
 	}
 	local inputs=("Chart.yaml")
 	[[ -f "$dir/values.yaml" ]] && inputs+=("values.yaml")
-	inputs+=($(cd "$dir" && ls templates/* 2>/dev/null))
-	inputs+=($(cd "$dir" && ls charts/**/* 2>/dev/null || true))
+	cd "$dir" || exit 1
+	shopt -s nullglob
+	inputs+=(templates/* charts/*/*)
 	printf '%s\n' "${inputs[@]}"
-}
+)
 resolve_data "$APP" >"$CALLS/app.inputs"
 expect_contains "application inputs keep Chart.yaml" "Chart.yaml" "$CALLS/app.inputs"
 expect_contains "application inputs keep default values.yaml" "values.yaml" "$CALLS/app.inputs"
@@ -278,13 +279,14 @@ resolve_build() {
 	fi
 	return 1
 }
-for build in "projects/shared/helm/factory-library/chart/BUILD"; do
+check_build() {
+	local build="$1" build_path grep_rc
 	build_path="$(resolve_build "$build")" || {
 		echo "FAIL: $build is not readable via runfiles or source tree" >&2
 		failures=$((failures + 1))
-		continue
+		return 0
 	}
-	require_readable "$build is readable" "$build_path" || continue
+	require_readable "$build is readable" "$build_path" || return 0
 	set +e
 	grep -Eq '^[[:space:]]*lint[[:space:]]*=[[:space:]]*False' "$build_path"
 	grep_rc=$?
@@ -298,7 +300,8 @@ for build in "projects/shared/helm/factory-library/chart/BUILD"; do
 		echo "FAIL: $build grep error $grep_rc" >&2
 		failures=$((failures + 1))
 	fi
-done
+}
+check_build projects/shared/helm/factory-library/chart/BUILD
 
 # 8. Declared runfiles are readable, and the repository Helm fails a
 # malformed chart with --strict. This is the end-to-end guard the stub-only

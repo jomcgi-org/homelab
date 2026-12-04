@@ -116,6 +116,16 @@ check_build_chg() {
 	[[ "$(cat "$1")" == "//..." ]] && pass "BUILD_fallback" || fail "BUILD_fallback" "$(cat "$1")"
 }
 
+setup_new_shell_script() {
+	git commit -q --allow-empty -m base
+	git branch origin/main
+	printf '#!/bin/sh\n' >'new script.sh'
+	git add 'new script.sh'
+}
+check_new_shell_script() {
+	grep -Fxq '//bazel/tools/ci:shellcheck_test' "$1" && pass new_shell_script || fail new_shell_script "$(cat "$1")"
+}
+
 # Test 2: Root package label //:file
 setup_root_label() {
 	echo "" >BUILD
@@ -259,7 +269,8 @@ setup_single_probe() {
 }
 
 check_single_probe() {
-	local cnt=$(grep -c "^set(" "$3" || true)
+	local cnt
+	cnt=$(grep -c "^set(" "$3" || true)
 	[[ $cnt -eq 1 ]] && pass "single_set_probe" || fail "single_set_probe" "got $cnt"
 }
 
@@ -408,11 +419,11 @@ setup_tagged_source() {
 }
 
 check_manual_source() {
-	[[ ! -s "$1" ]] && pass manual_source || fail manual_source "$(cat "$1")"
+	[[ "$(cat "$1")" == "//bazel/tools/ci:shellcheck_test" ]] && pass manual_source || fail manual_source "$(cat "$1")"
 }
 
 check_ordinary_source() {
-	[[ "$(cat "$1")" == "//p:ordinary_test" ]] && pass ordinary_source || fail ordinary_source "$(cat "$1")"
+	[[ "$(cat "$1")" == $'//bazel/tools/ci:shellcheck_test\n//p:ordinary_test' ]] && pass ordinary_source || fail ordinary_source "$(cat "$1")"
 }
 
 # Test 13: No changes
@@ -430,6 +441,7 @@ check_no_change() {
 
 echo "--- Running affected-targets.sh tests ---"
 run_test "build_chg" "setup_build_chg"
+run_test "new_shell_script" "setup_new_shell_script"
 run_test "root_label" "setup_root_label"
 run_test "deleted" "setup_deleted"
 BAZEL_RDEPS_EXIT="1" run_test "rdeps_fail" "setup_rdeps_fail"

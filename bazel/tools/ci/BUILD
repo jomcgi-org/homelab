@@ -150,3 +150,18 @@ py_test(
     ],
     deps = ["@pip//pytest"],
 )
+
+# Reads the checkout index, including scripts outside Bazel packages.
+sh_test(
+    name = "shellcheck_test",
+    srcs = ["shellcheck_test.sh"],
+    args = [
+        "$(rootpath shellcheck_test.sh)",
+        "$(rootpath @multitool//tools/shellcheck)",
+    ],
+    data = ["@multitool//tools/shellcheck"],
+    tags = [
+        "external",
+        "local",
+    ],
+)

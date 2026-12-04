@@ -27,7 +27,7 @@ export NEXT_TELEMETRY_DISABLED=1
 # directory owner to an unmapped UID. Use the private action directory.
 export SWC_NATIVE_BINDING_CACHE="$work/swc-cache"
 export SWC_NATIVE_BINDING_CACHE_SKIP_SECURITY_CHECK=1
-export PATH="$(dirname "$node"):$PATH"
+export PATH="${node%/*}:$PATH"
 "$bun" test --preload ./test/setup.ts src/features/runner-queue/RunnerQueueRunPage.test.tsx
 "$node" node_modules/next/dist/bin/next build
 "$node" -e '

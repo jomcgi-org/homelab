@@ -227,7 +227,7 @@ tail -n1 "$work/calls" | grep -q "^$F_PROD$" || {
 # 7. A bad stage, mode or window stops before any step.
 for args in "STAGE= MODE=sync" "STAGE=staging MODE=sync" "STAGE=dev MODE=" "STAGE=dev MODE=other" "STAGE=dev MODE=sync SYNC_WINDOW=3"; do
 	reset
-	# shellcheck disable=SC2086
+	# shellcheck disable=SC2086 # Each fixture word is a separate env assignment.
 	if run env $args 2>/dev/null; then
 		echo "'$args' should fail"
 		exit 1

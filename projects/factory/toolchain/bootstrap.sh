@@ -96,7 +96,7 @@ fi
 
 # Source this in each command shell; no direnv or shell startup edits needed.
 # Keep PATH expansion for the shell that sources env.sh.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016 # Expand PATH when the caller sources env.sh.
 printf 'export PATH=%q:"$PATH"\n' "$TOOLS_ROOT/bin:$REPO_ROOT/bazel/tools/ci" >"$TOOLS_BASE/env.sh"
 printf 'export TMPDIR=%q\n' "$TOOLS_TMPDIR" >>"$TOOLS_BASE/env.sh"
 echo "Local tools ready. Source $TOOLS_BASE/env.sh in each shell."
@@ -160,5 +160,5 @@ if ! "$TOOLS_ROOT/browser/bin/chromium" --version >/dev/null 2>&1 ||
 		exit 0
 	fi
 fi
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016 # Expand PATH when the caller sources env.sh.
 printf 'export PATH=%q:"$PATH"\n' "$TOOLS_ROOT/browser/bin" >>"$TOOLS_BASE/env.sh"

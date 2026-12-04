@@ -24,7 +24,7 @@
 # ci regen also propagates generator failures.
 set -uo pipefail
 
-cd "${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}"
+cd "${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}" || exit 1
 
 pids=()
 run() {

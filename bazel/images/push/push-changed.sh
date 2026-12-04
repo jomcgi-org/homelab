@@ -45,7 +45,7 @@ cd "$WORKSPACE"
 
 BAZEL="${BAZEL:-bazel}"
 BAZEL_ARGS=(--config=ci --stamp)
-RUN_ID="${PUBLISH_RUN_ID:-${BUILDBUDDY_INVOCATION_ID:-$(git rev-parse --verify HEAD^{commit})}}"
+RUN_ID="${PUBLISH_RUN_ID:-${BUILDBUDDY_INVOCATION_ID:-$(git rev-parse --verify 'HEAD^{commit}')}}"
 VERIFY_PUBLISHED_IMAGES="${VERIFY_PUBLISHED_IMAGES:-$WORKSPACE/bazel/helm/verify-published-images.sh}"
 
 # Records are same-run evidence. A runner snapshot can retain them after a

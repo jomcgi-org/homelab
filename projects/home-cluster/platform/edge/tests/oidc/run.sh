@@ -43,7 +43,7 @@ done
 for denied in "-n jomcgi-site-dev create pods/other --subresource=portforward" \
 	"-n jomcgi-site-prod create pods/site-preview-0 --subresource=portforward" \
 	"-n jomcgi-site-dev create pods/site-preview-0 --subresource=exec"; do
-	# shellcheck disable=SC2086
+	# shellcheck disable=SC2086 # Each fixture word is a separate kubectl argument.
 	kubectl auth can-i "${node_session[@]}" $denied --quiet && exit 1
 done
 kubectl auth can-i --as=oidc-test-session --as-group=authentik:factory-kube-sessions \
@@ -56,7 +56,7 @@ for denied in "create services/prometheus:9090 --subresource=proxy" \
 	"get services/alertmanager --subresource=proxy" \
 	"get services/alert-relay:8080 --subresource=proxy" \
 	"create pods/prometheus-0 --subresource=portforward"; do
-	# shellcheck disable=SC2086
+	# shellcheck disable=SC2086 # Each fixture word is a separate kubectl argument.
 	kubectl auth can-i "${node_session[@]}" -n prometheus $denied --quiet && exit 1
 done
 kubectl auth can-i --as=oidc-test-session --as-group=authentik:factory-kube-sessions \
@@ -103,8 +103,12 @@ node=$(garage node id -q | cut -d@ -f1)
 garage layout assign -z kind -c 1G "$node"
 garage layout apply --version 1
 garage bucket create bosun-artifacts
-export SHARE_RW_ID=GK000000000000000000000001 SHARE_RW_SECRET=$(openssl rand -hex 32)
-export SHARE_RO_ID=GK000000000000000000000002 SHARE_RO_SECRET=$(openssl rand -hex 32)
+export SHARE_RW_ID=GK000000000000000000000001
+export SHARE_RW_SECRET
+IFS= read -r SHARE_RW_SECRET < <(openssl rand -hex 32)
+export SHARE_RO_ID=GK000000000000000000000002
+export SHARE_RO_SECRET
+IFS= read -r SHARE_RO_SECRET < <(openssl rand -hex 32)
 garage key import --yes -n rw "$SHARE_RW_ID" "$SHARE_RW_SECRET"
 garage key import --yes -n share "$SHARE_RO_ID" "$SHARE_RO_SECRET"
 garage bucket allow --read --write bosun-artifacts --key rw
