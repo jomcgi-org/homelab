@@ -59,16 +59,27 @@ def invoke(url, facts, attempt):
         raw = response.read(131073)
     if len(raw) > 131072:
         raise ValueError("oversized response")
-    result = json.loads(raw)["result"]
+    return json.loads(answer_text(json.loads(raw)["result"]))
+
+
+def answer_text(result):
+    def text(message):
+        return "".join(part.get("text", "") for part in message.get("parts", []))
+
     if "message" in result:
-        parts = result["message"]["parts"]
-    else:
-        task = result["task"]
-        if task["status"]["state"] != "TASK_STATE_COMPLETED":
-            raise ValueError("incomplete task")
-        parts = [part for artifact in task["artifacts"] for part in artifact["parts"]]
-    (part,) = parts
-    return json.loads(part["text"])
+        return text(result["message"])
+    task = result["task"]
+    status = task["status"]
+    if status["state"] != "TASK_STATE_COMPLETED":
+        raise ValueError("incomplete task")
+    if final := text(status.get("message") or {}):
+        return final
+    for message in reversed(task.get("history") or []):
+        if message and message.get("role") == "ROLE_AGENT" and (final := text(message)):
+            return final
+    return "".join(
+        text(artifact) for artifact in task.get("artifacts") or [] if artifact
+    )
 
 
 def refresh(s3, bucket, now, story, goals, call):
@@ -91,10 +102,12 @@ def refresh(s3, bucket, now, story, goals, call):
     digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     key = "narrative-attempt.json"
     state = read(key)
+    published = (
+        read("narrative-published.json") if previous and previous["narrative"] else None
+    )
+    accepted = None
     answer = None
-    if not state or (
-        now.timestamp() - state["at"] >= 3600 and digest != state["digest"]
-    ):
+    if digest != published and (not state or now.timestamp() - state["at"] >= 3600):
         s3.put_object(
             Bucket=bucket,
             Key=key,
@@ -104,11 +117,13 @@ def refresh(s3, bucket, now, story, goals, call):
             candidate = call(facts)
             validate(candidate, story["stats"], goals)
             answer = candidate
+            accepted = digest
         except (
             ValueError,
             TypeError,
             KeyError,
             OSError,
+            AttributeError,
             HTTPException,
             RecursionError,
         ):
@@ -127,3 +142,10 @@ def refresh(s3, bucket, now, story, goals, call):
         for goal in story["goals"]:
             chapter = answer["chapters"].get(goal["goalId"], [])
             goal["chapter"] = goals[goal["goalId"]]["chapter"] = chapter
+    return accepted
+
+
+def record_publication(s3, bucket, digest):
+    s3.put_object(
+        Bucket=bucket, Key="narrative-published.json", Body=json.dumps(digest).encode()
+    )
