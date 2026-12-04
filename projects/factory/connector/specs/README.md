@@ -390,3 +390,11 @@ The no-retry and legacy one-retry configurations violate `ParkedPR` after one
 and two refused pushes respectively. The dispatch tests
 `TestReviewRoundModelReplay` and `TestReviewRoundModelRetryPush` check the
 two-retry limit and the persisted head after recovery.
+
+The merge-queue and review-round models describe the actions enabled when
+delivery observes a PR. They abstract elapsed time and the source of the
+wake. In the connector, a GitHub notification and a scheduled tick both
+call `deliverDue`. In `dispatch/delivery_test.go`, `TestGitHubWakeAndRestart`
+exercises delivery between ticks, `TestGitHubWakeMissedDelivery` advances
+the clock to reconciliation, and `TestGitHubWakeQueuedCancellation` checks
+that a queued PR still observes issue cancellation on the review interval.
