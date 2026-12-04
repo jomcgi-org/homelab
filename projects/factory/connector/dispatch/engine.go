@@ -354,6 +354,13 @@ func New(cfg Config, st *store.Store, its Itsaplan, tasks Tasks, sessions Sessio
 	if m == nil {
 		m = metrics.New(nil)
 	}
+	if cfg.SessionMerges != nil {
+		// Each skip reason starts at zero, so increase() sees its first skip
+		// after a restart (HOME-1706).
+		for _, r := range SessionMergeSkipReasons {
+			m.SessionMerges.WithLabelValues(store.SessionMergeSkipped, r)
+		}
+	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}

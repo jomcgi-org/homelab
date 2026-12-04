@@ -59,8 +59,11 @@ type Metrics struct {
 	SessionMerges      *prometheus.CounterVec // outcome, reason
 	SessionMergeScans  *prometheus.CounterVec // via
 	SessionMergesStuck prometheus.Gauge
-	GitHubWoken        prometheus.Counter
-	GitHubEventLag     prometheus.Histogram
+	// SessionMergesUnclosed counts issues that a merged PR closes and the
+	// healer left open past its threshold, stuck or skipped (HOME-1706).
+	SessionMergesUnclosed prometheus.Gauge
+	GitHubWoken           prometheus.Counter
+	GitHubEventLag        prometheus.Histogram
 }
 
 // DispatchSnapshot holds the queue gauges for a single scrape.
@@ -270,6 +273,10 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_session_merges_stuck",
 			Help: "Issues that a merged session PR closes and that the healer has not closed or skipped past its stuck threshold (HOME-1572).",
 		}),
+		SessionMergesUnclosed: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "factory_connector_session_merges_unclosed",
+			Help: "Issues that a merged session PR closes and that are still open past the stuck threshold: stuck, or skipped as human_owned or factory_active in the last 24 h with no later status change (HOME-1706).",
+		}),
 		GitHubWoken: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factory_connector_github_prs_woken_total",
 			Help: "Owned PRs that GitHub webhook facts made due for a poll.",
@@ -304,7 +311,7 @@ func New(reg prometheus.Registerer) *Metrics {
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
 			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
 			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
-			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck)
+			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck, m.SessionMergesUnclosed)
 	}
 	return m
 }

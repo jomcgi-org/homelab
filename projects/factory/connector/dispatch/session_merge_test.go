@@ -50,10 +50,14 @@ func sessionEnv(t *testing.T) *env {
 	v := newEnv(t)
 	v.gh = newFakeGitHub()
 	v.gh.commits = map[int][]github.PullRequestCommit{}
-	v.its.extraAssignees = []itsaplan.Assignee{{UserID: "sessions-id", Username: "joesessions", Kind: "member"}}
+	v.its.extraAssignees = []itsaplan.Assignee{
+		{UserID: "sessions-id", Username: "joesessions", Kind: "member"},
+		{UserID: "ana-id", Username: "ana", Kind: "member"},
+	}
 	v.its.projectLabels = []itsaplan.ProjectLabel{{ID: 9, Name: "human"}}
 	v.cfg.SessionMerges = &dispatch.SessionMerges{
 		Project: "HL", Interval: 10 * time.Minute, Lookback: 72 * time.Hour, StuckAfter: time.Hour, SessionUser: "joesessions",
+		OwnerUser: "joe", OwnerLogin: "jomcgi",
 	}
 	v.e.Release()
 	v.e = v.engine("session-merges")
@@ -70,13 +74,18 @@ func (v *env) issue(id int64, key, assignee string, labels ...int64) {
 	}
 }
 
-// merge lists a merged session PR with one commit.
+// merge lists a merged session PR by Joe's account with one commit.
 func (v *env) merge(number int, body, commitMessage string) {
+	v.mergeBy(number, "jomcgi", body, commitMessage)
+}
+
+// mergeBy is merge with another PR author.
+func (v *env) mergeBy(number int, author, body, commitMessage string) {
 	sha := fmt.Sprintf("%040d", number)
 	pr := github.PullRequest{
 		Number: number, URL: fmt.Sprintf("https://github.com/jomcgi-org/homelab/pull/%d", number),
 		State: "closed", Merged: true, HeadSHA: sha, BaseRef: "main", Title: "fix: session work", Body: body,
-		Author: "jomcgi", MergeSHA: fmt.Sprintf("%040x", number),
+		Author: author, MergeSHA: fmt.Sprintf("%040x", number),
 	}
 	c := github.PullRequestCommit{SHA: sha}
 	c.Commit.Message = commitMessage
@@ -130,12 +139,12 @@ func sessionCount(v *env, outcome, reason string) float64 {
 
 func TestClosingKeysReadOnlyCloseLines(t *testing.T) {
 	body := "## Why\nFixes the alert. Closes HOME-9 in prose is not a line.\n\nCloses HOME-1, HOME-2.\nRefs HOME-3. Parent HOME-4.\n" +
-		"```text\nCloses HOME-5\n```\nCloses INTSEC-7\n"
+		"```text\nCloses HOME-5\n```\nCloses INTSEC-7\nCloses HOME-10. Refs HOME-11, HOME-1.\nCloses HOME-12. See HOME-13.\n"
 	closes, related := dispatch.ClosingKeys(body, "feat: x\n\nRefs HOME-1\nCloses: HOME-6")
-	if want := []string{"HOME-1", "HOME-2", "INTSEC-7", "HOME-6"}; !slices.Equal(closes, want) {
+	if want := []string{"HOME-1", "HOME-2", "INTSEC-7", "HOME-10", "HOME-6"}; !slices.Equal(closes, want) {
 		t.Fatalf("closes = %v, want %v", closes, want)
 	}
-	if want := []string{"HOME-3", "HOME-4"}; !slices.Equal(related, want) {
+	if want := []string{"HOME-3", "HOME-4", "HOME-11"}; !slices.Equal(related, want) {
 		t.Fatalf("related = %v, want %v", related, want)
 	}
 	if dispatch.SessionActivation("Closes HOME-1") || dispatch.SessionActivation("Activation: none.") {
@@ -180,7 +189,7 @@ func TestSessionMergeClosesIssueOnce(t *testing.T) {
 
 func TestSessionMergeLeavesHumanAndClosedIssues(t *testing.T) {
 	v := sessionEnv(t)
-	v.issue(101, "HL-1", "joe-id") // a person's, no delegate
+	v.issue(101, "HL-1", "ana-id") // a person's, no delegate
 	v.issue(102, "HL-2", "", 9)    // human label
 	v.issue(103, "HL-3", "")       // already done
 	v.its.moveTo(103, 3, "")
@@ -368,5 +377,100 @@ func TestSessionMergeUnreadablePRDoesNotBlockOthers(t *testing.T) {
 	}
 	if got := v.movesOf(102); !slices.Equal(got, []int64{3}) {
 		t.Fatalf("HL-8 moves = %v, want Done from the body", got)
+	}
+}
+
+func TestSessionMergeJoeOwnership(t *testing.T) {
+	v := sessionEnv(t)
+	v.issue(101, "HL-1", "joe-id") // Joe's, no delegate: his own PR closes it
+	v.issue(102, "HL-2", "joe-id") // Joe's, no delegate: another author's PR does not
+	v.issue(103, "HL-3", "joe-id", 9)
+	v.merge(60, "Closes HL-1, HL-3", "fix: joe")
+	v.mergeBy(61, "someone", "Closes HL-2", "fix: other")
+	v.ticks(4)
+	if got := v.movesOf(101); !slices.Equal(got, []int64{3}) {
+		t.Fatalf("HL-1 moves = %v, want Done: Joe's Closes line is his instruction", got)
+	}
+	for _, id := range []int64{102, 103} {
+		if len(v.movesOf(id)) != 0 || len(v.commentsOn(id)) != 0 {
+			t.Fatalf("issue %d changed", id)
+		}
+	}
+	for key, want := range map[string]string{"HL-1": "done", "HL-3": "skipped/human_owned"} {
+		if got := v.outcome(60, key); got != want {
+			t.Errorf("%s outcome = %s, want %s", key, got, want)
+		}
+	}
+	if got := v.outcome(61, "HL-2"); got != "skipped/human_owned" {
+		t.Errorf("HL-2 outcome = %s", got)
+	}
+}
+
+func TestSessionMergeOwnerRuleOff(t *testing.T) {
+	v := sessionEnv(t)
+	v.cfg.SessionMerges.OwnerUser, v.cfg.SessionMerges.OwnerLogin = "", ""
+	v.e.Release()
+	v.e = v.engine("session-merges-owner-off")
+	v.issue(101, "HL-1", "joe-id")
+	v.merge(62, "Closes HL-1", "fix: joe")
+	v.ticks(4)
+	if got := v.outcome(62, "HL-1"); got != "skipped/human_owned" || len(v.movesOf(101)) != 0 {
+		t.Fatalf("outcome = %s, moves = %v: without the owner rule Joe's issue is his", got, v.movesOf(101))
+	}
+}
+
+func TestSessionMergeSeedsSkipReasons(t *testing.T) {
+	v := sessionEnv(t)
+	// Every reason exists at zero before the first skip, so increase() sees
+	// the first one after a restart.
+	if n := testutil.CollectAndCount(v.m.SessionMerges, "factory_connector_session_merges_total"); n != len(dispatch.SessionMergeSkipReasons)+3 {
+		t.Fatalf("series = %d, want every skip reason seeded", n)
+	}
+}
+
+func TestSessionMergeUnclosedCountsSkipsUntilResolved(t *testing.T) {
+	v := sessionEnv(t)
+	v.issue(101, "HL-1", "ana-id")
+	v.issue(102, "HL-2", "ana-id")
+	v.merge(63, "Closes HL-1, HL-2", "fix: x")
+	v.ticks(3)
+	unclosed := func() float64 { return testutil.ToFloat64(v.m.SessionMergesUnclosed) }
+	if unclosed() != 0 {
+		t.Fatal("a skip counts only after StuckAfter")
+	}
+	v.clk.Advance(61 * time.Minute)
+	v.ticks(1)
+	if unclosed() != 2 {
+		t.Fatalf("unclosed = %v, want 2 skipped issues still open", unclosed())
+	}
+	// A person closes one, and moves the other after the scan.
+	v.its.moveTo(101, 3, "")
+	v.its.mu.Lock()
+	v.its.issues[102].StatusSince = v.clk.Now()
+	v.its.mu.Unlock()
+	v.clk.Advance(11 * time.Minute)
+	v.ticks(1)
+	if unclosed() != 0 {
+		t.Fatalf("unclosed = %v, want 0 after a person acted", unclosed())
+	}
+	if len(v.movesOf(102)) != 0 {
+		t.Fatal("the healer must not write a person's issue")
+	}
+}
+
+func TestSessionMergeUnclosedWindowEnds(t *testing.T) {
+	v := sessionEnv(t)
+	v.issue(101, "HL-1", "ana-id")
+	v.merge(64, "Closes HL-1", "fix: x")
+	v.ticks(3)
+	v.clk.Advance(2 * time.Hour)
+	v.ticks(1)
+	if testutil.ToFloat64(v.m.SessionMergesUnclosed) != 1 {
+		t.Fatal("want the open skip counted")
+	}
+	v.clk.Advance(23 * time.Hour)
+	v.ticks(1)
+	if testutil.ToFloat64(v.m.SessionMergesUnclosed) != 0 {
+		t.Fatal("a skip counts for 24 h only")
 	}
 }

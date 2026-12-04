@@ -9,9 +9,12 @@ fact. It retries each issue up to 20 times with backoff.
 
 | Alert | Fires when |
 | --- | --- |
-| `FactorySessionMergeStuck` | For 15 min, an issue that a merged session PR closes is still open 2 h after its scan, and the healer has not closed or skipped it: it gave up, it keeps failing, or a Done move started and the issue is open again (a crash, or a person reopened it). Read the connector log lines `session merge healer gave up` and `factory_connector_session_merges_total{outcome="error"}`. Close the issue by hand, or fix the cause. The next scan reads each failed issue again and clears the gauge when a person closed it. |
+| `FactorySessionMergeUnclosed` | For 15 min, an issue that a merged session PR closes is still open 2 h after its scan. Either the healer has not closed it (it gave up, it keeps failing, or a Done move started and the issue is open again), or it skipped the issue in the last 24 h as `human_owned` or `factory_active`. Read the connector log lines `a merged Closes line left its issue open` and `session merge healer gave up`, and `factory_connector_session_merges_total{outcome="skipped"}` by `reason`. Close the issue, or move it if it must stay open. The next scan reads each issue again and clears the gauge when it is closed or a person changed its status after the scan. |
 
-The healer never changes an issue that a person owns (a `human` or
-`needs-human` label, or an assignee other than `joesessions` with no
-delegate), a closed issue, or an issue that a PR names only in a `Refs`
-line. Those count as `outcome="skipped"`, not as stuck.
+The healer never changes an issue that a person owns, a closed issue, or an
+issue that a PR names only in a `Refs` line. A person owns an issue with a
+`human` or `needs-human` label, or one assigned with no delegate to someone
+other than `joesessions`. Joe's own PR is the exception: its `Closes` line
+closes an issue assigned to Joe (HOME-1706). A skip counts as
+`outcome="skipped"` with its `reason`, and the alert counts the skips that
+leave the issue open.

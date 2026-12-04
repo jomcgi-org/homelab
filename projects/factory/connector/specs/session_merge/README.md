@@ -15,18 +15,25 @@ this protocol updates the model and the replay traces in the same PR.
    Merge ──webhook fact (or lost)──┐
    start, every Interval passes ───┴─▶ scan ─▶ row pending (once per PR, issue)
                                                   │ deliver: read the issue
-                  closed, human-owned ◀── skip ───┤
+              closed, a person's issue ◀── skip ───┤
                                                   ├─ no step ─▶ comment, Done
                                                   └─ step ─▶ Activate follow-up
                                                        └─ completed ─▶ comment, Done
 ```
 
 - **References.** A `Closes KEY` line in the PR body or a commit message
-  closes the issue. A `Refs KEY` line is related-only and closes nothing:
+  closes the issue, also with a `Refs` sentence after the keys
+  (`Closes A-1. Refs B-2.`). A `Refs KEY` line is related-only and closes nothing:
   one session issue often takes several PRs. Lines in fenced code blocks
   do not count.
 - **Activation.** An `Activation:` line other than `none`, in the PR body or
   the head commit, leaves a step. No line counts as none.
+- **Ownership.** A person owns an issue with a `human` or `needs-human`
+  label, or one assigned to a person other than Joe with no delegate. An
+  issue assigned to Joe with no delegate is his only when someone other
+  than Joe wrote the PR: a `Closes` line on Joe's own PR is his
+  instruction (HOME-1706). The healer never writes a person's issue and
+  never skips an open issue that no person owns.
 - **Environment.** GitHub loses or repeats webhook facts. People take,
   close or reopen issues, and finish or cancel follow-ups, at any time.
   Another path (a factory merge, or an earlier PR) can file an Activate
@@ -34,7 +41,7 @@ this protocol updates the model and the replay traces in the same PR.
 - **Crash.** An attempt records a started move, then a crash can stop it
   before or after the move commits. The next attempt writes nothing. It
   skips a closed issue. An open issue becomes `error`, which
-  `FactorySessionMergeStuck` surfaces, because the connector cannot tell a
+  `FactorySessionMergeUnclosed` surfaces, because the connector cannot tell a
   lost move from a person's reopen.
 
 ## Assumptions
@@ -50,6 +57,7 @@ this protocol updates the model and the replay traces in the same PR.
 |---|---|
 | `NoDoneWhilePending` | The healer never moves an issue to Done while its activation step is open. |
 | `HumanUnchanged` | The healer never writes an issue that a person owns. |
+| `SessionWorkCloses` | The healer never skips an open issue that no person owns: a skipped `Closes` line is a fault. |
 | `MovedOnce` | The healer moves an issue to Done at most once, and never moves a closed issue. |
 | `RelatedUnchanged` | The healer never closes an issue that a PR names only in a `Refs` line. |
 | `MergedResolves` | A merged issue with no open step reaches Done, or is surfaced to a person, within `StallBound` passes, also after a lost webhook. |
@@ -70,3 +78,5 @@ only a periodic scan heals.
 | `ignore_human` | No ownership guard | `HumanUnchanged` |
 | `no_dedupe` | A repeated event queues a settled pair again | `MovedOnce` |
 | `close_related` | A `Refs` line closes the issue | `RelatedUnchanged` |
+| `joe_any_author` | Joe's assignment is session work whoever wrote the PR | `HumanUnchanged` |
+| `joe_protected` | Joe's assignment protects the issue on his own PR too, as before HOME-1706 | `SessionWorkCloses` |

@@ -1322,7 +1322,9 @@
             "interval": { "type": "string", "minLength": 1 },
             "lookback": { "type": "string", "minLength": 1 },
             "stuckAfter": { "type": "string", "minLength": 1 },
-            "sessionUser": { "type": "string" }
+            "sessionUser": { "type": "string" },
+            "ownerUser": { "type": "string" },
+            "ownerLogin": { "type": "string" }
           }
         },
         "recoveryAutoAttest": {

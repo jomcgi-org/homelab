@@ -5,32 +5,32 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
-  - name: a stuck session merge fires after 15 minutes
+  - name: an unclosed session merge fires after 15 minutes
     interval: 1m
     input_series:
-      - series: 'factory_connector_session_merges_stuck{job="factory-connector"}'
+      - series: 'factory_connector_session_merges_unclosed{job="factory-connector"}'
         values: "0x5 1x30"
     alert_rule_test:
       - eval_time: 20m
-        alertname: FactorySessionMergeStuck
+        alertname: FactorySessionMergeUnclosed
         exp_alerts: []
       - eval_time: 22m
-        alertname: FactorySessionMergeStuck
+        alertname: FactorySessionMergeUnclosed
         exp_alerts:
           - exp_labels:
               severity: warning
             exp_annotations:
-              action: "Read the connector log lines 'session merge healer gave up', then close each issue by hand or fix the cause; the next scan clears the gauge."
-              graph: 'max(factory_connector_session_merges_stuck{job="factory-connector"})'
+              action: "Read the connector log lines 'a merged Closes line left its issue open' and 'session merge healer gave up'. Close each issue, or move it if it must stay open; the next scan clears the gauge."
+              graph: 'max(factory_connector_session_merges_unclosed{job="factory-connector"})'
               threshold: "0"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-session-merge.md"
-              summary: "1 issues that merged session PRs close are still open; the healer could not close them"
+              summary: "1 issues that merged session PRs close are still open; the healer did not close them"
   - name: healing clears the alert
     interval: 1m
     input_series:
-      - series: 'factory_connector_session_merges_stuck{job="factory-connector"}'
+      - series: 'factory_connector_session_merges_unclosed{job="factory-connector"}'
         values: "1x10 0x30"
     alert_rule_test:
       - eval_time: 30m
-        alertname: FactorySessionMergeStuck
+        alertname: FactorySessionMergeUnclosed
         exp_alerts: []

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // Session merge outcomes (HOME-1572). A row with an empty issue key only
@@ -128,6 +130,42 @@ func (s *Store) SessionMoveStarted(ctx context.Context, q Querier, binding strin
 	}
 	_, err := q.ExecContext(ctx, `UPDATE session_merge SET move_started_at = $4
 		WHERE binding_name = $1 AND number = $2 AND issue_key = $3`, binding, number, key, when)
+	return err
+}
+
+// UnclosedSkips are the skip reasons that leave an issue open although a
+// merged PR said Closes. The other reasons mean the issue is closed, gone,
+// or kept open by a person's own step.
+var UnclosedSkips = []string{"human_owned", "factory_active"}
+
+// UnclosedSessionMerges lists the rows first seen before cutoff whose issue
+// a merged PR closes and the healer left open: pending and failed rows, and,
+// when seen after since, unresolved skips with an UnclosedSkips reason.
+func (s *Store) UnclosedSessionMerges(ctx context.Context, cutoff, since time.Time) ([]SessionMerge, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT binding_name, number, issue_key, outcome, coalesce(reason, ''), seen_at
+		FROM session_merge WHERE seen_at < $1 AND (outcome IN ('pending', 'error')
+			OR (outcome = 'skipped' AND reason = ANY($3) AND resolved_at IS NULL AND seen_at >= $2))
+		ORDER BY seen_at`, cutoff, since, pq.Array(UnclosedSkips))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionMerge
+	for rows.Next() {
+		var m SessionMerge
+		if err := rows.Scan(&m.Binding, &m.Number, &m.IssueKey, &m.Outcome, &m.Reason, &m.SeenAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ResolveSessionMerge records that a skipped row's issue no longer needs a
+// person: it closed, or a person changed it after the scan.
+func (s *Store) ResolveSessionMerge(ctx context.Context, q Querier, binding string, number int, key string, at time.Time) error {
+	_, err := q.ExecContext(ctx, `UPDATE session_merge SET resolved_at = $4
+		WHERE binding_name = $1 AND number = $2 AND issue_key = $3 AND resolved_at IS NULL`, binding, number, key, at)
 	return err
 }
 

@@ -919,5 +919,6 @@ func sessionMerges(c *config.SessionMerges) *dispatch.SessionMerges {
 	return &dispatch.SessionMerges{
 		Project: c.Project, Interval: time.Duration(c.Interval), Lookback: time.Duration(c.Lookback),
 		StuckAfter: time.Duration(c.StuckAfter), SessionUser: c.SessionUser,
+		OwnerUser: c.OwnerUser, OwnerLogin: c.OwnerLogin,
 	}
 }

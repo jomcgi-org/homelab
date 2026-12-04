@@ -49,6 +49,8 @@ tla_spec_tests(
             ("ignore_human", "HumanUnchanged"),
             ("no_dedupe", "MovedOnce"),
             ("close_related", "RelatedUnchanged"),
+            ("joe_any_author", "HumanUnchanged"),
+            ("joe_protected", "SessionWorkCloses"),
         ]
     ],
 )
