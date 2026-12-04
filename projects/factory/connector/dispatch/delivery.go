@@ -2942,15 +2942,15 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err != nil {
 			return err
 		}
+		if err := e.enqueueDeferred(ctx, tx, b, wi.ID, d.PullRequest, deferredCheck(b, d.PullRequest, checks)); err != nil {
+			return err
+		}
 		if !done {
 			// Delivery was stopped: the person's decision on the issue stands.
 			return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/merged-stopped/%d", wi.ID), 0, "",
 				commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 					"PR #%d (%s) merged as %s although delivery of %s was stopped (%s). "+
 						"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
-		}
-		if err := e.enqueueDeferred(ctx, tx, b, wi.ID, d.PullRequest, deferredCheck(b, d.PullRequest, checks)); err != nil {
-			return err
 		}
 		if err := e.st.Enqueue(ctx, tx, store.OutboxComment, commentKey, 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: body}); err != nil {
