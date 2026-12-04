@@ -82,13 +82,13 @@ filegroup(
     visibility = ["//projects:__pkg__"],
 )
 
+exports_files(
+    ["resources/baseline.yaml"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
+)
+
 bzl_library(
     name = "consumer_dns_inputs",
     srcs = ["consumer_dns_inputs.bzl"],
     visibility = ["//visibility:public"],
-)
-
-exports_files(
-    ["resources/baseline.yaml"],
-    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
 )
