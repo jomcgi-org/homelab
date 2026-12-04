@@ -146,7 +146,7 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 				for _, c := range m.Components {
 					if c.Content == ref {
 						for _, component := range m.Components {
-							if len(component.Components) > 0 && component.Components[0].CustomID == row.Components[0].CustomID {
+							if currentChoiceRow(component, row) {
 								return nil
 							}
 						}
@@ -163,6 +163,18 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 	reply.Nonce = strings.TrimPrefix(ref, "-# ref ")[:24]
 	reply.EnforceNonce = true
 	return d.REST.Send(ctx, dm.ID, reply)
+}
+
+func currentChoiceRow(actual Component, expected ReplyComponent) bool {
+	if actual.Type != expected.Type || len(actual.Components) != len(expected.Components) {
+		return false
+	}
+	for i, button := range actual.Components {
+		if button.Disabled || button.CustomID != expected.Components[i].CustomID {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *Decisions) handle(ctx context.Context, t interaction) error {

@@ -62,6 +62,7 @@ const (
 
 // Component is a message component; containers and sections nest others.
 type Component struct {
+	Disabled   bool           `json:"disabled,omitempty"`
 	CustomID   string         `json:"custom_id,omitempty"`
 	Type       int            `json:"type"`
 	Content    string         `json:"content"`

@@ -73,7 +73,7 @@ type Store interface {
 }
 
 type Plan interface {
-	NeedsYou(context.Context, string, string) ([]itsaplan.IssueSummary, error)
+	NeedsYou(context.Context, context.Context, string, string) ([]itsaplan.IssueSummary, error)
 	RecentIssueTitles(context.Context, string) (map[int64]string, error)
 	GetIssueSummary(context.Context, int64) (*itsaplan.IssueSummary, error)
 }
@@ -94,11 +94,13 @@ func (s *Source) Load(ctx context.Context) (*Snapshot, error) {
 	out := &Snapshot{NeedsYou: []NeedsYou{}, InFlight: []InFlight{}, Shipped: []Shipped{}}
 	bindings := map[string]config.Binding{}
 	names := make([]string, 0, len(s.Bindings))
+	feedCtx, cancelFeeds := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelFeeds()
 	ownerMissing := false
 	for _, b := range s.Bindings {
 		bindings[b.Name] = b
 		names = append(names, b.Name)
-		issues, err := s.Plan.NeedsYou(ctx, b.ItsaplanProject, "joe")
+		issues, err := s.Plan.NeedsYou(ctx, feedCtx, b.ItsaplanProject, "joe")
 		if errors.Is(err, itsaplan.ErrNotMember) {
 			ownerMissing = true
 			continue
