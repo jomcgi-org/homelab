@@ -17,7 +17,7 @@ import (
 
 const (
 	stateFile = "/state/budgets.json"
-	api       = "http://argocd-server.argocd.svc.cluster.local./api/v1/applications/"
+	api       = "http://argocd-server/api/v1/applications/"
 )
 
 var (
@@ -235,7 +235,7 @@ func cycle(d database) error {
 		}
 	}
 	query := url.QueryEscape(`ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"}`)
-	if err := request("GET", "http://prometheus.prometheus.svc.cluster.local.:9090/api/v1/query?query="+query, "", &response); err != nil {
+	if err := request("GET", "http://prometheus.prometheus:9090/api/v1/query?query="+query, "", &response); err != nil {
 		return err
 	}
 	if response.Status != "success" {
