@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Verify a reviewer-supplied set of immutable blobs in the private harness."""
+
+import json
+import subprocess
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        try:
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= 4 << 20:
+                raise ValueError("invalid request size")
+            request = json.loads(self.rfile.read(length))
+            command = [
+                Path(__file__).with_name("factory-model"),
+                request["Head"],
+                request["Mode"],
+                "--config",
+                request["Config"],
+                "--blob-input",
+            ]
+            if request["Input"]:
+                command.extend(["--trace", request["Input"]])
+            run = subprocess.run(
+                command,
+                input=json.dumps(request["Blobs"]),
+                text=True,
+                stdout=subprocess.PIPE,
+                timeout=1220,
+            )
+            if run.returncode not in (0, 12, 20):
+                raise ValueError("checker incomplete")
+            _, receipt, _ = run.stdout.splitlines()
+            data = json.dumps(json.loads(receipt.removeprefix("> "))).encode()
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+            self.send_error(422, "Incomplete model run")
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(data)
+
+
+server = HTTPServer(
+    ("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 8097), Handler
+)
+print(server.server_port, flush=True)
+server.serve_forever()

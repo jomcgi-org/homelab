@@ -13,11 +13,14 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -224,14 +227,15 @@ func containsFold(list []string, s string) bool {
 
 // Config holds the reviewer's settings.
 type Config struct {
-	Runs        RunRecorder
-	TaskPins    ReviewerTaskPins
-	Itsaplan    Itsaplan
-	MACSecret   func() (string, error) // The evidence MAC key's input; never log or publish it.
-	Semgrep     *Semgrep
-	CheckName   string
-	AppID       int64
-	Concurrency int
+	modelVerifierURL string // Loopback override for fixture tests.
+	Runs             RunRecorder
+	TaskPins         ReviewerTaskPins
+	Itsaplan         Itsaplan
+	MACSecret        func() (string, error) // The evidence MAC key's input; never log or publish it.
+	Semgrep          *Semgrep
+	CheckName        string
+	AppID            int64
+	Concurrency      int
 	// TaskPoll spaces reads of a running task; Reissue spaces resends of a
 	// message kagent has not taken, and retries of failed reads.
 	TaskPoll time.Duration
@@ -3288,6 +3292,9 @@ heads:
 	for _, r := range reports {
 		var report *Report
 		if r.reply == "" {
+			if r.stored.ModelDigest != "" {
+				return gap()
+			}
 			if !r.snapshot {
 				// A task without a reply, or an expired task whose legacy
 				// record is lossy, cannot be replayed.
@@ -3302,11 +3309,18 @@ heads:
 			if err != nil {
 				return gap()
 			}
+			if r.stored.ModelDigest != "" {
+				if modelDigest(report.ModelRuns) != r.stored.ModelDigest || report.applyModelRuns(r.head, nil) != nil {
+					return gap()
+				}
+			} else if r.stored.Overflow && len(report.ModelRuns) > 0 {
+				return gap()
+			}
 			// Task replies never contain the service's issue evidence. Keep
 			// known service findings, including when the model claims a fix.
 			issues := &IssueContext{}
 			for _, f := range r.stored.Blocking {
-				if strings.HasPrefix(f.ID, "itsaplan:unverified:") {
+				if strings.HasPrefix(f.ID, "itsaplan:unverified:") || strings.HasPrefix(f.ID, "projects/factory/connector/specs/work_item_writer.tla:") {
 					issues.Findings = append(issues.Findings, f)
 				}
 			}
@@ -3424,6 +3438,7 @@ heads:
 	prior.Round = saved.Round
 	prior.Goal, prior.GoalKey = saved.Goal, saved.GoalKey
 	prior.Semgrep = saved.Semgrep
+	prior.ModelDigest = saved.ModelDigest
 	if b.ItsaplanProject != "" && issueReader(b, pr) {
 		// Replay cannot reconstruct service findings omitted by legacy caps
 		// or overflow. Recheck current evidence in a fresh review before pass.
@@ -3791,6 +3806,9 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			if err := r.applyModelRuns(pr.HeadSHA, in.files); err != nil {
 				return result{reason: err.Error()}
 			}
+			if err := e.verifyModelRuns(ctx, b, pr.HeadSHA, r.ModelRuns); err != nil {
+				return result{reason: "incomplete independent model verification: " + err.Error()}
+			}
 			if len(r.ModelRuns) > 0 && !slices.ContainsFunc(r.ModelRuns, func(run modelRun) bool {
 				return run.Status == "violation" && !(run.Mode == "check" && run.Invariant != "" && expectedWriterViolation[run.Config] == run.Invariant)
 			}) {
@@ -3872,6 +3890,9 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		st := stateOf(a, r, gate)
+		if e.cfg.ModelChecks && modelPaths(in.files) {
+			st.ModelDigest = modelDigest(r.ModelRuns)
+		}
 		st.OptionalIDs = optionalReviewIDs(in.prior.OptionalIDs, r, a)
 		// Comments shown in this review already had their opportunity.
 		if in.priorHead == pr.HeadSHA {
@@ -4989,4 +5010,58 @@ func recordFindings(span trace.Span, findings []Finding) {
 	for _, severity := range Severities {
 		span.SetAttributes(attribute.Int("review.findings."+severity, counts[severity]))
 	}
+}
+
+func modelDigest(runs []modelRun) string {
+	data, _ := json.Marshal(runs)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+// The service reads the immutable blobs itself. Only its loopback sidecar's
+// execution can corroborate a receipt supplied in an agent reply.
+func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, runs []modelRun) error {
+	endpoint := e.cfg.modelVerifierURL
+	if endpoint == "" {
+		endpoint = "http://127.0.0.1:8097"
+	}
+	client := http.Client{Timeout: 1225 * time.Second}
+	cache := map[string][]byte{}
+	for _, run := range runs {
+		blobs := map[string][]byte{}
+		for _, name := range []string{"work_item_writer.tla", run.Config, run.Input} {
+			if name == "" {
+				continue
+			}
+			if _, ok := cache[name]; !ok {
+				data, err := e.gh.FileContent(ctx, b.repo(), "projects/factory/connector/specs/"+name, head)
+				if err != nil {
+					return errors.New("cannot read model input at the reviewed head")
+				}
+				cache[name] = data
+			}
+			blobs[name] = cache[name]
+		}
+		payload, err := json.Marshal(struct {
+			Head, Mode, Config, Input string
+			Blobs                     map[string][]byte
+		}{head, run.Mode, run.Config, run.Input, blobs})
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return errors.New("checker unavailable")
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
+		resp.Body.Close()
+		var actual modelRun
+		if err != nil || len(data) > 65536 || resp.StatusCode != 200 || json.Unmarshal(data, &actual) != nil || actual != run {
+			return errors.New("checker receipt missing or inconsistent")
+		}
+	}
+	return nil
 }

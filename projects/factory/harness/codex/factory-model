@@ -17,6 +17,7 @@ parser.add_argument("head")
 parser.add_argument("mode", choices=("check", "simulate", "conform"))
 parser.add_argument("--config", default="work_item_writer.cfg")
 parser.add_argument("--trace")
+parser.add_argument("--blob-input", action="store_true")
 args = parser.parse_args()
 if not re.fullmatch(r"[0-9a-f]{40}", args.head):
     parser.error("expected a full commit SHA")
@@ -38,9 +39,13 @@ resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
 resource.setrlimit(resource.RLIMIT_FSIZE, (4 << 20, 4 << 20))
 try:
     with tempfile.TemporaryDirectory() as tmp:
+        blobs = json.load(sys.stdin) if args.blob_input else None
         for name in [spec, args.config] + ([args.trace] if args.trace else []):
             blob = f"{args.head}:projects/factory/connector/specs/{name}"
             with (Path(tmp) / name).open("wb") as dest:
+                if blobs is not None:
+                    dest.write(base64.b64decode(blobs[name], validate=True))
+                    continue
                 subprocess.run(
                     ["git", "cat-file", "blob", blob],
                     stdout=dest,
@@ -50,7 +55,11 @@ try:
                 )
         with tempfile.TemporaryFile() as output:
             run = subprocess.run(
-                command, cwd=tmp, stdout=output, stderr=subprocess.DEVNULL, timeout=60
+                command,
+                cwd=tmp,
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                timeout=1200 if args.config == "work_item_writer_large.cfg" else 240,
             )
             output.seek(0)
             result = json.load(output)
@@ -92,9 +101,7 @@ else:
 
 # Only validated identifiers, fixed verdicts and opaque trace bytes cross this
 # boundary. Quote and delimit the receipt as in review.writeUntrusted.
-quoted = "> " + re.sub(
-    r"untrusted-(?:pr-)+", "untrusted-", json.dumps(receipt), flags=re.I
-)
+quoted = "> " + json.dumps(receipt).replace("-", r"\u002d")
 digest = hashlib.sha256(quoted.encode()).hexdigest()[:32]
 tag = f"untrusted-pr-model-{args.head[:12]}-{digest}"
 print(f"<{tag}>\n{quoted}\n</{tag}>")

@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -5592,7 +5593,7 @@ func TestPreviousStateRejectsHeadChangedSinceListing(t *testing.T) {
 // and GitHub check publication. Only the external agent transport is faked.
 func TestWriterFixturePublishesReplay(t *testing.T) {
 	dir := t.TempDir()
-	for env, name := range map[string]string{"MODEL_CHECKER": "everystate", "MODEL_RUNNER": "factory-model"} {
+	for env, name := range map[string]string{"MODEL_CHECKER": "everystate", "MODEL_RUNNER": "factory-model", "MODEL_SERVER": "model-server"} {
 		src := os.Getenv(env)
 		if src == "" {
 			t.Skip("requires Bazel checker runfiles")
@@ -5655,11 +5656,31 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 	receipt := run(head, "check")
 	h := newHarness(t)
 	h.cfg.ModelChecks = true
+	verifier := exec.CommandContext(t.Context(), filepath.Join(dir, "model-server"), "0")
+	stdout, err := verifier.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifier.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { verifier.Process.Kill(); verifier.Wait() }()
+	port, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.modelVerifierURL = "http://127.0.0.1:" + strings.TrimSpace(port)
+	h.gh.headFiles = map[string]string{head + ":" + path: strings.Replace(body, "x' = x", "x' = 1", 1), head + ":" + strings.TrimSuffix(path, ".tla") + ".cfg": "INIT Init\nNEXT Next\nINVARIANT Safe\n"}
 	h.gh.addPR(&fakePR{Number: 7, Head: head, Title: "Change writer", Files: []github.PullRequestFile{{Path: path, Status: "modified"}}})
 	e, ctx, _ := h.start()
 	task := runReview(t, h, e, ctx, 7, head)
 	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Checked model", "findings": []any{}, "model_runs": []modelRun{receipt}}))
 	eventually(t, "published counterexample", func() bool { return h.gh.check(head).Conclusion == ConclusionFailure })
+	forged := receipt
+	forged.Status, forged.Trace = "complete", ""
+	if e.verifyModelRuns(ctx, &e.cfg.Bindings[0], head, []modelRun{forged}) == nil {
+		t.Fatal("accepted fabricated completion")
+	}
 	summary := h.gh.check(head).Summary
 	replay := "factory-model " + head + " check --config work_item_writer.cfg"
 	if !strings.Contains(summary, replay) || !strings.Contains(summary, receipt.Trace) {
@@ -5667,5 +5688,26 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 	}
 	if again := run(strings.Fields(replay)[1:]...); again.Trace != receipt.Trace {
 		t.Fatal("trace changed on replay")
+	}
+}
+
+func TestRecoveryRestoresVerifiedModelBlocker(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	e := h.engine()
+	b := &e.cfg.Bindings[0]
+	runs := []modelRun{{Head: shaA, Mode: "check", Config: "work_item_writer.cfg", Status: "violation", Trace: "WzFd"}}
+	task, err := h.k.Send(context.Background(), b.Agent, kagent.Message{MessageID: "model/" + shaA, Parts: []kagent.Part{{Text: "fixture"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.k.finish(task.ID, kagent.StateCompleted, report(t, Report{Summary: "Ran checker", Findings: []Finding{}, ModelRuns: runs}))
+	seedCheck(h, shaA, ConclusionFailure, encodeState(State{Overflow: true, Incomplete: true, TaskID: task.ID, ModelDigest: modelDigest(runs)}))
+	second := reviewRound(t, h, sha40('b'), Report{Summary: "No new findings", Findings: []Finding{}})
+	state, ok := LoadState(second.Text)
+	if !ok || second.Conclusion != ConclusionFailure || !slices.ContainsFunc(state.Previous(), func(f Finding) bool {
+		return f.ID == "projects/factory/connector/specs/work_item_writer.tla:check-work_item_writer"
+	}) {
+		t.Fatal(second.Summary)
 	}
 }

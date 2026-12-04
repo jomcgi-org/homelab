@@ -1899,3 +1899,9 @@ def test_model_checks_require_opt_in() -> None:
     assert "modelChecks" not in _config(_render(), "factory-reviewer")
     enabled = _render(["reviewer.modelChecks=true"])
     assert _config(enabled, "factory-reviewer")["modelChecks"] is True
+    containers = _in(enabled, "Deployment", "factory", "factory-reviewer")["spec"][
+        "template"
+    ]["spec"]["containers"]
+    verifier = next(c for c in containers if c["name"] == "model-verifier")
+    assert verifier["command"] == ["/usr/local/bin/model-server"]
+    assert verifier["volumeMounts"] == [{"name": "model-work", "mountPath": "/tmp"}]

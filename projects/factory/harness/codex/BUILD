@@ -43,7 +43,10 @@ genrule(
 )
 
 exports_files(
-    ["factory-model"],
+    [
+        "factory-model",
+        "model-server",
+    ],
     visibility = ["//projects/factory/reviewer/review:__pkg__"],
 )
 
@@ -51,10 +54,12 @@ tar(
     name = "model_layer",
     srcs = [
         "factory-model",
+        "model-server",
         "@everystate_linux_amd64//:everystate",
     ],
     mtree = [
         "./usr/local/bin/everystate type=file mode=0755 content=$(execpath @everystate_linux_amd64//:everystate)",
+        "./usr/local/bin/model-server type=file mode=0755 content=$(execpath model-server)",
         "./usr/local/bin/factory-model type=file mode=0755 content=$(execpath factory-model)",
     ],
 )

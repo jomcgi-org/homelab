@@ -1179,6 +1179,7 @@ var stateRE = regexp.MustCompile(`<!-- factory-review:state v([12]) ([A-Za-z0-9+
 // findings and human gate on the completed check. The next round must
 // account for the findings; only a person clears the human gate.
 type State struct {
+	ModelDigest        string                       `json:"model_digest,omitempty"`
 	Exposures          []Finding                    `json:"exposures,omitempty"` // Accepted under this state's IssueDigest.
 	PendingResolutions map[string]string            `json:"pending_resolutions,omitempty"`
 	OptionalIDs        []string                     `json:"optional_ids,omitempty"`
@@ -1829,7 +1830,7 @@ func encodeState(st State) string {
 			gate = &c
 		}
 		checkpoint := State{
-			Incomplete: true, Overflow: true, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
+			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
 			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, Semgrep: st.Semgrep,
 			Decisions: st.Decisions, Gate: gate, ReviewCap: st.ReviewCap,
 		}
@@ -2163,6 +2164,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 		}
 	}
 	var violated bool
+	seen := map[string]bool{}
 	for _, run := range r.ModelRuns {
 		if run.Head != head || !modelConfig.MatchString(run.Config) ||
 			(run.Mode != "check" && run.Mode != "simulate" && run.Mode != "conform") ||
@@ -2170,6 +2172,10 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 			return errors.New("invalid or stale model evidence")
 		}
 		key := run.Mode + "/" + run.Config + "/" + run.Input
+		if seen[key] {
+			return errors.New("duplicate model evidence")
+		}
+		seen[key] = true
 		delete(required, key)
 		expected := expectedWriterViolation[run.Config]
 		if run.Status == "violation" {
