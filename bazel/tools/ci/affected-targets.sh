@@ -14,7 +14,7 @@
 # Outputs to stderr:
 #   - One line prefixed "affected-targets:" explaining the decision
 #
-# Exit: 0 always (query failures fall back to //... with exit 0)
+# Exit: label probe errors propagate; timeouts fall back to //...
 #
 # Algorithm:
 #   1. Collect all changed files (merge-base, working tree, staged, and untracked)
@@ -28,7 +28,7 @@
 #      - Deleted files: any file removed from the tree
 #   3. Otherwise map each changed file to a Bazel label: //package:relative/path
 #      (root package uses //:relative/path)
-#   4. Probe for label existence with one set() query; fallback if probe fails
+#   4. Probe for label existence with one set() query; fail on unexpected probe errors
 #   5. Build a global test-only universe and find tests that transitively depend
 #      on the labels.
 #   6. Filter out external repos (@) and output sorted results
@@ -235,8 +235,6 @@ fi
 
 # Probe for label existence with ONE query: if any label doesn't exist in the graph,
 # the probe still succeeds with exit 0 or 3, but only existing labels appear in output.
-# stdout only: bazel's stderr (WARNING, Loading: ...) flows to OUR stderr
-# unmodified, it must never be parsed as a label.
 # Both queries run under a hard timeout. A bazel query that wedges (two
 # docs-only PR runs on 2026-08-22 sat silent until BuildBuddy's 1h limit,
 # with the server unresponsive afterwards) must cost minutes, not the hour,
@@ -257,8 +255,31 @@ recover_bazel() {
 # undo the fix on the line it touches.
 QUERY_TIMEOUT="${AFFECTED_TARGETS_QUERY_TIMEOUT:-600}"
 echo "affected-targets: probing ${#source_labels[@]} label(s) (timeout ${QUERY_TIMEOUT}s)" >&2
-probe_output=$(timeout "$QUERY_TIMEOUT" "${BAZEL:-bazel}" query "set($(printf '"%s" ' "${source_labels[@]}"))" --keep_going --output=label "${bazel_args[@]}") || probe_rc=$?
-probe_rc=${probe_rc:-0}
+probe_errors=$(mktemp)
+# The ci config sets --color=yes and --curses=yes; plain diagnostics keep the
+# awk patterns below anchored to "ERROR:" and "WARNING:".
+trap 'rm -f "$probe_errors"' EXIT
+probe_rc=0
+probe_output=$(timeout "$QUERY_TIMEOUT" "${BAZEL:-bazel}" query "set($(printf '"%s" ' "${source_labels[@]}"))" --keep_going --output=label "${bazel_args[@]}" --color=no --curses=no 2>"$probe_errors") || probe_rc=$?
+# Exit 3 is also used for real loading errors. Accept partial results only
+# when the missing-source diagnostic accounts for the failure.
+if [[ $probe_rc -eq 3 ]]; then
+	if awk '
+		{
+			diagnostic = $0
+			sub(/^\([0-9][0-9]:[0-9][0-9]:[0-9][0-9]\) /, "", diagnostic)
+		}
+		diagnostic ~ /^ERROR: Skipping .*: no such target .*however, a source file of this name exists/ { missing = 1; next }
+		diagnostic ~ /^WARNING: --keep_going specified, ignoring errors\. Results may be inaccurate\.?$/ { next }
+		diagnostic ~ /^ERROR:/ { failed = 1 }
+		{ print }
+		END { exit (!missing || failed) }
+	' "$probe_errors" >&2; then
+		probe_rc=0
+	fi
+else
+	cat "$probe_errors" >&2
+fi
 if [[ $probe_rc -eq 124 ]]; then
 	echo "affected-targets: fallback to //... because the label probe timed out after ${QUERY_TIMEOUT}s" >&2
 	recover_bazel
@@ -266,11 +287,9 @@ if [[ $probe_rc -eq 124 ]]; then
 	exit 0
 fi
 
-# If probe exits with non-0 and non-3, treat as query failure (fallback)
-if [[ $probe_rc -ne 0 && $probe_rc -ne 3 ]]; then
-	echo "affected-targets: fallback to //... because label existence probe failed (exit $probe_rc)" >&2
-	echo "//..."
-	exit 0
+if [[ $probe_rc -ne 0 ]]; then
+	echo "affected-targets: label existence probe failed (exit $probe_rc)" >&2
+	exit "$probe_rc"
 fi
 
 # Extract which labels exist (grep only the labels we queried)
