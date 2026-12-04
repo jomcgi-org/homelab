@@ -368,4 +368,6 @@ def test_query_scope_is_the_tla_packages(tmp_path, monkeypatch):
         run("abc", "hourly", tmp_path / "hourly")
     except ValueError:
         pass  # No targets in this fake.
-    assert calls[1][-1] == 'attr(tags, "tla-hourly", //projects/a:all + //projects/b:all)'
+    assert (
+        calls[1][-1] == 'attr(tags, "tla-hourly", //projects/a:all + //projects/b:all)'
+    )
