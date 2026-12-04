@@ -58,6 +58,7 @@ def test_upstream_factory_contracts(tmp_path):
         "transaction.ts": "packages/db/src/factory-transaction.ts",
         "deferred.ts": "apps/api/src/factory-deferred.ts",
         "reader.ts": "apps/api/src/factory-reader.ts",
+        "triage.ts": "apps/api/src/factory-triage.ts",
         "factory.ts": "apps/api/src/factory.ts",
     }.items():
         shutil.copyfile(adapter / src, upstream / dest)

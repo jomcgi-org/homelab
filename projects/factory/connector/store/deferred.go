@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// lockDeferredFence serializes enqueue and send admission with stops and
+// LockDeferredFence serializes enqueue and send admission with stops and
 // explicit re-admission. These callers take no work-item or run locks after
 // this lock. Deferred database triggers take it when stop and admission
 // transactions commit, including transactions from rollback versions.
-func lockDeferredFence(ctx context.Context, tx *sql.Tx, issueID int64) (generation int64, stopped bool, err error) {
+func LockDeferredFence(ctx context.Context, tx *sql.Tx, issueID int64) (generation int64, stopped bool, err error) {
 	if _, err = tx.ExecContext(ctx, `INSERT INTO deferred_fence (issue_id) VALUES ($1) ON CONFLICT DO NOTHING`, issueID); err != nil {
 		return
 	}
@@ -25,7 +25,7 @@ func lockDeferredFence(ctx context.Context, tx *sql.Tx, issueID int64) (generati
 func (s *Store) WithDecisionFence(ctx context.Context, issueID int64, write func() error) (bool, error) {
 	admitted := false
 	err := s.Tx(ctx, func(tx *sql.Tx) error {
-		_, stopped, err := lockDeferredFence(ctx, tx, issueID)
+		_, stopped, err := LockDeferredFence(ctx, tx, issueID)
 		if err != nil || stopped {
 			return err
 		}
@@ -44,7 +44,7 @@ func (s *Store) EnqueueDeferred(ctx context.Context, tx *sql.Tx, dedupe string, 
 	if err != nil {
 		return err
 	}
-	generation, stopped, err := lockDeferredFence(ctx, tx, issueID)
+	generation, stopped, err := LockDeferredFence(ctx, tx, issueID)
 	if err != nil || stopped {
 		return err
 	}
@@ -65,7 +65,7 @@ func (s *Store) EnqueueDeferred(ctx context.Context, tx *sql.Tx, dedupe string, 
 // this send under the same lock as StopIssue. The caller holds the writer
 // fence through commit and sends only if admitted is true.
 func (s *Store) AdmitDeferred(ctx context.Context, tx *sql.Tx, id, issueID int64) (bool, error) {
-	generation, stopped, err := lockDeferredFence(ctx, tx, issueID)
+	generation, stopped, err := LockDeferredFence(ctx, tx, issueID)
 	if err != nil {
 		return false, err
 	}

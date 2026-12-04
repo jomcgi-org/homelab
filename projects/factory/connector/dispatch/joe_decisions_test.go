@@ -500,6 +500,7 @@ func TestJoeDecisionsNeedJoesMessage(t *testing.T) {
 func TestTriageOverridesNeedJoesDecision(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{"set_priority"}
 	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "rank"}
 	v.e = v.engine("triage-overrides")
 	var sent []dispatch.TriageDigest

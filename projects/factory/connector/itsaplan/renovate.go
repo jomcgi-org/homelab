@@ -2,6 +2,7 @@ package itsaplan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -45,18 +46,28 @@ func (c *Client) CreateAssessment(ctx context.Context, parent, work int64) (*Iss
 }
 
 type IssueUpdate struct {
-	StartDate      *string `json:"startDate,omitempty"`
-	LabelIDs       []int64 `json:"labelIds,omitempty"`
-	Description    *string `json:"description,omitempty"`
-	DelegateUserID *string `json:"delegateUserId,omitempty"`
-	AssigneeUserID *string `json:"assigneeUserId,omitempty"`
-	ColumnID       *int64  `json:"columnId,omitempty"`
+	Position       *float64 `json:"position,omitempty"`
+	StartDate      *string  `json:"startDate,omitempty"`
+	LabelIDs       []int64  `json:"labelIds,omitempty"`
+	Description    *string  `json:"description,omitempty"`
+	DelegateUserID *string  `json:"delegateUserId,omitempty"`
+	AssigneeUserID *string  `json:"assigneeUserId,omitempty"`
+	ColumnID       *int64   `json:"columnId,omitempty"`
 	// Priority is urgent, high, medium or low. Triage sets it (HOME-386).
 	Priority *string `json:"priority,omitempty"`
 }
 
 func (c *Client) UpdateIssue(ctx context.Context, id int64, in IssueUpdate) error {
 	return c.do(ctx, c.Coordinator, http.MethodPatch, "/issues/"+strconv.FormatInt(id, 10), in, nil)
+}
+
+// RestoreTriageField writes only the field changed by the audited operation.
+func (c *Client) RestoreTriageField(ctx context.Context, issueID, actionID int64, op string) error {
+	return c.do(ctx, c.Coordinator, http.MethodPost, "/issues/"+strconv.FormatInt(issueID, 10)+"/factory-triage-revert", map[string]string{"op": op, "actionId": strconv.FormatInt(actionID, 10)}, nil)
+}
+
+func (c *Client) RestoreLegacyPriority(ctx context.Context, issueID, actionID int64, audit json.RawMessage) error {
+	return c.do(ctx, c.Coordinator, http.MethodPost, "/issues/"+strconv.FormatInt(issueID, 10)+"/factory-triage-revert", map[string]any{"actionId": strconv.FormatInt(actionID, 10), "op": "set_priority", "legacy": audit}, nil)
 }
 
 // SearchIssues searches descriptions too, including archived issues. Hits
@@ -88,4 +99,38 @@ func (c *Client) CreateReviewFollowup(ctx context.Context, project, key string, 
 		return errors.New("missing review follow-up receipt")
 	}
 	return nil
+}
+
+type TriageRequest struct {
+	BeforePriority string   `json:"beforePriority"`
+	ReceiptOnly    bool     `json:"receiptOnly"`
+	Priority       string   `json:"priority"`
+	Position       float64  `json:"position"`
+	Column         int64    `json:"column"`
+	ActionID       string   `json:"actionId"`
+	Op             string   `json:"op"`
+	Target         string   `json:"target"`
+	UpdatedAt      string   `json:"updatedAt"`
+	Delegate       string   `json:"delegate"`
+	Slots          int      `json:"slots"`
+	Writers        []string `json:"writers"`
+	Partition      [][]int  `json:"partition"`
+	LocalRefusal   string   `json:"localRefusal"`
+}
+
+func (c *Client) ApplyTriage(ctx context.Context, id int64, req TriageRequest) (string, error) {
+	var out struct{ Result, Check string }
+	err := c.do(ctx, c.Coordinator, http.MethodPost, "/issues/"+strconv.FormatInt(id, 10)+"/factory-triage-v2", req, &out)
+	if err != nil {
+		return "", err
+	}
+	switch out.Result {
+	case "done", "stale", "observed":
+		return out.Result, nil
+	case "refused":
+		if out.Check != "" {
+			return "refused/" + out.Check, nil
+		}
+	}
+	return "", errors.New("invalid board action receipt")
 }

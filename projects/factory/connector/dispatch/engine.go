@@ -37,6 +37,7 @@ import (
 type Itsaplan interface {
 	IssueTextAuthors(context.Context, *itsaplan.Issue, func(int) error) ([]string, error)
 	HistorySince(context.Context, int64, int64, func(itsaplan.FeedItem) bool) (int64, bool, error)
+	ApplyTriage(context.Context, int64, itsaplan.TriageRequest) (string, error)
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
@@ -203,7 +204,8 @@ type Config struct {
 	// name in a Closes line (session_merge.go, HOME-1572).
 	SessionMerges *SessionMerges
 
-	PlannerSchedules []planner.Schedule
+	TriageTrustedWriters []string
+	PlannerSchedules     []planner.Schedule
 	// PlannerTracked assigns fingerprints to the HOME issues that cover them.
 	PlannerTracked []planner.Tracked
 	// Planner starts planner sessions for itsaplan cron runs. Nil leaves them

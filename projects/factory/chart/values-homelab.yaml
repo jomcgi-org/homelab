@@ -482,7 +482,7 @@ connector:
   # 2 delegated a day). On 2026-12-01 and 12-02 the shared delegated cap
   # dropped 11 of the 15 pilot proposals (HOME-1299).
   plannerSchedules:
-    # set_priority, index and rank apply; other ops are observed (HOME-564, HOME-386).
+    # Index and rank apply; board ops are observed (HOME-564, HOME-386).
     - name: triage
       namespace: homelab:factory
       ceiling: backlog

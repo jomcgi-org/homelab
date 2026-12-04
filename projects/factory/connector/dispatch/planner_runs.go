@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -424,7 +425,12 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 			}
 		}
 		// Re-encode JSONB on retry so database normalization cannot unescape a delimiter.
-		quoted, err := json.Marshal(json.RawMessage(raw))
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		delete(fields, "BoardFields")
+		quoted, err := json.Marshal(fields)
 		if err != nil {
 			return err
 		}
@@ -790,6 +796,7 @@ type triageSnapshot struct {
 	Index         []indexRow
 	JoeDecisions  []joeDecisionRow
 	Board         map[string]json.RawMessage
+	BoardFields   map[string]json.RawMessage `json:",omitempty"`
 	OpenIssues    int
 	State         json.RawMessage
 	PRs           []triagePR
@@ -901,6 +908,21 @@ func (e *Engine) scheduleActions(name string) []string {
 	for _, s := range e.cfg.PlannerSchedules {
 		if s.Name == name {
 			return s.Actions
+		}
+	}
+	return nil
+}
+
+func (e *Engine) scheduleApplyActions(name string) []string {
+	for _, s := range e.cfg.PlannerSchedules {
+		if s.Name == name {
+			var allowed []string
+			for _, op := range s.ApplyActions {
+				if slices.Contains(s.Actions, op) {
+					allowed = append(allowed, op)
+				}
+			}
+			return allowed
 		}
 	}
 	return nil
@@ -1044,6 +1066,17 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	if s.JoeDecisions, err = e.latestJoeDecisions(ctx); err != nil {
 		return s, err
 	}
+	s.BoardFields = make(map[string]json.RawMessage)
+	for _, issue := range issues {
+		if closed[issue.ColumnID] || issue.ArchivedAt != nil {
+			continue
+		}
+		fields, err := json.Marshal(map[string]any{"id": issue.ID, "key": issue.Identifier, "updatedAt": issue.UpdatedAt, "column": issue.ColumnID, "priority": issue.Priority, "position": issue.Position, "delegate": issue.DelegateUserID})
+		if err != nil {
+			return s, err
+		}
+		s.BoardFields[issue.Identifier] = fields
+	}
 	issues, s.OpenIssues, err = e.triageBatch(ctx, issues, closed, batch)
 	if err != nil {
 		return s, err
@@ -1055,11 +1088,12 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		if err != nil {
 			return s, err
 		}
-		raw, err := json.Marshal(map[string]any{"key": i.Identifier, "column": i.ColumnID, "priority": i.Priority, "position": i.Position, "assignee": i.AssigneeUserID, "delegate": i.DelegateUserID, "labels": i.LabelIDs, "links": detail.Links, "title": detail.Title, "description": truncateDescription(detail.Description, triageDescriptionBytes), "needsSummary": needsSummary[i.Identifier]})
+		raw, err := json.Marshal(map[string]any{"id": detail.ID, "key": detail.Identifier, "updatedAt": detail.UpdatedAt, "column": detail.ColumnID, "priority": detail.Priority, "position": detail.Position, "assignee": detail.AssigneeUserID, "delegate": detail.DelegateUserID, "labels": detail.LabelIDs, "links": detail.Links, "title": detail.Title, "description": truncateDescription(detail.Description, triageDescriptionBytes), "needsSummary": needsSummary[detail.Identifier]})
 		if err != nil {
 			return s, err
 		}
 		s.Board[i.Identifier] = raw
+		delete(s.BoardFields, i.Identifier)
 	}
 	// Work items at the review-round or rebase bound, whatever the batch, so
 	// the model can choose grant_round or recut for them (HOME-566).

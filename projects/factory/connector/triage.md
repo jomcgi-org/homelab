@@ -134,7 +134,7 @@ returned actions without `reason`, and the connector dropped all of them.
 | Op | Joe's item | The connector checks | Effect | Per run |
 | --- | --- | --- | --- | --- |
 | `delegate` | Delegate ready work, start unblocked follow-ups | Todo in a bound project; no delegate; not human-owned; no `deferred` label; no recorded stop; every `blocked_by` issue completed; a `Done when` checklist; title and description each last written by a trusted writer, or a `split` child whose title and description still have the hashes the connector recorded | Delegate to the binding's coding agent | Free coding slots, at most 4 |
-| `set_priority` | Priority in HOME; applies ([Joe, 2026-11-30](#decision-history)) | Open; not human-owned; not `urgent`; new value `low`, `medium` or `high`; the issue read again still has the snapshot's priority | Change the priority | 10, shared with `move` |
+| `set_priority` | Priority in HOME when enabled ([Joe, 2026-11-30](#decision-history)) | Open; not human-owned; not `urgent`; new value `low`, `medium` or `high`; the issue read again still has the snapshot's priority | Change the priority | 10, shared with `move` |
 | `move` | Order in HOME | Open; not human-owned; same column | Change the position | 10, shared with `set_priority` |
 | `cancel` | Close obsolete work | Open; not human-owned; no active work; a `duplicates` link that a trusted writer added | Move to Canceled | 3 |
 | `split` | Split work | Backlog or Todo; no delegate; not human-owned; no active work; title and description each last written by a trusted writer; two or more `Done when` items; a partition that uses each item once | Create sub-tasks that copy the parent's description with their own items, titled "\<parent title\> (part i of n)"; record each child's title and description hashes; block the parent on them | 2 |
@@ -192,15 +192,16 @@ then the job files a fix or sends a card.
 
 **Rollout and audit.** The job started in observe mode: the connector
 records each action it would run as `observed` and runs none. `index` and
-`rank` write only factory-db, at once. `set_priority` applies: the connector
+`rank` write only factory-db, at once. When reviewed values enable `set_priority`, the connector
 records it as `pending`, then reads the issue again, checks the table's
 preconditions and writes the priority. A person's priority edit since the
 snapshot makes it `stale`; a value equal to the snapshot's is refused. `grant_round` and `recut` apply in the
 same way: the connector reads the work item, the PR, its head review check
 and `pr-checks` again, and acts only when the table's preconditions hold
 ([Joe, 2026-12-01](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328)).
-Removing `set_priority` from the schedule's `actions` stops new changes;
-pending ones finish on the next tick. Every other op stays observed; reviewed values turn on
+A board write requires the op in both the schedule's `actions` and `applyActions`.
+Removing it from either list puts pending actions into receipt-only reconciliation.
+An omitted or empty `applyActions` observes all five board ops. Reviewed values enable
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
 `stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,
@@ -209,11 +210,12 @@ new priority, and the reasons as one quoted evidence line. It sends the
 count and the HOME-386 link through the notify sink, which ships off
 ([notify](../deploy/notify.md)). The daily Discord digest also lists that
 day's overrides of Joe's decisions, each with its issue, field, values
-and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
-which restores the priority, position, column or delegate from that row, and
-the return to observe mode after three runs in a row in which the connector
-refuses most actions. Until then, a `done` row's `state_before` holds the
-previous priority.
+and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %.
+
+`connector triage revert <id>` reads a completed board action and restores its
+previous priority, position, column or delegate. The audit row remains. Split
+children and their blocking links remain after a rollout rollback.
+The return to observe mode after three high-refusal runs is still pending.
 
 **Why.** On 2026-11-18 the factory stalled for hours and no one saw it. Joe
 chose a scheduled triage job that fixes the factory, delegates and

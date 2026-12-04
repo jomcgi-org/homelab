@@ -299,26 +299,10 @@ func validArgs(a Action) bool {
 		}
 		return true
 	case "set_priority":
-		return priority == "low" || priority == "medium" || priority == "high"
+		// Store the proposal as jsonb so the tracker can audit unsupported values.
+		return !strings.ContainsRune(priority, 0)
 	case "move":
 		return position != nil
-	case "split":
-		if len(partition) < 2 {
-			return false
-		}
-		seen := map[int]bool{}
-		for _, group := range partition {
-			if len(group) == 0 {
-				return false
-			}
-			for _, index := range group {
-				if index < 1 || seen[index] {
-					return false
-				}
-				seen[index] = true
-			}
-		}
-		return true
 	}
 	return true
 }

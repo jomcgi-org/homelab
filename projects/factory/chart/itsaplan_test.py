@@ -59,6 +59,7 @@ def test_deferred_adapter_is_mounted_only_in_api_with_rollout_checksum():
         "client.ts": "/app/packages/db/src/client.ts",
         "transaction.ts": "/app/packages/db/src/factory-transaction.ts",
         "deferred.ts": "/app/apps/api/src/factory-deferred.ts",
+        "triage.ts": "/app/apps/api/src/factory-triage.ts",
         "factory.ts": "/app/apps/api/src/factory.ts",
         "reader.ts": "/app/apps/api/src/factory-reader.ts",
         "index.ts": "/app/apps/api/src/factory-index.ts",

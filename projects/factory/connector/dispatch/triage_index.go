@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -139,6 +140,9 @@ func triageTargets(data triageSnapshot) map[string]json.RawMessage {
 		raw, _ := json.Marshal(map[string]any{"key": r.Key, "priority": nullable(r.Priority), "status": r.Status})
 		targets[r.Key] = raw
 	}
+	for k, v := range data.BoardFields {
+		targets[k] = v
+	}
 	for k, v := range data.Board {
 		targets[k] = v
 	}
@@ -153,11 +157,9 @@ func nullable(s string) any {
 }
 
 // recordTriageActions audits a run's accepted actions in the caller's
-// transaction. index and rank write the index at once; set_priority waits as
-// pending for applyTriage, grant_round and recut for applyTriageDelivery;
-// every other op stays observed (HOME-564, HOME-566). It
-// returns the actions it dropped.
-func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
+// transaction. Index and rank write immediately. Board and delivery operations
+// reserve bounded writes for their respective handlers.
+func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, apply []string, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
 	dropped, ordered, ranked := 0, 0, false
 	delivery := map[string]int{}
 	// Joe's latest decision per issue and field, as the model saw it.
@@ -167,6 +169,7 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 	}
 	for _, a := range actions {
 		result := "observed"
+		var failedCheck string
 		var overrides *int64
 		switch {
 		case (a.Op == "rank") != (a.Target == triageProject):
@@ -249,28 +252,30 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 			if delivery[a.Op] > limit {
 				result = "refused"
 			}
-		case a.Op == "set_priority" || a.Op == "move":
+		case (a.Op == "delegate" || a.Op == "cancel" || a.Op == "split") && slices.Contains(apply, a.Op):
+			limit := map[string]int{"delegate": 4, "cancel": 3, "split": 2}[a.Op]
+			delivery[a.Op]++
+			result = "pending"
+			if delivery[a.Op] > limit {
+				result, failedCheck = "refused", "run_limit"
+			}
+		case (a.Op == "set_priority" || a.Op == "move") && slices.Contains(apply, a.Op):
 			ordered++
+			result = "pending"
 			if a.Op == "set_priority" {
 				var args struct {
 					Priority  *string
 					Overrides *int64
 				}
-				var before struct{ Priority *string }
 				if err := json.Unmarshal(a.Args, &args); err != nil {
 					return 0, err
-				}
-				_ = json.Unmarshal(targets[a.Target], &before)
-				result = "pending"
-				if before.Priority != nil && args.Priority != nil && *before.Priority == *args.Priority {
-					// No change to apply or to report in the digest.
-					result = "refused"
 				}
 				// A priority other than Joe's latest decision applies only
 				// when the action names that decision; its reason answers
 				// Joe's rationale (HOME-386).
 				if d, ok := joe[a.Target+"/priority"]; ok && args.Priority != nil && *args.Priority != d.Value {
 					if args.Overrides == nil || *args.Overrides != d.ID {
+						failedCheck = "priority_override"
 						result = "refused"
 					} else {
 						overrides = &d.ID
@@ -278,11 +283,12 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 				}
 			}
 			if ordered > triagePriorityLimit {
+				failedCheck = "run_limit"
 				result = "refused"
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result,overrides) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			run, a.Op, a.Target, string(a.Args), a.Reason, string(targets[a.Target]), result, overrides)
+		_, err := tx.ExecContext(ctx, `INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result,overrides,failed_check) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''))`,
+			run, a.Op, a.Target, string(a.Args), a.Reason, string(targets[a.Target]), result, overrides, failedCheck)
 		if err != nil {
 			return 0, err
 		}
@@ -290,43 +296,47 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 	return dropped, nil
 }
 
-type pendingPriority struct {
-	ID, IssueID  int64
-	Target       string
-	Want, Before string
-	IssueIDKnown bool
+type pendingBoardAction struct {
+	BeforePriority string
+	Schedule       string
+	Args           json.RawMessage
+
+	Op              string
+	Position        float64
+	Column          int64
+	ID, IssueID     int64
+	Target          string
+	Want            string
+	UpdatedAt       string
+	ReconcileOnly   bool
+	MissingRevision bool
+	IssueIDKnown    bool
 	// AgainstJoe: Joe's latest applied priority decision on the target, read
 	// when the action applies, sets another priority and the action does not
 	// name it. The snapshot the action came from may predate that decision.
 	AgainstJoe bool
 }
 
-// applyTriage applies pending priority changes. Before each write it reads
-// the issue again: an issue that is closed or human-owned is refused, one
-// whose priority a person changed since the snapshot is stale, and one that
-// already has the new priority is done, so a lost response never writes twice.
+// applyTriage dispatches admitted board actions and records their outcomes.
 func (e *Engine) applyTriage(ctx context.Context) error {
-	var pending []pendingPriority
-	// Record this attempt before any call, and refuse an action past the
-	// bound, so a failing read or write retries a bounded number of times.
+	var pending []pendingBoardAction
+	// Count attempts before calling the tracker. Past the write limit, only
+	// read the receipt until the outcome is known.
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		pending = nil
-		if _, err := tx.ExecContext(ctx, `UPDATE triage_action SET result='refused' WHERE result='pending' AND attempts>=$1`, triageApplyTries); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op='set_priority' ORDER BY id LIMIT $1)
+		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op IN ('set_priority','move','cancel','delegate','split') ORDER BY attempts,id LIMIT $1)
  UPDATE triage_action a SET attempts=a.attempts+1 FROM due WHERE a.id=due.id
- RETURNING a.id,a.target,a.args->>'priority',coalesce(a.state_before->>'priority',''),(SELECT issue_id FROM triage_index WHERE issue_key=a.target),
+ RETURNING a.attempts>$2, NOT (a.state_before ? 'updatedAt'), coalesce(a.state_before->>'priority',''),(SELECT schedule FROM planner_run WHERE run_id=a.run_id),a.args,a.id,a.target,a.op,coalesce((a.args->>'position')::double precision,0),coalesce((a.state_before->>'column')::bigint,0),coalesce(a.args->>'priority',''),coalesce(a.state_before->>'updatedAt',''),coalesce((a.state_before->>'id')::bigint,(SELECT issue_id FROM triage_index WHERE issue_key=a.target)),
  coalesce((SELECT j.id IS DISTINCT FROM a.overrides AND j.new_value IS DISTINCT FROM a.args->>'priority' FROM joe_decision j
-  WHERE j.issue_key=a.target AND j.field='priority' AND j.state='done' ORDER BY j.id DESC LIMIT 1),false)`, triagePriorityLimit)
+  WHERE j.issue_key=a.target AND j.field='priority' AND j.state='done' ORDER BY j.id DESC LIMIT 1),false)`, triagePriorityLimit, triageApplyTries)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var p pendingPriority
+			var p pendingBoardAction
 			var id sql.NullInt64
-			if err := rows.Scan(&p.ID, &p.Target, &p.Want, &p.Before, &id, &p.AgainstJoe); err != nil {
+			if err := rows.Scan(&p.ReconcileOnly, &p.MissingRevision, &p.BeforePriority, &p.Schedule, &p.Args, &p.ID, &p.Target, &p.Op, &p.Position, &p.Column, &p.Want, &p.UpdatedAt, &id, &p.AgainstJoe); err != nil {
 				return err
 			}
 			p.IssueID, p.IssueIDKnown = id.Int64, id.Valid
@@ -345,69 +355,144 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		e.countRefusal(roleCoordinator, "triage_project", err)
 		return fmt.Errorf("triage project: %w", err)
 	}
-	closed := map[int64]bool{}
-	for _, c := range project.Columns {
-		closed[c.ID] = c.StateType == "completed" || c.StateType == "canceled"
-	}
-	human, agents := triageOwners(project)
 	var errs []error
 	for _, p := range pending {
-		result, err := e.applyPriority(ctx, p, closed, human, agents)
+		outcome, err := e.applyBoardTransaction(ctx, p, project)
 		if err != nil {
 			if fatal(err) {
 				return err
 			}
-			// The action stays pending until its attempts run out.
+			// A transport failure leaves the outcome unknown.
 			e.countRefusal(roleCoordinator, "triage_apply", err)
 			errs = append(errs, fmt.Errorf("triage action %d: %w", p.ID, err))
 			continue
 		}
+		result, failedCheck, _ := strings.Cut(outcome, "/")
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE triage_action SET result=$2,applied_at=CASE WHEN $2='done' THEN $3::timestamptz END
- WHERE id=$1 AND result='pending'`, p.ID, result, e.cfg.Now())
+			_, err := tx.ExecContext(ctx, `UPDATE triage_action SET result=$2,failed_check=nullif($4,''),applied_at=CASE WHEN $2='done' THEN $3::timestamptz END
+ WHERE id=$1 AND result='pending'`, p.ID, result, e.cfg.Now(), failedCheck)
 			return err
 		}); err != nil {
 			return err
 		}
-		e.log.InfoContext(ctx, "triage priority action", "id", p.ID, "target", p.Target, "result", result)
+		e.log.InfoContext(ctx, "triage board action", "op", p.Op, "id", p.ID, "target", p.Target, "result", result)
 	}
 	return errors.Join(errs...)
 }
 
-func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, human map[int64]bool, agents map[string]bool) (string, error) {
-	if !p.IssueIDKnown || p.AgainstJoe {
-		return "refused", nil
+// The tracker locks the target and commits its checks, effects and receipt together.
+func (e *Engine) applyBoardTransaction(ctx context.Context, p pendingBoardAction, project *itsaplan.Project) (string, error) {
+	enabled := slices.Contains(e.scheduleApplyActions(p.Schedule), p.Op)
+	if !p.IssueIDKnown {
+		if !enabled {
+			return "observed", nil
+		}
+		return "refused/target", nil
 	}
-	if err := e.guard(ctx); err != nil {
-		return "", err
-	}
-	is, err := e.its.GetIssue(ctx, p.IssueID)
-	if errors.Is(err, itsaplan.ErrNotFound) {
-		return "refused", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	live := ""
-	if is.Priority != nil {
-		live = *is.Priority
-	}
-	switch {
-	case is.Identifier != p.Target || closed[is.ColumnID] || is.ArchivedAt != nil || triageHumanOwned(*is, human, agents) || live == "urgent":
-		return "refused", nil
-	case live == p.Want:
-		return "done", nil
-	case live != p.Before:
+	req := itsaplan.TriageRequest{BeforePriority: p.BeforePriority, Column: p.Column, Position: p.Position, Priority: p.Want, ActionID: strconv.FormatInt(p.ID, 10), Target: p.Target, Op: p.Op, UpdatedAt: p.UpdatedAt, Partition: [][]int{}, Writers: []string{}}
+	if enabled && p.MissingRevision && !p.ReconcileOnly {
 		return "stale", nil
 	}
-	if err := e.guard(ctx); err != nil {
+	var args struct{ Partition [][]int }
+	if err := json.Unmarshal(p.Args, &args); err != nil {
 		return "", err
 	}
-	want := p.Want
-	if err := e.its.UpdateIssue(ctx, p.IssueID, itsaplan.IssueUpdate{Priority: &want}); err != nil {
-		return "", err
+	if args.Partition != nil {
+		req.Partition = args.Partition
 	}
-	return "done", nil
+	for _, a := range project.Assignees {
+		if slices.Contains(e.cfg.TriageTrustedWriters, a.Username) && a.UserID != "" {
+			req.Writers = append(req.Writers, a.UserID)
+		}
+	}
+	var coderKey string
+	if p.Op == "delegate" {
+		req.LocalRefusal = "bound_project"
+		for _, b := range e.cfg.Bindings {
+			if b.ItsaplanProject != triageProject || len(b.Agents) == 0 {
+				continue
+			}
+			req.LocalRefusal = "coding_agent"
+			for _, a := range project.Assignees {
+				if a.Kind == "agent" && a.Username == b.Agents[0] {
+					for _, agent := range e.cfg.Agents {
+						if agent.Key == a.Username && !agent.Drain {
+							req.Delegate = a.UserID
+							coderKey = agent.Key
+							req.Slots = e.concurrency(agent.Key)
+							req.LocalRefusal = ""
+						}
+					}
+				}
+			}
+			break
+		}
+	}
+	var outcome string
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if p.ReconcileOnly || !enabled {
+			req.ReceiptOnly = true
+		} else if p.Op == "set_priority" && p.AgainstJoe {
+			req.LocalRefusal = "priority_override"
+		} else if p.Op == "delegate" {
+			_, stopped, err := store.LockDeferredFence(ctx, tx, p.IssueID)
+			if err != nil {
+				return err
+			}
+			if stopped {
+				req.LocalRefusal = "recorded_stop"
+			}
+			// Tracker queue occupancy includes external runs. Connector review rounds
+			// also use coding slots and have no corresponding tracker run.
+			var internal int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM run WHERE origin='connector' AND agent_key=$1 AND state NOT IN ('waiting','closed','stale')`, coderKey).Scan(&internal); err != nil {
+				return err
+			}
+			req.Slots = max(0, req.Slots-internal)
+		} else if p.Op == "split" || p.Op == "cancel" {
+			var busy bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM run r LEFT JOIN work_item w ON r.work_item_id=w.id WHERE (r.issue_id=$1 OR w.issue_id=$1) AND r.state NOT IN ('closed','stale'))
+ OR EXISTS(SELECT FROM delivery_attempt a JOIN run r ON r.id=a.run_id LEFT JOIN work_item w ON w.id=r.work_item_id WHERE (r.issue_id=$1 OR w.issue_id=$1) AND a.finished_at IS NULL AND a.state IN ('ambiguous','sending','accepted'))
+ OR EXISTS(SELECT FROM pull_request pr JOIN work_item w ON w.id=pr.work_item_id WHERE w.issue_id=$1 AND pr.state='open')`, p.IssueID).Scan(&busy); err != nil {
+				return err
+			}
+			if busy {
+				req.LocalRefusal = "active_work"
+			}
+		}
+		var err error
+		outcome, err = e.its.ApplyTriage(ctx, p.IssueID, req)
+		return err
+	})
+	if enabled && p.ReconcileOnly && outcome == "observed" && err == nil {
+		return "refused/attempt_limit", nil
+	}
+	return outcome, err
+}
+
+// RevertBoardAction restores a single completed action from its durable before-state.
+func RevertBoardAction(ctx context.Context, st *store.Store, client *itsaplan.Client, id int64) error {
+	var target, op string
+	var legacy []byte
+	if err := st.DB.QueryRowContext(ctx, `SELECT target,op,CASE WHEN op='set_priority' AND state_before @> '{"legacyDone":true}'::jsonb THEN jsonb_build_object('before',state_before->'priority','applied',args->'priority','started',r.started_at,'finished',a.applied_at) END FROM triage_action a JOIN planner_run r USING(run_id) WHERE a.id=$1 AND result='done'`, id).Scan(&target, &op, &legacy); err != nil {
+		return err
+	}
+	number, ok := strings.CutPrefix(target, "HOME-")
+	if !ok {
+		return errors.New("expected HOME board target")
+	}
+	sequence, err := strconv.ParseInt(number, 10, 64)
+	if err != nil || sequence < 1 {
+		return errors.New("invalid HOME sequence number")
+	}
+	issue, err := client.GetIssueByNumber(ctx, "HOME", sequence)
+	if err != nil {
+		return err
+	}
+	if len(legacy) > 0 {
+		return client.RestoreLegacyPriority(ctx, issue.ID, id, legacy)
+	}
+	return client.RestoreTriageField(ctx, issue.ID, id, op)
 }
 
 // digestTriage records one digest for the oldest UTC day before today with

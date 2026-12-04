@@ -33,7 +33,7 @@ func plannerRuntimeEnv(t *testing.T) *env {
 	v.cfg.Bindings[0].ItsaplanProject = "HOME"
 	v.cfg.Bindings[0].HumanGateAssignee = "joe"
 	v.cfg.PlannerSchedules = []planner.Schedule{{
-		Name: "smoke", Namespace: plannerNS, Ceiling: "delegate",
+		ApplyActions: []string{"set_priority"}, Name: "smoke", Namespace: plannerNS, Ceiling: "delegate",
 		MinInterval: time.Hour, Cooldown: 24 * time.Hour, PerRun: 2,
 		IssueTitle: "Check documentation", Instructions: "Verify the documented claim.",
 		Prompt: "Check the fixture evidence.",

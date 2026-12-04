@@ -349,6 +349,7 @@ type Issue struct {
 	Development    []DevelopmentLink `json:"development"`
 	AssigneeUserID string            `json:"assigneeUserId"`
 	DelegateUserID *string           `json:"delegateUserId"`
+	UpdatedAt      string            `json:"updatedAt"`
 	CreatedAt      string            `json:"createdAt"`
 	ArchivedAt     *time.Time        `json:"archivedAt"`
 	// StatusSince is when the issue last changed column; zero when unknown.

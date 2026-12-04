@@ -22,7 +22,9 @@ type Schedule struct {
 	// schedule. Prompt is what the connector sends the planner Agent: reviewed
 	// text on main, so no run takes its task from itsaplan. A schedule with no
 	// prompt admits no run.
-	Conversation bool     `yaml:"conversation,omitempty"`
+	Conversation bool `yaml:"conversation,omitempty"`
+	// ApplyActions selects board writes from the operations accepted for observation.
+	ApplyActions []string `yaml:"applyActions,omitempty"`
 	Actions      []string `yaml:"actions,omitempty"`
 	Cron         string   `yaml:"cron"`
 	Prompt       string   `yaml:"prompt"`

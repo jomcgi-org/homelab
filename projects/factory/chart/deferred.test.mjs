@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { hasDoneWhen, splitDescriptions } from "./files/itsaplan/triage.ts";
 import { startDeferred } from "./files/itsaplan/deferred.ts";
 import { transactionScope } from "./files/itsaplan/transaction.ts";
 
@@ -192,4 +193,43 @@ test("transaction scope isolates concurrent requests from each other and the poo
     }),
   );
   assert.equal(db.read(), "pool");
+});
+
+test("split partitions cover exactly the parent items and keep continuations", () => {
+  const parent =
+    "Goal text.\n## Done when\n- One.\n  - Detail one.\n- Two.\n## Context\nOriginal notes.";
+  assert.deepEqual(splitDescriptions(parent, [[2], [1]])?.descriptions, [
+    "Goal text.\n## Done when\n- Two.\n## Context\nOriginal notes.",
+    "Goal text.\n## Done when\n- One.\n  - Detail one.\n## Context\nOriginal notes.",
+  ]);
+  for (const groups of [[[1], [1]], [[1], [3]], [[1], []], [[1, 2]]])
+    assert.equal(splitDescriptions(parent, groups), undefined);
+});
+
+test("split preserves code and markup around a real checklist", () => {
+  const prefix =
+    "<summary>Goal</summary>\n\n~~~md\n## Done when\n- example\n~~~\n**Done when:**";
+  const one = "  - Check <code>one</code>\n    ~~~\n    - sample\n    ~~~";
+  const two = "  - Two.";
+  const suffix = "## Notes\n<!-- archived example\n## Done when\n-->";
+  const parent = [prefix, one, two, suffix].join("\n");
+  assert.deepEqual(
+    splitDescriptions(parent, [[2], [1]])?.descriptions,
+    [two, one].map((item) => [prefix, item, suffix].join("\n")),
+  );
+  assert.equal(splitDescriptions(parent, [[1], [2, 3]]), undefined);
+});
+
+test("delegation recognizes split children and ignores raw HTML examples", () => {
+  const example = "<div>\n## Done when\n- example one\n- example two\n</div>";
+  assert.equal(hasDoneWhen(example), false);
+  assert.equal(splitDescriptions(example, [[1], [2]]), undefined);
+  for (const opener of ["<custom-tag>", "<?example", "<![CDATA["]) {
+    const raw = opener + "\n**Done when:**\n- One\n- Two";
+    assert.equal(hasDoneWhen(raw), false);
+    assert.equal(splitDescriptions(raw, [[1], [2]]), undefined);
+  }
+  const parent = example + "\n\n**Done when:**\n- One\n- Two";
+  for (const child of splitDescriptions(parent, [[1], [2]]).descriptions)
+    assert.equal(hasDoneWhen(child), true);
 });
