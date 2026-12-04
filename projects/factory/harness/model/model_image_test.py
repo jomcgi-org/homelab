@@ -62,8 +62,18 @@ os.execve(path, command, env)
 
 def _enter(root: Path, env: list[str], command: list[str]) -> list[str]:
     return [
-        "unshare", "-Urm", "sh", "-c", _CHROOT, "sh",
-        sys.executable, _ENTER, str(root), str(len(env)), *env, *command,
+        "unshare",
+        "-Urm",
+        "sh",
+        "-c",
+        _CHROOT,
+        "sh",
+        sys.executable,
+        _ENTER,
+        str(root),
+        str(len(env)),
+        *env,
+        *command,
     ]
 
 
@@ -145,7 +155,9 @@ def _resolve(root: Path, path: str) -> Path:
             hops += 1
             assert hops < 40, f"symlink loop at {path}"
             link = os.readlink(host)
-            target = PurePosixPath(link if link.startswith("/") else current.parent / link)
+            target = PurePosixPath(
+                link if link.startswith("/") else current.parent / link
+            )
             parts = list(target.parts[1:]) + parts
             current = PurePosixPath("/")
     return root / str(current).lstrip("/")

@@ -1965,7 +1965,9 @@ def test_arbiter_config_fails_closed(overrides: list[str], message: str) -> None
         _render(overrides)
 
 
-_VERIFIER_IMAGE = "ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:" + "d" * 64
+_VERIFIER_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:" + "d" * 64
+)
 
 
 def test_model_checks_require_the_model_verifier_image() -> None:
