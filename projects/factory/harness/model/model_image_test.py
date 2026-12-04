@@ -14,18 +14,22 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import urllib.request
 from pathlib import Path, PurePosixPath
 
 import pytest
 
-# Bind the host's /dev and /proc, make the root read-only, then run the
-# command with only the image's environment.
+# Bind the host's /dev and /proc, make the root read-only, then enter it.
+# CI runners have no chroot(8), so the host Python that runs this test
+# calls chroot(2) and execs the command with only the image's environment.
 _CHROOT = """
 set -eu
-root=$1
-shift
+python=$1
+enter=$2
+root=$3
+shift 3
 mount --make-rprivate /
 mount --bind "$root" "$root"
 mkdir -p "$root/dev" "$root/proc" "$root/tmp"
@@ -33,8 +37,27 @@ mount --rbind /dev "$root/dev"
 mount --rbind /proc "$root/proc"
 mount -t tmpfs tmpfs "$root/tmp"
 mount -o remount,bind,ro "$root"
-exec chroot "$root" /usr/bin/env -i "$@"
+exec "$python" -I -c "$enter" "$root" "$@"
 """
+
+# argv: root, the count of environment entries, the entries, the command.
+_ENTER = """
+import os, sys
+root, count = sys.argv[1], int(sys.argv[2])
+env = dict(item.split("=", 1) for item in sys.argv[3 : 3 + count])
+command = sys.argv[3 + count :]
+os.chroot(root)
+os.chdir("/")
+os.execvpe(command[0], command, env)
+"""
+
+
+def _enter(root: Path, env: list[str], command: list[str]) -> list[str]:
+    return [
+        "unshare", "-Urm", "sh", "-c", _CHROOT, "sh",
+        sys.executable, _ENTER, str(root), str(len(env)), *env, *command,
+    ]
+
 
 _SPEC = (
     "---- MODULE work_item_writer ----\nVARIABLE x\nInit == x = 0\n"
@@ -131,7 +154,7 @@ def _which(root: Path, env: list[str], name: str) -> Path | None:
 
 def _chroot(root: Path, env: list[str], *command: str, **kwargs):
     return subprocess.run(
-        ["unshare", "-Urm", "sh", "-c", _CHROOT, "sh", str(root), *env, *command],
+        _enter(root, env, list(command)),
         capture_output=True,
         text=True,
         timeout=300,
@@ -188,14 +211,17 @@ def test_model_server_checks_a_spec_in_the_image(rootfs: Path) -> None:
     _require_landlock()
     env = _env(Path(os.environ["IMAGE_LAYOUT"]))
     server = subprocess.Popen(
-        ["unshare", "-Urm", "sh", "-c", _CHROOT, "sh", str(rootfs), *env]
-        + ["/usr/local/bin/model-server", "0"],
+        _enter(rootfs, env, ["/usr/local/bin/model-server", "0"]),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
     try:
-        port = int(server.stdout.readline())
+        line = server.stdout.readline()
+        if not line:
+            server.kill()
+            pytest.fail("model-server exited: " + server.communicate(timeout=30)[1])
+        port = int(line)
         request = {
             "Head": "a" * 40,
             "Mode": "check",
