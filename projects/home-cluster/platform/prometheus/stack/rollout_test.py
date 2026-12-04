@@ -118,6 +118,11 @@ def assert_inhibitions_and_quota_route(config):
             "equal": ["grant"],
         },
         {
+            "source_matchers": ['alertname="NodeNotReady"'],
+            "target_matchers": ['alertname=~"Node(Memory|PID)Pressure"'],
+            "equal": ["node"],
+        },
+        {
             "source_matchers": ['alertname="NodeDiskPressure"'],
             "target_matchers": ['alertname=~"NodeDisk(Critical|Filling)"'],
             "equal": ["node"],

@@ -144,3 +144,47 @@ groups:
             The usual causes are a node with disk pressure or too few CPU,
             memory or volume resources. Runbook:
             projects/home-cluster/README.md, "Alerts".
+      - alert: NodeNotReady
+        expr: max by (node) (kube_node_status_condition{job="kube-state-metrics",condition="Ready",status="true"}) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }} is not Ready"
+          action: "Check node heartbeats and kubelet logs."
+          graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\",node={{ printf \"%q\" $labels.node }}})"
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+      - alert: NodeMemoryPressure
+        expr: max by (node) (kube_node_status_condition{job="kube-state-metrics",condition="MemoryPressure",status="true"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.node }} reports MemoryPressure"
+          action: "Inspect available memory and pod working sets."
+          graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"MemoryPressure\",status=\"true\",node={{ printf \"%q\" $labels.node }}})"
+          threshold: "1"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+      - alert: NodePIDPressure
+        expr: max by (node) (kube_node_status_condition{job="kube-state-metrics",condition="PIDPressure",status="true"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.node }} reports PIDPressure"
+          action: "Check process counts on the node and its pods."
+          graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"PIDPressure\",status=\"true\",node={{ printf \"%q\" $labels.node }}})"
+          threshold: "1"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+      - alert: NodeMemoryHigh
+        expr: max by (node) (node_memory_working_set_bytes{job="kubelet-resource"}) / max by (node) (machine_memory_bytes{job="kubelet-cadvisor"}) > 0.9
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.node }} has a working set above 90% of machine memory"
+          action: "Inspect the largest pod working sets."
+          graph: "max by (node) (node_memory_working_set_bytes{job=\"kubelet-resource\",node={{ printf \"%q\" $labels.node }}}) / max by (node) (machine_memory_bytes{job=\"kubelet-cadvisor\",node={{ printf \"%q\" $labels.node }}})"
+          threshold: "0.9"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
