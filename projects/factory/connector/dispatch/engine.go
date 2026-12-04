@@ -372,6 +372,16 @@ func New(cfg Config, st *store.Store, its Itsaplan, tasks Tasks, sessions Sessio
 	return &Engine{cfg: cfg, st: st, its: its, holdPlan: its, holdGitHub: gh, tasks: tasks, sessions: sessions, gh: gh, m: m, log: log}
 }
 
+func (e *Engine) deliveryCoderPools() map[string]int {
+	pools := map[string]int{}
+	if b := e.binding("homelab"); b != nil && b.ItsaplanProject == "HOME" {
+		for _, agent := range b.Agents {
+			pools[agent] = e.concurrency(agent)
+		}
+	}
+	return pools
+}
+
 // Acquire tries to become the writer and records the bindings. It returns
 // false while another process holds the lock, and releases the lock again
 // when recording the bindings fails.
@@ -389,6 +399,19 @@ func (e *Engine) Acquire(ctx context.Context) (bool, error) {
 	if err := w.SyncPlannerSchedules(ctx, e.cfg.PlannerSchedules); err != nil {
 		w.Release()
 		return false, fmt.Errorf("record planner schedules: %w", err)
+	}
+	if err := w.Tx(ctx, func(tx *sql.Tx) error {
+		pools, err := json.Marshal(e.deliveryCoderPools())
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history(pools)
+ SELECT $1::jsonb WHERE (SELECT pools FROM factory_private.coder_pool_history ORDER BY effective_at DESC LIMIT 1)
+ IS DISTINCT FROM $1::jsonb`, string(pools))
+		return err
+	}); err != nil {
+		w.Release()
+		return false, fmt.Errorf("record coder capacity: %w", err)
 	}
 	e.w = w
 	e.admissionCtx, e.admissionCancel = context.WithCancel(ctx)

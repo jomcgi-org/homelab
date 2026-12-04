@@ -935,7 +935,7 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 					return "", errors.New("missing HOME binding for delivery metrics")
 				}
 				m, err := e.st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{
-					Project: b.ItsaplanProject, Now: e.cfg.Now(),
+					Project: b.ItsaplanProject, Now: e.cfg.Now(), CoderPools: e.deliveryCoderPools(),
 					MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds,
 				})
 				if err != nil {

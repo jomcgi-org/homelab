@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,23 +32,26 @@ type DeliveryMetrics struct {
 
 // MetricsWindow holds the PRs merged in [From, To).
 type MetricsWindow struct {
-	Name              string         `json:"name"`
-	From              time.Time      `json:"from"`
-	To                time.Time      `json:"to"`
-	Merged            int            `json:"merged"`
-	StartToMergeHours Quantiles      `json:"start_to_merge_hours"`
-	ReviewsPerPR      map[string]int `json:"reviews_per_pr"`
-	ReviewsPerPRMean  *float64       `json:"reviews_per_pr_mean"`
-	FirstPassRate     *float64       `json:"first_pass_rate"`
-	RebaseRoundsMean  *float64       `json:"rebase_rounds_mean"`
-	CIFixRoundsMean   *float64       `json:"ci_fix_rounds_mean"`
-	Recuts            int            `json:"recuts"`
-	Stopped           int            `json:"stopped"`
-	Reverted          int            `json:"reverted"`
-	ChangeFailureRate *float64       `json:"change_failure_rate"`
-	CoderTokens       TokenStats     `json:"coder_tokens"`
-	ReviewerTokens    TokenStats     `json:"reviewer_tokens"`
-	// RoundCauses says why the window's PRs needed extra rounds (HOME-1519).
+	Busy              *float64           `json:"busy_slot_hours"`
+	Held              map[string]float64 `json:"held_slot_hours_by_reason"`
+	Idle              *float64           `json:"idle_slot_hours"`
+	Name              string             `json:"name"`
+	From              time.Time          `json:"from"`
+	To                time.Time          `json:"to"`
+	Merged            int                `json:"merged"`
+	StartToMergeHours Quantiles          `json:"start_to_merge_hours"`
+	ReviewsPerPR      map[string]int     `json:"reviews_per_pr"`
+	ReviewsPerPRMean  *float64           `json:"reviews_per_pr_mean"`
+	FirstPassRate     *float64           `json:"first_pass_rate"`
+	RebaseRoundsMean  *float64           `json:"rebase_rounds_mean"`
+	CIFixRoundsMean   *float64           `json:"ci_fix_rounds_mean"`
+	Recuts            int                `json:"recuts"`
+	Stopped           int                `json:"stopped"`
+	Reverted          int                `json:"reverted"`
+	ChangeFailureRate *float64           `json:"change_failure_rate"`
+	CoderTokens       TokenStats         `json:"coder_tokens"`
+	ReviewerTokens    TokenStats         `json:"reviewer_tokens"`
+	// RoundCauses says why the windowx27s PRs needed extra rounds (HOME-1519).
 	RoundCauses *RoundCauses `json:"round_causes"`
 }
 
@@ -69,7 +73,14 @@ type TokenStats struct {
 }
 
 // OpenWork is the work in progress at capture time.
+type CoderCounts struct {
+	Running  int            `json:"running"`
+	Runnable int            `json:"runnable"`
+	Held     map[string]int `json:"held_by_reason"`
+}
+
 type OpenWork struct {
+	*CoderCounts
 	Count      int       `json:"count"`
 	AtCapCount int       `json:"at_cap_count"`
 	Oldest     []ItemRow `json:"oldest"`
@@ -104,6 +115,7 @@ type ItemRow struct {
 
 // DeliveryMetricsQuery selects the project and the binding's round caps.
 type DeliveryMetricsQuery struct {
+	CoderPools      map[string]int
 	Project         string
 	Now             time.Time
 	MaxReviewRounds int
@@ -130,6 +142,7 @@ var metricsDefinitions = map[string]string{
 	"stopped":              "work items now stopped whose last update is in the window",
 	"coder_tokens":         "sum of non-reviewer run totals per merged item; cached input is part of input",
 	"reviewer_tokens":      "sum of reviewer run totals per merged item",
+	"coder_slots":          "Configured coder pools. Each run occupies one slot from dispatcher claim through release, including finishing. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before capacity and hold history.",
 	"at_cap":               "open items in review at the review-round or rebase-round cap",
 }
 
@@ -154,7 +167,7 @@ func (u runUsage) measured() bool { return u.runs > 0 && u.unmeasured == 0 }
 
 // DeliveryMetrics reads the snapshot. It writes nothing.
 func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*DeliveryMetrics, error) {
-	now := q.Now.UTC()
+	now := q.Now.UTC().Truncate(time.Microsecond)
 	split := now.Add(-metricsWindow)
 	from := split.Add(-metricsWindow)
 	m := &DeliveryMetrics{
@@ -208,6 +221,9 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 		return nil, err
 	}
 	if m.Escapes, err = s.escapeMetrics(ctx, q.Project, now); err != nil {
+		return nil, err
+	}
+	if err := s.coderSlots(ctx, q, m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -447,3 +463,138 @@ func round(v float64, places int) float64 {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+func holdCategory(reason string) string {
+	for _, term := range []string{"completed blockers", "triage rank", "start date", "issue brief", "workflow state", "repository binding", "dependency evidence", "changed issue dependencies", "API failure", "admission"} {
+		if strings.Contains(reason, term) {
+			return term
+		}
+	}
+	return "other"
+}
+
+func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *DeliveryMetrics) error {
+	if q.CoderPools == nil {
+		return nil
+	}
+	m.Open.CoderCounts = &CoderCounts{Held: map[string]int{}}
+	for agent := range q.CoderPools {
+		_, runnable, running, err := s.DispatchCounts(ctx, agent)
+		if err != nil {
+			return err
+		}
+		m.Open.Running += running
+		m.Open.Runnable += runnable
+		rows, err := s.DB.QueryContext(ctx, `SELECT hold_reason,count(*) FROM run WHERE agent_key=$1 AND state IN ('claimed','waiting') AND hold_reason<>'' GROUP BY hold_reason`, agent)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var reason string
+			var n int
+			if err := rows.Scan(&reason, &n); err != nil {
+				rows.Close()
+				return err
+			}
+			m.Open.Held[holdCategory(reason)] += n
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	for i := range m.Windows {
+		w := &m.Windows[i]
+		rows, err := s.DB.QueryContext(ctx, `WITH periods AS (
+ SELECT pools,effective_at,lead(effective_at,1,$2) OVER (ORDER BY effective_at) AS until
+ FROM factory_private.coder_pool_history WHERE effective_at < $2
+ ) SELECT greatest(effective_at,$1),until,pools FROM periods
+ WHERE until > $1 AND $1 >= (SELECT applied_at FROM schema_migrations WHERE version='HOME-1230_admission_history')
+ ORDER BY effective_at`, w.From, w.To)
+		if err != nil {
+			return err
+		}
+		type period struct {
+			from, to time.Time
+			pools    map[string]int
+		}
+		var periods []period
+		for rows.Next() {
+			var p period
+			var raw []byte
+			if err := rows.Scan(&p.from, &p.to, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			if err := json.Unmarshal(raw, &p.pools); err != nil {
+				rows.Close()
+				return err
+			}
+			periods = append(periods, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(periods) == 0 || !periods[0].from.Equal(w.From) {
+			continue
+		}
+		w.Busy, w.Idle, w.Held = ptr(0), ptr(0), map[string]float64{}
+		for _, p := range periods {
+			for agent, capacity := range p.pools {
+				if err := s.slotWindow(ctx, agent, capacity, w, p.from, p.to); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Sweep half-open occupancy and hold intervals per pool.
+func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *MetricsWindow, from, to time.Time) error {
+	rows, err := s.DB.QueryContext(ctx, `WITH intervals AS (
+ SELECT '' AS reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)') AS span
+ FROM factory_private.coder_slot_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
+ UNION ALL
+ SELECT reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)')
+ FROM factory_private.admission_hold_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
+ ), events AS (SELECT lower(span) AS at,reason,1 AS delta FROM intervals WHERE NOT isempty(span)
+ UNION ALL SELECT upper(span),reason,-1 FROM intervals WHERE NOT isempty(span)
+ UNION ALL SELECT $3,'',0)
+ SELECT at,reason,sum(delta) FROM events GROUP BY at,reason ORDER BY at`, agent, from, to)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	prev := from
+	busy, held := 0, 0
+	reasons := map[string]int{}
+	for rows.Next() {
+		var at time.Time
+		var reason string
+		var delta int
+		if err := rows.Scan(&at, &reason, &delta); err != nil {
+			return err
+		}
+		hours := at.Sub(prev).Hours()
+		*w.Busy += hours * float64(busy)
+		if w.Idle != nil && hours > 0 {
+			spare := max(0, capacity-busy)
+			*w.Idle += hours * float64(max(0, spare-held))
+			for key, n := range reasons {
+				if n > 0 {
+					w.Held[key] += hours * float64(min(spare, held)) * float64(n) / float64(held)
+				}
+			}
+		}
+		if reason == "" {
+			busy += delta
+		} else {
+			held += delta
+			reasons[holdCategory(reason)] += delta
+		}
+		prev = at
+	}
+	return rows.Err()
+}
