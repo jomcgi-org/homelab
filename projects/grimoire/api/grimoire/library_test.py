@@ -393,18 +393,24 @@ def test_private_image_cache(session, client, monkeypatch):
 
     class Storage:
         def get_object(self, *, Bucket, Key):
-            assert Bucket == "grimoire-private"
+            assert Bucket == (
+                "grimoire-derivatives"
+                if Key.startswith("derivatives/")
+                else "grimoire-private"
+            )
             if Key not in objects:
                 raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
             data = objects[Key]
             return {"Body": StreamingBody(BytesIO(data), len(data))}
 
         def put_object(self, *, Bucket, Key, Body, ContentType):
-            assert Bucket == "grimoire-private" and Key.startswith("derivatives/")
+            assert Bucket == "grimoire-derivatives" and Key.startswith("derivatives/")
             assert ContentType == "image/webp" and Key not in objects
             objects[Key] = Body
 
     monkeypatch.setenv("BUCKET", "grimoire-private")
+    monkeypatch.setenv("DERIVATIVES_BUCKET", "grimoire-derivatives")
+    monkeypatch.setattr(images, "derivative_storage", Storage)
     monkeypatch.setattr(images, "storage", Storage)
     assert client.get(url).status_code == 404
     png = BytesIO()

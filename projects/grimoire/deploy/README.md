@@ -18,6 +18,7 @@ flowchart LR
   api[grimoire-api] -->|5432| db[(grimoire)]
   worker[grimoire-worker] -->|5432| db
   api -->|3900, read key| private[grimoire-private]
+  api -->|3900, readwrite key| derivatives[grimoire-derivatives]
   worker -->|3900, readwrite key| private
   owner[grimoire-restore] -->|5432| db
   owner -->|5432| recovered[(grimoire-recovered)]
@@ -30,13 +31,18 @@ flowchart LR
 ```
 
 The five service accounts also have DNS to CoreDNS and nothing else. The
-restore and grants Jobs run as `grimoire-restore`. Both Garage buckets are
-private, and neither has a public mirror. The R2 peer is the exact host
+restore and grants Jobs run as `grimoire-restore`. All Garage buckets are
+private, and none has a public mirror. The R2 peer is the exact host
 `7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`. Only the
 restore's `fetch` container, the migration check and the object copy hold the
 R2 key. The object copy has its own Garage key and no database login. No
 identity has inference egress: the chart that configures an inference
 endpoint adds that exact peer to `grimoire-api` and `grimoire-worker`.
+
+Garage must reconcile both image claims before the API serves images. Import
+`grimoire-api-s3` into the API environment and import `grimoire-derivatives-s3`
+with the `envFrom` prefix `DERIVATIVES_`. Removing the derivatives claim leaves
+the protected Secret, Garage key, bucket and cached images in place.
 
 ## Inputs
 
