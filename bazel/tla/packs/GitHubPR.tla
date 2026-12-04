@@ -20,12 +20,13 @@ CONSTANTS
     MaxHead,    \* head commits: SHA 1 .. MaxHead
     Bug         \* "none" or one value of PrBugs
 
-PrBugs == {"none", "skip_failure", "skip_removal", "skip_enqueue", "check_binds_latest", "approval_binds_latest",
+PrBugs == {"none", "skip_auto_approval", "skip_failure", "skip_removal", "skip_enqueue", "check_binds_latest", "approval_binds_latest",
            "stale_queue_entry", "push_clears_hold"}
 
 Heads == 1 .. MaxHead
 
 VARIABLES
+    humanGate,  \* approval must come from a human for this PR
     head,       \* current head SHA of the PR branch
     running,    \* SHAs a check run reads now
     reviewing,  \* SHAs a reviewer reads now
@@ -38,10 +39,11 @@ VARIABLES
     queued,     \* SHA the merge queue holds, 0 for none
     merged      \* merged SHA, 0 while the PR is open
 
-prVars == <<head, running, reviewing, checked, reviewed, passRec, approveRec,
+prVars == <<humanGate, head, running, reviewing, checked, reviewed, passRec, approveRec,
             holdWanted, holdSeen, queued, merged>>
 
 PrTypeOK ==
+    /\ humanGate \in BOOLEAN
     /\ head \in Heads
     /\ running \subseteq Heads
     /\ reviewing \subseteq Heads
@@ -55,6 +57,7 @@ PrTypeOK ==
     /\ merged \in 0 .. MaxHead
 
 PrInit ==
+    /\ humanGate \in BOOLEAN
     /\ head = 1
     /\ running = {}
     /\ reviewing = {}
@@ -79,14 +82,14 @@ PrPush(h) ==
     /\ head' = h
     /\ queued' = IF Bug = "stale_queue_entry" THEN queued ELSE 0
     /\ holdSeen' = IF Bug = "push_clears_hold" THEN FALSE ELSE holdSeen
-    /\ UNCHANGED <<running, reviewing, checked, reviewed, passRec, approveRec,
+    /\ UNCHANGED <<humanGate, running, reviewing, checked, reviewed, passRec, approveRec,
                    holdWanted, merged>>
 
 \* A check run starts on the current head.
 PrCheckStart ==
     /\ PrOpen
     /\ running' = running \cup {head}
-    /\ UNCHANGED <<head, reviewing, checked, reviewed, passRec, approveRec,
+    /\ UNCHANGED <<humanGate, head, reviewing, checked, reviewed, passRec, approveRec,
                    holdWanted, holdSeen, queued, merged>>
 
 \* The run passes and reports. The correct protocol records the pass for
@@ -98,26 +101,27 @@ PrCheckPass(s) ==
     /\ running' = running \ {s}
     /\ checked' = checked \cup {s}
     /\ passRec' = passRec \cup {IF Bug = "check_binds_latest" THEN head ELSE s}
-    /\ UNCHANGED <<head, reviewing, reviewed, approveRec, holdWanted, holdSeen,
+    /\ UNCHANGED <<humanGate, head, reviewing, reviewed, approveRec, holdWanted, holdSeen,
                    queued, merged>>
 
 \* A reviewer opens the current head.
 PrReviewStart ==
     /\ PrOpen
     /\ reviewing' = reviewing \cup {head}
-    /\ UNCHANGED <<head, running, checked, reviewed, passRec, approveRec,
+    /\ UNCHANGED <<humanGate, head, running, checked, reviewed, passRec, approveRec,
                    holdWanted, holdSeen, queued, merged>>
 
 \* The reviewer approves. The correct protocol records the approval for
 \* the SHA the reviewer read. Bug approval_binds_latest records it for the
 \* head at submit time.
 PrApprove(s) ==
+    /\ humanGate \/ Bug # "skip_auto_approval"
     /\ PrOpen
     /\ s \in reviewing
     /\ reviewing' = reviewing \ {s}
     /\ reviewed' = reviewed \cup {s}
     /\ approveRec' = approveRec \cup {IF Bug = "approval_binds_latest" THEN head ELSE s}
-    /\ UNCHANGED <<head, running, checked, passRec, holdWanted, holdSeen,
+    /\ UNCHANGED <<humanGate, head, running, checked, passRec, holdWanted, holdSeen,
                    queued, merged>>
 
 \* A human places a hold. It also removes the PR from the merge queue.
@@ -127,7 +131,7 @@ PrHold ==
     /\ holdWanted' = TRUE
     /\ holdSeen' = TRUE
     /\ queued' = 0
-    /\ UNCHANGED <<head, running, reviewing, checked, reviewed, passRec,
+    /\ UNCHANGED <<humanGate, head, running, reviewing, checked, reviewed, passRec,
                    approveRec, merged>>
 
 \* The human lifts the hold.
@@ -136,7 +140,7 @@ PrUnhold ==
     /\ holdWanted
     /\ holdWanted' = FALSE
     /\ holdSeen' = FALSE
-    /\ UNCHANGED <<head, running, reviewing, checked, reviewed, passRec,
+    /\ UNCHANGED <<humanGate, head, running, reviewing, checked, reviewed, passRec,
                    approveRec, queued, merged>>
 
 \* The gate admits the current head to the merge queue.
@@ -148,7 +152,7 @@ PrEnqueue ==
     /\ head \in approveRec
     /\ ~holdSeen
     /\ queued' = head
-    /\ UNCHANGED <<head, running, reviewing, checked, reviewed, passRec,
+    /\ UNCHANGED <<humanGate, head, running, reviewing, checked, reviewed, passRec,
                    approveRec, holdWanted, holdSeen, merged>>
 
 \* The merge queue merges the branch head.
@@ -156,7 +160,7 @@ PrMerge ==
     /\ PrOpen
     /\ queued # 0
     /\ merged' = head
-    /\ UNCHANGED <<head, running, reviewing, checked, reviewed, passRec,
+    /\ UNCHANGED <<humanGate, head, running, reviewing, checked, reviewed, passRec,
                    approveRec, holdWanted, holdSeen, queued>>
 
 PrQueueRemoval ==
@@ -164,7 +168,7 @@ PrQueueRemoval ==
     /\ PrOpen
     /\ queued # 0
     /\ queued' = 0
-    /\ UNCHANGED <<head, running, reviewing, checked, reviewed, passRec,
+    /\ UNCHANGED <<humanGate, head, running, reviewing, checked, reviewed, passRec,
                    approveRec, holdWanted, holdSeen, merged>>
 
 PrCheckFail(s) ==
@@ -174,7 +178,7 @@ PrCheckFail(s) ==
     /\ running' = running \ {s}
     /\ passRec' = passRec \ {s}
     /\ queued' = IF queued = s THEN 0 ELSE queued
-    /\ UNCHANGED <<head, reviewing, reviewed, checked, approveRec,
+    /\ UNCHANGED <<humanGate, head, reviewing, reviewed, checked, approveRec,
                    holdWanted, holdSeen, merged>>
 
 PrNext ==
@@ -208,13 +212,14 @@ HumanWait(hold, roundCapReached, needsHuman) ==
     hold \/ roundCapReached \/ needsHuman
 
 \* Once checks pass and review has started, the reviewer owns the next step.
-PrAwaitingApproval == head \in passRec /\ head \in reviewing /\ head \notin approveRec
+PrAwaitingApproval == humanGate /\ head \in passRec /\ head \in reviewing /\ head \notin approveRec
 
 PrCanAdvance ==
     PrOpen /\ ~HumanWait(holdWanted, FALSE, PrAwaitingApproval) =>
         ENABLED (\/ head \notin passRec /\
                        (IF head \in running THEN PrCheckPass(head) ELSE PrCheckStart)
                  \/ head \notin approveRec /\ head \notin reviewing /\ PrReviewStart
+                 \/ ~humanGate /\ head \notin approveRec /\ PrApprove(head)
                  \/ PrEnqueue
                  \/ PrMerge)
 

@@ -12,6 +12,7 @@ _PACKS = {
         [
             ("skip_failure", "FailedRunCanReport"),
             ("skip_removal", "QueuedHeadCanBeRemoved"),
+            ("skip_auto_approval", "PrCanAdvance"),
             ("skip_enqueue", "PrCanAdvance"),
             ("approval_binds_latest", "ApprovalNamesItsHead"),
             ("check_binds_latest", "PassNamesItsHead"),

@@ -655,7 +655,7 @@ tlc_test(
         ("no_cancel_fence", "OneActiveWriter"),
         ("rerender_retry", "RetransmitSameBytes"),
         ("late_send", "OneActiveWriter"),
-        ("skip_resume", "WaitingRunCanResume"),
+        ("skip_resume", "BusyRunCanAdvance"),
     ]
 ]
 

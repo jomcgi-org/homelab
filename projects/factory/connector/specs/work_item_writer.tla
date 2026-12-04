@@ -132,7 +132,7 @@ SupersededClosed(a) ==
 
 \* The witness record of a task that message m started: the epoch of the
 \* process that sent m, and whether the superseded run had closed by then.
-TurnOf(m) == [id |-> m.id, ep |-> m.to, afterClose |-> m.afterClose]
+TurnOf(m) == [id |-> m.id, ep |-> IF m.to = 0 THEN MaxEpoch ELSE m.to, afterClose |-> m.afterClose]
 
 \* A closed attempt stops recording a session; a finished turn keeps it.
 SessionAfterClose(a) ==
@@ -160,14 +160,27 @@ Claim(e, r) ==
     /\ UNCHANGED <<epoch, alive, sendQ, wiSession, att, text, net, replies,
                    task, taskSess, windowOver, sentLog, turnLog>>
 
+AttemptBudgetAvailable(r) ==
+    /\ Cardinality(Recorded(r)) < MaxSeq
+    /\ Cardinality({a \in Attempts : att[a].state # "none"}) < MaxAttempts
+
+\* End the bounded run once its last attempt is closed.
+CompleteRun(e, r) ==
+    /\ Fenced(e)
+    /\ runState[r] = "dispatched"
+    /\ OpenOf(r) = {}
+    /\ ~AttemptBudgetAvailable(r)
+    /\ runState' = [runState EXCEPT ![r] = "closed"]
+    /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, att, text,
+                   net, replies, task, taskSess, windowOver, sentLog, turnLog>>
+
 \* recordNext: record the next attempt, message ID and bytes before any send.
 \* It continues in the recorded session, or opens a new one.
 RecordNext(e, r) ==
     /\ Fenced(e)
     /\ runState[r] = "dispatched"
     /\ OpenOf(r) = {}
-    /\ Cardinality(Recorded(r)) < MaxSeq
-    /\ Cardinality({a \in Attempts : att[a].state # "none"}) < MaxAttempts
+    /\ AttemptBudgetAvailable(r)
     /\ LET a == <<r, Cardinality(Recorded(r)) + 1>>
        IN att' = [att EXCEPT ![a] = [state |-> "sending", wep |-> wiEpoch,
                                      sess |-> wiSession, bytes |-> text,
@@ -359,6 +372,18 @@ Takeover ==
     /\ UNCHANGED <<sendQ, wiEpoch, wiSession, runState, att, text, net,
                    replies, task, taskSess, windowOver, sentLog, turnLog>>
 
+\* Reuse the final epoch slot only after its owner has exited. Outstanding
+\* RPCs can still reach kagent. Their replies belong to the dead process
+\* (destination 0), so the replacement cannot consume them.
+RestartFinalWriter ==
+    /\ epoch = MaxEpoch
+    /\ ~alive[epoch]
+    /\ alive' = [alive EXCEPT ![epoch] = TRUE]
+    /\ replies' = {rep \in replies : rep.to # epoch}
+    /\ net' = {IF m.to = epoch THEN [m EXCEPT !.to = 0] ELSE m : m \in net}
+    /\ UNCHANGED <<epoch, sendQ, wiEpoch, wiSession, runState, att, text,
+                   task, taskSess, windowOver, sentLog, turnLog>>
+
 \* A process exits and loses its memory.
 Crash(e) ==
     /\ alive[e]
@@ -376,7 +401,7 @@ EditIssue ==
 
 Next ==
     \/ \E e \in Epochs :
-          \/ \E r \in Runs : Claim(e, r) \/ RecordNext(e, r) \/ ConfirmCancel(e, r) \/ Resume(e, r)
+          \/ \E r \in Runs : Claim(e, r) \/ RecordNext(e, r) \/ CompleteRun(e, r) \/ ConfirmCancel(e, r) \/ Resume(e, r)
           \/ \E a \in Attempts : Issue(e, a) \/ Wire(e, a) \/ Reconcile(e, a) \/ CloseAttempt(e, a)
           \/ \E rep \in replies : HandleReply(e, rep)
           \/ Crash(e)
@@ -384,6 +409,7 @@ Next ==
     \/ \E a \in Attempts : Finish(a) \/ SendDeadline(a) \/ WindowElapse(a)
     \/ \E rep \in replies : LoseReply(rep)
     \/ Takeover
+    \/ RestartFinalWriter
     \/ EditIssue
 
 Spec == Init /\ [][Next]_vars
@@ -428,9 +454,25 @@ ClosedMeansStopped ==
 NoReassignedTurnAfterTakeover ==
     ~ \E t \in turnLog : t.ep = MaxEpoch /\ t.afterClose
 
-WaitingRunCanResume ==
-    \A r \in Runs : runState[r] = "waiting" /\ ~Canceling =>
-        IF alive[epoch] THEN ENABLED Resume(epoch, r)
-        ELSE epoch = MaxEpoch \/ ENABLED Takeover
+CancelStep(r) ==
+    \/ ConfirmCancel(epoch, r)
+    \/ \E a \in OpenOf(r) :
+           Finish(a) \/ Reconcile(epoch, a) \/ SendDeadline(a) \/ WindowElapse(a)
+
+DispatchStep(r) ==
+    \/ RecordNext(epoch, r)
+    \/ CompleteRun(epoch, r)
+    \/ \E a \in OpenOf(r) :
+           Issue(epoch, a) \/ CloseAttempt(epoch, a) \/ Finish(a) \/
+           Reconcile(epoch, a) \/ SendDeadline(a) \/ WindowElapse(a)
+
+BusyRunCanAdvance ==
+    \A r \in Runs : Busy(r) =>
+        IF ~alive[epoch] THEN ENABLED (Takeover \/ RestartFinalWriter)
+        ELSE IF runState[r] = "dispatched" THEN ENABLED DispatchStep(r)
+        ELSE IF runState[r] = "canceling" THEN ENABLED CancelStep(r)
+        ELSE IF Canceling THEN
+            ENABLED (\E q \in Runs : runState[q] = "canceling" /\ CancelStep(q))
+        ELSE ENABLED Resume(epoch, r)
 
 =============================================================================
