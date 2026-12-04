@@ -1343,6 +1343,8 @@ func (f *fakeItsaplan) IssueTextAuthors(context.Context, *itsaplan.Issue) ([]str
 }
 
 func TestCriteriaAdmission(t *testing.T) {
+	const wantReason = "Run held until the issue description has a countable Done when list from a trusted editor."
+
 	v := newEnv(t)
 	v.e.Release()
 	v.cfg.Bindings[0].CriteriaHoldFrom = time.Unix(1, 0)
@@ -1357,10 +1359,10 @@ func TestCriteriaAdmission(t *testing.T) {
 		v.tick(v.e)
 		v.held(1)
 	}
-	if reason := v.run(1).HoldReason; reason != criteriaReason {
-		t.Fatalf("hold reason = %q, want %q", reason, criteriaReason)
+	if reason := v.run(1).HoldReason; reason != wantReason {
+		t.Fatalf("hold reason = %q, want %q", reason, wantReason)
 	}
-	if cs := v.its.Comments(); len(cs) != 1 || cs[0].issueID != 101 || !strings.Contains(cs[0].body, criteriaReason) {
+	if cs := v.its.Comments(); len(cs) != 1 || cs[0].issueID != 101 || !strings.Contains(cs[0].body, wantReason) {
 		t.Fatalf("criteria notices = %+v", cs)
 	}
 	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {
