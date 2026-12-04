@@ -470,6 +470,83 @@ func (e *Engine) stoppedPR(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	return e.st.MarkDequeued(ctx, pr)
 }
 
+func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+	return e.st.Tx(ctx, func(tx *sql.Tx) error {
+		var stops int
+		err := tx.QueryRowContext(ctx, `SELECT w.stops FROM work_item w JOIN pull_request p ON p.work_item_id = w.id
+		WHERE w.id = $1 AND w.state = 'stopped' AND p.number = $2 AND p.head_sha = $3
+		AND p.stopped_grace_since <= $4 FOR UPDATE OF w, p`, wi.ID, pr.Number, d.HeadSHA, e.cfg.Now().Add(-b.StoppedPRGrace)).Scan(&stops)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		id := fmt.Sprintf("stopped-grace/%d/%d/%d", wi.ID, stops, pr.Number)
+		validate := func() (bool, error) {
+			if _, err := e.stoppedPRCall(ctx, id+"/revalidate"); err != nil {
+				return false, err
+			}
+			fresh, err := e.deliveryDetail(ctx, b.repo(), pr.Number)
+			if err != nil {
+				return false, err
+			}
+			state := fresh.State
+			if fresh.Merged {
+				at := fresh.MergedAt
+				if at.IsZero() {
+					at = e.cfg.Now()
+				}
+				_, err := e.st.MarkMerged(ctx, tx, pr, fresh.MergeCommitSHA, at)
+				return false, err
+			}
+			held := b.Review.held(fresh.Labels) != ""
+			if state == "open" && fresh.HeadSHA == d.HeadSHA && fresh.MergeQueueState == "" && !held {
+				return true, nil
+			}
+			return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Title, state == "open" && held, e.cfg.Now())
+		}
+		if ok, err := validate(); !ok {
+			return err
+		}
+		if err := e.commentOnStoppedPR(ctx, b.repo(), pr.Number, d.Author, id+"/comment", "Closing this factory PR because delivery stopped and the grace period elapsed."); err != nil {
+			return err
+		}
+		if ok, err := validate(); !ok {
+			return err
+		}
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+		// Commit the reservation independently: GitHub may close the PR even
+		// when the response is lost and the surrounding transaction rolls back.
+		var claimed int
+		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome)
+			VALUES ($1, 'pending') ON CONFLICT (message_id) DO UPDATE
+			SET attempts = stopped_pr_attempt.attempts + 1, close_outcome = 'pending'
+			WHERE stopped_pr_attempt.close_outcome = 'rejected' RETURNING attempts`, id+"/close").Scan(&claimed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		closed := "closed"
+		_, err = e.gh.UpdatePullRequest(ctx, b.repo(), pr.Number, github.PullRequestUpdate{State: &closed})
+		outcome := "closed"
+		if githubWriteRejected(err) {
+			outcome = "rejected"
+		} else if err != nil {
+			outcome = "unknown"
+		}
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, recordErr := e.st.DB.ExecContext(recordCtx, `UPDATE stopped_pr_attempt SET close_outcome = $2
+			WHERE message_id = $1 AND attempts = $3`, id+"/close", outcome, claimed)
+		return errors.Join(err, recordErr)
+	})
+}
+
 // issueStopped reports why the work item's issue no longer wants delivery:
 // it left the binding's project, or sits in a completed or canceled column.
 // Moving the issue is how a person cancels a review round in itsaplan.
@@ -699,10 +776,7 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 		e.m.PullRequests.WithLabelValues("created").Inc()
 		return created, nil
 	}
-	var rejected *github.HTTPError
-	var unsent *github.RequestNotSentError
-	if errors.As(err, &unsent) || errors.Is(err, github.ErrPRExists) || errors.Is(err, github.ErrNotFound) ||
-		(errors.As(err, &rejected) && rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 408) {
+	if githubWriteRejected(err) {
 		if _, clearErr := e.st.DB.ExecContext(ctx, `UPDATE work_item SET pr_create_check_at = NULL WHERE id = $1`, wi.ID); clearErr != nil {
 			return nil, errors.Join(err, clearErr)
 		}
@@ -716,6 +790,13 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 		return nil, err
 	}
 	return e.adoptPR(ctx, repo, b, found, body)
+}
+
+func githubWriteRejected(err error) bool {
+	var rejected *github.HTTPError
+	var unsent *github.RequestNotSentError
+	return errors.As(err, &unsent) || errors.Is(err, github.ErrPRExists) || errors.Is(err, github.ErrNotFound) ||
+		(errors.As(err, &rejected) && rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 408)
 }
 
 var errDeliverySource = errors.New("refused PR delivery source")
@@ -1059,6 +1140,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if wi.State == store.WorkStopped {
 		if err := e.closeCapped(ctx, wi, b); err != nil {
 			return err
+		}
+		if b.StoppedPRGrace > 0 && wi.RecutPR != pr.Number && state == "open" && d.MergeQueueState == "" && b.Review.held(d.Labels) == "" && d.HeadSHA != "" {
+			return e.closeAfterStop(ctx, wi, b, pr, d)
 		}
 		return e.stoppedPR(ctx, wi, b, pr, d)
 	}
@@ -2847,15 +2931,11 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err != nil {
 			return err
 		}
+		if !done {
+			return nil
+		}
 		if err := e.enqueueDeferred(ctx, tx, b, wi.ID, d.PullRequest, deferredCheck(b, d.PullRequest, checks)); err != nil {
 			return err
-		}
-		if !done {
-			// Delivery was stopped: the person's decision on the issue stands.
-			return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/merged-stopped/%d", wi.ID), 0, "",
-				commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-					"PR #%d (%s) merged as %s although delivery of %s was stopped (%s). "+
-						"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
 		}
 		if err := e.st.Enqueue(ctx, tx, store.OutboxComment, commentKey, 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: body}); err != nil {

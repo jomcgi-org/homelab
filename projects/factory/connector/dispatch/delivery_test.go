@@ -64,6 +64,9 @@ type fakeGitHub struct {
 	delayedComment   string
 	stopCommentCount int
 	failClose        bool
+	cancelClose      context.CancelFunc
+	rejectClose      error
+	onClose          func() error
 	loseCreate       bool
 	findErr          []error
 	checkErr         []error
@@ -417,11 +420,20 @@ func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, 
 		p.body = *u.Body
 	}
 	if u.State != nil && !p.pr.Merged {
+		if g.cancelClose != nil {
+			g.cancelClose()
+		}
+		if g.rejectClose != nil {
+			return nil, g.rejectClose
+		}
 		if g.failClose {
 			g.failClose = false
 			return nil, context.DeadlineExceeded
 		}
 		p.pr.State = *u.State
+		if g.onClose != nil {
+			return nil, g.onClose()
+		}
 	}
 	g.sync(p)
 	c := p.pr
@@ -769,6 +781,168 @@ func TestStrandedReviewWithoutPRStops(t *testing.T) {
 	v.tick(v.e)
 	if w := v.work(101); w.State != store.WorkStopped || !strings.Contains(w.StoppedReason, "without a pull request") {
 		t.Fatalf("work item = %s (%q), want the stranded item stopped", w.State, w.StoppedReason)
+	}
+}
+
+func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
+	for name, rejection := range map[string]error{
+		"unknown":   context.DeadlineExceeded,
+		"pending":   context.DeadlineExceeded,
+		"remote":    &github.HTTPError{Status: 429},
+		"preflight": &github.RequestNotSentError{Cause: errors.New("installation rate limited")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = $1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			v.gh.rejectClose = rejection
+			if name == "preflight" {
+				ctx, cancel := context.WithCancel(v.ctx)
+				v.gh.cancelClose = cancel
+				v.clk.Advance(61 * time.Second)
+				_ = v.e.Tick(ctx)
+				cancel()
+				v.gh.cancelClose = nil
+			} else {
+				v.poll()
+			}
+			check := func(wantAttempts int, wantOutcome, wantState string) {
+				t.Helper()
+				var attempts int
+				var outcome string
+				if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts, close_outcome FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts, &outcome); err != nil {
+					t.Fatal(err)
+				}
+				if attempts != wantAttempts || outcome != wantOutcome || v.gh.byNumber(1).pr.State != wantState || v.gh.stopCommentCount != 1 {
+					t.Fatalf("attempts %d, outcome %q, state %q, comments %d", attempts, outcome, v.gh.byNumber(1).pr.State, v.gh.stopCommentCount)
+				}
+			}
+			if name == "unknown" || name == "pending" {
+				check(1, "unknown", "open")
+				if name == "pending" {
+					// Restore the durable state left by a writer exiting before PATCH.
+					if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE stopped_pr_attempt SET close_outcome = 'pending' WHERE close_outcome = 'unknown'`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				v.e.Release()
+				v.e = v.engine("connector-b")
+			} else {
+				check(1, "rejected", "open")
+			}
+			v.gh.rejectClose = nil
+			v.poll()
+			if name == "unknown" || name == "pending" {
+				check(1, name, "open")
+			} else {
+				check(2, "closed", "closed")
+			}
+		})
+	}
+}
+
+func TestStoppedPRGraceRecordsTerminalRevalidation(t *testing.T) {
+	for _, state := range []string{"closed", "merged"} {
+		t.Run(state, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			reads := 0
+			v.gh.onRead = func(kind, key string) {
+				if kind == "detail" && key == "1" {
+					reads++
+					if reads == 2 {
+						p := v.gh.byNumber(1)
+						p.pr.State = "closed"
+						p.pr.Merged = state == "merged"
+						p.mergeSHA = "observed-merge"
+						p.mergedAt = v.cfg.Now().Add(-time.Minute)
+					}
+				}
+			}
+			v.poll()
+			pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+			if err != nil || pr == nil || pr.State != state || v.gh.stopCommentCount != 0 {
+				t.Fatalf("recorded %+v, comments %d, error %v", pr, v.gh.stopCommentCount, err)
+			}
+			if state == "merged" {
+				var at time.Time
+				err := v.st.DB.QueryRowContext(v.ctx, `SELECT merged_at FROM pull_request WHERE id=$1`, pr.ID).Scan(&at)
+				if err != nil || !at.Equal(v.gh.byNumber(1).mergedAt) || pr.MergeCommitSHA != "observed-merge" {
+					t.Fatalf("merge metadata: %s %v, error %v", pr.MergeCommitSHA, at, err)
+				}
+			}
+		})
+	}
+}
+
+func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	// A rolled-back connector stopped this PR after the migration ran.
+	if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	var since time.Time
+	if err := v.st.DB.QueryRowContext(v.ctx, `SELECT stopped_grace_since FROM pull_request`).Scan(&since); err != nil || !since.Equal(v.cfg.Now()) {
+		t.Fatalf("recovered grace start %v, want %v: %v", since, v.cfg.Now(), err)
+	}
+	v.clk.Advance(72 * time.Hour)
+	v.gh.push("factory/HL-7", "sha-2", "fix: updated head")
+	v.poll()
+	v.clk.Advance(72 * time.Hour)
+	v.gh.label(1, "human")
+	v.poll()
+	if v.gh.stopCommentCount != 0 || v.gh.byNumber(1).pr.State != "open" {
+		t.Fatal("closed or commented during deferral")
+	}
+	v.gh.label(1)
+	v.gh.onClose = func() error {
+		var attempts int
+		if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts); err != nil || attempts != 1 {
+			t.Fatalf("at close: attempts %d, error %v", attempts, err)
+		}
+		return context.DeadlineExceeded
+	}
+	v.poll()
+	// An operator reopens the PR before the replacement writer observes it.
+	v.gh.byNumber(1).pr.State = "open"
+
+	v.e.Release()
+	v.e = v.engine("connector-b")
+	v.poll()
+	var attempts int
+	if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+	if err != nil || pr == nil || pr.State != "open" || attempts != 1 || v.gh.stopCommentCount != 1 {
+		t.Fatalf("attempts %d, comments %d, PR %+v, error %v", attempts, v.gh.stopCommentCount, pr, err)
 	}
 }
 
@@ -3679,7 +3853,7 @@ func TestCanceledIssueIsDequeuedAndNotMovedToDone(t *testing.T) {
 	for _, c := range v.its.Comments() {
 		said = said || strings.Contains(c.body, "left the issue where it is")
 	}
-	if !said || v.work(101).State != store.WorkStopped {
+	if said || v.work(101).State != store.WorkStopped {
 		t.Fatalf("comments = %+v state = %s", v.its.Comments(), v.work(101).State)
 	}
 }

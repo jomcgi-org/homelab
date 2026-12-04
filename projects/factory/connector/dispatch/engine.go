@@ -102,6 +102,7 @@ type Agent struct {
 type Binding struct {
 	ComplexityMap    provenance.ComplexityMap
 	CriteriaHoldFrom time.Time
+	StoppedPRGrace   time.Duration
 	Arms             []provenance.Arm
 	Runtime          *provenance.Runtime
 	store.Binding
