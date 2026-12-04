@@ -945,7 +945,11 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
         r"ghcr\.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:[0-9a-f]{64}",
         deployed,
     )
-    empty = ["reviewer.harnessImage=", "reviewer.modelChecks=false", "repositories[0].harnessImage="]
+    empty = [
+        "reviewer.harnessImage=",
+        "reviewer.modelChecks=false",
+        "repositories[0].harnessImage=",
+    ]
     for docs in (_render(empty), _render(_TWO_REPOSITORIES + empty)):
         harnesses = [d for d in docs if d["kind"] == "Harness"]
         assert harnesses
@@ -983,7 +987,9 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
         }
 
     no_coder = ["repositories[0].harnessImage="]
-    assert prompts(_render(["reviewer.harnessImage=", "reviewer.modelChecks=false"] + no_coder)) == {
+    assert prompts(
+        _render(["reviewer.harnessImage=", "reviewer.modelChecks=false"] + no_coder)
+    ) == {
         "factory-r-homelab": False,
         "factory-r-homelab-review": False,
     }
@@ -1098,7 +1104,8 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     docs = _render(
         _TWO_REPOSITORIES
         + [
-            "reviewer.harnessImage=", "reviewer.modelChecks=false",
+            "reviewer.harnessImage=",
+            "reviewer.modelChecks=false",
             "repositories[0].harnessImage=" + image,
             "repositories[0].guardedPush=true",
             "pushGuard.enabled=true",
@@ -1817,7 +1824,8 @@ def test_codex_trial_stays_with_one_coding_binding() -> None:
         + [
             "repositories[0].codexCodeMode=true",
             "codexTrial.image.digest=sha256:" + "a" * 64,
-            "reviewer.harnessImage=", "reviewer.modelChecks=false",
+            "reviewer.harnessImage=",
+            "reviewer.modelChecks=false",
             "repositories[0].harnessImage=",
         ]
     )
