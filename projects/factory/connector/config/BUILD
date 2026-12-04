@@ -16,7 +16,9 @@ go_library(
 go_test(
     name = "config_test",
     srcs = ["config_test.go"],
+    data = ["testdata/deploy.yaml"],
     embed = [":config"],
+    deps = ["@in_gopkg_yaml_v3//:yaml_v3"],
 )
 
 # The package sources, for the spec drift check: ../specs/tla-manifest.toml

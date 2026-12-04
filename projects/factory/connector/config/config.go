@@ -5,8 +5,11 @@ package config
 import (
 	"context"
 	"fmt"
+	"io"
+	"maps"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -331,7 +334,8 @@ type BuildBuddy struct {
 }
 
 func (b *BuildBuddy) validate() error {
-	for name, raw := range map[string]string{"apiURL": b.APIURL, "invocationPrefix": b.InvocationPrefix} {
+	for _, field := range []struct{ name, raw string }{{"apiURL", b.APIURL}, {"invocationPrefix", b.InvocationPrefix}} {
+		name, raw := field.name, field.raw
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("config: buildbuddy.%s must be a plain https URL", name)
@@ -435,6 +439,93 @@ func Load(getenv func(string) string) (*Config, error) {
 	return c, nil
 }
 
+// KnownFields checks only values that survive a YAML merge. Walk the source
+// mappings against their destination types to check shadowed field names too.
+type mappingVisit struct {
+	node *yaml.Node
+	dest reflect.Type
+}
+
+func checkMappingKeys(n *yaml.Node, dest reflect.Type, visited map[mappingVisit]bool) error {
+	if n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	if dest.Kind() == reflect.Pointer {
+		dest = dest.Elem()
+	}
+	v := mappingVisit{n, dest}
+	if visited[v] {
+		return nil
+	}
+	visited[v] = true
+	switch n.Kind {
+	case yaml.SequenceNode:
+		// Merge sequences contain mappings of the same destination type.
+		if dest.Kind() == reflect.Slice {
+			dest = dest.Elem()
+		}
+		for _, child := range n.Content {
+			if err := checkMappingKeys(child, dest, visited); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		seen := make(map[string]bool, len(n.Content)/2)
+		for i := 0; i < len(n.Content); i += 2 {
+			key := n.Content[i]
+			if key.Kind == yaml.AliasNode {
+				key = key.Alias
+			}
+			var name string
+			if err := key.Decode(&name); err != nil {
+				return err
+			}
+			if seen[name] {
+				return fmt.Errorf("config: duplicate key %q on line %d", name, n.Content[i].Line)
+			}
+			seen[name] = true
+			childType := dest
+			switch {
+			case isMergeKey(n.Content[i]):
+				// A merge contributes fields to this same destination.
+			case dest.Kind() == reflect.Map:
+				childType = dest.Elem()
+			default:
+				childType = yamlFieldType(dest, name)
+				if childType == nil {
+					return fmt.Errorf("config: unknown field %q on line %d", name, key.Line)
+				}
+			}
+			if err := checkMappingKeys(n.Content[i+1], childType, visited); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Match yaml.v3's isMerge on the source key, before resolving aliases.
+func isMergeKey(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.Value == "<<" &&
+		(key.Tag == "" || key.Tag == "!" || key.ShortTag() == "!!merge")
+}
+
+func yamlFieldType(dest reflect.Type, name string) reflect.Type {
+	if dest.Kind() == reflect.Struct {
+		for i := range dest.NumField() {
+			field := dest.Field(i)
+			tag, _, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+			if tag == "" {
+				tag = strings.ToLower(field.Name)
+			}
+			if field.IsExported() && tag != "-" && tag == name {
+				return field.Type
+			}
+		}
+	}
+	return nil
+}
+
 // Parse decodes and validates a configuration file, applying defaults.
 func Parse(b []byte) (*File, error) {
 	var f File
@@ -443,19 +534,40 @@ func Parse(b []byte) (*File, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("config: expected a single YAML document")
+		}
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, err
+	}
+	if err := checkMappingKeys(doc.Content[0], reflect.TypeFor[File](), make(map[mappingVisit]bool)); err != nil {
+		return nil, err
+	}
+	if err := f.validateAndDefault(); err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+func (f *File) validateAndDefault() error {
 	names := make(map[string]bool, len(f.PlannerSchedules))
 	for _, schedule := range f.PlannerSchedules {
 		if err := schedule.Validate(); err != nil {
-			return nil, fmt.Errorf("config: planner schedule %q: %w", schedule.Name, err)
+			return fmt.Errorf("config: planner schedule %q: %w", schedule.Name, err)
 		}
 		if names[schedule.Name] {
-			return nil, fmt.Errorf("config: duplicate planner schedule %q", schedule.Name)
+			return fmt.Errorf("config: duplicate planner schedule %q", schedule.Name)
 		}
 		names[schedule.Name] = true
 	}
 	for _, t := range f.PlannerTracked {
 		if err := t.Validate(); err != nil {
-			return nil, fmt.Errorf("config: planner tracked %q: %w", t.Fingerprint, err)
+			return fmt.Errorf("config: planner tracked %q: %w", t.Fingerprint, err)
 		}
 	}
 	if f.Intervals.Poll == 0 {
@@ -468,13 +580,13 @@ func Parse(b []byte) (*File, error) {
 		f.Intervals.DispatchWindow = Duration(4 * time.Minute)
 	}
 	if time.Duration(f.Intervals.DispatchWindow) < MinDispatchWindow {
-		return nil, fmt.Errorf("config: dispatchWindow must be at least %s", MinDispatchWindow)
+		return fmt.Errorf("config: dispatchWindow must be at least %s", MinDispatchWindow)
 	}
 	if f.Intervals.ReissueInterval == 0 {
 		f.Intervals.ReissueInterval = Duration(15 * time.Second)
 	}
 	if hb := time.Duration(f.Intervals.Heartbeat); hb <= 0 || hb > 2*time.Minute {
-		return nil, fmt.Errorf("config: heartbeat must be positive and at most 2m against itsaplan's 300 s lease")
+		return fmt.Errorf("config: heartbeat must be positive and at most 2m against itsaplan's 300 s lease")
 	}
 	if f.Intervals.AcquireRetry == 0 {
 		f.Intervals.AcquireRetry = Duration(5 * time.Second)
@@ -489,7 +601,7 @@ func Parse(b []byte) (*File, error) {
 		f.Intervals.TaskLease = Duration(5 * time.Minute)
 	}
 	if f.Intervals.TaskLease < f.Intervals.DispatchWindow {
-		return nil, fmt.Errorf("config: taskLease must be at least dispatchWindow (%s)", time.Duration(f.Intervals.DispatchWindow))
+		return fmt.Errorf("config: taskLease must be at least dispatchWindow (%s)", time.Duration(f.Intervals.DispatchWindow))
 	}
 	if f.Intervals.ProgressLease == 0 {
 		f.Intervals.ProgressLease = Duration(20 * time.Minute)
@@ -498,79 +610,80 @@ func Parse(b []byte) (*File, error) {
 		f.Intervals.ToolLease = Duration(60 * time.Minute)
 	}
 	if f.Intervals.ToolLease < 0 {
-		return nil, fmt.Errorf("config: toolLease must be positive")
+		return fmt.Errorf("config: toolLease must be positive")
 	}
 	if f.Intervals.WorkerWait < 0 {
-		return nil, fmt.Errorf("config: workerWait must not be negative")
+		return fmt.Errorf("config: workerWait must not be negative")
 	}
 	if f.Intervals.ForceDelete == 0 {
 		f.Intervals.ForceDelete = Duration(10 * time.Minute)
 	}
 	if f.BuildBuddy != nil {
 		if err := f.BuildBuddy.validate(); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if f.FixVerdicts != nil {
 		if err := f.FixVerdicts.validate(); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if f.AlertTickets != nil {
 		if err := f.AlertTickets.validate(); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if f.RecoveryAutoAttest != nil {
 		if err := f.RecoveryAutoAttest.validate(); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if f.SessionMerges != nil {
 		if err := f.SessionMerges.validate(); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if f.ReviewerGoalURL != "" {
 		u, err := url.Parse(f.ReviewerGoalURL)
 		if err != nil || u.Scheme != "http" || u.Host == "" || !strings.HasSuffix(u.Hostname(), ".svc") ||
 			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
-			return nil, fmt.Errorf("config: reviewerGoalURL must be a plain in-cluster http://<service>.<namespace>.svc:<port> URL")
+			return fmt.Errorf("config: reviewerGoalURL must be a plain in-cluster http://<service>.<namespace>.svc:<port> URL")
 		}
 	}
 	if f.BosunRequests != "" && !slices.ContainsFunc(f.Bindings, func(b Binding) bool { return b.Name == f.BosunRequests }) {
-		return nil, fmt.Errorf("config: bosunRequests names no binding")
+		return fmt.Errorf("config: bosunRequests names no binding")
 	}
 	if f.BosunRequestsAssignee != "" && f.BosunRequests == "" {
-		return nil, fmt.Errorf("config: bosunRequestsAssignee needs bosunRequests")
+		return fmt.Errorf("config: bosunRequestsAssignee needs bosunRequests")
 	}
 	if f.Coordinator.Key == "" || f.Coordinator.APIKeyFile == "" {
-		return nil, fmt.Errorf("config: coordinator key and apiKeyFile are required")
+		return fmt.Errorf("config: coordinator key and apiKeyFile are required")
 	}
 	agents := map[string]bool{}
 	if p := f.Planner; p != nil {
 		if p.AgentKey == "" || p.APIKeyFile == "" || p.KagentNamespace == "" || p.KagentAgent == "" {
-			return nil, fmt.Errorf("config: planner needs agentKey, apiKeyFile, kagentNamespace and kagentAgent")
+			return fmt.Errorf("config: planner needs agentKey, apiKeyFile, kagentNamespace and kagentAgent")
 		}
 		if p.AgentKey == f.Coordinator.Key {
-			return nil, fmt.Errorf("config: planner agent %q is also the coordinator", p.AgentKey)
+			return fmt.Errorf("config: planner agent %q is also the coordinator", p.AgentKey)
 		}
 		if p.RunTimeout == 0 {
 			p.RunTimeout = Duration(DefaultPlannerRunTimeout)
 		}
 		if time.Duration(p.RunTimeout) < time.Minute {
-			return nil, fmt.Errorf("config: planner runTimeout must be at least one minute")
+			return fmt.Errorf("config: planner runTimeout must be at least one minute")
 		}
-		for name, a := range p.Agents {
+		for _, name := range slices.Sorted(maps.Keys(p.Agents)) {
+			a := p.Agents[name]
 			if !planner.ValidAgentName(name) || a.KagentNamespace == "" || a.KagentAgent == "" {
-				return nil, fmt.Errorf("config: planner agent %q needs a lower-case name, kagentNamespace and kagentAgent", name)
+				return fmt.Errorf("config: planner agent %q needs a lower-case name, kagentNamespace and kagentAgent", name)
 			}
 		}
 		// Without the planner block no schedule runs, so its agent is not
 		// checked: the chart renders a schedule with the runtime off.
 		for _, s := range f.PlannerSchedules {
 			if _, ok := p.Agents[s.Agent]; s.Agent != "" && !ok {
-				return nil, fmt.Errorf("config: planner schedule %q names unknown agent %q", s.Name, s.Agent)
+				return fmt.Errorf("config: planner schedule %q names unknown agent %q", s.Name, s.Agent)
 			}
 		}
 	}
@@ -578,14 +691,14 @@ func Parse(b []byte) (*File, error) {
 	for i := range f.Agents {
 		a := &f.Agents[i]
 		if a.Key == "" || a.APIKeyFile == "" {
-			return nil, fmt.Errorf("config: agent %d needs key and apiKeyFile", i)
+			return fmt.Errorf("config: agent %d needs key and apiKeyFile", i)
 		}
 		if agents[a.Key] {
-			return nil, fmt.Errorf("config: duplicate agent %q", a.Key)
+			return fmt.Errorf("config: duplicate agent %q", a.Key)
 		}
 		if f.Planner != nil && a.Key == f.Planner.AgentKey {
 			// The claim loop hands every claimed run to coding dispatch.
-			return nil, fmt.Errorf("config: planner agent %q is also a coding agent", a.Key)
+			return fmt.Errorf("config: planner agent %q is also a coding agent", a.Key)
 		}
 		agents[a.Key] = true
 		if a.Drain {
@@ -599,18 +712,23 @@ func Parse(b []byte) (*File, error) {
 	for i := range f.Bindings {
 		b := &f.Bindings[i]
 		if err := b.Runtime.Validate(); err != nil {
-			return nil, fmt.Errorf("binding %s: %w", b.Name, err)
+			return fmt.Errorf("binding %s: %w", b.Name, err)
 		}
-		for field, v := range map[string]string{
-			"name": b.Name, "owner": b.Owner, "repo": b.Repo, "baseBranch": b.BaseBranch,
-			"itsaplanProject": b.ItsaplanProject, "kagentNamespace": b.KagentNamespace, "kagentAgent": b.KagentAgent,
+		for _, field := range []struct{ name, value string }{
+			{"name", b.Name},
+			{"owner", b.Owner},
+			{"repo", b.Repo},
+			{"baseBranch", b.BaseBranch},
+			{"itsaplanProject", b.ItsaplanProject},
+			{"kagentNamespace", b.KagentNamespace},
+			{"kagentAgent", b.KagentAgent},
 		} {
-			if v == "" {
-				return nil, fmt.Errorf("config: binding %d: %s is required", i, field)
+			if field.value == "" {
+				return fmt.Errorf("config: binding %d: %s is required", i, field.name)
 			}
 		}
 		if projects[b.ItsaplanProject] {
-			return nil, fmt.Errorf("config: project %s has two bindings", b.ItsaplanProject)
+			return fmt.Errorf("config: project %s has two bindings", b.ItsaplanProject)
 		}
 		projects[b.ItsaplanProject] = true
 		if b.BranchPrefix == "" {
@@ -629,14 +747,14 @@ func Parse(b []byte) (*File, error) {
 			b.MaxRebaseRounds = &three
 		}
 		if *b.MaxRebaseRounds < 0 {
-			return nil, fmt.Errorf("config: binding %s: maxRebaseRounds must be non-negative", b.Name)
+			return fmt.Errorf("config: binding %s: maxRebaseRounds must be non-negative", b.Name)
 		}
 		if b.MaxRecuts == nil {
 			two := 2
 			b.MaxRecuts = &two
 		}
 		if *b.MaxRecuts < 0 {
-			return nil, fmt.Errorf("config: binding %s: maxRecuts must be non-negative", b.Name)
+			return fmt.Errorf("config: binding %s: maxRecuts must be non-negative", b.Name)
 		}
 		if b.IdleRetry == nil {
 			on := true
@@ -647,7 +765,7 @@ func Parse(b []byte) (*File, error) {
 			b.MaxSplitRounds = &one
 		}
 		if *b.MaxSplitRounds < 0 {
-			return nil, fmt.Errorf("config: binding %s: maxSplitRounds must be non-negative", b.Name)
+			return fmt.Errorf("config: binding %s: maxSplitRounds must be non-negative", b.Name)
 		}
 		if b.HumanGateAssignee == nil {
 			assignee := ""
@@ -662,22 +780,22 @@ func Parse(b []byte) (*File, error) {
 		}
 		for _, c := range checks {
 			if c.Name == "" || (c.AppID == 0) == (c.StatusCreator == "") {
-				return nil, fmt.Errorf("config: binding %s: a check needs a name and exactly one of appId and statusCreator", b.Name)
+				return fmt.Errorf("config: binding %s: a check needs a name and exactly one of appId and statusCreator", b.Name)
 			}
 		}
 		if len(b.Agents) == 0 {
-			return nil, fmt.Errorf("config: binding %s names no agents", b.Name)
+			return fmt.Errorf("config: binding %s names no agents", b.Name)
 		}
 		for _, a := range b.Agents {
 			if !agents[a] {
-				return nil, fmt.Errorf("config: binding %s names unknown agent %q", b.Name, a)
+				return fmt.Errorf("config: binding %s names unknown agent %q", b.Name, a)
 			}
 			if drain[a] {
-				return nil, fmt.Errorf("config: binding %s names drain agent %q, which takes no new work", b.Name, a)
+				return fmt.Errorf("config: binding %s names drain agent %q, which takes no new work", b.Name, a)
 			}
 		}
 	}
-	return &f, nil
+	return nil
 }
 
 // ReadKey reads an API key file. An empty file is an error: a Secret whose

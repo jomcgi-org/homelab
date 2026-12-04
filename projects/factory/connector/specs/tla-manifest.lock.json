@@ -472,7 +472,18 @@
       "kind": "assumption",
       "file": "projects/factory/connector/config/config.go",
       "symbol": "Parse",
-      "body": "sha256:d08d44f491f78ea65bb8bd721bb3c6f1f68cd9e20365d6a48c9af588f3612cde",
+      "body": "sha256:ca9d2f47642b8485affd9934c65d8aa10c43a5fde31fad0f4f5eb53d368251a8",
+      "callee_slice": "sha256:c88163953396e6babdc87a4de3b40ff5b9049b9327ea1ddf4fe00fa88399a95d",
+      "callees": {
+        "checkMappingKeys": "sha256:36b672340160e2c7c6bc4dc324c1d3ba6c6c2ca6f01f3189740a4f6db63c119e"
+      }
+    },
+    {
+      "name": "T1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/config/config.go",
+      "symbol": "File.validateAndDefault",
+      "body": "sha256:0bbbba5b74416d3f34cf1b5125788d9c6fef2d03124ec5ab56762071da9687e5",
       "callee_slice": "sha256:747a98d290cfd3d96cc2a28d5ea57ed95e354045ce8fc19ac7bac7e6044f9681",
       "callees": {
         "Check": "sha256:dd5a1d984dd63935568054b74b3ee59f42d54264167ee6d8dad900c21893644a",
@@ -549,7 +560,18 @@
       "kind": "assumption",
       "file": "projects/factory/connector/config/config.go",
       "symbol": "Parse",
-      "body": "sha256:d08d44f491f78ea65bb8bd721bb3c6f1f68cd9e20365d6a48c9af588f3612cde",
+      "body": "sha256:ca9d2f47642b8485affd9934c65d8aa10c43a5fde31fad0f4f5eb53d368251a8",
+      "callee_slice": "sha256:c88163953396e6babdc87a4de3b40ff5b9049b9327ea1ddf4fe00fa88399a95d",
+      "callees": {
+        "checkMappingKeys": "sha256:36b672340160e2c7c6bc4dc324c1d3ba6c6c2ca6f01f3189740a4f6db63c119e"
+      }
+    },
+    {
+      "name": "T2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/config/config.go",
+      "symbol": "File.validateAndDefault",
+      "body": "sha256:0bbbba5b74416d3f34cf1b5125788d9c6fef2d03124ec5ab56762071da9687e5",
       "callee_slice": "sha256:747a98d290cfd3d96cc2a28d5ea57ed95e354045ce8fc19ac7bac7e6044f9681",
       "callees": {
         "Check": "sha256:dd5a1d984dd63935568054b74b3ee59f42d54264167ee6d8dad900c21893644a",
