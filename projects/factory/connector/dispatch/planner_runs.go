@@ -570,7 +570,7 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 		answer, lesson := splitLesson(taskAnswer(t))
 		if len(lesson.Of(lessons.ToolUsage)) > 0 {
 			role := "planner"
-			if r.Schedule == "fable" {
+			if e.plannerSchedule(r.Schedule).Agent == "fable" {
 				role = "fable"
 			}
 			doc := "tool-usage/" + role + "/" + r.Schedule + "/" + r.ID
