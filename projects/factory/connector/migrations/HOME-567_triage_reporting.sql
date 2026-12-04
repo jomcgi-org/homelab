@@ -59,7 +59,7 @@ CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (reln
         ('pending_merge_review', 'withheld'), ('recovery_hold', 'withheld'),
         ('session_deletion', 'withheld'), ('assessment', 'withheld'),
         ('activation_followup', 'withheld'), ('renovate_major', 'withheld'),
-        ('triage_read', 'withheld'),
+        ('triage_read', 'withheld'), ('fix_verdict', 'withheld'),
         ('triage_card', 'withheld'), ('triage_report', 'withheld'),
         -- GitHub facts and receipts, Renovate payloads: PR and repository
         -- data with no issue filter.
