@@ -166,3 +166,18 @@ def test_deleted_root_still_checked(tmp_path, monkeypatch):
     assert c.check(tmp_path) == [
         "README.md:1: missing repository path: tools/setup-local-tests.sh"
     ]
+
+
+def test_fence_in_ordered_list(tmp_path):
+    text = """100. Example
+
+     ```md
+     `projects/example` [example](003-context-forge.md)
+     ```
+
+See `projects/missing` and [020](020-deprecate-context-forge-mcp-gateway.md).
+"""
+    assert c.check_inline_paths("a.md", text, {"projects"}, tmp_path) == [
+        "a.md:7: missing repository path: projects/missing"
+    ]
+    assert c.find_relative_links(f"{PREFIX}agents/999-x.md", text) == [REAL]

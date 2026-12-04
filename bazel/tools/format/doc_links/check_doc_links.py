@@ -40,14 +40,27 @@ _REL_MD_LINK_RE = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
 # the (since harvested) static-docs-site ADR demonstrated link rewriting with
 # deliberately unresolvable example paths, and flagging those would be wrong.
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| )")
 
 
 def strip_code_fences(text: str) -> str:
     """Text with fenced code blocks removed, line count preserved for clarity."""
     out = []
     fence = ""
+    list_indents = [0]
     for line in text.splitlines():
-        match = _FENCE_RE.match(line)
+        content = line.expandtabs(4)
+        if content.strip():
+            indent = len(content) - len(content.lstrip(" "))
+            while list_indents[-1] > indent:
+                list_indents.pop()
+                fence = ""
+        content = content[list_indents[-1] :]
+        if not fence:
+            while item := _LIST_ITEM_RE.match(content):
+                list_indents.append(list_indents[-1] + item.end())
+                content = content[item.end() :]
+        match = _FENCE_RE.match(content)
         if fence:
             if match and match[1].startswith(fence) and not match[2].strip(" \t"):
                 fence = ""
