@@ -153,6 +153,7 @@ py_test(
         "//projects/hindsight:factory_render_inputs",
         "//projects/hindsight-discord:factory_render_inputs",
         "//projects/home-cluster/platform/argocd:factory_render_inputs",
+        "//projects/home-cluster/platform/barman-cloud:factory_render_inputs",
         "//projects/home-cluster/platform/cilium:factory_render_inputs",
         "//projects/home-cluster/platform/external-secrets:factory_render_inputs",
         "//projects/home-cluster/platform/network-policy:factory_render_inputs",

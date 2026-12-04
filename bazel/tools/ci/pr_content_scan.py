@@ -89,6 +89,9 @@ def blob_lines(mode, oid):
 # changed byte fails that test, so their additions are not scanned
 # (HOME-814).
 VENDORED_RENDERS = {
+    "projects/home-cluster/platform/barman-cloud/resources/upstream/barman-install.yaml": (
+        "//projects/home-cluster/platform/barman-cloud:render_test"
+    ),
     "projects/home-cluster/platform/cloudnative-pg/resources/upstream/crds.yaml": (
         "//projects/home-cluster/platform/cloudnative-pg/tests:render_test"
     ),
