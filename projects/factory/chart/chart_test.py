@@ -1226,7 +1226,7 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
     activation = (
         (_CHART_DIR / "testdata/activation.rendered.txt").read_text().rstrip("\n")
     )
-    assert activation in prompt
+    assert activation in prompt.split("\n\n")
     assert "delegated activation issue" in prompt
     assert "independent reviewer must assess the remaining step" in prompt
     assert "its precondition before enqueueing" in prompt
