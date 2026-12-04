@@ -112,6 +112,14 @@ func TestTriageShowsJoesDecisionsAndAgreement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, login := range []string{"bosun_reader", "bosun_gloves_reader"} {
+		reader := pgtest.AsRole(t, owner, login)
+		var outcome string
+		err := reader.QueryRow(`SELECT outcome FROM public.triage_override WHERE issue_key = 'HOME-1'`).Scan(&outcome)
+		if err != nil || outcome != "reverted" {
+			t.Errorf("%s reads override outcome %q, want reverted, err = %v", login, outcome, err)
+		}
+	}
 	out, err := (&Reader{DB: db}).Triage(context.Background(), TriageArgs{Actions: new(int)}, time.Now())
 	if err != nil {
 		t.Fatal(err)
