@@ -6,6 +6,8 @@
 import { readFileSync } from "node:fs";
 import { apply, client } from "./apply.mjs";
 
+import { ensureControls } from "./scotland-controls.mjs";
+
 const read = (name) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -18,6 +20,10 @@ const log = await apply(
   client(token),
   read("./routes.json"),
   read("./cache-rules.json"),
-  { dryRun: process.argv.includes("--dry-run"), serveRoutes: serve === "true" },
+  {
+    beforeCache: ensureControls,
+    dryRun: process.argv.includes("--dry-run"),
+    serveRoutes: serve === "true",
+  },
 );
 for (const line of log) console.log(line);
