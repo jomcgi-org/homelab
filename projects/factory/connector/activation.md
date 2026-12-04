@@ -17,6 +17,17 @@ one `Activation: none` or `Activation: <step and its precondition>` entry,
 after trailers such as `Co-Authored-By`. A missing, empty or duplicate entry
 requests a revision under the round limit. CI format commits copy the entry.
 
+The [existing activation policy](https://factory-plan.jomcgi.dev/factory/issue/HOME-150#comment-4576)
+tracks remaining work. Joe [decided](https://factory-plan.jomcgi.dev/factory/issue/HOME-1201#comment-25461)
+that the automatic merge, CI publish, chart write-back and Argo CD sync are
+delivery, not activation, and file no follow-up:
+
+- Use `Activation: none` when only automatic merge, CI publish, chart write-back
+  or Argo CD sync remains. The [ArgoCDAppStuck alert](../../home-cluster/README.md)
+  covers a failed sync.
+- For a switch shipped off by default, record who or what enables it, the
+  precondition for enabling it and the check to run afterward.
+
 **Assessment.** A pending step enqueues only with the configured reviewer's
 assessment of the head, never on a human approval alone. The follow-up holds
 the step the reviewer assessed

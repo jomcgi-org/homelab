@@ -335,7 +335,9 @@ agents:
       immediately before Activation. For a different window replace only the day count.
       The word issue references the private tracker specification. Keep the measure, source,
       baseline and window rationale in the tracker. End the trailer block with Activation: none
-      if nothing remains to make the issue's goal live. Use a pending Activation: step only
+      if nothing remains to make the issue's goal live.
+      Merge, CI publish, chart write-back and Argo CD sync are automatic. Use Activation: none when only these steps remain.
+      Use a pending Activation: step only
       when the diff implements the criterion behind a switch it ships off by default,
       such as a disabled flag or suspended schedule. Name the switch, who or what
       turns it on, and the check to run afterward. Record the enabling precondition
