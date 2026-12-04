@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -5655,6 +5657,11 @@ func TestPreviousStateRejectsHeadChangedSinceListing(t *testing.T) {
 // and GitHub check publication. Only the external agent transport is faked.
 func TestWriterFixturePublishesReplay(t *testing.T) {
 	dir := t.TempDir()
+	// The verifier refuses to run a check without Landlock ABI 4 (an
+	// incomplete run, never a pass). Some CI executors lack it.
+	if abi, _, errno := syscall.Syscall(444, 0, 0, 1); errno != 0 || int(abi) < 4 {
+		t.Skipf("the model verifier needs Landlock ABI 4; this kernel reports %d (%v)", int(abi), errno)
+	}
 	for env, name := range map[string]string{"MODEL_CHECKER": "everystate", "MODEL_RUNNER": "factory-model", "MODEL_SERVER": "model-server"} {
 		src := os.Getenv(env)
 		if src == "" {
@@ -5776,8 +5783,16 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 	}
 	defer verified.Body.Close()
 	var retried modelRun
-	if attempts < 2 || verified.StatusCode != 200 || json.NewDecoder(verified.Body).Decode(&retried) != nil || retried != receipt {
-		t.Fatal("busy checker did not retry and execute")
+	reply, readErr := io.ReadAll(verified.Body)
+	switch {
+	case attempts < 2:
+		t.Fatalf("busy checker was not retried: %d attempt(s)", attempts)
+	case verified.StatusCode != 200:
+		t.Fatalf("retried check status %d, want 200: %s", verified.StatusCode, reply)
+	case readErr != nil || json.Unmarshal(reply, &retried) != nil:
+		t.Fatalf("retried check receipt does not decode: %v: %s", readErr, reply)
+	case retried != receipt:
+		t.Fatalf("retried check receipt differs:\n got %+v\nwant %+v", retried, receipt)
 	}
 	h.gh.headFiles = map[string]string{head + ":" + path: strings.Replace(body, "x' = x", "x' = 1", 1), head + ":" + strings.TrimSuffix(path, ".tla") + ".cfg": "INIT Init\nNEXT Next\nINVARIANT Safe\n"}
 	traceFile := "projects/factory/connector/specs/" + traceName
