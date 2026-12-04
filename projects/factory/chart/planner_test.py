@@ -514,6 +514,20 @@ def test_reviewed_triage_schedule() -> None:
     ]
 
 
+def test_state_machines_prompt_uses_schedule_namespace() -> None:
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    (job,) = [
+        s
+        for s in deploy["connector"]["plannerSchedules"]
+        if s["name"] == "state-machines"
+    ]
+    docs = _helm("connector.plannerSchedules=" + json.dumps([job]))
+    (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
+    fingerprint = f"{schedule['namespace']}:<subsystem>/<invariant-id>:<cause>"
+    assert schedule["namespace"] == "homelab:invariants"
+    assert fingerprint in schedule["prompt"]
+
+
 def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
     deploy = yaml.safe_load(_DEPLOY.read_text())
     (metrics,) = [
