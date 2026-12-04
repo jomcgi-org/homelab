@@ -56,7 +56,8 @@ this protocol updates the model and the replay traces in the same PR.
 
 The CI configs check one issue with a scan every pass, in seconds.
 `session_merge_large.cfg` checks two issues with a scan every two passes
-(1,986,659 distinct states, about 2 min on four cores) and is manual.
+(31,679,673 distinct states, about 42 min on four cores) and is manual.
+Joe's assignment and the PR author (HOME-1706) multiply its states by 16.
 
 `NoPeriodicHeal` is the non-vacuity witness: TLC must reach a merge that
 only a periodic scan heals.
