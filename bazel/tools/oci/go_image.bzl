@@ -29,8 +29,11 @@ def go_image(name, binary, base = "@distroless_base", repository = None, extra_t
     tar(
         name = name + "_app_layer",
         srcs = [binary],
+        # Set every stat field: bsdtar fills a missing one from the input
+        # file, whose mtime differs per executor, so the digest would change
+        # on each cache miss (HOME-1518).
         mtree = [
-            "./opt/app type=file content=$(execpath {})".format(binary),
+            "./opt/app type=file content=$(execpath {}) mode=0755 uid=0 gid=0 time=1672560000".format(binary),
         ],
     )
     oci_image(
