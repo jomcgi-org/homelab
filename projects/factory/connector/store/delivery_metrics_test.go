@@ -202,7 +202,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
  WHERE run_id IN (100,101) AND ended_at IS NOT NULL`, edge.Add(-2*time.Hour), edge.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":2}',2),($2,'{"coder":3}',3)`, edge, edge.Add(24*time.Hour)); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":1}',2),($2,'{"coder":3}',3)`, edge, edge.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.ExecContext(ctx, `UPDATE schema_migrations SET applied_at=$1 WHERE version='HOME-1230_admission_history'`, edge); err != nil {
@@ -234,7 +234,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if m.Open.Runnable != 1 || m.Open.Running != 0 || m.Open.Held["countable Done when list"] != 1 {
 		t.Fatalf("open = %+v", m.Open.CoderCounts)
 	}
-	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 4 || cur.Sent == nil || *cur.Sent != 1.5 || prior.Busy != nil || cur.Held["countable Done when list"] != 1 || *cur.Idle != 475 || prior.Idle != nil || prior.Held != nil {
+	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 2 || cur.OverCapacity == nil || *cur.OverCapacity != 2 || cur.Sent == nil || *cur.Sent != 1.5 || prior.Busy != nil || prior.OverCapacity != nil || cur.Held["countable Done when list"] != 1 || *cur.Idle != 453 || prior.Idle != nil || prior.Held != nil {
 		t.Fatalf("windows = %+v", m.Windows)
 	}
 	start := edge.Add(-7 * 24 * time.Hour)
@@ -249,7 +249,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	prior = m.Windows[1]
-	if prior.Busy == nil || *prior.Busy != 4 || prior.Sent == nil || *prior.Sent != 1 || prior.Idle == nil || *prior.Idle != 332 || prior.Held == nil || len(prior.Held) != 0 {
+	if prior.OverCapacity == nil || *prior.OverCapacity != 0 || prior.Busy == nil || *prior.Busy != 4 || prior.Sent == nil || *prior.Sent != 1 || prior.Idle == nil || *prior.Idle != 332 || prior.Held == nil || len(prior.Held) != 0 {
 		t.Fatalf("prior window = %+v", prior)
 	}
 	// A rollback between two declarations invalidates even a partial week.
