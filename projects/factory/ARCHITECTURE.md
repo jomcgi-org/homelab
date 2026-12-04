@@ -65,7 +65,26 @@ Component paths are relative to `projects/factory/`. [Deployment values](deploy/
 Argo CD installs the factory chart with the homelab binding in `deploy/values.yaml`. The chart renders itsaplan, the broker, connector and reviewer, plus kagent resources for each repository binding. Substrate, Authentik, the edge gateway, Postgres and Garage run as separate installations.
 
 At cutover time, read the chart pin from the current software-factory Application and identify the intended rollback pin from deployment history. If either pin changes before the switch, repeat its archive check.
-For each pin, pull the archive once with `helm pull oci://ghcr.io/jomcgi/homelab/charts/factory --version "$pin"`. Extract its values with `tar -xOf "factory-$pin.tgz" factory/values-homelab.yaml > bundled.yaml`. Run `helm template factory "factory-$pin.tgz" --namespace kagent -f bundled.yaml`, then repeat with `-f projects/factory/deploy/values.yaml`. Save both successful outputs and require `cmp` to pass. Record each pin and its matching manifest digest with the cutover. Confirm the chart-local source also renders after lowering the pin. Before removing the Git source, transfer the gated values path in [REVIEW.md](../../REVIEW.md) and [reviewer configuration](reviewer/config/config.go), and update its [coverage test](reviewer/config/config_test.go). After the switch, verify the Application is Synced and Healthy at the expected revision.
+From the repository root, set `current_pin` and `rollback_pin` to those revisions. Run the comparison in Bash and record both output lines with the cutover. Each digest is labeled with the pin whose two renders matched.
+
+```bash
+(
+  set -eu
+  output=$(mktemp -d)
+  trap 'rm -rf "$output"' EXIT
+  for pin in "${current_pin:?}" "${rollback_pin:?}"; do
+    helm pull oci://ghcr.io/jomcgi/homelab/charts/factory --version "$pin" --destination "$output"
+    archive="$output/factory-$pin.tgz"
+    tar -xOf "$archive" factory/values-homelab.yaml > "$output/bundled.yaml"
+    helm template factory "$archive" --namespace kagent -f "$output/bundled.yaml" > "$output/$pin.manifest"
+    helm template factory "$archive" --namespace kagent -f projects/factory/deploy/values.yaml > "$output/git.manifest"
+    cmp "$output/$pin.manifest" "$output/git.manifest"
+    (cd "$output" && sha256sum "$pin.manifest")
+  done
+)
+```
+
+Confirm the chart-local source also renders after lowering the pin. Before removing the Git source, transfer the gated values path in [REVIEW.md](../../REVIEW.md) and [reviewer configuration](reviewer/config/config.go), and update its [coverage test](reviewer/config/config_test.go). After the switch, verify the Application is Synced and Healthy at the expected revision.
 
 A binding can hold new coder claims until the issue description contains a
 countable Done when list. After Joe approves the hold and the supporting chart and connector are deployed, set
