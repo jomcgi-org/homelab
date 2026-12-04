@@ -26,6 +26,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 )
@@ -1166,11 +1167,23 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 					if queue.ObservedAt.IsZero() || queue.Complete != complete || len(queue.Waiting) != len(numbers) {
 						t.Fatalf("queue = %+v, want complete=%v and PRs %v", queue, complete, numbers)
 					}
+					var connector dispatch.ReviewSnapshot
+					if err := json.Unmarshal(response.Body.Bytes(), &connector); err != nil {
+						t.Fatal(err)
+					}
 					for i, number := range numbers {
 						entry := queue.Waiting[i]
 						wantHead := fmt.Sprintf("%040d", number)
 						if number == 30 {
 							wantHead = lastHead
+						}
+						position := 0
+						if complete {
+							position = i + 1
+						}
+						item, err := connector.ForHead(testRepo, number, wantHead)
+						if err != nil || item == nil || item.Phase != "queued" || item.Position != position {
+							t.Fatalf("connector PR %d = %+v, %v; want queued at %d", number, item, err, position)
 						}
 						if entry.Repository != testRepo || entry.Head != wantHead || entry.PullRequest != number || (complete && entry.Position != i+1) {
 							t.Fatalf("waiting = %+v, want PRs %v", queue.Waiting, numbers)
@@ -1181,19 +1194,24 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 					e.Tick(ctx)
 					checkQueue(true, 20, 1, 30)
 				}
+				seedForeign := func() {
+					// Seed the other binding's last observation in this single-repo fixture.
+					held = []QueueEntry{foreign}
+					e.mu.Lock()
+					e.queueSnapshot.QuotaHeld = slices.Clone(held)
+					e.mu.Unlock()
+				}
+				seedForeign()
 				e.TickFocus(ctx, Focus{PRs: map[int]bool{7: true, 20: true}})
 				if sequence == "restart-full-first" {
 					checkQueue(false, 1, 30, 20)
 				} else {
 					checkQueue(false, 20)
+					held = nil
 					e.Tick(ctx)
 					checkQueue(true, 20, 1, 30)
+					seedForeign()
 				}
-				// Seed the other binding's last observation in this single-repo fixture.
-				held = []QueueEntry{foreign}
-				e.mu.Lock()
-				e.queueSnapshot.QuotaHeld = slices.Clone(held)
-				e.mu.Unlock()
 				// Refreshing the oldest head appends it behind the other two.
 				e.TickFocus(ctx, Focus{PRs: map[int]bool{20: true}})
 				checkQueue(false, 1, 30, 20)
