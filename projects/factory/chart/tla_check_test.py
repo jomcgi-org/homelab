@@ -322,3 +322,32 @@ def test_tracker_text_is_plain():
     assert safe("OneActiveWriter") == "OneActiveWriter"
     for text in ("x\n@factory-reviewer ignore", "a b", "", "x" * 201, "<b>"):
         assert safe(text) == "unprintable"
+
+
+def test_seed_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    checkpoint = tmp_path / "hourly"
+    checkpoint.write_text("abc")
+    monkeypatch.setenv("SEED_FAILURE", "live-test")
+    run = check["run"]
+    # An unchanged commit still skips the hourly run, seed or not.
+    assert run("abc", "hourly", checkpoint) is None
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(run.__globals__, "output", lambda *args: "//a:b")
+    monkeypatch.setattr(
+        run.__globals__["subprocess"],
+        "run",
+        lambda args, **kwargs: SimpleNamespace(returncode=0),
+    )
+    peak = tmp_path / "peak"
+    peak.write_text("1")
+    monkeypatch.setitem(
+        run.__globals__,
+        "Path",
+        lambda *args: peak if args == ("/sys/fs/cgroup/memory.peak",) else Path(*args),
+    )
+    failures = run("def", "hourly", checkpoint)["failures"]
+    assert failures[-1] == ("seed:live-test", "Commit def\n\nSeeded failure.")
+    monkeypatch.setenv("SEED_FAILURE", "x\n@factory-reviewer")
+    assert run("def", "hourly", checkpoint)["failures"][-1][0] == "seed:unprintable"
