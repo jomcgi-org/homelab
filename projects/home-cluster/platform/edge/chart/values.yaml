@@ -1,4 +1,3 @@
-# invariant: PLAT-3
 # Envoy Gateway for the factory home cluster (projects/home-cluster/README.md,
 # "factory.jomcgi.dev"). The controller and its one proxy run in the `edge`
 # namespace, the only namespace the cfgate tunnel Gateway accepts routes from.

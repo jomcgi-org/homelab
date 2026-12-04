@@ -19,10 +19,7 @@ invariants:
   statement: Only named namespaces attach routes, each to its exact hostnames.
   mechanism:
   - projects/home-cluster/platform/edge-admission/resources/policies.yaml
-  - projects/home-cluster/platform/edge/chart/templates/gateway.yaml
-  - projects/home-cluster/platform/edge/chart/values.yaml
-  test: //projects/home-cluster/platform/edge-admission/resources:route_hostnames_test
-  state: live
+  state: unproven
 - id: PLAT-4
   statement: No Service exposes a pod on a node address.
   mechanism: []
