@@ -275,11 +275,13 @@ export async function apply(
   ) {
     throw new Error("read-back does not match the files");
   }
+  if (!rulesBlocked.length && afterCacheRemoval) {
+    await afterCacheRemoval(call, zone);
+  }
   const blocked = [...routesBlocked, ...rulesBlocked];
   if (blocked.length) {
     throw new Error(`not fully applied:\n  ${blocked.join("\n  ")}`);
   }
-  if (afterCacheRemoval) await afterCacheRemoval(call, zone);
   log.push("read-back matches the files");
   return log;
 }
