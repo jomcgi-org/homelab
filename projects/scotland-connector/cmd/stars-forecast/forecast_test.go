@@ -144,6 +144,7 @@ func TestRefreshGeneration(t *testing.T) {
 		body := fmt.Sprintf(`{"properties":{"timeseries":[{"time":%q,"data":{"instant":{"details":{"cloud_area_fraction":0}}}}]}}`, at.Format(time.RFC3339))
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 	})
+	t.Setenv("STARS_PUBLISH_CONNECTOR_SITES", "true")
 	if err := run(ctx, "refresh"); err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +248,12 @@ func TestRefreshGeneration(t *testing.T) {
 			t.Fatal(site)
 		}
 	}
+	objects["/public/latest.json"], _ = json.Marshal(map[string]any{"files": map[string]any{
+		"connectorSites": 42, "sites": manifest.Files["sites"], "historyMap": manifest.Files["historyMap"],
+	}})
+	if site := load().Current().Sites[0]; !site.Truncated() || len(site.Hours) != 25 {
+		t.Fatal(site)
+	}
 	manifest.Files["connectorSites"] = originalKey
 	objects["/public/latest.json"] = original
 	var compact struct{ Sites []mapSite }
@@ -296,11 +303,28 @@ func TestRefreshGeneration(t *testing.T) {
 	for _, key := range []string{"sites", "map", "historyMap"} {
 		read(key, new(json.RawMessage))
 	}
+	t.Setenv("STARS_PUBLISH_CONNECTOR_SITES", "")
+	writes = nil
+	if err := run(ctx, "refresh"); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Files = nil
+	if err := json.Unmarshal(objects[latest], &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := manifest.Files["connectorSites"]; ok || slices.ContainsFunc(writes, func(key string) bool {
+		return strings.HasPrefix(key, "/public/stars/connector-sites-")
+	}) {
+		t.Fatal("default refresh published connector snapshot")
+	}
+	if site := load().Current().Sites[0]; !site.Truncated() || len(site.Hours) != 25 {
+		t.Fatal(site)
+	}
 	// Compare the default-off shard with the pre-archive prune result.
 	shard := "/state/" + shardKey(int(j))
 	retained := objects[shard]
 	elapsed := time.Date(2020, 2, 1, 23, 0, 0, 0, time.UTC)
-	fixture, err := json.Marshal(map[string]forecast{"b": {oldTime, []hour{{elapsed, 11, -14}, {elapsed.Add(time.Hour), 8, -17}, {at.Add(-time.Hour), 2, -20}}}})
+	fixture, err := json.Marshal(map[string]forecast{"b": {oldTime, append([]hour{{elapsed, 11, -14}, {elapsed.Add(time.Hour), 8, -17}}, nights...)}})
 	if err != nil {
 		t.Fatal(err)
 	}
