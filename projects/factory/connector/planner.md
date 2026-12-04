@@ -49,6 +49,8 @@ flowchart TD
   claim. Review counts match the public storyboard. It also lists
   `fix_verdicts`: the fixes that the job filed and their verdicts
   ([fix verdicts](fix-verdicts.md)).
+  Both windows share a limit of 2000 merged PRs, newest first. A window
+  reports `truncated: true` if that limit omits any of its merges.
   `reliability-evidence` (`store/reliability_evidence.go`) holds the last 7
   days for the [Fable job](fable.md): alert names with a ticket, stopped work
   items and failed attempts, open work older than 24 hours, work items

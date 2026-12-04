@@ -167,3 +167,27 @@ func TestDeliveryMetricsEmptyAndBounded(t *testing.T) {
 		t.Fatal("aggregates over the limit encoded")
 	}
 }
+
+func TestDeliveryMetricsTruncatedWindow(t *testing.T) {
+	st := open(t)
+	now := time.Now().UTC()
+	seedMetrics(t, st, now, nil)
+	_, err := st.DB.Exec(`WITH items AS (
+		INSERT INTO work_item(binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, state)
+		SELECT 'home', i, 'HOME-' || i, 'branch-' || i, 'coder', 'ns', 'coder', 'done'
+		FROM generate_series(1, 2001) i RETURNING id, issue_id)
+		INSERT INTO pull_request(work_item_id, number, node_id, head_sha, state, merged_at)
+		SELECT id, issue_id, 'pr-' || issue_id, 'abc', 'merged',
+		$1::timestamptz - CASE WHEN issue_id = 1 THEN interval '8 days' ELSE interval '1 day' END FROM items`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.DeliveryMetrics(context.Background(), store.DeliveryMetricsQuery{Project: "HOME", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, prior := m.Windows[0], m.Windows[1]
+	if current.Merged != 2000 || current.Truncated || prior.Merged != 0 || !prior.Truncated {
+		t.Fatalf("current = %+v, prior = %+v", current, prior)
+	}
+}
