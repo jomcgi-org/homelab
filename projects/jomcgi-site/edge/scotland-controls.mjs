@@ -30,6 +30,7 @@ export const phases = {
     },
   ],
   http_ratelimit: [
+    limit("scotland_aggregate", host, [], 120),
     limit("scotland_assistant", host + " and " + assistant, [], 12000),
     limit("scotland_client", host + " and not " + assistant, ["ip.src"], 120),
   ],
@@ -80,4 +81,24 @@ export async function ensureControls(call, zone, dryRun) {
     if (!desired.every((rule, i) => correct(verified?.rules?.[i], rule)))
       throw new Error(`Scotland controls failed read-back in ${phase}`);
   }
+}
+
+// The release that first ships this reconciler is itself the rollback image.
+// Activation records that published image's immutable digest in the next build.
+export function scotlandPolicy(file) {
+  if (file.scotlandRollbackDigest != null) {
+    if (!/^sha256:[0-9a-f]{64}$/.test(file.scotlandRollbackDigest))
+      throw new Error("invalid Scotland rollback image digest");
+    return { rulesFile: file, beforeCache: ensureControls };
+  }
+  const stagedRules = file.rules.filter(
+    (rule) => rule.description === "Scotland API",
+  );
+  return {
+    rulesFile: {
+      ...file,
+      stagedRules,
+      rules: file.rules.filter((rule) => !stagedRules.includes(rule)),
+    },
+  };
 }
