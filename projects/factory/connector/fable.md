@@ -9,7 +9,7 @@ job ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21
 The design is in [invariant agents](../../../docs/agents/invariant-agents.md).
 
 The deploy values turn the job on: the `fable` schedule runs on Mondays at
-04:35 UTC, with at most 3 proposals a week.
+04:35 UTC, with at most 2 proposals a week.
 
 ```mermaid
 flowchart TD
@@ -120,6 +120,12 @@ has a proof.
 
 ## Rules
 
+- Cite the source incident or signal and name the affected scope in the
+  proposal body. For an invariant, specify an admission policy, a chart
+  render test, an alert with a promtool test, or a TLA+ invariant with a
+  broken config and a Go replay. Leave security rows to Mythos.
+- For a conform divergence, cite the differing transition and explain
+  which behaviour the protocol requires before choosing a verdict.
 - **You judge. Coders build.** Write no fix and no model. A reproducer test
   is evidence. State the finding, its evidence and the smallest fix. An
   ordinary coder builds the PR.
