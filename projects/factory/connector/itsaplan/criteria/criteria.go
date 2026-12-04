@@ -23,7 +23,7 @@ func HasAdmissionItem(description string) bool {
 
 func parse(description string, ownership, admission bool) []string {
 	var criteria []string
-	hasSpaceSeparatedItem := false
+	includeItem := false
 	items, state, style := 0, 0, "" // state: 0 before the heading, 1 in the list, 2 after it
 	content := 0                    // the column where the last item's text starts
 	text := strings.ReplaceAll(strings.ReplaceAll(description, "\r\n", "\n"), "\r", "\n")
@@ -74,9 +74,7 @@ func parse(description string, ownership, admission bool) []string {
 			if ownership && strings.ContainsRune(separator, '\t') {
 				return nil
 			}
-			if !strings.ContainsRune(separator, '\t') {
-				hasSpaceSeparatedItem = true
-			}
+			includeItem = !admission || !strings.ContainsRune(separator, '\t')
 			kind := m[3]
 			if m[1] != "" {
 				if m[1] != strconv.Itoa(items+1) {
@@ -89,7 +87,9 @@ func parse(description string, ownership, admission bool) []string {
 			}
 			style = kind
 			items++
-			criteria = append(criteria, strings.TrimSpace(listPrefix.ReplaceAllString(raw, "")))
+			if includeItem {
+				criteria = append(criteria, strings.TrimSpace(listPrefix.ReplaceAllString(raw, "")))
+			}
 		case marker:
 			return nil
 		case raw != strings.TrimLeft(raw, " \t"):
@@ -101,7 +101,9 @@ func parse(description string, ownership, admission bool) []string {
 			if expanded := strings.ReplaceAll(raw, "\t", "    "); ownership && len(expanded)-len(strings.TrimLeft(expanded, " ")) >= content+4 {
 				return nil
 			}
-			criteria[items-1] += " " + line
+			if includeItem {
+				criteria[len(criteria)-1] += " " + line
+			}
 		case items > 0:
 			// Unindented prose can continue a Markdown item. Do not transfer
 			// ownership based on a partial item.
@@ -112,9 +114,6 @@ func parse(description string, ownership, admission bool) []string {
 		default:
 			return nil
 		}
-	}
-	if admission && !hasSpaceSeparatedItem {
-		return nil
 	}
 	return criteria
 }

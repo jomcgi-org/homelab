@@ -1,0 +1,10 @@
+package criteria
+
+import "testing"
+
+func TestAdmissionCountsOnlyEligibleItems(t *testing.T) {
+	got := parse("Done when:\n1.\tfirst\n   continuation\n2. second\n3.\tthird\n   continuation", false, true)
+	if len(got) != 1 || got[0] != "second" {
+		t.Fatalf("admission items = %q, want [second]", got)
+	}
+}
