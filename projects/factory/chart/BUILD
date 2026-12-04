@@ -115,6 +115,7 @@ py_test(
     data = [
         "Chart.lock",
         "Chart.yaml",
+        "testdata/activation.rendered.txt",
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
