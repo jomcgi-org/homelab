@@ -67,11 +67,13 @@ func nullFloat(v sql.NullFloat64) *float64 {
 // delivery-metrics code, so a fix's baseline and its after window are
 // measured the same way.
 func (s *Store) MetricsWindowFor(ctx context.Context, project string, from, to time.Time) (MetricsWindow, error) {
-	items, err := s.mergedItems(ctx, project, from, to)
+	items, truncated, err := s.mergedItems(ctx, project, from, to, metricsScan)
 	if err != nil {
 		return MetricsWindow{}, err
 	}
-	return window("fix", from, to, items, 0), nil
+	w := window("fix", from, to, items, 0)
+	w.Truncated = truncated
+	return w, nil
 }
 
 // FixMetricValue reads a planner.FixMetrics metric from a window. It is

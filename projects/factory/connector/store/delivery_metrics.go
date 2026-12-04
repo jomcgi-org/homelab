@@ -54,6 +54,7 @@ type MetricsWindow struct {
 	ChangeFailureRate    *float64           `json:"change_failure_rate"`
 	CoderTokens          TokenStats         `json:"coder_tokens"`
 	ReviewerTokens       TokenStats         `json:"reviewer_tokens"`
+	Truncated            bool               `json:"truncated"`
 	// RoundCauses says why the window's PRs needed extra rounds (HOME-1519).
 	RoundCauses *RoundCauses `json:"round_causes"`
 }
@@ -179,18 +180,23 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 		CapturedAt: now, Project: q.Project,
 		Definitions: metricsDefinitions, Unavailable: metricsUnavailable,
 	}
-	items, err := s.mergedItems(ctx, q.Project, from, now)
-	if err != nil {
-		return nil, err
-	}
 	var stoppedNow, stoppedPrior int
-	err = s.DB.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE w.updated_at >= $2 AND w.updated_at < $3),
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE w.updated_at >= $2 AND w.updated_at < $3),
  count(*) FILTER (WHERE w.updated_at >= $1 AND w.updated_at < $2)
  FROM work_item w JOIN repo_binding b ON b.name = w.binding_name
  WHERE b.itsaplan_project = $4 AND w.state = 'stopped'`, from, split, now, q.Project).Scan(&stoppedNow, &stoppedPrior)
 	if err != nil {
 		return nil, fmt.Errorf("delivery metrics: stopped: %w", err)
 	}
+	current, currentTruncated, err := s.mergedItems(ctx, q.Project, split, now, metricsScan)
+	if err != nil {
+		return nil, err
+	}
+	prior, priorTruncated, err := s.mergedItems(ctx, q.Project, from, split, metricsScan-len(current))
+	if err != nil {
+		return nil, err
+	}
+	items := append(current, prior...)
 	history, err := s.roundHistory(ctx, q.Project, from, now, items)
 	if err != nil {
 		return nil, err
@@ -204,14 +210,8 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 		}
 	}
 	causes := []*RoundCauses{roundCauses(currentRounds), roundCauses(priorRounds)}
-	var current, prior []mergedItem
-	for _, it := range items {
-		if it.merged.Before(split) {
-			prior = append(prior, it)
-		} else {
-			current = append(current, it)
-		}
-	}
+	current = items[:len(current)]
+	prior = items[len(current):]
 	m.Windows = []MetricsWindow{
 		window("last_7d", split, now, current, stoppedNow),
 		window("prior_7d", from, split, prior, stoppedPrior),
@@ -231,6 +231,8 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 			return nil, fmt.Errorf("delivery metrics: step-ins: %w", err)
 		}
 	}
+	m.Windows[0].Truncated = currentTruncated
+	m.Windows[1].Truncated = priorTruncated
 	m.Outliers = outliers(current)
 	m.Outliers.ByLate = lateOutliers(current)
 	if m.Open, err = s.openWork(ctx, q, now); err != nil {
@@ -248,7 +250,7 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 	return m, nil
 }
 
-func (s *Store) mergedItems(ctx context.Context, project string, from, to time.Time) ([]mergedItem, error) {
+func (s *Store) mergedItems(ctx context.Context, project string, from, to time.Time, limit int) ([]mergedItem, bool, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT p.id, w.issue_key, p.number, w.created_at, p.merged_at,
  w.review_rounds, w.rebase_rounds, w.ci_fix_rounds, w.recuts, coalesce(o.reverted_at IS NOT NULL, false),
  c.runs, c.unmeasured, c.i, c.ci, c.o, r.runs, r.unmeasured, r.i, r.ci, r.o
@@ -265,19 +267,22 @@ func (s *Store) mergedItems(ctx context.Context, project string, from, to time.T
    coalesce(sum(input_tokens), 0) AS i, coalesce(sum(cached_input_tokens), 0) AS ci, coalesce(sum(output_tokens), 0) AS o
    FROM run WHERE work_item_id = w.id AND origin = 'reviewer') r
  WHERE b.itsaplan_project = $1 AND p.merged_at >= $2 AND p.merged_at < $3
- ORDER BY p.merged_at DESC LIMIT $4`, project, from, to, metricsScan)
+ ORDER BY p.merged_at DESC, p.id DESC LIMIT $4`, project, from, to, limit+1)
 	if err != nil {
-		return nil, fmt.Errorf("delivery metrics: merged: %w", err)
+		return nil, false, fmt.Errorf("delivery metrics: merged: %w", err)
 	}
 	defer rows.Close()
 	var items []mergedItem
 	for rows.Next() {
+		if len(items) == limit {
+			return items, true, nil
+		}
 		var it mergedItem
 		if err := rows.Scan(&it.prID, &it.Issue, &it.PR, &it.start, &it.merged, &it.ReviewRounds, &it.RebaseRounds,
 			&it.ciFix, &it.recuts, &it.Reverted,
 			&it.coder.runs, &it.coder.unmeasured, &it.coder.in, &it.coder.cached, &it.coder.output,
 			&it.reviewer.runs, &it.reviewer.unmeasured, &it.reviewer.in, &it.reviewer.cached, &it.reviewer.output); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		it.Hours = round(it.merged.Sub(it.start).Hours(), 1)
 		if it.coder.measured() {
@@ -286,7 +291,7 @@ func (s *Store) mergedItems(ctx context.Context, project string, from, to time.T
 		}
 		items = append(items, it)
 	}
-	return items, rows.Err()
+	return items, false, rows.Err()
 }
 
 var waitClasses = []string{"stopped", "human_gate", "at_review_cap", "at_rebase_bound", "conflict", "idle_round", "ci_failing", "review_failing", "awaiting_review", "awaiting_ci", "in_queue", "running", "no_pr"}

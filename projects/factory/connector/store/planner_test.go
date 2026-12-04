@@ -134,3 +134,32 @@ func TestPlannerScheduleCapsAreIndependent(t *testing.T) {
 		t.Fatalf("caps unset = %v, %v", unset, err)
 	}
 }
+
+func TestDeliveryMetricsResyncPreservesDecayOverride(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	w, err := st.TryAcquireWriter(ctx, "test")
+	if err != nil || w == nil {
+		t.Fatalf("acquire writer = %v, %v", w, err)
+	}
+	defer w.Release()
+	schedule := planner.Schedule{
+		Name: "delivery-metrics", Namespace: "homelab:metrics", Ceiling: "delegate",
+		MinInterval: time.Hour, Cooldown: 24 * time.Hour, PerRun: 1,
+	}
+	if err := w.SyncPlannerSchedules(ctx, []planner.Schedule{schedule}); err != nil {
+		t.Fatal(err)
+	}
+	var decay bool
+	for _, override := range []bool{true, false} {
+		if _, err := st.DB.Exec(`UPDATE planner_schedule SET decay_enabled = $1 WHERE name = 'delivery-metrics'`, override); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.SyncPlannerSchedules(ctx, []planner.Schedule{schedule}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.DB.QueryRow(`SELECT decay_enabled FROM planner_schedule WHERE name = 'delivery-metrics'`).Scan(&decay); err != nil || decay != override {
+			t.Fatalf("after sync: decay = %v, want %v, err = %v", decay, override, err)
+		}
+	}
+}

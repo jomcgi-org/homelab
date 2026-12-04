@@ -59,6 +59,8 @@ flowchart TD
   ([fix verdicts](fix-verdicts.md)). Its `escapes` block holds escaped
   defects and the escape rate by merge week, and the candidates for the
   planner to judge ([escaped defects](escaped-defects.md)).
+  Both windows share a limit of 2000 merged PRs, newest first. A window
+  reports `truncated: true` if that limit omits any of its merges.
   `reliability-evidence` (`store/reliability_evidence.go`) holds the last 7
   days for the [Fable job](fable.md): alert names with a ticket, stopped work
   items and failed attempts, open work older than 24 hours, work items
@@ -159,7 +161,9 @@ and reset the delivery-health breaker
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
 Migration `HOME-1634_planner_breaker_recovery` did the same for `triage`
 and `delivery-metrics`, whose breakers stayed open for over 30 hours
-until 2026-12-04, and reset both breakers once.
+until 2026-12-04, and reset both breakers once. This upgrade requires the decay column and
+an existing schedule row. On a fresh database, migrations run before the
+first schedule sync. Resync and connector rollback preserve stored decay settings.
 FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours. The
 rule reads the gauge over 20 minutes, so a connector rollout does not
 restart the wait.
