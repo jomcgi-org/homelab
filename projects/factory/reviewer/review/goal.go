@@ -427,6 +427,12 @@ func applyGoalWith(r *Report, prior []Finding, project, key string, g *GoalCheck
 	if key != "" {
 		found = goalFindings(key, g)
 	}
+	if g != nil && g.UntrustedIssue {
+		// A fresh advisory or owned verdict cannot replace a prior blocker.
+		found = slices.DeleteFunc(found, func(f Finding) bool {
+			return slices.ContainsFunc(prior, func(p Finding) bool { return p.ID == f.ID })
+		})
+	}
 	r.Findings = append(r.Findings, found...)
 	for _, p := range prior {
 		if !ns.MatchString(p.ID) || slices.ContainsFunc(found, func(f Finding) bool { return f.ID == p.ID }) {
@@ -533,19 +539,22 @@ func trustedWithoutCriteria(in *IssueContext) bool {
 	if goalKey(in) == "" || !in.Issue.Trusted {
 		return false
 	}
-	// A heading with an ambiguous list still requires criterion verdicts.
-	for line := range strings.FieldsFuncSeq(in.Issue.Description, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		if criteriaHeading(line) {
+	// Only plain prose establishes absence. Markup, list markers and
+	// indentation can all carry criteria that the parser cannot count.
+	text := strings.Trim(in.Issue.Description, "\r\n")
+	if text == "" {
+		return false
+	}
+	for line := range strings.FieldsFuncSeq(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		lower := strings.ToLower(line)
+		if !plainGoalLine.MatchString(line) || strings.Contains(lower, "done when") || strings.Contains(lower, "acceptance criteria") {
 			return false
 		}
 	}
 	return true
 }
 
-func criteriaHeading(line string) bool {
-	heading := strings.ToLower(strings.Trim(strings.TrimSpace(line), "#* :"))
-	return heading == "done when" || heading == "acceptance criteria"
-}
+var plainGoalLine = regexp.MustCompile(`^[\p{L}][\p{L}\p{N} ,.'!?-]*$`)
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
 	if goalKey(in) == "" || !in.Issue.Trusted {

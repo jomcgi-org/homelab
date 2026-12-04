@@ -1196,3 +1196,21 @@ func TestRetainedCriteriaWithDiagram(t *testing.T) {
 		t.Fatal("an ambiguous list must retain criterion enforcement")
 	}
 }
+
+func TestReformattedCriteriaKeepBlockers(t *testing.T) {
+	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: "<h2>Done when</h2>\n- Required behavior"}}
+	g := &GoalCheck{NoCountableList: trustedWithoutCriteria(in), Overall: goalMet, Criteria: []GoalVerdict{{1, goalNotMet}}}
+	if found := goalFindings("HOME-1", g); len(found) != 1 || found[0].Severity != SeverityMedium || goalWithdrawn("HOME-1:goal:criterion-2", "HOME-1", g) != "" {
+		t.Fatalf("lost criterion enforcement: %+v", found)
+	}
+}
+
+func TestUntrustedGoalCannotReplacePriorBlocker(t *testing.T) {
+	prior := []Finding{{ID: "HOME-1:goal:criterion-1", Severity: SeverityMedium}}
+	g := &GoalCheck{UntrustedIssue: true, Overall: goalMet, Criteria: []GoalVerdict{{1, goalOwned}}}
+	var r Report
+	applyGoal(&r, prior, "HOME", "HOME-1", g)
+	if len(r.Findings) != 0 || len(r.Previous) != 1 || r.Previous[0].ID != prior[0].ID || r.Previous[0].Status != StatusOpen {
+		t.Fatalf("prior blocker replaced: %+v", r)
+	}
+}
