@@ -131,8 +131,17 @@ func (r *Reader) K8sGet(ctx context.Context, a GetArgs) (GetResult, error) {
 		if a.Selector != "" {
 			q.Set("labelSelector", a.Selector)
 		}
-		if a.Kind == "events" && a.Name != "" {
-			q.Set("fieldSelector", "involvedObject.name="+a.Name)
+		if a.Kind == "events" {
+			var fields []string
+			if r.restricted {
+				fields = append(fields, "involvedObject.kind!=Application")
+			}
+			if a.Name != "" {
+				fields = append(fields, "involvedObject.name="+a.Name)
+			}
+			if len(fields) > 0 {
+				q.Set("fieldSelector", strings.Join(fields, ","))
+			}
 		}
 		// Events sort newest first below, so read more than the limit.
 		if a.Kind != "events" {
@@ -146,18 +155,31 @@ func (r *Reader) K8sGet(ctx context.Context, a GetArgs) (GetResult, error) {
 				Continue string `json:"continue"`
 			} `json:"metadata"`
 		}
-		if err := r.Kube.Get(ctx, k.Path(a.Namespace, ""), q, &list); err != nil {
-			return GetResult{}, err
+		var visible []map[string]any
+		restrictedEvents := r.restricted && a.Kind == "events"
+		for {
+			list.Items = nil
+			list.Metadata.Continue = ""
+			if err := r.Kube.Get(ctx, k.Path(a.Namespace, ""), q, &list); err != nil {
+				return GetResult{}, err
+			}
+			if !restrictedEvents {
+				break
+			}
+			list.Items = slices.DeleteFunc(list.Items, func(event map[string]any) bool {
+				return asString(mapAt(event, "involvedObject")["kind"]) == "Application"
+			})
+			visible = append(visible, list.Items...)
+			if len(visible) > limit || list.Metadata.Continue == "" {
+				list.Items = visible
+				break
+			}
+			q.Set("continue", list.Metadata.Continue)
 		}
 		if a.Kind == "events" {
-			if r.restricted {
-				list.Items = slices.DeleteFunc(list.Items, func(event map[string]any) bool {
-					return asString(mapAt(event, "involvedObject")["kind"]) == "Application"
-				})
-			}
 			sort.SliceStable(list.Items, func(i, j int) bool { return eventTime(list.Items[i]) > eventTime(list.Items[j]) })
 		}
-		out := GetResult{Kind: a.Kind, Count: len(list.Items), Truncated: list.Metadata.Continue != ""}
+		out := GetResult{Kind: a.Kind, Count: len(list.Items), Truncated: !restrictedEvents && list.Metadata.Continue != ""}
 		for i, item := range list.Items {
 			if i == limit {
 				out.Truncated = true
