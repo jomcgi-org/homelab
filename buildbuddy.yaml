@@ -293,6 +293,9 @@ actions:
           fi
 
           # ---- 3. deploy on main, prove images everywhere else ------------
+          if [ "$WRITE_BACK_ONLY" = false ]; then
+            ./bazel/helm/mirror-cilium-images.sh "$ON_MAIN" "$base_ref"
+          fi
           # Upstream charts mirrored to GHCR by a pinned lock (bazel/helm/mirror-chart.py).
           mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
           if [ "$ON_MAIN" = true ] && [ "$SKIP_MAIN_PUBLISH" = false ]; then
