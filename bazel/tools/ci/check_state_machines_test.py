@@ -34,4 +34,3 @@ class RegistryTest(unittest.TestCase):
                 (root / "projects/state-machines.json").write_text(registry)
                 with self.assertRaisesRegex(ValueError, "nonempty list"):
                     check(root)
-
