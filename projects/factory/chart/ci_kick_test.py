@@ -11,6 +11,8 @@ from urllib.error import HTTPError
 
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
 module = runpy.run_path(os.getenv("CI_KICK_SCRIPT", _CHART / "files/ci_kick.py"))
@@ -166,7 +168,7 @@ def test_one_failure_does_not_stop_the_rest_and_fails_the_job():
     assert [k["commit_sha"] for k in fake.kicks] == ["b" * 40]
 
 
-def _helm(*sets: str) -> str:
+def _docs(*sets: str) -> list[dict]:
     args = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -179,13 +181,7 @@ def _helm(*sets: str) -> str:
     ]
     for s in sets:
         args += ["--set", s]
-    out = subprocess.run(args, check=False, capture_output=True, text=True)
-    assert out.returncode == 0, out.stderr
-    return out.stdout
-
-
-def _docs(*sets: str) -> list[dict]:
-    return [d for d in yaml.safe_load_all(_helm(*sets)) if d]
+    return render_chart(args)
 
 
 def _named(docs, name):

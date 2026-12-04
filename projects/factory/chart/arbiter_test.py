@@ -16,6 +16,8 @@ from typing import Any
 
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
 _NS = "factory-arbiter"
@@ -39,13 +41,13 @@ def _base() -> dict:
     return models
 
 
-def _helm(
+def _helm_args(
     *sets: str,
     enabled: bool = True,
     model: str = _MODEL,
     watch: bool = True,
     allowlist: dict | None = None,
-):
+) -> list[str]:
     args = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -86,13 +88,15 @@ def _helm(
         ]
     for s in sets:
         args += ["--set", s]
-    return subprocess.run(args, capture_output=True, text=True)
+    return args
+
+
+def _helm(*sets: str, **kw):
+    return subprocess.run(_helm_args(*sets, **kw), capture_output=True, text=True)
 
 
 def _render(*sets: str, **kw) -> list[dict[str, Any]]:
-    out = _helm(*sets, **kw)
-    assert out.returncode == 0, out.stderr
-    return [d for d in yaml.safe_load_all(out.stdout) if d]
+    return render_chart(_helm_args(*sets, **kw))
 
 
 def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:

@@ -352,7 +352,10 @@ py_test(
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        ":render_helper",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(
@@ -375,7 +378,10 @@ py_test(
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        ":render_helper",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(
@@ -425,7 +431,10 @@ py_test(
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        ":render_helper",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(
