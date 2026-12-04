@@ -177,6 +177,9 @@ func (f *fixEnv) step() {
 func (f *fixEnv) rolledOut() (node string, rollout time.Time) {
 	f.t.Helper()
 	filed := f.clk.Now()
+	for i := range 12 {
+		f.mergePR(fmt.Sprintf("HOME-baseline-%d", i), filed.Add(-time.Hour), 2, fmt.Sprintf("base%d", i))
+	}
 	f.file("HOME-7", "homelab:metrics:review:rounds", filed)
 	f.merged = filed.Add(time.Hour)
 	node = f.mergePR("HOME-7", f.merged, 0, "merge-sha")
@@ -252,7 +255,7 @@ func TestFixVerdictLifecycle(t *testing.T) {
 			comments = append(comments, c.body)
 		}
 	}
-	if len(comments) != 1 || !strings.Contains(comments[0], "**accepted** (moved)") || !strings.Contains(comments[0], "0.2.1@values-new") ||
+	if len(comments) != 1 || !strings.Contains(comments[0], "**accepted** (moved)") || !strings.Contains(comments[0], "3 before (12 merged PRs") || !strings.Contains(comments[0], "0.2.1@values-new") ||
 		!strings.Contains(comments[0], "<!-- factory-fix-verdict:HOME-7 -->") {
 		t.Fatalf("comments %q", comments)
 	}
@@ -284,7 +287,7 @@ func TestFixVerdictWaitsForAPeerRolloutThenIsInconclusive(t *testing.T) {
 	// not verified yet.
 	f.file("HOME-8", "homelab:metrics:cache:cold", rollout.Add(time.Hour))
 	peer := rollout.Add(2 * time.Hour)
-	f.exec(`UPDATE fix_verdict SET state='merged', merged_at=$1, merge_sha='peer', pr_number=1 WHERE issue_key='HOME-8'`, peer)
+	f.mergePR("HOME-8", peer, 0, "peer")
 	f.exec(`UPDATE fix_verdict SET checked_at=$1 WHERE issue_key='HOME-8'`, f.clk.Now().Add(365*24*time.Hour))
 	f.clk.Advance(end.Add(time.Hour).Sub(f.clk.Now()))
 	f.step()
@@ -292,7 +295,7 @@ func TestFixVerdictWaitsForAPeerRolloutThenIsInconclusive(t *testing.T) {
 		t.Fatalf("decided while a peer's rollout was unverified: %s", s)
 	}
 	// The peer rolled out inside HOME-7's window.
-	f.exec(`UPDATE fix_verdict SET state='observing', rolled_out_at=$1, window_end=$2 WHERE issue_key='HOME-8'`, peer.Add(time.Hour), peer.Add(73*time.Hour))
+	f.exec(`UPDATE fix_verdict SET state='observing', merged_at=$3, merge_sha='peer', pr_number=1, rolled_out_at=$1, window_end=$2 WHERE issue_key='HOME-8'`, peer.Add(time.Hour), peer.Add(73*time.Hour), peer)
 	f.step()
 	if s, verdict, reason, _ := f.state("HOME-7"); s != "decided" || verdict != "inconclusive" || reason != "superseded" {
 		t.Fatalf("verdict %s %s %s", s, verdict, reason)

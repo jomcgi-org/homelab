@@ -519,7 +519,7 @@ func TestEscapedDefectScanSkipsGeneratedFiles(t *testing.T) {
 }
 
 // A delivery-metrics planner snapshot that lists a candidate in to_judge
-// starts its judgment window in the run's snapshot transaction. A candidate
+// starts its judgment window once the send succeeds. A candidate
 // no snapshot listed never lapses.
 func TestPlannerSnapshotMarksEscapesShown(t *testing.T) {
 	v, node, merged := mergedDelivery(t)
@@ -559,9 +559,15 @@ func TestPlannerSnapshotMarksEscapesShown(t *testing.T) {
 	if shown, st := state(); shown != nil || st != "candidate" {
 		t.Fatalf("before the snapshot: shown %v, state %s", shown, st)
 	}
+	v.kg.notAccepted = 1
+	v.cron(900, planner.RunPromptPrefix+"metrics")
+	v.tick(v.e)
+	if shown, _ := state(); shown != nil {
+		t.Fatalf("refused snapshot marked shown at %v", shown)
+	}
+	v.clk.Advance(time.Minute)
 	listedAt := v.clk.Now()
 	sends := len(v.kg.Sends())
-	v.cron(900, planner.RunPromptPrefix+"metrics")
 	v.tick(v.e)
 	if n := len(v.kg.Sends()) - sends; n != 1 {
 		t.Fatalf("planner sends = %d", n)

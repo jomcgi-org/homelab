@@ -209,6 +209,19 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// These scored cases already exist in reviewer/eval/cases.json. Keep
+	// the planner's judgment without creating another case-writing issue.
+	if !started {
+		switch fp {
+		case store.EscapeFingerprint + "7970-home-134", store.EscapeFingerprint + "8280-home-317",
+			store.EscapeFingerprint + "8318-home-644", store.EscapeFingerprint + "8973-home-1089":
+			return e.w.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET replay_present=true, closed_at=now()
+ WHERE run_id=$1 AND fingerprint=$2 AND NOT create_started AND issue_key IS NULL AND closed_at IS NULL`, run, fp)
+				return err
+			})
+		}
+	}
 	marker := fmt.Sprintf("factory-planner-%x", sha256.Sum256([]byte(run+"\x00"+fp)))
 	// Both lines follow the evidence block. The fingerprint line lets a later
 	// proposal find this issue; the hash line finds it after a lost create.

@@ -247,7 +247,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" . | nindent 4 }}
-# It calls no Kubernetes API; kagent and the broker get audience-bound tokens.
+# Projected tokens provide scoped access to the Kubernetes API, kagent and the broker.
 automountServiceAccountToken: false
 ---
 apiVersion: v1

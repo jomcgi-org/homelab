@@ -541,8 +541,20 @@ func (e *Engine) attachPlanner(ctx context.Context, r *plannerRun, t *kagent.Tas
 		return errors.New("planner task is not in the run's session")
 	}
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE planner_run SET task_id = $2 WHERE run_id = $1 AND task_id IS NULL`, r.ID, t.ID)
-		return err
+		var snapshot []byte
+		err := tx.QueryRowContext(ctx, `UPDATE planner_run SET task_id=$2 WHERE run_id=$1 AND task_id IS NULL
+ RETURNING input_snapshot -> $3::text`, r.ID, t.ID, planner.InputDeliveryMetrics).Scan(&snapshot)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil || len(snapshot) == 0 || r.Continuation.Valid {
+			return err
+		}
+		keys, err := store.EscapeKeysToJudge(snapshot)
+		if err != nil {
+			return err
+		}
+		return store.MarkEscapesShown(ctx, tx, keys, e.cfg.Now())
 	}); err != nil {
 		return err
 	}
@@ -970,24 +982,9 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 		if raw, err = json.Marshal(data); err != nil {
 			return "", err
 		}
-		// The snapshot's to_judge rows start their judgment window in the
-		// same transaction (HOME-1520), so a candidate lapses only after the
-		// planner was shown it.
-		var shown []string
-		if enc, ok := data[planner.InputDeliveryMetrics]; ok {
-			if shown, err = store.EscapeKeysToJudge(enc); err != nil {
-				return "", err
-			}
-		}
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			res, err := tx.ExecContext(ctx, "UPDATE planner_run SET input_snapshot=$2 WHERE run_id=$1 AND input_snapshot IS NULL", r.ID, string(raw))
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil || n == 0 {
-				return err
-			}
-			return store.MarkEscapesShown(ctx, tx, shown, e.cfg.Now())
+			return tx.QueryRowContext(ctx, `UPDATE planner_run SET input_snapshot=coalesce(input_snapshot,$2::jsonb)
+ WHERE run_id=$1 RETURNING input_snapshot`, r.ID, string(raw)).Scan(&raw)
 		}); err != nil {
 			return "", err
 		}

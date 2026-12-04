@@ -26,6 +26,7 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 		{project: "HOME", key: "HOME-1", state: "done", age: 3 * day, merged: day, reviews: 4},
 		{project: "HOME", key: "HOME-2", state: "done", age: 12 * day, merged: 9 * day, reviews: 1},
 		{project: "OTHER", key: "OTHER-1", state: "done", age: 2 * day, merged: day, reviews: 1},
+		{project: "HOME", key: "HOME-3", state: "done", age: 2 * day, merged: day},
 	})
 	prID := func(number int) int64 {
 		var id int64
@@ -35,6 +36,9 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 		return id
 	}
 	home1, home2, other := prID(100), prID(101), prID(102)
+	if err := st.RecordCITargets(ctx, prID(103), sha('8'), []string{"//a:test"}); err != nil {
+		t.Fatal(err)
+	}
 	t0 := now.Add(-2 * day)
 	verdict := func(pr int64, head string, at time.Time, rounds string) {
 		t.Helper()
@@ -138,7 +142,7 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 	if len(c.FlakyTargets) != 2 || c.FlakyTargets[0] != (store.TargetCount{Target: "//a:test", Heads: 2}) || c.FlakyTargets[1].Target != "//b:test" {
 		t.Errorf("flaky targets = %+v", c.FlakyTargets)
 	}
-	if c.RecordedPRs != 1 || c.UnrecordedPRs != 0 {
+	if c.RecordedPRs != 1 || c.UnrecordedPRs != 1 {
 		t.Errorf("ci PRs = %d recorded, %d unrecorded", c.RecordedPRs, c.UnrecordedPRs)
 	}
 	if prior.CI.RealFixes != 1 || prior.CI.Flakes != 0 || prior.RecordedHeads != 1 || *prior.PerLaterHead["late"] != 0 {
