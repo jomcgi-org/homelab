@@ -326,7 +326,14 @@ export function HikesPlanner() {
                   step={Number(step)}
                   hasNumberSteppers
                   value={filters[key] === "" ? null : Number(filters[key])}
-                  onChange={(value) => set(key, String(value))}
+                  onChange={(value) => {
+                    // An upward step from below the native minimum lands on zero.
+                    const previous = Number(filters[key]);
+                    set(
+                      key,
+                      String(previous < 0 && value > previous ? 0 : value),
+                    );
+                  }}
                 />
               </div>
             ))}
