@@ -1,0 +1,59 @@
+# promtool unit tests for cpu-scheduling.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - cpu-scheduling.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Two nodes of 10 cores. Node a has 9.5 cores requested; the cluster
+  # uses 2 cores. One pod is unschedulable from minute 0 to 39.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_status_unschedulable{job="kube-state-metrics",namespace="r",pod="coder-x"}'
+        values: '1x39 _x30'
+      - series: 'kube_node_status_allocatable{job="kube-state-metrics",resource="cpu",unit="core",node="a"}'
+        values: '10x70'
+      - series: 'kube_node_status_allocatable{job="kube-state-metrics",resource="cpu",unit="core",node="b"}'
+        values: '10x70'
+      - series: 'kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu",unit="core",namespace="r",pod="idle",container="w",node="a"}'
+        values: '9.5x70'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="r",pod="idle",phase="Running"}'
+        values: '1x70'
+      - series: 'container_cpu_usage_seconds_total{job="kubelet-resource",namespace="r",pod="idle",container="w"}'
+        values: '0+120x70'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CPURequestsBlockScheduling
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CPURequestsBlockScheduling
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: '1 pods are unschedulable while cluster CPU use is under 50% and a node has over 90% of its CPU requested (threshold 0.9 of allocatable)'
+              action: 'Confirm "Insufficient cpu" in the FailedScheduling events, then lower the requests that CPURequestAboveUse names in Git.'
+              graph: 'sum by (node) (kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu"} * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{job="kube-state-metrics",phase="Running"}) == 1)) / on (node) max by (node) (kube_node_status_allocatable{job="kube-state-metrics",resource="cpu"})'
+              threshold: '0.9'
+              runbook: 'https://factory-runbooks.jomcgi.dev/CPURequestsBlockScheduling'
+      - eval_time: 45m
+        alertname: CPURequestsBlockScheduling
+        exp_alerts: []
+  # Busy cluster: the nodes use 12 of 20 cores, so the bound is real use.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_status_unschedulable{job="kube-state-metrics",namespace="r",pod="coder-x"}'
+        values: '1x70'
+      - series: 'kube_node_status_allocatable{job="kube-state-metrics",resource="cpu",unit="core",node="a"}'
+        values: '10x70'
+      - series: 'kube_node_status_allocatable{job="kube-state-metrics",resource="cpu",unit="core",node="b"}'
+        values: '10x70'
+      - series: 'kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu",unit="core",namespace="r",pod="busy",container="w",node="a"}'
+        values: '9.5x70'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="r",pod="busy",phase="Running"}'
+        values: '1x70'
+      - series: 'container_cpu_usage_seconds_total{job="kubelet-resource",namespace="r",pod="busy",container="w"}'
+        values: '0+720x70'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: CPURequestsBlockScheduling
+        exp_alerts: []

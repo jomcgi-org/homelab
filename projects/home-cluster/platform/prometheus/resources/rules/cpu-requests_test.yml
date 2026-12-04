@@ -1,0 +1,63 @@
+# promtool unit tests for cpu-requests.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - cpu-requests.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # idle: requests 1 core, uses 0.01. Fires.
+      - series: 'container_cpu_usage_seconds_total{job="kubelet-resource",namespace="idle",pod="idle-a",container="worker"}'
+        values: '0+0.6x600'
+      - series: 'kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu",unit="core",namespace="idle",pod="idle-a",container="worker"}'
+        values: '1x600'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="idle",pod="idle-a",phase="Running"}'
+        values: '1x600'
+      # busy: requests 0.25, uses 0.2. Under 3 times its use.
+      - series: 'container_cpu_usage_seconds_total{job="kubelet-resource",namespace="busy",pod="busy-a",container="worker"}'
+        values: '0+12x600'
+      - series: 'kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu",unit="core",namespace="busy",pod="busy-a",container="worker"}'
+        values: '0.25x600'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="busy",pod="busy-a",phase="Running"}'
+        values: '1x600'
+      # small: requests 0.1 and uses nothing. Under the 0.25 floor.
+      - series: 'container_cpu_usage_seconds_total{job="kubelet-resource",namespace="small",pod="small-a",container="worker"}'
+        values: '0x600'
+      - series: 'kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu",unit="core",namespace="small",pod="small-a",container="worker"}'
+        values: '0.1x600'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="small",pod="small-a",phase="Running"}'
+        values: '1x600'
+      # done: a finished Job pod keeps its request series. It reserves nothing.
+      - series: 'container_cpu_usage_seconds_total{job="kubelet-resource",namespace="done",pod="done-a",container="job"}'
+        values: '0x600'
+      - series: 'kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu",unit="core",namespace="done",pod="done-a",container="job"}'
+        values: '1x600'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="done",pod="done-a",phase="Succeeded"}'
+        values: '1x600'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="done",pod="done-a",phase="Running"}'
+        values: '0x600'
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: CPURequestAboveUse
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: CPURequestAboveUse
+        exp_alerts:
+          - exp_labels: {namespace: idle, container: worker, severity: warning}
+            exp_annotations:
+              summary: 'idle/worker requests 1 CPU cores, above 3 times its 7-day p95 use of 0.010 cores (threshold 3 times, 0.25 cores or more)'
+              action: 'Lower the CPU request in Git to about the 7-day p95 (floor 10-50m) through a PR. Do not edit the cluster.'
+              graph: 'max by (namespace, container) (rate(container_cpu_usage_seconds_total{namespace="idle",container="worker",job="kubelet-resource"}[5m]))'
+              threshold: '1'
+              runbook: 'https://factory-runbooks.jomcgi.dev/CPURequestAboveUse'
+    promql_expr_test:
+      - expr: last_over_time(namespace_container:cpu_request_running:max[2h])
+        eval_time: 7h30m
+        exp_samples:
+          - labels: 'namespace_container:cpu_request_running:max{namespace="idle",container="worker"}'
+            value: 1
+          - labels: 'namespace_container:cpu_request_running:max{namespace="busy",container="worker"}'
+            value: 0.25
+          - labels: 'namespace_container:cpu_request_running:max{namespace="small",container="worker"}'
+            value: 0.1

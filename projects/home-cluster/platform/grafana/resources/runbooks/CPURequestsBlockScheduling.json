@@ -1,0 +1,7 @@
+{
+  "graph": "sum by (node) (kube_pod_container_resource_requests{job=\"kube-state-metrics\",resource=\"cpu\"} * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{job=\"kube-state-metrics\",phase=\"Running\"}) == 1)) / on (node) max by (node) (kube_node_status_allocatable{job=\"kube-state-metrics\",resource=\"cpu\"})",
+  "check": "count(kube_pod_status_unschedulable{job=\"kube-state-metrics\"} == 1) or vector(0)",
+  "condition": "lt",
+  "limit": 1.0,
+  "steps": "Pods are unschedulable while the cluster uses under half of its CPU, and a node has over 90% of its CPU requested. The likely cause is requests above use.\n\nexport KUBECONFIG=~/.kube/factory-sessions.yaml\nkubectl get events -A --field-selector reason=FailedScheduling --sort-by=.lastTimestamp | tail\n\n1. If the events say \"Insufficient cpu\", open the CPURequestAboveUse runbook and lower the requests it names in Git.\n2. Agent pods schedule only on agent nodes (projects/home-cluster/README.md, \"Agent nodes\"). Free CPU on the workstation node does not help them.\n3. Do not raise a node's capacity or edit the cluster by hand."
+}

@@ -36,6 +36,8 @@ configMapGenerator:
       - rules/cnpg-backups.yml
       - rules/codex.yml
       - rules/container-memory.yml
+      - rules/cpu-requests.yml
+      - rules/cpu-scheduling.yml
       - rules/discord-gateway.yml
       - rules/egress-scan.yml
       - rules/etcd-snapshots.yml
