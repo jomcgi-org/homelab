@@ -154,6 +154,7 @@ notes:
 # HOME-1096). Joe approved it with no sign-in on 2026-12-03, for POST to the
 # exact path from GitHub's hook ranges only.
 githubHooks:
+  enabled: false
   hostname: github-hooks.jomcgi.dev
   path: /webhooks/github
   service:
