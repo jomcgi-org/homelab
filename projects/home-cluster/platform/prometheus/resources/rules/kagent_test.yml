@@ -292,6 +292,34 @@ tests:
         eval_time: 62m
         exp_samples: []
 
+  # Session creation failed before the exporter saw a row.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_intsec_accepted_at{pool="intsec-triage"}'
+        values: "60x60 60 3720"
+      - series: 'cnpg_intsec_accepted_at{pool="intsec-audit"}'
+        values: "0x62"
+      - series: 'cnpg_intsec_attempted_at{pool="intsec-audit"}'
+        values: "0x62"
+      - series: 'cnpg_intsec_attempted_at{pool="intsec-triage"}'
+        values: "50x62"
+      - series: 'kube_job_status_start_time{namespace="factory",job_name="factory-intsec-triage-123"}'
+        values: "_ 61x61"
+      - series: 'kube_job_failed{namespace="factory",job_name="factory-intsec-triage-123",condition="true"}'
+        values: "_ 1x61"
+    promql_expr_test:
+      - expr: ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing"}
+        eval_time: 61m
+        exp_samples:
+          - labels: 'ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing", pool="intsec-triage", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="IntsecPoolNoAcceptedSend", alertstate="firing"}
+        eval_time: 62m
+        exp_samples: []
+
   # Several days between weekly audits and triage runs with no changed issues.
   - interval: 1m
     input_series:
