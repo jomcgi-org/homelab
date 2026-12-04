@@ -223,9 +223,14 @@ actions:
           if [ "${GIT_BRANCH:-}" = "factory/HOME-1278" ]; then
             bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
               --test_arg='-test.run=^(TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
-              --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
+              --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
               --test_timeout=5100 --flaky_test_attempts=1 --test_output=errors
-            echo "All three selected dispatch tests passed 200 consecutive runs."
+            dispatch_log=bazel-testlogs/projects/factory/connector/dispatch/dispatch_test/test.log
+            for name in TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+              passes=$(awk -v name="$name" '$1 == "---" && $2 == "PASS:" && $3 == name { n++ } END { print n+0 }' "$dispatch_log")
+              echo "$(git rev-parse HEAD) $name: $passes/200 passed"
+              test "$passes" -eq 200
+            done
           fi
           if ! git diff --quiet "$base_ref" HEAD -- MODULE.bazel bazel/tools/http; then
             bazel build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64
