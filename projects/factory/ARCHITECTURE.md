@@ -84,7 +84,7 @@ From the repository root, set `current_pin` and `rollback_pin` to those revision
 )
 ```
 
-Confirm the chart-local source also renders after lowering the pin. Before removing the Git source, transfer the gated values path in [REVIEW.md](../../REVIEW.md) and [reviewer configuration](reviewer/config/config.go), and update its [coverage test](reviewer/config/config_test.go). After the switch, verify the Application is Synced and Healthy at the expected revision.
+Confirm the chart-local source also renders after lowering the pin. Until the Git source is removed, both values paths require approval under [REVIEW.md](../../REVIEW.md) and [reviewer configuration](reviewer/config/config.go), with a [coverage test](reviewer/config/config_test.go). After the switch, verify the Application is Synced and Healthy at the expected revision.
 
 A binding can hold new coder claims until the issue description contains a
 countable Done when list. After Joe approves the hold and the supporting chart and connector are deployed, set
