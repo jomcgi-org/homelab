@@ -143,8 +143,13 @@ func (d *Decisions) deliver(ctx context.Context, e escalation, ref string) error
 		}
 		for _, m := range page {
 			if m.Author.ID == me.ID {
-				for _, c := range m.Components {
+				for i, c := range m.Components {
 					if c.Content == ref {
+						// A successful interaction appends its confirmation after the ref.
+						// Status can still contain this handoff until the next refresh.
+						if i+1 < len(m.Components) && strings.HasPrefix(m.Components[i+1].Content, recordedChoicePrefix) {
+							return nil
+						}
 						for _, component := range m.Components {
 							if currentChoiceRow(component, row) {
 								return nil
@@ -176,6 +181,8 @@ func currentChoiceRow(actual Component, expected ReplyComponent) bool {
 	}
 	return true
 }
+
+const recordedChoicePrefix = "Recorded choice "
 
 func (d *Decisions) handle(ctx context.Context, t interaction) error {
 	callback := func(body any) error {
@@ -225,7 +232,7 @@ func (d *Decisions) handle(ctx context.Context, t interaction) error {
 	msg := "This escalation is no longer available."
 	switch resp.StatusCode {
 	case 204:
-		msg = fmt.Sprintf("Recorded choice %d.", choice)
+		msg = fmt.Sprintf("%s%d.", recordedChoicePrefix, choice)
 	case 404, 409:
 	default:
 		return retry()
