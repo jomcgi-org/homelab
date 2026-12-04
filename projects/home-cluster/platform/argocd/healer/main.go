@@ -40,7 +40,8 @@ type (
 	}
 	database    map[string]*history
 	application struct {
-		Spec struct {
+		Metadata struct{ ResourceVersion string }
+		Spec     struct {
 			Source     source
 			Sources    []source
 			SyncPolicy struct {
@@ -66,7 +67,7 @@ func request(method, address, body string, dest any) error {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(address, api) {
+	if strings.HasPrefix(address, api) || strings.HasPrefix(address, strings.TrimSuffix(api, "/")+"?") {
 		req.Header.Set("Authorization", "Bearer "+os.Getenv("ARGO_TOKEN"))
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -81,6 +82,21 @@ func request(method, address, body string, dest any) error {
 	if dest != nil {
 		return json.NewDecoder(res.Body).Decode(dest)
 	}
+	return nil
+}
+
+// List and GetManifests both use the deployed server's Application informer.
+// A direct Get can be newer than the snapshot available to the renderer.
+func readSnapshot(path string, a *application) error {
+	var list struct{ Items []application }
+	address := strings.TrimSuffix(api, "/") + "?appNamespace=argocd&name=" + strings.TrimPrefix(path, api)
+	if err := request("GET", address, "", &list); err != nil {
+		return err
+	}
+	if len(list.Items) != 1 {
+		return fmt.Errorf("expected one application snapshot")
+	}
+	*a = list.Items[0]
 	return nil
 }
 
@@ -124,17 +140,12 @@ func checkedSync(path, rev string, a application) (string, error) {
 	if rev == "" || a.revision() != rev || len(a.Spec.Sources) != len(a.Status.Sync.Revisions) {
 		return "", fmt.Errorf("incomplete source revisions")
 	}
-	// Argo CD rejects explicit revisions that differ from an automated
-	// application's configured target, even if HEAD currently resolves there.
-	auto := a.Spec.SyncPolicy.Automated
-	if auto != nil && (auto.Enabled == nil || *auto.Enabled) {
-		if len(a.Spec.Sources) == 0 && rev != a.Spec.Source.TargetRevision {
-			return "", fmt.Errorf("auto-sync target does not permit pinned revision")
-		}
-		for i, s := range a.Spec.Sources {
-			if s.TargetRevision != a.Status.Sync.Revisions[i] {
-				return "", fmt.Errorf("auto-sync source does not permit pinned revision")
-			}
+	if a.Metadata.ResourceVersion == "" {
+		return "", fmt.Errorf("missing application resource version")
+	}
+	for _, option := range a.Spec.SyncPolicy.SyncOptions {
+		if option == "Force=true" || option == "Replace=true" {
+			return "", fmt.Errorf("destructive sync option configured")
 		}
 	}
 	q := url.Values{}
@@ -155,6 +166,15 @@ func checkedSync(path, rev string, a application) (string, error) {
 		payload["revisions"] = a.Status.Sync.Revisions
 		payload["sourcePositions"] = positions
 	}
+	// The server resolves the configured targets for automated applications.
+	// Admission checks the resulting operation before the controller can see it.
+	auto := a.Spec.SyncPolicy.Automated
+	if auto != nil && (auto.Enabled == nil || *auto.Enabled) {
+		delete(payload, "revision")
+		delete(payload, "revisions")
+		delete(payload, "sourcePositions")
+	}
+	payload["infos"] = []map[string]string{{"name": "healer-resource-version", "value": a.Metadata.ResourceVersion}}
 	var render struct{ Manifests []string }
 	if err := request("GET", path+"/manifests?"+q.Encode(), "", &render); err != nil {
 		return "", err
@@ -188,11 +208,6 @@ func heal(path, rev string, a application, attempt int) error {
 	if attempt == 1 {
 		return request("GET", path+"?refresh=hard", "", nil)
 	}
-	for _, option := range a.Spec.SyncPolicy.SyncOptions {
-		if option == "Force=true" || option == "Replace=true" {
-			return fmt.Errorf("destructive sync option configured")
-		}
-	}
 	body, err := checkedSync(path, rev, a)
 	if err != nil {
 		return err
@@ -204,9 +219,11 @@ func heal(path, rev string, a application, attempt int) error {
 			}
 		}
 		for i := 0; i < 12; i++ {
-			time.Sleep(5 * time.Second)
+			if i > 0 {
+				time.Sleep(5 * time.Second)
+			}
 			a = application{}
-			if err := request("GET", path, "", &a); err != nil {
+			if err := readSnapshot(path, &a); err != nil {
 				return err
 			}
 			if a.Operation == nil {
@@ -215,6 +232,10 @@ func heal(path, rev string, a application, attempt int) error {
 		}
 		if a.Operation != nil || a.revision() != rev {
 			return fmt.Errorf("operation or revision changed")
+		}
+		body, err = checkedSync(path, rev, a)
+		if err != nil {
+			return err
 		}
 	}
 	return request("POST", path+"/sync", body, nil)
@@ -246,7 +267,7 @@ func cycle(d database) error {
 	for _, name := range names {
 		path := api + url.PathEscape(name)
 		var a application
-		if err := request("GET", path, "", &a); err != nil {
+		if err := readSnapshot(path, &a); err != nil {
 			if d[name] == nil {
 				d[name] = &history{Budgets: map[string]budget{}}
 			}

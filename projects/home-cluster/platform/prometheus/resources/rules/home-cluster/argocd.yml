@@ -53,20 +53,11 @@ groups:
           threshold: "1"
           runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
           summary: "Prometheus has {{ $value }} Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
-      - alert: ArgoCDHealerReady
-        expr: (up{job="sync-healer"} == 1) and (time() - argocd_healer_last_poll_seconds < 300)
-        labels:
-          severity: info
-        annotations:
-          summary: "The sync healer is polling."
-          action: "Allow the healer to act first."
-          graph: "time() - argocd_healer_last_poll_seconds"
-          threshold: "300"
-          runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
       - alert: ArgoCDHealFailed
         expr: |
           max by (name) (argocd_healer_gave_up == 1)
-        for: 2m
+          or (max by (name) (ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"})
+              unless on () ((up{job="sync-healer"} == 1) and (time() - argocd_healer_last_poll_seconds < 300)))
         labels:
           severity: warning
         annotations:
