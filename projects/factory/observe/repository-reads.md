@@ -3,8 +3,16 @@
 After Joe approves the repository-read rule and it merges, wait for CI to
 pin the compatible chart and connector image serving /repository/mcp. Wait
 for both pins to land on main, then enable observe.repositoryReads.homelab
-in deploy and packaged homelab values through a reviewed change. Once
-software-factory is Synced and Healthy with those values, start a
+in deploy and packaged homelab values through a reviewed change. On that
+values PR, inspect the **Helm Manifest Diff** for the new observe bindings
+on both Agents, their repository JWT audience, and removal of their
+factory-db bindings. Confirm the planner retains its factory-db binding.
+Check that `//projects/factory/chart:package_test` passes on the same head.
+It compares the packaged and source renders with CI's image pins.
+The manifest diff replaces the former render lock (see the Render diff
+rule in [the factory review rules](../REVIEW.md)).
+
+Once software-factory is Synced and Healthy with those values, start a
 fresh homelab coder run and a fresh homelab reviewer run. In each run use
 the observe binding for these checks.
 
