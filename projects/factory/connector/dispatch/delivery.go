@@ -52,9 +52,22 @@ type GitHub interface {
 	CheckRuns(ctx context.Context, repo, sha string) ([]github.CheckRun, error)
 	StatusFrom(context.Context, string, string, string, string, bool, func(int) error) (string, error)
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
-	EnqueuePullRequest(ctx context.Context, repo, nodeID, headSHA string) (string, error)
 	DequeuePullRequest(ctx context.Context, repo, nodeID string) error
 	PullRequestCommits(ctx context.Context, repo string, number int, head string) ([]github.PullRequestCommit, error)
+}
+
+// reviewedEnqueuer can enforce both preconditions in the queue mutation.
+// GitHub's head-only enqueue cannot implement this interface safely.
+type reviewedEnqueuer interface {
+	EnqueueReviewedPullRequest(ctx context.Context, repo, nodeID, headSHA, baseBranch string) (string, error)
+}
+
+func (e *Engine) reviewedQueue() (reviewedEnqueuer, error) {
+	queue, ok := e.gh.(reviewedEnqueuer)
+	if !ok {
+		return nil, errors.New("merge queue cannot enforce the reviewed base branch")
+	}
+	return queue, nil
 }
 
 // Check is a check the binding trusts: a check run named Name from the
@@ -1656,7 +1669,11 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	ctx, span, finish := e.startQueueAction(ctx, wi, pr, d, "enqueue")
 	defer func() { finish(result) }()
-	qs, err := e.gh.EnqueuePullRequest(ctx, repo, pr.NodeID, d.HeadSHA)
+	queue, err := e.reviewedQueue()
+	if err != nil {
+		return err
+	}
+	qs, err := queue.EnqueueReviewedPullRequest(ctx, repo, pr.NodeID, d.HeadSHA, b.BaseBranch)
 	if err != nil {
 		e.m.MergeQueue.WithLabelValues("enqueue_error").Inc()
 		return fmt.Errorf("enqueue PR %d at %s: %w", pr.Number, d.HeadSHA, err)

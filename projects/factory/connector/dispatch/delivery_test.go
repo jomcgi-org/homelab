@@ -39,21 +39,22 @@ import (
 // branch, reviews, check runs and statuses per commit, and a merge queue that
 // takes a PR only at its expected head.
 type fakeGitHub struct {
-	beforeCompare   func(string)
-	probeEnqueue    bool
-	mergedListing   []github.PullRequest
-	listedMergeTime time.Time
-	scanRevert      func(time.Time, time.Time, func(int) error) (*time.Time, error)
-	mu              sync.Mutex
-	calls           int
-	branches        map[string]*fakeBranch
-	prs             []*fakePR
-	checks          map[string][]github.CheckRun
-	statuses        map[string][]github.Status
-	creates         int
-	enqueues        []string
-	nodes           int
-	detailErr       error // fails every PR detail read while set
+	beforeCompare     func(string)
+	retargetAtEnqueue string
+	probeEnqueue      bool
+	mergedListing     []github.PullRequest
+	listedMergeTime   time.Time
+	scanRevert        func(time.Time, time.Time, func(int) error) (*time.Time, error)
+	mu                sync.Mutex
+	calls             int
+	branches          map[string]*fakeBranch
+	prs               []*fakePR
+	checks            map[string][]github.CheckRun
+	statuses          map[string][]github.Status
+	creates           int
+	enqueues          []string
+	nodes             int
+	detailErr         error // fails every PR detail read while set
 	// loseCreate opens the next PR but loses the response; findErr fails
 	// the next lookups.
 	delayed            *github.NewPullRequest
@@ -595,7 +596,7 @@ func (g *fakeGitHub) Statuses(_ context.Context, _, sha string) ([]github.Status
 
 var errProbeEnqueue = errors.New("observed enqueue at expected head")
 
-func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head string) (string, error) {
+func (g *fakeGitHub) EnqueueReviewedPullRequest(_ context.Context, _, nodeID, head, base string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls++
@@ -604,6 +605,12 @@ func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head strin
 			continue
 		}
 		g.sync(p)
+		if g.retargetAtEnqueue != "" {
+			p.pr.BaseRef = g.retargetAtEnqueue
+		}
+		if p.pr.BaseRef != base {
+			return "", errors.New("github: base changed")
+		}
 		if p.pr.HeadSHA != head {
 			return "", errors.New("github: graphql UNPROCESSABLE: head changed")
 		}
@@ -2021,6 +2028,19 @@ func TestDeletingSessionDuringRoundRequiresFencingAndBoundedRetry(t *testing.T) 
 	}
 	if w := v.work(101); w.EngineeringRetries != 1 {
 		t.Fatalf("engineering retries = %d, want one bounded recovery", w.EngineeringRetries)
+	}
+}
+
+func TestEnqueueRejectsSameHeadRetarget(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.check("sha-1", "test", 100, "success")
+	v.gh.check("sha-1", "semgrep-review", 200, "success")
+	v.gh.retargetAtEnqueue = "release"
+	v.poll()
+	pr := v.gh.byNumber(1).pr
+	if pr.BaseRef != "release" || pr.HeadSHA != "sha-1" || len(v.gh.Enqueues()) != 0 {
+		t.Fatalf("retargeted PR = %+v, enqueues = %v", pr, v.gh.Enqueues())
 	}
 }
 
