@@ -915,7 +915,11 @@ def test_tla_agent_cannot_be_read_only(bootstrap):
 
 def test_tla_checks_provision_their_tracker_agent() -> None:
     off = json.loads(
-        _one(_render(["tlaChecks.enabled=false"]), "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+        _one(
+            _render(["tlaChecks.enabled=false"]),
+            "ConfigMap",
+            "factory-itsaplan-scripts",
+        )["data"]["config.json"]
     )
     assert "factory-tla" not in [a["username"] for a in off["agents"]]
     docs = _render(["tlaChecks.enabled=true"])
