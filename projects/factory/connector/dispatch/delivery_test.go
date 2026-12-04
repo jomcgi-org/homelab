@@ -4945,7 +4945,9 @@ func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
 }
 
 func TestOpeningTitleDeduplicatesIssueSuffix(t *testing.T) {
-	if got := openingTitle("fix: publish (HOME-1) (HOME-1) ", "HOME-1"); got != "fix: publish (HOME-1)" {
+	v := newDeliveryEnv(t)
+	v.deliverSubject("fix: publish (HL-7) (HL-7) ")
+	if got := v.gh.PRs()[0].pr.Title; got != "fix: publish (HL-7)" {
 		t.Fatal(got)
 	}
 }
