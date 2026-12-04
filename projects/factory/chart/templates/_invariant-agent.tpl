@@ -232,7 +232,8 @@ spec:
       description: {{ .description | quote }}
       modelConfig:
         name: {{ .name }}
-      systemPrompt: {{ $v.systemPrompt | quote }}
+      {{- /* The connector reads Fable's result as a planner run, including its tool lessons. */}}
+      systemPrompt: {{ ternary (printf "%s\n%s" $v.systemPrompt ($.Files.Get "files/tool-lessons-prompt.txt")) $v.systemPrompt (eq .name "fable") | quote }}
   harnessRef:
     name: claude
   egressPolicyRefs:

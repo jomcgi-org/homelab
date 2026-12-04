@@ -2,10 +2,17 @@
 
 `repositories[].memory` binds one coding binding's Agent to Hindsight
 (`projects/hindsight`) as RemoteMCPServer `memory`, limited
-to `recall`. Hindsight wraps recalled text in an untrusted block. The memory prompt asks
-the coder for an optional lesson and head SHA in its final result. On observing
-that head merge, the [connector queues the matching lesson](connector/dispatch/delivery.go#L2375)
-and [retains it with issue and PR tags](connector/dispatch/delivery.go#L2852).
+to `recall`. Hindsight wraps recalled text in an untrusted block. Agents never
+retain. A final result may end with one lesson line of up to 5 lessons
+([format](lessons/lessons.go)), which the connector checks:
+
+| Kind | From | Retained | Tags |
+|---|---|---|---|
+| `code` | coder (needs the pushed head) | after that head merges | `issue:`, `pr:` |
+| `tool-usage` | coder, planner, Fable | when the run ends | `kind:tool-usage`, `tool:`, `role:`, `subcommand:`, `issue:` or `schedule:` |
+
+A tool lesson describes how a tool behaved, not the change, so it does not
+wait for a merge. The reviewer, Arbiter and INTSEC do not send lessons yet.
 Review bindings do not inherit it. The
 `homelab` coding binding uses bank `homelab`
 ([HOME-185](https://factory-plan.jomcgi.dev/factory/issue/HOME-185)).

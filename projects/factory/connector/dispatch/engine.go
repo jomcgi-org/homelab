@@ -2441,6 +2441,14 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				if err := saveLesson(ctx, tx, wi.ID, lesson); err != nil {
 					return err
 				}
+				repo := ""
+				if b := e.binding(wi.BindingName); b != nil {
+					repo = b.repo()
+				}
+				doc := fmt.Sprintf("tool-usage/coder/%s/a%d", wi.IssueKey, a.ID)
+				if err := e.queueToolLessons(ctx, tx, repo, doc, "coder", lesson, "issue:"+wi.IssueKey); err != nil {
+					return err
+				}
 				handled, err := e.assessmentVerdict(ctx, tx, wi, r, res.Output)
 				if err != nil {
 					return err

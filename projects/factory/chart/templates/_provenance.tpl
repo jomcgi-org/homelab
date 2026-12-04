@@ -25,6 +25,11 @@
 {{- /* A private Mandoline harness image has the `mandoline` wrapper (HOME-1460). */ -}}
 {{- if regexMatch "^ghcr[.]io/jomcgi/homelab/projects/factory/(harness/(codex|claude)|reviewer/harness)@" (or $r.harnessImage $r.workloadImage "") -}}
 {{- $prompt = printf "%s\n%s" $prompt (.root.Files.Get "files/mandoline-prompt.txt") -}}
+{{- /* The connector reads tool lessons from coder and planner results; the
+       memory prompt already covers them for a binding with memory. */ -}}
+{{- if and (not $r.memory) (ne $r.agent "reviewer") -}}
+{{- $prompt = printf "%s\n%s" $prompt (.root.Files.Get "files/tool-lessons-prompt.txt") -}}
+{{- end -}}
 {{- end -}}
 {{- if and (not $repoReads) (include "factory.factorySQLOn" .root) -}}
 {{- $prompt = printf "%s\n%s" $prompt (.root.Files.Get "files/factory-sql-prompt.txt") -}}

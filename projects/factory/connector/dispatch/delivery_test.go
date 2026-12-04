@@ -5273,6 +5273,54 @@ func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
 	}
 }
 
+// Tool-usage lessons are retained when the run ends; code lessons still
+// wait for the merge (projects/factory/lessons).
+func TestToolLessonsRetainedAtRunEndCodeLessonsAtMerge(t *testing.T) {
+	t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+	v := newDeliveryEnv(t)
+	requests := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		requests <- string(data)
+	}))
+	defer server.Close()
+	t.Setenv("FACTORY_MEMORY_REPO", v.cfg.Bindings[0].Owner+"/"+v.cfg.Bindings[0].Repo)
+	t.Setenv("FACTORY_MEMORY_URL", server.URL)
+	head := strings.Repeat("b", 40)
+	v.its.add(1, "coder", 101, "HL-8", "Fix the slow lookup.")
+	v.tick(v.e)
+	v.gh.push("factory/HL-8", head, "fix(lookup): cache the index")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Done.\n"+`{"head":"`+head+`","lessons":[{"kind":"code","text":"The index needs warming."},{"kind":"tool-usage","tool":"mandoline","subcommand":"find","text":"find --lang go avoids the repo-wide parse."},{"kind":"tool-usage","tool":"mandoline","subcommand":"MySecretFunction","text":"dropped"}]}`, nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	if len(requests) != 1 {
+		t.Fatalf("got %d retains before merge, want the tool lesson only", len(requests))
+	}
+	tool := <-requests
+	for _, want := range []string{"kind:tool-usage", "tool:mandoline", "role:coder", "subcommand:find", "issue:HL-8", "find --lang go"} {
+		if !strings.Contains(tool, want) {
+			t.Errorf("missing %q in %s", want, tool)
+		}
+	}
+	for _, bad := range []string{"MySecretFunction", "The index needs warming."} {
+		if strings.Contains(tool, bad) {
+			t.Errorf("tool retain holds %q: %s", bad, tool)
+		}
+	}
+	v.gh.green(head)
+	v.poll()
+	v.gh.merge(1, "merge-sha")
+	v.poll()
+	v.poll()
+	if len(requests) != 1 {
+		t.Fatalf("got %d retains after merge", len(requests))
+	}
+	if code := <-requests; !strings.Contains(code, "The index needs warming.") || strings.Contains(code, "find --lang go") {
+		t.Fatalf("code retain %s", code)
+	}
+}
+
 func (g *fakeGitHub) MergedSince(_ context.Context, _, _ string, since time.Time, before func(int) error) ([]github.PullRequest, error) {
 	if err := before(1); err != nil {
 		return nil, err
