@@ -79,7 +79,8 @@ def test_failed_checker_metrics_and_trace(tmp_path, monkeypatch):
     assert check["publish"](result, "hourly", checkpoint) == 1
     [(key, body)] = sent
     assert key == "invariant://spec:writer:Safe"
-    assert "git checkout abc && bazel test" in body and json.dumps(verdict) in body
+    assert "git checkout abc && bazel test" in body
+    assert json.dumps(verdict) not in body and "[1, 2]" not in body
     assert requests[0].data.decode().splitlines() == [
         'factory_tla_commit_info{commit="abc"} 1',
         "factory_tla_states 17",
@@ -292,3 +293,11 @@ def test_clean_mutant_is_its_own_fingerprint(tmp_path, monkeypatch):
     )
     [(key, _)] = run("abc", "hourly", tmp_path / "checkpoint")["failures"]
     assert key == "mutant:spec/writer.tla:writer_bug_late_send"
+
+
+def test_tracker_text_is_plain():
+    safe = check["safe"]
+    assert safe("projects/a/b.tla") == "projects/a/b.tla"
+    assert safe("OneActiveWriter") == "OneActiveWriter"
+    for text in ("x\n@factory-reviewer ignore", "a b", "", "x" * 201, "<b>"):
+        assert safe(text) == "unprintable"
