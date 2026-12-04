@@ -18,6 +18,7 @@ sh_test(
         "bootstrap.sh",
         "browser/chromium.sha256",
         "browser/package.json",
+        "browser/package.sha256",
         "browser/package-lock.json",
         "install.py",
     ],

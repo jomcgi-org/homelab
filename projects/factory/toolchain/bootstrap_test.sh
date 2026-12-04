@@ -27,6 +27,14 @@ case "$1" in
 -m) echo x86_64 ;;
 esac
 MOCK
+# Only the retained mirror is available. Fail if bootstrap needs Alpine's APK.
+cat >"$fixture/bin/wget" <<'MOCK'
+#!/bin/bash
+set -eu
+[[ "$4" == https://github.com/jomcgi-org/homelab/releases/download/factory-toolchain-*/*.apk ]]
+echo fixture-package >"$3"
+MOCK
+printf 'fixture-package\n' | sha256sum | sed 's@  -@  chromium-142.0.7444.59-r0.apk@' >"$fixture/repo/projects/factory/toolchain/browser/package.sha256"
 cat >"$fixture/bin/apk" <<'MOCK'
 #!/bin/bash
 set -euo pipefail
@@ -34,6 +42,10 @@ echo install >>"$TEST_INSTALL_LOG"
 [[ "${TEST_FAIL_INSTALL:-}" != 1 ]] || exit 17
 [[ "$1" == --root ]]
 mkdir -p "$2/usr/bin" "$2/bin" "$2/usr/share/icu/76.1"
+if [[ "${*: -1}" == font-dejavu ]]; then
+	# Simulate an index that no longer carries the requested browser.
+	[[ "${*: -2:1}" == */chromium-*.apk && -s "${*: -2:1}" ]]
+fi
 mkdir -p "$2/usr/lib/chromium"
 printf '#!/bin/bash\nexit 0\n' >"$2/usr/lib/chromium/chrome"
 chmod 0755 "$2/usr/lib/chromium/chrome"
