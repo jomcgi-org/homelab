@@ -139,6 +139,7 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
+        fsGroup: 26
       initContainers:
         - name: secrets
           image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
@@ -157,6 +158,8 @@ spec:
             limits:
               memory: 64Mi
           volumeMounts:
+            - name: tmp
+              mountPath: /tmp
             - name: scripts
               mountPath: /scripts
               readOnly: true
@@ -169,6 +172,7 @@ spec:
             - --no-psqlrc
             - --set=ON_ERROR_STOP=1
             - --single-transaction
+            - --file=/tmp/pool-creators.psql
             - --file=/scripts/setup.psql
           env:
             - name: PGHOST

@@ -124,7 +124,33 @@ def prepare_logins():
             call("PUT", secret_path(name), current)
 
 
+def write_pool_creators():
+    # Match kagent auth.PrincipalID for the factory-home TokenReview authority.
+    def encode(value):
+        return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+    with open("/tmp/pool-creators.psql", "w") as output:
+        for kind in ("triage", "audit"):
+            account = call(
+                "GET",
+                f"/api/v1/namespaces/factory/serviceaccounts/factory-intsec-{kind}",
+            )
+            creator = ""
+            if account:
+                creator = (
+                    encode("kubernetes:factory-home")
+                    + "."
+                    + encode(account["metadata"]["uid"])
+                )
+            else:
+                print(
+                    f"intsec-{kind} account unavailable; resync after factory install"
+                )
+            print(f"\\set {kind}_creator '{creator}'", file=output)
+
+
 def main():
+    write_pool_creators()
     data = get(SOURCE)["data"]
     for key, login, name, url_key in LOGINS:
         password = base64.b64decode(data[key]).decode()

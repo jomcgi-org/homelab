@@ -23,6 +23,12 @@ $$;
 REVOKE ALL ON FUNCTION kagent.pending_claims() FROM PUBLIC, kagent_readwrite;
 GRANT USAGE ON SCHEMA kagent TO pg_monitor;
 GRANT EXECUTE ON FUNCTION kagent.pending_claims() TO pg_monitor;
+-- Supplied by the setup Job from the retained ServiceAccounts' UIDs.
+CREATE OR REPLACE VIEW kagent.intsec_pool_creator AS
+  SELECT * FROM (VALUES ('intsec-triage', :'triage_creator'),
+                        ('intsec-audit', :'audit_creator')) AS p(name, creator);
+REVOKE ALL ON kagent.intsec_pool_creator FROM PUBLIC, kagent_readwrite;
+
 -- Task creation records dispatch acceptance, including turns that later fail.
 CREATE OR REPLACE FUNCTION kagent.intsec_last_send()
 RETURNS TABLE(pool text, accepted_at double precision, attempted_at double precision)
@@ -34,8 +40,11 @@ BEGIN
   RETURN QUERY
     SELECT p.name, coalesce(extract(epoch FROM max(t.created_at)), 0)::double precision,
       coalesce(extract(epoch FROM max(uuid_extract_timestamp(s.id))), 0)::double precision
-    FROM (VALUES ('intsec-triage'), ('intsec-audit')) AS p(name)
+    FROM kagent.intsec_pool_creator p
     LEFT JOIN kagent.session_record s ON s.request_id LIKE p.name || '-%'
+      AND p.creator <> '' AND s.user_id = p.creator
+      AND EXISTS (SELECT FROM kagent.agent_runtime_revision r
+        WHERE r.revision = s.prepared_revision AND r.namespace = 'factory-intsec' AND r.agent_name = p.name)
     LEFT JOIN kagent.session_task t ON t.history_id = s.history_id
     GROUP BY p.name;
 END

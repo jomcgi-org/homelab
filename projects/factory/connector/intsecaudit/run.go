@@ -298,7 +298,7 @@ func NotAccepted(kind, failure string) bool {
 
 // The CronJobs forbid overlap and use dedicated principals. ListSessions
 // filters by caller and agent. Legacy sessions have UUIDs and no display name.
-func (s SessionRun) clearEarlier(ctx context.Context) error {
+func (s SessionRun) clearEarlier(ctx context.Context, currentID string) error {
 	token := ""
 	for {
 		page, next, err := s.Sessions.ListSessions(ctx, s.Agent, token)
@@ -306,7 +306,7 @@ func (s SessionRun) clearEarlier(ctx context.Context) error {
 			return err
 		}
 		for _, old := range page {
-			if old == nil || old.ID == "" || old.State == kagent.RuntimeDeleted || old.AgentNamespace != s.Agent.Namespace || old.AgentName != s.Agent.Name {
+			if old == nil || old.ID == "" || old.ID == currentID || old.State == kagent.RuntimeDeleted || old.AgentNamespace != s.Agent.Namespace || old.AgentName != s.Agent.Name {
 				continue
 			}
 			if err := s.forceDelete(ctx, old.ID); err != nil {
@@ -346,19 +346,26 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 	ref := s.Agent
 	name := "intsec-" + s.Kind
 	id := fmt.Sprintf("%s-%x", name, sha256.Sum256([]byte(s.RunID)))[:45]
-	if err := s.clearEarlier(ctx); err != nil {
-		s.Log.WarnContext(ctx, name+" cleanup", "error", err)
-		return "", "kagent did not clear earlier sessions", nil
-	}
 	sess, err := s.Sessions.CreateSession(ctx, ref, id)
 	if err != nil {
 		s.Log.WarnContext(ctx, name+" create session", "error", err)
+		// Creation can reserve a session before runtime provisioning fails.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), kagent.DeleteSessionTimeout)
+		defer cancel()
+		if cleanupErr := s.clearEarlier(cleanupCtx, ""); cleanupErr != nil {
+			s.Log.WarnContext(ctx, name+" cleanup after create failure", "error", cleanupErr)
+		}
 		return "", "kagent did not create the session", nil
 	}
 	if sess == nil || sess.ContextID == "" || sess.AgentNamespace != ref.Namespace || sess.AgentName != ref.Name {
 		return "", "the session does not belong to the " + s.Kind + " Agent", nil
 	}
 	defer s.forceDelete(context.WithoutCancel(ctx), sess.ID)
+	// Creation records the dispatch attempt even if clearing an old session fails.
+	if err := s.clearEarlier(ctx, sess.ID); err != nil {
+		s.Log.WarnContext(ctx, name+" cleanup", "error", err)
+		return "", "kagent did not clear earlier sessions", nil
+	}
 	msg := kagent.Message{
 		MessageID: id,
 		ContextID: sess.ContextID,
