@@ -609,7 +609,16 @@ func (v *env) delivered() string {
 func (v *env) deliverSubject(subject string) string {
 	v.t.Helper()
 	v.its.add(1, "coder", 101, "HL-7", "Fix the flaky test.")
-	v.tick(v.e)
+	for tick := 0; ; tick++ {
+		v.tick(v.e)
+		if v.kg.lastTask() != "" {
+			break
+		}
+		if tick == 2 {
+			v.t.Fatalf("no dispatched task for run 1 after three ticks: %+v", v.run(1))
+		}
+		v.clk.Advance(5 * time.Second)
+	}
 	v.gh.push("factory/HL-7", "sha-1", subject)
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
 	v.clk.Advance(5 * time.Second)
@@ -4947,6 +4956,16 @@ func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
 	}
 }
 
+func (v *env) storedDescription() (string, string) {
+	v.t.Helper()
+	work := v.work(101)
+	published, candidate, err := v.st.PRDescription(v.ctx, work.ID, work.TurnAttemptID)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return published, candidate
+}
+
 func TestCompletedTurnStoresOnlyPublicDescription(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
@@ -4957,7 +4976,7 @@ func TestCompletedTurnStoresOnlyPublicDescription(t *testing.T) {
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
 	body := v.gh.PRs()[0].body
-	if v.work(101).PRDescription != "Public change." || strings.Contains(body, "private evidence") || !strings.HasPrefix(body, "<!-- pr-description -->\nPublic change.") || !strings.Contains(body, "<details>") {
+	if published, _ := v.storedDescription(); published != "Public change." || strings.Contains(body, "private evidence") || !strings.HasPrefix(body, "<!-- pr-description -->\nPublic change.") || !strings.Contains(body, "<details>") {
 		t.Fatal(body)
 	}
 	v.gh.prs[0].body += "\nMaintainer notes."
@@ -4984,7 +5003,7 @@ func TestUnmarkedRevisionCannotPublishEarlierCandidate(t *testing.T) {
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
 	body := v.gh.PRs()[0].body
-	if strings.Contains(body, "confidential fixture") || v.work(101).PRDescriptionCandidate != "confidential fixture" || v.work(101).PRDescription != "" || strings.Contains(body, publicMarker) || !strings.Contains(body, "<details>") {
+	if published, candidate := v.storedDescription(); strings.Contains(body, "confidential fixture") || candidate != "confidential fixture" || published != "" || strings.Contains(body, publicMarker) || !strings.Contains(body, "<details>") {
 		t.Fatal(body)
 	}
 	v.its.add(2, "coder", 101, "HL-7", "Revise the change.")

@@ -197,9 +197,12 @@ func transitionSequence(t *testing.T, st *store.Store, writer *store.Writer, bin
 		if expectMerged && wi.State != store.WorkDone {
 			t.Fatalf("step %d merge left work %s", step, wi.State)
 		}
-		var active int
-		must(st.DB.QueryRow(`SELECT count(*) FROM run WHERE work_item_id=$1 AND state NOT IN ('waiting','closed','stale') AND stopped_reason IS NULL`, wi.ID).Scan(&active))
-		if n := completed(); active > 1 || n != stoppedCompleted {
+		var active, n int
+		must(st.DB.QueryRow(`SELECT
+			(SELECT count(*) FROM run WHERE work_item_id=$1 AND state NOT IN ('waiting','closed','stale') AND stopped_reason IS NULL),
+			(SELECT count(*) FROM delivery_attempt a JOIN run r ON r.id=a.run_id WHERE r.work_item_id=$1 AND r.id<=$2 AND a.state='completed')`,
+			wi.ID, stoppedThrough).Scan(&active, &n))
+		if active > 1 || n != stoppedCompleted {
 			t.Fatalf("step %d %s: active=%d stopped completions=%d want %d", step, event, active, n, stoppedCompleted)
 		}
 		if done && wi.State == store.WorkActive && len(runs) == priorRuns {

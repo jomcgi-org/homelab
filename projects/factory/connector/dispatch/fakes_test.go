@@ -1115,6 +1115,9 @@ func (k *fakeKagent) Calls() int {
 func (k *fakeKagent) lastTask() string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if len(k.order) == 0 {
+		return ""
+	}
 	return k.order[len(k.order)-1]
 }
 

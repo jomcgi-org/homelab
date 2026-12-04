@@ -893,14 +893,18 @@ func mdLink(text, url string) string {
 // prBody links the PR to the issue, the run, the session and the delivery
 // attempt of the latest finished turn.
 func (e *Engine) prBody(ctx context.Context, wi *store.WorkItem, a *store.Attempt, r *store.Run, commitMessage string) (string, error) {
-	description := wi.PRDescription
+	published, candidate, err := e.st.PRDescription(ctx, wi.ID, a.ID)
+	if err != nil {
+		return "", err
+	}
+	description := published
 	// The private reply selects text. Copy the bytes from the public source.
-	if selected := selectedDescription(commitMessage, wi.PRDescriptionCandidate); selected != "" {
+	if selected := selectedDescription(commitMessage, candidate); selected != "" {
 		description = selected
 	}
-	if description != wi.PRDescription {
+	if description != published {
 		res, err := e.st.DB.ExecContext(ctx, `UPDATE factory_private.pr_description SET description=$2
-			FROM work_item WHERE work_item_id=work_item.id AND work_item.id=$1 AND turn_attempt_id=$3 AND candidate=$4`, wi.ID, description, a.ID, wi.PRDescriptionCandidate)
+			FROM work_item WHERE work_item_id=work_item.id AND work_item.id=$1 AND turn_attempt_id=$3 AND candidate=$4`, wi.ID, description, a.ID, candidate)
 		if err != nil {
 			return "", err
 		}

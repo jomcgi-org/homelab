@@ -10,6 +10,14 @@ import (
 	"github.com/lib/pq"
 )
 
+// PRDescription reads the published text and the candidate for the current turn.
+func (s *Store) PRDescription(ctx context.Context, workID, attemptID int64) (published, candidate string, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT coalesce(d.description, ''), coalesce(d.candidate, '')
+		FROM work_item w LEFT JOIN factory_private.pr_description d ON d.work_item_id=w.id
+		WHERE w.id=$1 AND w.turn_attempt_id=$2`, workID, attemptID).Scan(&published, &candidate)
+	return
+}
+
 // FinishTurn records a completed turn: the work item goes to review, unless
 // its merge was already observed, and its PR must reflect the attempt.
 func (s *Store) FinishTurn(ctx context.Context, q Querier, workID, attemptID int64) error {
