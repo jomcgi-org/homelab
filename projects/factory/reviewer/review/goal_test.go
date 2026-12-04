@@ -1167,40 +1167,47 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 }
 
 func TestGoalGateModes(t *testing.T) {
-	for _, mode := range []string{"observe", "enforce", "off"} {
-		t.Run(mode, func(t *testing.T) {
-			h, _ := issueHarness(t)
-			h.cfg.GoalCheckMode = mode
-			h.k.goal = goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"not_met"}`)
-			e, ctx, _ := h.start()
-			task := runReview(t, h, e, ctx, 7, shaA)
-			h.k.finish(task, kagent.StateCompleted, report(t, passing))
-			e.Wait()
-			run, err := e.reviewCheck(ctx, &e.cfg.Bindings[0], shaA)
-			want := ConclusionSuccess
-			if mode == "enforce" {
-				want = ConclusionFailure
-			}
-			if err != nil || run == nil || run.Conclusion != want || reviewPassed(run) != (mode != "enforce") {
-				t.Fatal("goal mode produced unexpected conclusion or queue verdict")
-			}
-			count := testutil.ToFloat64(h.m.WouldBlock.WithLabelValues("goal"))
-			wantCount := 0.0
-			if mode == "observe" {
-				wantCount = 2
-				for _, line := range strings.Split(h.log.String(), "\n") {
-					if strings.Contains(line, "gate would block") && (!strings.Contains(line, `"pr":7`) || !strings.Contains(line, shaA)) {
-						t.Fatalf("observation missing PR or head: %s", line)
+	for name, answer := range map[string]string{
+		"criterion": `{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`,
+		"overall":   `{"criteria":[],"overall":"not_met"}`,
+	} {
+		for _, mode := range []string{"observe", "enforce", "off"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				h, _ := issueHarness(t)
+				h.cfg.GoalCheckMode = mode
+				h.k.goal = goalReply(answer)
+				e, ctx, _ := h.start()
+				task := runReview(t, h, e, ctx, 7, shaA)
+				h.k.finish(task, kagent.StateCompleted, report(t, passing))
+				e.Wait()
+				run, err := e.reviewCheck(ctx, &e.cfg.Bindings[0], shaA)
+				if err != nil || run == nil || run.Conclusion != ConclusionFailure || reviewPassed(run) {
+					t.Fatal("goal mode produced unexpected conclusion or queue verdict")
+				}
+				// A stale successful conclusion cannot authorize a stored blocker.
+				stale := *run
+				stale.Conclusion = ConclusionSuccess
+				if reviewPassed(&stale) {
+					t.Fatal("queue accepted a saved goal blocker")
+				}
+				count := testutil.ToFloat64(h.m.WouldBlock.WithLabelValues("goal"))
+				wantCount := 0.0
+				if mode == "observe" {
+					wantCount = 1
+					for _, line := range strings.Split(h.log.String(), "\n") {
+						if strings.Contains(line, "gate would block") && (!strings.Contains(line, `"pr":7`) || !strings.Contains(line, shaA)) {
+							t.Fatalf("observation missing PR or head: %s", line)
+						}
 					}
 				}
-			}
-			if count != wantCount || float64(strings.Count(h.log.String(), "gate would block")) != wantCount {
-				t.Fatalf("observations = %v, logs = %s", count, h.log.String())
-			}
-			if len(goalTexts(h)) == 0 {
-				t.Fatal("skipped the required overall goal check")
-			}
-		})
+				if count != wantCount || float64(strings.Count(h.log.String(), "gate would block")) != wantCount {
+					t.Fatalf("observations = %v, logs = %s", count, h.log.String())
+				}
+				if len(goalTexts(h)) == 0 {
+					t.Fatal("skipped the required overall goal check")
+				}
+			})
+		}
 	}
 }
 
