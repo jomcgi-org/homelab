@@ -60,6 +60,53 @@ off pool renders byte for byte as before.
 {{- end -}}
 {{- if $s.enabled -}}
 {{ "\n" }}---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: attest-drained-{{ .pool }}, namespace: {{ .namespace }}}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: attest-drained-{{ .pool }}, namespace: {{ .namespace }}}
+subjects:
+  - {kind: ServiceAccount, name: ate-controller, namespace: ate-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: attest-drained-{{ .pool }}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ printf "worker-drain-marker.%s.%s" .namespace .pool }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: ["pods"]}
+    objectSelector:
+      matchLabels: {ate.dev/worker-pool: {{ .pool | quote }}}
+  matchConditions:
+    - name: pool-namespace
+      expression: request.namespace == '{{ .namespace }}'
+  validations:
+    - expression: >-
+        !has(object.metadata.annotations) ||
+        !('factory.jomcgi.dev/drained-worker-uid' in object.metadata.annotations) ||
+        (request.operation == 'UPDATE' && request.userInfo.username == 'system:serviceaccount:ate-system:ate-controller') ||
+        (oldObject != null && has(oldObject.metadata.annotations) &&
+        'factory.jomcgi.dev/drained-worker-uid' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['factory.jomcgi.dev/drained-worker-uid'] == object.metadata.annotations['factory.jomcgi.dev/drained-worker-uid'] &&
+        has(oldObject.metadata.labels) && 'ate.dev/worker-pool' in oldObject.metadata.labels &&
+        oldObject.metadata.labels['ate.dev/worker-pool'] == '{{ .pool }}')
+      message: Only ate-controller can certify that a worker has drained.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ printf "worker-drain-marker.%s.%s" .namespace .pool }}
+spec:
+  policyName: {{ printf "worker-drain-marker.%s.%s" .namespace .pool }}
+  validationActions: [Deny]
+---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -81,8 +128,13 @@ spec:
     - name: replica-reduction
       expression: request.userInfo.username in ['system:serviceaccount:kube-system:replicaset-controller', 'system:kube-controller-manager']
   validations:
-    - expression: has(oldObject.metadata.annotations) && 'controller.kubernetes.io/pod-deletion-cost' in oldObject.metadata.annotations && oldObject.metadata.annotations['controller.kubernetes.io/pod-deletion-cost'] == '0'
-      message: The reaper must mark this worker idle before the ReplicaSet can remove it.
+    - expression: >-
+        has(oldObject.metadata.annotations) &&
+        'factory.jomcgi.dev/drained-worker-uid' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['factory.jomcgi.dev/drained-worker-uid'] == oldObject.metadata.uid &&
+        'controller.kubernetes.io/pod-deletion-cost' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['controller.kubernetes.io/pod-deletion-cost'] == '0'
+      message: Scale-down requires a drained worker with zero deletion cost.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

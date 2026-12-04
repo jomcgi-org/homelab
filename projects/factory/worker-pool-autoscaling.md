@@ -82,15 +82,33 @@ assigned RESUMING, RUNNING and SUSPENDING actors. A replica floor controls
 how many workers survive, while deletion cost only ranks otherwise equal
 candidates. The exact ranking and annotations at deletion time are unverified.
 
-Keep each assigned worker in the floor through suspend completion. The
-ReplicaSet may delete a worker in an autoscaled pool only after the reaper
-explicitly marks it idle (cost 0). Pod DELETE admission checks this even if
-the ReplicaSet chooses a busy or newly created worker. A missing annotation
-holds the worker until the first successful census and patch. Removing the
-policy restores ordinary ReplicaSet selection with the existing annotations.
+Keep each assigned worker in the floor through suspend completion. A cost of
+0 nominates an idle candidate. Until the owning ReplicaSet has surplus pods,
+the worker stays available for placement. On scale-down, the Substrate
+controller drains one idle candidate and checks the actor allocation returned
+by `DrainWorker`. Placement and drain serialize on the Worker row. An
+assignment that won the race remains allocated through suspend, and a
+draining worker cannot take a new assignment.
+[Placement transaction](https://github.com/jomcgi-org/substrate/blob/8aafbf76824720abb3de915653df15b35ea620ce/cmd/ateapi/internal/store/atepg/worker_assignment.go#L72-L136)
+and [drain operation](https://github.com/jomcgi-org/substrate/blob/8aafbf76824720abb3de915653df15b35ea620ce/cmd/ateapi/internal/controlapi/worker.go#L245-L265).
 
-The annotation reflects the last reaper pass. Assignment to a previously
-idle worker before its next patch can still race deletion.
+The ReplicaSet delete policy requires both cost 0 and the drained pod UID.
+Desired replicas can therefore fall while the pods remain. When allocation
+reaches zero, the controller records the UID and finishes deletion with a UID
+precondition. A rebound in demand replaces a retired worker. This also lets a
+rollout reduce the old ReplicaSet while pool-wide demand stays constant.
+
+From the merged Homelab checkout, a publisher with the pinned Go toolchain
+and registry write access runs
+`bash projects/home-cluster/platform/substrate/worker-retirement/build.sh --publish`.
+The script tests the patched worker syncer before publishing atecontroller.
+Pin the resulting tag and digest for atecontroller in the Substrate render
+script and rendered Deployment. Sync the controller, reaper and admission
+bindings before verifying both pools. The old controller cannot attest a
+drain, so excess pods stay in place. To revert, remove the pool opt-in and
+admission bindings together. Previously drained workers remain unavailable
+until their pods are replaced. Deletion-cost and drained-UID annotations
+persist for the lifetime of those pods.
 
 **Cold start.** A run that arrives at zero waits for a worker. The path:
 

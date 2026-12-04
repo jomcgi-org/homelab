@@ -525,6 +525,13 @@ def test_replica_reduction_requires_explicit_idle_cost():
     for hpa in _hpas(docs):
         namespace = hpa["metadata"]["namespace"]
         pool = hpa["spec"]["scaleTargetRef"]["name"]
+        worker_pool = _one(docs, "WorkerPool", namespace, pool)
+        assert (
+            worker_pool["metadata"]["annotations"][
+                "factory.jomcgi.dev/drain-before-scale-down"
+            ]
+            == "true"
+        )
         name = f"protect-workers.{namespace}.{pool}"
         policy = _one(docs, "ValidatingAdmissionPolicy", None, name)["spec"]
         binding = _one(docs, "ValidatingAdmissionPolicyBinding", None, name)["spec"]
