@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,6 +49,12 @@ type SessionMerges struct {
 	// SessionUser is the session account's username. An issue assigned to
 	// it is session work, not a person's.
 	SessionUser string
+	// OwnerUser is Joe's itsaplan username and OwnerLogin his GitHub login.
+	// A `Closes` line on a PR that OwnerLogin authored is Joe's own
+	// instruction, so it closes an issue assigned to OwnerUser with no
+	// delegate (HOME-1706). Empty turns the rule off.
+	OwnerUser  string
+	OwnerLogin string
 }
 
 const (
@@ -60,6 +68,9 @@ const (
 	// sessionMergeReadTries is how many scans may fail to read a PR's
 	// commits before its body and title alone decide.
 	sessionMergeReadTries = 3
+	// sessionMergeUnclosedWindow bounds how long a skip that left its issue
+	// open counts as unclosed (HOME-1706).
+	sessionMergeUnclosedWindow = 24 * time.Hour
 )
 
 // Skip reasons; each is a bounded metric label.
@@ -84,7 +95,8 @@ var SessionMergeSkipReasons = []string{
 }
 
 var (
-	closesLine     = regexp.MustCompile(`^Closes:?\s+([A-Z][A-Z0-9]*-[1-9][0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*-[1-9][0-9]*)*)\.?$`)
+	// A `Closes` line may end with a `Refs` sentence: `Closes A-1. Refs B-2.`
+	closesLine     = regexp.MustCompile(`^Closes:?\s+([A-Z][A-Z0-9]*-[1-9][0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*-[1-9][0-9]*)*)\.?(?:\s+(Refs:?\s.*))?$`)
 	refsLine       = regexp.MustCompile(`^Refs:?\s`)
 	closingKey     = regexp.MustCompile(`\b[A-Z][A-Z0-9]*-[1-9][0-9]*\b`)
 	activationLine = regexp.MustCompile(`^Activation:\s*(.*)$`)
@@ -109,7 +121,9 @@ func sessionLines(texts []string, fn func(string)) {
 }
 
 // ClosingKeys returns the issue keys that a line of the form
-// `Closes KEY[, KEY...]` names, and the keys that only `Refs` lines name.
+// `Closes KEY[, KEY...]` names, and the keys that only `Refs` lines name. A
+// `Refs` sentence after the closing keys, as in `Closes A-1. Refs B-2.`, is
+// related only.
 // Keys keep their first order and appear once.
 func ClosingKeys(texts ...string) (closes, related []string) {
 	seen := map[string]bool{}
@@ -122,6 +136,7 @@ func ClosingKeys(texts ...string) (closes, related []string) {
 					closes = append(closes, k)
 				}
 			}
+			refs = append(refs, closingKey.FindAllString(m[2], -1)...)
 		} else if refsLine.MatchString(line) {
 			refs = append(refs, closingKey.FindAllString(line, -1)...)
 		}
@@ -158,7 +173,10 @@ type sessionMergePayload struct {
 	MergeSHA string `json:"mergeSha"`
 	HeadSHA  string `json:"headSha"`
 	IssueKey string `json:"issueKey"`
-	Pending  bool   `json:"pending"`
+	// Author is the PR author's GitHub login. Older payloads have none,
+	// which the ownership guard reads as not Joe's.
+	Author  string `json:"author,omitempty"`
+	Pending bool   `json:"pending"`
 	// Step is the reviewer's assessed step only, never commit text.
 	Step       string `json:"reviewedStep,omitempty"`
 	DoneColumn string `json:"doneColumn,omitempty"`
@@ -235,6 +253,11 @@ func (e *Engine) pollSessionMerges(ctx context.Context) error {
 		return errors.Join(append(errs, err)...)
 	}
 	e.m.SessionMergesStuck.Set(float64(len(stuck)))
+	unclosed, err := e.st.UnclosedSessionMerges(ctx, now.Add(-c.StuckAfter), now.Add(-sessionMergeUnclosedWindow))
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	e.m.SessionMergesUnclosed.Set(float64(len(unclosed)))
 	return errors.Join(errs...)
 }
 
@@ -372,7 +395,7 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 			}
 			payload := sessionMergePayload{
 				Binding: b.Name, Repo: b.repo(), Project: c.Project, Number: pr.Number, PRURL: pr.URL,
-				MergeSHA: pr.MergeSHA, HeadSHA: pr.HeadSHA, IssueKey: k, Pending: pending, Step: step,
+				MergeSHA: pr.MergeSHA, HeadSHA: pr.HeadSHA, IssueKey: k, Author: pr.Author, Pending: pending, Step: step,
 				DoneColumn: b.Review.DoneColumn, Via: via,
 			}
 			key := fmt.Sprintf("session-merge/%s/%d/%s", b.Name, pr.Number, k)
@@ -392,18 +415,21 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 	return queued, nil
 }
 
-// revisitStuckSessionMerges settles a failed row whose issue a person has
-// since completed or canceled, so the stuck alert clears.
+// revisitStuckSessionMerges reads the issues that the healer left open past
+// StuckAfter again. A failed row whose issue a person has since completed
+// or canceled settles as closed_elsewhere. A skipped row resolves once its
+// issue closed or a person changed its status after the scan (HOME-1706).
+// Both then leave the unclosed gauge.
 func (e *Engine) revisitStuckSessionMerges(ctx context.Context, now time.Time) error {
 	c := e.cfg.SessionMerges
-	stuck, err := e.st.StuckSessionMerges(ctx, now.Add(-c.StuckAfter))
+	rows, err := e.st.UnclosedSessionMerges(ctx, now.Add(-c.StuckAfter), now.Add(-sessionMergeUnclosedWindow))
 	if err != nil {
 		return err
 	}
 	var cols []itsaplan.Column
 	read := 0
-	for _, m := range stuck {
-		if m.Outcome != store.SessionMergeError || read >= sessionMergeRevisit {
+	for _, m := range rows {
+		if m.Outcome == store.SessionMergePending || read >= sessionMergeRevisit {
 			continue
 		}
 		read++
@@ -423,16 +449,32 @@ func (e *Engine) revisitStuckSessionMerges(ctx context.Context, now time.Time) e
 			return err
 		}
 		is, err := e.its.GetIssueByNumber(ctx, c.Project, n)
-		if err != nil {
-			continue // still stuck; the alert stays
+		if errors.Is(err, itsaplan.ErrNotFound) && m.Outcome == store.SessionMergeSkipped {
+			is = nil // gone: nothing is left open
+		} else if err != nil {
+			continue // still open as far as the healer knows; the alert stays
 		}
-		if s := issueState(is, cols); s == "completed" || s == "canceled" {
+		closed := is == nil
+		if is != nil {
+			s := issueState(is, cols)
+			closed = s == "completed" || s == "canceled"
+		}
+		switch {
+		case m.Outcome == store.SessionMergeError && closed:
 			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 				return e.st.SettleSessionMerge(ctx, tx, m.Binding, m.Number, m.IssueKey, store.SessionMergeSkipped, skipClosedElsewhere, now)
 			}); err != nil {
 				return err
 			}
 			e.m.SessionMerges.WithLabelValues(store.SessionMergeSkipped, skipClosedElsewhere).Inc()
+		case m.Outcome == store.SessionMergeSkipped && (closed || is.StatusSince.After(m.SeenAt)):
+			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+				return e.st.ResolveSessionMerge(ctx, tx, m.Binding, m.Number, m.IssueKey, now)
+			}); err != nil {
+				return err
+			}
+		case m.Outcome == store.SessionMergeSkipped:
+			e.log.WarnContext(ctx, "a merged Closes line left its issue open", "issue", m.IssueKey, "pr", m.Number, "reason", m.Reason)
 		}
 	}
 	return nil
@@ -447,11 +489,20 @@ func keyNumber(key string) (int64, error) {
 }
 
 // sessionHumanOwned is triageHumanOwned, except that the session account's
-// assignment marks session work.
-func sessionHumanOwned(is *itsaplan.Issue, project *itsaplan.Project, sessionUser string) bool {
+// assignment marks session work, and Joe's assignment yields to a `Closes`
+// line on a PR that Joe authored: the line is his own instruction
+// (HOME-1706). A `human` or `needs-human` label and another person's
+// assignment always protect the issue.
+//
+//	label human/needs-human ─────────────────────▶ protected
+//	no assignee, an agent, joesessions or a delegate ▶ session work
+//	assigned to Joe, PR by Joe ──────────────────▶ session work
+//	any other person ────────────────────────────▶ protected
+func sessionHumanOwned(is *itsaplan.Issue, project *itsaplan.Project, c *SessionMerges, author string) bool {
 	human, agents := triageOwners(project)
+	joe := c.OwnerUser != "" && c.OwnerLogin != "" && strings.EqualFold(author, c.OwnerLogin)
 	for _, a := range project.Assignees {
-		if sessionUser != "" && a.Username == sessionUser {
+		if (c.SessionUser != "" && a.Username == c.SessionUser) || (joe && a.Username == c.OwnerUser) {
 			agents[a.UserID] = true
 		}
 	}
@@ -469,7 +520,7 @@ func (e *Engine) sessionSkip(ctx context.Context, p sessionMergePayload, is *its
 		return skipCanceled, nil
 	case is.ArchivedAt != nil:
 		return skipArchived, nil
-	case sessionHumanOwned(is, project, e.cfg.SessionMerges.SessionUser):
+	case sessionHumanOwned(is, project, e.cfg.SessionMerges, p.Author):
 		return skipHumanOwned, nil
 	}
 	w, err := e.st.WorkItemByIssue(ctx, is.ID)
@@ -744,7 +795,11 @@ func (e *Engine) settleSession(ctx context.Context, it *store.OutboxItem, p sess
 	}
 	e.m.SessionMerges.WithLabelValues(outcome, label).Inc()
 	if outcome == store.SessionMergeSkipped {
-		e.log.InfoContext(ctx, "session merge left an issue unchanged", "issue", p.IssueKey, "pr", p.Number, "reason", reason)
+		level := slog.LevelInfo
+		if slices.Contains(store.UnclosedSkips, reason) {
+			level = slog.LevelWarn // the issue stays open although the PR said Closes
+		}
+		e.log.Log(ctx, level, "session merge left an issue unchanged", "issue", p.IssueKey, "pr", p.Number, "reason", reason)
 	}
 	return nil
 }

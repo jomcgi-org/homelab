@@ -105,6 +105,11 @@ type SessionMerges struct {
 	StuckAfter Duration `yaml:"stuckAfter"`
 	// SessionUser is the session account's itsaplan username.
 	SessionUser string `yaml:"sessionUser"`
+	// OwnerUser (itsaplan) and OwnerLogin (GitHub) name Joe: a `Closes`
+	// line on his PR closes an issue assigned to him with no delegate
+	// (HOME-1706). Set both or neither.
+	OwnerUser  string `yaml:"ownerUser"`
+	OwnerLogin string `yaml:"ownerLogin"`
 }
 
 func (s *SessionMerges) validate() error {
@@ -113,6 +118,9 @@ func (s *SessionMerges) validate() error {
 	}
 	if s.Interval < Duration(time.Minute) || s.Lookback < Duration(time.Hour) || s.StuckAfter < Duration(10*time.Minute) {
 		return fmt.Errorf("config: sessionMerges needs interval >= 1m, lookback >= 1h and stuckAfter >= 10m")
+	}
+	if (s.OwnerUser == "") != (s.OwnerLogin == "") {
+		return fmt.Errorf("config: sessionMerges needs both ownerUser and ownerLogin, or neither")
 	}
 	return nil
 }

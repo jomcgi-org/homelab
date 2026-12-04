@@ -351,6 +351,8 @@ type Issue struct {
 	DelegateUserID *string           `json:"delegateUserId"`
 	CreatedAt      string            `json:"createdAt"`
 	ArchivedAt     *time.Time        `json:"archivedAt"`
+	// StatusSince is when the issue last changed column; zero when unknown.
+	StatusSince time.Time `json:"statusSince"`
 	// DueDate is a UTC calendar date (YYYY-MM-DD) or null. Admission order
 	// reads it with Priority (urgent, high, medium, low or null).
 	DueDate *string `json:"dueDate"`

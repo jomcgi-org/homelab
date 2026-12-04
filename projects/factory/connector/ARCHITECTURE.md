@@ -191,6 +191,11 @@ attempt. A turn with no commits reports that on the issue. Done needs the
 observed merge and `Activation: none`, or a done [follow-up](activation.md).
 A merged PR with no work item closes each issue that a `Closes HOME-N` line
 names, by the same rule ([session merges](specs/session_merge/README.md)).
+It never closes a person's issue: one with a `human` or `needs-human` label,
+or one assigned with no delegate to a person other than `joesessions`. An
+issue assigned to Joe is the exception when Joe's GitHub account wrote the
+PR, because his `Closes` line is his own instruction (HOME-1706). A skip
+that leaves the issue open fires `FactorySessionMergeUnclosed`.
 
 A credential or quota failure pauses work sharing the grant. The connector
 can resume a quota-blocked run after a usable broker reading without spending
@@ -596,3 +601,4 @@ a suspended session holds only disk, and old context is rarely worth more.
 | Keep stopped sessions for one hour | 2026-11-16 | [HOME-136](https://factory-plan.jomcgi.dev/factory/issue/HOME-136#comment-1045) |
 | Record a verdict for each delivery-metrics fix, from the verified rollout | 2026-12-04 | [HOME-1522](https://factory-plan.jomcgi.dev/factory/issue/HOME-1522#comment-22983) |
 | Only a `Closes` line closes an issue on a session merge; `Refs` stays related | 2026-12-04 | [HOME-1572](https://factory-plan.jomcgi.dev/factory/issue/HOME-1572#comment-23938) |
+| Joe's own PR closes an issue assigned to Joe with no delegate | 2026-12-04 | [HOME-1706](https://factory-plan.jomcgi.dev/factory/issue/HOME-1706#comment-25768) |

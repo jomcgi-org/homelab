@@ -19,6 +19,7 @@ import (
 //   - NoDoneWhilePending: an issue with a step moved only after its
 //     follow-up completed.
 //   - HumanUnchanged: no move or comment after a person took the issue.
+//     Joe's assignment counts only when someone else wrote the PR.
 //   - MovedOnce: at most one healer move per issue.
 //   - RelatedUnchanged: no write to an issue named only in a Refs line.
 //   - MergedResolves: an owed issue is Done within two passes.
@@ -34,7 +35,10 @@ type smIssue struct {
 	related bool
 	act     bool
 	merged  bool
-	human   bool
+	// byJoe: Joe's GitHub account wrote the PR. human: a person owns the
+	// issue, the model's Guarded.
+	byJoe bool
+	human bool
 	// writes counts moves and comments when the person took the issue.
 	writes     int
 	followDone bool
@@ -108,7 +112,9 @@ type smStep func(r *smReplay)
 
 var smPass smStep = func(r *smReplay) { r.pass() }
 
-func smMerge(name string, hook bool) smStep {
+func smMerge(name string, hook bool) smStep { return smMergeBy(name, "jomcgi", hook) }
+
+func smMergeBy(name, author string, hook bool) smStep {
 	return func(r *smReplay) {
 		is := r.issues[name]
 		body := "Closes " + is.key
@@ -118,8 +124,8 @@ func smMerge(name string, hook bool) smStep {
 		if is.act {
 			body += "\nActivation: enable it after the deploy"
 		}
-		r.v.merge(is.pr, body, "fix: "+is.key)
-		is.merged = true
+		r.v.mergeBy(is.pr, author, body, "fix: "+is.key)
+		is.merged, is.byJoe = true, author == "jomcgi"
 		if hook {
 			r.fact(is)
 		}
@@ -131,14 +137,28 @@ func smRepeat(name string) smStep {
 	return func(r *smReplay) { r.fact(r.issues[name]); r.check("Repeat") }
 }
 
+// smTake is Take by a person other than Joe.
 func smTake(name string) smStep {
+	return func(r *smReplay) {
+		is := r.issues[name]
+		r.v.its.mu.Lock()
+		r.v.its.issues[is.id].AssigneeUserID = "ana-id"
+		r.v.its.mu.Unlock()
+		is.human, is.writes = true, r.writes(is)
+		r.check("Take")
+	}
+}
+
+// smTakeJoe is Take by Joe with no delegate: his issue only when someone
+// else wrote the PR (HOME-1706).
+func smTakeJoe(name string) smStep {
 	return func(r *smReplay) {
 		is := r.issues[name]
 		r.v.its.mu.Lock()
 		r.v.its.issues[is.id].AssigneeUserID = "joe-id"
 		r.v.its.mu.Unlock()
-		is.human, is.writes = true, r.writes(is)
-		r.check("Take")
+		is.human, is.writes = is.human || !is.byJoe, r.writes(is)
+		r.check("Take(joe)")
 	}
 }
 
@@ -206,6 +226,14 @@ func TestSessionMergeModelReplay(t *testing.T) {
 		{
 			"a person takes the issue first", nil,
 			[]smStep{smPass, smMerge("i1", false), smTake("i1"), smPass, smPass, smPass, smDone("i1", 0)},
+		},
+		{
+			"Joe takes the issue; his own Closes line closes it", nil,
+			[]smStep{smPass, smMerge("i1", false), smTakeJoe("i1"), smPass, smPass, smDone("i1", 1)},
+		},
+		{
+			"Joe takes the issue; another author's Closes line leaves it", nil,
+			[]smStep{smPass, smMergeBy("i1", "someone", false), smTakeJoe("i1"), smPass, smPass, smPass, smDone("i1", 0)},
 		},
 		{
 			"activation step, then the follow-up completes", func(is map[string]*smIssue) { is["i1"].act = true },

@@ -1186,6 +1186,8 @@ def test_session_merges_render_and_turn_off() -> None:
         "lookback": "72h",
         "stuckAfter": "2h",
         "sessionUser": "joesessions",
+        "ownerUser": "joe",
+        "ownerLogin": "jomcgi",
     }
     assert "sessionMerges" not in _config(
         _render(["connector.sessionMerges.enabled=false"])

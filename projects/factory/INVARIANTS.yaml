@@ -469,7 +469,7 @@ invariants:
 # The TLA+ proof is //projects/factory/connector/specs/session_merge:session_merge_test;
 # :session_merge_bug_no_scan_test is its negative control.
 - id: HOME-1572-1
-  statement: A merged PR with no work item moves each open issue that a Closes line names to Done once, or files an Activate follow-up first; it never changes a human-owned, closed or Refs-only issue, and a periodic scan recovers a lost webhook.
+  statement: A merged PR with no work item moves each open issue that a Closes line names to Done once, or files an Activate follow-up first; it never changes a person's, closed or Refs-only issue, never skips an open issue that no person owns (an issue assigned to Joe is his only when someone else wrote the PR), and a periodic scan recovers a lost webhook.
   mechanism:
   - projects/factory/connector/dispatch/session_merge.go
   - projects/factory/connector/specs/session_merge

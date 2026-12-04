@@ -330,6 +330,8 @@ reviewerGoalURL: http://factory-reviewer.factory.svc:8091
 sessionMerges:
   interval: 10m
   lookback: 72h
+  ownerLogin: jomcgi
+  ownerUser: joe
   project: HOME
   sessionUser: joesessions
   stuckAfter: 2h
