@@ -483,6 +483,7 @@ pushGuard:
 # The Substrate worker image for binding WorkerPools, matching Substrate's
 # release and its gVisor SandboxConfig.
 workers:
+  drainBeforeScaleDown: false
   image: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
   sandboxConfig: gvisor-default
   # Harness snapshots go to <prefix><namespace>/ in Substrate's snapshot store.

@@ -1591,6 +1591,7 @@
       "required": ["image", "sandboxConfig", "snapshotLocationPrefix"],
       "additionalProperties": false,
       "properties": {
+        "drainBeforeScaleDown": { "type": "boolean" },
         "image": {
           "type": "string",
           "pattern": "@sha256:[0-9a-f]{64}$"

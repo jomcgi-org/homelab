@@ -59,7 +59,61 @@ off pool renders byte for byte as before.
 {{- end -}}
 {{- end -}}
 {{- if $s.enabled -}}
+{{- if .root.Values.workers.drainBeforeScaleDown -}}
 {{ "\n" }}---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ printf "limit-drain-write.%s.%s" .namespace .pool }}
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["v1"], operations: ["UPDATE"], resources: ["pods"]}
+  matchConditions:
+    - name: controller
+      expression: request.userInfo.username == 'system:serviceaccount:ate-system:ate-controller'
+    - name: worker-namespace
+      expression: request.namespace == '{{ .namespace }}'
+  variables:
+    - name: marker
+      expression: "'factory.jomcgi.dev/drained-worker-uid'"
+    - name: before
+      expression: 'oldObject.metadata.?annotations.orValue({})'
+    - name: after
+      expression: 'object.metadata.?annotations.orValue({})'
+  validations:
+    - expression: >-
+        oldObject.metadata.labels['ate.dev/worker-pool'] in
+        {{- $names := list }}
+        {{- range $p := include "factory.autoscaledPools" .root | fromJsonArray }}
+        {{- if eq $p.namespace $.namespace }}{{ $names = append $names $p.name }}{{ end }}
+        {{- end }}
+        {{ $names | toJson }} &&
+        variables.after[variables.marker] == oldObject.metadata.uid &&
+        variables.before.all(k, k == variables.marker || (k in variables.after && variables.before[k] == variables.after[k])) &&
+        variables.after.all(k, k == variables.marker || k in variables.before) &&
+        object.spec == oldObject.spec && object.status == oldObject.status &&
+        object.metadata.all(k, k in ['annotations','managedFields'] || (k in oldObject.metadata && object.metadata[k] == oldObject.metadata[k])) &&
+        oldObject.metadata.all(k, k in ['annotations','managedFields'] || k in object.metadata) &&
+        oldObject.metadata.?managedFields.orValue([]).all(e, e in object.metadata.?managedFields.orValue([])) &&
+        object.metadata.?managedFields.orValue([]).all(e, e in oldObject.metadata.?managedFields.orValue([]) ||
+          (e.manager == 'factory-worker-retirement' && e.operation == 'Update' &&
+           e.apiVersion == 'v1' && e.?subresource.orValue('') == '' && e.fieldsType == 'FieldsV1' &&
+           e.fieldsV1 in [{'f:metadata': {'f:annotations': {'f:factory.jomcgi.dev/drained-worker-uid': {}}}},
+                          {'f:metadata': {'f:annotations': {'.': {}, 'f:factory.jomcgi.dev/drained-worker-uid': {}}}}]))
+      message: The controller may only attest the UID of a worker in an activated pool.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ printf "limit-drain-write.%s.%s" .namespace .pool }}
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  policyName: {{ printf "limit-drain-write.%s.%s" .namespace .pool }}
+  validationActions: [Deny]
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: attest-drained-{{ .pool }}, namespace: {{ .namespace }}}
@@ -143,7 +197,8 @@ metadata:
 spec:
   policyName: {{ printf "protect-workers.%s.%s" .namespace .pool }}
   validationActions: [Deny]
----
+{{- end }}
+{{ "\n" }}---
 # Scales the WorkerPool of the same name on the workers it needs. The HPA owns
 # spec.replicas of the pool, and the pool's spec.replicas in this chart is only
 # its first value. Argo CD must ignore that field for this pool

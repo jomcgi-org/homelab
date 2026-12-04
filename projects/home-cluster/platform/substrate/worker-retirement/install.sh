@@ -10,3 +10,5 @@ fi
 git apply --unidiff-zero "$overlay_dir/syncer.patch"
 cp "$overlay_dir/retirement.go.src" "$syncer/retirement.go"
 cp "$overlay_dir/retirement_test.go.src" "$syncer/retirement_test.go"
+mkdir -p internal/retirementselection
+cp "$overlay_dir/selection/selection.go" internal/retirementselection/

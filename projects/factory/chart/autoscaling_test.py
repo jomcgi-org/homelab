@@ -520,8 +520,26 @@ def _seconds(duration: str) -> int:
     return int(duration[:-1]) * unit
 
 
-def test_replica_reduction_requires_explicit_idle_cost():
+def test_retirement_waits_for_activation():
     docs = _render(defaults=False)
+    assert _hpas(docs)
+    for doc in docs:
+        assert not doc["metadata"]["name"].startswith(
+            (
+                "protect-workers.",
+                "attest-drained-",
+                "worker-drain-marker.",
+                "limit-drain-write.",
+            )
+        )
+        if doc["kind"] == "WorkerPool":
+            assert "factory.jomcgi.dev/drain-before-scale-down" not in doc[
+                "metadata"
+            ].get("annotations", {})
+
+
+def test_replica_reduction_requires_explicit_idle_cost():
+    docs = _render(["workers.drainBeforeScaleDown=true"], defaults=False)
     for hpa in _hpas(docs):
         namespace = hpa["metadata"]["namespace"]
         pool = hpa["spec"]["scaleTargetRef"]["name"]
