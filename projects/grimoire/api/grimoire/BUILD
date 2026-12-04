@@ -58,3 +58,27 @@ py_test(
         "@pip//pytest",
     ],
 )
+
+py_test(
+    name = "public_test",
+    srcs = [
+        "public_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "visibility_test",
+    srcs = ["visibility_test.py"],
+    data = ["reveal-projections.json"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
