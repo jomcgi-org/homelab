@@ -271,3 +271,8 @@ test("each child keeps the parent section following the list", () => {
     );
   }
 });
+
+test("split refuses nonempty groups that omit a parent item", () => {
+  const parent = "## Done when\n- One\n- Two\n- Three";
+  assert.equal(splitDescriptions(parent, [[1], [3]]), undefined);
+});
