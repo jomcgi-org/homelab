@@ -118,6 +118,7 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
+	moreLabels  bool
 	reopenCount int
 	pr          github.PullRequest
 	body        string
@@ -512,7 +513,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 	reopens := p.reopenCount
 	return &github.PullRequestDetail{
 		HeadMessage: g.branches[p.pr.HeadRef].message, HeadTree: "tree-" + p.pr.HeadSHA,
-		ReopenCount: &reopens, PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
+		LabelsComplete: !p.moreLabels, ReopenCount: &reopens, PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
 	}, nil
@@ -849,7 +850,7 @@ func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
 }
 
 func TestStoppedPRGraceRechecksReservation(t *testing.T) {
-	for _, change := range []string{"head", "hold", "queue"} {
+	for _, change := range []string{"head", "hold", "queue", "more labels"} {
 		t.Run(change, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
@@ -877,6 +878,8 @@ func TestStoppedPRGraceRechecksReservation(t *testing.T) {
 				}
 				changed = true
 				switch change {
+				case "more labels":
+					v.gh.byNumber(1).moreLabels = true
 				case "head":
 					v.gh.push("factory/HL-7", "sha-2", "fix: changed")
 				case "hold":

@@ -498,7 +498,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 				return false, nil
 			}
 			held := b.Review.held(fresh.Labels) != ""
-			if fresh.ReopenCount == nil || d.ReopenCount == nil || *fresh.ReopenCount != *d.ReopenCount {
+			if !fresh.LabelsComplete || fresh.ReopenCount == nil || d.ReopenCount == nil || *fresh.ReopenCount != *d.ReopenCount {
 				return false, nil
 			}
 			if state == "open" && fresh.HeadSHA == d.HeadSHA && fresh.MergeQueueState == "" && !held {
@@ -1152,7 +1152,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err := e.closeCapped(ctx, wi, b); err != nil {
 			return err
 		}
-		if b.StoppedPRGrace > 0 && wi.RecutPR != pr.Number && state == "open" && d.MergeQueueState == "" && b.Review.held(d.Labels) == "" && d.HeadSHA != "" {
+		if b.StoppedPRGrace > 0 && d.LabelsComplete && wi.RecutPR != pr.Number && state == "open" && d.MergeQueueState == "" && b.Review.held(d.Labels) == "" && d.HeadSHA != "" {
 			return e.closeAfterStop(ctx, wi, b, pr, d)
 		}
 		return e.stoppedPR(ctx, wi, b, pr, d)

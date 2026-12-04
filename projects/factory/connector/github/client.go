@@ -146,7 +146,8 @@ type ReviewComment struct {
 
 // PullRequestDetail is a PR's state, reviews and threads.
 type PullRequestDetail struct {
-	ReopenCount *int
+	LabelsComplete bool
+	ReopenCount    *int
 	PullRequest
 	// HeadMessage is the full message of headRefOid, including git trailers.
 	HeadMessage string
@@ -786,7 +787,7 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
       mergeCommit { oid }
       commits(last: 1) { nodes { commit { oid message tree { oid } parents(first: 2) { nodes { oid } } } } }
       mergeQueueEntry { state headCommit { oid } }
-      labels(first: 100) { nodes { name } }
+      labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
       reviews(last: 100) {
         nodes { id state body submittedAt author { login } commit { oid } }
       }
@@ -875,6 +876,9 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 					} `json:"nodes"`
 				} `json:"commits"`
 				Labels struct {
+					PageInfo struct {
+						HasNextPage *bool `json:"hasNextPage"`
+					} `json:"pageInfo"`
 					Nodes []struct {
 						Name string `json:"name"`
 					} `json:"nodes"`
@@ -914,6 +918,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 		Number: p.Number, NodeID: p.ID, URL: p.URL, State: strings.ToLower(p.State), Merged: p.Merged,
 		HeadRepo: p.HeadRepository.NameWithOwner, Draft: p.IsDraft, Title: p.Title, Body: p.Body, HeadSHA: p.HeadRefOid, HeadRef: p.HeadRefName, BaseRef: p.BaseRefName, BaseSHA: p.BaseRefOid,
 	}}
+	d.LabelsComplete = p.Labels.PageInfo.HasNextPage != nil && !*p.Labels.PageInfo.HasNextPage
 	d.ReopenCount = p.ReopenEvents.TotalCount
 	d.Mergeable = p.Mergeable
 	if p.Author != nil {
