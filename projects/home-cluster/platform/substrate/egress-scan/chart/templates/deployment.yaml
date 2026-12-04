@@ -80,9 +80,12 @@ spec:
             grpc:
               port: 8080
             periodSeconds: 2
+          # CPU: the 7-day peak of the 5-minute rate (146m to 2026-12-04;
+          # p95 9m), not the p95: the scanner is on the deny path and its
+          # detector deadlines fail closed under contention (HOME-1653).
           resources:
             requests:
-              cpu: 500m
+              cpu: 150m
               memory: 64Mi
             limits:
               memory: 256Mi

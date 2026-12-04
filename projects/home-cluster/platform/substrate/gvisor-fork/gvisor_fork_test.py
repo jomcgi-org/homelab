@@ -496,12 +496,11 @@ def test_kvm_pool_runs_the_fork_worker_image_by_digest() -> None:
 
 def test_kvm_pool_requests_640mi_and_limits_for_a_seed_and_8_children() -> None:
     resources = _pool()["spec"]["template"]["resources"]
-    # A scheduling reservation of 640Mi and 4 CPU (egress-scan/ARCHITECTURE.md,
-    # "Capacity"). Memory: the pod's measured peak is 592 MiB over 9 h. CPU: the
-    # gate allows 4 scans in flight, one CPU each, and a smaller CPU request
-    # gives them a fraction of a core's shares under contention. On 2026-11-24
-    # node-1 had 3589Mi left to request, node-3 2969Mi, node-2 2109Mi.
-    assert resources["requests"] == {"cpu": "4", "memory": "640Mi"}
+    # A scheduling reservation of 640Mi and 100m CPU (egress-scan/ARCHITECTURE.md,
+    # "Capacity"). Memory: the pod's measured peak is 592 MiB over 9 h. CPU:
+    # the 7-day p95 with a floor; the scan engine that needed 4 cores of shares
+    # is gone, and the pool used under 20m at peak to 2026-12-04 (HOME-1653).
+    assert resources["requests"] == {"cpu": "100m", "memory": "640Mi"}
     # The seed (1000m, 512 MiB cap) and 8 children (1000m, 128 MiB + 16 MiB of
     # overhead each) are booked against the limits.
     assert resources["limits"] == {"cpu": "9", "memory": "2Gi"}
@@ -509,7 +508,7 @@ def test_kvm_pool_requests_640mi_and_limits_for_a_seed_and_8_children() -> None:
     mem_mi = int(resources["limits"]["memory"].removesuffix("Gi")) * 1024
     assert cpu_m >= 1000 + 8 * 1000
     assert mem_mi >= 512 + 8 * (128 + 16)
-    assert int(resources["requests"]["cpu"]) * 1000 <= cpu_m
+    assert int(resources["requests"]["cpu"].removesuffix("m")) <= cpu_m
     assert "ate.dev/kvm" not in resources["limits"]  # the controller adds it
     assert _pool()["spec"]["template"]["serviceAccountName"] == "fork-worker"
 

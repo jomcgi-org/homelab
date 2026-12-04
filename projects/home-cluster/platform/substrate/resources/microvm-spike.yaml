@@ -91,5 +91,6 @@ spec:
         cpu: "1"
         memory: 1Gi
       requests:
-        cpu: 250m
+        # The 7-day p95 with a floor: about 1m to 2026-12-04 (HOME-1653).
+        cpu: 50m
         memory: 256Mi
