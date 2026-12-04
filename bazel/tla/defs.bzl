@@ -65,6 +65,8 @@ def tlc_test(
     )
 
     tags = kwargs.pop("tags", [])
+    spec_label = native.package_relative_label(spec)
+    spec_path = "/".join([part for part in [spec_label.package, spec_label.name] if part])
     checker = "@everystate_linux_amd64//:everystate"
     sh_test(
         name = name + "_everystate",
@@ -78,7 +80,10 @@ def tlc_test(
             invariant or "-",
             str(stop_after),
         ] + ["$(rootpath %s)" % m for m in modules],
-        tags = tags + ["tla-daily" if "manual" in tags else "tla-hourly"],
+        tags = tags + [
+            "tla-daily" if "manual" in tags else "tla-hourly",
+            "tla-spec=" + spec_path,
+        ],
         data = [checker, spec, cfg] + modules,
         **kwargs
     )

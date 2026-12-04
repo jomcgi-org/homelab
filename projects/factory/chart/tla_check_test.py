@@ -52,7 +52,9 @@ def test_failed_checker_metrics_and_trace(tmp_path, monkeypatch):
     run = check["run"]
     sent = []
     requests = []
-    monkeypatch.setitem(run.__globals__, "output", lambda *args: target)
+    monkeypatch.setitem(
+        run.__globals__, "discover", lambda mode: [(target, "spec/writer.tla")]
+    )
     monkeypatch.setitem(run.__globals__, "report", lambda *args: sent.append(args[1:]))
     monkeypatch.setitem(
         run.__globals__,
@@ -78,7 +80,7 @@ def test_failed_checker_metrics_and_trace(tmp_path, monkeypatch):
     result = json.loads(json.dumps(result))
     assert check["publish"](result, "hourly", checkpoint) == 1
     [(key, body)] = sent
-    assert key == "invariant://spec:writer:Safe"
+    assert key == "invariant:spec/writer.tla:Safe"
     assert "git checkout abc && bazel test" in body and json.dumps(verdict) in body
     assert requests[0].data.decode().splitlines() == [
         'factory_tla_commit_info{commit="abc"} 1',
@@ -132,7 +134,11 @@ echo '{"status":"ok","mode":"simulate","traces":7,"distinct":-1,"queue":-1,"gene
     run = check["run"]
     metrics = []
     monkeypatch.setattr(subprocess, "run", bazel)
-    monkeypatch.setitem(run.__globals__, "output", lambda *args: "//spec:writer")
+    monkeypatch.setitem(
+        run.__globals__,
+        "discover",
+        lambda mode: [("//spec:writer", "spec/writer.tla")],
+    )
     monkeypatch.setitem(
         run.__globals__,
         "urlopen",
@@ -193,7 +199,7 @@ def test_interrupted_report_continues(tmp_path, monkeypatch):
     assert not checkpoint.exists()
 
 
-def test_interrupted_peak_is_a_lower_bound(tmp_path, monkeypatch):
+def test_interrupted_metrics_include_observed_peak(tmp_path, monkeypatch):
     from contextlib import nullcontext
 
     publish = check["publish"]
@@ -206,8 +212,14 @@ def test_interrupted_peak_is_a_lower_bound(tmp_path, monkeypatch):
         lambda req, timeout: nullcontext(metrics.append(req.data.decode())),
     )
     monkeypatch.setenv("METRICS_URL", "http://metrics")
-    # The record the checker saves before it signals readiness.
-    result = check["STOPPED"]
+    # The record the checker saves before it clones or queries.
+    result = dict(
+        commit=None,
+        states=0,
+        peak=123,
+        interrupted=True,
+        failures=[("incomplete:checker", "Checker stopped before it ran a target.")],
+    )
     checkpoint = tmp_path / "hourly"
     assert publish(result, "hourly", checkpoint) == 1
     assert sent == ["incomplete:checker"]
@@ -216,7 +228,7 @@ def test_interrupted_peak_is_a_lower_bound(tmp_path, monkeypatch):
         "factory_tla_states 0",
         "factory_tla_failures 1",
         "factory_tla_interrupted 1",
-        "factory_tla_memory_peak_lower_bound_bytes 0",
+        "factory_tla_memory_peak_bytes 123",
     ]
     assert not checkpoint.exists()
 
@@ -225,7 +237,13 @@ def test_interruption_preserves_active_target(tmp_path, monkeypatch):
     import pytest
 
     run = check["run"]
-    monkeypatch.setitem(run.__globals__, "output", lambda *args: "//spec:active")
+    monkeypatch.setitem(
+        run.__globals__,
+        "output",
+        lambda *args: (
+            '<query><rule name="//spec:active"><list name="tags"><string value="tla-spec=spec/writer.tla"/></list></rule></query>'
+        ),
+    )
     peak = tmp_path / "peak"
     peak.write_text("42")
     monkeypatch.setitem(run.__globals__, "Path", lambda *args: peak)
@@ -240,55 +258,13 @@ def test_interruption_preserves_active_target(tmp_path, monkeypatch):
         run("abc", "hourly", checkpoint, saved.append)
     [result] = saved
     [(key, replay)] = result["failures"]
-    assert result["interrupted"] and key == "incomplete://spec:active"
+    assert result["interrupted"] and key == "incomplete:spec/writer.tla"
     assert "git checkout abc && bazel test" in replay
     assert not checkpoint.exists()
-
-
-def test_interrupted_fingerprint_uses_the_spec_path(monkeypatch):
-    run = check["run"]
-    rule = """sh_test(
-  name = "writer_everystate",
-  args = ["$(rootpath @everystate_linux_amd64//:everystate)", "$(rootpath //projects/factory/connector/specs:work_item_writer.tla)", "$(rootpath //projects/factory/connector/specs:work_item_writer.cfg)"],
-)"""
-    monkeypatch.setitem(run.__globals__, "output", lambda *args: rule)
-    target = "//projects/factory/connector/specs:writer_everystate"
-    path = "projects/factory/connector/specs/work_item_writer.tla"
-    assert check["spec_of"](target) == path
-    # BUILD files usually name the spec relative to the package.
-    rule = rule.replace(
-        "//projects/factory/connector/specs:work_item_writer", "work_item_writer"
-    )
-    assert check["spec_of"](target) == path
-
-
-def test_clean_mutant_is_its_own_fingerprint(tmp_path, monkeypatch):
-    import json
     from types import SimpleNamespace
 
-    monkeypatch.chdir(tmp_path)
-    target = "//spec:writer_bug_late_send_everystate"
-    folder = (
-        tmp_path / "bazel-testlogs/spec/writer_bug_late_send_everystate/test.outputs"
-    )
-    folder.mkdir(parents=True)
-    (folder / "writer_bug_late_send.json").write_text(
-        json.dumps({"status": "ok", "queue": 0, "distinct": 9})
-    )
-    (folder / "spec.txt").write_text("spec/writer.tla\n")
-    run = check["run"]
-    monkeypatch.setitem(run.__globals__, "output", lambda *args: target)
-    monkeypatch.setattr(
-        run.__globals__["subprocess"],
-        "run",
-        lambda args, **kwargs: SimpleNamespace(returncode=3),
-    )
-    peak = tmp_path / "peak"
-    peak.write_text("1")
     monkeypatch.setitem(
-        run.__globals__,
-        "Path",
-        lambda *args: peak if args == ("/sys/fs/cgroup/memory.peak",) else Path(*args),
+        run.__globals__, "command", lambda args: SimpleNamespace(returncode=3)
     )
-    [(key, _)] = run("abc", "hourly", tmp_path / "checkpoint")["failures"]
-    assert key == "mutant:spec/writer.tla:writer_bug_late_send"
+    returned = run("def", "hourly", checkpoint)
+    assert returned["failures"][0][0] == key

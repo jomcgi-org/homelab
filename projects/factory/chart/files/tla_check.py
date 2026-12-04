@@ -5,26 +5,17 @@ from itertools import product
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
+import xml.etree.ElementTree as ET
 from urllib.request import Request, urlopen
 
 PROJECT = "/projects/HOME"
 REPO = "https://github.com/jomcgi-org/homelab.git"
 BAZEL = ["bazel", "--batch", "--output_user_root=/tmp/bazel"]
-
-
-# The result of a checker that stopped before it ran a target.
-STOPPED = {
-    "commit": None,
-    "failures": [("incomplete:checker", "Checker stopped before it ran a target.")],
-    "states": 0,
-    "peak": 0,
-    "interrupted": True,
-}
 
 
 def command(args, **kwargs):
@@ -68,23 +59,30 @@ def report(plan, fingerprint, body):
     )
 
 
-def spec_of(target):
-    """Return the spec path that everystate.sh writes to spec.txt."""
-    rule = output(*BAZEL, "query", "--output=build", target)
-    found = re.search(r'args = \[\s*"[^"]*",\s*"\$\(rootpath ([^)]+)\)"', rule)
-    if not found or not target.startswith("//"):
-        return target
-    label = found.group(1)
-    if label.startswith("//"):
-        return label[2:].replace(":", "/")
-    package = target[2:].split(":")[0]
-    return f"{package}/{label.lstrip(':')}"
+def discover(mode):
+    rules = ET.fromstring(
+        output(*BAZEL, "query", "--output=xml", f'attr(tags, "tla-{mode}", //...)')
+    )
+    targets = []
+    for rule in rules.findall("rule"):
+        tags = rule.findall("list[@name='tags']/string")
+        [spec] = [
+            tag.attrib["value"].split("=", 1)[1]
+            for tag in tags
+            if tag.attrib["value"].startswith("tla-spec=")
+        ]
+        targets.append((rule.attrib["name"], spec))
+    return targets
+
+
+def peak_bytes():
+    return int(Path("/sys/fs/cgroup/memory.peak").read_text())
 
 
 def run(commit, mode, checkpoint, progress=None):
     if mode == "hourly" and checkpoint.exists() and checkpoint.read_text() == commit:
         return None
-    targets = output(*BAZEL, "query", f'attr(tags, "tla-{mode}", //...)').splitlines()
+    targets = discover(mode)
     if not targets:
         raise ValueError(f"No tla-{mode} targets")
     failures = []
@@ -92,7 +90,7 @@ def run(commit, mode, checkpoint, progress=None):
     bounds = [None]
     if mode == "daily":
         bounds.append(os.environ["DAILY_SEEDS"])
-    for target, bound in product(targets, bounds):
+    for (target, spec), bound in product(targets, bounds):
         args = ["test", "--nocache_test_results", "--nozip_undeclared_test_outputs"]
         if bound is not None:
             args.append("--test_env=TLA_SIMULATE_SEEDS=" + bound)
@@ -104,12 +102,12 @@ def run(commit, mode, checkpoint, progress=None):
                 "failures": [
                     *failures,
                     (
-                        f"incomplete:{spec_of(target)}",
+                        f"incomplete:{spec}",
                         f"Checker interrupted. Replay: git checkout {commit} && {replay}",
                     ),
                 ],
                 "states": states,
-                "peak": int(Path("/sys/fs/cgroup/memory.peak").read_text()),
+                "peak": peak_bytes(),
                 "interrupted": True,
             }
             progress(interrupted)
@@ -127,8 +125,6 @@ def run(commit, mode, checkpoint, progress=None):
         count = "generated" if result.get("mode") == "simulate" else "distinct"
         states += result.get(count, 0)
         if rc or not result:
-            spec_path = folder / "spec.txt"
-            spec = spec_path.read_text().strip() if spec_path.exists() else target
             fingerprint = f"incomplete:{spec}"
             if (
                 result.get("status") == "invariant"
@@ -136,14 +132,10 @@ def run(commit, mode, checkpoint, progress=None):
                 and result.get("trace")
             ):
                 fingerprint = f"invariant:{spec}:{result['name']}"
-            elif rc and result.get("status") == "ok" and result.get("queue") == 0:
-                # A complete clean check failed its test: a mutant that must
-                # violate an invariant no longer does.
-                fingerprint = f"mutant:{spec}:{files[0].stem}"
             replay = shlex.join(["bazel", *args])
             body = f"Commit {commit}\n\nReplay: git checkout {commit} && {replay}\n\n{json.dumps(result)}"
             failures.append((fingerprint, body))
-    peak = int(Path("/sys/fs/cgroup/memory.peak").read_text())
+    peak = peak_bytes()
     return {"commit": commit, "failures": failures, "states": states, "peak": peak}
 
 
@@ -165,10 +157,7 @@ def publish(result, mode, checkpoint):
         f"factory_tla_failures {len(failures)}",
         f"factory_tla_interrupted {int(interrupted)}",
     ]
-    # An interrupted run sampled its peak before the target that stopped it,
-    # so that sample is only a lower bound.
-    peak = "memory_peak_lower_bound_bytes" if interrupted else "memory_peak_bytes"
-    lines.append(f"factory_tla_{peak} {result['peak']}")
+    lines.append(f"factory_tla_memory_peak_bytes {result['peak']}")
     metrics = "\n".join(lines) + "\n"
     url = (
         os.environ["METRICS_URL"].rstrip("/") + "/metrics/job/factory-tla/mode/" + mode
@@ -203,9 +192,31 @@ def main(role, mode):
     if role == "check":
         guard = activity.open("w")
         fcntl.flock(guard, fcntl.LOCK_EX)
-        # Until a target starts, a stopped checker is still a failure.
-        save(STOPPED)
+        save(
+            {
+                "commit": None,
+                "failures": [
+                    (
+                        "incomplete:checker",
+                        "Checker stopped before it ran a target.",
+                    )
+                ],
+                "states": 0,
+                "peak": peak_bytes(),
+                "interrupted": True,
+            }
+        )
         ready.touch()
+        peak_path = result_path.with_suffix(".peak")
+
+        def sample():
+            while True:
+                tmp = peak_path.with_suffix(".sample")
+                tmp.write_text(str(peak_bytes()))
+                tmp.replace(peak_path)
+                time.sleep(0.25)
+
+        threading.Thread(target=sample, daemon=True).start()
         lock = os.open("/state", os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -231,12 +242,21 @@ def main(role, mode):
         fcntl.flock(guard, fcntl.LOCK_SH)
     with Path("/state/lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            stream = os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW))
-        except FileNotFoundError:
-            return publish(STOPPED, mode, checkpoint)
-        with stream:
-            return publish(json.load(stream), mode, checkpoint)
+        if not result_path.exists():
+            raise RuntimeError("Checker result missing after readiness")
+        with os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+            result = json.load(stream)
+        if result and result.get("interrupted"):
+            try:
+                with os.fdopen(
+                    os.open(
+                        result_path.with_suffix(".peak"), os.O_RDONLY | os.O_NOFOLLOW
+                    )
+                ) as sample:
+                    result["peak"] = max(result["peak"], int(sample.read()))
+            except FileNotFoundError:
+                pass
+        return publish(result, mode, checkpoint)
 
 
 if __name__ == "__main__":
