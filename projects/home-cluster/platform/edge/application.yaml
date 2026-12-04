@@ -16,6 +16,10 @@ spec:
     path: projects/home-cluster/platform/edge/chart
     helm:
       releaseName: edge
+      # Preserve the webhook route rendered by edge before the chart opt-in.
+      valuesObject:
+        githubHooks:
+          enabled: true
   destination:
     server: https://kubernetes.default.svc
     namespace: edge
