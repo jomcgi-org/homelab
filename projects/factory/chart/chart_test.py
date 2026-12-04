@@ -4405,9 +4405,9 @@ def test_the_reviewer_pool_prefers_agent_nodes() -> None:
         "preferredDuringSchedulingIgnoredDuringExecution": [
             {
                 "weight": 100,
-                "preference": _AGENT_AFFINITY["requiredDuringSchedulingIgnoredDuringExecution"][
-                    "nodeSelectorTerms"
-                ][0],
+                "preference": _AGENT_AFFINITY[
+                    "requiredDuringSchedulingIgnoredDuringExecution"
+                ]["nodeSelectorTerms"][0],
             }
         ]
     }
