@@ -46,6 +46,7 @@ Secrets (factory-buckets, factory-db-secrets) create it either way.
   "transaction.ts" "/app/packages/db/src/factory-transaction.ts"
   "deferred.ts" "/app/apps/api/src/factory-deferred.ts"
   "factory.ts" "/app/apps/api/src/factory.ts"
+  "reader.ts" "/app/apps/api/src/factory-reader.ts"
   "index.ts" "/app/apps/api/src/factory-index.ts"
 }}
 {{- range $file, $_ := $mounts }}
@@ -123,7 +124,12 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.itsaplanKeep" . | nindent 4 }}
 type: Opaque
-{{- range (include "factory.itsaplanAgents" . | fromJsonArray) }}
+{{- $keyOwners := include "factory.itsaplanAgents" . | fromJsonArray }}
+{{- if not (include "factory.trackerReader" .) }}
+{{- /* Keep the original reader key declared across disable and re-enable. */}}
+{{- $keyOwners = append $keyOwners (dict "username" "homelab-codex-reader") }}
+{{- end }}
+{{- range $keyOwners }}
 ---
 # The external agent {{ .username }}'s API key, written by the bootstrap Job.
 apiVersion: v1
@@ -273,6 +279,10 @@ spec:
                 name: {{ $name }}
           env:
             {{- include "factory.itsaplanSecretEnv" . | nindent 12 }}
+            {{- if include "factory.trackerReader" . }}
+            - name: FACTORY_TRACKER_READER
+              value: "1"
+            {{- end }}
             {{- if .Values.connector.enabled }}
             - name: FACTORY_RUN_PHASE_URL
               value: {{ printf "http://factory-connector-status.%s.svc:8085/run-phases" .Values.broker.namespace | quote }}

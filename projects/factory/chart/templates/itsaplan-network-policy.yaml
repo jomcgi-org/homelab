@@ -49,6 +49,11 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: factory-tla
         {{- end }}
+        {{- if include "factory.trackerReader" . }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-egress
+        {{- end }}
         {{- if .Values.semgrepSync.enabled }}
         - matchLabels:
             app.kubernetes.io/name: factory-semgrep-sync

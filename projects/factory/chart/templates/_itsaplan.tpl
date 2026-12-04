@@ -30,6 +30,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- define "factory.itsaplanAgents" -}}
 {{- $agents := .Values.itsaplan.bootstrap.agents | default list -}}
 {{- range $agents -}}
+{{- if eq (lower .username) "homelab-codex-reader" -}}
+{{- fail "homelab-codex-reader is reserved for the coder tracker binding" -}}
+{{- end -}}
 {{- if eq (lower .username) "homelab-planner" -}}
 {{- fail "homelab-planner is reserved for scheduled planning" -}}
 {{- end -}}
@@ -51,6 +54,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if and .readOnly (or .triggerOnAssign .triggerOnMention) -}}
 {{- fail (printf "itsaplan.bootstrap.agents: readOnly agent %s cannot have triggers" .username) -}}
 {{- end -}}
+{{- end -}}
+{{- if include "factory.trackerReader" . -}}
+{{- $agents = append $agents (dict "username" "homelab-codex-reader" "name" "Homelab coder reader" "readOnly" true "triggerOnAssign" false "triggerOnMention" false) -}}
 {{- end -}}
 {{- if .Values.reviewer.enabled -}}
 {{- $agents = append $agents (dict "username" "factory-reviewer" "name" "Factory reviewer" "triggerOnAssign" false "triggerOnMention" false "readOnly" true) -}}
@@ -218,3 +224,17 @@ true
 true
 {{- end }}
 {{- end }}
+
+{{/* The tracker key belongs exclusively to the HOME coder and its private MCP route. */}}
+{{- define "factory.trackerReader" -}}
+{{- range $r := .Values.repositories -}}
+{{- range $r.mcpServers -}}
+{{- if and (or (eq .name "tracker") (eq .secret "homelab-codex-reader")) (or (not (hasKey . "enabled")) .enabled) -}}
+{{- if not (and $.Values.itsaplan.enabled (eq $.Values.itsaplan.bootstrap.project.key "HOME") (eq $r.namespace "factory-r-homelab") (eq $r.owner "jomcgi-org") (eq $r.repo "homelab") (eq .name "tracker") (eq .secret "homelab-codex-reader") (deepEqual .tools (list "get_issue" "list_issue_activity"))) -}}
+{{- fail "tracker requires the HOME coder, private tracker endpoint and read-only tools" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

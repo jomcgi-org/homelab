@@ -89,14 +89,14 @@ def request(method, url, body=None, headers=None, ctx=None):
 # Kubernetes
 
 
-def secret_path(name):
-    return f"{K8S}/api/v1/namespaces/{NAMESPACE}/secrets/{name}"
+def secret_path(name, namespace=NAMESPACE):
+    return f"{K8S}/api/v1/namespaces/{namespace}/secrets/{name}"
 
 
-def k8s(method, name, body=None):
+def k8s(method, name, body=None, namespace=NAMESPACE):
     _, _, secret = request(
         method,
-        secret_path(name),
+        secret_path(name, namespace),
         body,
         {"Authorization": f"Bearer {K8S_TOKEN}"},
         K8S_CTX,
@@ -840,6 +840,13 @@ def ensure_agents(session, team_id, project_id):
                 "url": API,
             },
         )
+        if username == "homelab-codex-reader":
+            namespace = "factory-r-homelab"
+            secret = k8s("GET", username, namespace=namespace)
+            token = base64.b64encode(f"Bearer {key}".encode()).decode()
+            if secret.get("data") != {"token": token}:
+                secret["data"] = {"token": token}
+                k8s("PUT", username, secret, namespace=namespace)
         if username == coordinator:
             ensure_coordinator_permissions(session, team_id, agent, key)
         ready[username] = agent

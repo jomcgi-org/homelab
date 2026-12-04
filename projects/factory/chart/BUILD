@@ -20,6 +20,7 @@ filegroup(
         "files/itsaplan/client.ts",
         "files/itsaplan/deferred.ts",
         "files/itsaplan/factory.ts",
+        "files/itsaplan/reader.ts",
         "files/itsaplan/transaction.ts",
     ],
     visibility = ["//projects/factory:__subpackages__"],
