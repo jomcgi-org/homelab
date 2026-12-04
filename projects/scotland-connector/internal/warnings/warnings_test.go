@@ -111,7 +111,7 @@ func TestFreshnessCoverageAndOriginalWords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := empty(now)
 			tc.change(s)
-			v, why := Apply(s, "gr", now, now, now.Add(3*time.Hour), verdict.Go, "weather")
+			v, why, _ := Apply(s, "gr", now, now, now.Add(3*time.Hour), verdict.Go, "weather")
 			if v != tc.want {
 				t.Fatal(v, why)
 			}
@@ -119,7 +119,7 @@ func TestFreshnessCoverageAndOriginalWords(t *testing.T) {
 				t.Fatal(why)
 			}
 			for _, original := range []verdict.Verdict{verdict.No, verdict.Unknown} {
-				v, _ = Apply(s, "gr", now, now, now.Add(time.Hour), original, "bad")
+				v, _, _ = Apply(s, "gr", now, now, now.Add(time.Hour), original, "bad")
 				if v != original && !(original == verdict.Unknown && v == verdict.No) {
 					t.Fatal("upgraded", v)
 				}
@@ -129,8 +129,8 @@ func TestFreshnessCoverageAndOriginalWords(t *testing.T) {
 	s := empty(now)
 	i := synthetic("Amber", "1200 Sat 24 Oct", "2100 Sat 24 Oct")
 	s.Regions[2].Items = []Item{i, i}
-	_, why := Apply(s, "gr", now, now, now.Add(time.Hour), verdict.Go, "")
-	v, outside := Apply(s, "os", now, now, now.Add(time.Hour), verdict.Go, "")
+	_, why, _ := Apply(s, "gr", now, now, now.Add(time.Hour), verdict.Go, "")
+	v, outside, _ := Apply(s, "os", now, now, now.Add(time.Hour), verdict.Go, "")
 	if v != verdict.Go || strings.Contains(outside, i.Title) {
 		t.Fatal(v, outside)
 	}
@@ -148,11 +148,11 @@ func TestValidityWithdrawalAndDST(t *testing.T) {
 	if !ok || m.From != stamp("2026-10-24T22:00:00Z") || m.Until != stamp("2026-10-25T04:00:00Z") {
 		t.Fatal(m, ok)
 	}
-	v, _ := Apply(s, "gr", now, stamp("2026-10-25T00:00:00Z"), stamp("2026-10-25T02:00:00Z"), verdict.Go, "")
+	v, _, _ := Apply(s, "gr", now, stamp("2026-10-25T00:00:00Z"), stamp("2026-10-25T02:00:00Z"), verdict.Go, "")
 	if v != verdict.Marginal {
 		t.Fatal(v)
 	}
-	v, why := Apply(s, "gr", now, stamp("2026-10-25T04:00:00Z"), stamp("2026-10-25T05:00:00Z"), verdict.Go, "")
+	v, why, _ := Apply(s, "gr", now, stamp("2026-10-25T04:00:00Z"), stamp("2026-10-25T05:00:00Z"), verdict.Go, "")
 	if v != verdict.Go || strings.Contains(why, i.Description) {
 		t.Fatal(v, why)
 	}
@@ -162,12 +162,12 @@ func TestValidityWithdrawalAndDST(t *testing.T) {
 	for j := range s.Regions {
 		s.Regions[j].CheckedAt = later
 	}
-	v, why = Apply(s, "gr", later, now, later, verdict.Go, "")
+	v, why, _ = Apply(s, "gr", later, now, later, verdict.Go, "")
 	if v != verdict.Go || strings.Contains(why, i.Description) {
 		t.Fatal(v, why)
 	}
 	s.Regions[2].Items = nil
-	v, _ = Apply(s, "gr", later, later, later.Add(time.Hour), verdict.Go, "")
+	v, _, _ = Apply(s, "gr", later, later, later.Add(time.Hour), verdict.Go, "")
 	if v != verdict.Go {
 		t.Fatal("withdrawal", v)
 	}
@@ -205,7 +205,7 @@ func TestWarningExplanationBoundFailsClosedWithoutTruncatingWords(t *testing.T) 
 		next.Link += fmt.Sprintf("&duplicate=%d", n)
 		s.Regions[2].Items = append(s.Regions[2].Items, next)
 	}
-	v, why := Apply(s, "gr", now, now, now.Add(time.Hour), verdict.Go, "")
+	v, why, _ := Apply(s, "gr", now, now, now.Add(time.Hour), verdict.Go, "")
 	if v != verdict.Unknown || len(why) > MaxExplanationBytes || !strings.Contains(why, OfficialURL) || strings.Contains(why, i.Title) {
 		t.Fatal(v, len(why), why)
 	}
