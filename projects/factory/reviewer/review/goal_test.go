@@ -1257,12 +1257,18 @@ func TestNoCountableListFindings(t *testing.T) {
 	}
 }
 
-func TestZeroCountRequiresEmptyAnswer(t *testing.T) {
-	for _, description := range []string{"Requirements\nRequired behavior.", "<h2>Done when</h2>\n- Required behavior", "Done when\n- Required behavior\n```mermaid\nexample\n```"} {
+func TestZeroCountUsesOverallVerdict(t *testing.T) {
+	for _, description := range []string{"", "Requirements\nRequired behavior.", "<h2>Done when</h2>\n- Required behavior", "Done when\n- Required behavior\n```mermaid\nexample\n```"} {
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
 		reply := goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
-		if _, err := parseIssueGoal(reply, in); err == nil {
-			t.Errorf("accepted numbered verdict for %q", description)
+		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || len(a.Criteria) != 0 {
+			t.Errorf("lost overall verdict for %q: %+v, %v", description, a, err)
+		}
+		g := &GoalCheck{Overall: goalMet}
+		g.setListState(in)
+		wantWithdrawal := description == "" || strings.HasPrefix(description, "Requirements")
+		if got := goalWithdrawn("HOME-1:goal:criterion-1", "HOME-1", g); (got != "") != wantWithdrawal {
+			t.Errorf("withdrawal for %q: %q", description, got)
 		}
 		if _, err := parseIssueGoal(goalReply(`{"criteria":[],"overall":"met"}`), in); err != nil {
 			t.Errorf("rejected overall verdict for %q: %v", description, err)

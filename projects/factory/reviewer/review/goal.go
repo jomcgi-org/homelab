@@ -63,7 +63,7 @@ type goalAnswer struct {
 }
 
 // Bump when a verdict policy change requires a fresh goal assessment.
-const goalPolicy = "prose-overall-v2"
+const goalPolicy = "prose-overall-v3"
 
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
@@ -79,6 +79,7 @@ type GoalCheck struct {
 	Digest          string         `json:"digest"`
 	Criteria        []GoalVerdict  `json:"criteria"`
 	Overall         string         `json:"overall,omitempty"`
+	AmbiguousList   bool           `json:"ambiguousList,omitempty"`
 	NoCountableList bool           `json:"noCountableList,omitempty"`
 	UntrustedIssue  bool           `json:"untrustedIssue,omitempty"`
 	// Counted is the number of criteria the service counted in the issue's
@@ -522,7 +523,7 @@ func goalWithdrawn(id, key string, g *GoalCheck) string {
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil || n < 1 {
 		return ""
 	}
-	if g != nil && g.NoCountableList {
+	if g != nil && g.NoCountableList && !g.AmbiguousList {
 		return "Withdrawn: the trusted issue has no countable criteria list."
 	}
 	if countedCriteria(g) && n > g.Counted {
@@ -553,14 +554,20 @@ func issueCriteria(in *IssueContext) int {
 func parseIssueGoal(reply string, in *IssueContext) (*goalAnswer, error) {
 	a, err := ParseGoal(reply)
 	if err == nil && len(a.Criteria) != 0 && trustedWithoutCriteria(in) {
-		return nil, errors.New("expected an empty criteria array for a trusted zero count")
+		a.Criteria = nil
+		a.followUps = nil
 	}
 	return a, err
 }
 
 func trustedWithoutCriteria(in *IssueContext) bool {
-	return goalKey(in) != "" && in.Issue.Trusted && strings.TrimSpace(in.Issue.Description) != "" &&
+	return goalKey(in) != "" && in.Issue.Trusted &&
 		issueCriteria(in) == 0
+}
+
+func (g *GoalCheck) setListState(in *IssueContext) {
+	g.NoCountableList = trustedWithoutCriteria(in)
+	g.AmbiguousList = g.NoCountableList && !criteria.Absent(in.Issue.Description)
 }
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
@@ -601,7 +608,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 			// So are trusted Arbiter rulings (hold_ruling.go).
 			applyRulings(answer, in.issues)
 			answer.UntrustedIssue = issue == nil || !issue.Trusted || issue.Clipped
-			answer.NoCountableList = trustedWithoutCriteria(in.issues)
+			answer.setListState(in.issues)
 		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {

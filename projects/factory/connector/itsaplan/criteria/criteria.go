@@ -13,6 +13,17 @@ func StartsItem(s string) bool   { return listItem.MatchString(s) }
 func ContainsHTML(s string) bool { return htmlStart.MatchString(s) }
 
 func Parse(description string, ownership bool) []string {
+	items, _ := parse(description, ownership)
+	return items
+}
+
+// Absent reports whether parsing found no heading and encountered no ambiguity.
+func Absent(description string) bool {
+	_, absent := parse(description, false)
+	return absent
+}
+
+func parse(description string, ownership bool) ([]string, bool) {
 	var criteria []string
 	items, state, style := 0, 0, "" // state: 0 before the heading, 1 in the list, 2 after it
 	content := 0                    // the column where the last item's text starts
@@ -23,7 +34,7 @@ func Parse(description string, ownership bool) []string {
 	// diagram, keeps main's rules. A comparison such as "< 200 ms" counts.
 	// Thematic breaks and setext underlines change what nearby lines mean.
 	if htmlStart.MatchString(text) || strings.Contains(text, "```") || strings.Contains(text, "~~~") || ruleLine.MatchString(text) {
-		return nil
+		return nil, false
 	}
 	for raw := range strings.SplitSeq(text, "\n") {
 		line := strings.TrimSpace(raw)
@@ -31,7 +42,7 @@ func Parse(description string, ownership bool) []string {
 		// A line indented four or more is an indented code block, not a heading.
 		if (heading == "done when" || heading == "acceptance criteria") && !strings.HasPrefix(strings.ReplaceAll(raw, "\t", "    "), "    ") {
 			if state != 0 {
-				return nil
+				return nil, false
 			}
 			state = 1
 			continue
@@ -45,7 +56,7 @@ func Parse(description string, ownership bool) []string {
 		case m != nil && state == 1:
 			// The words start after the marker: m[1]+m[2] or m[3].
 			if !strings.ContainsFunc(raw[len(m[1])+len(m[2])+len(m[3]):], func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-				return nil // An item needs words; "* * *" is a thematic break.
+				return nil, false // An item needs words; "* * *" is a thematic break.
 			}
 			// Five or more columns, or a tab, after the marker start an
 			// indented code block in the item, not a task.
@@ -53,46 +64,46 @@ func Parse(description string, ownership bool) []string {
 			gap := raw[width:]
 			spaces := len(gap) - len(strings.TrimLeft(gap, " "))
 			if ownership && (spaces >= 5 || strings.HasPrefix(gap[spaces:], "\t")) {
-				return nil
+				return nil, false
 			}
 			content = width + spaces
 			kind := m[3]
 			if m[1] != "" {
 				if m[1] != strconv.Itoa(items+1) {
-					return nil
+					return nil, false
 				}
 				kind = "n" + m[2]
 			}
 			if (style != "" && style != kind) || items >= Max {
-				return nil
+				return nil, false
 			}
 			style = kind
 			items++
 			criteria = append(criteria, strings.TrimSpace(listPrefix.ReplaceAllString(raw, "")))
 		case marker:
-			return nil
+			return nil, false
 		case raw != strings.TrimLeft(raw, " \t"):
 			if items == 0 {
-				return nil
+				return nil, false
 			}
 			// A continuation indented four or more columns past the item's
 			// text is a code block inside the item.
 			if expanded := strings.ReplaceAll(raw, "\t", "    "); ownership && len(expanded)-len(strings.TrimLeft(expanded, " ")) >= content+4 {
-				return nil
+				return nil, false
 			}
 			criteria[items-1] += " " + line
 		case items > 0:
 			// Unindented prose can continue a Markdown item. Do not transfer
 			// ownership based on a partial item.
 			if ownership {
-				return nil
+				return nil, false
 			}
 			state = 2 // The list ended.
 		default:
-			return nil
+			return nil, false
 		}
 	}
-	return criteria
+	return criteria, state == 0
 }
 
 var (

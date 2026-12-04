@@ -97,10 +97,11 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   counts nothing, as does an issue with an HTML tag start, triple backtick or
   triple tilde: comments, code fences and HTML can hide or fake list items.
   When the service counts zero criteria for a trusted, readable issue, the
-  answer must have an empty criteria array. A numbered answer is invalid and
-  keeps earlier blockers open. The next valid answer reports only the overall
-  finding and withdraws earlier criterion findings
-  for that issue with the note "Withdrawn: the trusted issue has no countable criteria list."
+  service uses only the overall verdict from a valid answer. If the service
+  finds no list heading in readable Markdown, including a blank description,
+  it withdraws earlier criterion findings for that issue with the note
+  "Withdrawn: the trusted issue has no countable criteria list."
+  An ambiguous list or markup that prevents counting keeps those findings open.
   The overall verdict assesses requirements expressed in prose as well.
   Untrusted or unreadable issue text keeps prior goal findings open. History replay withdraws nothing. A restated criterion gets
   a fresh verdict under the same ID. A missing reference or disagreement with
