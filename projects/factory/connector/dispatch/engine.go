@@ -1859,12 +1859,14 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	// ambiguous error, which the read-only reconciliation handles.
 	left := issuedAt.Add(kagent.CoderSendTimeout).Sub(e.cfg.Now())
 	if left <= 0 {
+		e.traceSend(ctx, "SendDeadline", a)
 		e.m.Sends.WithLabelValues(a.Kind, "ambiguous").Inc()
 		e.log.WarnContext(ctx, "send deadline passed before the call; reconciling the original message read-only", "run", r.ID, "message_id", a.MessageID)
 		return nil
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, left)
 	defer cancel()
+	e.traceSend(ctx, "Wire", a)
 	task, err := e.tasks.Send(sendCtx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
 		MessageID: a.MessageID,
 		ContextID: sendContext,
@@ -1879,7 +1881,7 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	switch {
 	case err == nil:
 		e.m.Sends.WithLabelValues(a.Kind, "accepted").Inc()
-		return e.attach(ctx, a, wi, task)
+		return e.attach(ctx, a, wi, task, "HandleReply")
 	case errors.Is(err, kagent.ErrPlacementWait):
 		// invariant: HOME-132-1
 		e.m.Sends.WithLabelValues(a.Kind, "placement_wait").Inc()
@@ -1920,6 +1922,14 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	}
 }
 
+// traceSend scopes the sendQ membership observation to this attempt and epoch.
+func (e *Engine) traceSend(ctx context.Context, action string, a *store.Attempt) {
+	e.log.InfoContext(ctx, "spec_trace", "spec", "work_item_writer", "action", action,
+		"key", fmt.Sprintf("attempt/%d/%d", a.RunID, a.Seq), "epoch", e.w.Epoch,
+		"params", slog.GroupValue(slog.Any("a", []any{a.RunID, a.Seq})),
+		"vars", slog.GroupValue(slog.Bool("inSendQ", false)))
+}
+
 // unresolved only adopts positive evidence of the original message. It
 // never resends: NodeGone deletion may hide an orphan actor, and idle expiry
 // can remove even its initial-message creation receipt. Past TaskLease the
@@ -1928,7 +1938,7 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 func (e *Engine) unresolved(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
 	t, err := e.taskWithMessage(ctx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, a.ContextID, a.MessageID)
 	if err == nil && t != nil {
-		return e.attach(ctx, a, wi, t)
+		return e.attach(ctx, a, wi, t, "Reconcile")
 	}
 	return err
 }
@@ -1941,9 +1951,14 @@ func (e *Engine) holdUncertain(ctx context.Context, r *store.Run, wi *store.Work
 }
 
 // attach records the task holding an attempt's message.
-func (e *Engine) attach(ctx context.Context, a *store.Attempt, wi *store.WorkItem, t *kagent.Task) error {
+func (e *Engine) attach(ctx context.Context, a *store.Attempt, wi *store.WorkItem, t *kagent.Task, action string) error {
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		if err := e.st.InvalidateRecovery(ctx, tx, a.ID); err != nil {
+			return err
+		}
+		// The same UPDATE records a direct reply and a read-only discovery.
+		// Keep its cause transaction-local so a pooled session cannot leak it.
+		if _, err := tx.ExecContext(ctx, `SELECT set_config('factory.attach_action', $1, true)`, action); err != nil {
 			return err
 		}
 		if err := e.st.MarkAccepted(ctx, tx, a.ID, t.ContextID, t.ID); err != nil {
@@ -2594,7 +2609,7 @@ func (e *Engine) stepCancellation(ctx context.Context, c *store.Cancellation) er
 			}
 			return err
 		}
-		if err := e.attach(ctx, a, wi, t); err != nil {
+		if err := e.attach(ctx, a, wi, t, "Reconcile"); err != nil {
 			return err
 		}
 		a.TaskID, a.ContextID = t.ID, t.ContextID

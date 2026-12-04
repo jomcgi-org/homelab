@@ -232,3 +232,51 @@ checker=$(bazel info execution_root)/$(bazel cquery --output=files @everystate_l
 
 [`tla-manifest.toml`](tla-manifest.toml) maps each model action to its Go
 symbol.
+
+### Connector trace observations
+
+The connector migration installs row triggers on `writer`, `run` and
+`delivery_attempt`. A rollback discards the event along with the change.
+`Claim` records admission from claimed into waiting or dispatched.
+`Resume` records waiting to dispatched, and `ConfirmCancel` records the
+canceling run closing. Attempt insertion records `RecordNext`, send admission
+records `Issue`, and a refusal records `HandleReply`. The attach transaction
+identifies an accepted reply as `HandleReply` and a task discovered by a read
+as `Reconcile`. A terminal attempt outside a canceling run records
+`CloseAttempt`. Each writer epoch after the initial epoch records `Takeover`.
+
+A Bosun SQL reader can read a half-open UTC interval with its existing
+`factory_sql` connection. Substitute the desired endpoints.
+
+```sql
+SELECT time, spec, action, key, epoch, params, state, vars
+FROM factory_trace.event
+WHERE time >= '2026-12-01T00:00:00Z' AND time < '2026-12-02T00:00:00Z'
+ORDER BY time, id
+```
+
+The key identifies a run, a run/sequence attempt or the new writer epoch.
+`state` contains observable post-state variables in everystate format.
+Use numeric run IDs as the model's run constants and omit `SYMMETRY
+Symmetry` for replay. The safety checks use model values for symmetry reduction.
+The additional `vars.att` fields project the record at the keyed attempt.
+Everystate 0.4.6 supports partial function observations for scalar keys;
+the model keys `att` by a tuple. Prompt bytes and reply bodies are omitted.
+
+`Wire` records the call to the send client and `SendDeadline` records a
+deadline already elapsed before the call. Read these JSON events with the
+read-only factory `logs` tool on the connector pod, with `grep=spec_trace`
+and a `since` duration. Select the interval by event time. `inSendQ`
+records membership of that attempt in the sending epoch's queue.
+
+The connector cannot observe the instant of remote `Deliver` or `Finish`,
+a network `LoseReply`, reservation `WindowElapse`, process `Crash`, or
+tracker `EditIssue`. A deadline expiring inside the transport can also
+have an ambiguous outcome. Reconciliation records what the connector
+subsequently discovers.
+
+On install the connector migration owner needs the existing dispatch
+schema and reader provisioning function. Reader provisioning also runs
+after logins appear. Reverting the image leaves the table, triggers, rows
+and read grants installed. An older connector does not identify the cause
+of an accepted attempt or emit send-call logs.

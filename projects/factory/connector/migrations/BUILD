@@ -34,3 +34,8 @@ go_test(
         "//projects/factory/connector/internal/pgtest",
     ],
 )
+
+exports_files(
+    ["HOME-1526_spec_trace.sql"],
+    visibility = ["//projects/factory/connector/specs:__pkg__"],
+)

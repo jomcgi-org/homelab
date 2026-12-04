@@ -1,3 +1,4 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
@@ -95,4 +96,22 @@ filegroup(
         "*.tla",
     ]),
     visibility = ["//projects/factory/preflight:__pkg__"],
+)
+
+sh_test(
+    name = "trace_test",
+    size = "small",
+    srcs = ["trace_test.py"],
+    args = ["$(rootpath @everystate_linux_amd64//:everystate)"],
+    data = [
+        "work_item_writer.cfg",
+        "work_item_writer.tla",
+        "writer_trace.jsonl",
+        "//bazel/tla/packs:GoSqlAdvisoryLock.tla",
+        "//projects/factory/connector/dispatch:tla_anchored_srcs",
+        "//projects/factory/connector/internal/reaper:lease.go",
+        "//projects/factory/connector/internal/reaper/specs:trace_inputs",
+        "//projects/factory/connector/migrations:HOME-1526_spec_trace.sql",
+        "@everystate_linux_amd64//:everystate",
+    ],
 )

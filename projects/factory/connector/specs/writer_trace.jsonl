@@ -1,0 +1,4 @@
+{"time":"2026-12-04T07:42:32.949309+00:00","spec":"work_item_writer","action":"Takeover","key":"writer/2","epoch":2,"params":null,"state":{"alive": {"2": true, "...": true}, "epoch": 2},"vars":{}}
+{"time":"2026-12-04T07:42:32.953513+00:00","spec":"work_item_writer","action":"Claim","key":"run/1","epoch":2,"params":{"r": 1},"state":{"epoch": 2, "runState": {"1": "dispatched", "...": true}},"vars":{}}
+{"time":"2026-12-04T07:42:32.959432+00:00","spec":"work_item_writer","action":"RecordNext","key":"attempt/1/1","epoch":2,"params":{"r": 1},"state":{"epoch": 2},"vars":{"att": {"wep": 1, "state": "sending"}}}
+{"time":"2026-12-04T07:42:32.960705+00:00","spec":"work_item_writer","action":"Issue","key":"attempt/1/1","epoch":2,"params":{"a": [1, 1]},"state":{"epoch": 2},"vars":{"att": {"wep": 1, "state": "ambiguous"}}}

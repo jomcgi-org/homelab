@@ -61,3 +61,13 @@ tla_drift_test(
     manifest = "tla-manifest.toml",
     observe = True,
 )
+
+filegroup(
+    name = "trace_inputs",
+    srcs = [
+        "lease_trace.jsonl",
+        "reaper_lease.cfg",
+        "reaper_lease.tla",
+    ],
+    visibility = ["//projects/factory/connector/specs:__pkg__"],
+)

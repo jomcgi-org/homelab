@@ -219,7 +219,7 @@ func (e *Engine) missingTask(ctx context.Context, r *store.Run, wi *store.WorkIt
 	}
 	task, err := e.taskWithMessage(ctx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, a.ContextID, a.MessageID)
 	if err == nil && task != nil {
-		return e.attach(ctx, a, wi, task)
+		return e.attach(ctx, a, wi, task, "Reconcile")
 	}
 	return e.recoverHeld(ctx, r, wi, a, "accepted task missing")
 }

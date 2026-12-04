@@ -57,3 +57,8 @@ go_test(
         "@org_golang_google_protobuf//encoding/protowire",
     ],
 )
+
+exports_files(
+    ["lease.go"],
+    visibility = ["//projects/factory/connector/specs:__pkg__"],
+)

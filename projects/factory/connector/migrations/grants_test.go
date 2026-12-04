@@ -114,3 +114,48 @@ func dsnFor(dsn, database string) string {
 	}
 	return strings.Join(fields, " ")
 }
+
+// A trace reader sees committed transitions in its interval. A retry that
+// writes the same state and a rolled-back transition leave no observations.
+func TestWriterTraceRange(t *testing.T) {
+	dsn := pgtest.NewDB(t)
+	owner, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	_, err = owner.Exec(`
+        INSERT INTO writer (epoch, holder) VALUES (1, 'fixture');
+        INSERT INTO run (id, agent_key, trigger, prompt, system_prompt, attempt, state)
+          VALUES (1, 'fixture', 'fixture', 'private prompt', 'private context', 1, 'claimed');
+        UPDATE run SET state = 'dispatched' WHERE id = 1;
+        UPDATE run SET state = 'dispatched' WHERE id = 1;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := owner.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec("UPDATE writer SET epoch = epoch + 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	reader, err := sql.Open("postgres", strings.Replace(dsn, "user=factory_connector", "user=bosun_reader", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	got := names(t, reader, `SELECT action || ':' || key || ':' || (state->'runState'->>'1')
+        FROM factory_trace.event WHERE time >= now() - interval '1 hour' AND time < now() ORDER BY id`)
+	if len(got) != 1 || got[0] != "Claim:run/1:dispatched" {
+		t.Fatalf("trace = %v", got)
+	}
+	var visible bool
+	if err := owner.QueryRow(`SELECT has_table_privilege('factory_reader', 'factory_trace.event', 'SELECT')`).Scan(&visible); err != nil || visible {
+		t.Fatalf("embargo reader has trace access = %v, err = %v", visible, err)
+	}
+}

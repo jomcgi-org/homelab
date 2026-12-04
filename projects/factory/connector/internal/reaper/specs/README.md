@@ -115,3 +115,23 @@ step it reads `pg_locks` from a third connection and checks
 | `Checkout`, `AcquireFails`, then the release path | `acquireFails`: the test renames `reaper_writer`, so the epoch write fails |
 | `Unlock`, `Close` | `closeLease`: `Lease.Close` |
 | `Discard` | `breakUnlock`, then `closeLease`: the role cannot run `pg_advisory_unlock` |
+
+### Trace events
+
+`lease.go` emits JSON after each observed `Checkout`, `Acquire`,
+`AcquireFails`, `Unlock`, `Close` and `Discard`. The opaque checkout key
+groups one lease lifecycle. In that projection `o1` and `s1` denote its
+owner and session. PostgreSQL supplies the epoch at acquisition. Before
+then the epoch is unknown and the field is null. The state fields describe
+the connector's observed lease and pool operations. The pool's physical
+session reuse across checkouts is unobservable.
+
+Use the read-only factory `logs` tool in the reaper namespace with
+`selector=app.kubernetes.io/name=factory-reaper`, `grep=spec_trace` and
+`since=1h`. Filter by UTC event time and checkout key. Pod log retention,
+the tool's tail limit and its 24-hour lookback bound this history.
+
+`lease_trace.jsonl` records a checkout, acquisition and release against
+PostgreSQL 16 starting at epoch zero. The connector specs' `trace_test`
+feeds the records to `everystate conform` and changes the unlock to an
+illegal close while the lock is held.

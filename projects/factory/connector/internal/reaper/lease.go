@@ -2,10 +2,13 @@ package reaper
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"time"
 )
 
@@ -21,6 +24,38 @@ var ErrNotLeader = errors.New("reaper: lease lost")
 type Lease struct {
 	conn  *sql.Conn
 	Epoch int64
+	key   string
+}
+
+// A key follows one checkout through release. database/sql does not expose
+// the identity of a pooled backend when the try-lock reply is lost.
+var leaseTraceLog = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+
+func (l *Lease) trace(action, state string, leaseEpoch int64, tried bool) {
+	var epoch any
+	if l.Epoch != 0 {
+		epoch = l.Epoch
+	}
+	// The trace key scopes this observation to one checked-out session.
+	// Partial function observations leave the other owners/sessions free.
+	cell := func(key string, value any) map[string]any { return map[string]any{key: value, "...": true} }
+	vars := map[string]any{
+		"connState": cell("s1", state), "leaseEpoch": cell("o1", leaseEpoch),
+		"tried": cell("o1", tried),
+	}
+	if state == "out" {
+		vars["connOwner"] = cell("s1", "o1")
+	} else {
+		vars["connOwner"] = cell("s1", "NoOwner")
+	}
+	if action == "Discard" {
+		vars["lockDepth"] = cell("s1", 0)
+	}
+	if action == "Acquire" {
+		vars["epoch"] = l.Epoch
+	}
+	leaseTraceLog.Info("spec_trace", "spec", "reaper_lease", "action", action,
+		"key", l.key, "epoch", epoch, "params", []string{"o1", "s1"}, "state", vars)
 }
 
 // TryLease takes the reaper lease without waiting. It returns nil when
@@ -30,25 +65,30 @@ func TryLease(ctx context.Context, db *sql.DB) (*Lease, error) {
 	if err != nil {
 		return nil, err
 	}
+	l := &Lease{conn: conn, key: rand.Text()}
+	l.trace("Checkout", "out", 0, false)
 	var ok bool
 	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, leaseKey).Scan(&ok); err != nil {
 		// The answer is lost, so the session can hold the lock.
-		discard(conn)
+		l.discard()
 		return nil, err
 	}
 	if !ok {
 		// Another session holds the lock. This one holds nothing.
-		conn.Close()
+		l.closeConn()
 		return nil, nil
 	}
 	var epoch int64
 	if err := conn.QueryRowContext(ctx, `INSERT INTO reaper_writer (id, epoch) VALUES (1, 1)
 		ON CONFLICT (id) DO UPDATE SET epoch = reaper_writer.epoch + 1, acquired_at = now()
 		RETURNING epoch`).Scan(&epoch); err != nil {
-		release(conn)
+		l.trace("AcquireFails", "out", 0, true)
+		l.release()
 		return nil, err
 	}
-	return &Lease{conn: conn, Epoch: epoch}, nil
+	l.Epoch = epoch
+	l.trace("Acquire", "out", epoch, true)
+	return l, nil
 }
 
 // Close releases the lease.
@@ -56,7 +96,7 @@ func (l *Lease) Close() error {
 	if l == nil || l.conn == nil {
 		return nil
 	}
-	return release(l.conn)
+	return l.release()
 }
 
 // releaseTimeout bounds the unlock statement.
@@ -70,7 +110,8 @@ const releaseTimeout = 5 * time.Second
 // lease (specs/reaper_lease.tla). The unlock does not use the scan's context,
 // because that context can be cancelled when the lease closes. If the unlock
 // does not confirm, the pool drops the session.
-func release(conn *sql.Conn) error {
+func (l *Lease) release() error {
+	conn := l.conn
 	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
 	defer cancel()
 	var unlocked bool
@@ -79,17 +120,28 @@ func release(conn *sql.Conn) error {
 		return err // closed before: the lease was released then
 	}
 	if err != nil || !unlocked {
-		return discard(conn)
+		return l.discard()
 	}
-	return conn.Close()
+	l.trace("Unlock", "out", 0, true)
+	return l.closeConn()
+}
+
+func (l *Lease) closeConn() error {
+	err := l.conn.Close()
+	if err == nil {
+		l.trace("Close", "idle", 0, false)
+	}
+	return err
 }
 
 // discard makes the pool close the session, so PostgreSQL releases every
 // lock that the session holds.
-func discard(conn *sql.Conn) error {
+func (l *Lease) discard() error {
+	conn := l.conn
 	err := conn.Raw(func(any) error { return driver.ErrBadConn })
 	conn.Close() //nolint:errcheck // the connection is done after Raw
 	if errors.Is(err, driver.ErrBadConn) {
+		l.trace("Discard", "closed", 0, false)
 		return nil
 	}
 	return err
