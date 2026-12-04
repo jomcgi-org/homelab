@@ -56,6 +56,11 @@ def _helm(
         "kagent",
         "-f",
         str(_DEPLOY),
+        # The deploy values turn the Workers AI route on (HOME-1458); these
+        # tests start from the chart's default. --set-json, so a test's
+        # --set replaces it.
+        "--set-json",
+        "fable.workersAI=false",
     ]
     args += ["--set", f"fable.enabled={json.dumps(enabled)}"]
     args += ["--set", f"arbiter.enabled={json.dumps(arbiter)}"]

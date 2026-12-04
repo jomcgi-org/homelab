@@ -90,6 +90,14 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         # --set-json, so a test's own --set-json map replaces it.
         "--set-json",
         "connector.plannerAgents=null",
+        # The deploy values give each agent the Workers AI route (HOME-1458);
+        # these tests start from the chart's default egress.
+        "--set-json",
+        'agents.codex.egress=["github-git"]',
+        "--set-json",
+        'agents.planner.egress=["github-git"]',
+        "--set-json",
+        'agents.reviewer.egress=["github-git"]',
         "--set",
         f"planner.enabled={str(planner).lower()}",
     ]
