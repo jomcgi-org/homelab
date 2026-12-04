@@ -76,7 +76,7 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("planner run %s: %w", runs[i].ID, err))
 		}
 	}
-	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.reportTriage, e.digestTriage} {
+	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.digestTriage} {
 		if err := step(ctx); err != nil {
 			if fatal(err) {
 				return err
@@ -679,7 +679,8 @@ type triagePR struct {
 	Number        int
 	Head          string
 	Review        string
-	ReviewSummary string `json:",omitempty"`
+	FindingIDs    []string `json:",omitempty"`
+	ReviewSummary string   `json:",omitempty"`
 	Checks        string
 }
 
@@ -1077,6 +1078,10 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 			for _, c := range checks {
 				if c.Name == check.Name && c.AppID == check.AppID && c.ID > newest {
 					newest = c.ID
+					p.FindingIDs = nil
+					if c.HeadSHA == p.Head && c.Status == "completed" && failedConclusion(c.Conclusion) {
+						p.FindingIDs = github.BlockingIDs(c.Text)
+					}
 					p.Review = c.Conclusion
 					p.ReviewSummary = truncateDescription(c.Summary, triageDescriptionBytes)
 				}

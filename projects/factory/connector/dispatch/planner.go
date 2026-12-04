@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,13 +102,16 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				ops[a.Op]++
 			}
 			e.log.InfoContext(ctx, "triage actions recorded", "run", run, "ops", ops, "dropped", dropped)
-			heads := map[int]string{}
+			prs := map[int]triagePR{}
 			for _, pr := range data.PRs {
-				heads[pr.Number] = pr.Head
+				prs[pr.Number] = pr
 			}
 			for _, c := range triage.Cards {
-				for _, id := range c.Findings {
-					_, err = tx.ExecContext(ctx, `INSERT INTO triage_card(run_id,repository,number,finding,head_sha) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, run, e.binding("homelab").repo(), c.PR, id, heads[c.PR])
+				for _, id := range prs[c.PR].FindingIDs {
+					if !slices.Contains(c.Findings, id) {
+						continue
+					}
+					_, err = tx.ExecContext(ctx, `INSERT INTO triage_card(run_id,repository,number,finding,head_sha) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, run, e.binding("homelab").repo(), c.PR, id, prs[c.PR].Head)
 					if err != nil {
 						return err
 					}

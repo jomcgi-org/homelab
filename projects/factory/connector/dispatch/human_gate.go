@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
@@ -68,6 +70,7 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 	if err != nil {
 		return err
 	}
+	var verified []string
 	state, summary := "Backlog", "The current head is not ready for Joe's human-gate approval."
 	switch {
 	case d.Merged:
@@ -88,6 +91,18 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 		statuses, err := e.gh.Statuses(ctx, b.repo(), d.HeadSHA)
 		if err != nil {
 			return err
+		}
+		if r := b.Review.ReviewerCheck; r != nil && r.AppID != 0 {
+			var latest *github.CheckRun
+			for i := range checks {
+				c := &checks[i]
+				if c.Name == r.Name && c.AppID == r.AppID && c.HeadSHA == d.HeadSHA && (latest == nil || c.ID > latest.ID) {
+					latest = c
+				}
+			}
+			if latest != nil && latest.Status == "completed" && failedConclusion(latest.Conclusion) {
+				verified = github.BlockingIDs(latest.Text)
+			}
 		}
 		if review := humanGateReady(b, d, checks, statuses); review != nil {
 			state = "Todo"
@@ -110,6 +125,9 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 			case latest.HeadSHA != d.HeadSHA || latest.Draft || latest.BaseRef != b.BaseBranch:
 				state, summary = "Backlog", "The current head is not ready for Joe's human-gate approval."
 			}
+			if latest.HeadSHA != d.HeadSHA {
+				verified = nil
+			}
 			d = latest
 		}
 	}
@@ -119,7 +137,7 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 	key := fmt.Sprintf("factory-human-gate/%s/%d", b.repo(), pr.Number)
 	marker := "<!-- " + key + " -->"
 	var findings string
-	if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(finding,', ' ORDER BY finding),'') FROM triage_card WHERE repository=$1 AND number=$2 AND head_sha=$3`, b.repo(), pr.Number, d.HeadSHA).Scan(&findings); err != nil {
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(finding,', ' ORDER BY finding),'') FROM triage_card WHERE repository=$1 AND number=$2 AND head_sha=$3 AND finding=ANY($4)`, b.repo(), pr.Number, d.HeadSHA, pq.Array(verified)).Scan(&findings); err != nil {
 		return err
 	}
 	if h == nil && state != "Todo" && (findings == "" || state != "Backlog") {
@@ -139,7 +157,7 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 	var marked []*itsaplan.Issue
 	needsSearch := h.IssueID != 0 && (h.State == "Done" || h.CreateSends != 1)
 	if h.IssueID == 0 {
-		if marked, err = e.adoptHumanGateIssue(ctx, b, pr, h, key, marker); err != nil || h.IssueID == 0 {
+		if marked, err = e.adoptHumanGateIssue(ctx, b, pr, h, key, marker, findings != ""); err != nil || h.IssueID == 0 {
 			return err
 		}
 	}
@@ -287,7 +305,7 @@ func (e *Engine) gateIssueBody(ctx context.Context, b *Binding, pr *store.PullRe
 
 // adoptHumanGateIssue adopts the earliest marked issue, or creates one when
 // no issue carries the marker. It returns every marked issue it found.
-func (e *Engine) adoptHumanGateIssue(ctx context.Context, b *Binding, pr *store.PullRequest, h *store.HumanGateIssue, key, marker string) ([]*itsaplan.Issue, error) {
+func (e *Engine) adoptHumanGateIssue(ctx context.Context, b *Binding, pr *store.PullRequest, h *store.HumanGateIssue, key, marker string, card bool) ([]*itsaplan.Issue, error) {
 	body, err := e.gateIssueBody(ctx, b, pr, h)
 	if err != nil {
 		return nil, err
@@ -314,7 +332,7 @@ func (e *Engine) adoptHumanGateIssue(ctx context.Context, b *Binding, pr *store.
 		}
 		// Once evidence changed before the first POST, create only when
 		// it is ready again. A started create is still reconciled in any state.
-		if h.State != "Todo" {
+		if h.State != "Todo" && !(card && h.State == "Backlog") {
 			return nil, nil
 		}
 		if err := json.Unmarshal(a.Payload, &body); err != nil {

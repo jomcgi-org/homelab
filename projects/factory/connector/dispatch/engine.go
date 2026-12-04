@@ -524,6 +524,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"planner_runs", e.stepPlannerRuns},
 		{"planner", e.stepPlanner},
 		{"fix_verdicts", e.stepFixVerdicts},
+		{"triage_report", e.reportTriage},
 		{"bosun_requests", e.stepBosunRequests},
 		{"joe_decisions", e.stepJoeDecisions},
 		{"outbox", e.flushOutbox},

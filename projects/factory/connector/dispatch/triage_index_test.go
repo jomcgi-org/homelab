@@ -244,9 +244,21 @@ func TestTriageReportsRefusalsThenObserves(t *testing.T) {
 	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "One", ColumnID: 1, Priority: priority("low")}
 	for i := 0; i < 4; i++ {
 		_, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message)
- VALUES ($1,'smoke','{"PRs":[{"Number":1,"Head":"sha-1"}],"Board":{"HOME-1":{"key":"HOME-1","priority":"low"}}}','{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"low"},"reason":"unchanged"},{"op":"set_priority","target":"HOME-1","args":{"priority":"low"},"reason":"unchanged"},{"op":"rank","target":"HOME","args":{"order":["HOME-1"]},"reason":"first"}],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate"],"recommendation":"Review"}]}')`, fmt.Sprint(i))
+ VALUES ($1,'smoke','{"PRs":[{"Number":1,"Head":"sha-1","FindingIDs":["connector:gate"]}],"Board":{"HOME-1":{"key":"HOME-1","priority":"low"}}}','{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"low"},"reason":"unchanged"},{"op":"set_priority","target":"HOME-1","args":{"priority":"low"},"reason":"unchanged"},{"op":"rank","target":"HOME","args":{"order":["HOME-1"]},"reason":"first"}],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate"],"recommendation":"Review"}]}')`, fmt.Sprint(i))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if i == 2 {
+			notify := v.e.NotifyTriageRun
+			v.e.NotifyTriageRun = nil
+			for range 3 {
+				v.tick(v.e)
+			}
+			var held bool
+			if err := v.st.DB.QueryRow("SELECT triage_observe FROM planner_schedule WHERE name='smoke'").Scan(&held); err != nil || held {
+				t.Fatalf("disabled sink, held=%v err=%v", held, err)
+			}
+			v.e.NotifyTriageRun = notify
 		}
 		for range 3 {
 			v.tick(v.e)

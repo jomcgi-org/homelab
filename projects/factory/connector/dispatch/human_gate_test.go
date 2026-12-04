@@ -2,6 +2,7 @@ package dispatch_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -981,12 +982,16 @@ func TestHumanGateSkipsWorkItemWithOnlyARecutPullRequest(t *testing.T) {
 	v.poll()
 }
 
-func TestTriageCardAddsFindingToExistingGate(t *testing.T) {
+func TestTriageCardCreatesBacklogGateForVerifiedFinding(t *testing.T) {
 	v := newHumanGateEnv(t)
 	v.readyGate("sha-1")
-	v.poll()
-	gate := v.gateIssue(1, "sha-1")
-	v.gh.summarize("sha-1", "factory review", "Blocking: connector:gate\n"+humanHold)
+	for i, c := range v.gh.checks["sha-1"] {
+		if c.Name != "factory review" {
+			continue
+		}
+		v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(`{"blocking":[{"id":"connector:gate"}]}`)) + github.ReviewStateSuffix
+	}
+	v.gh.summarize("sha-1", "factory review", "Blocking: connector:gate")
 	before, err := v.gh.CheckRuns(v.ctx, "jomcgi-org/homelab", "sha-1")
 	if err != nil {
 		t.Fatal(err)
@@ -994,7 +999,7 @@ func TestTriageCardAddsFindingToExistingGate(t *testing.T) {
 	if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run,issue_title,instructions) VALUES('triage','homelab:factory','delegate','1h','1h',1,'Check','Verify')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES('card','triage','{"PRs":[{"Number":1,"Head":"sha-1"}]}','{"actions":[],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate"],"recommendation":"Review this finding."}]}')`); err != nil {
+	if _, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES('card','triage','{"PRs":[{"Number":1,"Head":"sha-1","FindingIDs":["connector:gate","withdrawn"]}]}','{"actions":[],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate","withdrawn","fabricated"],"recommendation":"Review this finding."}]}')`); err != nil {
 		t.Fatal(err)
 	}
 	v.tick(v.e)
@@ -1003,7 +1008,16 @@ func TestTriageCardAddsFindingToExistingGate(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("review changed after card: %v", err)
 	}
-	if !strings.Contains(v.its.issues[gate.IssueID].Description, "Triage requests a decision on findings: connector:gate") {
+	gate := v.gateIssue(5, "sha-1")
+	description := v.its.issues[gate.IssueID].Description
+	if strings.Contains(description, "withdrawn") || strings.Contains(description, "fabricated") {
+		t.Fatalf("unverified finding in gate: %s", description)
+	}
+	var forged int
+	if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_card WHERE finding='fabricated'").Scan(&forged); err != nil || forged != 0 {
+		t.Fatalf("fabricated cards=%d err=%v", forged, err)
+	}
+	if !strings.Contains(description, "Triage requests a decision on findings: connector:gate") {
 		t.Fatal("gate item lacks finding")
 	}
 }

@@ -1,10 +1,13 @@
 package dispatch_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
@@ -191,6 +194,8 @@ func TestPlannerDropsOversizeEvidence(t *testing.T) {
 
 func TestTriageFilesFaultOnlyOnce(t *testing.T) {
 	v := plannerFixture(t)
+	var digests []dispatch.TriageRunDigest
+	v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { digests = append(digests, d); return nil }
 	if _, err := v.st.DB.Exec("UPDATE planner_schedule SET namespace='homelab:factory',ceiling='delegate'"); err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +213,9 @@ func TestTriageFilesFaultOnlyOnce(t *testing.T) {
 	v.tick(v.e)
 	var route string
 	var repeats int
+	if len(digests) != 1 || digests[0].Done != 1 || len(digests[0].Applied) != 1 {
+		t.Fatalf("fault digests: %+v", digests)
+	}
 	if err := v.st.DB.QueryRow("SELECT disposition FROM planner_proposal WHERE run_id='r' AND issue_key IS NOT NULL").Scan(&route); err != nil || route != "delegate" {
 		t.Fatalf("route=%s err=%v", route, err)
 	}

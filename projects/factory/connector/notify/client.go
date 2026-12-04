@@ -27,12 +27,14 @@ const (
 // and statuses are a fixed vocabulary; links admit only canonical item URLs.
 // Key is never sent as text. Unknown JSON fields are discarded by decoding.
 type Text struct {
-	Key    string
-	Title  string
-	Link   string
-	Status string
-	Count  int
-	Triage *TriageCounts `json:",omitempty"`
+	// KeyDate pins retries of a scheduled run to its admission day.
+	KeyDate time.Time `json:"-"`
+	Key     string
+	Title   string
+	Link    string
+	Status  string
+	Count   int
+	Triage  *TriageCounts `json:",omitempty"`
 }
 
 type TriageCounts struct {
@@ -42,7 +44,7 @@ type TriageCounts struct {
 	Applied, Rejected    []string
 }
 
-var actionLine = regexp.MustCompile(`^(set_priority|rank|index|move|grant_round|recut|cancel|delegate|split) HOME(-[1-9][0-9]{0,12})?$`)
+var actionLine = regexp.MustCompile(`^(file|set_priority|rank|index|move|grant_round|recut|cancel|delegate|split) HOME(-[1-9][0-9]{0,12})?$`)
 
 var itemLink = regexp.MustCompile(`^https://(github\.com/jomcgi-org/homelab/(issues|pull)/[1-9][0-9]{0,9}|factory-plan\.jomcgi\.dev/issue/([1-9][0-9]{0,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$`)
 
@@ -177,7 +179,11 @@ func (c *Client) Notify(ctx context.Context, level string, text Text) error {
 		c.day, c.seen = day, make(map[string]bool)
 	}
 	hash := sha256.Sum256([]byte(text.Key))
-	key := "factory/" + day + "/" + hex.EncodeToString(hash[:])
+	keyDay := day
+	if !text.KeyDate.IsZero() {
+		keyDay = text.KeyDate.UTC().Format("2006-01-02")
+	}
+	key := "factory/" + keyDay + "/" + hex.EncodeToString(hash[:])
 	if c.seen[key] {
 		return nil
 	}

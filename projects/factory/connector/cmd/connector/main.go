@@ -451,7 +451,7 @@ func run(log *slog.Logger) error {
 	digestPosted := map[string]int{}
 	if cfg.NotifyURL != "" {
 		eng.NotifyTriageRun = func(ctx context.Context, d dispatch.TriageRunDigest) error {
-			return notifier.Notify(ctx, "info", notify.Text{Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
+			return notifier.Notify(ctx, "info", notify.Text{KeyDate: d.StartedAt, Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
 		}
 	}
 	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {

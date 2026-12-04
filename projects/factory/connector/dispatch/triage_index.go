@@ -795,6 +795,7 @@ func triageHumanOwned(is itsaplan.Issue, human map[int64]bool, agents map[string
 
 // TriageRunDigest contains connector counts only. The run ID keys retries.
 type TriageRunDigest struct {
+	StartedAt            time.Time
 	Run                  string
 	Cards, Done, Refused int
 	Held                 bool
@@ -803,11 +804,14 @@ type TriageRunDigest struct {
 }
 
 func (e *Engine) reportTriage(ctx context.Context) error {
+	if e.NotifyTriageRun == nil {
+		return nil
+	}
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		// Pin the oldest unfinished report so a later run cannot reorder the streak.
 		var run, schedule string
 		err := tx.QueryRowContext(ctx, `SELECT r.run_id,r.schedule FROM triage_report t JOIN planner_run r USING(run_id)
- WHERE NOT prepared ORDER BY started_at,r.run_id LIMIT 1 FOR UPDATE OF t`).Scan(&run, &schedule)
+ WHERE NOT prepared AND NOT EXISTS (SELECT FROM triage_report WHERE prepared AND NOT sent) ORDER BY started_at,r.run_id LIMIT 1 FOR UPDATE OF t`).Scan(&run, &schedule)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -818,17 +822,18 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE result IN ('refused','stale')),count(*) FILTER (WHERE result<>'observed'),count(*) FILTER (WHERE result='pending') FROM triage_action WHERE run_id=$1 AND (op<>'rank' OR target='HOME')`, run).Scan(&refused, &total, &pending); err != nil || pending > 0 {
 			return err
 		}
+		var filed, stopped, filing int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE issue_key IS NOT NULL), count(*) FILTER (WHERE issue_key IS NULL AND filing_stopped), count(*) FILTER (WHERE issue_key IS NULL AND NOT filing_stopped AND closed_at IS NULL) FROM planner_proposal WHERE run_id=$1`, run).Scan(&filed, &stopped, &filing); err != nil || filing > 0 {
+			return err
+		}
+		total += filed + stopped
+		refused += stopped
 		var streak int
 		var held bool
 		if err := tx.QueryRowContext(ctx, `UPDATE planner_schedule SET triage_refusal_streak=CASE WHEN $2 THEN least(3,triage_refusal_streak+1) ELSE 0 END WHERE name=$1 RETURNING triage_refusal_streak,triage_observe`, schedule, refused*2 > total).Scan(&streak, &held); err != nil {
 			return err
 		}
 		trip := streak == 3 && !held
-		if trip {
-			if _, err := tx.ExecContext(ctx, "UPDATE planner_schedule SET triage_observe=true WHERE name=$1", schedule); err != nil {
-				return err
-			}
-		}
 		_, err = tx.ExecContext(ctx, "UPDATE triage_report SET prepared=true,held=$2 WHERE run_id=$1", run, trip)
 		return err
 	})
@@ -836,10 +841,10 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		return err
 	}
 	var d TriageRunDigest
-	err = e.st.DB.QueryRowContext(ctx, `SELECT run_id,held,(SELECT count(DISTINCT number) FROM triage_card c WHERE c.run_id=r.run_id),
- (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result='done' AND (op<>'rank' OR target='HOME')),
- (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result IN ('refused','stale'))
- FROM triage_report r WHERE prepared AND NOT sent ORDER BY run_id LIMIT 1`).Scan(&d.Run, &d.Held, &d.Cards, &d.Done, &d.Refused)
+	err = e.st.DB.QueryRowContext(ctx, `SELECT run_id,(SELECT started_at FROM planner_run WHERE run_id=r.run_id),held,(SELECT count(DISTINCT number) FROM triage_card c WHERE c.run_id=r.run_id),
+ (SELECT count(*) FROM planner_proposal WHERE run_id=r.run_id AND issue_key IS NOT NULL) + (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result='done' AND (op<>'rank' OR target='HOME')),
+ (SELECT count(*) FROM planner_proposal WHERE run_id=r.run_id AND issue_key IS NULL AND filing_stopped) + (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result IN ('refused','stale'))
+ FROM triage_report r WHERE prepared AND NOT sent ORDER BY run_id LIMIT 1`).Scan(&d.Run, &d.StartedAt, &d.Held, &d.Cards, &d.Done, &d.Refused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -847,16 +852,13 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		return err
 	}
 	if d.Held || d.Cards+d.Done+d.Refused > 0 {
-		if e.NotifyTriageRun == nil {
-			return nil
-		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
 		// Only fixed operation names and validated issue keys reach the sink.
 		if err := e.st.DB.QueryRowContext(ctx, `SELECT
  ARRAY(SELECT DISTINCT number FROM triage_card WHERE run_id=$1 ORDER BY number LIMIT 4),
- ARRAY(SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result='done' AND (op<>'rank' OR target='HOME') ORDER BY id LIMIT 5),
+ ARRAY(SELECT entry FROM (SELECT 'file '||issue_key AS entry FROM planner_proposal WHERE run_id=$1 AND issue_key IS NOT NULL UNION ALL SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result='done' AND (op<>'rank' OR target='HOME')) applied ORDER BY entry LIMIT 5),
  ARRAY(SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result IN ('refused','stale') ORDER BY id LIMIT 5)`, d.Run).Scan(pq.Array(&d.PRs), pq.Array(&d.Applied), pq.Array(&d.Rejected)); err != nil {
 			return err
 		}
@@ -865,6 +867,11 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		}
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if d.Held {
+			if _, err := tx.ExecContext(ctx, `UPDATE planner_schedule SET triage_observe=true WHERE name=(SELECT schedule FROM planner_run WHERE run_id=$1)`, d.Run); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, "UPDATE triage_report SET sent=true WHERE run_id=$1", d.Run)
 		return err
 	})
