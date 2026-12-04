@@ -22,7 +22,7 @@ CONSTANTS
     Size,       \* children the pool wants
     Bug         \* "none" or one value of PoolBugs
 
-PoolBugs == {"none", "skip_prune", "prune_without_grace", "short_grace"}
+PoolBugs == {"none", "skip_prune", "skip_list", "skip_create", "prune_without_grace", "short_grace"}
 
 VARIABLES
     exists,     \* children the API holds
@@ -53,6 +53,7 @@ PoolInit ==
 \* Create: the API accepts a child and the controller records it. The
 \* controller counts its local map, not the API, to decide.
 PoolCreate(c) ==
+    /\ Bug # "skip_create"
     /\ c \notin used
     /\ Cardinality(tracked) < Size
     /\ exists' = exists \cup {c}
@@ -70,6 +71,7 @@ PoolChildGone(c) ==
 \* List: the API answers with the children it holds now. The controller
 \* uses the response later.
 PoolList ==
+    /\ Bug # "skip_list"
     /\ ~listed
     /\ listed' = TRUE
     /\ snapshot' = exists
@@ -113,6 +115,9 @@ NoLostChild == exists \subseteq tracked
 CapacityRespected == Cardinality(exists) <= Size
 
 PoolCanPrune ==
-    listed => ENABLED PoolPrune
+    /\ (listed => ENABLED PoolPrune)
+    /\ (~listed /\ tracked \ exists # {} => ENABLED PoolList)
+    /\ (Cardinality(tracked) < Size /\ Children \ used # {} =>
+            ENABLED (\E c \in Children : PoolCreate(c)))
 
 =============================================================================

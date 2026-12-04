@@ -52,6 +52,8 @@ _PACKS = {
         "NoGoneChildPruned",
         [
             ("skip_prune", "PoolCanPrune"),
+            ("skip_create", "PoolCanPrune"),
+            ("skip_list", "PoolCanPrune"),
             ("prune_without_grace", "NoLostChild"),
             ("prune_without_grace_capacity", "CapacityRespected"),
             ("short_grace", "NoLostChild"),
