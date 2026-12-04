@@ -45,6 +45,7 @@ configMapGenerator:
       - rules/nodes.yml
       - rules/prometheus.yml
       - rules/relay.yml
+      - rules/reviewer-github.yml
       - rules/reviewer-quota.yml
   - name: kube-state-metrics-config
     namespace: prometheus

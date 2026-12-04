@@ -14,6 +14,10 @@ has the Discord path and the runbooks.
 | `<group>_30s_test.yml` | Optional tests on the production 30 s rule grid |
 | `<group>.md` | The alerts of the group and when each one fires |
 
+| Alert | Fires when |
+| --- | --- |
+| [FactoryReviewerGitHubFailing](reviewer-github.md) | A binding exceeds 30 failed pull request head reads per 15 minutes for 15 minutes. |
+
 ## Add an alert
 
 Add a new alert as a new group in new files. Two PRs that add alerts then
