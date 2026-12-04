@@ -20,7 +20,7 @@ TOOLS_TMPDIR="/var/tmp/homelab-sandbox-$(id -u)"
 mkdir -p -m 0700 "$TOOLS_TMPDIR"
 export TMPDIR="$TOOLS_TMPDIR"
 fingerprint="$(cat "$SCRIPT_DIR/bootstrap.sh" "$SCRIPT_DIR/install.py" \
-	"$SCRIPT_DIR"/browser/* "$REPO_ROOT/bazel/tools/tools.lock.json" "$REPO_ROOT/package.json" \
+	"$SCRIPT_DIR"/browser/*.sha256 "$SCRIPT_DIR"/browser/*.json "$REPO_ROOT/bazel/tools/tools.lock.json" "$REPO_ROOT/package.json" \
 	"$REPO_ROOT/projects/jomcgi-site/web/package.json" | sha256sum)"
 TOOLS_ROOT="$TOOLS_BASE/${fingerprint%% *}"
 
@@ -111,9 +111,17 @@ install_browser() (
 	printf '%s\n' \
 		https://dl-cdn.alpinelinux.org/alpine/v3.22/main \
 		https://dl-cdn.alpinelinux.org/alpine/v3.22/community >"$stage/repositories"
+	read -r _ package <"$SCRIPT_DIR/browser/package.sha256"
+	local release="https://github.com/jomcgi-org/homelab/releases/download/factory-toolchain-${package%.apk}"
+	local upstream="https://dl-cdn.alpinelinux.org/alpine/v3.22/community/x86_64"
+	# The upstream URL also supports CI before the release is first published.
+	wget -q -O "$stage/$package" "$release/$package" ||
+		wget -O "$stage/$package" "$upstream/$package"
+	(cd "$stage" && sha256sum -c "$SCRIPT_DIR/browser/package.sha256")
 	apk --root "$stage/runtime" --initdb --no-cache --no-scripts --no-commit-hooks \
 		--keys-dir /etc/apk/keys --repositories-file "$stage/repositories" \
-		--arch x86_64 add --no-chown 'chromium=142.0.7444.59-r0' font-dejavu
+		--arch x86_64 add --force-non-repository --no-chown "$stage/$package" font-dejavu
+	rm "$stage/$package"
 	(cd "$stage/runtime" && sha256sum -c "$SCRIPT_DIR/browser/chromium.sha256")
 	cp "$SCRIPT_DIR"/browser/package*.json "$stage/"
 	"$TOOLS_ROOT/bin/node" "$TOOLS_ROOT/runtime/usr/lib/node_modules/npm/bin/npm-cli.js" ci --prefix "$stage" --ignore-scripts --no-audit --no-fund
