@@ -493,6 +493,7 @@
           "additionalProperties": false,
           "required": ["enabled", "itemPath", "modelAllowlist"],
           "properties": {
+            "apiKeyItemPath": { "type": "string" },
             "provisionApiKey": { "type": "boolean" },
             "apiKeyMode": { "type": "boolean" },
             "enabled": {

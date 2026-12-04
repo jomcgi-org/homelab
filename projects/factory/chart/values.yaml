@@ -235,6 +235,7 @@ broker:
     enabled: false
     # Sync the key before switching the relay from OAuth.
     provisionApiKey: false
+    apiKeyItemPath: ""
     apiKeyMode: false
     itemPath: vaults/k8s-homelab/items/factory-claude-cvp
     # Exact JWT subjects (actor/<atespace>/<actorName>) to exact model IDs.

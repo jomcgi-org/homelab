@@ -567,8 +567,8 @@ each permitted request, sends it in `x-api-key`, and omits Authorization and
 the OAuth beta flag. Only the broker mounts the upstream credential.
 
 The relay, API-key mode and advance key provisioning default to off. With the
-1Password Operator installed and the item `k8s-homelab/factory-anthropic-api`
-available, set `broker.claude.provisionApiKey=true` to sync the Secret while
+1Password Operator installed, supply the item reference through private deployment
+values at `broker.claude.apiKeyItemPath`. Set `broker.claude.provisionApiKey=true` to sync the Secret while
 still using OAuth. Check for a nonempty field without printing its value:
 
 ```sh

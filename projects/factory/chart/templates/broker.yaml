@@ -263,7 +263,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
-  itemPath: vaults/k8s-homelab/items/factory-anthropic-api
+  itemPath: {{ required "set broker.claude.apiKeyItemPath to provision the API key" $b.claude.apiKeyItemPath | quote }}
 {{- end }}
 ---
 # TokenReview for the admin and connector endpoints.

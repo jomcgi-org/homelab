@@ -4405,6 +4405,7 @@ def test_claude_api_key_projection(enabled: bool, provision: bool) -> None:
     docs = _render(
         [
             "broker.claude.enabled=true",
+            "broker.claude.apiKeyItemPath=example-item-reference",
             f"broker.claude.provisionApiKey={str(provision).lower()}",
             f"broker.claude.apiKeyMode={str(enabled).lower()}",
         ]
@@ -4414,7 +4415,7 @@ def test_claude_api_key_projection(enabled: bool, provision: bool) -> None:
     item = None
     if enabled or provision:
         item = _in(docs, "OnePasswordItem", "factory", secret)
-        assert item["spec"]["itemPath"] == f"vaults/k8s-homelab/items/{secret}"
+        assert item["spec"]["itemPath"] == "example-item-reference"
     for doc in docs:
         if doc == item:
             continue
