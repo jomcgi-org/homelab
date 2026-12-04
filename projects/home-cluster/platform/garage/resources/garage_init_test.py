@@ -1089,3 +1089,20 @@ def test_bootstrap_continues_when_the_block_repair_fails(monkeypatch):
     monkeypatch.setattr(INIT, "sweep", lambda *a: None)
     INIT.bootstrap()
     assert called[-1] == "GetClusterHealth"
+
+
+def test_a_node_that_answers_with_an_error_is_skipped(monkeypatch):
+    calls = []
+    blocks = {"orphan": (45, 1, [version()]), "gone": (45, 0, [])}
+    fake = block_garage(blocks, calls)
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "GetBlockInfo" and body["blockHash"] == "orphan":
+            calls.append((method, endpoint, body, query))
+            return {"success": {}, "error": {query["node"]: "restarting"}}
+        return fake(method, endpoint, body, query, missing_ok)
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    assert INIT.heal_orphan_block_refs(ON_THE_HOUR) == []
+    assert ("POST", "RetryBlockResync", {"blockHashes": ["gone"]}, {"node": "n1"}) in calls
+    assert not [c for c in calls if c[1] == "LaunchRepairOperation"]
