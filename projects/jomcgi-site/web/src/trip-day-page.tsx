@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { Slider } from "@astryxdesign/core/Slider";
+import { useEffect, useState } from "react";
 import { readBoot, useTrip, photoUrl } from "./trips-data";
 import { Elevation, LazyMap, PhotoGrid, TripFrame } from "./trips-ui";
 import { dayLabel, groupByDay } from "./trips-model.mjs";
@@ -8,6 +10,10 @@ export function TripDayPage({ initial = readBoot() }: { initial?: Boot } = {}) {
     trip = initial.trip,
     dayNumber = initial.dayNumber ?? 1;
   const [current, setCurrent] = useState(0);
+  // Slider positions its thumb with dynamic styles. Mount it after hydration
+  // so the static document satisfies the site style-src policy.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const day = initial.days.find((d) => d.dayNumber === dayNumber);
   const photos = state.payload
     ? (groupByDay(state.payload.points, state.payload.trip.tz)
@@ -60,6 +66,7 @@ export function TripDayPage({ initial = readBoot() }: { initial?: Boot } = {}) {
             <section
               aria-label="Day photo viewer"
               onKeyDown={(event) => {
+                if (event.defaultPrevented) return;
                 if (event.key === "ArrowLeft") void step(current - 1);
                 if (event.key === "ArrowRight") void step(current + 1);
               }}
@@ -72,34 +79,29 @@ export function TripDayPage({ initial = readBoot() }: { initial?: Boot } = {}) {
                 height="1080"
               />
               <div className="trip-controls">
-                <button
-                  type="button"
-                  disabled={current === 0}
+                <Button
+                  label="Previous photo"
+                  isDisabled={current === 0}
                   onClick={() => void step(current - 1)}
-                >
-                  Previous photo
-                </button>
-                <label>
-                  Photo{" "}
-                  <input
-                    aria-label="Photo position"
-                    type="range"
-                    min="0"
-                    max={Math.max(0, initial.photoCount - 1)}
-                    value={current}
-                    onChange={(event) => void step(Number(event.target.value))}
+                />
+                {hydrated && (
+                  <Slider
+                    label="Photo position"
+                    min={1}
+                    max={Math.max(2, initial.photoCount)}
+                    isDisabled={initial.photoCount === 1}
+                    value={current + 1}
+                    onChange={(position: number) => void step(position - 1)}
                   />
-                </label>
+                )}
                 <span>
                   {current + 1} / {initial.photoCount}
                 </span>
-                <button
-                  type="button"
-                  disabled={current >= initial.photoCount - 1}
+                <Button
+                  label="Next photo"
+                  isDisabled={current >= initial.photoCount - 1}
                   onClick={() => void step(current + 1)}
-                >
-                  Next photo
-                </button>
+                />
               </div>
               <p>
                 {photo.taken_at} · {photo.lat.toFixed(5)},{" "}
@@ -127,12 +129,10 @@ export function TripDayPage({ initial = readBoot() }: { initial?: Boot } = {}) {
           {state.photoBase &&
             !state.payload &&
             initial.photoCount > photos.length && (
-              <button
-                type="button"
+              <Button
+                label={`Load all ${initial.photoCount} photos`}
                 onClick={() => void state.load().catch(() => {})}
-              >
-                Load all {initial.photoCount} photos
-              </button>
+              />
             )}
         </>
       )}

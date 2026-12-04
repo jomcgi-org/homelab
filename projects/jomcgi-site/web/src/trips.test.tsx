@@ -1,7 +1,13 @@
 import { act } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Root } from "./root";
@@ -119,6 +125,33 @@ describe("populated static trip pages", () => {
     expect(day.photoCount).toBe(14);
     expect(JSON.stringify(trip.days)).not.toContain('"points"');
     expect(entries.map((e) => e.path)).toContain("/trips/2025-trip/day/2");
+  });
+  it("moves the day viewer and loads the rest of the day gallery", async () => {
+    vi.stubGlobal("fetch", fetchMock());
+    render(
+      <Root>
+        <TripDayPage initial={day} />
+      </Root>,
+    );
+    const viewer = within(
+      screen.getByRole("region", { name: "Day photo viewer" }),
+    );
+    const previous = viewer.getByRole("button", { name: "Previous photo" });
+    expect(previous.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+    expect(viewer.getByAltText(/^Photo 2 ·/)).toBeTruthy();
+    fireEvent.click(previous);
+    expect(viewer.getByAltText(/^Photo 1 ·/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Load all 14 photos" }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: /Open photo/ }),
+      ).toHaveLength(14),
+    );
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Photo position" }), {
+      key: "End",
+    });
+    expect(viewer.getByAltText(/^Photo 14 ·/)).toBeTruthy();
   });
   it("marks data stale at three daily refresh intervals", () => {
     const asOf = latest.asOf!;
