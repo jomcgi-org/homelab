@@ -26,3 +26,13 @@ YAML
 check hikes vaults/k8s-homelab/items/ghcr-read-permissions listed
 check hikes vaults/k8s-homelab/items/factory-gh-app unlisted
 check ate-system vaults/k8s-homelab/items/ghcr-read-permissions listed
+
+# Exercise the item requested by each workload using its manifest as the fixture.
+check_workload() {
+	local path
+	path=$(awk '$1 == "itemPath:" { print $2 }' "$2")
+	[[ -n $path && $path != *$'\n'* ]]
+	check "$1" "$path" listed
+}
+check_workload capacity-forecast projects/capacity-forecast/chart/templates/worker.yaml
+check_workload factory projects/factory/chart/templates/semgrep-sync.yaml
