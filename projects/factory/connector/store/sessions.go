@@ -154,6 +154,17 @@ func (s *Store) RecordForceDelete(ctx context.Context, q Querier, contextID stri
 	return err
 }
 
+// DropSession clears contextID from the work item when it still records
+// it, in q's transaction, so the next send opens a new session. The
+// finished-session sweep then deletes contextID as replaced once no open
+// attempt uses it (HOME-1516).
+func (s *Store) DropSession(ctx context.Context, q Querier, workID int64, contextID string) error {
+	_, err := q.ExecContext(ctx, `
+		UPDATE work_item SET session_id = NULL, updated_at = now() WHERE id = $1 AND session_id = $2`,
+		workID, contextID)
+	return err
+}
+
 // RecordRevert records a RevertSession call before it is sent, on a session
 // whose force delete kagent refused, under the writer epoch in q's
 // transaction.

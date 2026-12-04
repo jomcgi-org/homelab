@@ -130,6 +130,73 @@ The deadline change added 0.5% states to the CI bounds. The large bound used
 scheduled runner needs more workers or a smaller bound. If it stops early,
 the driver reports INCOMPLETE.
 
+## session_slots.tla
+
+A model of coder slots and the kagent session lifecycle (HOME-1516). On
+2026-12-04 runs held slots for hours in two ways:
+
+- A session crashed in its idle suspend, and its resume snapshot was gone.
+  It refused every send, also after `RevertSession`. The engineering retry
+  went to the same session, so it was refused again.
+- A stuck turn's force delete failed with `Unavailable`. kagent calls
+  Substrate `DeleteActor` inside the request, and Substrate terminates the
+  actor through the atelet on its node. The node had left the agent pool
+  and had no atelet. `RevertSession` then answered `Aborted` (resource
+  conflict), because the delete was pending.
+
+```
+             Dispatch (busy < Cap)
+   waiting ─────────────────────▶ busy ──── Complete ────▶ closed
+                                   │ ▲
+     Send refused (Budget) ──────▶ │ │ ◀── RevertSession, Budget more
+     Retry: fresh session ───────▶ │ │ ◀── force delete: DELETED, or claim
+     hold (session gone) ────────▶ │ │     conflict then RevertSession
+     AttestRetry: fresh session ─▶ └─┘
+```
+
+### Properties
+
+| Property | Plain English |
+|---|---|
+| `SlotsWithinCap` | The busy-slot count never exceeds `Cap`. |
+| `NoSendToFenced` | A session that an operator attested fenced never receives a send. |
+| `SlotProgresses` | A busy run spends at most `StallBound` connector steps without progress: an accepted send, a fresh session or a closed run. |
+
+`SlotProgresses` is bounded liveness. A slot held forever by a run whose
+session refuses all sends or cannot be deleted needs an unbounded stall, so
+the bound excludes it. The everystate cross-check reports only invariant
+violations, so a temporal property would leave it blind. The fixed protocol
+needs `StallBound = 2 * Budget + 1`: TLC finds a violation at 2.
+
+### Broken protocols
+
+| Config | Protocol | Fails |
+|---|---|---|
+| `session_slots_bug_same_session_retry.cfg` | The retry after a refused budget goes to the same session, as before HOME-1516. | `SlotProgresses` |
+| `session_slots_bug_pool_only_atelet.cfg` | A node leaves the agent pool and keeps no atelet, as after #9375. The force delete of a stuck turn there never finishes. | `SlotProgresses` |
+| `session_slots_bug_send_after_fence.cfg` | After an attested hold, the retry goes to the fenced session. | `NoSendToFenced` |
+
+### Not modelled
+
+- Durations. One connector tick is one step, and kagent answers at once.
+- The attempt guard (`Store.attemptTx`). It refuses other writes for a run
+  whose cancellation is pending, so on 2026-12-04 run -11908 also logged
+  "attempt or work generation changed". The model lets only the
+  cancellation move a stuck turn, which is the same effect.
+- Writer epochs and reassignment: `work_item_writer.tla` covers them.
+
+### Results
+
+On 2026-12-04, TLC 1.7.4 and everystate 0.4.6 agree on all five configs.
+The CI bound (two runs, one slot, budget 1, two retries) explores 467,142
+distinct states in 14 s on two workers. Each broken config fails in under
+2 s with a trace of 7 to 9 states.
+
+The Go test `TestRefusedContinuationAfterRevertFails`
+([delivery_test.go](../dispatch/delivery_test.go)) replays the
+`same_session_retry` trace on the real engine and store. It fails without
+`Engine.refusedFailure`.
+
 ## Running
 
 ```

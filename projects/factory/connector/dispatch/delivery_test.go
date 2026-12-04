@@ -1319,8 +1319,27 @@ func TestRefusedContinuationAfterRevertFails(t *testing.T) {
 	if v.kg.reverts != 1 || a.State != store.AttemptFailed || a.Error != "kagent definitively refused every send" {
 		t.Fatalf("attempt = %+v, reverts = %d; want the existing failure after one revert", a, v.kg.reverts)
 	}
-	if next := v.latest(round.ID); next.ID == original.ID || next.Reverted || v.work(101).EngineeringRetries != 1 {
+	next := v.latest(round.ID)
+	if next.ID == original.ID || next.Reverted || v.work(101).EngineeringRetries != 1 {
 		t.Fatalf("next = %+v, retries = %d; want the existing engineering retry", next, v.work(101).EngineeringRetries)
+	}
+	// The retry must not go to the session that refused every send: its
+	// runtime cannot resume, so it would refuse the retry too and keep the
+	// slot for another budget (HOME-1516). It opens a fresh session with the
+	// recorded brief and the round's context, and the sweep deletes the old one.
+	if next.Kind != "initial" || next.ContextID != "" || v.work(101).SessionID != "" {
+		t.Fatalf("next = %+v, work session = %q; want a fresh session", next, v.work(101).SessionID)
+	}
+	sends := v.kg.Sends()
+	last := sends[len(sends)-1]
+	text := last.msg.Parts[0].Text
+	if last.msg.ContextID != "" {
+		t.Fatalf("retry went to session %q; want a new session", last.msg.ContextID)
+	}
+	for _, want := range []string{"Issue 101 description.", "## Replacement session", "Handle the timeout."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("fresh-session retry lacks %q", want)
+		}
 	}
 }
 

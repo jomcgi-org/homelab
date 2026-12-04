@@ -64,6 +64,40 @@ tla_spec_tests(
     ],
 )
 
+# Coder slots and kagent session lifecycle (README.md, session_slots.tla;
+# HOME-1516). The CI bound finishes in seconds. Each broken protocol
+# reproduces one 2026-12-04 slot leak and must fail its invariant.
+tla_spec_tests(
+    name = "session_slots_lint_test",
+    spec = "session_slots.tla",
+    tests = [
+        {
+            "name": "session_slots_test",
+            "cfg": "session_slots.cfg",
+        },
+        # Non-vacuity: TLC must reach a retry in a fresh session.
+        {
+            "name": "session_slots_witness_test",
+            "cfg": "session_slots_witness.cfg",
+            "expect": "fail",
+            "invariant": "NoFreshSession",
+            "witness": True,
+        },
+    ] + [
+        {
+            "name": "session_slots_bug_%s_test" % bug,
+            "cfg": "session_slots_bug_%s.cfg" % bug,
+            "expect": "fail",
+            "invariant": invariant,
+        }
+        for bug, invariant in [
+            ("same_session_retry", "SlotProgresses"),
+            ("pool_only_atelet", "SlotProgresses"),
+            ("send_after_fence", "NoSendToFenced"),
+        ]
+    ],
+)
+
 # The lock (tla-manifest.lock.json) matches the anchored Go code.
 # Observe mode: the test prints the drift and passes. Exit rule
 # (docs/agents/evolution.md): set observe = False after 10 PRs changed an
