@@ -41,6 +41,7 @@ multirun(
         "//projects/factory/harness/claude:image.push",
         "//projects/factory/harness/codex:image.push",
         "//projects/factory/harness/hermes:image.push",
+        "//projects/factory/harness/model:image.push",
         "//projects/factory/itsaplan-web:image.push",
         "//projects/factory/push-guard/image:image.push",
         "//projects/factory/reviewer/harness:image.push",

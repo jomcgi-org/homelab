@@ -1807,6 +1807,10 @@ reviewer:
   # head gets a full review.
   reuseUnchangedTree: false
   modelChecks: false
+  # The model-verifier sidecar's image, required when modelChecks is true:
+  # ghcr.io/jomcgi/homelab/projects/factory/harness/model from
+  # projects/factory/harness/model. It runs model-server with its own python3.
+  modelVerifierImage: ""
   # The review Harness's workload image (spec.workload.image), for example the
   # private Codex harness plus mandoline from projects/factory/reviewer/harness.
   # Empty keeps kagent's built-in harness image. A coding binding sets its own

@@ -1,0 +1,222 @@
+"""The model-verifier image runs its scripts with its own interpreter.
+
+The tests unpack every image layer into a root filesystem and run the
+scripts in a chroot of it, with the sidecar's read-only root and a tmpfs
+/tmp. The host's Python is never on the path, so an image without python3
+fails here (HOME-1384: the sidecar crash-looped on the Codex harness image).
+"""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import urllib.request
+from pathlib import Path, PurePosixPath
+
+import pytest
+
+# Bind the host's /dev and /proc, make the root read-only, then run the
+# command with only the image's environment.
+_CHROOT = """
+set -eu
+root=$1
+shift
+mount --make-rprivate /
+mount --bind "$root" "$root"
+mkdir -p "$root/dev" "$root/proc" "$root/tmp"
+mount --rbind /dev "$root/dev"
+mount --rbind /proc "$root/proc"
+mount -t tmpfs tmpfs "$root/tmp"
+mount -o remount,bind,ro "$root"
+exec chroot "$root" /usr/bin/env -i "$@"
+"""
+
+_SPEC = (
+    "---- MODULE work_item_writer ----\nVARIABLE x\nInit == x = 0\n"
+    "Next == x' = 1\nSafe == x = 0\n====\n"
+)
+_CFG = "INIT Init\nNEXT Next\nINVARIANT Safe\n"
+
+
+def _blob(layout: Path, digest: str) -> Path:
+    algo, hex_digest = digest.split(":", 1)
+    return layout / "blobs" / algo / hex_digest
+
+
+def _manifest(layout: Path) -> dict:
+    index = json.loads((layout / "index.json").read_text())
+    (entry,) = index["manifests"]
+    manifest = json.loads(_blob(layout, entry["digest"]).read_text())
+    if "manifests" in manifest:  # An image index: take its one platform.
+        (entry,) = manifest["manifests"]
+        manifest = json.loads(_blob(layout, entry["digest"]).read_text())
+    return manifest
+
+
+def _config(layout: Path) -> dict:
+    digest = _manifest(layout)["config"]["digest"]
+    return json.loads(_blob(layout, digest).read_text())["config"]
+
+
+def _env(layout: Path) -> list[str]:
+    return _config(layout)["Env"]
+
+
+@pytest.fixture(scope="module")
+def rootfs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Apply the layers in order, as a container runtime does."""
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    root = tmp_path_factory.mktemp("rootfs")
+    for layer in _manifest(layout)["layers"]:
+        with tarfile.open(_blob(layout, layer["digest"])) as archive:
+            members = []
+            for member in archive.getmembers():
+                path = PurePosixPath(member.name)
+                if path.name.startswith(".wh."):
+                    target = root / path.parent / path.name.removeprefix(".wh.")
+                    if path.name == ".wh..wh..opq":
+                        for child in (root / path.parent).glob("*"):
+                            _remove(child)
+                    else:
+                        _remove(target)
+                    continue
+                _remove(root / path, keep_dirs=True)
+                members.append(member)
+            archive.extractall(root, members=members, filter="tar")
+    return root
+
+
+def _remove(path: Path, keep_dirs: bool = False) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir() and not keep_dirs:
+        shutil.rmtree(path)
+
+
+def _resolve(root: Path, path: str) -> Path:
+    """Resolve an absolute in-image path, following links inside the root."""
+    parts = list(PurePosixPath(path).parts[1:])
+    current = PurePosixPath("/")
+    hops = 0
+    while parts:
+        part = parts.pop(0)
+        if part == "..":
+            current = current.parent
+            continue
+        current = current / part
+        host = root / str(current).lstrip("/")
+        if host.is_symlink():
+            hops += 1
+            assert hops < 40, f"symlink loop at {path}"
+            link = os.readlink(host)
+            target = PurePosixPath(link if link.startswith("/") else current.parent / link)
+            parts = list(target.parts[1:]) + parts
+            current = PurePosixPath("/")
+    return root / str(current).lstrip("/")
+
+
+def _which(root: Path, env: list[str], name: str) -> Path | None:
+    path = dict(item.split("=", 1) for item in env)["PATH"]
+    for directory in path.split(":"):
+        candidate = _resolve(root, f"{directory}/{name}")
+        if candidate.is_file() and candidate.stat().st_mode & 0o111:
+            return candidate
+    return None
+
+
+def _chroot(root: Path, env: list[str], *command: str, **kwargs):
+    return subprocess.run(
+        ["unshare", "-Urm", "sh", "-c", _CHROOT, "sh", str(root), *env, *command],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        **kwargs,
+    )
+
+
+def test_environment_keeps_the_root_read_only() -> None:
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    env = dict(item.split("=", 1) for item in _env(layout))
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert env["TMPDIR"] == "/tmp"
+
+
+@pytest.mark.parametrize("script", ["model-server", "factory-model"])
+def test_shebang_interpreter_is_in_the_image(rootfs: Path, script: str) -> None:
+    env = _env(Path(os.environ["IMAGE_LAYOUT"]))
+    shebang = (rootfs / "usr/local/bin" / script).read_text().splitlines()[0]
+    assert shebang == "#!/usr/bin/env python3"
+    assert _resolve(rootfs, "/usr/bin/env").is_file()
+    interpreter = _which(rootfs, env, "python3")
+    assert interpreter is not None, "the image PATH has no python3"
+    assert interpreter.read_bytes()[:4] == b"\x7fELF"
+
+
+def test_image_python_has_ctypes_and_libc(rootfs: Path) -> None:
+    """factory-model calls the Landlock syscalls through glibc's syscall()."""
+    env = _env(Path(os.environ["IMAGE_LAYOUT"]))
+    probe = (
+        "import ctypes, sys; libc = ctypes.CDLL(None, use_errno=True); "
+        "libc.syscall; libc.prctl; print(sys.executable, sys.dont_write_bytecode)"
+    )
+    run = _chroot(rootfs, env, "python3", "-c", probe)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.split() == ["/usr/local/bin/python3", "True"]
+
+
+def test_factory_model_starts_in_the_image(rootfs: Path) -> None:
+    env = _env(Path(os.environ["IMAGE_LAYOUT"]))
+    run = _chroot(rootfs, env, "/usr/local/bin/factory-model", "--help")
+    assert run.returncode == 0, run.stderr
+    assert "check" in run.stdout
+
+
+def _require_landlock() -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    if libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1)) < 4:
+        pytest.skip("the verifier needs Landlock ABI 4, which this kernel lacks")
+
+
+def test_model_server_checks_a_spec_in_the_image(rootfs: Path) -> None:
+    """The sidecar's command, end to end: HTTP request to checker receipt."""
+    _require_landlock()
+    env = _env(Path(os.environ["IMAGE_LAYOUT"]))
+    server = subprocess.Popen(
+        ["unshare", "-Urm", "sh", "-c", _CHROOT, "sh", str(rootfs), *env]
+        + ["/usr/local/bin/model-server", "0"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        port = int(server.stdout.readline())
+        request = {
+            "Head": "a" * 40,
+            "Mode": "check",
+            "Config": "work_item_writer.cfg",
+            "Input": "",
+            "Blobs": {
+                "work_item_writer.tla": base64.b64encode(_SPEC.encode()).decode(),
+                "work_item_writer.cfg": base64.b64encode(_CFG.encode()).decode(),
+            },
+        }
+        reply = urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{port}/", data=json.dumps(request).encode()
+            ),
+            timeout=240,
+        )
+        receipt = json.loads(reply.read())
+    finally:
+        server.kill()
+        _, stderr = server.communicate(timeout=30)
+    assert receipt["head"] == "a" * 40, stderr
+    assert receipt["status"] == "violation"
+    assert receipt["invariant"] == "Safe"
+    assert json.loads(base64.b64decode(receipt["trace"]))

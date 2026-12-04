@@ -254,7 +254,9 @@ spec:
             {{- end }}
         {{- if $c.modelChecks }}
         - name: model-verifier
-          image: {{ required "reviewer.modelChecks requires reviewer.harnessImage" $c.harnessImage | quote }}
+          # The model-verifier image holds python3; the review Harness image
+          # does not, and model-server is a Python script.
+          image: {{ required "reviewer.modelChecks requires reviewer.modelVerifierImage" $c.modelVerifierImage | quote }}
           command: ["/usr/local/bin/model-server"]
           securityContext:
             allowPrivilegeEscalation: false

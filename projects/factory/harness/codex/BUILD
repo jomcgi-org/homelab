@@ -62,6 +62,7 @@ tar(
         "./usr/local/bin/model-server type=file mode=0755 content=$(execpath model-server)",
         "./usr/local/bin/factory-model type=file mode=0755 content=$(execpath factory-model)",
     ],
+    visibility = ["//projects/factory/harness/model:__pkg__"],
 )
 
 oci_image(
