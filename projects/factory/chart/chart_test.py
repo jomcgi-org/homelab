@@ -96,6 +96,12 @@ def _render(
             "intsecTriage.enabled=false",
             "--set",
             "fable.enabled=false",
+            # arbiter_test.py renders the deploy values' Arbiter and the
+            # reviewer's arbiter block (HOME-1445).
+            "--set",
+            "arbiter.enabled=false",
+            "--set-json",
+            "reviewer.arbiter={}",
             "--set",
             "discord.serverAgents.homelab.enabled=false",
             "--set",
@@ -806,6 +812,8 @@ def test_claude_token_is_mounted_only_in_broker() -> None:
             "actor/factory-intsec/session-*": ["claude-mythos-5-2"],
             # The deploy values' weekly Fable job entry (HOME-1442).
             "actor/factory-fable/session-*": ["claude-fable-5-2"],
+            # The deploy values' Arbiter entry (HOME-1445).
+            "actor/factory-arbiter/session-*": ["claude-opus-5-5"],
         },
     }
     for d in docs:
@@ -4076,10 +4084,16 @@ def _render_deploy(extra: list[str] | None = None) -> list[dict[str, Any]]:
 
 
 def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
-    # HOME-1458: the coder, reviewer, planner, both INTSEC Agents and Fable
-    # have the route. Each of their namespaces holds one item and one policy.
+    # HOME-1458: the coder, reviewer, planner, both INTSEC Agents, Fable and
+    # the Arbiter (HOME-1445) have the route. Each of their namespaces holds
+    # one item and one policy.
     docs = _render_deploy()
-    namespaces = [*_FACTORY_AGENTS, "factory-intsec", "factory-fable"]
+    namespaces = [
+        *_FACTORY_AGENTS,
+        "factory-intsec",
+        "factory-fable",
+        "factory-arbiter",
+    ]
     assert sorted(
         (d["metadata"]["namespace"], d["metadata"]["name"])
         for d in docs
@@ -4091,6 +4105,7 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
             ("factory-intsec", "intsec-audit"),
             ("factory-intsec", "intsec-triage"),
             ("factory-fable", "fable"),
+            ("factory-arbiter", "arbiter"),
         ]
     )
     for kind, name in (

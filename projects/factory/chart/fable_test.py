@@ -66,6 +66,9 @@ def _helm_args(
     ]
     args += ["--set", f"fable.enabled={json.dumps(enabled)}"]
     args += ["--set", f"arbiter.enabled={json.dumps(arbiter)}"]
+    # arbiter_test.py renders the deploy values' Arbiter (HOME-1445): its
+    # Workers AI route and the reviewer's arbiter block.
+    args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
     if not enabled:
         # Off, the deploy values' fable schedule, its planner Agent entry,
         # watch and model entry go too: the entry needs the Agent.
@@ -74,14 +77,22 @@ def _helm_args(
             for s in _deploy()["connector"]["plannerSchedules"]
             if s.get("agent") != "fable"
         ]
-        unwatched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
+        unwatched = [
+            n
+            for n in _deploy()["kagent"]["rbac"]["namespaces"]
+            if n not in (_NS, _ARBITER_NS)
+        ]
         args += ["--set-json", "connector.plannerAgents=null"]
         args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
         args += ["--set-json", f"kagent.rbac.namespaces={json.dumps(unwatched)}"]
         args += ["--set-json", f"broker.claude.modelAllowlist={json.dumps(_base())}"]
     if enabled or arbiter:
         models = _base()
-        watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
+        watched = [
+            n
+            for n in _deploy()["kagent"]["rbac"]["namespaces"]
+            if n not in (_NS, _ARBITER_NS)
+        ]
         if enabled:
             models[_SUBJECT] = [_MODEL]
             if watch:

@@ -253,7 +253,7 @@ repository from `github.com` with no credential.
 | --- | --- | --- | --- | --- |
 | INTSEC audit and triage (Mythos) | `intsecAudit`, `intsecTriage` | `factory-intsec` | `claude-mythos-5-2` | Their CronJobs |
 | Fable, reliability | `fable` | `factory-fable` | `claude-fable-5-2` | A connector planner schedule (HOME-1442) |
-| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `max` | A later reviewer change, in observe mode (HOME-1445) |
+| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `max` | The reviewer service, in observe mode (HOME-1445) |
 
 The render fails unless the actor's `broker.claude.modelAllowlist` entry lists
 only the agent's model. It also fails when another actor lists the Mythos or
@@ -1012,8 +1012,8 @@ gate holds, and it must fail closed on `unavailable`
 With `arbiter.enabled` in the reviewer config, the service also asks the
 arbiter about a head that weakens an invariant
 ([HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445),
-[contract](reviewer/review/arbiter.md)). The setting is off by default and
-the chart does not render it yet.
+[contract](reviewer/review/arbiter.md)). The chart default is off, and the
+deploy values turn it on (`reviewer.arbiter`).
 
 ```mermaid
 flowchart TD
@@ -1257,7 +1257,7 @@ state remain in factory-db for inspection.
 | Give each Discord server its own persistent Hermes agent with server-locked memory ([design](discord/server-agents.md)). | [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905) | designed |
 | Isolate fork PRs. Agents preview pages locally (HOME-877), so no public preview host is planned. | [#7923](https://github.com/jomcgi-org/homelab/issues/7923) | designed |
 | Enforce the spec fidelity gate after it observed 10 PRs. | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | observe mode |
-| Give the arbiter's answer an effect after Joe sets the notice, veto window and overturn threshold. | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | observe mode, off by default |
+| Give the arbiter's answer an effect after Joe sets the notice, veto window and overturn threshold. | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | observe mode |
 
 ### Discord operator session
 

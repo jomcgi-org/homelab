@@ -101,6 +101,12 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "intsecTriage.enabled=false",
         "--set",
         "fable.enabled=false",
+        # arbiter_test.py renders the deploy values' Arbiter and the
+        # reviewer's arbiter block (HOME-1445).
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}",
     ]
     for override in overrides or []:
         argv += ["--set", override]

@@ -1,9 +1,11 @@
 """The Arbiter (HOME-1445): its Agent, model entry and egress.
 
-Off by default. These tests render the deploy values with the Arbiter turned
-on and check that the chart gives it its own Agent at the highest effort, a
-model that is not Fable's through the broker relay, egress to the broker and
-the public repository only, and no credential, job or write authority.
+Off by default in the chart. The deploy values turn it on in observe mode,
+and the last tests render them as they are. The other tests set each
+Arbiter value themselves and check that the chart gives it its own Agent at
+the highest effort, a model that is not Fable's through the broker relay,
+egress to the broker and the public repository only, and no credential, job
+or write authority.
 """
 
 from __future__ import annotations
@@ -68,12 +70,23 @@ def _helm_args(
     args += ["--set", "fable.enabled=false", "--set", "connector.plannerAgents=null"]
     args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
     args += ["--set", f"arbiter.enabled={json.dumps(enabled)}"]
+    # The deploy values turn on the Arbiter's Workers AI route and the
+    # reviewer's arbiter block (HOME-1445). Each test sets its own.
+    args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
+    watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
+    if not enabled:
+        # Off, the deploy values' watch and model entry go too.
+        args += [
+            "--set-json",
+            f"kagent.rbac.namespaces={json.dumps(watched)}",
+            "--set-json",
+            f"broker.claude.modelAllowlist={json.dumps(_base())}",
+        ]
     if enabled:
         models = _base()
         models[_SUBJECT] = [model]
         if allowlist is not None:
             models = allowlist
-        watched = list(_deploy()["kagent"]["rbac"]["namespaces"])
         if watch:
             watched.append(_NS)
         args += [
@@ -393,3 +406,135 @@ def test_an_enabled_reviewer_arbiter_needs_a_proposer_entry():
         "reviewer.arbiter.overturnWindow=10",
         match="needs a proposerLogins",
     )
+
+
+def _deploy_docs() -> list[dict[str, Any]]:
+    """The deploy values as they are, with no override."""
+    out = subprocess.run(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "-f",
+            str(_DEPLOY),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr
+    return [d for d in yaml.safe_load_all(out.stdout) if d]
+
+
+# The reviewer's arbiter keys (reviewer/config/config.go, Arbiter). None of
+# them gives the answer an effect: there is no enforce switch, so a values
+# change cannot leave observe mode.
+_REVIEWER_KEYS = {
+    "enabled",
+    "kagentNamespace",
+    "kagentAgent",
+    "timeout",
+    "vetoWindow",
+    "overturnThreshold",
+    "overturnWindow",
+    "proposerLogins",
+    "proposerBranchPrefixes",
+    "proposerIssueAuthors",
+}
+
+
+def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
+    # HOME-1445: Joe asked for the Arbiter in observe mode on 2026-12-03.
+    deploy = _deploy()
+    values = deploy["arbiter"]
+    # The model and the effort stay the chart's: Opus 5.5 at max.
+    assert values == {
+        "enabled": True,
+        "harnessImage": deploy["fable"]["harnessImage"],
+        "workersAI": True,
+    }
+    assert _NS in deploy["kagent"]["rbac"]["namespaces"]
+    docs = _deploy_docs()
+    assert _ours(docs) == [
+        ("Agent", "arbiter"),
+        ("CiliumNetworkPolicy", "substrate-workers"),
+        ("EgressPolicy", "arbiter-sources"),
+        ("EgressPolicy", "workers-ai"),
+        ("Harness", "claude"),
+        ("ModelConfig", "arbiter"),
+        ("OnePasswordItem", "factory-workers-ai"),
+        ("Role", "factory-arbiter-secret-reader"),
+        ("RoleBinding", "factory-arbiter-secret-reader"),
+        ("ServiceAccount", "arbiter-worker"),
+        ("WorkerPool", "arbiter"),
+    ]
+    # The `workers-ai` grant: the Agent lists the policy beside the public
+    # repository.
+    agent = _one(docs, "Agent", "arbiter", _NS)["spec"]
+    assert agent["egressPolicyRefs"] == [
+        {"name": "arbiter-sources"},
+        {"name": "workers-ai"},
+    ]
+    harness = _one(docs, "Harness", "claude", _NS)["spec"]
+    assert harness["workload"] == {"image": values["harnessImage"]}
+    assert {"name": "CLAUDE_CODE_EFFORT_LEVEL", "value": "max"} in harness["env"]
+    model = _one(docs, "ModelConfig", "arbiter", _NS)["spec"]["model"]
+    assert model == _MODEL
+    assert model != _one(docs, "ModelConfig", "fable", _FABLE_NS)["spec"]["model"]
+    broker = _one(docs, "ConfigMap", "factory-broker", "factory")
+    config = yaml.safe_load(broker["data"]["config.yaml"])
+    assert _NS in config["actorJwt"]["allowedAtespaces"]
+    allowlist = config["claude"]["modelAllowlist"]
+    assert allowlist[_SUBJECT] == [_MODEL]
+    assert [k for k in allowlist if k.startswith(f"actor/{_NS}/")] == [_SUBJECT]
+    assert (
+        _NS
+        in _one(docs, "ConfigMap", "kagent-controller", "kagent")["data"][
+            "controller.yaml"
+        ]
+    )
+    # The reviewer's block: on, the service's default Agent and timings, and
+    # one proposer entry.
+    block = _reviewer_config(docs)["arbiter"]
+    assert block == {"enabled": True, "proposerIssueAuthors": ["factory-coordinator"]}
+    assert set(block) <= _REVIEWER_KEYS
+    # The proposer entry is the itsaplan account that files Fable's
+    # proposals: the connector's own.
+    connector = _one(docs, "ConfigMap", "factory-connector", "factory")
+    coordinator = yaml.safe_load(connector["data"]["config.yaml"])["coordinator"]
+    assert block["proposerIssueAuthors"] == [coordinator["key"]]
+    schema = json.loads((_CHART / "values.schema.json").read_text())
+    known = schema["properties"]["reviewer"]["properties"]["arbiter"]
+    assert set(known["properties"]) == _REVIEWER_KEYS
+    assert known["additionalProperties"] is False
+
+
+def test_the_reviewer_service_accepts_the_deploy_arbiter_block():
+    # The reviewer rejects an unknown key and an enabled arbiter with no
+    # proposer, and then it does not start.
+    checker = os.environ.get("CONFIG_CHECK_BIN")
+    assert checker or "TEST_SRCDIR" not in os.environ, "Bazel sets CONFIG_CHECK_BIN"
+    if not checker:
+        return
+    result = subprocess.run(
+        [checker],
+        input=yaml.safe_dump(_reviewer_config(_deploy_docs())),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["Arbiter"] == {
+        "Enabled": True,
+        "KagentNamespace": _NS,
+        "KagentAgent": "arbiter",
+        "Timeout": 15 * 60 * 10**9,
+        "VetoWindow": 24 * 3600 * 10**9,
+        "OverturnThreshold": 2,
+        "OverturnWindow": 10,
+        "ProposerLogins": None,
+        "ProposerBranchPrefixes": None,
+        "ProposerIssueAuthors": ["factory-coordinator"],
+    }

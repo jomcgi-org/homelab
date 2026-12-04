@@ -100,6 +100,12 @@ def _render(
         "intsecTriage.enabled=false",
         "--set",
         "fable.enabled=false",
+        # arbiter_test.py renders the deploy values' Arbiter and the
+        # reviewer's arbiter block (HOME-1445).
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}",
         # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
         "--set",
         "observe.buildbuddy.enabled=false",
@@ -353,6 +359,12 @@ def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
             "intsecTriage.enabled=false",
             "--set",
             "fable.enabled=false",
+            # arbiter_test.py renders the deploy values' Arbiter and the
+            # reviewer's arbiter block (HOME-1445).
+            "--set",
+            "arbiter.enabled=false",
+            "--set-json",
+            "reviewer.arbiter={}",
         ]
         assert _helm(_CHART_DIR, off) == _helm(bare, off)
 
