@@ -1160,9 +1160,7 @@ def test_recovery_auto_attest_reads_claims_from_prometheus() -> None:
     } in egress
     with pytest.raises(RuntimeError, match="prometheusURL"):
         _render(
-            [
-                "connector.recoveryAutoAttest.prometheusURL=http://prometheus.example.com"
-            ]
+            ["connector.recoveryAutoAttest.prometheusURL=http://prometheus.example.com"]
         )
 
 
