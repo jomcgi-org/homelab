@@ -48,6 +48,7 @@ def strip_code_fences(text: str) -> str:
     out = []
     fence = ""
     paragraph = False
+    in_html_comment = False
     list_indents = [0]
     for line in text.splitlines():
         content = line.expandtabs(4)
@@ -55,10 +56,11 @@ def strip_code_fences(text: str) -> str:
             indent = len(content) - len(content.lstrip(" "))
             while list_indents[-1] > indent:
                 paragraph = False
+                in_html_comment = False
                 list_indents.pop()
                 fence = ""
         content = content[list_indents[-1] :]
-        if not fence:
+        if not fence and not in_html_comment:
             while item := _LIST_ITEM_RE.match(content):
                 # Only an ordered list starting at one can interrupt prose.
                 if paragraph and item[1] and int(item[1]) != 1:
@@ -66,6 +68,12 @@ def strip_code_fences(text: str) -> str:
                 paragraph = False
                 list_indents.append(list_indents[-1] + item.end())
                 content = content[item.end() :]
+        # A block comment interrupts prose and owns each line through its closer.
+        if in_html_comment or (not fence and re.match(r"^ {0,3}<!--", content)):
+            in_html_comment = "-->" not in content
+            paragraph = False
+            out.append(line)
+            continue
         match = _FENCE_RE.match(content)
         if fence:
             if match and match[1].startswith(fence) and not match[2].strip(" \t"):
