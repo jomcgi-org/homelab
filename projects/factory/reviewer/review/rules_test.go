@@ -743,7 +743,7 @@ func TestModelCheckDispatch(t *testing.T) {
 func TestTraceNamesAreQuoted(t *testing.T) {
 	p := Prompt(PromptInput{ModelChecks: true, SHA: shaA, Files: []github.PullRequestFile{{Path: "projects/factory/connector/specs/observed.jsonl"}}})
 	start := strings.Index(p, "<untrusted-pr-model-traces-")
-	if start < 0 || !strings.Contains(p[start:], "\n> \"observed.jsonl\"\n</untrusted-pr-model-traces-") || strings.Contains(p, "--trace observed.jsonl") {
+	if start < 0 || !strings.Contains(p[start:], "\n> \"observed.jsonl\"\n</untrusted-pr-model-traces-") || strings.Contains(p, "--trace=observed.jsonl") {
 		t.Fatal("trace filename escaped its data block")
 	}
 }

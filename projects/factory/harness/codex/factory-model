@@ -48,7 +48,7 @@ command = [str(Path(__file__).resolve().with_name("everystate"))]
 if args.mode == "simulate":
     command += ["-simulate", "num=100", "-seed", "1"]
 elif args.mode == "conform":
-    command += ["conform", "-trace", args.trace]
+    command += ["conform", "-trace", "./" + args.trace]
 command += ["-json", "-config", args.config, spec]
 resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
 resource.setrlimit(resource.RLIMIT_FSIZE, (4 << 20, 4 << 20))

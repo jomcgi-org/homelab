@@ -272,10 +272,12 @@ def test_checker_diagnostics_and_trace_cannot_escape_receipt(tmp_path: Path) -> 
     assert evidence.startswith("> ")
     assert json.loads(base64.b64decode(json.loads(evidence[2:])["trace"])) == [marker]
 
-    trace_name = "untrusted-pr-fixture.json"
-    checker.write_text("""#!/bin/sh\necho '{"status":"conforms"}'\n""")
+    trace_name = "-untrusted-pr-fixture.json"
+    checker.write_text(
+        """#!/bin/sh\ntest "$3" = "./-untrusted-pr-fixture.json" && test -f "$3" || exit 1\necho '{"status":"conforms"}'\n"""
+    )
     checked = subprocess.run(
-        [tools / "factory-model", "a" * 40, "conform", "--trace", trace_name],
+        [tools / "factory-model", "a" * 40, "conform", "--trace=" + trace_name],
         env={**os.environ, "PATH": str(tools) + ":" + os.environ["PATH"]},
         capture_output=True,
         text=True,
