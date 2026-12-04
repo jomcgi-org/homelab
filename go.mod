@@ -11,15 +11,14 @@ require (
 	github.com/betterleaks/betterleaks/v2 v2.0.0-rc.11
 	github.com/envoyproxy/go-control-plane v0.14.0
 	github.com/envoyproxy/go-control-plane/envoy v1.37.0
-	github.com/google/go-containerregistry v0.22.1
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.19.2
 	github.com/lib/pq v1.12.3
 	github.com/parquet-go/parquet-go v0.25.1
-	github.com/spf13/cobra v1.10.2
+	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/viper v1.19.0
 	github.com/spiffe/go-spiffe/v2 v2.7.0
-	github.com/stretchr/testify v1.12.1
+	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/yuin/goldmark v1.8.7
 	github.com/zricethezav/gitleaks/v8 v8.24.3
 	go.opentelemetry.io/otel v1.47.0
@@ -146,13 +145,9 @@ require (
 require (
 	// Match the v0.52.2 shim's release commit; beta.2 removed CommonConfigurer.Name.
 	github.com/bazel-contrib/bazel-gazelle/v2 v2.0.0-2.0.20260723164240-1208622c21a6 // indirect
-	github.com/docker/cli v29.7.2+incompatible // indirect
-	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/onsi/ginkgo/v2 v2.27.4 // indirect
 	github.com/onsi/gomega v1.39.0 // indirect
-	github.com/opencontainers/go-digest v1.0.0 // indirect
-	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.45.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect

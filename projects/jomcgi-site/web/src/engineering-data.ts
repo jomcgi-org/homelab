@@ -219,7 +219,7 @@ export const projects: EngineeringProject[] = [
         v: "Built with Sextant: Pending, Resolving, Syncing, Ready, with a Failed state. Guards distinguish permanent errors from transient failures for automatic retry.",
       },
       {
-        k: "hf2oci",
+        k: "Model conversion",
         v: "Streams HuggingFace models into OCI layers: HTTP response to tar to io.Pipe to registry push. Zero disk I/O. Safetensors and GGUF formats.",
       },
       {

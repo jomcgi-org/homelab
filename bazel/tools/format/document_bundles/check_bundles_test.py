@@ -146,7 +146,7 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
         check=True,
     )
     cache = tmp_path / "cache"
-    python = cache / "homelab-tools/usr/bin/python3"
+    python = cache / "homelab-tools-v2/usr/bin/python3"
     python.parent.mkdir(parents=True)
     python.write_text('#!/bin/sh\nexec "$FIXTURE_PYTHON" -IS "$@"\n')
     python.chmod(0o755)

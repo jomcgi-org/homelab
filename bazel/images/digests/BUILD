@@ -10,7 +10,6 @@ load("//bazel/tools/oci:digest_manifest.bzl", "oci_digest_manifest")
 oci_digest_manifest(
     name = "manifest",
     images = {
-        "//bazel/tools/hf2oci:image.info": "//bazel/tools/hf2oci:image.push",
         "//bazel/tools/image:image.info": "//bazel/tools/image:image.push",
         "//projects/capacity-forecast:image.info": "//projects/capacity-forecast:image.push",
         "//projects/factory-landing:image.info": "//projects/factory-landing:image.push",

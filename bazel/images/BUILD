@@ -21,7 +21,6 @@ sh_binary(
 multirun(
     name = "push_all",
     commands = [
-        "//bazel/tools/hf2oci:image.push",
         "//bazel/tools/image:image.push",
         "//projects/capacity-forecast/chart:chart.push",
         "//projects/capacity-forecast:image.push",

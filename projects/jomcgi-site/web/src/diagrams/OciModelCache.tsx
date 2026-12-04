@@ -11,7 +11,7 @@ export default function OciModelCache() {
       <DArrow label="rewrite + gate" />
       <DBox role="store">ModelCache CR</DBox>
       <DArrow />
-      <DBox role="process" sub="hf2oci">
+      <DBox role="process" sub="Model conversion">
         Sync job
       </DBox>
       <DArrow />

@@ -12,7 +12,7 @@
   <DArrow label="rewrite + gate" />
   <DBox role="store">ModelCache CR</DBox>
   <DArrow />
-  <DBox role="process" sub="hf2oci">Sync job</DBox>
+  <DBox role="process" sub="Model conversion">Sync job</DBox>
   <DArrow />
   <DGroup label="External" stack>
     <DBox role="external">HuggingFace</DBox>

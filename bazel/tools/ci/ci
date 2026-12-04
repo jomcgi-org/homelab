@@ -36,8 +36,8 @@ if [[ -z "$ROOT" ]]; then
 fi
 cd "$ROOT"
 
-if [[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools/usr/bin" ]]; then
-	export PATH="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools/usr/bin:$PATH"
+if [[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools-v2/usr/bin" ]]; then
+	export PATH="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools-v2/usr/bin:$PATH"
 fi
 
 BASE_REF="${CI_BASE_REF:-origin/main}"
