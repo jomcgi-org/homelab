@@ -37,3 +37,11 @@ The Bazel targets take the new files from a glob.
 promtool on every rule file and test file.
 `//projects/home-cluster/platform/prometheus/stack:rollout_test` checks the
 list, the mount, the group name, the annotations and the labels.
+
+The scrape group is staged in `../staged-rules/`. Move its rule and test to
+`rules/x60 and register the rule after all three Cilium scrape jobs are healthy.
+
+| Scrape alert | Fires when |
+| --- | --- |
+| [`ScrapeTargetDown`](scrape.md) | A job has failing scrapes for 15 minutes. |
+| [`ScrapeJobMissing`](scrape.md) | A required job has no discovered target for 15 minutes. |

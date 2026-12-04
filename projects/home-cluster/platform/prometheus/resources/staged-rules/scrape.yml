@@ -1,0 +1,42 @@
+groups:
+  - name: scrape
+    rules:
+      # Keep the start time while the same target is down on consecutive evaluations.
+      - record: instance:scrape_down_since_seconds
+        expr: |
+          (up{job!~"egress-scan|factory-reaper"} == 0)
+          + (instance:scrape_down_since_seconds or (0 * up + time()))
+      - record: instance:scrape_down_15m
+        expr: time() - instance:scrape_down_since_seconds >= 900
+      - alert: ScrapeTargetDown
+        expr: count by (job) (instance:scrape_down_15m)
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $labels.job }} has {{ $value }} down scrape target(s){{ with query (printf "group by (pod) (instance:scrape_down_15m{job=%q,pod!=\"\"})" $labels.job) | sortByLabel "pod" }}. Pods:{{ range . }} {{ .Labels.pod }}{{ end }}{{ end }}
+          action: "Check the last scrape error for the job on the Prometheus Targets page."
+          graph: 'count(instance:scrape_down_15m{job={{ printf "%q" $labels.job }}})'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/scrape.md"
+      - alert: ScrapeJobMissing
+        expr: |
+          absent(up{job="kube-state-metrics"})
+          or absent(up{job="kubelet"})
+          or absent(up{job="kubelet-resource"})
+          or absent(up{job="kubelet-cadvisor"})
+          or absent(up{job="factory-connector"})
+          or absent(up{job="factory-broker"})
+          or absent(up{job="factory-reviewer"})
+          or absent(up{job="kagent-controller"})
+          or absent(up{job="garage"})
+          or absent(up{job="cnpg"})
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }} has no discovered scrape targets'
+          action: "Check the scrape configuration and target discovery for the missing job."
+          graph: 'absent(up{job={{ printf "%q" $labels.job }}})'
+          threshold: "1"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/scrape.md"

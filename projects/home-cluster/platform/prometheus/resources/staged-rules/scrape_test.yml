@@ -1,0 +1,81 @@
+rule_files: [scrape.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="example",pod="one",instance="192.0.2.1:9000"}'
+        values: "0x15"
+      - series: 'up{job="example",pod="two",instance="192.0.2.2:9000"}'
+        values: "0x15"
+      - series: 'up{job="egress-scan"}'
+        values: "0x15"
+      - series: 'up{job="factory-reaper"}'
+        values: "0x15"
+      - series: 'up{job="kube-state-metrics"}'
+        values: "1x15"
+      - series: 'up{job="kubelet"}'
+        values: "1x15"
+      - series: 'up{job="kubelet-resource"}'
+        values: "1x15"
+      - series: 'up{job="kubelet-cadvisor"}'
+        values: "1x15"
+      - series: 'up{job="factory-connector"}'
+        values: "1x15"
+      - series: 'up{job="factory-broker"}'
+        values: "1x15"
+      - series: 'up{job="factory-reviewer"}'
+        values: "1x15"
+      - series: 'up{job="kagent-controller"}'
+        values: "1x15"
+      - series: 'up{job="cnpg"}'
+        values: "1x15"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ScrapeTargetDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ScrapeJobMissing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ScrapeTargetDown
+        exp_alerts:
+          - exp_labels: { job: example, severity: warning }
+            exp_annotations:
+              summary: "example has 2 down scrape target(s). Pods: one two"
+              action: "Check the last scrape error for the job on the Prometheus Targets page."
+              graph: 'count(instance:scrape_down_15m{job="example"})'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/scrape.md"
+      - eval_time: 15m
+        alertname: ScrapeJobMissing
+        exp_alerts:
+          - exp_labels: { job: garage, severity: warning }
+            exp_annotations:
+              summary: "garage has no discovered scrape targets"
+              action: "Check the scrape configuration and target discovery for the missing job."
+              graph: 'absent(up{job="garage"})'
+              threshold: "1"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/scrape.md"
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="garage"}'
+        values: "1 stale _x8 1x10"
+      - series: 'up{job="example",pod="brief"}'
+        values: "1 0x9 1x10"
+    promql_expr_test:
+      - expr: 'ALERTS{job=~"garage|example",alertname=~"ScrapeTargetDown|ScrapeJobMissing",alertstate="firing"}'
+        eval_time: 16m
+        exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="rotating",pod="first"}'
+        values: "0x9 1x15"
+      - series: 'up{job="rotating",pod="second"}'
+        values: "1x9 0x9 1x5"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: ScrapeTargetDown
+        exp_alerts: []
