@@ -39,6 +39,7 @@ type GitHub interface {
 	FindPullRequest(ctx context.Context, repo, branch string) (*github.PullRequest, error)
 	CreatePullRequest(ctx context.Context, repo string, n github.NewPullRequest) (*github.PullRequest, error)
 	UpdatePullRequest(ctx context.Context, repo string, number int, u github.PullRequestUpdate) (*github.PullRequest, error)
+	CompareWithAttempts(ctx context.Context, repo, base, head string, before func() error) (*github.Comparison, error)
 	Compare(ctx context.Context, repo, base, head string) (*github.Comparison, error)
 	PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error)
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
@@ -1125,13 +1126,10 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Mergeable == "CONFLICTING" {
 		// A head already sent back never enters the queue, even with green
 		// checks. An idle rebase need not wait for checks that cannot merge.
-		return e.idleRound(ctx, wi, b, pr, d, checks)
+		return e.idleRound(ctx, wi, b, pr, d, checks, true)
 	}
 	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
-		if !settled(&b.Review, d.HeadSHA, checks, statuses) {
-			return nil // CI or review is still running on this head
-		}
-		return e.idleRound(ctx, wi, b, pr, d, checks)
+		return e.idleRound(ctx, wi, b, pr, d, checks, settled(&b.Review, d.HeadSHA, checks, statuses))
 	}
 	if wait {
 		return nil
@@ -1399,6 +1397,29 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	if len(record) == 0 {
 		return false, nil
 	}
+	if _, activationOK := github.ActivationTrailer(d.HeadMessage); !rebase && activationOK {
+		for _, c := range acting {
+			if c.ev.Source != "pr-checks" || (c.ev.Kind != store.EventStatusFailed && c.ev.Kind != store.EventCheckFailed) {
+				continue
+			}
+			resource := b.BaseBranch + "..." + d.HeadSHA
+			messageID := fmt.Sprintf("stale-base/%d/%s/%s", pr.ID, b.BaseBranch, d.HeadSHA)
+			cmp, err := e.gh.CompareWithAttempts(ctx, b.repo(), b.BaseBranch, d.HeadSHA, func() error {
+				if err := e.w.RecordDeliveryRead(ctx, pr.ID, messageID, "compare-base", resource); err != nil {
+					return err
+				}
+				return e.guard(ctx)
+			})
+			if err != nil {
+				return false, err
+			}
+			if cmp.BehindBy > 0 {
+				rebase = true
+				c.text += fmt.Sprintf("\nRebuild this PR as one commit on origin/%s, preserve the Activation: trailer, rerun the affected tests and push through the push guard with git push --force-with-lease.", b.BaseBranch)
+			}
+			break
+		}
+	}
 	split := !rebase && len(acting) == 1 && acting[0].split
 	limited := len(acting) > 0 && wi.ReviewRounds >= p.roundCap(wi)
 	switch {
@@ -1410,6 +1431,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	if limited {
 		for _, c := range append(acting, sameSource...) {
 			c.ev.Disposition = store.EventRoundLimit
+			c.ev.LimitedByRebase = rebase
 		}
 	}
 	var prompt string
@@ -1496,7 +1518,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			case rebase:
 				rebaseLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase-limit/%s", roundCommentScope(wi)), 0, "",
 					commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
-						"%s reached its bound of %d rebase rounds; PR #%d (%s) conflicts with %s and waits for a person.",
+						"%s reached its bound of %d rebase rounds; PR #%d (%s) needs a rebase on %s and waits for a person.",
 						wi.IssueKey, p.MaxRebaseRounds, pr.Number, pr.URL, b.BaseBranch)})
 			case split:
 				splitLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split-limit/%s", roundCommentScope(wi)), 0, "",
@@ -1565,7 +1587,7 @@ func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 	}
 	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase/%s/%d", roundCommentScope(wi), wi.RebaseRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, which conflicts with %s, in %s.",
+			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, to rebuild on %s, in %s.",
 			wi.RebaseRounds+1, b.Review.MaxRebaseRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, roundSession(wi))})
 	return round, err
 }
@@ -1778,13 +1800,17 @@ func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 // per round; without it the PR waits silently (HOME-15 and HOME-18 on
 // 2026-11-14). Independently new feedback can still act, and a new commit
 // restarts CI and review.
-func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun) error {
-	if wi.State != store.WorkReview {
+func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, settledOrConflict bool) error {
+	if wi.State != store.WorkReview || (!settledOrConflict && wi.RebaseRounds == 0) {
 		return nil
 	}
 	last, err := e.st.LastRound(ctx, wi.ID)
 	if err != nil || last == nil || last.State != store.RunClosed || last.HeadSHA == "" || last.HeadSHA != d.HeadSHA {
 		return err
+	}
+	// A closed rebase on its original head already proves that no push landed.
+	if !settledOrConflict && last.Trigger != "rebase" {
+		return nil
 	}
 	if retried, err := e.retryIdleRound(ctx, wi, b, pr, d, checks, last); err != nil || retried {
 		if errors.Is(err, store.ErrNotReview) {
@@ -1811,7 +1837,9 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		}
 	}
 	blocked := "its checks have finished and it cannot merge"
-	if d.Mergeable == "CONFLICTING" {
+	if !settledOrConflict {
+		blocked = "its checks have not all finished"
+	} else if d.Mergeable == "CONFLICTING" {
 		blocked = "it still conflicts with " + b.BaseBranch
 	}
 	wait := "It waits for a person: "
@@ -1828,7 +1856,7 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		return err
 	}
 	e.m.IdleRounds.Inc()
-	if d.HeadSHA == pr.EjectedHeadSHA || d.Mergeable == "CONFLICTING" {
+	if last.Trigger == "rebase" || d.HeadSHA == pr.EjectedHeadSHA || d.Mergeable == "CONFLICTING" {
 		// No later step acts on a removed or conflicting head: the alert
 		// FactoryMergeQueueNeedsPerson hands it to a person (HOME-1513).
 		e.m.QueueParks.Inc()

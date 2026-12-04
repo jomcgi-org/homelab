@@ -248,9 +248,10 @@ type ReviewEvent struct {
 	Author        string
 	Kind          string
 	// Source is the reviewer login or the check or status name.
-	Source      string
-	Disposition string
-	RoundRunID  int64
+	Source          string
+	Disposition     string
+	LimitedByRebase bool
+	RoundRunID      int64
 }
 
 // LimitedReviews identifies refused reviews for a live state check in the PR poll.
@@ -283,7 +284,11 @@ func (s *Store) SeenEvents(ctx context.Context, nodeIDs []string, head string, r
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT github_node_id FROM review_event WHERE github_node_id = ANY($1)
 		AND NOT (commit_sha = $2 AND disposition = 'round_limit'
-			AND CASE WHEN kind = 'conflicting' THEN $4::boolean ELSE $3::boolean END)`,
+			AND CASE WHEN limited_by_rebase IS TRUE THEN $4::boolean
+                WHEN limited_by_rebase IS FALSE THEN $3::boolean
+                WHEN kind = 'conflicting' THEN $4::boolean
+                WHEN source = 'pr-checks' AND kind IN ('check_failed', 'status_failed') THEN $3::boolean OR $4::boolean
+                ELSE $3::boolean END)`,
 		pq.Array(nodeIDs), head, retryReview, retryRebase)
 	if err != nil {
 		return nil, err
@@ -312,12 +317,12 @@ func (s *Store) ActedOn(ctx context.Context, prID int64, commit, kind, source st
 // RecordEvent records a new event or resolves a previously round-limited event.
 func (s *Store) RecordEvent(ctx context.Context, q Querier, ev ReviewEvent) (changed bool, err error) {
 	res, err := q.ExecContext(ctx, `
-		INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, source, disposition, round_run_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, 0))
+		INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, source, disposition, round_run_id, limited_by_rebase)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, 0), CASE WHEN $7 = 'round_limit' THEN $9::boolean END)
 		ON CONFLICT (github_node_id) DO UPDATE SET
-			disposition = excluded.disposition, round_run_id = excluded.round_run_id
-		WHERE review_event.disposition = 'round_limit' AND excluded.disposition <> 'round_limit'`,
-		ev.PullRequestID, ev.NodeID, ev.CommitSHA, ev.Author, ev.Kind, ev.Source, ev.Disposition, ev.RoundRunID)
+			disposition = excluded.disposition, round_run_id = excluded.round_run_id, limited_by_rebase = excluded.limited_by_rebase
+		WHERE review_event.disposition = 'round_limit' AND (excluded.disposition <> 'round_limit' OR review_event.limited_by_rebase IS DISTINCT FROM excluded.limited_by_rebase)`,
+		ev.PullRequestID, ev.NodeID, ev.CommitSHA, ev.Author, ev.Kind, ev.Source, ev.Disposition, ev.RoundRunID, ev.LimitedByRebase)
 	if err != nil {
 		return false, err
 	}

@@ -81,8 +81,8 @@ source on the same head does not act again.
 ## FactoryMergeQueueNeedsPerson
 
 Find "merge queue removal" with `needs_person=true` in the connector log. It
-names the work item, PR, head, GitHub's removal reason and the action. The
-HOME issue has a comment for the same removal.
+names the work item, PR, head and action. A stale-base rebase can park
+before enqueue. The HOME issue has the round or cap comment.
 
 - `action=capped` with `reason=failed_checks` or a timeout: the queue removed the
   same green head 3 times. Read the merge-group checks on the PR. A shared
@@ -90,7 +90,7 @@ HOME issue has a comment for the same removal.
   you repair it, enqueue each head again by hand.
 - `action=round_limit` or `rebase_limit`: no round remains. Fix the branch,
   or close the PR.
-- `action=parked`: a round pushed nothing on a removed or conflicting head.
+- `action=parked`: a rebase pushed nothing, or a round pushed nothing on a removed or conflicting head, after any configured idle retry.
   A branch with a merge commit fails with `invalid_merge_commit`: rebuild it
   as one commit on main and push with `--force-with-lease`.
 

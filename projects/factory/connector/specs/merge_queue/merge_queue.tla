@@ -24,7 +24,7 @@ CONSTANTS
     RebaseCap,    \* rebase rounds of the work item
     Bug           \* "none" or a broken protocol in MergeQueueBugs
 
-MergeQueueBugs == {"bar_head"}
+MergeQueueBugs == {"bar_head", "conflict_only"}
 
 ASSUME Bug \in {"none"} \cup MergeQueueBugs
 ASSUME MaxHeads \in Nat \ {0} /\ RequeueCap \in Nat /\ ReviewCap \in Nat /\ RebaseCap \in Nat
@@ -33,7 +33,7 @@ Checks == {"pending", "green", "red"}
 \* "conflict": GitHub reports the head as CONFLICTING. "mergecommit": the
 \* branch holds a merge commit. GitHub reports it as mergeable, and the
 \* REBASE merge method cannot apply it.
-Defects == {"none", "conflict", "mergecommit"}
+Defects == {"none", "conflict", "mergecommit", "stale"}
 \* The connector's classes of RemovedFromMergeQueueEvent.reason
 \* (queueRemovalClass). "infra": failed_checks with no failed required CI
 \* check in the merge group, a timeout or another reason. "ci":
@@ -109,21 +109,22 @@ NewHead(d) ==
 
 CIDone ==
     /\ ci = "pending"
-    /\ ci' \in {"green", "red"}
+    /\ ci' \in IF defect = "stale" THEN {"red"} ELSE {"green", "red"}
     /\ UNCHANGED <<head, rv, defect, queue, removal, barred, requeues, round,
                    reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
 \* The reviewer can fail a new head, also after earlier heads passed.
 ReviewDone ==
     /\ rv = "pending"
-    /\ rv' \in {"green", "red"}
+    /\ rv' \in IF defect = "stale" THEN {"green"} ELSE {"green", "red"}
     /\ UNCHANGED <<head, ci, defect, queue, removal, barred, requeues, round,
                    reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
 \* main moves and the head now conflicts.
 BaseMoves ==
     /\ ~merged /\ defect = "none"
-    /\ defect' = "conflict"
+    /\ defect' \in IF ci = "pending" /\ rv # "red" /\ ~acted /\ round = "none"
+                     THEN {"conflict", "stale"} ELSE {"conflict"}
     /\ UNCHANGED <<head, ci, rv, queue, removal, barred, requeues, round,
                    reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
@@ -177,7 +178,7 @@ CoderPush ==
 CoderIdle ==
     /\ round # "none"
     /\ round' = "none"
-    /\ surfaced' = (surfaced \/ (Bug # "bar_head" /\ (barred \/ defect = "conflict")))
+    /\ surfaced' = (surfaced \/ (Bug # "bar_head" /\ (barred \/ defect = "conflict" \/ round = "rebase")))
     /\ UNCHANGED <<head, ci, rv, defect, queue, removal, barred, requeues,
                    reviewRounds, rebaseRounds, acted, stopped, merged, enqStopped>>
 
@@ -251,7 +252,7 @@ HeadEvent ==
     /\ Live
     /\ queue = "out" /\ removal = "none" /\ round = "none" /\ ~acted
     /\ \/ defect = "conflict" /\ StartRound("rebase", FALSE)
-       \/ defect # "conflict" /\ (ci = "red" \/ rv = "red") /\ StartRound("review", FALSE)
+       \/ defect # "conflict" /\ (ci = "red" \/ rv = "red") /\ StartRound(IF defect = "stale" /\ Bug # "conflict_only" THEN "rebase" ELSE "review", FALSE)
     /\ acted' = TRUE
     /\ UNCHANGED <<head, ci, rv, defect, queue, removal, barred, requeues, stopped, merged, enqStopped>>
 
@@ -295,6 +296,8 @@ SilentPark ==
     /\ ~surfaced
 
 NoSilentPark == ~SilentPark
+
+NoStuckStalePR == ~(Live /\ defect = "stale" /\ ci = "red" /\ acted /\ round = "none" /\ ~surfaced)
 
 \* Liveness: a green head out of the queue is eventually queued, merged,
 \* replaced, stopped or surfaced. A round that pushes nothing is no progress.

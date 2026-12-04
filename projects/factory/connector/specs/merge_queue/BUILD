@@ -23,6 +23,14 @@ tla_spec_tests(
             "size": "small",
             "stop_after": 60,
         },
+        {
+            "name": "merge_queue_conflict_only_test",
+            "cfg": "merge_queue_conflict_only.cfg",
+            "expect": "fail",
+            "invariant": "NoStuckStalePR",
+            "size": "small",
+            "stop_after": 60,
+        },
         # Non-vacuity: TLC must reach a merge of a re-queued head.
         {
             "name": "merge_queue_witness_test",

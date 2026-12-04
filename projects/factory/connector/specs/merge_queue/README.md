@@ -68,6 +68,7 @@ that the connector re-queued.
 
 | `Bug` | Breakage | Caught by |
 |---|---|---|
+| `conflict_only` | A stale head fails CI, gets a repair round and parks if the round pushes nothing. | `NoStuckStalePR` |
 | `bar_head` | The protocol before HOME-1513. Every removal bars the head and starts a review round, also for `invalid_merge_commit`. A round that pushes nothing parks the PR with only an issue comment. | `NoSilentPark` and `GreenHeadProgress` |
 
 TLC's shortest counterexample for `bar_head`: the head turns green and
@@ -100,7 +101,8 @@ TLC 2.19 (`tla2tools.jar` 1.7.4), Temurin 21 and everystate 0.4.6, 2 workers,
 
 | Config | Expect | Result |
 |---|---|---|
-| `merge_queue.cfg` (CI) | pass, with `GreenHeadProgress` | 7,420 distinct states, depth 22, under 1 s |
+| `merge_queue.cfg` (CI) | pass, with `GreenHeadProgress` | 7,786 distinct states, depth 22 (TLC) |
+| `merge_queue_conflict_only.cfg` (CI) | `NoStuckStalePR` violated | depth 5 (TLC) |
 | `merge_queue_witness.cfg` (CI) | `NoMergeAfterRequeue` violated | depth 7 |
 | `merge_queue_bug_bar_head.cfg` (CI) | `NoSilentPark` violated | depth 7 |
 | `bar_head` with only `GreenHeadProgress` (manual) | temporal property violated | 3,401 distinct states; everystate exit 13 |
