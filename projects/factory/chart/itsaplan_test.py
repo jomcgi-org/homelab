@@ -59,6 +59,7 @@ def test_deferred_adapter_is_mounted_only_in_api_with_rollout_checksum():
         "transaction.ts": "/app/packages/db/src/factory-transaction.ts",
         "deferred.ts": "/app/apps/api/src/factory-deferred.ts",
         "factory.ts": "/app/apps/api/src/factory.ts",
+        "reader.ts": "/app/apps/api/src/factory-reader.ts",
         "index.ts": "/app/apps/api/src/factory-index.ts",
     }
     assert set(config["data"]) == set(mounts)
@@ -222,7 +223,6 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         "factory-itsaplan-agent-factory-storyboard",
         "factory-itsaplan-agent-factory-reviewer",
         "factory-itsaplan-agent-homelab-planner",
-        "factory-itsaplan-agent-homelab-codex-reader",
         # Kept while the Semgrep sync is off, so the Application has no
         # extraneous Secret (HOME-950).
         "factory-itsaplan-agent-intsec-sync",
@@ -1370,10 +1370,10 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
         scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts")
         agents = json.loads(scripts["data"]["config.json"])["agents"]
         readers = [a for a in agents if a["username"] == reader]
-        _one(docs, "Secret", f"factory-itsaplan-agent-{reader}", _NS)
         assert bool(readers) == enabled
         for kind, name in (
             ("Secret", reader),
+            ("Secret", f"factory-itsaplan-agent-{reader}"),
             ("CiliumNetworkPolicy", "tracker-reader"),
         ):
             assert (
@@ -1397,10 +1397,19 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
             assert (
                 secret["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
             )
-        assert not any(
-            d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "tracker"
+        servers = [
+            d
             for d in docs
-        )
+            if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "tracker"
+        ]
+        assert bool(servers) == enabled
+        if enabled:
+            assert (
+                servers[0]["spec"]["url"]
+                == "http://factory-itsaplan-api.factory.svc.cluster.local:3000/mcp/reader"
+            )
         agent = _one(docs, "Agent", "homelab-codex", ns)
         tools = agent["spec"]["template"]["inline"]["tools"]
-        assert all(t["mcp"]["server"]["name"] != "tracker" for t in tools)
+        assert [
+            t["mcp"]["tools"] for t in tools if t["mcp"]["server"]["name"] == "tracker"
+        ] == ([["get_issue", "list_issue_activity"]] if enabled else [])

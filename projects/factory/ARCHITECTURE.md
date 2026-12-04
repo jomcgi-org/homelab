@@ -1393,17 +1393,17 @@ With `observe.traces.enabled`, factory-observe exposes `traces` for span summari
 
 ## Homelab coder tracker access
 
-The homelab values omit the tracker entry. The coder receives tracker evidence
-through the connector's issue text. Direct tool access requires Joe's recorded
-exception to the “What the agent sees” rule in `projects/factory/REVIEW.md`
-and an implemented boundary for tool output. Once those conditions hold and
-the deployed chart supports the entry, add it to both homelab values files.
-Remove the entry before rolling the chart pin back to an incompatible version.
-With the HOME tracker installed, enabling the entry provisions the
-`homelab-codex-reader` identity through PostSync bootstrap. It has HOME
-`work_items` read access and no triggers. The binding template omits the tracker server and tools even
-when the entry is enabled. A future chart must enforce the reviewed output
-boundary for `get_issue` and `list_issue_activity` before exposing either call. The reviewer has its own binding.
+Both homelab values files ship the tracker entry disabled. After Joe records
+the scoped exception under `REVIEW.md`, a compatible chart is deployed and the
+HOME API is ready, uncomment the entry in both files and sync. Remove the entry
+before reverting to a chart pin that does not support it.
+
+PostSync bootstrap provisions the HOME-only `homelab-codex-reader` with
+`work_items` read access and no triggers. The coder binds only `get_issue`
+and `list_issue_activity` through the API's private `/mcp/reader` route.
+That route calls the upstream MCP endpoint with the injected bearer and returns
+only quoted JSON inside an untrusted block, escaping delimiters and line breaks.
+The reviewer uses its own binding.
 
 Bootstrap writes the bearer header into a named Secret in the coder namespace.
 The staged gateway policy permits the private API service on port 3000. The public gateway continues to deny
