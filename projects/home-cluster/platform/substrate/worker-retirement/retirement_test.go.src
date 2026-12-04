@@ -1,0 +1,74 @@
+package workersync
+
+import (
+	"testing"
+
+	"go.ate.dev/substrate/api/ateapi/v1"
+	"google.golang.org/protobuf/proto"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+func TestRetireIdleSibling(t *testing.T) {
+	controller := true
+	busy := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "a", Annotations: map[string]string{retirementCost: "1"},
+		OwnerReferences: []metav1.OwnerReference{{UID: "rs", Controller: &controller}},
+	}}
+	idle := busy.DeepCopy()
+	idle.Name = "b"
+	idle.Annotations[retirementCost] = "0"
+	peers := []any{busy, idle}
+	if retirementCandidate(busy, "rs", peers, 1) || !retirementCandidate(idle, "rs", peers, 1) || retirementCandidate(idle, "rs", peers, 2) {
+		t.Fatal("idle worker should retire only when the ReplicaSet has surplus")
+	}
+}
+
+func TestAssignmentBeforeDrainHoldsPod(t *testing.T) {
+	ctx := t.Context()
+	api := newFakeControl()
+	s, index, _ := setupReconcileTest(t, api)
+	controller := true
+	zero := int32(0)
+	ns := "workers"
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "rs", Namespace: ns, UID: "owner"}, Spec: appsv1.ReplicaSetSpec{Replicas: &zero}}
+	if _, err := s.apps.ReplicaSets(ns).Create(ctx, rs, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: ns, UID: "worker", Labels: map[string]string{workerPodLabel: "pool"}, Annotations: map[string]string{retirementCost: "0"}, OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: &controller}}}}
+	key := seedPod(t, index, pod)
+	idle := registeredWorker(ns, "pool", pod.Name, key.uid)
+	assigned := proto.CloneOf(idle)
+	assigned.Status = &ateapi.WorkerStatus{State: ateapi.WorkerState_WORKER_STATE_ACTIVE, Allocated: &ateapi.WorkerResources{Actors: 1}}
+	api.put(assigned)
+	// The observed worker was idle, but a bind committed before DrainWorker.
+	// No pod exists in the fake API: a patch or delete here fails the test.
+	handled, err := s.retireSurplus(ctx, key, pod, idle)
+	if err != nil || !handled || api.get(key.uid).GetStatus().GetState() != ateapi.WorkerState_WORKER_STATE_DRAINING {
+		t.Fatalf("racing assignment: handled=%t err=%v worker=%v", handled, err, api.get(key.uid))
+	}
+	// The final release leaves the same worker draining. Attest that specific
+	// pod, then finish its deletion even if demand has since rebounded.
+	drained := api.get(key.uid)
+	drained.Status.Allocated = nil
+	api.put(drained)
+	pods := s.pods.Pods(ns)
+	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.retireSurplus(ctx, key, pod, drained); err != nil {
+		t.Fatal(err)
+	}
+	marked, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
+	if err != nil || marked.Annotations[drainedUID] != key.uid {
+		t.Fatalf("drained worker marker: pod=%v err=%v", marked, err)
+	}
+	if _, err := s.retireSurplus(ctx, key, marked, drained); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pods.Get(ctx, pod.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("drained worker survived retirement: %v", err)
+	}
+}

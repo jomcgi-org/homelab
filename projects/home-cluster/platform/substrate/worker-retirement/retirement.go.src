@@ -1,0 +1,105 @@
+// Compiled into the pinned atecontroller workersync package.
+package workersync
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"go.ate.dev/substrate/api/ateapi/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+const (
+	retirementCost = "controller.kubernetes.io/pod-deletion-cost"
+	drainedUID     = "factory.jomcgi.dev/drained-worker-uid"
+)
+
+// retireSurplus runs after registration. DrainWorker and BindActorToWorker
+// serialize on the registry worker row. Only the post-drain allocation is
+// authoritative, even if the preceding census saw this pod idle.
+func (s *WorkerPoolSyncer) retireSurplus(ctx context.Context, key workerKey, pod *corev1.Pod, w *ateapi.Worker) (bool, error) {
+	s.queue.AddAfter(key, 15*time.Second)
+	if w.GetStatus().GetState() != ateapi.WorkerState_WORKER_STATE_DRAINING {
+		if w.GetStatus().GetAllocated().GetActors() != 0 {
+			return false, nil
+		}
+		chosen, err := s.surplusCandidate(ctx, pod)
+		if err != nil || !chosen {
+			return false, err
+		}
+		reply, err := s.client.DrainWorker(ctx, &ateapi.DrainWorkerRequest{Worker: key.workerRef()})
+		if err != nil {
+			return true, err
+		}
+		w = reply.GetWorker()
+	}
+	if w.GetStatus().GetState() != ateapi.WorkerState_WORKER_STATE_DRAINING || w.GetStatus().GetAllocated().GetActors() != 0 {
+		return true, nil
+	}
+	// The fence is final for this incarnation. Complete retirement even if
+	// demand rose during the drain; its ReplicaSet will replace it.
+	if pod.Annotations[drainedUID] != key.uid {
+		patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
+			"uid": pod.UID, "resourceVersion": pod.ResourceVersion,
+			"annotations": map[string]string{drainedUID: key.uid},
+		}})
+		if err != nil {
+			return true, err
+		}
+		_, err = s.pods.Pods(key.namespace).Patch(ctx, key.name, types.MergePatchType, patch, metav1.PatchOptions{})
+		return true, err
+	}
+	return true, s.deleteWorkerPod(ctx, key, pod, "empty drained worker")
+}
+
+func (s *WorkerPoolSyncer) surplusCandidate(ctx context.Context, pod *corev1.Pod) (bool, error) {
+	owner := metav1.GetControllerOf(pod)
+	if pod.Annotations[retirementCost] != "0" || owner == nil || owner.Kind != "ReplicaSet" {
+		return false, nil
+	}
+	rs, err := s.apps.ReplicaSets(pod.Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
+	if err != nil || rs.UID != owner.UID || rs.Spec.Replicas == nil {
+		return false, err
+	}
+	peers, err := s.workerInformer.GetIndexer().ByIndex(workerPoolIndex, pod.Namespace+"/"+pod.Labels[workerPodLabel])
+	if err != nil {
+		return false, err
+	}
+	return retirementCandidate(pod, rs.UID, peers, int(*rs.Spec.Replicas)), nil
+}
+
+// Before scheduling there is no registry worker to drain. A concurrent pod
+// binding changes resourceVersion and causes this delete to fail.
+func (s *WorkerPoolSyncer) retireUnscheduled(ctx context.Context, key workerKey, pod *corev1.Pod) error {
+	s.queue.AddAfter(key, 15*time.Second)
+	chosen, err := s.surplusCandidate(ctx, pod)
+	if err != nil || !chosen {
+		return err
+	}
+	return s.pods.Pods(key.namespace).Delete(ctx, key.name, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion},
+	})
+}
+
+// Select one idle pod per ReplicaSet at a time, independent of informer order.
+func retirementCandidate(pod *corev1.Pod, rs types.UID, peers []any, desired int) bool {
+	if pod.Annotations[retirementCost] != "0" {
+		return false
+	}
+	active := 0
+	for _, obj := range peers {
+		peer := obj.(*corev1.Pod)
+		owner := metav1.GetControllerOf(peer)
+		if owner == nil || owner.UID != rs || peer.DeletionTimestamp != nil {
+			continue
+		}
+		active++
+		if peer.Name < pod.Name && peer.Annotations[retirementCost] == "0" {
+			return false
+		}
+	}
+	return active > desired
+}

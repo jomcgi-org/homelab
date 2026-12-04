@@ -23,6 +23,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -45,7 +46,7 @@ func input(t *testing.T, key string) string {
 // Exercise the API server's RBAC authorizer against the actual chart grants.
 func TestActionPermissions(t *testing.T) {
 	ctx := context.Background()
-	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "--set", "runbookRevert.enabled=true", "-f", input(t, "DEPLOY_VALUES")).Output()
+	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "-s", "templates/repositories.yaml", "-s", "templates/reviewer-repositories.yaml", "--set", "runbookRevert.enabled=true", "-f", input(t, "DEPLOY_VALUES")).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +91,9 @@ func TestActionPermissions(t *testing.T) {
 		}
 		if err != nil {
 			t.Fatal(err)
+		}
+		if (obj.GetKind() == "Role" || obj.GetKind() == "RoleBinding") && !strings.Contains(obj.GetName(), "runbook") && !strings.HasPrefix(obj.GetName(), "attest-drained-") {
+			continue
 		}
 		if obj.GetKind() == "ValidatingWebhookConfiguration" {
 			var config registration.ValidatingWebhookConfiguration
@@ -181,6 +185,7 @@ func TestActionPermissions(t *testing.T) {
 	} {
 		t.Run(pool.owner, func(t *testing.T) { testWorkerScope(t, client, user, pool.owner, pool.namespace, pool.prefixes) })
 	}
+	testScaleDownAdmission(t, cfg, client)
 }
 
 func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns string, prefixes []string) {
@@ -279,5 +284,62 @@ func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns 
 
 		}
 
+	}
+}
+
+func testScaleDownAdmission(t *testing.T, cfg *rest.Config, client kubernetes.Interface) {
+	ctx := t.Context()
+	for _, pool := range []struct{ ns, name string }{
+		{"factory-r-homelab", "homelab-codex"},
+		{"factory-r-homelab-review", "homelab-reviewer"},
+	} {
+		for _, tc := range []struct{ name, cost, label string }{
+			{"busy", "1", pool.name},
+			{"unknown", "", pool.name},
+			{"stale", "0", pool.name},
+			{"idle", "0", pool.name},
+			{"outside", "1", "unmanaged"},
+		} {
+			pod := &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: tc.name, Labels: map[string]string{"ate.dev/worker-pool": tc.label}}, Spec: v1.PodSpec{Containers: []v1.Container{{Name: "worker", Image: "pause"}}}}
+			if tc.cost != "" {
+				pod.Annotations = map[string]string{"controller.kubernetes.io/pod-deletion-cost": tc.cost}
+			}
+			created, err := client.CoreV1().Pods(pool.ns).Create(ctx, pod, meta.CreateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "idle" || tc.name == "busy" {
+				created.Annotations["factory.jomcgi.dev/drained-worker-uid"] = string(created.UID)
+				if _, err := client.CoreV1().Pods(pool.ns).Update(ctx, created, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "Only ate-controller") {
+					t.Fatalf("unauthorized drained marker: %v", err)
+				}
+				controllerCfg := rest.CopyConfig(cfg)
+				controllerCfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:ate-system:ate-controller", Groups: []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:ate-system"}}
+				patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": created.Annotations}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := kubernetes.NewForConfigOrDie(controllerCfg).CoreV1().Pods(pool.ns).Patch(ctx, created.Name, types.MergePatchType, patch, meta.PatchOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, identity := range []string{"system:serviceaccount:kube-system:replicaset-controller", "system:kube-controller-manager", "operator"} {
+				config := rest.CopyConfig(cfg)
+				config.Impersonate = rest.ImpersonationConfig{UserName: identity, Groups: []string{"system:masters"}}
+				user := kubernetes.NewForConfigOrDie(config)
+				deny := tc.label == pool.name && tc.name != "idle" && identity != "operator"
+				deadline := time.Now().Add(10 * time.Second)
+				for {
+					err := user.CoreV1().Pods(pool.ns).Delete(ctx, tc.name, meta.DeleteOptions{DryRun: []string{meta.DryRunAll}})
+					if (!deny && err == nil) || (deny && err != nil && strings.Contains(err.Error(), "Scale-down requires a drained worker")) {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("%s deleting %s/%s: deny=%t, error=%v", identity, pool.ns, tc.name, deny, err)
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+			}
+		}
 	}
 }

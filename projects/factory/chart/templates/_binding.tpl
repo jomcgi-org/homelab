@@ -132,6 +132,9 @@ metadata:
     kagent.dev/worker-pool-name: {{ $agent }}
     kagent.dev/worker-pool-namespace: {{ $ns }}
   annotations:
+    {{- if eq (toString ($a.autoscaling | default dict).enabled) "true" }}
+    factory.jomcgi.dev/drain-before-scale-down: "true"
+    {{- end }}
     argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: {{ $a.concurrency }}
