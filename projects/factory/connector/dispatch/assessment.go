@@ -239,14 +239,25 @@ func assessmentColumn(columns []itsaplan.Column, state string) *itsaplan.Column 
 }
 
 func assessmentOutcome(answer string) string {
+	return verdictOutcome(answer, "accepted", "regressed", "inconclusive")
+}
+
+func activationOutcome(answer string) string {
+	return verdictOutcome(answer, "verified", "partial", "not activated", "obsolete")
+}
+
+func verdictOutcome(answer string, values ...string) string {
 	verdict := ""
 	for _, line := range strings.Split(answer, "\n") {
-		switch strings.TrimSpace(line) {
-		case "Verdict: accepted", "Verdict: regressed", "Verdict: inconclusive":
+		for _, value := range values {
+			if strings.TrimSpace(line) != "Verdict: "+value {
+				continue
+			}
 			if verdict != "" {
 				return ""
 			}
-			verdict = strings.TrimPrefix(strings.TrimSpace(line), "Verdict: ")
+			verdict = value
+			break
 		}
 	}
 	return verdict

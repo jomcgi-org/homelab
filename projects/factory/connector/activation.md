@@ -37,3 +37,12 @@ completes only while it is still started and linked: stops, cancellation,
 takeover and unlinking prevent it. With no conditional PATCH, a late change can
 race. This policy ships with `Activation: none`, cited from `git log`
 ([restated](https://factory-plan.jomcgi.dev/factory/issue/HOME-150#comment-4576)).
+
+When a follow-up turn finishes without commits, the connector reads the run
+result for a single verdict line. It comments the verdict and run link on
+the follow-up. A verified verdict queues a move to Done if the follow-up is
+still started and its ownership permits factory delivery. The connector checks
+those conditions again before moving the issue, then records the work item as
+done. The parent follows the completion checks above.
+`partial`, `not activated` and `obsolete` leave the follow-up open. Missing
+or ambiguous verdicts retain the usual no-pull-request comment.

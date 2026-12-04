@@ -321,14 +321,43 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			return nil, err
 		}
 		if followup {
-			// An activation follow-up observes live state and needs no PR. Its
-			// tracker completion completes the parent, so it must not stop.
+			eligible := false
+			if a.ActivationVerdict == "verified" {
+				if err := e.guard(ctx); err != nil {
+					return nil, err
+				}
+				project, err := e.its.GetProject(ctx, b.ItsaplanProject)
+				if err != nil {
+					return nil, err
+				}
+				if err := e.guard(ctx); err != nil {
+					return nil, err
+				}
+				issue, err := e.its.GetIssue(ctx, wi.IssueID)
+				if err != nil {
+					return nil, err
+				}
+				delegate := activationDelegate(project, wi.AgentKey)
+				eligible = inProject(issue, b.ItsaplanProject) && issueState(issue, project.Columns) == "started" && delegate != "" && !activationTakenOver(issue, delegate)
+			}
 			return nil, e.st.Tx(ctx, func(tx *sql.Tx) error {
-				if err := e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/no-commits/%d/%d", wi.ID, a.ID), 0, "",
-					commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-						"The factory's turn on %s finished without commits on %s ahead of %s, so there is no pull request yet.",
-						wi.IssueKey, wi.Branch, b.BaseBranch)}); err != nil {
+				verdict := a.ActivationVerdict
+				body := fmt.Sprintf("The factory's turn on %s finished without commits on %s ahead of %s, so there is no pull request yet.", wi.IssueKey, wi.Branch, b.BaseBranch)
+				if verdict != "" {
+					body = "Verdict: " + verdict + "\n\n" + mdLink(fmt.Sprintf("activation run %d", r.ID), e.expand(e.cfg.Links.Run, wi, r.ID, ""))
+				}
+				key := fmt.Sprintf("comment/no-commits/%d/%d", wi.ID, a.ID)
+				if err := e.st.Enqueue(ctx, tx, store.OutboxComment, key, 0, "", commentPayload{IssueID: wi.IssueID, Body: body}); err != nil {
 					return err
+				}
+				if eligible {
+					move := issueDonePayload{
+						WorkID: wi.ID, IssueID: wi.IssueID, Project: b.ItsaplanProject,
+						Column: b.Review.DoneColumn, CommentKey: key, StartedOnly: true, VerifiedFollowup: true,
+					}
+					if err := e.st.Enqueue(ctx, tx, store.OutboxActivation, key+"/done", 0, "", activationPayload{WorkID: wi.ID, Complete: &move}); err != nil {
+						return err
+					}
 				}
 				return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
 			})
@@ -2738,13 +2767,14 @@ func (e *Engine) ejectionFeedback(ctx context.Context, b *Binding, pr *store.Pul
 }
 
 type issueDonePayload struct {
-	WorkID          int64  `json:"workId,omitempty"`
-	ActivationChild int64  `json:"activationChild,omitempty"`
-	IssueID         int64  `json:"issueId"`
-	Project         string `json:"project"`
-	Column          string `json:"column,omitempty"`
-	CommentKey      string `json:"commentKey,omitempty"`
-	StartedOnly     bool   `json:"startedOnly,omitempty"`
+	WorkID           int64  `json:"workId,omitempty"`
+	ActivationChild  int64  `json:"activationChild,omitempty"`
+	IssueID          int64  `json:"issueId"`
+	Project          string `json:"project"`
+	Column           string `json:"column,omitempty"`
+	CommentKey       string `json:"commentKey,omitempty"`
+	VerifiedFollowup bool   `json:"verifiedFollowup,omitempty"`
+	StartedOnly      bool   `json:"startedOnly,omitempty"`
 }
 
 // merged records the observed merge and its activation decision. A completed
@@ -2889,6 +2919,10 @@ func (e *Engine) deliverIssueDone(ctx context.Context, it *store.OutboxItem) err
 	if err := json.Unmarshal(it.Payload, &p); err != nil {
 		return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, err.Error())
 	}
+	// Recognize no-commit moves queued before the explicit follow-up flag.
+	if strings.HasPrefix(p.CommentKey, "comment/no-commits/") {
+		p.VerifiedFollowup = true
+	}
 	if ready, err := e.st.CommentSettled(ctx, p.CommentKey); err != nil || !ready {
 		return err
 	}
@@ -2933,7 +2967,7 @@ func (e *Engine) deliverIssueDone(ctx context.Context, it *store.OutboxItem) err
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "the issue is canceled; not moved to Done")
 		}
 	}
-	if p.StartedOnly {
+	if p.StartedOnly || p.VerifiedFollowup {
 		if err := e.beginActivationCall(ctx, it, p.WorkID, "GetProject", fmt.Sprint(p.Project)); err != nil {
 			return err
 		}
@@ -2950,24 +2984,26 @@ func (e *Engine) deliverIssueDone(ctx context.Context, it *store.OutboxItem) err
 		}
 		delegate := activationDelegate(project, work.AgentKey)
 		if delegate == "" || activationTakenOver(is, delegate) {
-			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "activation parent was taken over")
+			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "activation issue was taken over")
 		}
-		if err := e.beginActivationCall(ctx, it, p.WorkID, "GetIssue", fmt.Sprint(p.ActivationChild)); err != nil {
-			return err
-		}
-		child, err := e.its.GetIssue(ctx, p.ActivationChild)
-		if e.refused(ctx, it, err) {
-			return e.abandonDone(ctx, it, p, "", "the factory could not read the activation follow-up", err)
-		}
-		if err != nil {
-			return err
-		}
-		if !inProject(child, p.Project) || issueState(child, cols) == "canceled" || !blocks(child, p.IssueID) {
-			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "activation follow-up moved, canceled or unlinked")
-		}
-		if issueState(child, cols) != "completed" {
-			// A reopened follow-up may complete again without another PR.
-			return e.st.WaitActivation(ctx, it.ID, e.cfg.Now().Add(e.cfg.Heartbeat))
+		if !p.VerifiedFollowup {
+			if err := e.beginActivationCall(ctx, it, p.WorkID, "GetIssue", fmt.Sprint(p.ActivationChild)); err != nil {
+				return err
+			}
+			child, err := e.its.GetIssue(ctx, p.ActivationChild)
+			if e.refused(ctx, it, err) {
+				return e.abandonDone(ctx, it, p, "", "the factory could not read the activation follow-up", err)
+			}
+			if err != nil {
+				return err
+			}
+			if !inProject(child, p.Project) || issueState(child, cols) == "canceled" || !blocks(child, p.IssueID) {
+				return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "activation follow-up moved, canceled or unlinked")
+			}
+			if issueState(child, cols) != "completed" {
+				// A reopened follow-up may complete again without another PR.
+				return e.st.WaitActivation(ctx, it.ID, e.cfg.Now().Add(e.cfg.Heartbeat))
+			}
 		}
 		if err := e.beginActivationCall(ctx, it, p.WorkID, "GetIssue", fmt.Sprint(p.IssueID)); err != nil {
 			return err
@@ -2980,7 +3016,7 @@ func (e *Engine) deliverIssueDone(ctx context.Context, it *store.OutboxItem) err
 			return err
 		}
 		if !inProject(is, p.Project) || activationTakenOver(is, delegate) {
-			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "activation parent moved or was taken over before completion")
+			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "activation issue moved or was taken over before completion")
 		}
 		switch issueState(is, cols) {
 		case "completed":

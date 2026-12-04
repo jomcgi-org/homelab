@@ -73,9 +73,11 @@ func (p activationPayload) marker() string {
 	return fmt.Sprintf("<!-- factory-activation work-item=%d -->", p.WorkID)
 }
 
+const activationVerdictBrief = "If this turn finishes without commits, include exactly one verdict line in your final message: Verdict: <value>. Use verified, partial, not activated, or obsolete as the value."
+
 func (p activationPayload) description(key string) string {
 	return fmt.Sprintf("Put `Refs %s` in the commit message.\n\n%s\n\nOriginal issue: %s\nMerged PR: %s\nDelivered head: %s\n\n%s\n",
-		key, p.step(), mdLink(p.IssueKey, p.IssueURL), p.PRURL, p.HeadURL, p.marker())
+		key, p.step()+"\n\n"+activationVerdictBrief, mdLink(p.IssueKey, p.IssueURL), p.PRURL, p.HeadURL, p.marker())
 }
 
 func (p activationPayload) step() string {
@@ -214,6 +216,22 @@ func (e *Engine) beginActivationCall(ctx context.Context, it *store.OutboxItem, 
 	pr, err := e.st.PullRequestFor(ctx, workID)
 	if err != nil {
 		return err
+	}
+	if pr == nil {
+		// A verdict can complete a follow-up without a PR. Journal its
+		// tracker calls against the merged PR that created the follow-up.
+		work, err := e.st.GetWorkItem(ctx, workID)
+		if err != nil {
+			return err
+		}
+		_, parentWorkID, err := e.st.ActivationParent(ctx, e.st.DB, work.IssueID)
+		if err != nil {
+			return err
+		}
+		pr, err = e.st.PullRequestFor(ctx, parentWorkID)
+		if err != nil {
+			return err
+		}
 	}
 	if pr == nil {
 		return errors.New("activation has no recorded PR for its external attempt")
@@ -646,6 +664,11 @@ func (e *Engine) observeActivation(ctx context.Context, it *store.OutboxItem, p 
 // acknowledging this move. Retries therefore cannot lose completion of a chain.
 func (e *Engine) completeIssue(ctx context.Context, it *store.OutboxItem, p issueDonePayload, is *itsaplan.Issue) error {
 	return e.st.Tx(ctx, func(tx *sql.Tx) error {
+		if p.VerifiedFollowup {
+			if err := e.st.SetWorkState(ctx, tx, p.WorkID, store.WorkDone); err != nil {
+				return err
+			}
+		}
 		if err := e.queueAssessment(ctx, tx, p, is); err != nil {
 			return err
 		}
