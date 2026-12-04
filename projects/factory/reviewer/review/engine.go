@@ -3901,13 +3901,17 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.GoalMode = e.cfg.GoalCheckMode
 		st.OverallRequired = true
-		if st.GoalMode == "observe" && st.Goal != nil {
-			for _, f := range goalFindings(st.GoalKey, st.Goal) {
-				if slices.ContainsFunc(a.Blocking, func(b Blocked) bool { return b.ID == f.ID }) {
-					l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", f.ID)
+		if (st.GoalMode == "observe" || st.GoalMode == "off") && st.Goal != nil {
+			a.Blocking = slices.DeleteFunc(slices.Clone(a.Blocking), func(b Blocked) bool {
+				if !st.advisoryGoalFinding(b.ID) {
+					return false
+				}
+				if st.GoalMode == "observe" {
+					l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", b.ID)
 					e.m.WouldBlock.WithLabelValues("goal").Inc()
 				}
-			}
+				return true
+			})
 		}
 		st.OptionalIDs = optionalReviewIDs(in.prior.OptionalIDs, r, a)
 		// Comments shown in this review already had their opportunity.
@@ -4197,7 +4201,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		}
 		return run, true
 	}
-	blocking := len(st.Blocking) > 0
+	blocking := st.hasEnforcedBlocker()
 	if !gate.Needed() {
 		// Complete label history ends a wait for it; a confirmed context
 		// ends a hold an earlier process placed only for its restart.
@@ -4446,7 +4450,7 @@ func reviewPassed(run *github.CheckRun) bool {
 		return false
 	}
 	st, ok := LoadState(run.Text)
-	return ok && !st.Incomplete && !st.IssuesPending && len(st.Blocking) == 0 &&
+	return ok && !st.Incomplete && !st.IssuesPending && !st.hasEnforcedBlocker() &&
 		(st.Semgrep == nil || st.Semgrep.Verified && !st.Semgrep.NoReport)
 }
 

@@ -1171,41 +1171,34 @@ func TestGoalGateModes(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			h, _ := issueHarness(t)
 			h.cfg.GoalCheckMode = mode
-			h.k.goal = goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
+			h.k.goal = goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"not_met"}`)
 			e, ctx, _ := h.start()
 			task := runReview(t, h, e, ctx, 7, shaA)
 			h.k.finish(task, kagent.StateCompleted, report(t, passing))
 			e.Wait()
 			run, err := e.reviewCheck(ctx, &e.cfg.Bindings[0], shaA)
-			if err != nil || run == nil || run.Conclusion != ConclusionFailure || reviewPassed(run) {
-				t.Fatal("unmet criterion must block review and queue admission")
+			want := ConclusionSuccess
+			if mode == "enforce" {
+				want = ConclusionFailure
+			}
+			if err != nil || run == nil || run.Conclusion != want || reviewPassed(run) != (mode != "enforce") {
+				t.Fatal("goal mode produced unexpected conclusion or queue verdict")
 			}
 			count := testutil.ToFloat64(h.m.WouldBlock.WithLabelValues("goal"))
 			wantCount := 0.0
 			if mode == "observe" {
-				wantCount = 1
+				wantCount = 2
+				for _, line := range strings.Split(h.log.String(), "\n") {
+					if strings.Contains(line, "gate would block") && (!strings.Contains(line, `"pr":7`) || !strings.Contains(line, shaA)) {
+						t.Fatalf("observation missing PR or head: %s", line)
+					}
+				}
 			}
 			if count != wantCount || float64(strings.Count(h.log.String(), "gate would block")) != wantCount {
 				t.Fatalf("observations = %v, logs = %s", count, h.log.String())
 			}
 			if len(goalTexts(h)) == 0 {
 				t.Fatal("skipped the required overall goal check")
-			}
-		})
-	}
-}
-
-func TestOverallGoalAlwaysBlocks(t *testing.T) {
-	for _, mode := range []string{"observe", "off"} {
-		t.Run(mode, func(t *testing.T) {
-			h, _ := issueHarness(t)
-			h.cfg.GoalCheckMode = mode
-			h.k.goal = goalReply(`{"criteria":[],"overall":"not_met"}`)
-			e, ctx, _ := h.start()
-			h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
-			e.Wait()
-			if h.gh.check(shaA).Conclusion != ConclusionFailure {
-				t.Fatal("adverse overall verdict passed")
 			}
 		})
 	}
