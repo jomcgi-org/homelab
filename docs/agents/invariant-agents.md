@@ -198,3 +198,12 @@ Joe accepted these on 2026-12-03 ([record](https://factory-plan.jomcgi.dev/facto
 
 This document approves no deployment and changes no gate. The `REVIEW.md`
 changes for decisions 1 and 2 use the human gate.
+
+## Stuck-state invariant
+
+Each new model identifies unfinished work and checks a safety invariant
+that a factory action advancing that work is enabled. Exempt human waits
+with the shared HumanWait predicate in GitHubPR (hold label, round cap
+reached or needs-human). Exclude stuttering, unrelated work and external
+events from the enabled action. Supply a broken config that violates the
+invariant. If the model has no waiting state, explain why in the spec.

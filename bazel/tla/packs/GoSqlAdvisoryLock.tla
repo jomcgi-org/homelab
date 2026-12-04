@@ -24,7 +24,7 @@ CONSTANTS
     MaxDepth,   \* bound on stacked acquisitions of the lock on one session
     Bug         \* "none" or one value of LockBugs
 
-LockBugs == {"none", "bare_close"}
+LockBugs == {"none", "skip_release", "bare_close"}
 
 VARIABLES
     connState,  \* connState[s]: "closed" (no session), "idle" (in the pool) or "out"
@@ -68,6 +68,7 @@ LockTry(o, s) ==
 
 \* pg_advisory_unlock returns true: one acquisition ends.
 LockUnlock(o, s) ==
+    /\ Bug # "skip_release"
     /\ connOwner[s] = o
     /\ holdsLease[o]
     /\ lockDepth' = [lockDepth EXCEPT ![s] = @ - 1]
@@ -78,6 +79,7 @@ LockUnlock(o, s) ==
 \* correct protocol closes only a session that holds no lock. Bug
 \* bare_close closes on every path, also after a failed or skipped unlock.
 LockClose(o, s) ==
+    /\ Bug # "skip_release"
     /\ connOwner[s] = o
     /\ Bug = "bare_close" \/ lockDepth[s] = 0
     /\ connState' = [connState EXCEPT ![s] = "idle"]
@@ -88,6 +90,7 @@ LockClose(o, s) ==
 \* conn.Raw returns driver.ErrBadConn, then Close: the pool drops the
 \* session, PostgreSQL ends it and releases every lock it holds.
 LockDiscard(o, s) ==
+    /\ Bug # "skip_release"
     /\ connOwner[s] = o
     /\ connState' = [connState EXCEPT ![s] = "closed"]
     /\ connOwner' = [connOwner EXCEPT ![s] = NoOwner]
@@ -127,4 +130,9 @@ LockDepthAtMostOne == \A s \in Sessions : lockDepth[s] <= 1
 
 \* PostgreSQL grants the lock to one session, so one owner holds the lease.
 OneLeaseHolder == Cardinality({o \in Owners : holdsLease[o]}) <= 1
+
+LockCanRelease ==
+    \A o \in Owners, s \in Sessions : connOwner[s] = o =>
+        ENABLED (LockClose(o, s) \/ LockUnlock(o, s) \/ LockDiscard(o, s))
+
 =============================================================================

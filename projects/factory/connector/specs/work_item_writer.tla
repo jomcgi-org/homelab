@@ -24,7 +24,7 @@ CONSTANTS
     NoSession,  \* model value: no session recorded or targeted
     Bug         \* "none" or one deliberately broken protocol (README.md)
 
-Bugs == {"none", "close_on_timeout", "expiry_without_scan",
+Bugs == {"none", "skip_resume", "close_on_timeout", "expiry_without_scan",
          "rerender_retry", "no_cancel_fence", "late_send"}
 
 ASSUME Bug \in Bugs
@@ -261,6 +261,7 @@ ConfirmCancel(e, r) ==
 
 \* A waiting run continues once no cancellation is pending.
 Resume(e, r) ==
+    /\ Bug # "skip_resume"
     /\ Fenced(e)
     /\ runState[r] = "waiting"
     /\ ~Canceling
@@ -426,4 +427,10 @@ ClosedMeansStopped ==
 \* of the last epoch sent it) and the superseded run's close.
 NoReassignedTurnAfterTakeover ==
     ~ \E t \in turnLog : t.ep = MaxEpoch /\ t.afterClose
+
+WaitingRunCanResume ==
+    \A r \in Runs : runState[r] = "waiting" /\ ~Canceling =>
+        IF alive[epoch] THEN ENABLED Resume(epoch, r)
+        ELSE epoch = MaxEpoch \/ ENABLED Takeover
+
 =============================================================================

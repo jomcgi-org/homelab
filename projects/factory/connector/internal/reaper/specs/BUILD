@@ -42,6 +42,7 @@ tla_spec_tests(
             "stop_after": 30,
         }
         for bug, invariant in [
+            ("skip_release", "ReaperCanRelease"),
             ("bare_close", "IdleConnHoldsNoLock"),
             ("bare_close_stacked", "LockDepthAtMostOne"),
             ("bare_close_unacquirable", "LeaseAcquirableWhenUnowned"),

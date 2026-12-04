@@ -22,7 +22,7 @@ CONSTANTS
     Size,       \* children the pool wants
     Bug         \* "none" or one value of PoolBugs
 
-PoolBugs == {"none", "prune_without_grace", "short_grace"}
+PoolBugs == {"none", "skip_prune", "prune_without_grace", "short_grace"}
 
 VARIABLES
     exists,     \* children the API holds
@@ -79,6 +79,7 @@ PoolList ==
 \* not name. The correct protocol keeps a child inside its grace window.
 \* Bug prune_without_grace drops it.
 PoolPrune ==
+    /\ Bug # "skip_prune"
     /\ listed
     /\ tracked' = {c \in tracked :
                      \/ c \in snapshot
@@ -110,4 +111,8 @@ NoLostChild == exists \subseteq tracked
 
 \* The pool never runs more children than its size.
 CapacityRespected == Cardinality(exists) <= Size
+
+PoolCanPrune ==
+    listed => ENABLED PoolPrune
+
 =============================================================================

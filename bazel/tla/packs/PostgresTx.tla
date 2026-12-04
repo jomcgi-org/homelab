@@ -21,7 +21,7 @@ CONSTANTS
     MaxCrashes, \* process crashes
     Bug         \* "none" or one value of TxBugs
 
-TxBugs == {"none", "split_commit", "rpc_before_commit", "fresh_key_retry"}
+TxBugs == {"none", "skip_send", "split_commit", "rpc_before_commit", "fresh_key_retry"}
 
 VARIABLES
     dbState,    \* dbState[op]: "pending" or "done", durable
@@ -87,6 +87,7 @@ TxKey(op) == IF Bug = "fresh_key_retry" THEN <<op, sends[op]>> ELSE <<op, 0>>
 \* The relay sends a queued journal row, again after any timeout. Bug
 \* rpc_before_commit sends from the request path before the commit.
 TxSend(op) ==
+    /\ Bug # "skip_send"
     /\ \/ journal[op] = "queued"
        \/ Bug = "rpc_before_commit" /\ dbState[op] = "pending"
     /\ sends[op] < MaxSends
@@ -158,4 +159,11 @@ CommittedHasJournal ==
 \* A journal row marked delivered names an effect the receiver applied.
 DeliveredMeansApplied ==
     \A op \in Ops : journal[op] = "delivered" => effects[op] > 0
+
+TxCanAdvance ==
+    \A op \in Ops :
+        /\ (dbState[op] = "pending" => ENABLED TxCommit(op))
+        /\ (journal[op] = "queued" /\ sends[op] < MaxSends => ENABLED TxSend(op))
+        /\ (op \in acks => ENABLED TxAck(op))
+
 =============================================================================

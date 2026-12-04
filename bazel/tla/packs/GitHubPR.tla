@@ -20,7 +20,7 @@ CONSTANTS
     MaxHead,    \* head commits: SHA 1 .. MaxHead
     Bug         \* "none" or one value of PrBugs
 
-PrBugs == {"none", "check_binds_latest", "approval_binds_latest",
+PrBugs == {"none", "skip_failure", "skip_removal", "skip_enqueue", "check_binds_latest", "approval_binds_latest",
            "stale_queue_entry", "push_clears_hold"}
 
 Heads == 1 .. MaxHead
@@ -141,6 +141,7 @@ PrUnhold ==
 
 \* The gate admits the current head to the merge queue.
 PrEnqueue ==
+    /\ Bug # "skip_enqueue"
     /\ PrOpen
     /\ queued = 0
     /\ head \in passRec
@@ -158,7 +159,27 @@ PrMerge ==
     /\ UNCHANGED <<head, running, reviewing, checked, reviewed, passRec,
                    approveRec, holdWanted, holdSeen, queued>>
 
+PrQueueRemoval ==
+    /\ Bug # "skip_removal"
+    /\ PrOpen
+    /\ queued # 0
+    /\ queued' = 0
+    /\ UNCHANGED <<head, running, reviewing, checked, reviewed, passRec,
+                   approveRec, holdWanted, holdSeen, merged>>
+
+PrCheckFail(s) ==
+    /\ Bug # "skip_failure"
+    /\ PrOpen
+    /\ s \in running
+    /\ running' = running \ {s}
+    /\ passRec' = passRec \ {s}
+    /\ queued' = IF queued = s THEN 0 ELSE queued
+    /\ UNCHANGED <<head, reviewing, reviewed, checked, approveRec,
+                   holdWanted, holdSeen, merged>>
+
 PrNext ==
+    \/ PrQueueRemoval
+    \/ \E s \in Heads : PrCheckFail(s)
     \/ \E h \in Heads : PrPush(h)
     \/ PrCheckStart
     \/ \E s \in Heads : PrCheckPass(s) \/ PrApprove(s)
@@ -182,4 +203,24 @@ MergedHeadGated == merged # 0 => merged \in checked /\ merged \in reviewed
 
 \* A PR never merges while a human wants a hold.
 HoldBlocksMerge == merged # 0 => ~holdWanted
+
+HumanWait(hold, roundCapReached, needsHuman) ==
+    hold \/ roundCapReached \/ needsHuman
+
+PrCanAdvance ==
+    PrOpen /\ ~HumanWait(holdWanted, FALSE, FALSE) =>
+        ENABLED (\/ head \notin passRec /\
+                       (IF head \in running THEN PrCheckPass(head) ELSE PrCheckStart)
+                 \/ head \notin approveRec /\
+                       (IF head \in reviewing THEN PrApprove(head) ELSE PrReviewStart)
+                 \/ PrEnqueue
+                 \/ PrMerge)
+
+QueuedHeadCanBeRemoved ==
+    PrOpen /\ queued = head => ENABLED (PrQueueRemoval /\ head' = head /\ queued' = 0)
+
+FailedRunCanReport ==
+    \A s \in running : PrOpen =>
+        ENABLED (PrCheckFail(s) /\ s \notin running' /\ s \notin passRec' /\ head' = head)
+
 =============================================================================

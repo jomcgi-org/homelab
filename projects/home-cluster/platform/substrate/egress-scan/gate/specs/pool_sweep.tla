@@ -100,4 +100,9 @@ NoFreshChildDoomed == doomed \cap fresh = {}
 \* Non-vacuity witness, expected to be VIOLATED: the correct protocol still
 \* deletes a child that outlives its grace window.
 NoOldChildDoomed == doomed = {}
+
+SweepCanAdvance ==
+    /\ (listed => ENABLED Sweep)
+    /\ \A c \in doomed : ENABLED Delete(c)
+
 =============================================================================

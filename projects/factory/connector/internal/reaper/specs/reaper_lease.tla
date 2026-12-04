@@ -122,4 +122,9 @@ NoLeaseAfterRelease ==
         /\ lockDepth[s] = 1
         /\ t # s
         /\ connState[t] = "idle"
+
+ReaperCanRelease ==
+    \A o \in Owners, s \in Sessions : connOwner[s] = o =>
+        ENABLED (Close(o, s) \/ Unlock(o, s) \/ Discard(o, s))
+
 =============================================================================

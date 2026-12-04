@@ -23,7 +23,7 @@ CONSTANTS
     MaxGen,     \* generations of the parent spec
     Bug         \* "none" or one value of CtlBugs
 
-CtlBugs == {"none", "alias_already_exists", "delete_without_uid", "partial_status"}
+CtlBugs == {"none", "skip_create", "alias_already_exists", "delete_without_uid", "partial_status"}
 
 VARIABLES
     gen,        \* generation of the parent spec
@@ -74,6 +74,7 @@ CtlSync(n) ==
 \* the object that exists and adopts it only when it belongs to the current
 \* generation. Bug alias_already_exists takes AlreadyExists as success.
 CtlCreate(n) ==
+    /\ Bug # "skip_create" \/ gen = 1
     /\ adopted[n] = 0
     /\ IF obj[n] = 0
        THEN /\ nextUid <= MaxUid
@@ -148,4 +149,9 @@ AdoptedIsCurrent ==
 
 \* Ready and Degraded never hold together.
 StatusConsistent == ~(ready /\ degraded)
+
+CtlCanReconcile ==
+    \A n \in Names : adopted[n] = 0 /\ (obj[n] # 0 \/ nextUid <= MaxUid) =>
+        ENABLED (<<CtlCreate(n) \/ CtlDeleteOld(n) \/ CtlSync(n)>>_ctlVars)
+
 =============================================================================

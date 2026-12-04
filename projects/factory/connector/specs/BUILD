@@ -55,6 +55,7 @@ tla_spec_tests(
             "invariant": invariant,
         }
         for bug, invariant in [
+            ("skip_resume", "WaitingRunCanResume"),
             ("close_on_timeout", "ClosedMeansStopped"),
             ("expiry_without_scan", "ClosedMeansStopped"),
             ("no_cancel_fence", "OneActiveWriter"),
