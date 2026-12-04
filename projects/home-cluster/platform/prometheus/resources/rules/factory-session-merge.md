@@ -9,7 +9,7 @@ fact. It retries each issue up to 20 times with backoff.
 
 | Alert | Fires when |
 | --- | --- |
-| `FactorySessionMergeStuck` | For 15 min, an issue that a merged session PR closes is still open 2 h after its scan, and the healer has not closed or skipped it: it gave up, or it keeps failing. Read the connector log lines `session merge healer gave up` and `factory_connector_session_merges_total{outcome="error"}`. Close the issue by hand, or fix the cause. The next scan reads each failed issue again and clears the gauge when a person closed it. |
+| `FactorySessionMergeStuck` | For 15 min, an issue that a merged session PR closes is still open 2 h after its scan, and the healer has not closed or skipped it: it gave up, it keeps failing, or a Done move started and the issue is open again (a crash, or a person reopened it). Read the connector log lines `session merge healer gave up` and `factory_connector_session_merges_total{outcome="error"}`. Close the issue by hand, or fix the cause. The next scan reads each failed issue again and clears the gauge when a person closed it. |
 
 The healer never changes an issue that a person owns (a `human` or
 `needs-human` label, or an assignee other than `joesessions` with no

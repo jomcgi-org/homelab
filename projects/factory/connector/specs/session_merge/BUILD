@@ -9,7 +9,8 @@ _ANCHORED_SRCS = [
 
 # invariant: HOME-1572-1
 # TLC and everystate checks of the session merge healer (README.md). The CI
-# bound ends in under a minute. Each broken protocol must fail its property.
+# bounds end in seconds; the large bound (about 2 min) is manual. Each broken
+# protocol must fail its property.
 tla_spec_tests(
     name = "session_merge_lint_test",
     anchored_srcs = _ANCHORED_SRCS,
@@ -27,6 +28,13 @@ tla_spec_tests(
             "expect": "fail",
             "invariant": "NoPeriodicHeal",
             "witness": True,
+        },
+        # Two issues, a scan every two passes. "manual" keeps it out of //...
+        {
+            "name": "session_merge_large_test",
+            "cfg": "session_merge_large.cfg",
+            "size": "large",
+            "tags": ["manual"],
         },
     ] + [
         {

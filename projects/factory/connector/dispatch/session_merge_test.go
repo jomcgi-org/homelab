@@ -307,3 +307,66 @@ func TestSessionMergeGivesUpThenClearsStuck(t *testing.T) {
 		t.Fatalf("outcome = %s, stuck = %v", got, testutil.ToFloat64(v.m.SessionMergesStuck))
 	}
 }
+
+func TestSessionMergeWaitsForAnOpenActivateBlocker(t *testing.T) {
+	v := sessionEnv(t)
+	v.issue(101, "HL-7", "")
+	v.issue(900, "HL-900", "")
+	v.its.moveTo(900, 1, "")
+	v.its.mu.Lock()
+	l := itsaplan.IssueLink{Kind: "blocks", Direction: "inward"}
+	l.Issue.ID, l.Issue.Title = 900, "Activate HL-7: earlier step"
+	v.its.issues[101].Links = []itsaplan.IssueLink{l}
+	v.its.mu.Unlock()
+	v.merge(56, "Closes HL-7", "fix: later PR, no step")
+	v.ticks(4)
+	if len(v.movesOf(101)) != 0 || v.its.activationCreates != 0 {
+		t.Fatal("an open Activate blocker must keep the parent open and be reused")
+	}
+	if got := v.outcome(56, "HL-7"); got != "followup/HL-900" {
+		t.Fatalf("outcome = %s", got)
+	}
+}
+
+func TestSessionMergeReadsActivationFromEveryCommit(t *testing.T) {
+	v := sessionEnv(t)
+	v.issue(101, "HL-7", "")
+	v.merge(57, "fix", "fix: head")
+	first := github.PullRequestCommit{SHA: "first"}
+	first.Commit.Message = "feat: x\n\nCloses HL-7\nActivation: apply the migration"
+	first.Commit.Author.Email = "noreply@example.com"
+	v.gh.mu.Lock()
+	v.gh.commits[57] = append([]github.PullRequestCommit{first}, v.gh.commits[57]...)
+	v.gh.mu.Unlock()
+	v.ticks(4)
+	if len(v.movesOf(101)) != 0 || v.its.activationCreates != 1 {
+		t.Fatalf("moves %v, follow-ups %d: a step in any commit must file a follow-up", v.movesOf(101), v.its.activationCreates)
+	}
+}
+
+func TestSessionMergeUnreadablePRDoesNotBlockOthers(t *testing.T) {
+	v := sessionEnv(t)
+	v.issue(101, "HL-7", "")
+	v.issue(102, "HL-8", "")
+	v.merge(58, "Closes HL-8", "fix: a")
+	v.gh.mu.Lock()
+	delete(v.gh.commits, 58) // commit reads fail
+	v.gh.mu.Unlock()
+	v.merge(59, "Closes HL-7", "fix: b")
+	for range 3 {
+		v.e.Tick(v.ctx) //nolint:errcheck // the unreadable PR fails the phase
+	}
+	if got := v.movesOf(101); !slices.Equal(got, []int64{3}) {
+		t.Fatalf("HL-7 moves = %v, want Done despite the unreadable PR", got)
+	}
+	// After three failed scans the body alone decides.
+	for range 4 {
+		v.clk.Advance(11 * time.Minute)
+		for range 3 {
+			v.e.Tick(v.ctx) //nolint:errcheck
+		}
+	}
+	if got := v.movesOf(102); !slices.Equal(got, []int64{3}) {
+		t.Fatalf("HL-8 moves = %v, want Done from the body", got)
+	}
+}

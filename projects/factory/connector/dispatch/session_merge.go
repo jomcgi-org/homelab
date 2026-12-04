@@ -56,7 +56,10 @@ const (
 	// sessionMergeObserve spaces reads of an open Activate follow-up.
 	sessionMergeObserve = 5 * time.Minute
 	// sessionMergeRevisit bounds the reads of stuck rows per scan.
-	sessionMergeRevisit = 10
+	sessionMergeRevisit = 50
+	// sessionMergeReadTries is how many scans may fail to read a PR's
+	// commits before its body and title alone decide.
+	sessionMergeReadTries = 3
 )
 
 // Skip reasons; each is a bounded metric label.
@@ -72,13 +75,12 @@ const (
 	skipActivationIssue = "activation_issue"
 	skipFollowupGone    = "followup_canceled"
 	skipClosedElsewhere = "closed_elsewhere"
-	skipReopened        = "reopened"
 )
 
 // SessionMergeSkipReasons lists every skip reason, for metric seeding.
 var SessionMergeSkipReasons = []string{
 	skipOtherProject, skipRelatedOnly, skipNotFound, skipArchived, skipAlreadyDone,
-	skipCanceled, skipHumanOwned, skipFactoryActive, skipActivationIssue, skipFollowupGone, skipClosedElsewhere, skipReopened,
+	skipCanceled, skipHumanOwned, skipFactoryActive, skipActivationIssue, skipFollowupGone, skipClosedElsewhere,
 }
 
 var (
@@ -255,11 +257,26 @@ func (e *Engine) scanSessionMerges(ctx context.Context, b *Binding, now time.Tim
 		return err
 	}
 	var queued []string
+	var errs []error
 	for _, pr := range prs {
-		keys, err := e.scanSessionPR(ctx, b, pr, now, via)
+		key := fmt.Sprintf("%s#%d", b.repo(), pr.Number)
+		keys, err := e.scanSessionPR(ctx, b, pr, now, via, e.sessionMergeFails[key] >= sessionMergeReadTries)
 		if err != nil {
-			return err
+			if fatal(err) {
+				return err
+			}
+			// One unreadable PR does not hold back the others. It stays in
+			// the overlap window, and after sessionMergeReadTries scans its
+			// body alone decides.
+			if e.sessionMergeFails == nil {
+				e.sessionMergeFails = map[string]int{}
+			}
+			e.sessionMergeFails[key]++
+			e.log.WarnContext(ctx, "session merge scan could not read a PR", "pr", key, "tries", e.sessionMergeFails[key], "error", err)
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+			continue
 		}
+		delete(e.sessionMergeFails, key)
 		queued = append(queued, keys...)
 	}
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
@@ -268,12 +285,12 @@ func (e *Engine) scanSessionMerges(ctx context.Context, b *Binding, now time.Tim
 		return err
 	}
 	e.log.InfoContext(ctx, "session merge scan", "binding", b.Name, "via", via, "merged_prs", len(prs), "queued", queued)
-	return nil
+	return errors.Join(errs...)
 }
 
 // scanSessionPR records one merged PR once and returns the "repo#N/KEY"
 // pairs it queued.
-func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRequest, now time.Time, via string) ([]string, error) {
+func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRequest, now time.Time, via string, bodyOnly bool) ([]string, error) {
 	c := e.cfg.SessionMerges
 	if done, err := e.st.SessionMergeScanned(ctx, b.Name, pr.Number); err != nil || done {
 		return nil, err
@@ -294,25 +311,24 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 		})
 	}
 	texts := []string{pr.Title, pr.Body}
-	head := ""
-	if err := e.BeginStatusRead(ctx, fmt.Sprintf("session-merges/commits/%s/%d", b.repo(), pr.Number)); err != nil {
-		return nil, err
-	}
-	commits, err := e.gh.PullRequestCommits(ctx, b.repo(), pr.Number, pr.HeadSHA)
-	switch {
-	case errors.Is(err, github.ErrTooMany):
-		// Over GitHub's listing cap: the PR body alone decides.
-	case err != nil:
-		return nil, err
-	}
-	for _, cm := range commits {
-		texts = append(texts, cm.Commit.Message)
-		if cm.SHA == pr.HeadSHA {
-			head = cm.Commit.Message
+	if !bodyOnly {
+		if err := e.BeginStatusRead(ctx, fmt.Sprintf("session-merges/commits/%s/%d", b.repo(), pr.Number)); err != nil {
+			return nil, err
+		}
+		commits, err := e.gh.PullRequestCommits(ctx, b.repo(), pr.Number, pr.HeadSHA)
+		switch {
+		case errors.Is(err, github.ErrTooMany):
+			// Over GitHub's listing cap: the PR body alone decides.
+		case err != nil:
+			return nil, err
+		}
+		for _, cm := range commits {
+			texts = append(texts, cm.Commit.Message)
 		}
 	}
 	closes, related := ClosingKeys(texts...)
-	pending := SessionActivation(pr.Body, head)
+	// Every text that can close an issue can also name its step.
+	pending := SessionActivation(texts...)
 	var own []string
 	skipped := map[string]int{}
 	for _, k := range closes {
@@ -508,15 +524,19 @@ func (e *Engine) deliverSessionMerge(ctx context.Context, it *store.OutboxItem) 
 	if err != nil {
 		return err
 	}
-	if row.MoveStarted && reason == "" {
-		// The move reached the tracker and its settle was lost, and the
-		// issue is open again: a person reopened it. Their decision stands.
-		reason = skipReopened
-	}
 	if reason != "" {
 		return e.settleSession(ctx, it, p, store.SessionMergeSkipped, reason)
 	}
-	if !p.Pending {
+	if row.MoveStarted {
+		// A Done move started and the issue is open: a person reopened it
+		// after the move, or the move never completed (a crash). The
+		// connector cannot tell, so it writes nothing more and the stuck
+		// gauge pages a person until someone closes the issue.
+		return e.settleSession(ctx, it, p, store.SessionMergeError, "a Done move started but the issue is open again")
+	}
+	// An open Activate follow-up blocks Done, whoever filed it: a factory
+	// merge, or an earlier PR of the same issue.
+	if !p.Pending && openActivationBlocker(is, project.Columns) == nil {
 		body := fmt.Sprintf("Merged: %s is done.\n\n%s", p.IssueKey, p.evidence())
 		return e.closeSessionIssue(ctx, it, p, is, project, "comment/session-merge/", body)
 	}

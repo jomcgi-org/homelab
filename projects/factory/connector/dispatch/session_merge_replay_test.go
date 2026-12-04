@@ -2,6 +2,7 @@ package dispatch_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,7 +82,7 @@ func (r *smReplay) pass() {
 	r.v.ticks(3)
 	for name, is := range r.issues {
 		owed := is.merged && !is.related && !is.human && (!is.act || is.followDone) && r.state(is) == 2 &&
-			r.v.outcome(is.pr, is.key) != "skipped/reopened"
+			!strings.HasPrefix(r.v.outcome(is.pr, is.key), "error/")
 		if !owed {
 			is.stall = 0
 			continue
@@ -222,7 +223,7 @@ func TestSessionMergeModelReplay(t *testing.T) {
 			"a lost settle and a reopen move once", nil,
 			[]smStep{
 				smMerge("i1", true), smPass, smDone("i1", 1), smCrash("i1"), smReopen("i1"), smPass, smPass, smDone("i1", 1),
-				smExpect("reopened", func(r *smReplay) bool { return r.v.outcome(50, "HL-7") == "skipped/reopened" }),
+				smExpect("surfaced", func(r *smReplay) bool { return strings.HasPrefix(r.v.outcome(50, "HL-7"), "error/") }),
 			},
 		},
 	}

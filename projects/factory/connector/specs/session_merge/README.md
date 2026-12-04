@@ -29,14 +29,19 @@ this protocol updates the model and the replay traces in the same PR.
   the head commit, leaves a step. No line counts as none.
 - **Environment.** GitHub loses or repeats webhook facts. People take,
   close or reopen issues, and finish or cancel follow-ups, at any time.
-- **Crash.** A Done move can commit while its settle is lost. The row then
-  shows a started move, and the next attempt writes nothing.
+  Another path (a factory merge, or an earlier PR) can file an Activate
+  follow-up; an open one blocks Done like the PR's own step.
+- **Crash.** An attempt records a started move, then a crash can stop it
+  before or after the move commits. The next attempt writes nothing. It
+  skips a closed issue. An open issue becomes `error`, which
+  `FactorySessionMergeStuck` surfaces, because the connector cannot tell a
+  lost move from a person's reopen.
 
 ## Assumptions
 
 | ID | Assumption |
 |---|---|
-| A1 | One delivery attempt reads the issue and writes it atomically. In the code a person can act in the milliseconds between `GetIssueByNumber` and `MoveIssue`. |
+| A1 | One delivery attempt reads the issue and writes it atomically. In the code a person can act in the milliseconds between `GetIssueByNumber` and `MoveIssue`. The closing comment posts one attempt before the move, so a person who takes the issue between those attempts can still get the comment, but not the move. |
 | A2 | The closed-PR listing shows each merge within the overlap (24 h). |
 
 ## Properties
@@ -47,7 +52,11 @@ this protocol updates the model and the replay traces in the same PR.
 | `HumanUnchanged` | The healer never writes an issue that a person owns. |
 | `MovedOnce` | The healer moves an issue to Done at most once, and never moves a closed issue. |
 | `RelatedUnchanged` | The healer never closes an issue that a PR names only in a `Refs` line. |
-| `MergedResolves` | A merged issue with no open step reaches Done within `StallBound` passes, also after a lost webhook. |
+| `MergedResolves` | A merged issue with no open step reaches Done, or is surfaced to a person, within `StallBound` passes, also after a lost webhook. |
+
+The CI configs check one issue with a scan every pass, in seconds.
+`session_merge_large.cfg` checks two issues with a scan every two passes
+(1,986,659 distinct states, about 2 min on four cores) and is manual.
 
 `NoPeriodicHeal` is the non-vacuity witness: TLC must reach a merge that
 only a periodic scan heals.
