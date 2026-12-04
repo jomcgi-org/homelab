@@ -76,8 +76,9 @@ spec:
     - {repoURL: https://github.com/jomcgi-org/homelab.git, targetRevision: HEAD, ref: values}
   destination: {namespace: test}
 EOF
+sed 's/name: helm/name: pinned/; /path: projects\/helm/a\    targetRevision: missing-tag' "$root/projects/helm/deploy/application.yaml" >"$root/projects/helm/deploy/application-pinned.yaml"
 render_tree "$root" "$PR_RENDER_DIR" >"$root/log" 2>&1
-grep -F '5 rendered, 1 skipped' "$root/log"
+grep -F '5 rendered, 2 skipped' "$root/log"
 grep -F 'SKIP unsupported' "$root/log"
 if grep -F 'Chart.yaml file is missing' "$root/log"; then exit 1; fi
 grep -Fx 'metadata: {name: deploy-fixture}' "$PR_RENDER_DIR/declared.yaml"
@@ -88,3 +89,7 @@ grep -F 'SKIP mixed source (external source)' "$root/log"
 grep -F 'fixture' "$PR_RENDER_DIR/helm.yaml"
 if (check_duplicate_envs) >"$root/guard"; then exit 1; fi
 grep -F 'duplicated: MODE' "$root/guard"
+grep -F 'mixed partially rendered' "$PR_RENDER_DIR/mixed.coverage"
+grep -F 'pinned skipped (Git revision missing-tag unavailable)' "$PR_RENDER_DIR/pinned.coverage"
+grep -F '/projects/helm@missing-tag' "$PR_RENDER_DIR/pinned.pins"
+grep -Fx 'metadata: {name: deploy-fixture}' "$PR_RENDER_DIR/registry (project deploy values).yaml"
