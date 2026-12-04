@@ -13,12 +13,15 @@ data:
     vaults/k8s-homelab/items/factory-authentik-discord
     vaults/k8s-homelab/items/factory-authentik-github
     vaults/k8s-homelab/items/factory-authentik-google
+  capacity-forecast: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
   cfgate-system: |-
     vaults/k8s-homelab/items/factory-cloudflare-api-token
   discord-1501965852042330302: |-
     vaults/k8s-homelab/items/factory-discord-llm
   factory: |-
     vaults/k8s-homelab/items/factory-gh-app
+    vaults/k8s-homelab/items/factory-semgrep-sync
     vaults/k8s-homelab/items/factory-storyboard-readers
     vaults/k8s-homelab/items/ghcr-read-permissions
   factory-discord: |-
