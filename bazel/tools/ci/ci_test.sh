@@ -300,6 +300,7 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	grep -F "U+2019 (RIGHT SINGLE QUOTATION MARK)" "$TMP/title-check" | grep -F "use ' instead"
 	grep -F "U+2026 (HORIZONTAL ELLIPSIS)" "$TMP/title-check" | grep -F "use ... instead"
 	grep -F "Reword commit $(git rev-parse HEAD~1 | cut -c1-8)" "$TMP/title-check"
+	grep -F "Adding a new commit leaves the original title in history." "$TMP/title-check"
 )
 
 # Execute the workflow's pre-query image-index preparation against a fake
