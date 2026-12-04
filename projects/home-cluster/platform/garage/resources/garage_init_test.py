@@ -1272,6 +1272,14 @@ def test_a_six_hour_age_expires_an_old_snapshot_and_keeps_a_new_one(monkeypatch)
 def test_owner_policy_denies_claim(monkeypatch, bucket, access):
     claim = authorization()
     claim["data"].update(bucket=bucket, access=access)
-    monkeypatch.setattr(INIT, "k8s", lambda *args: {"items": [claim]})
+    pages = iter(
+        [
+            {"items": [claim], "metadata": {"continue": "next"}},
+            {"items": [authorization()]},
+        ]
+    )
+    monkeypatch.setattr(INIT, "k8s", lambda *args: next(pages))
+    grants = INIT.discover_grants()
+    assert next(grants) == ("factory-public", "factory-public", "mirror-s3", "read")
     with pytest.raises(ValueError, match="owner policy denies"):
-        list(INIT.discover_grants())
+        next(grants)
