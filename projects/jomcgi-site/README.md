@@ -77,7 +77,7 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   done
   ```
 
-  To roll back, sync the staged image. Its Job deletes the matching Scotland rule by ID and preserves unrelated rules. The pre-cache security controls remain installed.
+  To roll back, sync the staged image. Its Job deletes the matching Scotland rule by ID and preserves unrelated rules. After confirming cache removal, the Job deletes the three managed Scotland rate limits by ID and verifies their absence. Rollback needs zone rate-limit read and write access. The Worker denial and Envoy controls remain in force.
 - **Pre-render.** `build.mjs` runs the Vite build, then renders each page
   with React at build time into its HTML entry, in place of `<!--ssr-->`.
   A page reads fully, with its preview tags, before any script runs, and the
