@@ -88,6 +88,7 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
   "brokerTokenFile" "/var/run/secrets/factory-broker/token"
   "kagentURL" (printf "http://%s" (include "factory.kagentControllerAddress" .))
   "kagentTokenFile" "/var/run/secrets/kagent/token"
+  "goalCheckMode" $c.goalCheckMode
   "metricsAddr" (printf ":%d" (int $c.metricsPort))
   "appId" (int $c.appId)
   "checkName" $c.checkName

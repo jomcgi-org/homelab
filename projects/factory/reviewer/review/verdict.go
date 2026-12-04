@@ -411,7 +411,12 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 				sortBlocked(a.Blocking)
 			}
 		}
+		for _, f := range a.observeGoal(e.cfg.GoalCheckMode, key, in.goal) {
+			l.InfoContext(ctx, "gate would block", "gate", "goal", "pr", pr.Number, "head", pr.HeadSHA, "finding", f.ID)
+			e.m.WouldBlock.WithLabelValues("goal").Inc()
+		}
 		st := stateOf(a, r, gate)
+		st.GoalMode = e.cfg.GoalCheckMode
 		if e.cfg.ModelChecks && modelPaths(in.files) {
 			st.ModelFindings = r.modelFindings
 			st.ModelDigest = modelFindingsDigest(st.ModelFindings)

@@ -896,6 +896,10 @@
             "storage": { "enum": ["local", "mirror", "bucket"] }
           }
         },
+        "goalCheckMode": {
+          "type": "string",
+          "enum": ["off", "observe", "enforce"]
+        },
         "goalReasons": {
           "type": "object",
           "additionalProperties": false,

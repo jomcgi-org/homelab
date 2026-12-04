@@ -318,6 +318,7 @@ type Config struct {
 	// PauseOnQuotaWarning pauses dispatch while the broker reports a
 	// provider quota warning.
 	PauseOnQuotaWarning bool
+	GoalCheckMode       string
 	// GoalAudit persists private goal replies before their sessions are deleted.
 	// Without it a goal check is unavailable.
 	GoalAudit GoalAudit
@@ -2187,6 +2188,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 					// Preserve the exhausted attempt bound while both evidence
 					// snapshots stay unchanged. NoReport still forbids a pass.
 					st.IssueDigest = issueDigest(in.issues)
+					st.GoalMode = e.cfg.GoalCheckMode
 				}
 				if in.semgrep.Unavailable != "" {
 					root.SetAttributes(attribute.Int("review.findings.medium", 1))
@@ -3496,6 +3498,7 @@ heads:
 	prior.PendingResolutions = saved.PendingResolutions
 	prior.Round = saved.Round
 	prior.Goal, prior.GoalKey = saved.Goal, saved.GoalKey
+	prior.GoalMode = saved.GoalMode
 	prior.Semgrep = saved.Semgrep
 	prior.ModelDigest, prior.ModelFindings = saved.ModelDigest, saved.ModelFindings
 	if b.ItsaplanProject != "" && issueReader(b, pr) {

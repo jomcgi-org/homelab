@@ -1522,3 +1522,18 @@ func goalRetryFinding(key string) Finding {
 	f.Kind = KindHold
 	return f
 }
+
+// observeGoal reports only goal findings that the assessment would block.
+func (a Assessment) observeGoal(mode, key string, goal *GoalCheck) []Finding {
+	if mode != "observe" || key == "" {
+		return nil
+	}
+	var observed []Finding
+	for _, f := range goalFindings(key, goal) {
+		idx := slices.IndexFunc(a.Blocking, func(b Blocked) bool { return b.ID == f.ID })
+		if idx >= 0 {
+			observed = append(observed, f)
+		}
+	}
+	return observed
+}

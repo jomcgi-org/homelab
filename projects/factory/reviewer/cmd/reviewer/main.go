@@ -281,6 +281,7 @@ func run(log *slog.Logger) error {
 		GoalSessions:        sessions,
 		Arbiter:             arbiter,
 		ArbiterAudit:        audit,
+		GoalCheckMode:       cfg.GoalCheckMode,
 	}, gh, a2a, m, log)
 	if cfg.GoalReasonsAddr != "" {
 		// Apart from /metrics: the network policy admits only the connector.

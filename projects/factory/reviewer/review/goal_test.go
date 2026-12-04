@@ -14,6 +14,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
@@ -1529,4 +1531,95 @@ func TestRoleVerdictRetryAndExplicitUnclear(t *testing.T) {
 			t.Fatalf("after retries: conclusion=%s pending=%v blocking=%+v optional=%+v", c.Conclusion, st.IssuesPending, st.Blocking, st.OptionalIDs)
 		}
 	})
+}
+
+func TestGoalGateModes(t *testing.T) {
+	for name, answer := range map[string]string{
+		"criterion":   `{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`,
+		"unavailable": "invalid",
+		"overall":     `{"criteria":[],"overall":"not_met"}`,
+	} {
+		for _, mode := range []string{"observe", "enforce", "off"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				h, _ := issueHarness(t)
+				h.cfg.GoalCheckMode = mode
+				h.k.goal = goalReply(answer)
+				e, ctx, _ := h.start()
+				task := runReview(t, h, e, ctx, 7, shaA)
+				h.k.finish(task, kagent.StateCompleted, report(t, passing))
+				e.Wait()
+				run, err := e.reviewCheck(ctx, &e.cfg.Bindings[0], shaA)
+				if err != nil || run == nil || run.Conclusion != ConclusionFailure || reviewPassed(run) {
+					t.Fatalf("unexpected review for mode %s: %+v, %v", mode, run, err)
+				}
+				st, _ := LoadState(run.Text)
+				if name == "unavailable" {
+					if !st.IssuesPending || len(st.Blocking) != 0 || !slices.Contains(st.OptionalIDs, "HOME-58:goal:unavailable") {
+						t.Fatalf("expected retry hold with advisory goal finding: %+v", st)
+					}
+				} else {
+					// Force history replay from the original task and bound goal answer.
+					st.Incomplete = true
+					h.gh.withLock(func() {
+						for _, check := range h.gh.checks {
+							if check.ID == run.ID {
+								check.Text = encodeState(st)
+							}
+						}
+					})
+					pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+					recovered, status := e.recoverState(ctx, &e.cfg.Bindings[0], pr, run, st)
+					if status != replayDone || len(recovered.Blocking) == 0 {
+						t.Fatalf("recovery status=%v blockers=%+v", status, recovered.Blocking)
+					}
+				}
+				count := testutil.ToFloat64(h.m.WouldBlock.WithLabelValues("goal"))
+				wantCount := 0.0
+				if mode == "observe" && name != "unavailable" {
+					wantCount = 1
+					for _, line := range strings.Split(h.log.String(), "\n") {
+						if strings.Contains(line, "gate would block") && (!strings.Contains(line, `"pr":7`) || !strings.Contains(line, shaA)) {
+							t.Fatalf("observation missing PR or head: %s", line)
+						}
+					}
+				}
+				if count != wantCount || float64(strings.Count(h.log.String(), "gate would block")) != wantCount {
+					t.Fatalf("observations = %v, logs = %s", count, h.log.String())
+				}
+				if len(goalTexts(h)) == 0 {
+					t.Fatal("unexpected goal dispatch")
+				}
+			})
+		}
+	}
+}
+
+func TestGoalModeRollout(t *testing.T) {
+	for _, mode := range []string{"", "enforce", "observe", "off"} {
+		t.Run("from-"+mode, func(t *testing.T) {
+			h, _ := issueHarness(t)
+			h.cfg.GoalCheckMode = mode
+			h.k.goal = goalReply(`{"criteria":[{"criterion":1,"verdict":"met"}],"overall":"met"}`)
+			e, ctx, _ := h.start()
+			h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+			e.Wait()
+			b := &e.cfg.Bindings[0]
+			run, err := e.reviewCheck(ctx, b, shaA)
+			if err != nil || !reviewPassed(run) {
+				t.Fatalf("initial review: %v", err)
+			}
+			e.cfg.GoalCheckMode = "enforce"
+			if mode == "" || mode == "enforce" {
+				e.cfg.GoalCheckMode = "observe"
+			}
+			prs, complete, err := e.gh.ListPullRequests(ctx, b.repo(), b.BaseBranch)
+			if err != nil || !complete || len(prs) != 1 {
+				t.Fatalf("read reviewed PR: %v", err)
+			}
+			cur, pending, _ := e.reconcileIssues(ctx, b, prs[0], run)
+			if wantRefresh := mode == "observe" || mode == "off"; pending != wantRefresh || reviewPassed(cur) == wantRefresh {
+				t.Fatalf("rollout from %q: pending=%v, pass=%v", mode, pending, reviewPassed(cur))
+			}
+		})
+	}
 }
