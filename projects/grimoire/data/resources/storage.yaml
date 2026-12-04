@@ -1,5 +1,5 @@
 # Private Garage keys. garage-init fills each Secret from its claim below and
-# can update only these Secrets. Neither bucket has a public mirror: book
+# can update only these Secrets. No bucket has a public mirror: book
 # text, scans, embeddings and backups stay in the cluster.
 apiVersion: v1
 kind: Secret
@@ -25,6 +25,16 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: grimoire-api-s3
+  namespace: grimoire
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grimoire-derivatives-s3
   namespace: grimoire
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
@@ -65,6 +75,7 @@ rules:
       - grimoire-backup-s3
       - grimoire-recovery-s3
       - grimoire-api-s3
+      - grimoire-derivatives-s3
       - grimoire-worker-s3
       - grimoire-object-copy-s3
     verbs: [get, update]
@@ -131,6 +142,21 @@ data:
   namespace: grimoire
   secretName: grimoire-api-s3
   bucket: grimoire-private
+  access: read
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-claim-d24b26c572b10b52d88d327b5767ca21cca6b9dda6d818aa0ecb3fbe963bc474
+  namespace: garage
+  labels:
+    factory.jomcgi.dev/garage-claim: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  namespace: grimoire
+  secretName: grimoire-derivatives-s3
+  bucket: grimoire-derivatives
   access: readwrite
 ---
 apiVersion: v1
