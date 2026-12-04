@@ -1,0 +1,19 @@
+from pathlib import Path
+
+
+def test_informal_proof_contract():
+    prompt = Path(__file__).with_name("fable.md").read_text()
+    heading = "## Informal proof"
+    assert heading in prompt.splitlines()
+    section = prompt.split(heading, 1)[1].split("\n## ", 1)[0]
+    assert len((heading + section).strip().splitlines()) <= 10
+    prose = " ".join(section.split())
+    for requirement in (
+        "catalogue rows",
+        "spec invariants as hypotheses",
+        "plain-language proof for each invariant",
+        "guard, effect and failure modes",
+        "every unsupported step into a test",
+        "existing evidence rules",
+    ):
+        assert requirement in prose
