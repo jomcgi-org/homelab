@@ -110,7 +110,6 @@ type Comparison struct {
 	// HeadSHA and HeadSubject describe the newest commit the comparison lists.
 	HeadSHA     string
 	HeadSubject string
-	HeadMessage string
 }
 
 // Review is a submitted PR review.
@@ -597,24 +596,25 @@ func (c *Client) UpdatePullRequest(ctx context.Context, repo string, number int,
 // Compare reports how far head is ahead of base. A missing branch is
 // ErrNotFound.
 func (c *Client) Compare(ctx context.Context, repo, base, head string) (*Comparison, error) {
-	var tip struct {
-		SHA    string `json:"sha"`
-		Commit struct {
-			Message string `json:"message"`
-		} `json:"commit"`
-	}
-	if err := c.do(ctx, repo, http.MethodGet, repoPath(repo)+"/commits/"+url.PathEscape(head), nil, &tip); err != nil {
-		return nil, err
-	}
 	var out struct {
 		AheadBy int `json:"ahead_by"`
+		Commits []struct {
+			SHA    string `json:"sha"`
+			Commit struct {
+				Message string `json:"message"`
+			} `json:"commit"`
+		} `json:"commits"`
 	}
-	path := repoPath(repo) + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(tip.SHA) + "?per_page=1"
+	path := repoPath(repo) + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head) + "?per_page=100"
 	if err := c.do(ctx, repo, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
-	cmp := &Comparison{AheadBy: out.AheadBy, HeadSHA: tip.SHA, HeadMessage: tip.Commit.Message}
-	cmp.HeadSubject, _, _ = strings.Cut(tip.Commit.Message, "\n")
+	cmp := &Comparison{AheadBy: out.AheadBy}
+	if n := len(out.Commits); n > 0 {
+		last := out.Commits[n-1]
+		cmp.HeadSHA = last.SHA
+		cmp.HeadSubject, _, _ = strings.Cut(last.Commit.Message, "\n")
+	}
 	return cmp, nil
 }
 

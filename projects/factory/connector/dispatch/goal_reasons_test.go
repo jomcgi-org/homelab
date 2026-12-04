@@ -110,7 +110,6 @@ func TestGoalReasonsReachTheRoundAndTheIssueOnce(t *testing.T) {
 // the read fails, the reasons judge another issue, or the check holds no
 // goal finding.
 func TestGoalReasonsAreOptional(t *testing.T) {
-	const excludedReason = "Goal evidence reserved for the fixture issue."
 	for name, tc := range map[string]struct {
 		goal    *fakeGoalReasons
 		summary bool
@@ -119,8 +118,8 @@ func TestGoalReasonsAreOptional(t *testing.T) {
 	}{
 		"read fails":   {goal: &fakeGoalReasons{err: errors.New("dial refused")}, summary: true, calls: 1, outcome: "error"},
 		"none kept":    {goal: &fakeGoalReasons{err: dispatch.ErrNoGoalReasons}, summary: true, calls: 1, outcome: "none"},
-		"other issue":  {goal: &fakeGoalReasons{issue: "HL-9", reasons: excludedReason}, summary: true, calls: 1, outcome: "other_issue"},
-		"no goal item": {goal: &fakeGoalReasons{issue: "HL-7", reasons: excludedReason}, calls: 0},
+		"other issue":  {goal: &fakeGoalReasons{issue: "HL-9", reasons: "private"}, summary: true, calls: 1, outcome: "other_issue"},
+		"no goal item": {goal: &fakeGoalReasons{issue: "HL-7", reasons: "private"}, calls: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := newDeliveryEnv(t)
@@ -136,7 +135,7 @@ func TestGoalReasonsAreOptional(t *testing.T) {
 			}
 			v.poll()
 			rounds := v.rounds()
-			if len(rounds) != 1 || strings.Contains(rounds[0].Prompt, "untrusted_goal_reasons") || strings.Contains(rounds[0].Prompt, excludedReason) {
+			if len(rounds) != 1 || strings.Contains(rounds[0].Prompt, "untrusted_goal_reasons") || strings.Contains(rounds[0].Prompt, "private") {
 				t.Fatalf("rounds = %+v", rounds)
 			}
 			if tc.goal.calls() != tc.calls {

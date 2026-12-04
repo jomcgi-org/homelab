@@ -19,7 +19,7 @@ SET LOCAL lock_timeout = '10s';
 
 -- The flags live outside public. No factory_sql login may use this schema
 -- (TestFactoryReaderReadsNoPrivateRelation); only the owner does.
-CREATE SCHEMA IF NOT EXISTS factory_private;
+CREATE SCHEMA factory_private;
 REVOKE ALL ON SCHEMA factory_private FROM PUBLIC;
 
 CREATE TABLE factory_private.issue_withheld (

@@ -15,9 +15,12 @@ import tarfile
 import tempfile
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import yaml
+
+from projects.factory.chart.render_helper import render as render_chart
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
@@ -133,10 +136,7 @@ def _render(
             argv += ["--set-string", override.removeprefix("string:")]
         else:
             argv += ["--set", override]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr)
-    return [d for d in yaml.safe_load_all(result.stdout) if d]
+    return render_chart(argv)
 
 
 def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
@@ -145,10 +145,21 @@ def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
     return found[0]
 
 
-def test_binding_codex_code_mode_image() -> None:
-    # Deploy values give the coder the Mandoline image; code mode replaces it.
+def test_binding_codex_code_mode_image(tmp_path: Path) -> None:
+    # A unique values path gives this test a cold cache in any execution order.
+    values = tmp_path / "values.yaml"
+    values.write_bytes(_DEPLOY_VALUES.read_bytes())
+    # Clear the deploy image to exercise the chart default.
     no_image = ["repositories[0].harnessImage="]
-    assert "workload" not in _one(_render(no_image), "Harness", "codex")["spec"]
+    with patch.object(subprocess, "run", wraps=subprocess.run) as helm:
+        spec = _one(_render(no_image, values=values), "Harness", "codex")["spec"]
+        assert "workload" not in spec
+        spec["workload"] = {}
+        assert (
+            "workload"
+            not in _one(_render(no_image, values=values), "Harness", "codex")["spec"]
+        )
+        helm.assert_called_once()
     digest = "sha256:" + "a" * 64
     for mode in ("false", "true"):
         docs = _render(
@@ -3325,10 +3336,7 @@ def _render_explorer(extra: list[str] | None = None) -> list[dict[str, Any]]:
             argv += ["--set-string", override.removeprefix("string:")]
         else:
             argv += ["--set", override]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr)
-    return [d for d in yaml.safe_load_all(result.stdout) if d]
+    return render_chart(argv)
 
 
 def test_discord_explorer_ships_off_in_the_chart() -> None:
@@ -4064,10 +4072,7 @@ def _render_deploy(extra: list[str] | None = None) -> list[dict[str, Any]]:
     ]
     for override in extra or []:
         argv += ["--set", override]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr)
-    return [d for d in yaml.safe_load_all(result.stdout) if d]
+    return render_chart(argv)
 
 
 def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:

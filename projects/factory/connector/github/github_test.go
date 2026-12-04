@@ -2196,22 +2196,3 @@ func FuzzGraphQLResponse(f *testing.F) {
 		}
 	})
 }
-
-func TestCompareUsesResolvedTipMessage(t *testing.T) {
-	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/example-org/homelab/commits/factory/HL-1":
-			_, _ = w.Write([]byte(`{"sha":"tip","commit":{"message":"public title\n\npublic summary"}}`))
-		case "/repos/example-org/homelab/compare/main...tip":
-			_, _ = w.Write([]byte(`{"ahead_by":101,"commits":[{"sha":"older","commit":{"message":"older message"}}]}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer gh.Close()
-	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
-	cmp, err := c.Compare(context.Background(), "example-org/homelab", "main", "factory/HL-1")
-	if err != nil || cmp.AheadBy != 101 || cmp.HeadSHA != "tip" || cmp.HeadMessage != "public title\n\npublic summary" {
-		t.Fatalf("comparison = %+v, error = %v", cmp, err)
-	}
-}

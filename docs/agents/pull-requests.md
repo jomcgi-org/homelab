@@ -171,20 +171,13 @@ English".
 
 ## Factory PRs
 
-Write the description from the public diff and checks. Select the summary from the public
-commit message and put it between the markers in the final reply on
-initial and revision turns. Put each marker on its own line.
+New Factory PR titles end with the issue key in parentheses.
 
-```markdown
-<!-- pr-description -->
-## Change
-
-Describe the change and include public verification evidence.
-<!-- /pr-description -->
-```
-
-The connector stores the last complete reply block privately and publishes
-its matching text from the GitHub commit message. The commit message can
-use ordinary prose. Missing or unmatched text keeps the published summary. Without a published summary, the body shows collapsed provenance. Keep private issue text and evidence outside the
-block. Put human additions outside the marked sections so they survive
-updates. New PR titles end with the issue key in parentheses.
+The connector writes the body of a PR it opens and rewrites it after every
+turn. Today that body holds only provenance: the issue, run, session and
+delivery attempt (`prBody` in
+`projects/factory/connector/dispatch/delivery.go`). The coder's final
+message reaches only the itsaplan issue, so the reviewer sees no stated
+intent beyond the issue key.
+[HOME-114](https://factory-plan.jomcgi.dev/factory/issue/HOME-114) puts the
+coder's description, in this shape, at the top of the body.
