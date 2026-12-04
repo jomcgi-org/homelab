@@ -30,6 +30,7 @@ oci_digest_manifest(
         "//projects/factory/reviewer/harness:image.info": "//projects/factory/reviewer/harness:image.push",
         "//projects/factory/reviewer/image:image.info": "//projects/factory/reviewer/image:image.push",
         "//projects/hikes:image.info": "//projects/hikes:image.push",
+        "//projects/home-cluster/platform/argocd/healer:image.info": "//projects/home-cluster/platform/argocd/healer:image.push",
         "//projects/home-cluster/platform/substrate/credential-provider:image.info": "//projects/home-cluster/platform/substrate/credential-provider:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.info": "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan:image.info": "//projects/home-cluster/platform/substrate/egress-scan:image.push",

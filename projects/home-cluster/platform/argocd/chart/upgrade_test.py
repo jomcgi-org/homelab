@@ -143,3 +143,22 @@ def test_factory_admin_groups():
         "g, authentik Admins, role:admin",
         "g, factory-operators, role:admin",
     }
+
+
+def test_healer_permissions(resources):
+    assert (
+        resources["ConfigMap", "argocd-cm"]["data"]["accounts.sync-healer"] == "apiKey"
+    )
+    data = resources["ConfigMap", "argocd-rbac-cm"]["data"]
+    assert not data.get("policy.default")
+    grants = {
+        tuple(field.strip() for field in line.split(","))
+        for key, policy in data.items()
+        if key.startswith("policy.") and key.endswith(".csv")
+        for line in policy.splitlines()
+        if "sync-healer" in line
+    }
+    assert grants == {
+        ("p", "sync-healer", "applications", verb, "*/*", "allow")
+        for verb in ("get", "sync")
+    }

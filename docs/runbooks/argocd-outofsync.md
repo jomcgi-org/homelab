@@ -2,6 +2,8 @@
 
 A decision tree for diagnosing ArgoCD apps that are OutOfSync, stuck mid-sync, or Degraded when nothing looks wrong. These are the failure modes that have actually shown up in this cluster, in the order to check them.
 
+The healer acts first when ArgoCDAppStuck fires after one hour. It hard-refreshes the app, then terminates any wedged operation and requests a sync without pruning. It reserves at most three attempts per revision. When ArgoCDHealFailed fires, check the healer's availability and read the last sync result before intervening.
+
 ## Step 0: is the app actually progressing?
 
 Always start here:
@@ -146,3 +148,17 @@ git push
 ```
 
 **Docker Hub anonymous-pull 429s:** CI handles this with an authenticated `docker login` using BuildBuddy secrets. If you see a 429 locally instead, authenticate your own Docker Hub session rather than treating it as a CI bug.
+
+## Healer activation and rollback
+
+After Argo CD reconciles the account, provision an API token for `sync-healer`
+in the `argocd` namespace Secret `sync-healer`, key `token`. Set the factory
+overlay's `healerImage` to the published healer image pinned by digest. Check
+`up{job="sync-healer"}` and `argocd_healer_last_poll_seconds` before planting a
+stuck sync in a disposable test Application. Record its revision, the attempt
+counter, the recovered outcome, and its final sync and health status.
+
+Clearing `healerImage` stops the worker. A firing stuck alert then pages
+through ArgoCDHealFailed. The StatefulSet retains its budget PVC across
+reinstalls. Revoke the account token and remove the separately provisioned
+Secret when retiring the healer.

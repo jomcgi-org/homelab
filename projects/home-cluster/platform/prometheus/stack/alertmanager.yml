@@ -7,6 +7,9 @@ route:
   group_interval: 5m
   repeat_interval: 12h
   routes:
+    # The healer polls the firing alert directly from Prometheus.
+    - matchers: ['alertname="ArgoCDAppStuck"']
+      receiver: sync-healer
     - matchers: ['alertname=~"Semgrep(NewSecret|AuthenticationFailed)"']
       receiver: relay-no-resolved
       group_by: ["..."]
@@ -57,6 +60,7 @@ inhibit_rules:
     target_matchers: ['alertname="FactoryConnectorWriterFlapping"']
 
 receivers:
+  - name: sync-healer
   - name: discord
     discord_configs:
       - webhook_url_file: /etc/alertmanager/discord/webhook-url

@@ -47,6 +47,7 @@ multirun(
         "//projects/factory/reviewer/image:image.push",
         "//projects/hikes/chart:chart.push",
         "//projects/hikes:image.push",
+        "//projects/home-cluster/platform/argocd/healer:image.push",
         "//projects/home-cluster/platform/prometheus/resources/alert-relay/chart:chart.push",
         "//projects/home-cluster/platform/substrate/credential-provider:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan/chart:chart.push",
