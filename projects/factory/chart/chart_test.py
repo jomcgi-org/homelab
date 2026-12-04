@@ -58,7 +58,6 @@ def _render(
     overrides: list[str] | None = None,
     binding: bool = True,
     values: Path = _DEPLOY_VALUES,
-    trial: bool = False,
 ) -> list[dict[str, Any]]:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
@@ -131,11 +130,6 @@ def _render(
             "--set-json",
             'agents.codex.egress=["github-git"]',
         ]
-    if trial:
-        argv += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
-        # The deploy values let the coder pool scale to zero, which the chart
-        # refuses with a trial's non-control arms (autoscaling_test.py).
-        argv += ["--set", "agents.codex.autoscaling.minReplicas=1"]
     for override in overrides or []:
         # "string:" sets the value as a string (helm --set-string).
         if override.startswith("string:"):
@@ -324,6 +318,14 @@ def test_workers_ai_token_is_injectable_and_granted_to_no_agent() -> None:
             assert {"name": "workers-ai"} not in refs, d["metadata"]["name"]
 
 
+_CODER_ARM_AGENTS = [
+    "homelab-codex-astra-high",
+    "homelab-codex-astra-medium",
+    "homelab-codex-sol-high",
+    "homelab-codex-sol-medium",
+]
+
+
 def test_workers_ai_opt_in_gives_the_coder_the_route() -> None:
     # HOME-1458: agents.<agent>.egress grants the route to that agent's Agent.
     ns = "factory-r-homelab"
@@ -340,6 +342,7 @@ def test_workers_ai_opt_in_gives_the_coder_the_route() -> None:
         if "workers-ai" in yaml.safe_dump(d)
     ) == [
         ("Agent", ns, "homelab-codex"),
+        *(("Agent", ns, name) for name in _CODER_ARM_AGENTS),
         ("EgressPolicy", ns, "workers-ai"),
         ("OnePasswordItem", ns, "factory-workers-ai"),
         ("Role", ns, "factory-binding-secret-reader"),
@@ -1061,7 +1064,7 @@ def test_default_coder_uses_a_catalogued_model() -> None:
 
 
 def test_binding_relays_through_the_broker_with_an_actor_jwt() -> None:
-    docs = _render(trial=True)
+    docs = _render()
     ns = "factory-r-homelab"
     assert _in(docs, "ModelConfig", ns, "codex")["spec"] == {
         "provider": "OpenAI",
@@ -4101,6 +4104,7 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
         and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
     ) == sorted(
         [*_FACTORY_AGENTS.items()]
+        + [("factory-r-homelab", name) for name in _CODER_ARM_AGENTS]
         + [
             ("factory-intsec", "intsec-audit"),
             ("factory-intsec", "intsec-triage"),

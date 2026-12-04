@@ -245,15 +245,10 @@ agents:
         requests:
           cpu: 250m
           memory: 768Mi
-    # The pool follows demand between 0 and 32 workers instead of holding 32
-    # (ARCHITECTURE.md, "Worker pool autoscaling"). At zero, the connector
-    # holds a run's send until a worker is ready (`intervals.workerWait`,
-    # below). The spare of 2 matches the two workers this pool keeps above
-    # connector.agents. Argo CD ignores the pool's /spec/replicas
-    # (application.yaml), because the HPA owns it.
+    # Keep a worker ready for sends to non-control coder arms.
     autoscaling:
       enabled: true
-      minReplicas: 0
+      minReplicas: 1
       spare: 2
       maxReplicas: 32
   # The scheduled planner (HOME-40) runs Codex through the broker's relay on
@@ -685,6 +680,20 @@ connector:
         Verify the cited finding on the current code before any change.
   bindings:
     homelab:
+      complexityMap:
+        version: v1
+        routes:
+          - { arm: sol-high, cheaper: sol-medium }
+          - { arm: sol-high, cheaper: sol-medium }
+          - { arm: astra-medium, cheaper: sol-high }
+          - { arm: astra-high, cheaper: astra-medium }
+          - { arm: control, cheaper: astra-high }
+      arms:
+        - { name: control, model: gpt-6.2-astra, reasoningEffort: xhigh, weight: 100 }
+        - { name: sol-medium, model: gpt-6.2-sol, reasoningEffort: medium, weight: 0 }
+        - { name: sol-high, model: gpt-6.2-sol, reasoningEffort: high, weight: 0 }
+        - { name: astra-medium, model: gpt-6.2-astra, reasoningEffort: medium, weight: 0 }
+        - { name: astra-high, model: gpt-6.2-astra, reasoningEffort: high, weight: 0 }
       itsaplanProject: HOME
       agents: [task-agent]
       # The factory-reviewer's check is the review: the connector enqueues a

@@ -81,7 +81,7 @@ def _helm(chart: Path, args: list[str]) -> str:
 
 
 def _render(
-    overrides: list[str] | None = None, enable: bool = True, trial: bool = False
+    overrides: list[str] | None = None, enable: bool = True
 ) -> list[dict[str, Any]]:
     args = ["--values", str(_ENABLE_FILE)] if enable else []
     # The deploy values run the scheduled planner and its Claude relay
@@ -114,11 +114,6 @@ def _render(
         "--set",
         "ciKick.enabled=false",
     ]
-    if trial:
-        args += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
-        # The deploy values let the coder pool scale to zero, which the chart
-        # refuses with a trial's non-control arms (autoscaling_test.py).
-        args += ["--set", "agents.codex.autoscaling.minReplicas=1"]
     for override in overrides or []:
         args += ["--set", override]
     return render_chart(_helm_args(_CHART_DIR, args))
@@ -592,20 +587,21 @@ def test_connector_matches_coder_pool_after_activation(workers: int) -> None:
     )
 
 
-def test_single_arm_release_and_trial_drain(tmp_path: Path) -> None:
+def test_deployed_complexity_map_and_trial_drain(tmp_path: Path) -> None:
     binding = _config(_render())["bindings"][0]
-    assert "complexityMap" not in binding
-    assert "arms" not in binding
+    trial = yaml.safe_load((_CHART_DIR / "files/coder-trial-values.yaml").read_text())
+    expected = trial["connector"]["bindings"]["homelab"]
+    assert binding["complexityMap"] == expected["complexityMap"]
+    assert binding["arms"] == expected["arms"]
     assert binding["runtime"]["arm"] == "control"
 
-    trial = yaml.safe_load((_CHART_DIR / "files/coder-trial-values.yaml").read_text())
-    del trial["connector"]["bindings"]["homelab"]["complexityMap"]
+    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    del values["connector"]["bindings"]["homelab"]["complexityMap"]
     rollback = tmp_path / "rollback.yaml"
-    rollback.write_text(yaml.safe_dump(trial))
-    manifest = _helm(
-        _CHART_DIR,
-        ["--values", str(rollback), "--set", "agents.codex.autoscaling.minReplicas=1"],
-    )
+    rollback.write_text(yaml.safe_dump(values))
+    args = _helm_args(_CHART_DIR, [])
+    args[args.index(str(_DEPLOY_VALUES))] = str(rollback)
+    manifest = subprocess.check_output(args, text=True)
     docs = [doc for doc in yaml.safe_load_all(manifest) if doc]
     binding = _config(docs)["bindings"][0]
     assert "complexityMap" not in binding
@@ -633,7 +629,6 @@ def test_bindings_derive_from_repositories() -> None:
             "connector.intervals.progressLease=25m",
             "connector.intervals.toolLease=90m",
         ],
-        trial=True,
     )
     config = _config(docs)
     assert config["bindings"] == [
