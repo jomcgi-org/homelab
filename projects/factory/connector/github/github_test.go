@@ -2148,6 +2148,7 @@ func FuzzGraphQLResponse(f *testing.F) {
 	for _, seed := range []string{
 		`{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"no"}]}`,
 		`{"data":{},"errors":[0],"errors":[]}`,
+		`{"data":{},"errors":[{"message":"partial"}],"errors":[]}`,
 		`{"data":{}}`,
 		`{"data":null}`,
 		`{}`,
@@ -2162,6 +2163,29 @@ func FuzzGraphQLResponse(f *testing.F) {
 		}
 		var want map[string]any
 		invalid := json.Unmarshal([]byte(input), &envelope) != nil || json.Unmarshal(envelope.Data, &want) != nil || want == nil || len(envelope.Errors) > 0
+		// Struct decoding only retains the last slice. Inspect every top-level
+		// member of an otherwise valid envelope for earlier error entries.
+		if !invalid {
+			dec := json.NewDecoder(strings.NewReader(input))
+			_, _ = dec.Token()
+			for dec.More() {
+				key, err := dec.Token()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
+					t.Fatal(err)
+				}
+				if strings.EqualFold(key.(string), "errors") {
+					var entries []json.RawMessage
+					if err := json.Unmarshal(raw, &entries); err != nil || len(entries) > 0 {
+						invalid = true
+						break
+					}
+				}
+			}
+		}
 		var out map[string]any
 		err := decodeGraphQLResponse([]byte(input), &out)
 		if invalid && err == nil {
