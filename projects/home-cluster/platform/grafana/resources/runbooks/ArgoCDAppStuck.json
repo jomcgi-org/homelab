@@ -3,7 +3,7 @@
   "check": "count by (name) ((argocd_application_operation_phase{job=\"kube-state-metrics\",name=~@name,phase=~\"Failed|Error\"} == 1 and on (name) argocd_application_sync_status{job=\"kube-state-metrics\",name=~@name,status!=\"Synced\"} == 1) or argocd_application_operation_phase{job=\"kube-state-metrics\",name=~@name,phase=~\"Running|Terminating\"} == 1 or argocd_application_health_status{job=\"kube-state-metrics\",name=~@name,status=~\"Degraded|Missing\"} == 1) or on () (0 * count(argocd_application_sync_status{job=\"kube-state-metrics\",name=~@name}))",
   "condition": "lt",
   "limit": 1.0,
-  "steps": "Argo CD stopped syncing {name}. Either automated sync used all retry.limit (5) attempts, or the app health is Degraded or Missing. Argo CD does not sync the same revision again by itself, so the app stays here until a person acts or main moves.\n\n1. Use the buttons above. Read the last sync result and find the resource that failed or is Degraded, with its message.\n2. Fix the cause. Common causes: a resource in an early sync wave, an immutable field such as a Job's pod template, or a CronJob (see below).\n3. Press Sync on the app, or land any commit to main. Either starts a new sync.\n4. The check above shows Pass when no matching app is stuck: no Running or Terminating sync, no Failed sync with the app not Synced, and health not Degraded or Missing. The alert clears on the next evaluation.\n\nCronJob Degraded: Argo CD reports a CronJob as Degraded when its last run failed and no run has succeeded since. A suspended CronJob reads Healthy, so resuming one whose last run failed shows Degraded until the next successful run. No sync fixes this. Find why the run failed, or start one Job from the CronJob and let it finish.\n\nOutOfSync after a Succeeded sync is drift and does not fire this alert. The diff shows a defaulted or extraneous field: fix the manifest.",
+  "steps": "Argo CD reports {name} stuck. Failed automated syncs retry indefinitely with backoff and refresh to the latest revision.\n\n1. Use the buttons above. Read the last sync result and find the resource that failed or is Degraded, with its message.\n2. Fix the cause. Common causes: a resource in an early sync wave, an immutable field such as a Job's pod template, or a CronJob (see below).\n3. Land the fix on main for the next retry. After an in-place fix, an authorized operator can terminate the running operation and sync again.\n4. The check above shows Pass when no matching app is stuck: no Running or Terminating sync, no Failed sync with the app not Synced, and health not Degraded or Missing. The alert clears on the next evaluation.\n\nCronJob Degraded: Argo CD reports a CronJob as Degraded when its last run failed and no run has succeeded since. A suspended CronJob reads Healthy, so resuming one whose last run failed shows Degraded until the next successful run. No sync fixes this. Find why the run failed, or start one Job from the CronJob and let it finish.\n\nOutOfSync after a Succeeded sync is drift and does not fire this alert. The diff shows a defaulted or extraneous field: fix the manifest.",
   "links": [
     {
       "label": "Open {name} in Argo CD",
@@ -12,6 +12,10 @@
     {
       "label": "Last sync result",
       "url": "https://factory-argocd.jomcgi.dev/applications/argocd/{name}?operation=true"
+    },
+    {
+      "label": "OutOfSync and stuck deploy runbook",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/docs/runbooks/argocd-outofsync.md"
     }
   ]
 }
