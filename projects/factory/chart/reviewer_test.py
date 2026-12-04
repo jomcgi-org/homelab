@@ -915,7 +915,7 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
         r"ghcr\.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:[0-9a-f]{64}",
         deployed,
     )
-    empty = ["reviewer.harnessImage="]
+    empty = ["reviewer.harnessImage=", "repositories[0].harnessImage="]
     for docs in (_render(empty), _render(_TWO_REPOSITORIES + empty)):
         harnesses = [d for d in docs if d["kind"] == "Harness"]
         assert harnesses
@@ -923,7 +923,10 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
     image = (
         "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
     )
-    docs = _render(_TWO_REPOSITORIES + ["reviewer.harnessImage=" + image])
+    docs = _render(
+        _TWO_REPOSITORIES
+        + ["reviewer.harnessImage=" + image, "repositories[0].harnessImage="]
+    )
     workloads = {
         h["metadata"]["namespace"]: h["spec"].get("workload")
         for h in docs
@@ -949,33 +952,40 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
             and d["metadata"]["namespace"].startswith("factory-r-homelab")
         }
 
-    assert prompts(_render(["reviewer.harnessImage="])) == {
+    no_coder = ["repositories[0].harnessImage="]
+    assert prompts(_render(["reviewer.harnessImage="] + no_coder)) == {
         "factory-r-homelab": False,
         "factory-r-homelab-review": False,
     }
-    # Deploy values select the reviewer image.
+    # Deploy values select the Mandoline images for both (HOME-1460, HOME-804).
     assert prompts(_render()) == {
-        "factory-r-homelab": False,
+        "factory-r-homelab": True,
         "factory-r-homelab-review": True,
     }
     image = (
         "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
     )
-    assert prompts(_render(["reviewer.harnessImage=" + image])) == {
+    assert prompts(_render(["reviewer.harnessImage=" + image] + no_coder)) == {
         "factory-r-homelab": False,
         "factory-r-homelab-review": True,
     }
     other = "ghcr.io/example/ordinary-harness@sha256:" + "e" * 64
-    assert prompts(_render(["reviewer.harnessImage=" + other])) == {
+    assert prompts(_render(["reviewer.harnessImage=" + other] + no_coder)) == {
         "factory-r-homelab": False,
         "factory-r-homelab-review": False,
     }
 
 
 def test_a_coding_binding_takes_its_own_harness_image() -> None:
-    # Deploy values select no shared image for any coding binding (HOME-652).
+    # Deploy values give the homelab coder the Codex+mandoline image, behind
+    # the push guard (HOME-804); no other coding binding selects one.
     deploy = yaml.safe_load(_DEPLOY.read_text())
-    assert all("harnessImage" not in r for r in deploy.get("repositories", []))
+    for r in deploy.get("repositories", []):
+        if "harnessImage" in r:
+            assert r["name"] == "homelab" and r["guardedPush"] is True
+            assert r["harnessImage"].startswith(
+                "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:"
+            )
     image = "ghcr.io/example/ordinary-harness@sha256:" + "e" * 64
     for receiver in (
         [],
@@ -1404,6 +1414,7 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         [
             # The receiver needs Cilium; this render turns both off.
             "repositories[0].guardedPush=false",
+            "repositories[0].harnessImage=",
             "networkPolicy.cilium=false",
             "connector.triageDigestWebhook.enabled=false",
             "pushGuard.enabled=false",
@@ -1583,6 +1594,7 @@ def test_long_default_namespace_requires_an_explicit_review_namespace() -> None:
         f"kagent.rbac.namespaces={{kagent,{coding_namespace},short-review}}",
         "pushGuard.enabled=false",
         "repositories[0].guardedPush=false",
+        "repositories[0].harnessImage=",
     ]
     with pytest.raises(RuntimeError, match="at most 63 characters"):
         _render(overrides)
@@ -1733,6 +1745,7 @@ def test_codex_trial_stays_with_one_coding_binding() -> None:
             "repositories[0].codexCodeMode=true",
             "codexTrial.image.digest=sha256:" + "a" * 64,
             "reviewer.harnessImage=",
+            "repositories[0].harnessImage=",
         ]
     )
     trial_namespaces = [
