@@ -17,7 +17,6 @@ REQUIRED_COMMANDS = {
     "bb",
     "buildifier",
     "claude",
-    "hf2oci",
     "prettier",
     "shellcheck",
 }
@@ -50,7 +49,6 @@ def _runfile(name: str) -> pathlib.Path:
 def _layers(platform: str) -> list[pathlib.Path]:
     return [
         _runfile(f"tools_tar_{platform}.tar"),
-        _runfile(f"source_tools_tar_{platform}.tar"),
         _runfile(f"node_tar_{platform}.tar"),
         _runfile("prettier.tar"),
     ]
@@ -105,12 +103,6 @@ def _extract_layers(layers: list[pathlib.Path], root: pathlib.Path) -> None:
 
 
 @pytest.mark.parametrize("platform", TEST_PLATFORMS)
-def test_source_tools_exclude_retired_agent_run(platform: str) -> None:
-    layer = _runfile(f"source_tools_tar_{platform}.tar")
-    assert "usr/bin/agent-run" not in _members(layer)
-
-
-@pytest.mark.parametrize("platform", TEST_PLATFORMS)
 def test_every_platform_contains_executable_commands(platform: str) -> None:
     layers = _layers(platform)
     commands = _command_layers(layers)
@@ -125,7 +117,7 @@ def test_every_platform_contains_executable_commands(platform: str) -> None:
         if command in NATIVE_COMMANDS:
             _assert_native_format(payload, platform)
 
-    # bootstrap.sh extracts the image under ~/.cache/homelab-tools, so the
+    # bootstrap.sh extracts the image under ~/.cache/homelab-tools-v2, so the
     # prettier wrapper must resolve node and its plugins from its own root.
     prettier_payload = _read_member(commands["prettier"], "usr/bin/prettier")
     assert prettier_payload is not None
@@ -138,6 +130,7 @@ def test_every_platform_contains_executable_commands(platform: str) -> None:
     assert b" /usr/" not in prettier_payload
 
     combined_members = set().union(*(_members(layer) for layer in layers))
+    assert "usr/bin/agent-run" not in combined_members
     assert "usr/bin/node" in combined_members
 
 
@@ -173,7 +166,6 @@ def test_commands_execute_from_relocated_root() -> None:
             "bb": ["version", "--cli"],
             "buildifier": ["--version"],
             "claude": ["--version"],
-            "hf2oci": ["--help"],
             "prettier": ["--version"],
             "shellcheck": ["--version"],
         }

@@ -9,7 +9,6 @@ Shared Bazel build tooling: rules, wrappers, and helper binaries used across the
 | [ci](ci/) | Unified local feedback loop: selective lint/regen + `bb remote` Linux test (matches Workflows Test flags) | `ci` on PATH via direnv; `bazel/tools/ci/ci` |
 | [format](format/) | The top-level `format` multirun target plus helper scripts for updating apko locks, Python requirements, and Atlas migration checksums | No new `.bzl` rules; orchestrates aspect_rules_lint |
 | [git](git/) | Git hook scripts: commit-message ASCII check, stale-PR guard, post-rewrite format trigger, and main-branch protection | Shell scripts; no `.bzl` files |
-| [hf2oci](hf2oci/README.md) | Go binary that streams HuggingFace model weights directly into OCI layers without writing temporary files to disk | See linked README |
 | [hooks](hooks/) | Minimal Claude PreToolUse hooks (prefer `ci`/`bb remote`, CI pipe mask, read-only kubectl, em-dash, constant-change test grep, plans-retired, architecture-doc reminder) | Shell scripts + `sh_test` |
 | [http](http/) | `multiarch_http_file` downloads dual-arch binaries directly or extracts them from archives with `extract_path` and packages them as platform-specific tars for apko images | `//bazel/tools/http:multiarch_http_file.bzl` |
 | [image](image/README.md) | Builds the developer tools OCI image (vendored CLI tools, Node.js, Python, pnpm, prettier) and exposes `multitool_tar`, `node_tar`, and `python_tar` macros | See linked README |

@@ -4,7 +4,7 @@ Builds the multi-arch developer tools OCI image pushed to
 `ghcr.io/jomcgi/homelab/bazel/tools/image`.
 
 This is a single-purpose package. It does not expose reusable macros to the
-rest of the repo. The four `.bzl` files here are internal helpers for
+rest of the repo. The three `.bzl` files here are internal helpers for
 assembling per-platform tar layers; they are not loaded by any other package.
 If you are looking for macros to build application service images (Go and
 Python services), those live in [`//bazel/tools/oci`](../oci/README.md).
@@ -14,7 +14,6 @@ Python services), those live in [`//bazel/tools/oci`](../oci/README.md).
 | Tool / group                           | Source                                                     |
 | -------------------------------------- | ---------------------------------------------------------- |
 | `argocd`, `bb`, `buildifier`, `buildozer`, `claude`, `crane`, `gh`, `gofumpt`, `helm`, `kind`, `op`, `ruff`, `shellcheck`, `shfmt` | multitool lockfile (per-platform binary repos) |
-| `hf2oci`                              | Repository `go_binary` target, cross-built per platform |
 | `node`                                 | `@nodejs_{platform}//:node_bin` from rules_nodejs          |
 | Python runtime + stdlib + pip packages | `py_image_layer` from `@aspect_rules_py`, with platform transitions |
 | `pnpm`                                 | `@pnpm//:pkg` (aspect_rules_js)                            |
@@ -74,17 +73,17 @@ by hand.
 ## Local development
 
 After first clone, run `./bootstrap.sh`. It uses `crane export` to extract the
-full image filesystem into `~/.cache/homelab-tools/`:
+full image filesystem into `~/.cache/homelab-tools-v2/`:
 
 ```bash
-crane export ghcr.io/jomcgi/homelab/bazel/tools/image:main - | tar -xf - -C ~/.cache/homelab-tools/
+crane export ghcr.io/jomcgi/homelab/bazel/tools/image:tools-v2 - | tar -xf - -C ~/.cache/homelab-tools-v2/
 ```
 
-`direnv` then adds `~/.cache/homelab-tools/usr/bin` to `$PATH`. Full extraction (not a subtree)
+`direnv` then adds `~/.cache/homelab-tools-v2/usr/bin` to `$PATH`. Full extraction (not a subtree)
 is intentional: Python and other tools depend on their stdlib being at a
 relative path inside the same root.
 
-Bootstrap validates that `hf2oci`, `bb`, `claude`, `buildifier`,
+Bootstrap validates that `bb`, `claude`, `buildifier`,
 and `shellcheck` are executable before recording the image digest.
 An incomplete cache is re-extracted even when its digest matches.
 
@@ -95,16 +94,8 @@ download and extraction cost paid by each developer after an image update.
 
 ## Internal macros
 
-These four macros are used only within this package's own `BUILD` file. Do not
+These three macros are used only within this package's own `BUILD` file. Do not
 load them elsewhere.
-
-### `go_tools_tar`
-
-`go_tools_tar` creates pure-Go binaries from repository `go_library` targets
-with rules_go's `goos` and `goarch` attributes, then places them under
-`/usr/bin` in per-platform tar layers. This keeps `hf2oci`
-source-built while analysis tools stay on their native executor, and covers
-the same linux/amd64, linux/arm64, and darwin/arm64 matrix as downloaded tools.
 
 ### `multitool_tar`
 

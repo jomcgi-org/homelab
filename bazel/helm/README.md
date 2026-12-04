@@ -156,7 +156,7 @@ ArgoCD `Application` manifests in `deploy/` directories. Recognized directives:
 ## Standalone render and lint
 
 Run `./bootstrap.sh` once, then use `direnv allow` or add
-`${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools/usr/bin` to `PATH`. The extracted
+`${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools-v2/usr/bin` to `PATH`. The extracted
 tools image supplies the pinned `helm` binary. These entry points do not need a
 local Bazel installation and do not replace the Bazel-backed CI targets.
 
