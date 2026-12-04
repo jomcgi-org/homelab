@@ -393,6 +393,11 @@ or disabling cap handling while the outage continues after the retry, exposes a 
 `TestRoundWithoutANewCommitIsReportedOnceChecksFinish` and
 `TestReviewRoundModelRetryPush` exercise both outcomes in dispatch.
 
+Changes to `dispatch/delivery.go` also select the writer model for independent
+review. Its evidence includes a check and a simulation of `work_item_writer.cfg`
+at the PR head, plus the CI replay target
+`//projects/factory/connector/dispatch:dispatch_test`.
+
 The merge-queue and review-round models describe the actions enabled when
 delivery observes a PR. They abstract elapsed time and the source of the
 wake. In the connector, a GitHub notification and a scheduled tick both
