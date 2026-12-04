@@ -697,10 +697,24 @@ func (c *Client) graphqlWithPolicy(ctx context.Context, repo, query string, vars
 	return decodeGraphQLResponse(body, out)
 }
 
+// Keep the first reported error across repeated errors members.
+type gqlResponseErrors []gqlError
+
+func (errs *gqlResponseErrors) UnmarshalJSON(raw []byte) error {
+	var entries []gqlError
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return err
+	}
+	if len(*errs) == 0 {
+		*errs = entries
+	}
+	return nil
+}
+
 func decodeGraphQLResponse(body []byte, out any) error {
 	var resp struct {
-		Data   json.RawMessage `json:"data"`
-		Errors []gqlError      `json:"errors"`
+		Data   json.RawMessage   `json:"data"`
+		Errors gqlResponseErrors `json:"errors"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return err
