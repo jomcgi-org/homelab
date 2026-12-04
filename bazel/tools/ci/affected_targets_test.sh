@@ -60,6 +60,15 @@ for arg in "$@"; do
 		[[ -n "$labels" ]] && printf '%s\n' $labels
 		exit "${BAZEL_SET_EXIT:-0}"
 	elif [[ "$arg" == *"rdeps("* ]]; then
+		# Apply the query's tag exclusion to the source's fixture target.
+		if [[ -n "${FIXTURE_SOURCE:-}" && "$arg" == *"//p:$FIXTURE_SOURCE.sh"* ]]; then
+			attr='except attr\(tags, "([^"]+)",'
+			if [[ "$arg" =~ $attr ]]; then
+				pattern=${BASH_REMATCH[1]}
+				[[ "$FIXTURE_TAGS" =~ $pattern ]] && exit 0
+			fi
+			echo "//p:${FIXTURE_SOURCE}_test"
+		fi
 		# Test-universe query: output fixture if provided
 		if [[ -n "${BAZEL_RDEPS_OUTPUT:-}" && -f "${BAZEL_RDEPS_OUTPUT}" ]]; then
 			cat "${BAZEL_RDEPS_OUTPUT}"
@@ -389,6 +398,23 @@ check_unstaged_deleted() {
 	[[ "$(cat "$1")" == "//..." ]] && pass "unstaged_deleted_fallback" || fail "unstaged_deleted_fallback" "$(cat "$1")"
 }
 
+setup_tagged_source() {
+	mkdir -p p
+	touch p/BUILD "p/$FIXTURE_SOURCE.sh"
+	git add .
+	git commit -q -m base
+	git branch origin/main
+	echo changed >"p/$FIXTURE_SOURCE.sh"
+}
+
+check_manual_source() {
+	[[ ! -s "$1" ]] && pass manual_source || fail manual_source "$(cat "$1")"
+}
+
+check_ordinary_source() {
+	[[ "$(cat "$1")" == "//p:ordinary_test" ]] && pass ordinary_source || fail ordinary_source "$(cat "$1")"
+}
+
 # Test 13: No changes
 setup_no_change() {
 	mkdir -p p
@@ -461,6 +487,8 @@ plus_fixture="$TMP/rdeps_plus.txt"
 printf '%s\n' "//p:route_test" >"$plus_fixture"
 BAZEL_RDEPS_OUTPUT="$plus_fixture" run_test "plus_label" "setup_plus_label"
 run_test "unstaged_deleted" "setup_unstaged_deleted"
+FIXTURE_SOURCE=live FIXTURE_TAGS='[local, manual]' run_test manual_source setup_tagged_source
+FIXTURE_SOURCE=ordinary FIXTURE_TAGS='[manual-review]' run_test ordinary_source setup_tagged_source
 run_test "no_change" "setup_no_change"
 
 echo "--- $PASS passed, $FAIL failed ---"
