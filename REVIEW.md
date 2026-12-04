@@ -84,6 +84,11 @@ Answer two questions.
    - a new service, chart template or test is registered where the deployer
      and CI look for it;
    - lowering the pin still works as the revert.
+6. **Models.** When the diff changes an owner path in
+   [the state-machine registry](projects/state-machines.json) but not its
+   spec, ask whether the model needs an update
+   ([rule](docs/agents/reference.md#state-machines)). The question is
+   advisory: report it as a nit, never as a block.
 
 **Does what its issue asks:** each acceptance criterion the diff can show
 is met, the stated problem is solved, and each hunk stays within the issue's
@@ -396,5 +401,3 @@ A problem that reached `main` or production and that review should have
 caught adds one rule to the `REVIEW.md` nearest the files whose change
 triggers it. `docs/agents/review.md` has the format, the limit and how rules
 are removed.
-
-For changed paths covered by [the state-machine registry](projects/state-machines.json), follow the [model review rule](docs/agents/reference.md#state-machines).
