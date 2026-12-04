@@ -389,7 +389,7 @@ A second idle turn enables the cap outcome.
 
 Run the five `review_round*_test` targets. The witness reaches a new head
 after one retry. The two-turn outage reaches the cap. Disabling retries,
-or disabling cap handling after the retry, exposes a parked head.
+or disabling cap handling while the outage continues after the retry, exposes a parked head.
 `TestRoundWithoutANewCommitIsReportedOnceChecksFinish` and
 `TestReviewRoundModelRetryPush` exercise both outcomes in dispatch.
 
