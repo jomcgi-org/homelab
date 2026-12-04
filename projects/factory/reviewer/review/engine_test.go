@@ -1169,6 +1169,10 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				checkQueue(false, 1, 30, 20)
 				lastHead = sha40('b')
 				h.gh.push(30, lastHead)
+				h.gh.withLock(func() { h.gh.prs[30].Draft = true })
+				e.TickFocus(ctx, Focus{Heads: map[string]bool{lastHead: true}})
+				checkQueue(false, 1, 20)
+				h.gh.withLock(func() { h.gh.prs[30].Draft = false })
 				e.TickFocus(ctx, Focus{Heads: map[string]bool{lastHead: true}})
 				checkQueue(false, 1, 20, 30)
 				if entry := e.QueueSnapshot().Waiting[2]; entry.Head != lastHead {

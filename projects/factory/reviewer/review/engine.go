@@ -619,18 +619,19 @@ func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	// (endSuperseded).
 	e.endParked(func(p *parkedRoot) bool { return now.Sub(p.since) > parkedLimit && !p.usage.persisted }, "abandoned")
 	snapshot := QueueSnapshot{ObservedAt: now.UTC(), Complete: true, Waiting: []QueueEntry{}, QuotaHeld: []QueueEntry{}}
+	observed := map[queuePR]bool{}
 	for i := range e.cfg.Bindings {
 		if ctx.Err() != nil {
 			return false
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus)
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed)
 	}
 	e.startCleanupProbes(ctx)
 	if focus != nil {
 		// A partial pass replaces only its own PRs' queue entries, so a
 		// reconcile in chunks builds the whole queue after a restart.
 		e.mu.Lock()
-		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus)
+		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus, observed)
 		e.mu.Unlock()
 		return snapshot.Complete
 	}
@@ -662,7 +663,7 @@ type candidate struct {
 	run *github.CheckRun
 }
 
-func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus) {
+func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool) {
 	repo := b.repo()
 	bl := e.log.With("binding", b.Name, "repo", repo)
 	if b.startupBefore == nil {
@@ -705,6 +706,9 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	unknown := map[int]bool{}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
+		if focus != nil && focus.Heads[pr.HeadSHA] {
+			observed[queuePR{repo, pr.Number}] = true
+		}
 		if pr.BaseRef != b.BaseBranch || pr.HeadSHA == "" || pr.Draft {
 			continue
 		}
