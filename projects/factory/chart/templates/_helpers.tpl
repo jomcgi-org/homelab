@@ -93,6 +93,30 @@ requiredDuringSchedulingIgnoredDuringExecution:
 {{- end }}
 {{- end }}
 
+{{/*
+The node affinity of a repository binding's WorkerPool. worker.agentNodes
+"preferred" turns the agent-node requirement into a preference: the pool
+schedules on agent nodes while they have room and falls back to the
+operator workstation node (HOME-1659). Any other value keeps the
+requirement. Takes (dict "root" $ "agent" $a).
+*/}}
+{{- define "factory.bindingNodeAffinity" -}}
+{{- $mode := ((.agent.worker | default dict).agentNodes | default "required") }}
+{{- if eq $mode "preferred" }}
+{{- with .root.Values.workers.agentNodeLabel }}
+preferredDuringSchedulingIgnoredDuringExecution:
+  - weight: 100
+    preference:
+      matchExpressions:
+        - key: {{ .key | quote }}
+          operator: In
+          values: [{{ .value | quote }}]
+{{- end }}
+{{- else }}
+{{- include "factory.agentNodeAffinity" .root }}
+{{- end }}
+{{- end }}
+
 {{/* The broker's grant Secret and quota ConfigMap names. */}}
 {{- define "factory.brokerGrantSecret" -}}factory-broker-grant-{{ .Values.broker.grant }}{{- end }}
 {{- define "factory.brokerQuotaConfigMap" -}}factory-broker-quota{{- end }}

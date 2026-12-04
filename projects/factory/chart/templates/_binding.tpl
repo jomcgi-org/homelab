@@ -155,7 +155,7 @@ spec:
         name: {{ $.Values.workers.sandboxConfig }}
   template:
     serviceAccountName: {{ $worker }}
-    {{- with include "factory.agentNodeAffinity" $ }}
+    {{- with include "factory.bindingNodeAffinity" (dict "root" $ "agent" $a) }}
     nodeAffinity:
       {{- . | nindent 6 }}
     {{- end }}

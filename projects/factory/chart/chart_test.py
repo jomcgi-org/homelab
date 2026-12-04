@@ -4388,7 +4388,36 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
     } <= names
     for pool in pools:
         name = pool["metadata"]["name"]
+        if name == "homelab-reviewer":
+            continue
         assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_AFFINITY, name
+
+
+def test_the_reviewer_pool_prefers_agent_nodes() -> None:
+    # Joe, 2026-12-04 (HOME-1659): only the reviewer pool may fall back to the
+    # workstation node. It still prefers agent nodes and has no requirement.
+    (pool,) = [
+        d
+        for d in _render_deploy()
+        if d["kind"] == "WorkerPool" and d["metadata"]["name"] == "homelab-reviewer"
+    ]
+    assert pool["spec"]["template"]["nodeAffinity"] == {
+        "preferredDuringSchedulingIgnoredDuringExecution": [
+            {
+                "weight": 100,
+                "preference": _AGENT_AFFINITY["requiredDuringSchedulingIgnoredDuringExecution"][
+                    "nodeSelectorTerms"
+                ][0],
+            }
+        ]
+    }
+    # The default stays a requirement.
+    (pool,) = [
+        d
+        for d in _render_deploy(["agents.reviewer.worker.agentNodes=required"])
+        if d["kind"] == "WorkerPool" and d["metadata"]["name"] == "homelab-reviewer"
+    ]
+    assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_AFFINITY
 
 
 def test_the_agent_browser_runs_only_on_agent_nodes() -> None:
@@ -4404,17 +4433,21 @@ def test_the_agent_node_label_is_one_setting() -> None:
             "workers.agentNodeLabel.value=a",
         ]
     )
-    for pool in (d for d in docs if d["kind"] == "WorkerPool"):
-        terms = pool["spec"]["template"]["nodeAffinity"][
-            "requiredDuringSchedulingIgnoredDuringExecution"
-        ]["nodeSelectorTerms"]
-        assert terms == [
-            {
-                "matchExpressions": [
-                    {"key": "example.com/pool", "operator": "In", "values": ["a"]}
-                ]
-            }
+    expected = {
+        "matchExpressions": [
+            {"key": "example.com/pool", "operator": "In", "values": ["a"]}
         ]
+    }
+    for pool in (d for d in docs if d["kind"] == "WorkerPool"):
+        affinity = pool["spec"]["template"]["nodeAffinity"]
+        if "preferredDuringSchedulingIgnoredDuringExecution" in affinity:
+            (term,) = affinity["preferredDuringSchedulingIgnoredDuringExecution"]
+            assert term["preference"] == expected
+            continue
+        terms = affinity["requiredDuringSchedulingIgnoredDuringExecution"][
+            "nodeSelectorTerms"
+        ]
+        assert terms == [expected]
     docs = _render_deploy(["workers.agentNodeLabel=null"])
     assert not any(
         "nodeAffinity" in d["spec"]["template"]
