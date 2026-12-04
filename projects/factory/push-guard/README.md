@@ -53,23 +53,17 @@ render. Set `receiver_url` to the homelab repository URL on the receiver origin
 from the candidate github-git EgressPolicy. Supply a command prefix
 that executes its arguments in the isolated coder checkout. The operator needs
 read access to both Deployments. The wrapper checks that all desired replicas
-are updated, available and Ready with the expected settings before and after
-Git reads the advertisement. Attach its successful exit and JSON output to
-the shared-binding promotion review. Hold that promotion if discovery fails
-or the revisions change. Reverting the probe leaves no cluster resources or refs.
+are updated, available and Ready with the expected settings before and after both probes. It runs receive-pack discovery followed by
+`canary.sh` in the same coder. The write canary creates a temporary branch,
+verifies its tip on GitHub and deletes it through the receiver. The wrapper
+emits the revision JSON only after both commands succeed on stable revisions.
+Attach that JSON and successful exit to the rollout review before promoting
+the candidate Git rewrite and egress policy to shared coders.
+
+On failure, hold promotion and inspect the gateway and receiver logs. If a
+canary branch remains, verify its tip before deleting it.
 
 Use a synthetic index and harmless fixtures to verify normal pushes and
 rejections from the active coder binding. Switch the index pin to the
 production index and verify the new receiver is Ready before selecting the
 private coder image.
-
-For a guarded-route rollout, keep existing coders on their working revision.
-After the candidate gateway policy, receiver, index and binding credential
-are ready, run `bash projects/factory/push-guard/canary.sh "$receiver_origin"` inside one coder
-with the candidate binding configuration. Set `receiver_origin` to the receiver
-HTTPS origin in the candidate github-git EgressPolicy. Require a successful exit before
-promoting that configuration to the remaining coders. The probe checks the
-push rewrite, pushes a unique empty commit through the receiver, reads the
-exact tip from GitHub, then deletes the branch through the same route.
-On failure, hold promotion and inspect the gateway and receiver logs. If a
-canary branch remains, verify its tip before deleting it.

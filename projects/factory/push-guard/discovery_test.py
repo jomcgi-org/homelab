@@ -102,3 +102,45 @@ def test_release_requires_both_candidate_revisions(
     else:
         with pytest.raises(SystemExit, match="differs from candidate"):
             snapshot(args)
+
+
+@pytest.mark.parametrize("failed", ["discovery", "write", None])
+def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, failed):
+    import runpy
+    import sys
+
+    main = runpy.run_path(str(Path(__file__).with_name("release-discovery")))["main"]
+    receiver = "https://receiver.example/jomcgi-org/homelab.git"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["release", "1", "2", "config", "image", "index", receiver, "--", "coder"],
+    )
+    monkeypatch.setitem(main.__globals__, "snapshot", lambda args: {"gateway": "1"})
+    commands = []
+
+    def run(command, *, check, **kwargs):
+        commands.append(command)
+        assert check
+        if failed == ("discovery" if len(commands) == 1 else "write"):
+            raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if failed:
+        with pytest.raises(subprocess.CalledProcessError):
+            main()
+        assert capsys.readouterr().out == ""
+    else:
+        main()
+        assert capsys.readouterr().out.strip() == '{"gateway": "1"}'
+    expected = [["coder", "projects/factory/push-guard/check-discovery", receiver]]
+    if failed != "discovery":
+        expected.append(
+            [
+                "coder",
+                "bash",
+                "projects/factory/push-guard/canary.sh",
+                "https://receiver.example",
+            ]
+        )
+    assert commands == expected

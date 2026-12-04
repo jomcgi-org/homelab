@@ -4,6 +4,8 @@
 import argparse
 import json
 import subprocess
+import sys
+from urllib.parse import urlsplit
 
 
 def ready_deployment(namespace, name):
@@ -72,6 +74,14 @@ def main():
         parser.add_argument(name)
     parser.add_argument("canary_exec", nargs="+")
     args = parser.parse_args()
+    receiver = urlsplit(args.receiver_url)
+    if (
+        receiver.scheme != "https"
+        or receiver.path.removesuffix(".git") != "/jomcgi-org/homelab"
+        or receiver.query
+        or receiver.fragment
+    ):
+        parser.error("expected the candidate homelab HTTPS repository URL")
     before = snapshot(args)
     subprocess.run(
         [
@@ -81,8 +91,18 @@ def main():
         ],
         check=True,
     )
+    subprocess.run(
+        [
+            *args.canary_exec,
+            "bash",
+            "projects/factory/push-guard/canary.sh",
+            f"https://{receiver.netloc}",
+        ],
+        check=True,
+        stdout=sys.stderr,
+    )
     if before != snapshot(args):
-        raise SystemExit("Deployment changed during discovery")
+        raise SystemExit("Deployment changed during canary checks")
     print(json.dumps(before))
 
 
