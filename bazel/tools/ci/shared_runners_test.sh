@@ -117,8 +117,6 @@ case "$*" in
         echo dispatch-test >>"$LOG"; exit "${DISPATCH_STATUS:-0}" ;;
     'build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64')
         echo goose-build >>"$LOG"; exit "${GOOSE_BUILD_STATUS:-0}" ;;
-    'test --config=ci //projects/factory/connector/dispatch:dispatch_test '*)
-        echo dispatch-repeat >>"$LOG"; exit 3 ;;
     'test --config=ci //bazel/tools/http/test:archive_mode_test')
         echo archive-mode-test >>"$LOG"; exit 0 ;;
 esac
