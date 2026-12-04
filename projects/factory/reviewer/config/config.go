@@ -202,6 +202,7 @@ var (
 		"projects/factory/deploy/values.yaml",
 		"projects/factory/chart/templates/_reviewer.tpl",
 		"projects/factory/chart/templates/broker.yaml",
+		"projects/factory/chart/templates/connector.yaml",
 		"projects/factory/reviewer/review/engine.go",
 		"projects/factory/reviewer/review/authorapproved.go",
 		"projects/factory/reviewer/cmd/**",

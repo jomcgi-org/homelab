@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/reviewer/config"
 )
 
 func TestParseReportReadsTheLastFencedBlock(t *testing.T) {
@@ -648,6 +649,14 @@ func TestGlobsGatesAndBudget(t *testing.T) {
 	})
 	if d.Lines != 5 || d.Files != 2 || d.Removed != 1 || d.Moved != 1 || d.over(b) {
 		t.Fatalf("size = %+v", d)
+	}
+}
+
+func TestConnectorTemplateTriggersDefaultHumanGate(t *testing.T) {
+	const path = "projects/factory/chart/templates/connector.yaml"
+	b := &Binding{HumanGatePaths: config.DefaultHumanGatePaths}
+	if g := humanGate(b, []string{path}, nil, nil); g == nil || !slices.Equal(g.Paths, []string{path}) {
+		t.Fatalf("gate for connector template = %+v", g)
 	}
 }
 
