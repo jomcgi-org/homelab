@@ -50,6 +50,8 @@ CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (reln
         ('github_consumer_checkpoint', 'withheld'),
         -- Session merge healer state (HOME-1572): PR numbers, issue keys and error text.
         ('session_merge', 'withheld'), ('session_merge_scan', 'withheld'),
+        -- CI results by PR head (HOME-1519): no issue filter.
+        ('ci_head', 'withheld'),
         -- A grant block's scope names an agent namespace, and its reason
         -- is error text.
         ('grant_block', 'withheld'),

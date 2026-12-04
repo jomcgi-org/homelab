@@ -3921,6 +3921,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		st.Round = round
 		st.InvariantBase = in.invariantBase
 		st.Fidelity = in.fidelity.observation()
+		st.Rounds = e.roundRecord(ctx, b, pr, in, &a, l) // Observe only (HOME-1519).
 		st.PendingResolutions = in.prior.PendingResolutions
 		if stored, _ := LoadState(encodeState(st)); !a.Incomplete && !stored.Incomplete {
 			st.PendingResolutions = e.postInline(ctx, b, pr, &a, in, r)

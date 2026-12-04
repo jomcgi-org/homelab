@@ -2843,6 +2843,9 @@ func TestStoredFindingsSurviveTheCheckRun(t *testing.T) {
 	st.InvariantBase = ""
 	failIf(t, st.Basis == "", "stored state has no review basis")
 	st.Basis = ""
+	// rounds_test.go covers the observe-only round record (HOME-1519).
+	failIf(t, st.Rounds == nil || st.Rounds.Head != shaA || st.Rounds.FirstHead != shaA, "stored round record = %+v", st.Rounds)
+	st.Rounds = nil
 	b, _ := json.Marshal(st)
 	if !ok || session == nil || string(b) != `{"optional_ids":["a.go#l1"],"round":1,"blocking":[{"id":"a.go#m1","severity":"medium","path":"a.go","title":"M1","detail":"Detail."}]}` {
 		t.Fatalf("stored = %s, %v, session %+v", b, ok, session)

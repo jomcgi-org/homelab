@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -350,24 +351,90 @@ type ReviewVerdict struct {
 	Title         string
 	Summary       string
 	CompletedAt   time.Time
+	// Rounds is the reviewer's observe-only round record of the head
+	// (HOME-1519), or nil.
+	Rounds json.RawMessage
 }
 
 // RecordVerdict records the reviewer's verdict on a head. A later run on the
 // same head replaces it, and so does a new text of the same run; an unchanged
-// verdict writes nothing.
+// verdict writes nothing. The first round record of a head stays, so a
+// re-review of the head never counts its findings twice (HOME-1519).
+//
+// invariant: HOME-1519-3
 func (s *Store) RecordVerdict(ctx context.Context, v ReviewVerdict) error {
+	var rounds any
+	if len(v.Rounds) > 0 {
+		rounds = string(v.Rounds)
+	}
 	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at, rounds)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
 		ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET number = excluded.number,
 			conclusion = excluded.conclusion, title = excluded.title, summary = excluded.summary,
-			completed_at = excluded.completed_at
+			completed_at = excluded.completed_at, rounds = coalesce(review_verdict.rounds, excluded.rounds)
 		WHERE review_verdict.completed_at <> excluded.completed_at
 			OR review_verdict.conclusion <> excluded.conclusion
 			OR review_verdict.title <> excluded.title
 			OR review_verdict.summary <> excluded.summary
-			OR review_verdict.number <> excluded.number`,
-		v.PullRequestID, v.HeadSHA, v.Number, v.Conclusion, v.Title, v.Summary, v.CompletedAt)
+			OR review_verdict.number <> excluded.number
+			OR (review_verdict.rounds IS NULL AND excluded.rounds IS NOT NULL)`,
+		v.PullRequestID, v.HeadSHA, v.Number, v.Conclusion, v.Title, v.Summary, v.CompletedAt, rounds)
+	return err
+}
+
+// CIHead is the required CI result on one PR head (HOME-1519). Failed and
+// Passed say what this poll saw. Tree is the head commit's git tree and
+// Parent its only parent, each empty when unknown.
+type CIHead struct {
+	PullRequestID         int64
+	HeadSHA, Tree, Parent string
+	Failed, Passed        bool
+	At                    time.Time
+}
+
+// RecordCIHead keeps the first failure of the required checks on a head,
+// the first pass after it (or the first pass), and the head's tree. The delivery-metrics snapshot reads a
+// failure followed by a pass on the same tree as a flake.
+func (s *Store) RecordCIHead(ctx context.Context, c CIHead) error {
+	if !c.Failed && !c.Passed {
+		return nil
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO ci_head (pull_request_id, head_sha, tree_sha, parent_sha, failed_at, passed_at)
+		VALUES ($1, $2, nullif($3, ''), nullif($7, ''), CASE WHEN $4 THEN $6::timestamptz END, CASE WHEN $5 THEN $6::timestamptz END)
+		ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET
+			tree_sha = coalesce(ci_head.tree_sha, excluded.tree_sha),
+			parent_sha = coalesce(ci_head.parent_sha, excluded.parent_sha),
+			failed_at = coalesce(ci_head.failed_at, excluded.failed_at),
+			passed_at = CASE WHEN excluded.passed_at IS NOT NULL
+				AND (ci_head.passed_at IS NULL OR ci_head.passed_at < ci_head.failed_at)
+				THEN excluded.passed_at ELSE ci_head.passed_at END
+		WHERE (ci_head.tree_sha IS NULL AND excluded.tree_sha IS NOT NULL)
+			OR (ci_head.parent_sha IS NULL AND excluded.parent_sha IS NOT NULL)
+			OR (ci_head.failed_at IS NULL AND excluded.failed_at IS NOT NULL)
+			OR (excluded.passed_at IS NOT NULL
+				AND (ci_head.passed_at IS NULL OR ci_head.passed_at < ci_head.failed_at))`,
+		c.PullRequestID, c.HeadSHA, c.Tree, c.Failed, c.Passed, c.At, c.Parent)
+	return err
+}
+
+// maxCITargets bounds the targets kept for one head.
+const maxCITargets = 50
+
+// RecordCITargets keeps the failing targets and tests that the connector
+// read for a head's failure.
+func (s *Store) RecordCITargets(ctx context.Context, prID int64, head string, targets []string) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	if len(targets) > maxCITargets {
+		targets = targets[:maxCITargets]
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO ci_head (pull_request_id, head_sha, targets) VALUES ($1, $2, $3)
+		ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET targets = excluded.targets
+		WHERE ci_head.targets <> excluded.targets`, prID, head, pq.Array(targets))
 	return err
 }
 

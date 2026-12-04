@@ -1,0 +1,113 @@
+# Code that review_rounds.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+#   Review   the reviewer's round record (rounds.go), the connector's read
+#            of it from the check run (ReviewedRounds) and its
+#            first-record-wins write (Store.RecordVerdict)
+#   CIFail   the poll's CI record (Engine.recordCI, Store.RecordCIHead)
+#   CIPass   the same poll and write
+#   Measure  the delivery-metrics snapshot (delivery_metrics_rounds.go),
+#            with the head-match filter of Store.roundHistory
+#
+# drift.py follows a call into the same package only. A store method that
+# the engine calls has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "review_rounds.tla"
+
+[[anchor]]
+name = "Review"
+kind = "action"
+file = "projects/factory/reviewer/review/rounds.go"
+symbol = "Engine.roundRecord"
+
+[[anchor]]
+name = "Review"
+kind = "action"
+file = "projects/factory/reviewer/review/rounds.go"
+symbol = "roundFacts.class"
+
+[[anchor]]
+name = "Review"
+kind = "action"
+file = "projects/factory/reviewer/review/rounds.go"
+symbol = "roundScope"
+
+[[anchor]]
+name = "Review"
+kind = "action"
+file = "projects/factory/connector/github/client.go"
+symbol = "ReviewedRounds"
+
+[[anchor]]
+name = "Review"
+kind = "action"
+file = "projects/factory/connector/store/delivery.go"
+symbol = "Store.RecordVerdict"
+
+[[anchor]]
+name = "CIFail"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.recordCI"
+
+[[anchor]]
+name = "CIFail"
+kind = "action"
+file = "projects/factory/connector/store/delivery.go"
+symbol = "Store.RecordCIHead"
+
+[[anchor]]
+name = "CIPass"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.recordCI"
+
+[[anchor]]
+name = "CIPass"
+kind = "action"
+file = "projects/factory/connector/store/delivery.go"
+symbol = "Store.RecordCIHead"
+
+[[anchor]]
+name = "Measure"
+kind = "action"
+file = "projects/factory/connector/store/delivery_metrics_rounds.go"
+symbol = "roundCauses"
+
+[[anchor]]
+name = "Measure"
+kind = "action"
+file = "projects/factory/connector/store/delivery_metrics_rounds.go"
+symbol = "classifyCI"
+
+[[anchor]]
+name = "Measure"
+kind = "action"
+file = "projects/factory/connector/store/delivery_metrics_rounds.go"
+symbol = "Store.roundHistory"
+
+[[anchor]]
+name = "R1"
+kind = "assumption"
+file = "projects/factory/reviewer/review/rounds.go"
+symbol = "anchorTouched"
+
+[[anchor]]
+name = "R2"
+kind = "assumption"
+file = "projects/factory/reviewer/review/rounds.go"
+symbol = "roundScope"
+
+[[anchor]]
+name = "C1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "requiredFailed"
+
+[[anchor]]
+name = "C2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.recordCI"

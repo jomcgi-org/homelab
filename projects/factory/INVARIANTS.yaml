@@ -475,3 +475,44 @@ invariants:
   - projects/factory/connector/specs/session_merge
   test: //projects/factory/connector/dispatch:dispatch_test
   state: live
+# HOME-1519-1 to -5: the TLA+ proof is
+# //projects/factory/reviewer/specs:review_rounds_test. Its negative controls
+# are the review_rounds_bug_*_test targets beside it, one or more for each
+# row (specs/README.md). The Go replays are TestRoundClassReplaysTheModel
+# (review_test) and TestDeliveryMetricsRoundCauses (store_test).
+- id: HOME-1519-1
+  statement: The reviewer gives each blocking finding on a later reviewed head of a PR exactly one round class.
+  mechanism:
+  - projects/factory/reviewer/review/rounds.go
+  - projects/factory/reviewer/specs
+  test: //projects/factory/reviewer/specs:review_rounds_test
+  state: live
+- id: HOME-1519-2
+  statement: A finding is classed late only when its anchor did not change since the first reviewed head and no rebase or merge of the base branch came after that head.
+  mechanism:
+  - projects/factory/reviewer/review/rounds.go
+  - projects/factory/reviewer/specs
+  test: //projects/factory/reviewer/specs:review_rounds_test
+  state: live
+- id: HOME-1519-3
+  statement: A re-review of one head never records a second class for a finding of that head.
+  mechanism:
+  - projects/factory/reviewer/review/rounds.go
+  - projects/factory/connector/store/delivery.go
+  - projects/factory/reviewer/specs
+  test: //projects/factory/reviewer/specs:review_rounds_test
+  state: live
+- id: HOME-1519-4
+  statement: In the delivery-metrics snapshot, an unknown class or a later head without a record enters no rate numerator or denominator.
+  mechanism:
+  - projects/factory/connector/store/delivery_metrics_rounds.go
+  - projects/factory/reviewer/specs
+  test: //projects/factory/reviewer/specs:review_rounds_test
+  state: live
+- id: HOME-1519-5
+  statement: The delivery-metrics snapshot counts a CI failure as a flake only when a pass followed on the identical git tree.
+  mechanism:
+  - projects/factory/connector/store/delivery_metrics_rounds.go
+  - projects/factory/reviewer/specs
+  test: //projects/factory/reviewer/specs:review_rounds_test
+  state: live

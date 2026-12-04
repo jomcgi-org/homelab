@@ -148,7 +148,13 @@ type ReviewComment struct {
 type PullRequestDetail struct {
 	PullRequest
 	// HeadMessage is the full message of headRefOid, including git trailers.
-	HeadMessage    string
+	HeadMessage string
+	// HeadTree is the git tree of headRefOid. Two heads with one tree hold
+	// the same code (HOME-1519).
+	HeadTree string
+	// HeadParent is the only parent of headRefOid, or empty for a merge
+	// commit. A head whose parent is an earlier head did not rebase.
+	HeadParent     string
 	MergedAt       time.Time
 	MergeCommitSHA string
 	// MergeQueueState is the merge queue entry's state, empty when the PR is
@@ -241,6 +247,28 @@ func ReviewedActivation(text, head string) *ActivationAssessment {
 		return nil
 	}
 	return state.Activation
+}
+
+// MaxReviewRounds bounds the round record that ReviewedRounds returns.
+const MaxReviewRounds = 32 << 10
+
+// ReviewedRounds reads the reviewer's observe-only round record of head
+// (HOME-1519) as raw JSON, or nil without one for that head. It does not
+// establish trust in the check that carried it, and delivery never reads it.
+func ReviewedRounds(text, head string) json.RawMessage {
+	var state struct {
+		Rounds json.RawMessage `json:"rounds"`
+	}
+	if !decodeReviewState(text, &state) || len(state.Rounds) == 0 || len(state.Rounds) > MaxReviewRounds {
+		return nil
+	}
+	var r struct {
+		Head string `json:"head"`
+	}
+	if json.Unmarshal(state.Rounds, &r) != nil || head == "" || r.Head != head {
+		return nil
+	}
+	return state.Rounds
 }
 
 type DeferredFinding struct {
@@ -754,7 +782,7 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
       id number url state merged mergedAt isDraft title body headRefOid headRefName headRepository { nameWithOwner } baseRefName baseRefOid mergeable
       author { __typename login }
       mergeCommit { oid }
-      commits(last: 1) { nodes { commit { oid message } } }
+      commits(last: 1) { nodes { commit { oid message tree { oid } parents(first: 2) { nodes { oid } } } } }
       mergeQueueEntry { state headCommit { oid } }
       labels(first: 100) { nodes { name } }
       reviews(last: 100) {
@@ -834,6 +862,10 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 						Commit struct {
 							OID     string `json:"oid"`
 							Message string `json:"message"`
+							Tree    oid    `json:"tree"`
+							Parents struct {
+								Nodes []oid `json:"nodes"`
+							} `json:"parents"`
 						} `json:"commit"`
 					} `json:"nodes"`
 				} `json:"commits"`
@@ -885,7 +917,10 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 		}
 	}
 	if n := p.Commits.Nodes; len(n) == 1 && n[0].Commit.OID == p.HeadRefOid {
-		d.HeadMessage = n[0].Commit.Message
+		d.HeadMessage, d.HeadTree = n[0].Commit.Message, n[0].Commit.Tree.OID
+		if p := n[0].Commit.Parents.Nodes; len(p) == 1 {
+			d.HeadParent = p[0].OID
+		}
 	}
 	if d.State == "merged" {
 		d.State, d.Merged = "closed", true

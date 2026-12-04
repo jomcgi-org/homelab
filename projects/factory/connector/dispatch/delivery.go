@@ -1107,6 +1107,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if err != nil {
 		return err
 	}
+	e.recordCI(ctx, b, pr, d, checks, statuses)
 	wait, late, err := e.ticketFeedback(ctx, wi, b, pr, checks)
 	if err != nil || (wait && !late && d.Mergeable != "CONFLICTING") {
 		return err
@@ -2170,11 +2171,50 @@ func (e *Engine) recordVerdict(ctx context.Context, b *Binding, pr *store.PullRe
 		if err := e.st.RecordVerdict(ctx, store.ReviewVerdict{
 			PullRequestID: pr.ID, HeadSHA: head, Number: pr.Number, Conclusion: c.Conclusion,
 			Title: c.Title, Summary: c.Summary, CompletedAt: c.CompletedAt,
+			Rounds: github.ReviewedRounds(c.Text, head),
 		}); err != nil {
 			e.log.WarnContext(ctx, "could not record the review verdict", "pr", pr.Number, "error", err)
 		}
 		return
 	}
+}
+
+// recordCI keeps the required checks' result on the head, with its tree,
+// for the delivery-metrics snapshot (HOME-1519). Delivery does not read it,
+// so a failed write is logged and the poll continues.
+func (e *Engine) recordCI(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) {
+	req := b.Review.RequiredChecks
+	if len(req) == 0 || d.HeadSHA == "" {
+		return
+	}
+	c := store.CIHead{PullRequestID: pr.ID, HeadSHA: d.HeadSHA, Tree: d.HeadTree, Parent: d.HeadParent, Passed: true, At: e.cfg.Now()}
+	for _, want := range req {
+		c.Failed = c.Failed || requiredFailed(want, d.HeadSHA, checks, statuses)
+		c.Passed = c.Passed && succeeded(want, d.HeadSHA, checks, statuses)
+	}
+	if err := e.st.RecordCIHead(ctx, c); err != nil {
+		e.log.WarnContext(ctx, "could not record the CI result", "pr", pr.Number, "error", err)
+	}
+}
+
+// requiredFailed reports a failed required check on head from its trusted
+// source.
+func requiredFailed(c Check, head string, checks []github.CheckRun, statuses []github.Status) bool {
+	if c.AppID != 0 {
+		for _, r := range checks {
+			if r.Name == c.Name && r.AppID == c.AppID && r.HeadSHA == head && r.Status == "completed" && failedConclusion(r.Conclusion) {
+				return true
+			}
+		}
+	}
+	if c.StatusCreator != "" {
+		for _, s := range statuses {
+			if s.Context == c.Name && strings.EqualFold(s.Creator, c.StatusCreator) && s.SHA == head && (s.State == "failure" || s.State == "error") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func succeeded(c Check, head string, checks []github.CheckRun, statuses []github.Status) bool {
@@ -2544,6 +2584,12 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), nil
 	}
 	e.m.CILogReads.WithLabelValues("ok").Inc()
+	if sha == d.HeadSHA {
+		// The delivery-metrics snapshot ranks the targets of flakes (HOME-1519).
+		if err := e.st.RecordCITargets(ctx, pr.ID, sha, append(slices.Clone(f.Targets), f.Tests...)); err != nil {
+			e.log.WarnContext(ctx, "could not record the failing CI targets", "pr", pr.Number, "error", err)
+		}
+	}
 	return formatFailures(id, f), nil
 }
 

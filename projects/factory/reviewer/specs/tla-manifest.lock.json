@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "review_rounds.tla",
+  "anchors": [
+    {
+      "name": "Review",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/rounds.go",
+      "symbol": "Engine.roundRecord",
+      "body": "sha256:4e0004e49a928436cbcf2b8f8d2faead2597dd591916951a92d7f78dacfa8cf0",
+      "callee_slice": "sha256:990816604d996d7e01baf8418c52888b4a73fea19d7536eee2bf2fb42f17c3a3",
+      "callees": {
+        "appendRound": "sha256:307f655fa9377b695428b91a59878e33219e9691361c982f6f15d706cb3a8b18",
+        "clip": "sha256:376c369ab4e341902de11bef62aa15d97183050959f530f06f418e0a842c6a17",
+        "findingKind": "sha256:855887a0dc8e18c59f6c47da6a67757f1cba35990f8433e0be8591c711700540",
+        "goalFlips": "sha256:e5173b55fb23837953e575d6c9271c7495a699bd882dd46bcecdacc60b195f6c",
+        "isGate": "sha256:5110e2c23b1ebb2ab4cfecb575c3ecd457f8ec7514648dffa4b09420ccf3434f",
+        "roundScope": "sha256:e16ea0484701ed108e14cc96b192cf323fe7243e2420fa54d5a50d3e4a38acc2"
+      }
+    },
+    {
+      "name": "Review",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/rounds.go",
+      "symbol": "roundFacts.class",
+      "body": "sha256:eff16f514b4ddaefe30a83073baf6a4a9276ae219876f5b80bd1d190ee98be4c",
+      "callee_slice": "sha256:9adbb47c01f7a94cb19ca0de3c0116757481ed5522cdd30c0f66e1acafd6f235",
+      "callees": {
+        "anchorTouched": "sha256:7ffd1781ee70d5aa76f154c13e06075258b86d4f2d2c6225421d0a0a2d3816f8"
+      }
+    },
+    {
+      "name": "Review",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/rounds.go",
+      "symbol": "roundScope",
+      "body": "sha256:e16ea0484701ed108e14cc96b192cf323fe7243e2420fa54d5a50d3e4a38acc2",
+      "callee_slice": "sha256:fd7294c930dc03a9976d66e69631bdcac17f9c92796739157514534b07e26492",
+      "callees": {
+        "LaterScope": "sha256:af992200b0ea6ecfc341cc637b183c0bf7c1ca056d996cec02e38666f5184fe0"
+      }
+    },
+    {
+      "name": "Review",
+      "kind": "action",
+      "file": "projects/factory/connector/github/client.go",
+      "symbol": "ReviewedRounds",
+      "body": "sha256:1475aa148ff160de923514fd25c354410618401a0ae30dc1cb33115bf3f91672",
+      "callee_slice": "sha256:91d4031107981861cb1a0b0c98aefcdffeb1f2c52cecfc51dfe7a1833191d248",
+      "callees": {
+        "decodeReviewState": "sha256:1c2d4c59c6aa415a83b8b78513fe857cdb0fde4f237f4cc8f5182d70cc90e295"
+      }
+    },
+    {
+      "name": "Review",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery.go",
+      "symbol": "Store.RecordVerdict",
+      "body": "sha256:0fa39c7e1f016342152d0ca9ba69d23d5a03285db4c74a001165355babe0dc6f",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "CIFail",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.recordCI",
+      "body": "sha256:6ebd621af9f2366817693c3748852762e99813e9f1e668ddb7848f71879de797",
+      "callee_slice": "sha256:e289754c73856697f9a67bc06b413c3bece7bfb2f8ff234df642b2af928ced76",
+      "callees": {
+        "requiredFailed": "sha256:40f78cd4625f7f3e702dda69c6dcc7bc5f5d87264140c23fe1831a42ed9e8f0f",
+        "succeeded": "sha256:6cf02055e157d86d748dae25fa8553533384781ad3f405b66254db0a10d47b8e"
+      }
+    },
+    {
+      "name": "CIFail",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery.go",
+      "symbol": "Store.RecordCIHead",
+      "body": "sha256:84f271aa94e2eb49df4b5b311f7d1ecd80468dd91c7850c90e46499f89c4cff3",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "CIPass",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.recordCI",
+      "body": "sha256:6ebd621af9f2366817693c3748852762e99813e9f1e668ddb7848f71879de797",
+      "callee_slice": "sha256:e289754c73856697f9a67bc06b413c3bece7bfb2f8ff234df642b2af928ced76",
+      "callees": {
+        "requiredFailed": "sha256:40f78cd4625f7f3e702dda69c6dcc7bc5f5d87264140c23fe1831a42ed9e8f0f",
+        "succeeded": "sha256:6cf02055e157d86d748dae25fa8553533384781ad3f405b66254db0a10d47b8e"
+      }
+    },
+    {
+      "name": "CIPass",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery.go",
+      "symbol": "Store.RecordCIHead",
+      "body": "sha256:84f271aa94e2eb49df4b5b311f7d1ecd80468dd91c7850c90e46499f89c4cff3",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Measure",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery_metrics_rounds.go",
+      "symbol": "roundCauses",
+      "body": "sha256:6fdc1a15709d0e204685709444b027d16f66e19b6f0f20325064872f96208019",
+      "callee_slice": "sha256:839e875e789cf97bc37a6ab261975fbdb429caaacec0643cfe5ce8ddc6272c63",
+      "callees": {
+        "classifyCI": "sha256:aa36dedb78a2a63c5c1ce287d317a5a67376bfdf6a4cdaf16e40856c869b1845",
+        "clipTarget": "sha256:691880345a7f77ffd546de0879f78223e50fb3a87654ec31ce0a03b1f079e263",
+        "ptr": "sha256:f57468a04bf2905c5d654b328d3c3fc8e33f7df9dd6ecfdedaa5075e19d58578",
+        "round": "sha256:18c5143490ab426378154bd313cc41b469f7aa3374b39aeefba5b97e2eec28ba"
+      }
+    },
+    {
+      "name": "Measure",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery_metrics_rounds.go",
+      "symbol": "classifyCI",
+      "body": "sha256:aa36dedb78a2a63c5c1ce287d317a5a67376bfdf6a4cdaf16e40856c869b1845",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Measure",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery_metrics_rounds.go",
+      "symbol": "Store.roundHistory",
+      "body": "sha256:86719a109e7ea2338e4b1ebac8d440707ff27763bd03f883ea1c93e711c5c05e",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "R1",
+      "kind": "assumption",
+      "file": "projects/factory/reviewer/review/rounds.go",
+      "symbol": "anchorTouched",
+      "body": "sha256:7ffd1781ee70d5aa76f154c13e06075258b86d4f2d2c6225421d0a0a2d3816f8",
+      "callee_slice": "sha256:232c092e5ca19589753c3abeeb11f9ee5ae193d1a06cb1f5517dc71aed54886a",
+      "callees": {
+        "cleanPath": "sha256:9a917dc65459d0b59cdc1f7c110bd335e8cb5fb9007d9c2c3b62c4fc3a2d6b50"
+      }
+    },
+    {
+      "name": "R2",
+      "kind": "assumption",
+      "file": "projects/factory/reviewer/review/rounds.go",
+      "symbol": "roundScope",
+      "body": "sha256:e16ea0484701ed108e14cc96b192cf323fe7243e2420fa54d5a50d3e4a38acc2",
+      "callee_slice": "sha256:fd7294c930dc03a9976d66e69631bdcac17f9c92796739157514534b07e26492",
+      "callees": {
+        "LaterScope": "sha256:af992200b0ea6ecfc341cc637b183c0bf7c1ca056d996cec02e38666f5184fe0"
+      }
+    },
+    {
+      "name": "C1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "requiredFailed",
+      "body": "sha256:40f78cd4625f7f3e702dda69c6dcc7bc5f5d87264140c23fe1831a42ed9e8f0f",
+      "callee_slice": "sha256:54ccd489a9fd9e77c6991e0854529f34610e76a72231a08e13655cf621a75bef",
+      "callees": {
+        "failedConclusion": "sha256:b0f354a69b039432f4bea4be6c8bc6d03bc44ad42c086377e80c7a54780f3cc7"
+      }
+    },
+    {
+      "name": "C2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.recordCI",
+      "body": "sha256:6ebd621af9f2366817693c3748852762e99813e9f1e668ddb7848f71879de797",
+      "callee_slice": "sha256:e289754c73856697f9a67bc06b413c3bece7bfb2f8ff234df642b2af928ced76",
+      "callees": {
+        "requiredFailed": "sha256:40f78cd4625f7f3e702dda69c6dcc7bc5f5d87264140c23fe1831a42ed9e8f0f",
+        "succeeded": "sha256:6cf02055e157d86d748dae25fa8553533384781ad3f405b66254db0a10d47b8e"
+      }
+    }
+  ]
+}

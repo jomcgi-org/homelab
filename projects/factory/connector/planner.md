@@ -42,8 +42,11 @@ flowchart TD
   `delivery-metrics` (`store/delivery_metrics.go`) compares `last_7d` with
   `prior_7d`. It holds merged PRs, start-to-merge hours, reviews per PR,
   first-pass rate, rebase and CI fix rounds, stops, reverts, and coder and
-  reviewer tokens per merged item. It also lists outliers and open work by
-  issue key and PR number. The snapshot is at most 12 KiB, beside the 16 KiB
+  reviewer tokens per merged item. Its `round_causes` give the class of each
+  blocking finding on a later reviewed head, withdrawn, decision-cleared and
+  goal-flip counts, and CI flakes with their targets (HOME-1519,
+  [model](../reviewer/specs/README.md)). It also lists outliers and open
+  work by issue key and PR number. The snapshot is at most 12 KiB, beside the 16 KiB
   prompt bound. A value with no data is null or listed in `unavailable`. The
   issue creation time is in itsaplan, so the window starts at the first coder
   claim. Review counts match the public storyboard. It also lists
