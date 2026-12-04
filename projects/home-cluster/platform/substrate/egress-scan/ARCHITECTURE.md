@@ -309,7 +309,7 @@ the actor. Until then a replacement can be refused.
 | Booked CPU | Seed 1000m + 8 children x 1000m = 9000m | All of the 9000m pod capacity |
 | Booked memory | Seed 512 MiB + 8 x 144 MiB = 1664 MiB | 128 MiB limit plus 16 MiB overhead. Capacity is the pod limit minus a 64 MiB reserve: 1984 MiB for 2 GiB |
 | Expected use | 358 + 4 x 37 + 4 x 4 + 64 = 586 MB | 16 KiB bodies, `forkd` and worker 64 MB |
-| Pod request | 640Mi memory, 4 CPU | Scheduling reservation. Memory is the tight dimension. The pod's measured peak is 592 MiB over 9 h (steady 461 MiB). CPU stays at the in-flight cap of 4 (measured use: about 10m) |
+| Pod request | 640Mi memory, 100m CPU | Scheduling reservation. Memory is the tight dimension. The pod's measured peak is 592 MiB over 9 h (steady 461 MiB). CPU is the 7-day p95 with a floor: under 20m at peak to 2026-12-04, after the engine teardown (HOME-1653) |
 | Staged pool today | 2 CPU limit, 1280Mi limit, 256Mi request | Books the seed and one child. It cannot hold the engine pool |
 | Latency Jobs, default | K up to 4, batches of 4, one child of headroom: 5 children | 6000m booked with the seed. K=16 needs 17000m and 2816 MiB |
 
@@ -318,9 +318,9 @@ The pool needs a resize before any latency run. That is a change to
 
 Placement: the pod has no node selector. Node-1 had about 4.9 GiB of memory
 request room and nodes 2 and 3 about 2 GiB. A 640Mi request fits any node. Under CPU
-contention a pod gets shares in proportion to its request. A 500m request would
-give four scans the shares of half a core. A 4 CPU request matches the
-in-flight cap. One replica runs in v1, so a drain is an outage.
+contention a pod gets shares in proportion to its request. The 4 CPU request
+that matched the in-flight cap left with the engine; a pool that serves scans
+again needs a request from measured use. One replica runs in v1, so a drain is an outage.
 
 **Atespace pin.** A worker pins the atespace of its first seed for the life of
 the process (`cmd/ateworker-gvisor/fork.go`, `seed`). It refuses a seed of

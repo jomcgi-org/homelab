@@ -136,10 +136,14 @@ spec:
               - key: factory.jomcgi.dev/agents
                 operator: In
                 values: ["true"]
+    # The CPU request is the 7-day p95 of measured use with a floor, not the
+    # booked capacity: the pool used under 20m at peak over 7 days to
+    # 2026-12-04, and a 4-core request kept coders Pending (HOME-1653). Idle
+    # node CPU stays usable up to the limit.
     resources:
       limits:
         cpu: "9"
         memory: 2Gi
       requests:
-        cpu: "4"
+        cpu: 100m
         memory: 640Mi
