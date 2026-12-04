@@ -1958,3 +1958,11 @@ def test_model_checks_require_opt_in() -> None:
     verifier = next(c for c in containers if c["name"] == "model-verifier")
     assert verifier["command"] == ["/usr/local/bin/model-server"]
     assert verifier["volumeMounts"] == [{"name": "model-work", "mountPath": "/tmp"}]
+    # Explicit requests; a memory limit and no CPU limit (CPU requests policy).
+    assert verifier["resources"] == {
+        "requests": {"cpu": "100m", "memory": "256Mi"},
+        "limits": {"memory": "3Gi"},
+    }
+    # Landlock confines the checker; it needs no_new_privs and no capabilities.
+    assert verifier["securityContext"]["allowPrivilegeEscalation"] is False
+    assert verifier["securityContext"]["capabilities"] == {"drop": ["ALL"]}

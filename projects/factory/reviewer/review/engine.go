@@ -303,6 +303,10 @@ type Engine struct {
 	rules map[string]bool
 	epoch string
 
+	// modelSlot queues independent model checks: the sidecar runs one at a
+	// time, so concurrent reviews wait here instead of on its busy reply.
+	modelSlot chan struct{}
+
 	mu             sync.Mutex
 	inflight       map[headKey]*running
 	parked         map[headKey]*parkedRoot // under mu
@@ -524,6 +528,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
 		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1),
+		modelSlot: make(chan struct{}, 1),
 	}
 }
 
@@ -3807,11 +3812,15 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// The service's own evidence findings are added after lowering, so
 		// none of them is ever lowered.
 		if e.cfg.ModelChecks && modelPaths(in.files) {
+			// The sidecar's own receipts replace the agent's copies, so a
+			// published counterexample is always the verified one.
+			verified, err := e.verifyModelRuns(ctx, b, pr.HeadSHA, r.ModelRuns)
+			if err != nil {
+				return result{reason: "incomplete independent model verification: " + err.Error()}
+			}
+			r.ModelRuns = verified
 			if err := r.applyModelRuns(pr.HeadSHA, in.files); err != nil {
 				return result{reason: err.Error()}
-			}
-			if err := e.verifyModelRuns(ctx, b, pr.HeadSHA, r.ModelRuns); err != nil {
-				return result{reason: "incomplete independent model verification: " + err.Error()}
 			}
 			if len(r.ModelRuns) > 0 && !slices.ContainsFunc(r.ModelRuns, func(run modelRun) bool {
 				return run.Status == "violation" && !(run.Mode == "check" && run.Invariant != "" && expectedModelViolation[run.Config] == run.Invariant)
@@ -5022,14 +5031,37 @@ func modelDigest(runs []modelRun) string {
 }
 
 // The service reads the immutable blobs itself. Only its loopback sidecar's
-// execution can corroborate a receipt supplied in an agent reply.
-func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, runs []modelRun) error {
+// execution can corroborate a receipt supplied in an agent reply. It returns
+// the sidecar's receipts. An agent receipt names a run (head, mode, config,
+// input) and claims its status and invariant; the sidecar's trace is the
+// evidence, so a damaged agent copy of a trace cannot hide a counterexample.
+func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, runs []modelRun) ([]modelRun, error) {
+	seen := map[string]bool{}
+	for _, run := range runs {
+		key := run.Mode + "/" + run.Config + "/" + run.Input
+		if !validModelRun(head, run) || seen[key] {
+			return nil, errors.New("invalid, stale or duplicate model evidence")
+		}
+		seen[key] = true
+	}
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	if e.modelSlot != nil {
+		select {
+		case e.modelSlot <- struct{}{}:
+			defer func() { <-e.modelSlot }()
+		case <-ctx.Done():
+			return nil, errors.New("checker queue: " + ctx.Err().Error())
+		}
+	}
 	endpoint := e.cfg.modelVerifierURL
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8097"
 	}
 	client := http.Client{Timeout: 1225 * time.Second}
 	cache := map[string][]byte{}
+	verified := make([]modelRun, 0, len(runs))
 	for _, run := range runs {
 		blobs := map[string][]byte{}
 		m := modelForConfig(run.Config)
@@ -5044,7 +5076,7 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 			if _, ok := cache[path]; !ok {
 				data, err := e.gh.FileContent(ctx, b.repo(), path, head)
 				if err != nil {
-					return errors.New("cannot read model input at the reviewed head")
+					return nil, errors.New("cannot read model input at the reviewed head")
 				}
 				cache[path] = data
 			}
@@ -5055,20 +5087,25 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 			Blobs                     map[string][]byte
 		}{head, run.Mode, run.Config, run.Input, blobs})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		resp, err := requestModelCheck(ctx, &client, endpoint, payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
 		resp.Body.Close()
 		var actual modelRun
-		if err != nil || len(data) > 65536 || resp.StatusCode != 200 || json.Unmarshal(data, &actual) != nil || actual != run {
-			return errors.New("checker receipt missing or inconsistent")
+		if err != nil || len(data) > 65536 || resp.StatusCode != 200 || json.Unmarshal(data, &actual) != nil {
+			return nil, errors.New("checker receipt missing or incomplete")
 		}
+		if actual.Head != head || actual.Mode != run.Mode || actual.Config != run.Config || actual.Input != run.Input ||
+			actual.Status != run.Status || actual.Invariant != run.Invariant || (actual.Status == "violation") != (actual.Trace != "") {
+			return nil, errors.New("checker receipt inconsistent with the reported run")
+		}
+		verified = append(verified, actual)
 	}
-	return nil
+	return verified, nil
 }
 
 // Busy replies have no checker process. Retry admission for up to one large

@@ -5789,7 +5789,7 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 	eventually(t, "published counterexample", func() bool { return h.gh.check(head).Conclusion == ConclusionFailure })
 	forged := receipt
 	forged.Status, forged.Trace = "complete", ""
-	if e.verifyModelRuns(ctx, &e.cfg.Bindings[0], head, []modelRun{forged}) == nil {
+	if _, err := e.verifyModelRuns(ctx, &e.cfg.Bindings[0], head, []modelRun{forged}); err == nil {
 		t.Fatal("accepted fabricated completion")
 	}
 	summary := h.gh.check(head).Summary

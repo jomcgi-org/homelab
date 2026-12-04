@@ -89,6 +89,7 @@ go_test(
         "goalapi_test.go",
         "invariant_ids_test.go",
         "issues_test.go",
+        "model_verify_test.go",
         "provenance_test.go",
         "quota_test.go",
         "report_test.go",

@@ -3,6 +3,8 @@
 
 import argparse
 import base64
+import ctypes
+import os
 import hashlib
 import json
 import re
@@ -11,6 +13,57 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# The checker evaluates the PR's own spec. These built-in modules (and the
+# wrappers that instance them) read files, write files, read the environment
+# or run commands (IOExec). A name match anywhere, comments included, rejects
+# the model: a reviewed spec has no use for host I/O.
+HOST_MODULES = re.compile(
+    rb"(?<![A-Za-z0-9_])(IOUtils|Json|CSV|CBOR|SVG|GraphViz|ShiViz|HTML|Toolbox)(?![A-Za-z0-9_])"
+)
+
+
+class _PathBeneath(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("allowed", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+
+def landlock(tmp: str, checker: str):
+    """Return a child hook that confines the checker with Landlock.
+
+    The checker can read the model directory and execute only itself. It
+    cannot write files, run another program or open TCP connections.
+    """
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    abi = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
+    if abi < 4:  # ABI 4 (Linux 6.7) adds the TCP rules.
+        raise OSError("Landlock ABI 4 or later is required")
+    handled = (1 << 13) - 1  # EXECUTE through MAKE_SYM
+    handled |= 1 << 13 | 1 << 14  # REFER (ABI 2), TRUNCATE (ABI 3)
+    if abi >= 5:
+        handled |= 1 << 15  # IOCTL_DEV
+    # handled_access_fs, handled_access_net (bind, connect), scoped (ABI 6).
+    attr = (ctypes.c_uint64 * 3)(handled, 3, 3 if abi >= 6 else 0)
+    size = 24 if abi >= 6 else 16
+    ruleset = libc.syscall(444, ctypes.byref(attr), ctypes.c_size_t(size), ctypes.c_uint32(0))
+    if ruleset < 0:
+        raise OSError(ctypes.get_errno(), "landlock_create_ruleset")
+    for path, allowed in ((tmp, 1 << 2 | 1 << 3), (checker, 1 << 0 | 1 << 2)):
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        try:
+            rule = _PathBeneath(allowed, fd)
+            if libc.syscall(445, ruleset, ctypes.c_int(1), ctypes.byref(rule), ctypes.c_uint32(0)):
+                raise OSError(ctypes.get_errno(), "landlock_add_rule")
+        finally:
+            os.close(fd)
+
+    def restrict():
+        if libc.prctl(38, 1, 0, 0, 0) or libc.syscall(446, ruleset, ctypes.c_uint32(0)):
+            raise OSError(ctypes.get_errno(), "landlock_restrict_self")
+
+    return restrict
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("head")
@@ -44,9 +97,12 @@ directory, module = {
     ),
 }[model]
 spec = model + ".tla"
-command = [str(Path(__file__).resolve().with_name("everystate"))]
+checker = str(Path(__file__).resolve().with_name("everystate"))
+command = [checker]
 if args.mode == "simulate":
-    command += ["-simulate", "num=100", "-seed", "1"]
+    command += ["-simulate", "num=100", "-seed", "1", "-workers", "4"]
+elif args.mode == "check":
+    command += ["-workers", "4"]
 elif args.mode == "conform":
     command += ["conform", "-trace", "./" + args.trace]
 command += ["-json", "-config", args.config, spec]
@@ -61,20 +117,27 @@ try:
             with (Path(tmp) / name).open("wb") as dest:
                 if blobs is not None:
                     dest.write(base64.b64decode(blobs[name], validate=True))
-                    continue
-                subprocess.run(
-                    ["git", "cat-file", "blob", blob],
-                    stdout=dest,
-                    stderr=subprocess.DEVNULL,
-                    check=True,
-                    timeout=5,
-                )
+                else:
+                    subprocess.run(
+                        ["git", "cat-file", "blob", blob],
+                        stdout=dest,
+                        stderr=subprocess.DEVNULL,
+                        check=True,
+                        timeout=5,
+                    )
+            if name != args.trace and HOST_MODULES.search((Path(tmp) / name).read_bytes()):
+                raise SystemExit("Incomplete model run: the model names a host I/O module")
+        # The verifier (blob input) runs specs from the PR under review in the
+        # reviewer pod, so it must confine the checker or not run it at all.
+        confine = landlock(tmp, checker) if blobs is not None else None
         with tempfile.TemporaryFile() as output:
             run = subprocess.run(
                 command,
                 cwd=tmp,
                 stdout=output,
                 stderr=subprocess.DEVNULL,
+                env={},
+                preexec_fn=confine,
                 timeout=1200 if args.config == "work_item_writer_large.cfg" else 240,
             )
             output.seek(0)

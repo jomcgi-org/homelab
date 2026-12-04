@@ -2190,9 +2190,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 	var violated bool
 	seen := map[string]bool{}
 	for _, run := range r.ModelRuns {
-		if run.Head != head || !modelConfig.MatchString(run.Config) ||
-			(run.Mode != "check" && run.Mode != "simulate" && run.Mode != "conform") ||
-			(run.Mode == "conform" && !modelTrace.MatchString(run.Input)) || (run.Mode != "conform" && run.Input != "") {
+		if !validModelRun(head, run) {
 			return errors.New("invalid or stale model evidence")
 		}
 		key := run.Mode + "/" + run.Config + "/" + run.Input
@@ -2241,6 +2239,14 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 		return errors.New("missing completed head-bound model or simulation evidence")
 	}
 	return nil
+}
+
+// validModelRun checks a receipt's run identity before anything reads or
+// runs it.
+func validModelRun(head string, run modelRun) bool {
+	return run.Head == head && modelConfig.MatchString(run.Config) &&
+		(run.Mode == "check" || run.Mode == "simulate" || run.Mode == "conform") &&
+		(run.Mode == "conform") == modelTrace.MatchString(run.Input)
 }
 
 func modelForConfig(config string) reviewModel {
