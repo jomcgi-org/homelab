@@ -538,8 +538,11 @@ func TestAMigrationMayDropAColumnAPolicyNames(t *testing.T) {
 		}
 		return tx.Commit()
 	}
+	// A migration retiring hold_reason must also retire its history trigger.
+	const dropHoldReason = `DROP TRIGGER admission_hold_changed ON run;
+ALTER TABLE run DROP COLUMN hold_reason`
 	// A rule that still names the dropped column fails the migration.
-	if err := migrate(`ALTER TABLE run DROP COLUMN hold_reason`); err == nil || !strings.Contains(err.Error(), "hold_reason") {
+	if err := migrate(dropHoldReason); err == nil || !strings.Contains(err.Error(), "hold_reason") {
 		t.Fatalf("migration that drops a column a rule names: %v", err)
 	}
 	if !effective() {
@@ -554,7 +557,7 @@ func TestAMigrationMayDropAColumnAPolicyNames(t *testing.T) {
 	if updated == rules {
 		t.Fatal("run rule does not name hold_reason")
 	}
-	if err := migrate(updated + ";\nALTER TABLE run DROP COLUMN hold_reason"); err != nil {
+	if err := migrate(updated + ";\n" + dropHoldReason); err != nil {
 		t.Fatalf("migration that drops the column and its rule: %v", err)
 	}
 	if !effective() {
@@ -594,7 +597,7 @@ func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
 	}
 	private := names(t, db, `SELECT c.relname FROM pg_class c
  WHERE c.relnamespace = 'factory_private'::regnamespace AND c.relkind = 'r' ORDER BY 1`)
-	if strings.Join(private, ",") != "issue_withheld" {
+	if strings.Join(private, ",") != "admission_hold_interval,coder_pool_history,coder_slot_interval,issue_withheld" {
 		t.Errorf("factory_private tables = %v", private)
 	}
 }

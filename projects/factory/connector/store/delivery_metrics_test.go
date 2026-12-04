@@ -167,3 +167,79 @@ func TestDeliveryMetricsEmptyAndBounded(t *testing.T) {
 		t.Fatal("aggregates over the limit encoded")
 	}
 }
+
+func TestDeliveryMetricsSlotOverlap(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	edge := now.Add(-7 * 24 * time.Hour)
+	seedMetrics(t, st, now, []metricsItem{{project: "HOME", key: "HOME-1", state: "active"}, {project: "HOME", key: "HOME-2", state: "active"}})
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO delivery_attempt(run_id,seq,run_attempt,work_item_epoch,decision_id,kind,message_id,
+ kagent_namespace,kagent_agent,state,writer_epoch,first_sent_at,finished_at)
+ SELECT id,1,1,1,'first','initial','msg'||id,'ns','coder','completed',1,CASE WHEN id=100 THEN $3::timestamptz ELSE $1::timestamptz END,$2 FROM run WHERE id IN (100,101)`, edge.Add(-time.Hour), edge.Add(time.Hour), edge.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// Both claims precede their sends. Finishing retains each slot until release.
+	for _, state := range []string{"finishing", "waiting"} {
+		var occupied int
+		if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM factory_private.coder_slot_interval
+ WHERE run_id IN (100,101) AND ended_at IS NULL`).Scan(&occupied); err != nil || occupied != 2 {
+			t.Fatalf("occupied before transition to %s = %d, err = %v", state, occupied, err)
+		}
+		if _, err := st.DB.ExecContext(ctx, `UPDATE run SET state=$1 WHERE id IN (100,101)`, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Place the trigger-recorded intervals around the historical window boundary.
+	if _, err := st.DB.ExecContext(ctx, `UPDATE factory_private.coder_slot_interval SET started_at=$1, ended_at=$2
+ WHERE run_id IN (100,101) AND ended_at IS NOT NULL`, edge.Add(-2*time.Hour), edge.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":2}'),($2,'{"coder":3}')`, edge, edge.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `UPDATE schema_migrations SET applied_at=$1 WHERE version='HOME-1230_admission_history'`, edge); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: 102, AgentKey: "coder", IssueID: 102, IssueKey: "HOME-3", Attempt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAdmissionHold(ctx, st.DB, 102, "Waiting for completed blockers: HOME-9.", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `DELETE FROM run WHERE id=102`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `UPDATE factory_private.admission_hold_interval SET started_at=$1, ended_at=$2 WHERE run_id=102 AND ended_at IS NOT NULL`, edge.Add(2*time.Hour), edge.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAdmissionHold(ctx, st.DB, 100, "Waiting for completed blockers: HOME-3.", now); err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{Project: "HOME", Now: now, CoderPools: map[string]int{"coder": 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, prior := m.Windows[0], m.Windows[1]
+	if m.Open.Runnable != 1 || m.Open.Running != 0 || m.Open.Held["completed blockers"] != 1 {
+		t.Fatalf("open = %+v", m.Open.CoderCounts)
+	}
+	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 4 || prior.Busy != nil || cur.Held["completed blockers"] != 1 || *cur.Idle != 475 || prior.Idle != nil || prior.Held != nil {
+		t.Fatalf("windows = %+v", m.Windows)
+	}
+	start := edge.Add(-7 * 24 * time.Hour)
+	if _, err := st.DB.ExecContext(ctx, `UPDATE schema_migrations SET applied_at=$1 WHERE version='HOME-1230_admission_history'`, start); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":2}')`, start); err != nil {
+		t.Fatal(err)
+	}
+	m, err = st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{Project: "HOME", Now: now, CoderPools: map[string]int{"coder": 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior = m.Windows[1]
+	if prior.Busy == nil || *prior.Busy != 4 || prior.Idle == nil || *prior.Idle != 332 || prior.Held == nil || len(prior.Held) != 0 {
+		t.Fatalf("prior window = %+v", prior)
+	}
+}
