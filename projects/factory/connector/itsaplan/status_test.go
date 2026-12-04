@@ -39,7 +39,7 @@ func TestNeedsYouUsesCoordinatorAndFiltersJoeWithoutDelegate(t *testing.T) {
 				{"id":29,"identifier":"HOME-29","columnId":5,"assigneeUserId":"joe-id","delegateUserId":null}
 			]`))
 		case "/issues/20/feed", "/issues/28/feed", "/issues/29/feed":
-			fmt.Fprintf(w, `{"items":[{"kind":"activity","action":"delegate","id":712,"issueId":%s}]}`, strings.Split(r.URL.Path, "/")[2])
+			fmt.Fprintf(w, `{"items":[{"kind":"activity","action":"delegate","payload":{"from":{"id":"bot-id"}},"id":712,"issueId":%s}]}`, strings.Split(r.URL.Path, "/")[2])
 		case "/issues/20", "/issues/28", "/issues/29":
 			n := strings.TrimPrefix(r.URL.Path, "/issues/")
 			fmt.Fprintf(w, `{"identifier":"HOME-%s","columnId":1,"assigneeUserId":"joe-id","description":"## Choices\n1. Ship (Recommended)\n2. Wait"}`, n)

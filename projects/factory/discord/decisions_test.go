@@ -1,6 +1,8 @@
 package discord
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,11 @@ import (
 	"strings"
 	"testing"
 )
+
+func buttonRevision(rev string) string {
+	b, _ := hex.DecodeString(rev)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
 
 func TestEscalationDelivery(t *testing.T) {
 	rev := strings.Repeat("a", 64)
@@ -17,7 +24,7 @@ func TestEscalationDelivery(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/status":
-			json.NewEncoder(w).Encode(map[string]any{"needsYou": []escalation{{Key: "HOME-1", HandoffID: handoff, ChoiceRevision: rev, Choices: []string{"Recommended plan", strings.Repeat("😀", 5000)}}, {Key: "HOME-2"}}})
+			json.NewEncoder(w).Encode(map[string]any{"needsYou": []escalation{{Key: "HOME-1", HandoffID: handoff, ChoiceRevision: rev, Choices: []string{"Recommended plan", strings.Repeat("😀", 5000)}}, {Key: "HOME-2", Choices: []string{"Manual"}}}})
 		case "/users/@me/channels":
 			var dm map[string]string
 			json.NewDecoder(r.Body).Decode(&dm)
@@ -44,7 +51,7 @@ func TestEscalationDelivery(t *testing.T) {
 				t.Error("missing bounded linked excerpt")
 			}
 			buttons := reply.Components[2].Components
-			if len(buttons) != 2 || buttons[0].Label != "Recommended plan" || buttons[0].Style != 1 || buttons[1].Label != "Choice 2" || buttons[1].CustomID != "pick:HOME-1:"+rev+":2" {
+			if len(buttons) != 2 || buttons[0].Label != "Recommended plan" || buttons[0].Style != 1 || buttons[1].Label != "Choice 2" || buttons[1].CustomID != "pick:HOME-1:"+strconv.FormatInt(handoff, 10)+":"+buttonRevision(rev)+":2" {
 				t.Error("wrong buttons")
 			}
 			w.Write([]byte(`{"id":"777"}`))
@@ -60,6 +67,7 @@ func TestEscalationDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	rev = strings.Repeat("c", 64)
 	if err := d.poll(t.Context(), map[string]bool{}); err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +117,12 @@ func TestEscalationInteraction(t *testing.T) {
 				case "/decide":
 					writes++
 					var pick struct {
-						Key    string
-						Choice int
+						Key       string
+						Choice    int
+						HandoffID int64
 					}
 					json.NewDecoder(r.Body).Decode(&pick)
-					if r.Method != "POST" || pick.Key != "HOME-1" || pick.Choice != 2 || r.Header.Get("If-Match") != strconv.Quote(rev) || r.Header.Get("Authorization") != "Bearer decide" {
+					if r.Method != "POST" || pick.Key != "HOME-1" || pick.HandoffID != 7 || pick.Choice != 2 || r.Header.Get("If-Match") != strconv.Quote(rev) || r.Header.Get("Authorization") != "Bearer decide" {
 						t.Error("wrong decision")
 					}
 					if tc.status == 0 {
@@ -143,7 +152,7 @@ func TestEscalationInteraction(t *testing.T) {
 			tap := interaction{ApplicationID: "app", ID: "1", Token: "test", Channel: "2", User: User{ID: tc.user}}
 			tap.Message.ID = "3"
 			tap.Message.Components = []ReplyComponent{{Type: 1, Components: []ReplyComponent{{Type: 2}, {Type: 2}}}}
-			tap.Data.CustomID = "pick:HOME-1:" + rev + ":2"
+			tap.Data.CustomID = "pick:HOME-1:7:" + buttonRevision(rev) + ":2"
 			if err := d.handle(t.Context(), tap); err != nil {
 				t.Fatal(err)
 			}

@@ -78,10 +78,10 @@ func (c *Client) NeedsYou(ctx context.Context, project, username string) ([]Issu
 				event, err := c.findFeedItem(ctx, issue.ID, "", nil, func(item FeedItem) bool {
 					return item.Kind == "activity" && item.Action == "delegate"
 				})
-				if err != nil {
+				if err != nil && !errors.Is(err, errFeedBound) {
 					return nil, err
 				}
-				if event != nil {
+				if event != nil && previousAgent(scaffold, *event) != "" {
 					issue.HandoffID = event.ID
 				}
 			}
