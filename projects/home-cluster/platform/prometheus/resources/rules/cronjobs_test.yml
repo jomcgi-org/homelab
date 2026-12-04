@@ -197,3 +197,25 @@ tests:
       - eval_time: 248m
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
+
+  # The latest Job succeeds just before the deadline. CronJob status still
+  # reports the previous success, even after the completed Job is removed.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
+        values: "0x59 3600x150"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
+        values: "0x210"
+      - series: 'kube_job_owner{namespace="apps",job_name="backup-60",owner_kind="CronJob",owner_name="backup",owner_is_controller="true"}'
+        values: "_x60 1x119 stale"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="backup-60"}'
+        values: "_x179 10740 stale"
+    alert_rule_test:
+      - eval_time: 180m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+      - eval_time: 210m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []

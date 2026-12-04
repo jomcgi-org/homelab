@@ -34,6 +34,8 @@ groups:
               unless
               max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
                 >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+              unless
+              max by (namespace, cronjob) (cronjob:latest_job_unfinished == 0)
               or
               max by (namespace, cronjob) (cronjob:latest_job_unfinished == 1)
             )
