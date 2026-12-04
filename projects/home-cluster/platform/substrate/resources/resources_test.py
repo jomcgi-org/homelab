@@ -389,7 +389,8 @@ def test_the_receiver_route_keeps_substrate_authorization_and_scoped_mtls() -> N
             "dynamic": {},
             "policies": {
                 "backendTLS": {
-                    "hostname": host,
+                    # The servicedns certificate's only name (HOME-804).
+                    "hostname": host.removesuffix(".cluster.local"),
                     "cert": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
                     "key": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
                     "root": "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
