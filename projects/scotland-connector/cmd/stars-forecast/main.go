@@ -535,8 +535,11 @@ func run(ctx context.Context, mode string) error {
 	if err != nil {
 		return err
 	}
-	_, err = public.write(ctx, "latest.json", map[string]any{"files": files})
-	return err
+	index, err := json.Marshal(map[string]any{"files": files})
+	if err != nil {
+		return err
+	}
+	return public.PublishLatest(ctx, public.name, state.Client, state.name, index)
 }
 
 func main() {

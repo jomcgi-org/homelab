@@ -23,6 +23,7 @@ buckets:
         # On since HOME-478. Set true to stop it; R2 keeps what it has.
         - bucket: stars-forecast
           r2Prefix: stars-forecast
+          retainPrevious: true
           manifestName: latest.json
           # Every 10 minutes, offset from the other sources: this source changes
           # every few hours, and each run costs R2 Class A operations.
@@ -32,6 +33,7 @@ buckets:
         # On since HOME-477. Set true to stop it; R2 keeps what it has.
         - bucket: hikes
           r2Prefix: hikes
+          retainPrevious: true
           manifestName: latest.json
           # Every 10 minutes, offset from the other sources: this source changes
           # every few hours, and each run costs R2 Class A operations.

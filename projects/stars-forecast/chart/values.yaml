@@ -15,7 +15,7 @@ buckets:
 # The factory-public release mirrors this bucket to R2 (HOME-492). This
 # chart holds no R2 write credential.
 - name: stars-forecast
-  access: write
+  access: readwrite
 workloads:
   refresh:
     writablePaths:

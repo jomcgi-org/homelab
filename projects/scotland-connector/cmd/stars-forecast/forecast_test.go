@@ -69,6 +69,10 @@ func TestRefreshGeneration(t *testing.T) {
 	var failPrefix string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.URL.Path
+		if r.URL.Query().Get("list-type") == "2" {
+			fmt.Fprint(w, "<ListBucketResult/>")
+			return
+		}
 		if r.Method == "PUT" {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {

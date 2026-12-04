@@ -64,8 +64,8 @@ excludes ([library rule](../shared/helm/factory-library/README.md#one-public-r2-
 | `roadworks` | `projects/hikes` | `https://factory-data.jomcgi.dev/roadworks/latest.json` | HOME-1123 |
 | `ukv-summits` | `projects/hikes` | `https://factory-data.jomcgi.dev/ukv-summits/latest.json` | HOME-1118 |
 
-Stars and Hikes run since their activation. To stop a source, set its `suspend`
-to `true`: R2 keeps what it has. To add a writer, add a `public.sources`
+To pause Stars or Hikes, remove its name from the Application's
+`activeRetainedSources`. R2 keeps the last published generation. To add a writer, add a `public.sources`
 entry here. The writer chart keeps a Garage bucket without `public:`.
 
 ## Factory health
@@ -233,3 +233,30 @@ bb remote test --config=ci //projects/factory-public/...
 source mirrors, the rendered resources and the Application. The admission
 rules are tested in
 `//projects/shared/helm/factory-library/admission:admission_test`.
+
+### Enabling generation retention
+
+1. Sync the writer Application overrides before CI advances the chart pins.
+   Keep Hikes `suspendWriters: true` and Stars `refreshEnabled: false`.
+   Wait for running manifest publishers to finish.
+2. After CI publishes all three charts and both writer images, sync
+   factory-public. Verify both source mirror templates exclude
+   `retention.json` and wait for Jobs using older templates to finish.
+3. Sync the writer charts with the overrides in place. Verify Garage granted
+   each writer read/write access to its payload and private state buckets.
+   Hikes uses `hikes` and `hikes-state`. Stars uses `stars-forecast` and
+   `stars-state`.
+4. Remove the writer overrides. After each writer and its mirror succeed,
+   fetch every payload referenced by each public `latest.json` and confirm
+   both public prefixes return 404 for `retention.json`.
+
+### Rolling back the Hikes and Stars mirrors
+
+Keep the Application's Helm values when lowering the factory-public chart pin.
+They suspend both source CronJobs on the legacy chart. The root mirror still
+excludes both prefixes, so R2 keeps the last public manifests and their
+payloads. Only the retention-aware chart reads `activeRetainedSources` and
+resumes these mirrors. To pause either upgraded mirror, remove its name from
+that list. Allow active Jobs to finish before changing the pin. Resume with a
+retention-aware chart so the first replacement also protects readers holding
+the manifest served during the pause.

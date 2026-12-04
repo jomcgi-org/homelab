@@ -38,6 +38,9 @@ payloads() {
   verb=$1
   shift
   run "$verb" \
+{{- if .retainPrevious }}
+    --exclude /retention.json \
+{{- end }}
     --exclude /{{ .manifestName }} \
 {{- range .copyKeys }}
     --exclude /{{ .key }} \
@@ -87,6 +90,39 @@ if [ -s "$scratch/missing" ]; then
   echo "a listed payload left Garage before the copy; R2 keeps its manifest" >&2
   exit 1
 fi
+{{- if .retainPrevious }}
+# Refresh the R2 modification time of retiring references before switching
+# the manifest. A failed read or touch stops publication. The extra hour
+# covers the 15-minute job deadline between touch and publication.
+live=$(run lsf "{{ .dest }}" --files-only --max-depth 1 --include /{{ .manifestName }})
+if [ -n "$live" ]; then
+  run cat "{{ .dest }}/{{ .manifestName }}" > "$scratch/outgoing"
+  if ! cmp -s "$scratch/outgoing" "$scratch/{{ .manifestName }}"; then
+    # Writers emit plain, quoted relative object keys. Intersect those
+    # strings with the listing before passing any key to rclone.
+    refs() {
+      tr '"' '\n' < "$1" | LC_ALL=C sort -u
+    }
+    refs "$scratch/outgoing" > "$scratch/old-refs"
+    LC_ALL=C comm -12 "$scratch/old-refs" "$scratch/r2" > "$scratch/old-keys"
+    : > "$scratch/new-refs"
+    if [ -f "$scratch/{{ .manifestName }}" ]; then
+      refs "$scratch/{{ .manifestName }}" > "$scratch/new-refs"
+    fi
+    LC_ALL=C comm -23 "$scratch/old-keys" "$scratch/new-refs" > "$scratch/retiring"
+    LC_ALL=C comm -23 "$scratch/old-keys" "$scratch/keep" > "$scratch/absent"
+    if [ -s "$scratch/absent" ]; then
+      # Garage already pruned part of the outgoing generation. Its
+      # payloads can have dependencies, so protect all R2-only keys.
+      LC_ALL=C comm -13 "$scratch/keep" "$scratch/r2" >> "$scratch/retiring"
+      LC_ALL=C sort -u -o "$scratch/retiring" "$scratch/retiring"
+    fi
+    while IFS= read -r key; do
+      run touch "{{ .dest }}/$key" --no-create
+    done < "$scratch/retiring"
+  fi
+fi
+{{- end }}
 # 2. Publish the captured manifest after every object it names.
 if [ "$manifest" = {{ .manifestName }} ]; then
   if ! unchanged "{{ .dest }}/{{ .manifestName }}" "$scratch/{{ .manifestName }}"; then
@@ -115,6 +151,12 @@ fi
 # listings hold every object that the published manifest names, also when the
 # writer removes them during this run. Those objects go in a later run.
 LC_ALL=C comm -13 "$scratch/keep" "$scratch/r2" > "$scratch/delete"
+{{- if .retainPrevious }}
+payloads lsf -R --files-only --min-age 25h --use-server-modtime "{{ .dest }}" > "$scratch/aged"
+LC_ALL=C sort -o "$scratch/aged" "$scratch/aged"
+LC_ALL=C comm -12 "$scratch/delete" "$scratch/aged" > "$scratch/eligible"
+mv "$scratch/eligible" "$scratch/delete"
+{{- end }}
 if [ -s "$scratch/delete" ]; then
   # The list holds exact keys, and --files-from-raw takes no other filter.
   run delete "{{ .dest }}" --files-from-raw "$scratch/delete"
@@ -158,7 +200,7 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{- $seenSources := dict -}}
 {{- range $source := $sources -}}
 {{- if not (kindIs "map" $source) -}}{{- fail "factory-library: public.sources entries must be maps" -}}{{- end -}}
-{{- include "factory-library.keys" (dict "path" "public.sources entry" "value" $source "allowed" (list "bucket" "r2Prefix" "manifestName" "schedule" "suspend" "repairCacheKey")) -}}
+{{- include "factory-library.keys" (dict "path" "public.sources entry" "value" $source "allowed" (list "bucket" "r2Prefix" "manifestName" "schedule" "suspend" "repairCacheKey" "retainPrevious")) -}}
 {{- if not (hasKey $source "bucket") -}}{{- fail "factory-library: public.sources bucket is required" -}}{{- end -}}
 {{- $from := $source.bucket -}}
 {{- if or (not (kindIs "string" $from)) (not (regexMatch "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$" $from)) (eq $from $.bucket) (hasKey $seenSources (printf "bucket/%s" $from)) -}}{{- fail "factory-library: public.sources buckets must be unique Garage bucket names other than the mirrored bucket" -}}{{- end -}}
@@ -185,7 +227,7 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{/* The root sync excludes every source prefix, so it never deletes their objects. */}}
 {{ include "factory-library.mirrorJob" (dict "root" .root "name" (printf "%s-mirror" .base) "bucket" .bucket "r2Bucket" $r2Bucket "prefix" "" "excludePrefixes" $prefixes "itemPath" $path "image" $image "manifestName" $manifest "copy" $copy "copySecrets" $copySecrets "schedule" $public.schedule "suspend" $public.suspend) }}
 {{- range $source := $sources }}
-{{ include "factory-library.mirrorJob" (dict "root" $.root "name" (printf "%s-%s-mirror" $.root.Release.Name $source.r2Prefix) "bucket" $source.bucket "r2Bucket" $r2Bucket "prefix" $source.r2Prefix "excludePrefixes" (list) "itemPath" $path "image" $image "manifestName" (get $source "manifestName" | default "manifest.json") "copy" (list) "copySecrets" (dict) "schedule" $source.schedule "suspend" $source.suspend "repairCacheKey" $source.repairCacheKey) }}
+{{ include "factory-library.mirrorJob" (dict "root" $.root "name" (printf "%s-%s-mirror" $.root.Release.Name $source.r2Prefix) "bucket" $source.bucket "r2Bucket" $r2Bucket "prefix" $source.r2Prefix "excludePrefixes" (list) "itemPath" $path "image" $image "manifestName" (get $source "manifestName" | default "manifest.json") "copy" (list) "copySecrets" (dict) "schedule" $source.schedule "suspend" $source.suspend "retainPrevious" $source.retainPrevious "repairCacheKey" $source.repairCacheKey) }}
 {{- end }}
 {{- end -}}
 
@@ -223,7 +265,7 @@ guard. Its R2 writes go to the bucket root, or only under .prefix. */}}
 {{- range $key, $field := dict "ACCESS_KEY_ID" "access-key-id" "SECRET_ACCESS_KEY" "secret-access-key" "ENDPOINT" "s3-api-endpoint" -}}
 {{- $env = append $env (dict "name" (printf "RCLONE_CONFIG_R2_%s" $key) "valueFrom" (dict "secretKeyRef" (dict "name" $r2Secret "key" $field))) -}}
 {{- end -}}
-{{- $workload := dict "kind" "CronJob" "schedule" (.schedule | default "* * * * *") "concurrencyPolicy" "Forbid" "backoffLimit" 1 "image" .image "containerName" "mirror" "resources" (dict "requests" (dict "cpu" "10m" "memory" "64Mi") "limits" (dict "memory" "256Mi")) "command" (list "/bin/sh" "-c" (include "factory-library.mirrorScript" (dict "manifestName" .manifestName "copyKeys" .copy "dest" $dest "prefix" .prefix "excludePrefixes" .excludePrefixes "repairCacheKey" .repairCacheKey))) "env" $env "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "64Mi")) "network" (dict "egress" (list (dict "peer" "garage" "port" 3900) (dict "peer" "r2-s3" "fqdn" (include "factory-library.r2Host" .) "port" 443))) -}}
+{{- $workload := dict "kind" "CronJob" "schedule" (.schedule | default "* * * * *") "concurrencyPolicy" "Forbid" "backoffLimit" 1 "image" .image "containerName" "mirror" "resources" (dict "requests" (dict "cpu" "10m" "memory" "64Mi") "limits" (dict "memory" "256Mi")) "command" (list "/bin/sh" "-c" (include "factory-library.mirrorScript" (dict "manifestName" .manifestName "copyKeys" .copy "dest" $dest "prefix" .prefix "excludePrefixes" .excludePrefixes "retainPrevious" .retainPrevious "repairCacheKey" .repairCacheKey))) "env" $env "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "64Mi")) "network" (dict "egress" (list (dict "peer" "garage" "port" 3900) (dict "peer" "r2-s3" "fqdn" (include "factory-library.r2Host" .) "port" 443))) -}}
 {{ include "factory-library.bucketSecret" (dict "root" .root "name" $garageSecret "bucket" .bucket "access" "read") }}
 {{- range $from, $remote := .copySecrets }}
 {{ include "factory-library.bucketSecret" (dict "root" $.root "name" (printf "%s-%s-s3" $name $from) "bucket" $from "access" "read") }}
