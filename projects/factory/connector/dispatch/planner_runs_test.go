@@ -647,7 +647,7 @@ func TestPlannerDeliveryMetricsInput(t *testing.T) {
 	v.cfg.PlannerSchedules[0].Inputs = []string{planner.InputDeliveryMetrics}
 	v.e = v.engine("metrics")
 	// Use the real writer declaration and advance the planner clock until
-	// both weeks are covered. Each week contains one hour of held demand.
+	// both weeks are covered. Each week contains one occupied slot and one held slot for an hour.
 	var declared time.Time
 	if err := v.st.DB.QueryRow(`SELECT max(effective_at) FROM factory_private.coder_pool_history`).Scan(&declared); err != nil {
 		t.Fatal(err)
@@ -656,6 +656,10 @@ func TestPlannerDeliveryMetricsInput(t *testing.T) {
 	v.clk.Advance(capture.Sub(v.clk.Now()))
 	for _, age := range []time.Duration{24 * time.Hour, 8 * 24 * time.Hour} {
 		start := capture.Add(-age)
+		if _, err := v.st.DB.Exec(`INSERT INTO factory_private.coder_slot_interval
+ (run_id, agent_key, started_at, ended_at) VALUES (124,'coder',$1,$2)`, start, start.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := v.st.DB.Exec(`INSERT INTO factory_private.admission_hold_interval
  (run_id, agent_key, reason, started_at, ended_at) VALUES (123,'coder','completed blockers',$1,$2)`, start, start.Add(time.Hour)); err != nil {
 			t.Fatal(err)
@@ -693,9 +697,9 @@ func TestPlannerDeliveryMetricsInput(t *testing.T) {
 	}
 	for i, name := range []string{"last_7d", "prior_7d"} {
 		w := snapshot.Windows[i]
-		if w.Name != name || w.Busy == nil || *w.Busy != 0 || w.Sent == nil || *w.Sent != 0 ||
-			w.Held["completed blockers"] != 1 || w.Idle == nil || *w.Idle != 503 {
-			t.Fatalf("%s: expected 504 configured slot-hours, one held and 503 idle; got %+v", name, w)
+		if w.Name != name || w.Busy == nil || *w.Busy != 1 || w.Sent == nil || *w.Sent != 0 ||
+			w.Held["completed blockers"] != 1 || w.Idle == nil || *w.Idle != 502 {
+			t.Fatalf("%s: expected 504 configured slot-hours, one busy, one held and 502 idle; got %+v", name, w)
 		}
 	}
 	v.endPlannerTask(kagent.StateCompleted, "["+plannerProposal(plannerNS+":review:rounds", "agent")+"]")

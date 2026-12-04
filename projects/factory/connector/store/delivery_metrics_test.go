@@ -211,7 +211,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: 102, AgentKey: "coder", IssueID: 102, IssueKey: "HOME-3", Attempt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetAdmissionHold(ctx, st.DB, 102, "Waiting for completed blockers: HOME-9.", now); err != nil {
+	if err := st.SetAdmissionHold(ctx, st.DB, 102, "Run held until the issue description has a countable Done when list from a trusted editor.", now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.ExecContext(ctx, `DELETE FROM run WHERE id=102`); err != nil {
@@ -220,7 +220,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if _, err := st.DB.ExecContext(ctx, `UPDATE factory_private.admission_hold_interval SET started_at=$1, ended_at=$2 WHERE run_id=102 AND ended_at IS NOT NULL`, edge, edge.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetAdmissionHold(ctx, st.DB, 100, "Waiting for completed blockers: HOME-3.", now); err != nil {
+	if err := st.SetAdmissionHold(ctx, st.DB, 100, "Run held until the issue description has a countable Done when list from a trusted editor.", now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.ExecContext(ctx, `UPDATE run SET state='claimed' WHERE id=101`); err != nil {
@@ -231,10 +231,10 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	cur, prior := m.Windows[0], m.Windows[1]
-	if m.Open.Runnable != 1 || m.Open.Running != 0 || m.Open.Held["completed blockers"] != 1 {
+	if m.Open.Runnable != 1 || m.Open.Running != 0 || m.Open.Held["countable Done when list"] != 1 {
 		t.Fatalf("open = %+v", m.Open.CoderCounts)
 	}
-	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 4 || cur.Sent == nil || *cur.Sent != 1.5 || prior.Busy != nil || cur.Held["completed blockers"] != 1 || *cur.Idle != 475 || prior.Idle != nil || prior.Held != nil {
+	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 4 || cur.Sent == nil || *cur.Sent != 1.5 || prior.Busy != nil || cur.Held["countable Done when list"] != 1 || *cur.Idle != 475 || prior.Idle != nil || prior.Held != nil {
 		t.Fatalf("windows = %+v", m.Windows)
 	}
 	start := edge.Add(-7 * 24 * time.Hour)
