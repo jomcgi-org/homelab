@@ -153,6 +153,9 @@ it("writes every limit verbatim on change and removes cleared limits", async () 
     fireEvent.blur(input(label));
     expect(screen.getByRole("spinbutton", { name: label })).toBe(input(label));
     expect(new URLSearchParams(window.location.search).get(key)).toBe("1.50");
+    fireEvent.change(input(label), { target: { value: "-1" } });
+    fireEvent.blur(input(label));
+    expect(new URLSearchParams(window.location.search).get(key)).toBe("-1");
     fireEvent.change(input(label), { target: { value: "" } });
     expect(window.location.search).toBe("?keep=yes");
   }
@@ -232,6 +235,16 @@ it("loads shared filters alone and restores a shared query on browser navigation
   await screen.findByRole("button", { name: FIXTURE_WALK.name });
   fireEvent.click(screen.getByRole("button", { name: "Limits" }));
   expect(input("Max duration (h)").value).toBe("6");
+  const duration = input("Max duration (h)");
+  fireEvent.focus(duration);
+  fireEvent.change(duration, { target: { value: "4" } });
+  act(() => {
+    visit("?dmax=6");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  fireEvent.blur(input("Max duration (h)"));
+  expect(input("Max duration (h)").value).toBe("6");
+  expect(window.location.search).toBe("?dmax=6");
   act(() => {
     visit(`?walk=${FIXTURE_WALK.id}`);
     window.dispatchEvent(new PopStateEvent("popstate"));
