@@ -55,27 +55,28 @@ type fakeGitHub struct {
 	detailErr       error // fails every PR detail read while set
 	// loseCreate opens the next PR but loses the response; findErr fails
 	// the next lookups.
-	delayed          *github.NewPullRequest
-	delayCreate      bool
-	rejectCreate     error
-	stopComment      string
-	rejectComment    bool
-	delayComment     bool
-	delayedComment   string
-	stopCommentCount int
-	failClose        bool
-	cancelClose      context.CancelFunc
-	rejectClose      error
-	onClose          func() error
-	loseCreate       bool
-	findErr          []error
-	checkErr         []error
-	statusErr        []error
-	dequeues         []string
-	baseFiles        map[string]string
-	baseReads        []string
-	baseErr          error
-	branchErr        map[string]error
+	delayed            *github.NewPullRequest
+	delayCreate        bool
+	rejectCreate       error
+	stopComment        string
+	rejectComment      bool
+	delayComment       bool
+	delayedComment     string
+	stopCommentCount   int
+	failClose          bool
+	cancelClose        context.CancelFunc
+	rejectClose        error
+	beforeGuardedClose func(*fakePR)
+	onClose            func() error
+	loseCreate         bool
+	findErr            []error
+	checkErr           []error
+	statusErr          []error
+	dequeues           []string
+	baseFiles          map[string]string
+	baseReads          []string
+	baseErr            error
+	branchErr          map[string]error
 	// removals are the latest merge queue removal of each PR (HOME-1513).
 	removals map[int]*github.MergeQueueRemoval
 	// onEnqueue runs as an enqueue is accepted.
@@ -413,6 +414,36 @@ func (g *fakeGitHub) PublishStopReview(_ context.Context, _ string, _ int, id in
 func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, u github.PullRequestUpdate) (*github.PullRequest, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.updateLocked(number, u)
+}
+
+func (g *fakeGitHub) CloseStoppedPullRequest(_ context.Context, _ string, number int, head string, reopens int, holds []string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.byNumber(number)
+	if p == nil {
+		return github.ErrNotFound
+	}
+	g.sync(p)
+	if g.beforeGuardedClose != nil {
+		g.beforeGuardedClose(p)
+	}
+	if p.pr.HeadSHA != head || p.reopenCount != reopens || p.queue != "" || p.pr.State != "open" || p.pr.Merged || p.moreLabels {
+		return &github.HTTPError{Status: 412}
+	}
+	for _, label := range p.pr.Labels {
+		for _, hold := range holds {
+			if strings.EqualFold(label, hold) {
+				return &github.HTTPError{Status: 412}
+			}
+		}
+	}
+	closed := "closed"
+	_, err := g.updateLocked(number, github.PullRequestUpdate{State: &closed})
+	return err
+}
+
+func (g *fakeGitHub) updateLocked(number int, u github.PullRequestUpdate) (*github.PullRequest, error) {
 	g.calls++
 	p := g.byNumber(number)
 	if p == nil {
@@ -891,6 +922,36 @@ func TestStoppedPRGraceRechecksReservation(t *testing.T) {
 			v.poll()
 			if !changed || v.gh.byNumber(1).pr.State != "open" {
 				t.Fatalf("reservation observed %v, PR state %s", changed, v.gh.byNumber(1).pr.State)
+			}
+		})
+	}
+}
+
+func TestStoppedPRGraceRejectsChangeAtWrite(t *testing.T) {
+	for name, mutate := range map[string]func(*fakePR){
+		"head":   func(p *fakePR) { p.pr.HeadSHA = "replacement" },
+		"hold":   func(p *fakePR) { p.pr.Labels = []string{"human"} },
+		"queue":  func(p *fakePR) { p.queue = "QUEUED" },
+		"reopen": func(p *fakePR) { p.reopenCount++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			attempted := false
+			v.gh.beforeGuardedClose = func(p *fakePR) { attempted = true; mutate(p) }
+			v.poll()
+			if !attempted || v.gh.byNumber(1).pr.State != "open" {
+				t.Fatalf("attempted %v, state %s", attempted, v.gh.byNumber(1).pr.State)
 			}
 		})
 	}

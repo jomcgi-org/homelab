@@ -470,7 +470,17 @@ func (e *Engine) stoppedPR(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	return e.st.MarkDequeued(ctx, pr)
 }
 
+// A guarded closer checks all conditions when the remote write takes effect.
+// The PR must be open, unmerged, unqueued and free of every hold label.
+type stoppedPRCloser interface {
+	CloseStoppedPullRequest(ctx context.Context, repo string, number int, expectedHead string, expectedReopens int, holdLabels []string) error
+}
+
 func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+	closer, ok := e.gh.(stoppedPRCloser)
+	if !ok {
+		return errors.New("stopped PR grace requires atomic conditional close support")
+	}
 	var observedMerge *github.PullRequestDetail
 	err := e.st.Tx(ctx, func(tx *sql.Tx) error {
 		var stops int
@@ -538,8 +548,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
-		closed := "closed"
-		_, err = e.gh.UpdatePullRequest(ctx, b.repo(), pr.Number, github.PullRequestUpdate{State: &closed})
+		err = closer.CloseStoppedPullRequest(ctx, b.repo(), pr.Number, d.HeadSHA, *d.ReopenCount, b.Review.HoldLabels)
 		outcome := "closed"
 		if githubWriteRejected(err) {
 			outcome = "rejected"

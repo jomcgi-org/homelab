@@ -58,10 +58,15 @@ VARIABLES
     merged,
     enqStopped    \* history: an enqueue happened while delivery was stopped
 
-vars == <<head, ci, rv, defect, queue, removal, barred, requeues, round,
+VARIABLES grace, held
+
+queueVars == <<head, ci, rv, defect, queue, removal, barred, requeues, round,
           reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
+vars == <<queueVars, grace, held>>
+
 TypeOK ==
+    /\ grace \in {"off", "waiting", "expired", "reserved", "closed"} /\ held \in BOOLEAN
     /\ head \in 1 .. MaxHeads
     /\ ci \in Checks /\ rv \in Checks
     /\ defect \in Defects
@@ -76,6 +81,7 @@ TypeOK ==
     /\ merged \in BOOLEAN /\ enqStopped \in BOOLEAN
 
 Init ==
+    /\ grace \in {"off", "waiting"} /\ held = FALSE
     /\ head = 1
     /\ ci = "pending" /\ rv = "pending"
     /\ defect = "none"
@@ -260,18 +266,38 @@ HeadEvent ==
 
 Connector == Enqueue \/ Dequeue \/ DropRemoval \/ Requeue \/ Eject \/ HeadEvent
 
-Next ==
+QueueNext ==
     \/ CIDone \/ ReviewDone \/ BaseMoves \/ QueueMerge \/ QueueRemove
     \/ HumanPush \/ Stop \/ CoderPush \/ CoderIdle
     \/ Connector
 
+\* "off" includes a binding without a remote guarded-close capability.
+\* A push restarts the timer. Reopen invalidates an outstanding reservation.
+GraceEligible == stopped /\ ~merged /\ queue = "out" /\ ~held
+
+Next ==
+    \/ /\ QueueNext
+       /\ UNCHANGED held
+       /\ grace' = IF head' # head /\ grace \in {"expired", "reserved"}
+                   THEN "waiting" ELSE grace
+    \/ /\ stopped /\ ~merged /\ grace \in {"waiting", "expired", "reserved"}
+       /\ held' = ~held /\ UNCHANGED <<queueVars, grace>>
+    \/ /\ stopped /\ ~merged /\ grace = "waiting"
+       /\ grace' = "expired" /\ UNCHANGED <<queueVars, held>>
+    \/ /\ GraceEligible /\ grace = "expired"
+       /\ grace' = "reserved" /\ UNCHANGED <<queueVars, held>>
+    \/ /\ GraceEligible /\ grace = "reserved"
+       /\ grace' = "closed" /\ UNCHANGED <<queueVars, held>>
+    \/ /\ grace = "reserved"
+       /\ grace' = "off" /\ UNCHANGED <<queueVars, held>>
+
 \* The connector, CI, the reviewer, the queue and a running round all make
 \* progress. People, pushes and base moves need not happen.
 Fairness ==
-    /\ WF_vars(Connector)
-    /\ WF_vars(CIDone) /\ WF_vars(ReviewDone)
-    /\ WF_vars(QueueMerge \/ QueueRemove)
-    /\ WF_vars(CoderPush \/ CoderIdle)
+    /\ WF_queueVars(Connector)
+    /\ WF_queueVars(CIDone) /\ WF_queueVars(ReviewDone)
+    /\ WF_queueVars(QueueMerge \/ QueueRemove)
+    /\ WF_queueVars(CoderPush \/ CoderIdle)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -280,6 +306,8 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 \* The re-queues of one head stay at or below the cap.
 RequeueBounded == requeues <= RequeueCap
+
+GraceCloseSafe == grace = "closed" => GraceEligible
 
 \* No enqueue or re-queue happens while delivery is stopped.
 StoppedNeverEnqueued == ~enqStopped
