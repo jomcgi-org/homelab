@@ -623,6 +623,12 @@ http_file(
 )
 
 http_file(
+    name = "factory_explorer_busybox",
+    sha256 = "e2a8dd5f0d83411b35cb0d6940e160d43060e8687379757ef9f7ad610955f99b",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-static-1.37.0-r21.apk"],
+)
+
+http_file(
     name = "factory_bwrap",
     sha256 = "614479055804640f5f161358ec9d2043f6bb332776facdce8d9b630bfbeea2e5",
     urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/bubblewrap-0.12.0-r0.apk"],
