@@ -1,0 +1,27 @@
+groups:
+  - name: container-memory
+    rules:
+      - alert: ContainerMemoryNearLimit
+        expr: >-
+          max by (namespace, container) (max by (namespace, pod, container) (container_memory_working_set_bytes{job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",unit="byte"}) > 0)) > 0.9
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Container working set exceeds 90% of its memory limit'
+          action: 'Inspect pod memory usage and limits in the affected namespace.'
+          graph: 'max by (namespace, container) (max by (namespace, pod, container) (container_memory_working_set_bytes{namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }},job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }},job="kube-state-metrics",resource="memory",unit="byte"}) > 0))'
+          threshold: '0.9'
+          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
+      - alert: ContainerOOMKilled
+        expr: >-
+          max by (namespace, container) (increase(container_oom_events_total{job="kubelet-cadvisor",container!="",container!="POD"}[5m])) > 0
+        keep_firing_for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Container recorded an OOM event'
+          action: 'Inspect pod termination status, events and previous container logs.'
+          graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }},job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
+          threshold: '0'
+          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'

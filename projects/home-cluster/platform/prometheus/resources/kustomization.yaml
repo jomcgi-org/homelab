@@ -35,6 +35,7 @@ configMapGenerator:
       - rules/cloudflare.yml
       - rules/cnpg-backups.yml
       - rules/codex.yml
+      - rules/container-memory.yml
       - rules/egress-scan.yml
       - rules/factory-connector.yml
       - rules/factory-delivery.yml

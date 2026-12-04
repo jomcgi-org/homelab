@@ -1,0 +1,60 @@
+rule_files: [container-memory.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="app",container="db",pod="steady",job="kubelet-resource"}'
+        values: "91x70"
+      - series: 'kube_pod_container_resource_limits{namespace="app",container="db",pod="steady",job="kube-state-metrics",resource="memory",unit="byte"}'
+        values: "100x70"
+      - series: 'container_memory_working_set_bytes{namespace="app",container="peak",pod="peak",job="kubelet-resource"}'
+        values: "91x9 40x60"
+      - series: 'kube_pod_container_resource_limits{namespace="app",container="peak",pod="peak",job="kube-state-metrics",resource="memory",unit="byte"}'
+        values: "100x70"
+      - series: 'container_memory_working_set_bytes{namespace="app",container="unlimited",pod="unlimited",job="kubelet-resource"}'
+        values: "999x70"
+      - series: 'container_oom_events_total{namespace="app",container="db",pod="steady",job="kubelet-cadvisor"}'
+        values: "0x1 1x70"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 29m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels: {namespace: app, container: db, severity: warning}
+            exp_annotations:
+              summary: 'Container working set exceeds 90% of its memory limit'
+              action: 'Inspect pod memory usage and limits in the affected namespace.'
+              graph: 'max by (namespace, container) (max by (namespace, pod, container) (container_memory_working_set_bytes{namespace="app",container="db",job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace="app",container="db",job="kube-state-metrics",resource="memory",unit="byte"}) > 0))'
+              threshold: '0.9'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
+      - eval_time: 1m
+        alertname: ContainerOOMKilled
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: ContainerOOMKilled
+        exp_alerts:
+          - exp_labels: {namespace: app, container: db, severity: warning}
+            exp_annotations:
+              summary: 'Container recorded an OOM event'
+              action: 'Inspect pod termination status, events and previous container logs.'
+              graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace="app",container="db",job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
+              threshold: '0'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
+      - eval_time: 60m
+        alertname: ContainerOOMKilled
+        exp_alerts:
+          - exp_labels: {namespace: app, container: db, severity: warning}
+            exp_annotations:
+              summary: 'Container recorded an OOM event'
+              action: 'Inspect pod termination status, events and previous container logs.'
+              graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace="app",container="db",job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
+              threshold: '0'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
+      - eval_time: 68m
+        alertname: ContainerOOMKilled
+        exp_alerts: []

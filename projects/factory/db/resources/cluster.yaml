@@ -42,9 +42,9 @@ spec:
   resources:
     requests:
       cpu: 50m
-      memory: 320Mi
-    limits:
       memory: 1Gi
+    limits:
+      memory: 2Gi
   # factory_sql's logins (HOME-1170) read only where a database owner grants
   # SELECT. These rules also refuse their connections to two databases: the
   # Discord message archive keeps its per-server logins and row security as
