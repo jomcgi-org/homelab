@@ -114,7 +114,7 @@ spec:
               value: bindings:MemoryTools
             # invariant: FACT-21
             - name: MCP_BINDINGS
-              value: '{"HOMELAB_MCP_TOKEN":{"bank":"homelab","tools":["recall","retain"]},"HOMELAB_RECALL_TOKEN":{"bank":"homelab","tools":["recall"]}}'
+              value: '{"HOMELAB_MCP_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":10,"tools":["recall","retain"]},"HOMELAB_RECALL_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":0,"tools":["recall"]}}'
             - name: HOMELAB_RECALL_TOKEN
               valueFrom:
                 secretKeyRef:

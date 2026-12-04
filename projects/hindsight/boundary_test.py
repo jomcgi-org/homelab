@@ -139,7 +139,12 @@ def parse(text):
 
 
 @pytest.fixture(scope="module")
-def server():
+def observed_retains(tmp_path_factory):
+    return tmp_path_factory.mktemp("retain") / "observed.jsonl"
+
+
+@pytest.fixture(scope="module")
+def server(observed_retains):
     assert HINDSIGHT.exists(), (
         "runs only in the Hindsight image (BUILD exec_properties container-image)"
     )
@@ -156,7 +161,27 @@ def server():
         "HINDSIGHT_API_PORT": str(port),
         "HINDSIGHT_API_SKIP_LLM_VERIFICATION": "true",
     }
-    env["PYTHONPATH"] = str(ROOT / "resources")
+    # Record the real engine validator input without requiring LLM extraction.
+    (Path(home) / "observer.py").write_text(
+        "import json, os\n"
+        "from bindings import BindingValidator\n"
+        "class Observer(BindingValidator):\n"
+        "    async def validate_retain(self, ctx):\n"
+        "        with open(os.environ['OBSERVED_RETAINS'], 'a') as out:\n"
+        "            print(json.dumps(ctx.contents, default=str), file=out)\n"
+        "        return await super().validate_retain(ctx)\n"
+    )
+    env["PYTHONPATH"] = f"{home}:{ROOT / 'resources'}"
+    env["OBSERVED_RETAINS"] = str(observed_retains)
+    env["HINDSIGHT_API_OPERATION_VALIDATOR_EXTENSION"] = "observer:Observer"
+    policies = json.loads(env["MCP_BINDINGS"])
+    policies["TEST_BINDING"] = {
+        **policies["HOMELAB_MCP_TOKEN"],
+        "role": "test-writer",
+        "retainPerHour": 1,
+    }
+    env["MCP_BINDINGS"] = json.dumps(policies)
+    env["TEST_BINDING"] = "b" * 64
     log = Path(home) / "hindsight.log"
     with log.open("w") as out:
         proc = subprocess.Popen([str(HINDSIGHT)], env=env, stdout=out, stderr=out)
@@ -346,7 +371,39 @@ def test_explicit_tool_bank_cannot_override_binding(server, name, arguments):
     assert "Operation outside MCP binding" in json.dumps(reply)
 
 
-def test_connector_token_only_reaches_fixed_retain_route(server):
+def observed_tags(path, content):
+    return [
+        item["tags"]
+        for line in path.read_text().splitlines()
+        for item in json.loads(line)
+        if item.get("content") == content
+    ]
+
+
+def test_retain_stamps_tags_and_caps_binding(server, observed_retains):
+    client = MCP(server, "/mcp/homelab/", "b" * 64)
+    tags = ["app:factory", "role:admin", "trust:checked", "source:pr", "binding:other"]
+    reply = client.call(
+        "tools/call",
+        {"name": "retain", "arguments": {"content": "stamp", "tags": tags}},
+    )
+    assert "accepted" in json.dumps(reply), reply
+    assert observed_tags(observed_retains, "stamp")[0] == [
+        "app:factory",
+        "binding:TEST_BINDING",
+        "role:test-writer",
+        "trust:agent",
+        "source:mcp",
+    ]
+    other_session = MCP(server, "/mcp/homelab/", "b" * 64)
+    reply = other_session.call(
+        "tools/call", {"name": "retain", "arguments": {"content": "over cap"}}
+    )
+    assert reply["result"]["isError"] and "Hourly retain limit" in json.dumps(reply)
+    assert observed_tags(observed_retains, "over cap") == []
+
+
+def test_connector_token_only_reaches_fixed_retain_route(server, observed_retains):
     token = SECRET_VALUES["retain-token"]
     assert request(server, "GET", "/v1/default/banks", token)[0] == 401
     assert request(server, "DELETE", "/v1/default/banks/homelab", token)[0] == 401
@@ -361,7 +418,8 @@ def test_connector_token_only_reaches_fixed_retain_route(server):
         )[0]
         == 401
     )
-    payload = {"async": True, "items": [{"content": "fixture lesson"}]}
+    tags = ["trust:merged", "source:pr-123", "role:connector", "binding:connector"]
+    payload = {"async": True, "items": [{"content": "fixture lesson", "tags": tags}]}
     assert (
         request(server, "POST", "/ext/connector/retain", MCP_TOKEN, payload)[0] == 401
     )
@@ -369,3 +427,4 @@ def test_connector_token_only_reaches_fixed_retain_route(server):
         200,
         202,
     )
+    assert observed_tags(observed_retains, "fixture lesson")[0] == tags

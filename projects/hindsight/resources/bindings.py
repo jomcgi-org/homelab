@@ -2,6 +2,9 @@
 
 import json
 import os
+from collections import defaultdict, deque
+from threading import Lock
+from time import monotonic
 from contextvars import ContextVar
 from hmac import compare_digest
 from typing import NamedTuple
@@ -9,6 +12,7 @@ from typing import NamedTuple
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from hindsight_api.extensions.http import HttpExtension
+from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools.base import ToolResult
 from hindsight_api.extensions.mcp import MCPExtension
@@ -25,6 +29,8 @@ class Binding(NamedTuple):
     name: str
     bank: str
     tools: frozenset[str]
+    role: str
+    retain_per_hour: int
 
 
 def load_bindings():
@@ -33,7 +39,13 @@ def load_bindings():
         token = os.environ[name].encode()
         if not token or token in bindings:
             raise ValueError("MCP bindings require distinct non-empty tokens")
-        bindings[token] = Binding(name, policy["bank"], frozenset(policy["tools"]))
+        bindings[token] = Binding(
+            name,
+            policy["bank"],
+            frozenset(policy["tools"]),
+            policy["role"],
+            policy["retainPerHour"],
+        )
     return bindings
 
 
@@ -44,7 +56,11 @@ _pending_alias_binding = ContextVar("pending_alias_binding", default=None)
 
 
 def binding_for(context):
-    candidate = (context.api_key or "").encode()
+    return binding_for_key(context.api_key or "")
+
+
+def binding_for_key(key):
+    candidate = key.encode()
     return next(
         (
             policy
@@ -100,8 +116,47 @@ class BindingValidator(OperationValidatorExtension):
         return self.validate(ctx, "reflect")
 
 
+_retain_times = defaultdict(deque)
+_retain_lock = Lock()
+
+
+def prepare_retain(arguments, binding):
+    if binding is None or "retain" not in binding.tools:
+        raise ToolError("Operation outside MCP binding")
+    tags = arguments.get("tags")
+    if tags is None:
+        tags = []
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        raise ToolError("Expected a list of tags")
+    tags = [
+        tag
+        for tag in tags
+        if not tag.startswith(("binding:", "role:", "trust:", "source:"))
+    ]
+    tags.extend(
+        [f"binding:{binding.name}", f"role:{binding.role}", "trust:agent", "source:mcp"]
+    )
+    with _retain_lock:
+        times = _retain_times[binding.name]
+        now = monotonic()
+        while times and times[0] <= now - 3600:
+            times.popleft()
+        if len(times) >= binding.retain_per_hour:
+            raise ToolError("Hourly retain limit reached")
+        times.append(now)
+    return {**arguments, "tags": tags}
+
+
 class RecallBoundary(Middleware):
     async def on_call_tool(self, context, call_next):
+        if context.message.name == "retain":
+            from hindsight_api.api.mcp import get_current_api_key
+
+            binding = binding_for_key(get_current_api_key() or "")
+            arguments = prepare_retain(context.message.arguments or {}, binding)
+            context = context.copy(
+                message=context.message.model_copy(update={"arguments": arguments})
+            )
         result = await call_next(context)
         if context.message.name != "recall":
             return result
