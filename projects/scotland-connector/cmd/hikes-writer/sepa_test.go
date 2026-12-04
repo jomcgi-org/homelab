@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +72,21 @@ func TestSEPAEmptyAndError(t *testing.T) {
 		server.Close()
 		if (err != nil) != (status != 200) || calls != 1 || len(store) != 0 {
 			t.Fatalf("status=%d calls=%d err=%v", status, calls, err)
+		}
+	}
+}
+
+func TestSEPAStationFailures(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(403) }))
+	defer server.Close()
+	day, err := sepaDay([]string{"2021-10-23"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = archiveDay(testArchive{}, "test", server.Client(), server.URL, day)
+	for _, station := range gauges {
+		if err == nil || !strings.Contains(err.Error(), station.number+": SEPA HTTP 403") {
+			t.Fatalf("missing failure for %s: %v", station.number, err)
 		}
 	}
 }

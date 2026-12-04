@@ -372,8 +372,8 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "sepa" {
-		if err := sepa(); err != nil {
+	if len(os.Args) >= 2 && os.Args[1] == "sepa" {
+		if err := sepa(os.Args[2:]); err != nil {
 			log.Fatal(err)
 		}
 		return
