@@ -811,52 +811,12 @@
       }
     },
     {
-      "id": 21,
-      "type": "timeseries",
-      "title": "Event-loop stalls",
-      "description": "The API runs requests and worker tasks on one event loop; a stall blocks both.",
-      "gridPos": {
-        "x": 0,
-        "y": 56,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(rate(hindsight_event_loop_stalls_total{job=\"hindsight\",namespace=~\"$namespace\"}[$__rate_interval]))",
-          "refId": "A",
-          "legendFormat": "stalls"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        }
-      }
-    },
-    {
       "id": 22,
       "type": "timeseries",
       "title": "Process CPU",
       "description": "User CPU seconds per second (cores).",
       "gridPos": {
-        "x": 12,
+        "x": 0,
         "y": 56,
         "w": 12,
         "h": 8
@@ -896,8 +856,8 @@
       "title": "Process memory",
       "description": "Peak resident set size.",
       "gridPos": {
-        "x": 0,
-        "y": 64,
+        "x": 12,
+        "y": 56,
         "w": 12,
         "h": 8
       },

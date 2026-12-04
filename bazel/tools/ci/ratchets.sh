@@ -12,3 +12,6 @@ python3 ./bazel/tools/ci/source_ratchet.py "$1" "$2"
 if [[ -d projects/home-cluster/nodes ]]; then
 	bash bazel/tools/ci/factory-node-controls.sh
 fi
+if [[ -d projects/home-cluster/platform/grafana ]]; then
+	python3 bazel/tools/ci/dashboard_metrics.py
+fi
