@@ -241,9 +241,11 @@ flowchart LR
     GHCR[("ghcr.io/jomcgi/homelab/<br/>upstream-charts/&lt;chart&gt;:&lt;version&gt;")] -->|tag must serve the locked digest| ARGO[Argo CD]
 ```
 
-To mirror a new version, set `source`, `sha256` and `version`, then run
-`python3 bazel/helm/mirror-chart.py digest <lock>` and copy the printed digest
-into the lock. A changed upstream archive fails the sha256 check; a GHCR tag
+To mirror a new version, set `source`, `sha256` and `version`, and keep any
+well-formed `digest` (`sha256:` and 64 hex digits). Run
+`python3 bazel/helm/mirror-chart.py digest <lock>`: it prints the new digest,
+then exits 1 because the lock still holds the old one. Copy the printed digest
+into the lock and run it again to get exit 0. A changed upstream archive fails the sha256 check; a GHCR tag
 that serves other bytes fails every CI run.
 
 ## Conventions
