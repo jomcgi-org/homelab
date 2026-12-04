@@ -226,7 +226,7 @@ func TestDefaultOffAndParameterParity(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	metrics := meter.New(reg)
 	api, _ := httpapi.New(svc, metrics, log, "")
-	for _, q := range []string{"lat=58&lon=-4&at=x", "lat=NaN&lon=-4&at=2026-12-01T23:00:00Z", "lat=58&lat=59&lon=-4", "lat=58&lon=-4&extra=x", strings.Repeat("x", 1025)} {
+	for _, q := range []string{"lat=58&lon=-4&at=%ZZ", "lat=58&lon=-4&at=x", "lat=NaN&lon=-4&at=2026-12-01T23:00:00Z", "lat=58&lat=59&lon=-4", "lat=58&lon=-4&extra=x", strings.Repeat("x", 1025)} {
 		r := httptest.NewRecorder()
 		api.ServeHTTP(r, httptest.NewRequest("GET", "/v1/aurora?"+q, nil))
 		if r.Code != 400 {
