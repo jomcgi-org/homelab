@@ -44,13 +44,14 @@ def validate(answer, stats, goals):
         paragraphs(chapter)
 
 
-def invoke(url, facts):
+def invoke(url, facts, attempt):
     token = Path("/var/run/storyboard/token").read_text().strip()
     req = Request(
         url,
         data=json.dumps(facts, sort_keys=True).encode(),
         headers={
             "Content-Type": "application/json",
+            "X-Storyboard-Attempt": attempt,
             "Authorization": "Bearer " + token,
         },
     )
@@ -118,13 +119,11 @@ def refresh(s3, bucket, now, story, goals, call):
             narrative=previous["narrative"],
             chapters={g["goalId"]: g["chapter"] for g in previous["goals"]},
         )
-        try:
-            validate(candidate, story["stats"], goals)
-            answer = candidate
-        except ValueError:
-            pass
+        # Committed prose passed validation at publication. Optional stats may
+        # expire and projects may change before the next accepted answer.
+        answer = candidate
     if answer:
         story.update(headline=answer["headline"], narrative=answer["narrative"])
         for goal in story["goals"]:
-            chapter = answer["chapters"][goal["goalId"]]
+            chapter = answer["chapters"].get(goal["goalId"], [])
             goal["chapter"] = goals[goal["goalId"]]["chapter"] = chapter

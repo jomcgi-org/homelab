@@ -593,7 +593,7 @@ def test_generated_prose_survives_invalid_update(bad):
         story = dict(
             headline="Factory delivery",
             narrative=[],
-            stats={"merged": {"value": value}},
+            stats={"merged": {"value": value}} if value is not None else {},
             goals=[dict(goalId="home", chapter=[])],
             recentlyShipped=[],
             workInProgress=[],
@@ -619,3 +619,4 @@ def test_generated_prose_survives_invalid_update(bad):
     cycle(0.5, 2, lambda facts: pytest.fail("called too soon"))
     cycle(1, 1, lambda facts: pytest.fail("called with unchanged input"))
     cycle(2, 2, lambda facts: dict(answer, chapters={"home": [bad]}))
+    cycle(3, None, lambda facts: dict(answer, headline="Invalid 3"))

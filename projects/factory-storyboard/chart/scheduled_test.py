@@ -171,6 +171,24 @@ def test_narrative_agent():
     )
     docs = {doc["kind"]: doc for doc in enabled if doc["kind"] in kinds}
     assert set(docs) == kinds - {"EgressPolicy"}
+    assert not any(
+        d["kind"] == "Namespace" and d["metadata"]["name"] == "storyboard-agent"
+        for d in enabled
+    )
+    affinity = docs["WorkerPool"]["spec"]["template"]["nodeAffinity"]
+    assert affinity["requiredDuringSchedulingIgnoredDuringExecution"][
+        "nodeSelectorTerms"
+    ] == [
+        {
+            "matchExpressions": [
+                {
+                    "key": "factory.jomcgi.dev/agents",
+                    "operator": "In",
+                    "values": ["true"],
+                }
+            ]
+        }
+    ]
     agent = docs["Agent"]["spec"]
     assert not agent.get("egressPolicyRefs") and not agent["template"]["inline"].get(
         "tools"

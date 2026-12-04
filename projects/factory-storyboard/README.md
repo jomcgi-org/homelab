@@ -302,14 +302,14 @@ per hour. A valid answer supplies the headline and paragraphs for the story
 and each project. The headline limit is 120 characters. Each section allows
 one to four paragraphs of up to 400 characters. Numbers require known
 `{{stat:key}}` references. Issue identifiers, links and markup are excluded.
-If generation fails, the publisher reuses compatible prose from the committed
+If generation fails, the publisher reuses the last accepted prose from the committed
 manifest, or the static headline and empty paragraphs on first install.
 
 Set `narrative.harnessDigest` to the published storyboard harness digest.
 Its Claude Code launcher supplies an empty tool set.
 Set `narrative.relayURL` to the broker Claude Code relay and `narrative.snapshotLocation` in the deployment configuration to the worker's snapshot storage location before enabling generation.
 
-The value defaults to off. Activation requires kagent, Substrate and broker
+The value defaults to off. Provision storyboard-agent independently with the substrate-workers label and privileged pod security before activation. Disabling generation leaves the namespace intact. Workers require nodes labeled factory.jomcgi.dev/agents=true. Activation requires kagent, Substrate and broker
 model access for the storyboard-agent namespace. Turning it off restores the
 static story on the next publish. The attempt marker stays in the bucket and
 old snapshot objects follow normal publisher retention.

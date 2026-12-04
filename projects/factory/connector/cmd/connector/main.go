@@ -16,13 +16,14 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -553,11 +554,12 @@ func run(log *slog.Logger) error {
 	}
 	statusMux := http.NewServeMux()
 	storyReviewer := auth.Reviewer{Client: kube, Audience: "factory-storyboard-narrative"}
-	statusMux.Handle("POST /storyboard/narrative", storyReviewer.Require([]string{"system:serviceaccount:factory:factory-storyboard"}, storyboardNarrative(cfg.KagentURL, tokens)))
+	statusMux.Handle("POST /storyboard/narrative", storyReviewer.Require([]string{"system:serviceaccount:factory:factory-storyboard"}, storyboardNarrative(cfg.KagentURL, tokens, beginAttempt)))
 	statusMux.Handle("/status", statusHandler)
 	statusMux.Handle("POST /decide", decisionAccess(kube, decision))
 	statusServer := &http.Server{
 		Addr: cfg.StatusAddr, Handler: statusMux,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second,
 	}
 	go func() {
@@ -745,14 +747,14 @@ func run(log *slog.Logger) error {
 
 // storyboardNarrative accepts facts only. The connector owns the destination,
 // operation, message identity and credentials used at the trusted listener.
-func storyboardNarrative(base string, tokens *kagent.TokenSource) http.HandlerFunc {
+func storyboardNarrative(base string, tokens *kagent.TokenSource, begin func(context.Context, string) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		facts, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		if err != nil || !json.Valid(facts) {
 			http.Error(w, "invalid narrative input", http.StatusBadRequest)
 			return
 		}
-		id := rand.Text()
+		id := fmt.Sprintf("storyboard/%x", sha256.Sum256(append([]byte(r.Header.Get("X-Storyboard-Attempt")+"\x00"), facts...)))
 		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": "SendMessage", "params": map[string]any{
 			"configuration": map[string]bool{"returnImmediately": false},
 			"message":       map[string]any{"messageId": id, "role": "ROLE_USER", "parts": []map[string]string{{"text": string(facts)}}},
@@ -777,6 +779,10 @@ func storyboardNarrative(base string, tokens *kagent.TokenSource) http.HandlerFu
 		client := http.Client{Timeout: 95 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second)); err != nil {
 			http.Error(w, "deadline unavailable", 500)
+			return
+		}
+		if err := begin(req.Context(), id); err != nil {
+			http.Error(w, "writer unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		res, err := client.Do(req)
