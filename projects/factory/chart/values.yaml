@@ -2344,9 +2344,9 @@ tlaChecks:
   daily: "37 2 * * *"
   memory: 4Gi
   # The daily checker's limit. work_item_writer_large_test was OOM-killed at
-  # 4Gi on 2026-12-04 (HOME-1678). Lower it to the measured
-  # factory_tla_memory_peak_bytes{mode="daily"} plus headroom.
-  dailyMemory: 12Gi
+  # 4Gi on 2026-12-04 (HOME-1678); the first complete daily run peaked at
+  # 5.3 GB (factory_tla_memory_peak_bytes{mode="daily"}).
+  dailyMemory: 8Gi
   dailySeeds: 10000
   image: gcr.io/bazel-public/bazel:9.1.0
   # The Secret (key apiKey) with the report's itsaplan key. Empty uses the
