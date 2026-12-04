@@ -6,6 +6,7 @@ invariants:
   statement: A pod sends and receives nothing unless a network policy names the peer.
   mechanism:
   - projects/home-cluster/platform/network-policy/resources/baseline.yaml
+  test: //projects/home-cluster/platform/network-policy:baseline_policy_test
   state: unproven
 - id: PLAT-2
   statement: Every route on the edge Gateway requires requester authentication except for the sign-in
