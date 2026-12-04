@@ -138,6 +138,8 @@ def main():
         spec = document["spec"]
         refs = local_refs(root, spec, checkout)
         gaps = []
+        project_name = f"{name} (project deploy values)"
+        project_gaps = []
         project_previews = []
         parts = []
         pins = []
@@ -163,28 +165,40 @@ def main():
                     if "chart" in src and not src.get("helm", {}).get("valueFiles"):
                         deploy = step[3].parent / "deploy" / "values.yaml"
                         if deploy.is_file():
-                            # Keep project-values coverage separate from the Argo preview.
-                            args = [
-                                *step[:4],
-                                "--values",
-                                local_path(root, deploy),
-                                *step[4:],
-                            ]
-                            project_previews.append(
-                                subprocess.check_output(args, input=preview)
-                            )
+                            try:
+                                args = [
+                                    *step[:4],
+                                    "--values",
+                                    local_path(root, deploy),
+                                    *step[4:],
+                                ]
+                                project_previews.append(
+                                    subprocess.check_output(args, input=preview)
+                                )
+                            except (ValueError, subprocess.CalledProcessError) as error:
+                                reason = (
+                                    str(error)
+                                    if isinstance(error, ValueError)
+                                    else "render failed"
+                                )
+                                project_gaps.append(f"{src['chart']}: {reason}")
+                                print(f"  SKIP {project_name} source ({error})")
             except (ValueError, subprocess.CalledProcessError) as error:
                 gaps.append(
                     str(error) if isinstance(error, ValueError) else "render failed"
                 )
                 print(f"  SKIP {name} source ({error})")
-        if gaps or not parts:
-            status = "partially rendered" if parts else "skipped"
-            (output / f"{name}.coverage").write_text(
-                f"{name} {status} ({', '.join(gaps) or 'no rendered source'})"
-            )
+        for label, manifests, missing in (
+            (name, parts, gaps),
+            (project_name, project_previews, project_gaps),
+        ):
+            if missing or (label == name and not manifests):
+                status = "partially rendered" if manifests else "skipped"
+                (output / f"{label}.coverage").write_text(
+                    f"{label} {status} ({', '.join(missing) or 'no rendered source'})"
+                )
         if project_previews:
-            (output / f"{name} (project deploy values).yaml").write_bytes(
+            (output / f"{project_name}.yaml").write_bytes(
                 b"\n---\n".join(project_previews)
             )
         if pins:

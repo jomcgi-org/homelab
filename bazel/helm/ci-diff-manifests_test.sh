@@ -93,3 +93,12 @@ grep -F 'mixed partially rendered' "$PR_RENDER_DIR/mixed.coverage"
 grep -F 'pinned skipped (Git revision missing-tag unavailable)' "$PR_RENDER_DIR/pinned.coverage"
 grep -F '/projects/helm@missing-tag' "$PR_RENDER_DIR/pinned.pins"
 grep -Fx 'metadata: {name: deploy-fixture}' "$PR_RENDER_DIR/registry (project deploy values).yaml"
+
+# Invalid supplemental values leave the Application preview complete.
+echo 'label: [' >"$root/projects/registry/deploy/values.yaml"
+mkdir "$root/invalid"
+render_tree "$root" "$root/invalid" >"$root/invalid.log" 2>&1
+grep -Fx 'metadata: {name: fixture}' "$root/invalid/registry.yaml"
+test ! -e "$root/invalid/registry.coverage"
+test ! -e "$root/invalid/registry (project deploy values).yaml"
+grep -Fx 'registry (project deploy values) skipped (registry: render failed)' "$root/invalid/registry (project deploy values).coverage"
