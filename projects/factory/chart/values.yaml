@@ -352,6 +352,10 @@ agents:
       cpu: "4"
       memory: 8Gi
     worker:
+      # Prefer agent nodes and fall back to the workstation node when they
+      # are full. Every other pool requires agent nodes (#9375). Joe,
+      # 2026-12-04: https://factory-plan.jomcgi.dev/factory/issue/HOME-1659#comment-25241
+      agentNodes: preferred
       resources:
         requests:
           cpu: "1"

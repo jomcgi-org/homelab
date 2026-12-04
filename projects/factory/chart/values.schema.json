@@ -1451,6 +1451,11 @@
                     "type": "object"
                   }
                 }
+              },
+              "agentNodes": {
+                "description": "required (default): run only on agent nodes. preferred: prefer agent nodes and fall back to the workstation node (HOME-1659).",
+                "type": "string",
+                "enum": ["required", "preferred"]
               }
             }
           }

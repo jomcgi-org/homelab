@@ -151,7 +151,12 @@ A pool can scale to zero when idle. See [Worker pool autoscaling](worker-pool-au
 
 Every WorkerPool that the chart renders, and the Bosun browser, has a
 required node affinity for `workers.agentNodeLabel`
-(`factory.jomcgi.dev/agents=true`). The atelet and the snapshot Garage
+(`factory.jomcgi.dev/agents=true`). The exception is the reviewer pool
+(`agents.reviewer.worker.agentNodes: preferred`): it prefers agent nodes and
+falls back to the workstation node when they are full (Joe, 2026-12-04,
+[HOME-1659](https://factory-plan.jomcgi.dev/factory/issue/HOME-1659#comment-25241)).
+A reviewer worker there brings its session snapshots and restores to that
+node's disk. The atelet and the snapshot Garage
 require the same label. Thus workers, sandbox I/O and snapshot traffic stay
 off the operator workstation node, whose disk also serves etcd. The broker,
 connector, reviewer service, reaper and kagent controller run on any node.

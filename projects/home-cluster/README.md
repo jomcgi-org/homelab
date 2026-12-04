@@ -191,6 +191,7 @@ flowchart LR
 | Workload | Placement | Set in |
 | --- | --- | --- |
 | Factory WorkerPools and the Bosun browser | required label | `workers.agentNodeLabel` in the [factory chart](../factory/chart/values.yaml) |
+| Reviewer WorkerPool (`homelab-reviewer`) | preferred label (weight 100): agent nodes first, the workstation node when they are full | `agents.reviewer.worker.agentNodes: preferred` in the [factory chart](../factory/chart/values.yaml) (Joe, 2026-12-04, [HOME-1659](https://factory-plan.jomcgi.dev/factory/issue/HOME-1659#comment-25241)) |
 | Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
 | atelet DaemonSet | every node | Substrate terminates an actor through the atelet on the node it last ran on. Without one there, `DeleteActor` fails with `no atelet pod found on node` and the session stays DELETING (HOME-1516). With no worker on the node, the atelet starts no actor |
 | Snapshot Garage (`garage-snapshots`) | required label, one pod per agent node | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
@@ -202,7 +203,11 @@ without a toleration, so the Garage and Postgres replicas and each
 DaemonSet there would need one. The label limits only the agent workloads,
 which this repository owns. The affinity is
 `requiredDuringSchedulingIgnoredDuringExecution`: with no agent node, agent
-pods stay Pending; they never fall back to the workstation node.
+pods stay Pending; they never fall back to the workstation node. Only the
+reviewer pool falls back. A reviewer worker on the workstation node does
+the same disk work as on an agent node: the local atelet checkpoints each
+idle session to `/var/lib/ate`, uploads the snapshot, and restores it on the
+next send.
 
 The label in Git: `nodes/k3s-agent-pool.yaml` is a k3s drop-in.
 `install-node.sh` installs it to `/etc/rancher/k3s/config.yaml.d/` when
