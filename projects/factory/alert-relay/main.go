@@ -310,12 +310,63 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// pollScrapeDown reads rule state directly so notification survives loss of Alertmanager.
+func (r *relay) pollScrapeDown(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.prometheus, "/")+"/api/v1/alerts", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Prometheus alerts returned %s", resp.Status)
+	}
+	var result struct {
+		Status string
+		Data   struct {
+			Alerts []struct {
+				State               string
+				ActiveAt            time.Time
+				Labels, Annotations map[string]string
+			}
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return err
+	}
+	if result.Status != "success" {
+		return errors.New("Prometheus alerts query failed")
+	}
+	for _, rule := range result.Data.Alerts {
+		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
+			return r.deliverOnce(ctx, alert{
+				Fingerprint: "prometheus/AlertmanagerScrapeDown", Status: rule.State,
+				StartsAt: rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
+			})
+		}
+	}
+	return nil
+}
+
 func main() {
 	addr := flag.String("listen", ":8080", "listen address")
 	prom := flag.String("prometheus-url", "http://prometheus:9090", "Prometheus base URL")
 	file := flag.String("discord-webhook-file", "/etc/alertmanager/discord/webhook-url", "Discord webhook URL file")
 	flag.Parse()
 	r := relay{client: &http.Client{Timeout: 15 * time.Second}, prometheus: *prom, webhookFile: *file}
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := r.pollScrapeDown(context.Background()); err != nil {
+				log.Print("AlertmanagerScrapeDown poll: ", err)
+			}
+			<-ticker.C
+		}
+	}()
 	server := http.Server{Addr: *addr, Handler: &r, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

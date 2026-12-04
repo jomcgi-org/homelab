@@ -15,5 +15,8 @@ Alertmanager sends `AlertNotificationsFailing` to Discord directly. Provision a 
 webhook for this receiver in the `direct-webhook-url` field of the existing relay credential
 item. Rotate the relay’s `webhook-url` field independently.
 
-During an Alertmanager outage, inspect `AlertmanagerScrapeDown` on the
-Prometheus Alerts page. Discord delivery requires a reachable Alertmanager.
+The alert-relay polls Prometheus `/api/v1/alerts` every minute. When
+`AlertmanagerScrapeDown` is firing, the relay posts directly to Discord using
+its existing `webhook-url`. Successful posts are deduplicated for 15 minutes
+per relay process. Check the Prometheus Alerts page for rule state and the
+alert-relay logs for polling or delivery errors.
