@@ -616,12 +616,12 @@ func TestNewSlowClaimsCannotStarveAnExistingHold(t *testing.T) {
 	// Keep the original engine: its scheduling history must put the old hold
 	// ahead of each newly arriving run, even though claims happen first.
 	v.its.add(2, "coder", 103, "HL-3", "Slow new claim.")
-	v.tick(v.e)
+	v.tickAllowPendingAdmission(v.e)
 	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
 		t.Fatal("a slow new claim starved the existing hold after its blocker completed")
 	}
 	v.its.add(3, "coder", 104, "HL-4", "Another slow claim.")
-	v.tick(v.e)
+	v.tickAllowPendingAdmission(v.e)
 	if len(reads) != 1 {
 		t.Fatal("new claims displaced or duplicated the current admission poll")
 	}
@@ -655,7 +655,7 @@ func TestSuccessfulGraphCanOutlastTheTickWait(t *testing.T) {
 			// Each successful dependency read takes longer than the configured
 			// tick wait. Neither the tick nor the second read restarts the graph.
 			for _, id := range []int64{102, 103} {
-				v.tick(v.e)
+				v.tickAllowPendingAdmission(v.e)
 				v.held(1)
 				select {
 				case got := <-reads:
@@ -743,7 +743,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	// absolute deadlines against the times at which the reads became possible.
 	var firstDeadline time.Time
 	earliest := time.Now().Add(v.cfg.AdmissionReadTimeout)
-	v.tick(v.e)
+	v.tickAllowPendingAdmission(v.e)
 	select {
 	case first := <-reads:
 		firstDeadline = first.deadline
@@ -815,7 +815,7 @@ func TestReleaseRechecksAllBlockersAfterSlowRead(t *testing.T) {
 					return ctx.Err()
 				}
 			}
-			v.tick(v.e)
+			v.tickAllowPendingAdmission(v.e)
 			select {
 			case <-entered:
 			case <-time.After(5 * time.Second):
@@ -883,7 +883,7 @@ func TestCancellationDuringAdmissionReadDiscardsThePoll(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	v.tick(v.e)
+	v.tickAllowPendingAdmission(v.e)
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -932,7 +932,7 @@ func TestRedeliveryDuringAdmissionReadDiscardsThePoll(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	v.tick(v.e)
+	v.tickAllowPendingAdmission(v.e)
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -980,7 +980,7 @@ func TestRestartDiscardsAnInFlightAdmission(t *testing.T) {
 		}
 		return nil
 	}
-	v.tick(v.e)
+	v.tickAllowPendingAdmission(v.e)
 	v.held(1)
 	v.e.Release()
 	v.its.waitIssueRead = nil

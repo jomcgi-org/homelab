@@ -1126,6 +1126,10 @@ func TestRecordVerdictTrustsOnlyTheReviewerCheck(t *testing.T) {
 // record of that head (HOME-1519).
 func TestPollRecordsRoundCauses(t *testing.T) {
 	v := newDeliveryEnv(t)
+	// Exercise delivery when the production tick yields before the initial send.
+	v.e.Release()
+	v.cfg.AdmissionBudget = time.Nanosecond
+	v.e = v.engine("short-admission-budget")
 	v.delivered()
 	v.gh.check("sha-1", "test", 100, "failure")
 	v.poll()
@@ -2789,8 +2793,6 @@ func (v *env) idleComments() []string {
 // head's checks still running.
 func (v *env) idleRound() {
 	v.t.Helper()
-	// delivered reads the last accepted task. A tick can return before acceptance.
-	v.finishAdmission = true
 	v.delivered()
 	v.gh.check("sha-1", "test", 100, "")
 	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Fix it.")
