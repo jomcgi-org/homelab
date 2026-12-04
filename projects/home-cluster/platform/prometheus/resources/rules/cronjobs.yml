@@ -18,16 +18,6 @@ groups:
             label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
           )
           or (last_over_time(cronjob:latest_job_seen_at[7d]) and cronjob:latest_scheduled_job)
-      # A success attributed to another owned Job cannot clear this schedule.
-      - record: cronjob:predecessor_completion_time
-        expr: |
-          max by (namespace, cronjob) (
-            (kube_job_status_completion_time * on (namespace, job_name) group_left(cronjob)
-              max by (namespace, cronjob, job_name) (
-                label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
-              ))
-            unless on (namespace, job_name) cronjob:latest_scheduled_job
-          )
       # Store 0 for a completed schedule and 1 for an observed unfinished Job.
       # Restore the last outcome within the server's seven-day TSDB retention.
       - record: cronjob:latest_job_unfinished
@@ -65,16 +55,6 @@ groups:
           (
             (
               max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
-              # A later CronJob success has no Job identity. An overlapping
-              # predecessor can finish after this schedule between scrapes.
-              unless (
-                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-                  == max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
-                unless (
-                  last_over_time(cronjob:predecessor_completion_time[7d])
-                    == max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-                )
-              )
               unless
               max by (namespace, cronjob) (cronjob:latest_job_unfinished == 0)
               or
@@ -83,8 +63,18 @@ groups:
             unless (
               max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
               and
-              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-                < max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+              (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                  < max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+                # During sustained overlap, each replacement can already have
+                # a predecessor's success when Prometheus observes it.
+                or (
+                  max by (namespace, cronjob) (changes(kube_cronjob_status_last_schedule_time[2m])) > 0
+                  and
+                  max by (namespace, cronjob) (kube_cronjob_status_last_successful_time offset 1m)
+                    > max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time offset 1m)
+                )
+              )
             )
             # Progress reported for a predecessor must not reset the timer on
             # the same unfinished Job. Match the schedule before dropping Job identity.
