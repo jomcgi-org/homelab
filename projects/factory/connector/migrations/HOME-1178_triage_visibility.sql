@@ -1,17 +1,16 @@
 SET LOCAL lock_timeout = '10s';
 
--- Policies and views bind these functions by OID. The observer can execute
--- those bound expressions but lacks USAGE to resolve a direct call.
+-- Policies and views bind these functions by OID. View readers, including Bosun logins
+-- provisioned later, need EXECUTE on bound expressions. The private
+-- schema withholds USAGE, so those logins cannot resolve direct calls.
 CREATE FUNCTION factory_private.factory_reader_key_hidden(text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
     AS $$ SELECT public.factory_reader_key_hidden($1) $$;
 CREATE FUNCTION factory_private.factory_reader_text_hidden(text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
     AS $$ SELECT public.factory_reader_text_hidden($1) $$;
-REVOKE ALL ON FUNCTION factory_private.factory_reader_key_hidden(text),
-    factory_private.factory_reader_text_hidden(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION factory_private.factory_reader_key_hidden(text),
-    factory_private.factory_reader_text_hidden(text) TO factory_observe;
+    factory_private.factory_reader_text_hidden(text) TO PUBLIC;
 
 -- Apply the same issue and free-text predicates used by factory_sql.
 -- The observer may exist before factory_reader has been provisioned.
