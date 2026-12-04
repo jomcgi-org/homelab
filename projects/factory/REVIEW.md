@@ -30,6 +30,13 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   and check output from the Semgrep App. These reach it only inside
   delimited untrusted blocks, quoted and sanitized so no text closes a
   block or starts a line of its own.
+  The arbiter prompt ([contract](reviewer/review/arbiter.md)) receives,
+  besides fixed text and the service's own facts (repository, PR number and
+  the two commits), only merge-base text (paths, declared names and old
+  model text that already passed review on `main`) inside the same
+  delimited, quoted and sanitized untrusted block, and no PR head text,
+  title, description or comment
+  ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445#comment-21868)).
   The service reads itsaplan only for PRs by the factory App or a
   `humanApprovers` login
   ([decision](https://github.com/jomcgi-org/homelab/pull/8116#issuecomment-6930546469)).
@@ -190,7 +197,8 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   session, no itsaplan tools and a fresh session per run. The same applies
   to the `fable` Agent in `factory-fable`, which a planner schedule names
   with `agent: fable`: it reads the public repository with no token
-  (HOME-1442, HOME-1459). The output of each reaches
+  ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1442#comment-21866),
+  HOME-1459). A schedule on `fable` sets `reproGate`. The output of each reaches
   itsaplan only through the connector's proposal path, or through the
   [triage actions](connector/triage.md) for a
   schedule whose reviewed values list them. The connector runs only the
