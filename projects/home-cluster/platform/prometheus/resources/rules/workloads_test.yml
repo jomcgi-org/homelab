@@ -1,0 +1,79 @@
+rule_files: [workloads.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="demo",deployment="api"}'
+        values: "2x20"
+      - series: 'kube_deployment_status_replicas_ready{namespace="demo",deployment="api"}'
+        values: "1x20"
+      - series: 'kube_deployment_spec_replicas{namespace="demo",deployment="paused"}'
+        values: "0x20"
+      - series: 'kube_deployment_status_replicas_ready{namespace="demo",deployment="paused"}'
+        values: "0x20"
+      - series: 'kube_deployment_spec_replicas{namespace="demo",deployment="rolling"}'
+        values: "2x20"
+      - series: 'kube_deployment_status_replicas_ready{namespace="demo",deployment="rolling"}'
+        values: "1x13 2x6"
+      - series: 'kube_statefulset_replicas{namespace="demo",statefulset="db"}'
+        values: "2x20"
+      - series: 'kube_statefulset_status_replicas_ready{namespace="demo",statefulset="db"}'
+        values: "1x20"
+      - series: 'kube_daemonset_status_desired_number_scheduled{namespace="demo",daemonset="agent"}'
+        values: "2x20"
+      - series: 'kube_daemonset_status_number_ready{namespace="demo",daemonset="agent"}'
+        values: "1x20"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="api-abc-a",container="api",reason="CrashLoopBackOff"}'
+        values: "1x20"
+      - series: 'kube_pod_owner{namespace="demo",pod="api-abc-a",owner_kind="ReplicaSet",owner_name="api-abc"}'
+        values: "1x20"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="api-abc-b",container="api",reason="CrashLoopBackOff"}'
+        values: "1x20"
+      - series: 'kube_pod_owner{namespace="demo",pod="api-abc-b",owner_kind="ReplicaSet",owner_name="api-abc"}'
+        values: "1x20"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="batch-a",container="batch",reason="CrashLoopBackOff"}'
+        values: "1x20"
+      - series: 'kube_pod_owner{namespace="demo",pod="batch-a",owner_kind="Job",owner_name="batch"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: WorkloadUnavailable
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: WorkloadUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: demo, workload: deployment/api, severity: warning}
+            exp_annotations:
+              summary: 'demo/deployment/api has fewer ready replicas than desired'
+              action: 'Describe the controller and its unready pods.'
+              graph: 'workload:replicas_missing:count{namespace="demo",workload="deployment/api"}'
+              threshold: '0'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+          - exp_labels: {namespace: demo, workload: statefulset/db, severity: warning}
+            exp_annotations:
+              summary: 'demo/statefulset/db has fewer ready replicas than desired'
+              action: 'Describe the controller and its unready pods.'
+              graph: 'workload:replicas_missing:count{namespace="demo",workload="statefulset/db"}'
+              threshold: '0'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+          - exp_labels: {namespace: demo, workload: daemonset/agent, severity: warning}
+            exp_annotations:
+              summary: 'demo/daemonset/agent has fewer ready replicas than desired'
+              action: 'Describe the controller and its unready pods.'
+              graph: 'workload:replicas_missing:count{namespace="demo",workload="daemonset/agent"}'
+              threshold: '0'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+      - eval_time: 9m
+        alertname: PodCrashLooping
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PodCrashLooping
+        exp_alerts:
+          - exp_labels: {namespace: demo, container: api, severity: warning}
+            exp_annotations:
+              summary: 'demo/api is in CrashLoopBackOff'
+              action: 'Inspect previous container logs and pod events.'
+              graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="demo",container="api"}'
+              threshold: '1'
+              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
