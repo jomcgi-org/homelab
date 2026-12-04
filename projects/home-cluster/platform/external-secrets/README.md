@@ -208,5 +208,5 @@ argocd app sync external-secrets --dry-run --prune \
 
 Record the SHA and every proposed deletion (kind, namespace and name), or
 explicitly record an empty list. Resolve unexpected entries and repeat the
-preview after any revision change. Once both operator previews are reviewed,
-enable automated pruning in both Application manifests through Git review.
+preview after any revision change. Merge the GitOps change enabling automated
+pruning only after both deletion inventories have been reviewed.
