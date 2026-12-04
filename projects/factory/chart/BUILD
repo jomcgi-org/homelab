@@ -337,6 +337,32 @@ py_test(
 )
 
 py_test(
+    name = "binding_credentials_test",
+    srcs = ["binding_credentials_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
     name = "arbiter_test",
     srcs = ["arbiter_test.py"],
     data = [

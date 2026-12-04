@@ -11,12 +11,14 @@ invariants:
   statement: A sandbox holds placeholders, never a provider or GitHub credential.
   mechanism:
   - projects/factory/chart/templates/_binding.tpl
-  state: unproven
+  test: //projects/factory/chart:binding_credentials_test
+  state: live
 - id: FACT-2
   statement: A worker pod has no ServiceAccount token.
   mechanism:
   - projects/factory/chart/templates/_binding.tpl
-  state: unproven
+  test: //projects/factory/chart:binding_credentials_test
+  state: live
 - id: FACT-3
   statement: A minted GitHub token names one repository and the exact permissions asked.
   mechanism:
