@@ -32,13 +32,13 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (list "recall")) }}
 {{- end }}
 {{- $servers = concat $servers ($r.mcpServers | default list) }}
-{{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled (include "factory.discordToolAtespaces" $ | fromJsonArray) }}
+{{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled }}
 {{- $repoReads := and (ne $r.agent "planner") (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
 {{- $reads := list }}
 {{- if and $observed $repoReads (or .coder (eq $r.agent "reviewer")) }}
 {{- $reads = list "metrics" "alerts" "rollout_status" "k8s_get" "logs" }}
 {{- end }}
-{{- if and $observed .coder $r.ciLog ($.Values.observe.buildbuddy | default dict).enabled }}
+{{- if and $observed .coder $r.ciLog ($.Values.observe.buildbuddy | default dict).enabled (or $repoReads (include "factory.discordToolAtespaces" $ | fromJsonArray)) }}
 {{- $reads = append $reads "ci_log" }}
 {{- end }}
 {{- if and $reads $repoReads }}

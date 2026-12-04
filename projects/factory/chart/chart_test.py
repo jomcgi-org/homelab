@@ -4553,8 +4553,16 @@ def test_observe_trace_secret_and_egress():
         )
 
 
-def test_repository_observe_reads() -> None:
-    docs = _render_deploy(["observe.repositoryReads.homelab=true"])
+@pytest.mark.parametrize("discord_tools", [True, False])
+def test_repository_observe_reads(discord_tools: bool) -> None:
+    settings = ["observe.repositoryReads.homelab=true"]
+    if not discord_tools:
+        settings += [
+            "discord.serverAgents.homelab.enabled=false",
+            "discord.serverAgents.unsafe.enabled=false",
+            "discord.unsafe.enabled=false",
+        ]
+    docs = _render_deploy(settings)
     reads = ["metrics", "alerts", "rollout_status", "k8s_get", "logs"]
     for suffix, role, tools in [
         ("", "codex", reads + ["ci_log"]),
@@ -4583,6 +4591,7 @@ def test_repository_observe_reads() -> None:
         "template"
     ]["spec"]
     env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
+    assert bool(env["ACTOR_JWT_ATESPACES"]) == discord_tools
     assert env["OBSERVE_READ_ATESPACES"].split(",") == [
         "factory-r-homelab",
         "factory-r-homelab-review",
