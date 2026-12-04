@@ -189,3 +189,15 @@ def test_ordered_marker_cannot_interrupt_paragraph(tmp_path):
         "a.md:3: missing repository path: projects/missing"
     ]
     assert c.find_relative_links(REAL, text) == [GONE]
+
+
+def test_list_fence_after_html_comment(tmp_path):
+    for comment in ("<!-- note -->", "<!-- note\n~~~\n-->"):
+        text = (
+            f"{comment}\n2. ~~~\n   `projects/example` [example](003-context-forge.md)\n"
+            "   ~~~\nSee `projects/missing` [020](020-deprecate-context-forge-mcp-gateway.md)"
+        )
+        assert c.check_inline_paths("a.md", text, {"projects"}, tmp_path) == [
+            f"a.md:{len(text.splitlines())}: missing repository path: projects/missing"
+        ]
+        assert c.find_relative_links(REAL, text) == [REAL]
