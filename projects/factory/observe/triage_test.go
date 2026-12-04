@@ -49,6 +49,21 @@ func triageDB(t *testing.T) (owner, observer *sql.DB) {
 	return owner, pgtest.AsRole(t, owner, "factory_observe")
 }
 
+func TestObserverCannotCallEmbargoPredicates(t *testing.T) {
+	_, db := triageDB(t)
+	for _, schema := range []string{"public", "factory_private"} {
+		for _, predicate := range []string{"factory_reader_key_hidden", "factory_reader_text_hidden"} {
+			name := schema + "." + predicate
+			var hidden bool
+			err := db.QueryRow("SELECT " + name + "('HOME-99')").Scan(&hidden)
+			var pgErr interface{ SQLState() string }
+			if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
+				t.Errorf("direct call to %s: want insufficient privilege, got %v", name, err)
+			}
+		}
+	}
+}
+
 func TestTriageOmitsWithheldIssue(t *testing.T) {
 	owner, db := triageDB(t)
 	_, err := owner.Exec(`INSERT INTO factory_private.issue_withheld(issue_key,issue_id,withheld)
