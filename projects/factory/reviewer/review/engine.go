@@ -366,6 +366,9 @@ type Engine struct {
 	// checksRead (under mu) holds the required-check results begin read
 	// since the last observeStarved, so that pass reads no head twice.
 	checksRead map[headKey]bool
+	// starved (polling goroutine only) holds, by binding and PR, the heads
+	// the last full pass counted as starved (observeStarved).
+	starved map[string]map[int]starvedHead
 	// freed (under mu) holds the heads whose review ended since the last
 	// Freed read; slotFree signals that it is not empty.
 	freed    map[string]bool
@@ -537,7 +540,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
-		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), checksRead: map[headKey]bool{},
+		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), checksRead: map[headKey]bool{}, starved: map[string]map[int]starvedHead{},
 		modelSlot: make(chan struct{}, 1),
 	}
 }
@@ -690,6 +693,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			return
 		}
 		b.startupBefore = &boundary
+	}
+	if focus == nil {
+		// observeStarved reuses only the check reads of this full pass.
+		e.mu.Lock()
+		e.checksRead = map[headKey]bool{}
+		e.mu.Unlock()
 	}
 	prs, complete, err := e.gh.ListPullRequests(ctx, repo, b.BaseBranch)
 	if err != nil {
@@ -945,6 +954,8 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	}
 	if focus == nil {
 		e.observeStarved(ctx, b, start)
+	} else {
+		e.refreshStarved(b)
 	}
 	e.mergeGroups(ctx, b, prs, reviews, unknown)
 }
@@ -955,10 +966,11 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 // counts from the head's push or ready time, as the start order does.
 // Ordering lets such a head take the next free slot, so the gauges stay at
 // zero unless that cannot happen. A head that begin checked this poll is
-// not read again.
+// not read again. Focused passes between full passes only drop heads
+// (refreshStarved).
 func (e *Engine) observeStarved(ctx context.Context, b *Binding, start []candidate) {
 	now := e.cfg.Now()
-	count, oldest := 0, time.Duration(0)
+	starved := map[int]starvedHead{}
 	e.mu.Lock()
 	read := e.checksRead
 	e.checksRead = map[headKey]bool{}
@@ -987,10 +999,39 @@ func (e *Engine) observeStarved(ctx context.Context, b *Binding, start []candida
 				continue
 			}
 		}
-		count++
-		oldest = max(oldest, wait)
+		starved[c.pr.Number] = starvedHead{sha: c.pr.HeadSHA, since: w.since}
 	}
-	e.m.StarvedHeads.WithLabelValues(b.Name).Set(float64(count))
+	e.starved[b.Name] = starved
+	e.setStarved(b)
+}
+
+// starvedHead is a head that the last full pass counted as starved.
+type starvedHead struct {
+	sha   string
+	since time.Time
+}
+
+// refreshStarved updates the gauges between full passes, which in webhook
+// mode run about once an hour. It drops a counted head once its review runs
+// or its PR moved to another head, stopped waiting or closed. A head that
+// starves between full passes is counted at the next full pass.
+func (e *Engine) refreshStarved(b *Binding) {
+	for number, h := range e.starved[b.Name] {
+		w := e.waiting[prKey{b.Name, number}]
+		if w == nil || w.sha != h.sha || e.isRunning(headKey{b.Name, h.sha}) {
+			delete(e.starved[b.Name], number)
+		}
+	}
+	e.setStarved(b)
+}
+
+func (e *Engine) setStarved(b *Binding) {
+	now := e.cfg.Now()
+	oldest := time.Duration(0)
+	for _, h := range e.starved[b.Name] {
+		oldest = max(oldest, now.Sub(h.since))
+	}
+	e.m.StarvedHeads.WithLabelValues(b.Name).Set(float64(len(e.starved[b.Name])))
 	e.m.OldestStarvedSeconds.WithLabelValues(b.Name).Set(oldest.Seconds())
 }
 
