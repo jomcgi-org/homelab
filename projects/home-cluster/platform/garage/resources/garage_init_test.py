@@ -424,7 +424,10 @@ def test_expiry_uses_a_short_lived_key(monkeypatch):
         None,
     ) in calls
     assert calls[-1] == ("POST", "DeleteKey", None, {"id": "GKlife"})
-    ((method, path, query, body, key_id, headers),) = puts
+    probe, put = puts
+    # The key is used only after an S3 call with it succeeds.
+    assert probe[:3] == ("GET", "/factory-reviewer-goal-audit", {"location": ""})
+    (method, path, query, body, key_id, headers) = put
     assert (method, path, query, key_id) == (
         "PUT",
         "/factory-reviewer-goal-audit",
@@ -1111,3 +1114,54 @@ def test_a_node_that_answers_with_an_error_is_skipped(monkeypatch):
         {"node": "n1"},
     ) in calls
     assert not [c for c in calls if c[1] == "LaunchRepairOperation"]
+
+
+def test_a_new_key_unknown_to_another_node_is_tried_again(monkeypatch):
+    calls, probes = [], []
+    unknown = {"AllowBucketKey": 2, "DeleteKey": 1}
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append(endpoint)
+        if endpoint == "ListKeys":
+            return []
+        if endpoint == "CreateKey":
+            return {"accessKeyId": "GKlife", "secretAccessKey": "s"}
+        if unknown.get(endpoint):
+            unknown[endpoint] -= 1
+            raise SystemExit(f"POST {endpoint}: 404")
+        return {}
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        probes.append(method)
+        if method == "GET" and probes.count("GET") < 3:
+            raise SystemExit(f"S3 GET {path}: 403")
+        return 200, {}, b""
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    monkeypatch.setattr(INIT, "s3", s3)
+    monkeypatch.setattr(INIT.time, "sleep", lambda s: None)
+    INIT.ensure_rule("bid", "b", 14, ["records/"])
+    assert calls.count("AllowBucketKey") == 3
+    assert probes == ["GET", "GET", "GET", "PUT"]
+    assert calls.count("DeleteKey") == 2
+
+
+def test_a_key_that_stays_unknown_fails_the_run_after_bounded_tries(monkeypatch):
+    calls = []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append(endpoint)
+        if endpoint == "ListKeys":
+            return []
+        if endpoint == "CreateKey":
+            return {"accessKeyId": "GKlife", "secretAccessKey": "s"}
+        if endpoint == "AllowBucketKey":
+            raise SystemExit("POST AllowBucketKey: 404")
+        return {}
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    monkeypatch.setattr(INIT.time, "sleep", lambda s: None)
+    with pytest.raises(SystemExit):
+        INIT.ensure_rule("bid", "b", 14, ["records/"])
+    assert calls.count("AllowBucketKey") == INIT.KEY_READY_TRIES
+    assert calls[-1] == "DeleteKey"

@@ -403,13 +403,43 @@ def expire_by_receipt(name, days, prefixes, key_id, secret, now=None, deadline=N
     return deleted, skipped, True
 
 
-def temp_key(bucket_id):
+# The main Garage writes metadata with quorum 1 (garage.toml), so a key made
+# by one node can be unknown for a few seconds to the node that serves the
+# next admin or S3 call: AllowBucketKey and DeleteKey return 404 and S3 calls
+# 403. On 2026-12-04, 3 of 6 runs from 19:20Z failed that way. Such a call
+# is tried again, a bounded number of times.
+KEY_READY_TRIES = 6
+KEY_READY_WAIT = 5  # seconds
+UNKNOWN_KEY = re.compile(r": (403|404)$")
+
+
+def until_key_known(call, tries=KEY_READY_TRIES, wait=KEY_READY_WAIT):
+    for attempt in range(1, tries + 1):
+        try:
+            return call()
+        except SystemExit as e:
+            if attempt == tries or not UNKNOWN_KEY.search(str(e)):
+                raise
+            time.sleep(wait)
+
+
+def delete_temp_key(key_id):
+    """Delete this run's key. A key that stays unknown expires within the
+    hour, and the next run deletes it by name, so a failure only logs."""
+    try:
+        until_key_known(lambda: garage("POST", "DeleteKey", query={"id": key_id}))
+    except SystemExit as e:
+        print(f"WARNING: temporary key not deleted ({e}); it expires within an hour")
+
+
+def temp_key(bucket_id, name):
     """A key for this run only, with full rights on one bucket. Consumer keys
     never hold owner rights. It expires in an hour if a run dies before
-    deleting it, and a key left by an earlier run is deleted first."""
+    deleting it, and a key left by an earlier run is deleted first. It is
+    returned once an S3 call with it succeeds."""
     for key in garage("GET", "ListKeys") or []:
         if key.get("name") == LIFECYCLE_KEY:
-            garage("POST", "DeleteKey", query={"id": key["id"]})
+            delete_temp_key(key["id"])
     expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
     key = garage(
         "POST",
@@ -417,17 +447,29 @@ def temp_key(bucket_id):
         {"name": LIFECYCLE_KEY, "expiration": expires.strftime("%Y-%m-%dT%H:%M:%SZ")},
     )
     try:
-        garage(
-            "POST",
-            "AllowBucketKey",
-            {
-                "bucketId": bucket_id,
-                "accessKeyId": key["accessKeyId"],
-                "permissions": {"read": True, "write": True, "owner": True},
-            },
+        until_key_known(
+            lambda: garage(
+                "POST",
+                "AllowBucketKey",
+                {
+                    "bucketId": bucket_id,
+                    "accessKeyId": key["accessKeyId"],
+                    "permissions": {"read": True, "write": True, "owner": True},
+                },
+            )
+        )
+        until_key_known(
+            lambda: s3(
+                "GET",
+                f"/{name}",
+                {"location": ""},
+                b"",
+                key["accessKeyId"],
+                key["secretAccessKey"],
+            )
         )
     except BaseException:
-        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+        delete_temp_key(key["accessKeyId"])
         raise
     return key
 
@@ -435,7 +477,7 @@ def temp_key(bucket_id):
 def ensure_rule(bucket_id, name, days, prefixes):
     """Set the bucket's lifecycle rule: the backstop that holds if garage-init
     stops."""
-    key = temp_key(bucket_id)
+    key = temp_key(bucket_id, name)
     try:
         body = lifecycle_xml(days, prefixes)
         md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
@@ -449,14 +491,14 @@ def ensure_rule(bucket_id, name, days, prefixes):
             {"Content-MD5": md5, "Content-Type": "application/xml"},
         )
     finally:
-        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+        delete_temp_key(key["accessKeyId"])
     print(
         f"bucket {name}: objects under {', '.join(prefixes)} expire after {days} days"
     )
 
 
 def sweep(bucket_id, name, days, prefixes, deadline):
-    key = temp_key(bucket_id)
+    key = temp_key(bucket_id, name)
     try:
         deleted, skipped, complete = expire_by_receipt(
             name,
@@ -467,7 +509,7 @@ def sweep(bucket_id, name, days, prefixes, deadline):
             deadline=deadline,
         )
     finally:
-        garage("POST", "DeleteKey", query={"id": key["accessKeyId"]})
+        delete_temp_key(key["accessKeyId"])
     more = "" if complete else "; stopped at the time budget, next run continues"
     print(
         f"bucket {name}: deleted {deleted} objects first received {days} days ago, "
