@@ -3,14 +3,14 @@ groups:
     rules:
       - alert: ContainerMemoryNearLimit
         expr: >-
-          max by (namespace, container) (max by (namespace, pod, container) (container_memory_working_set_bytes{job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",unit="byte"}) > 0)) > 0.9
+          max by (namespace, pod, container) (container_memory_working_set_bytes{job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",unit="byte"}) > 0) > 0.9
         for: 30m
         labels:
           severity: warning
         annotations:
           summary: 'Container working set exceeds 90% of its memory limit'
           action: 'Inspect pod memory usage and limits in the affected namespace.'
-          graph: 'max by (namespace, container) (max by (namespace, pod, container) (container_memory_working_set_bytes{namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }},job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }},job="kube-state-metrics",resource="memory",unit="byte"}) > 0))'
+          graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{namespace={{ printf "%q" $labels.namespace }},pod={{ printf "%q" $labels.pod }},container={{ printf "%q" $labels.container }},job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace={{ printf "%q" $labels.namespace }},pod={{ printf "%q" $labels.pod }},container={{ printf "%q" $labels.container }},job="kube-state-metrics",resource="memory",unit="byte"}) > 0)'
           threshold: '0.9'
           runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
       - alert: ContainerOOMKilled
