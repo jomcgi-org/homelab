@@ -4072,6 +4072,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.Round = round
 		st.InvariantBase = in.invariantBase
+		st.GatePathsDigest = gatePathsDigest(b.HumanGatePaths)
 		st.Fidelity = in.fidelity.observation()
 		st.Rounds = e.roundRecord(ctx, b, pr, in, &a, l) // Observe only (HOME-1519).
 		st.PendingResolutions = in.prior.PendingResolutions
@@ -4220,6 +4221,11 @@ func (e *Engine) notifyGate(ctx context.Context, b *Binding, l *slog.Logger, by 
 	l.WarnContext(ctx, "human gate", "held_by", by, "approvers", b.HumanApprovers)
 }
 
+func gatePathsDigest(paths []string) string {
+	data, _ := json.Marshal(paths) // A slice of strings always marshals.
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 // reconcileGate revalidates completed human gates and persists changes.
 // It returns the current check (nil on write failure) and whether to defer enqueue.
 func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (*github.CheckRun, bool) {
@@ -4272,8 +4278,9 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	// Recompute the path decision against current base policy before trusting a saved pass.
 	const policyWait = "Waiting for invariant policy"
 	comparison, err := e.prComparison(ctx, b, pr)
-	pathsChanged := false
-	if err == nil && st.InvariantBase != comparison.MergeBase {
+	digest := gatePathsDigest(b.HumanGatePaths)
+	refresh := err == nil && (st.InvariantBase != comparison.MergeBase || st.GatePathsDigest != digest)
+	if refresh {
 		base := comparison.MergeBase
 		var policy invariantPolicy
 		policy, err = loadInvariantPolicy(ctx, e.gh, b.repo(), base)
@@ -4290,11 +4297,11 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 				for _, p := range current.Paths {
 					if !slices.Contains(gate.Paths, p) {
 						gate.Paths = append(gate.Paths, p)
-						pathsChanged = true
 					}
 				}
 			}
 			st.InvariantBase = base
+			st.GatePathsDigest = digest
 		}
 	}
 	if err != nil {
@@ -4306,7 +4313,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	}
 	gate, recovery := e.recoveryGate(b, pr, gate)
 	priorNonce := gate.ApprovalNonce
-	changed := gate.observeLabels(labels, e.cfg.Now()) || recovery || recovered || carried || pathsChanged
+	changed := gate.observeLabels(labels, e.cfg.Now()) || recovery || recovered || carried || refresh
 	events, err := e.gh.PullRequestLabelEvents(ctx, b.repo(), pr.Number)
 	if err != nil {
 		e.ghError(ctx, e.prLog(b, pr), b, "label_events", err)
@@ -4343,6 +4350,9 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		history := strings.Contains(run.Summary, labelHistoryMarker) || run.Title == policyWait
 		if !recovered && !history && (!recovery || run.Conclusion == ConclusionSuccess) &&
 			!(len(st.Blocking) > 0 && run.Conclusion != ConclusionFailure) {
+			if refresh {
+				return e.gateCheck(ctx, b, pr, run, st, run.Conclusion, run.Title, "The reviewer rechecked the gated paths.", nil, e.prLog(b, pr)), true
+			}
 			return run, len(st.Blocking) > 0
 		}
 		title, why := "Hold history checked", "The complete label history contains no human hold."

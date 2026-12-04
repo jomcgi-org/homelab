@@ -2843,6 +2843,9 @@ func TestStoredFindingsSurviveTheCheckRun(t *testing.T) {
 	st.TaskID = "" // Assert the finding payload independently of its source.
 	failIf(t, st.InvariantBase == "", "stored state has no invariant base")
 	st.InvariantBase = ""
+	wantDigest := gatePathsDigest(h.cfg.Bindings[0].HumanGatePaths)
+	failIf(t, st.GatePathsDigest != wantDigest, "stored gate paths digest = %q, want %q", st.GatePathsDigest, wantDigest)
+	st.GatePathsDigest = ""
 	failIf(t, st.Basis == "", "stored state has no review basis")
 	st.Basis = ""
 	// rounds_test.go covers the observe-only round record (HOME-1519).
@@ -5906,5 +5909,35 @@ func TestRecoveryRestoresVerifiedModelBlocker(t *testing.T) {
 		return f.ID == "projects/factory/connector/specs/work_item_writer.tla:check-work_item_writer"
 	}) {
 		t.Fatal(second.Summary)
+	}
+}
+
+func TestCompletedPassCachesGatePathConfiguration(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	h.gh.prs[7].Author = "jomcgi-factory[bot]"
+	e, ctx, _ := h.start()
+	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+	eventually(t, "completed review", func() bool {
+		return h.gh.check(shaA).Conclusion == ConclusionSuccess && testutil.ToFloat64(h.m.InFlight) == 0
+	})
+	files := "GET /repos/" + testRepo + "/pulls/7/files"
+	h.gh.failWith(files, 502)
+	e.Tick(ctx)
+	if c := h.gh.check(shaA); c.Conclusion != ConclusionSuccess {
+		t.Fatalf("unchanged configuration lost its pass: %+v", c)
+	}
+	h.gh.failWith(files, 0)
+	e.cfg.Bindings[0].HumanGatePaths = []string{"projects/factory/x.go"}
+	e.Tick(ctx)
+	c := h.gh.check(shaA)
+	st, _ := LoadState(c.Text)
+	if c.Conclusion != ConclusionFailure || c.Title != "Waiting for a human review" || st.Gate == nil || !slices.Contains(st.Gate.Paths, "projects/factory/x.go") {
+		t.Fatalf("changed configuration did not require head approval: %+v, gate %+v", c, st.Gate)
+	}
+	h.gh.review(7, "jomcgi", "APPROVED", shaA, "")
+	e.Tick(ctx)
+	if c := h.gh.check(shaA); c.Conclusion != ConclusionSuccess {
+		t.Fatalf("head approval did not clear the gate: %+v", c)
 	}
 }
