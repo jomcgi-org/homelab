@@ -805,11 +805,17 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			// the pass, and review the head again until a review runs. Its
 			// State keeps the decisions, so every poll retries.
 			if run.Conclusion == ConclusionSuccess {
+				title := "Joe's decision changed"
+				summary := "A decision of Joe's that this review relied on was edited or deleted. A new review of this head is required before it can pass."
+				if st, ok := LoadState(run.Text); ok && st.Semgrep != nil && !st.Semgrep.Verified {
+					title = "Semgrep evidence unavailable"
+					summary = "This head passed before the reviewer verified its Semgrep evidence. It needs a fresh review."
+				}
 				updated, err := e.updateReviewVerdict(ctx, b, run.ID, github.CheckRunWrite{
 					Status: "completed", Conclusion: ConclusionFailure,
 					Output: &github.CheckRunOutput{
-						Title:   "Joe's decision changed",
-						Summary: "A decision of Joe's that this review relied on was edited or deleted. A new review of this head is required before it can pass.",
+						Title:   title,
+						Summary: summary,
 						Text:    run.Text,
 					},
 				})
@@ -3156,7 +3162,11 @@ func (e *Engine) decisionsChanged(ctx context.Context, b *Binding, pr github.Pul
 	}
 	st, ok := LoadState(run.Text)
 	failed := run.Conclusion == ConclusionFailure && len(st.Blocking) > 0 && run.Title != "No review report"
-	if ok && st.DeferOrdinaryMedium && (len(st.DeferredMedium) > 0 || st.Semgrep != nil && !st.Semgrep.Verified) && (run.Conclusion == ConclusionSuccess || run.Title == "Joe's decision changed") {
+	// An older reviewer could pass while its required scan was unverified.
+	if ok && st.DeferOrdinaryMedium && st.Semgrep != nil && !st.Semgrep.Verified && (run.Conclusion == ConclusionSuccess || run.Title == "Semgrep evidence unavailable") {
+		return true, 0, false
+	}
+	if ok && st.DeferOrdinaryMedium && len(st.DeferredMedium) > 0 && (run.Conclusion == ConclusionSuccess || run.Title == "Joe's decision changed") {
 		authorized, err := e.mediumPolicyAuthorized(ctx, b)
 		if err != nil {
 			return false, 0, true
@@ -4035,7 +4045,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			// Save the agent assessment before adding the service finding.
 			// An agent finding with the same ID keeps its identity and severity.
 			st.Semgrep = in.semgrep.stamp()
-			enforceSemgrep(&a, in.semgrep, &st)
+			enforceSemgrep(&a, in.semgrep)
 		}
 		a.Conclusion = ConclusionSuccess
 		if len(a.Blocking) > 0 || a.Incomplete {

@@ -165,11 +165,12 @@ func TestMediumFollowup(t *testing.T) {
 		f.Defer = false
 		a := AssessDecided(&Report{Findings: []Finding{f}}, nil, Decisions{deferOrdinaryMedium: true})
 		wantDeferred := f.ID == "read.go:missing-test" || f.Verdict == goalUnclear || f.Kind == KindHold
-		for round := 0; round < 2; round++ {
-			if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
-				t.Fatalf("%s round %d: %v", f.ID, round, a)
-			}
-			a.AtCap()
+		if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
+			t.Fatalf("%s before cap: %v", f.ID, a)
+		}
+		a.AtCap()
+		if a.Conclusion != ConclusionSuccess || len(a.Deferred) != 1 {
+			t.Fatalf("%s at cap: %v", f.ID, a)
 		}
 	}
 }

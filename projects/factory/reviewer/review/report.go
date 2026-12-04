@@ -896,7 +896,7 @@ const (
 func (a *Assessment) AtCap() {
 	var keep []Blocked
 	for _, b := range a.Blocking {
-		if isGate(b.Finding) || protectedMedium(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
+		if isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
 			keep = append(keep, b)
 			continue
 		}

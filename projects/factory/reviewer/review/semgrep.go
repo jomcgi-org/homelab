@@ -152,24 +152,15 @@ func (e *Engine) semgrepChanged(ctx context.Context, b *Binding, pr github.PullR
 // enforceSemgrep runs after assessment so an agent cannot waive the service
 // finding with a fixed/justified entry or a lower severity. The caller saves
 // agent findings first, so a colliding ID cannot replace or erase one.
-func enforceSemgrep(a *Assessment, evidence *SemgrepEvidence, st *State) {
+func enforceSemgrep(a *Assessment, evidence *SemgrepEvidence) {
 	if evidence == nil || evidence.Unavailable == "" {
 		return
 	}
-	f := Finding{
+	a.Blocking = append(a.Blocking, Blocked{Finding: Finding{
 		ID: semgrepUnverified, Severity: SeverityMedium, Kind: KindHold,
 		Title:  "Semgrep evidence for this head is unverified",
 		Detail: evidence.Unavailable + ". A completed Semgrep scan and readable comments are required; the service reviews this head again when the evidence changes.",
-	}
-	if st.DeferOrdinaryMedium {
-		f.Defer = true
-		if !slices.ContainsFunc(st.Deferred, func(d github.DeferredFinding) bool { return d.ID == f.ID }) {
-			a.Deferred = append(a.Deferred, f)
-			st.Deferred = append(st.Deferred, github.DeferredFinding{ID: f.ID, Title: f.Title, Detail: f.Detail})
-		}
-		return
-	}
-	a.Blocking = append(a.Blocking, Blocked{Finding: f})
+	}})
 	sortBlocked(a.Blocking)
 }
 
@@ -184,7 +175,7 @@ func writeSemgrep(b *strings.Builder, sha string, s *SemgrepEvidence) {
 		"Explain fixed findings and false positives in your summary, citing code. Outdated comments still need that assessment. " +
 		"Return semgrep_decisions, one object per listed comment in the same order with comment_id, reason (false positive, acceptable risk, fixed, or open) and a note citing evidence. Copy comment_id from its comment header. Do not return finding IDs in this array. Do not use the service-owned ID semgrep:unverified.\n\n")
 	if s.Unavailable != "" {
-		fmt.Fprintf(b, "The service will add a medium semgrep:unverified: %s.\n\n", s.Unavailable)
+		fmt.Fprintf(b, "The service will add a blocking medium semgrep:unverified: %s.\n\n", s.Unavailable)
 	}
 	fmt.Fprintf(b, "%d Semgrep comments included, at most %d characters each; %d matching comments left out.\n\n", len(s.Comments), maxSemgrepComment, s.Omitted)
 	if s.Truncated > 0 {

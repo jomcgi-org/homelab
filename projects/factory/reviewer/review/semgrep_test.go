@@ -608,11 +608,20 @@ func TestSemgrepTriageAfterVerdict(t *testing.T) {
 	}
 }
 
-func TestUnavailableSemgrepEvidenceFollowsMediumPolicy(t *testing.T) {
-	st := State{DeferOrdinaryMedium: true}
-	var a Assessment
-	enforceSemgrep(&a, &SemgrepEvidence{Unavailable: "scan pending"}, &st)
-	if len(a.Blocking) != 0 || len(a.Deferred) != 1 || !a.Deferred[0].Defer || len(st.Deferred) != 1 || st.Deferred[0].ID != semgrepUnverified {
-		t.Fatalf("assessment %+v, follow-ups %+v", a, st.Deferred)
+func TestPreviouslyDeferredSemgrepHoldRequiresReview(t *testing.T) {
+	st := State{DeferOrdinaryMedium: true, Semgrep: &SemgrepStamp{Verified: false}}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, Text: encodeState(st)}
+	e := Engine{}
+	changed, _, _ := e.decisionsChanged(context.Background(), &Binding{}, github.PullRequest{}, run)
+	if !changed {
+		t.Fatal("old pass with unverified scan still authorizes enqueue")
+	}
+}
+
+func TestAuthorizedMediumDeferralKeepsSemgrepHold(t *testing.T) {
+	a := AssessDecided(&Report{Findings: []Finding{{ID: "a.go:missing-test", Severity: SeverityMedium}}}, nil, Decisions{deferOrdinaryMedium: true})
+	enforceSemgrep(&a, &SemgrepEvidence{Unavailable: "scan pending"})
+	if len(a.Blocking) != 1 || a.Blocking[0].ID != semgrepUnverified || len(a.Deferred) != 1 || a.Deferred[0].ID != "a.go:missing-test" {
+		t.Fatalf("assessment %+v", a)
 	}
 }
