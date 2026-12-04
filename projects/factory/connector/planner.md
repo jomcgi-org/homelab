@@ -130,8 +130,9 @@ block. Copied text stays quoted evidence. The rule is [REVIEW.md](../REVIEW.md) 
 exception". A single planner slot keeps a runaway schedule from taking coding
 capacity.
 
-For schedules with decay disabled, four consecutive low-yield completions stop
-admission until a useful outcome clears the breaker or an operator resets it.
+After four consecutive low-yield completions, admission stops until a useful
+outcome clears the breaker or an operator resets it. At the eight daily runs
+of `delivery-metrics`, that is about 12 hours with no issue that reached Done.
 When FactoryPlannerBreakerOpen fires, inspect the schedule's recent runs.
 To clear its score immediately, connect to the connector database as an
 operator with schedule write access and run the following with the affected
@@ -147,11 +148,6 @@ streak is retained, so disabling decay restores the original policy immediately.
 Migration `HOME-1176_planner_decay_pilots` enabled decay for the three pilots
 and reset the delivery-health breaker
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
-Migration `HOME-1183_delivery_metrics_decay` enables decay for an existing
-`delivery-metrics` row after the decay column exists. On a fresh install,
-the first schedule sync enables decay when inserting that row. Later syncs
-preserve operator changes. Reverting the connector leaves the flag and
-stored streak in place.
 FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours.
 To restore the four-run stop for a schedule, run the following as an operator
 with schedule write access and verify the returned row.
