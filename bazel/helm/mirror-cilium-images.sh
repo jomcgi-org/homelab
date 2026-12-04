@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+on_main=$1
+base_ref=$2
+cilium_dir=projects/home-cluster/platform/cilium
+bazel build @multitool//tools/{crane,helm} --config=ci
+# The build above updates bazel-bin. A separate bazel info tries to resolve
+# the unavailable buildbuddy_toolchain on workflow runners.
+tools_dir=bazel-bin/external
+crane=$(find -L "$tools_dir" -name crane -type f -perm /111 -print -quit)
+helm=$(find -L "$tools_dir" -name helm -type f -perm /111 -print -quit)
+chart_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$cilium_dir/chart-mirror.json")
+"$cilium_dir/check-images.sh" "oci://ghcr.io/jomcgi/homelab/upstream-charts/cilium" "$helm" "$chart_version"
+while IFS= read -r source; do
+	[[ "$source" =~ ^quay\.io/cilium/[a-z0-9-]+:[^@]+@sha256:[a-f0-9]{64}$ ]] || exit 1
+	digest=${source##*@}
+	mirror="ghcr.io/jomcgi/homelab/upstream-images/${source#quay.io/}"
+	tag=${mirror%@*}
+	if [ "$on_main" = true ]; then
+		if [ "$("$crane" digest "$tag" 2>/dev/null)" != "$digest" ]; then
+			"$crane" copy "$source" "$tag"
+		fi
+		test "$("$crane" digest "$tag")" = "$digest"
+	elif ! git diff --quiet "$base_ref" HEAD -- "$cilium_dir/images.lock"; then
+		test "$("$crane" digest "${source%@*}")" = "$digest"
+	else
+		test "$("$crane" digest "$tag")" = "$digest"
+	fi
+done <"$cilium_dir/images.lock"
