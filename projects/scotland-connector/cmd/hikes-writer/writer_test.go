@@ -196,6 +196,11 @@ func TestPublishedHillIndex(t *testing.T) {
 		t.Fatalf("disabled: %+v, %v", disabled, err)
 	}
 	t.Setenv("HIKES_HILLS_ENABLED", "true")
+	standalone := strings.Replace(html, `</dl><h2>Summits Climbed</h2><dl class="box1"><dt>Munro`, `<dt>Munros`, 1)
+	_, legacy, err := page(strings.NewReader(standalone), nil, 3)
+	if err != nil || legacy.SummitNames == nil || !slices.Equal(*legacy.SummitNames, []string{"Ben Nevis"}) {
+		t.Fatalf("standalone summit list: %v, error %v", legacy.SummitNames, err)
+	}
 	_, w, err := page(strings.NewReader(html), nil, 3)
 	if err != nil {
 		t.Fatal(err)
