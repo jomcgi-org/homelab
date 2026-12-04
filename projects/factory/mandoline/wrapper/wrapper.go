@@ -74,7 +74,7 @@ func (w Wrapper) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	rec := record{
 		TS: start.UTC().Format(time.RFC3339), MandolineVersion: w.Version, ActorRole: w.Role,
 		Mode: map[bool]string{true: "ro", false: "rw"}[w.ReadOnly], Subcommand: inv.subcommand,
-		FlagNames: inv.flagNames, TargetExt: inv.targetExt,
+		FlagNames: inv.flagNames, TargetExt: inv.targetExt, Scoped: inv.scoped,
 	}
 	defer func() {
 		rec.DurationMS = w.now().Sub(start).Milliseconds()

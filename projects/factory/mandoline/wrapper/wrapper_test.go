@@ -460,7 +460,7 @@ func TestPostsEnumEventToTheBroker(t *testing.T) {
 		if err := dec.Decode(&event); err != nil || event.Validate() != nil {
 			t.Fatalf("%s: bad event %s: %v", header, g.body, err)
 		}
-		want := telemetry.Event{Role: "reviewer", Subcommand: "find", Outcome: "empty_result", Lang: "go", DurationMS: event.DurationMS, StdoutBytes: event.StdoutBytes, EmptyResult: true}
+		want := telemetry.Event{Role: "reviewer", Subcommand: "find", Outcome: "empty_result", Lang: "go", DurationMS: event.DurationMS, StdoutBytes: event.StdoutBytes, EmptyResult: true, Scoped: true}
 		if event != want {
 			t.Fatalf("%s: event %+v", header, event)
 		}
@@ -527,6 +527,27 @@ func TestLangFlagSetsTheTargetLanguage(t *testing.T) {
 	for want, args := range cases {
 		if got := parseArgs(args).targetExt; got != want {
 			t.Errorf("%v: got %q, want %q", args, got, want)
+		}
+	}
+}
+
+func TestScopedDetection(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"bare find", []string{"find", "Foo"}, false},
+		{"workspace root", []string{"find", "Foo", "-C", "/data/workspace"}, false},
+		{"dot root", []string{"find", "Foo", "-C", "."}, false},
+		{"lang flag", []string{"find", "Foo", "--lang", "go"}, true},
+		{"include flag", []string{"find", "Foo", "--include", "projects/factory/**"}, true},
+		{"subdir root", []string{"find", "Foo", "-C", "projects/factory"}, true},
+		{"file target", []string{"outline", "a.go"}, true},
+	}
+	for _, c := range cases {
+		if got := parseArgs(c.args).scoped; got != c.want {
+			t.Errorf("%s (%v): got %v, want %v", c.name, c.args, got, c.want)
 		}
 	}
 }

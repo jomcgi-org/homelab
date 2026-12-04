@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -31,6 +32,8 @@ type Metrics struct {
 	StdoutBytes  *prometheus.HistogramVec
 	EmptyResults *prometheus.CounterVec
 	Warnings     *prometheus.CounterVec
+	ActiveActors *prometheus.CounterVec
+	ScopedCalls  *prometheus.CounterVec
 	Rejected     *prometheus.CounterVec
 }
 
@@ -54,6 +57,12 @@ func NewMetrics() *Metrics {
 		}, []string{"role", "subcommand", "lang"}),
 		Warnings: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_mandoline_warnings_total", Help: "Mandoline calls that logged a WARN line, whatever their outcome.",
+		}, []string{"role", "subcommand"}),
+		ActiveActors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_mandoline_active_actors_total", Help: "Distinct verified actor sessions that made at least one Mandoline call.",
+		}, []string{"role"}),
+		ScopedCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_mandoline_scoped_calls_total", Help: "Mandoline calls narrowed with a file target, --lang, --include, or a subdirectory -C.",
 		}, []string{"role", "subcommand"}),
 		Rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_mandoline_telemetry_rejected_total", Help: "Rejected Mandoline telemetry posts by reason.",
@@ -98,7 +107,50 @@ func RoleOf(coding, review []string) func(string) string {
 }
 
 func (m *Metrics) Register(r prometheus.Registerer) {
-	r.MustRegister(m.Calls, m.Duration, m.StdoutBytes, m.EmptyResults, m.Warnings, m.Rejected)
+	r.MustRegister(m.Calls, m.Duration, m.StdoutBytes, m.EmptyResults, m.Warnings, m.ActiveActors, m.ScopedCalls, m.Rejected)
+}
+
+const (
+	maxTrackedActors = 4096
+	actorSeenTTL     = 24 * time.Hour
+)
+
+type actorKey struct {
+	atespace, actor string
+}
+
+type seenActors struct {
+	mu    sync.Mutex
+	items map[actorKey]time.Time
+}
+
+// mark records (atespace, actor) and reports whether it is newly active
+// within actorSeenTTL. Bounded so high session churn cannot grow memory.
+func (s *seenActors) mark(atespace, actor string, now time.Time) bool {
+	if actor == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.items == nil {
+		s.items = make(map[actorKey]time.Time)
+	}
+	key := actorKey{atespace: atespace, actor: actor}
+	if exp, ok := s.items[key]; ok && now.Before(exp) {
+		return false
+	}
+	if len(s.items) >= maxTrackedActors {
+		for k, exp := range s.items {
+			if !now.Before(exp) {
+				delete(s.items, k)
+			}
+		}
+		if len(s.items) >= maxTrackedActors {
+			clear(s.items)
+		}
+	}
+	s.items[key] = now.Add(actorSeenTTL)
+	return true
 }
 
 // Handler serves POST telemetry.Path. It answers 204 for a counted event.
@@ -106,6 +158,7 @@ func (m *Metrics) Register(r prometheus.Registerer) {
 // "", the event's own role, already checked against the enum, stays.
 func Handler(verifier Verifier, m *Metrics, roleOf func(atespace string) string) http.Handler {
 	active := make(chan struct{}, 32)
+	var seen seenActors
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reject := func(status int, reason string) {
 			m.Rejected.WithLabelValues(reason).Inc()
@@ -160,6 +213,12 @@ func Handler(verifier Verifier, m *Metrics, roleOf func(atespace string) string)
 			e.Outcome, e.Warning = "ok", true
 		}
 		m.Calls.WithLabelValues(e.Role, e.Subcommand, e.Outcome, e.Lang).Inc()
+		if seen.mark(id.Atespace, id.ActorName, time.Now()) {
+			m.ActiveActors.WithLabelValues(e.Role).Inc()
+		}
+		if e.Scoped || (e.Lang != "none" && e.Lang != "") {
+			m.ScopedCalls.WithLabelValues(e.Role, e.Subcommand).Inc()
+		}
 		if e.Warning {
 			m.Warnings.WithLabelValues(e.Role, e.Subcommand).Inc()
 		}

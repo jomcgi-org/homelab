@@ -78,6 +78,7 @@ type invocation struct {
 	projectRoot string   // the -C value, or ""
 	targetExt   string
 	langExt     string // from --lang; wins over file extensions
+	scoped      bool   // true when narrowed via file, --lang, --include, or subdirectory -C
 	quiet       bool
 }
 
@@ -121,10 +122,12 @@ func parseArgs(args []string) invocation {
 		if i+1 < len(args) {
 			i++
 			inv.note(name, args[i])
-			if ext, ok := extOf(args[i]); ok {
-				inv.setExt(ext)
-			} else if strings.Contains(args[i], "/") {
-				sawOther = true
+			if name != "-C" && name != "--project-root" {
+				if ext, ok := extOf(args[i]); ok {
+					inv.setExt(ext)
+				} else if strings.Contains(args[i], "/") {
+					sawOther = true
+				}
 			}
 		}
 	}
@@ -156,6 +159,9 @@ func parseArgs(args []string) invocation {
 	if inv.langExt != "" {
 		inv.targetExt = inv.langExt
 	}
+	if inv.targetExt != "none" || flags["--include"] || isSubdirScope(inv.projectRoot) {
+		inv.scoped = true
+	}
 	inv.flagNames = make([]string, 0, len(flags))
 	for name := range flags {
 		inv.flagNames = append(inv.flagNames, name)
@@ -185,6 +191,17 @@ func (inv *invocation) setExt(ext string) {
 	if inv.targetExt == "none" {
 		inv.targetExt = ext
 	}
+}
+
+// isSubdirScope reports a -C / --project-root value that narrows analysis
+// below the workspace root.
+func isSubdirScope(root string) bool {
+	cleaned := filepath.Clean(strings.TrimSpace(root))
+	switch cleaned {
+	case "", ".", "/", "/data/workspace", "/data/workspace/homelab", "/data/workspace/pr":
+		return false
+	}
+	return true
 }
 
 func extOf(arg string) (string, bool) {
