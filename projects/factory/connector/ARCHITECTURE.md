@@ -411,7 +411,7 @@ concurrency slot remain occupied, including an unsent continuation whose
 previous session is uncertain. The liveness lease settles a held turn by
 deleting its session with force; an operator's attestation outranks it.
 
-The connector attests a hold itself when every session it covers is deleted, or, for a lifecycle hold, idle with no quiescence claim; otherwise `FactoryRecoveryHoldUnattested` pages ([model and rules](specs/README.md#recovery_holdtla), HOME-1557).
+The connector attests a hold itself once kagent reports every session it covers deleted, and asks kagent to delete a lifecycle hold's idle sessions; otherwise `FactoryRecoveryHoldUnattested` pages ([model and rules](specs/README.md#recovery_holdtla), HOME-1557).
 
 To attest by hand, inspect the hold for the caller, target, historical attempts, fingerprint and
 earliest confirmation time. Before confirming, fence every possible copy,

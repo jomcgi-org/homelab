@@ -207,13 +207,17 @@ func (s *Store) InvalidateRecovery(ctx context.Context, tx *sql.Tx, targetID int
 	return err
 }
 
-// PendingRecoveries counts holds that wait for an attestation and the age
-// of the oldest, for the FactoryRecoveryHoldUnattested alert (HOME-1557).
+// PendingRecoveries counts holds that wait for an attestation on an open
+// target attempt, and the age of the oldest, for the
+// FactoryRecoveryHoldUnattested alert (HOME-1557). A hold whose target
+// closed by another path is never visited again, so it does not count.
 // created_at is the database's clock, so the age uses it too.
 func (s *Store) PendingRecoveries(ctx context.Context) (count int, oldestSeconds float64, err error) {
 	err = s.DB.QueryRowContext(ctx, `SELECT count(*),
-		coalesce(greatest(0, extract(epoch FROM (now() - min(created_at)))), 0)
-		FROM recovery_hold WHERE state = 'pending'`).Scan(&count, &oldestSeconds)
+		coalesce(greatest(0, extract(epoch FROM (now() - min(h.created_at)))), 0)
+		FROM recovery_hold h JOIN delivery_attempt a ON a.id = h.target_attempt_id
+		WHERE h.state = 'pending' AND a.state IN ($1, $2, $3)`,
+		AttemptSending, AttemptAmbiguous, AttemptAccepted).Scan(&count, &oldestSeconds)
 	return
 }
 

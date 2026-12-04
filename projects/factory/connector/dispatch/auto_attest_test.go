@@ -89,17 +89,24 @@ func TestAutoAttestRetriesADeletedSession(t *testing.T) {
 	}
 }
 
-func TestAutoAttestRetriesAnIdleSessionWithoutAClaim(t *testing.T) {
+// An idle session is not proof (a crashed actor hidden by a revert may
+// still run): the connector asks kagent to delete it and attests only after
+// kagent reports it deleted.
+func TestAutoAttestDeletesAnIdleSessionThenRetries(t *testing.T) {
 	claims := &fakeClaims{}
 	v := newAutoAttestEnv(t, claims)
 	a, h := v.lifecycleHold()
 	v.kg.finish(a.TaskID, kagent.StateCompleted, "done", nil)
 	s := v.kg.sessions[a.ContextID]
 	s.State, s.Operation = kagent.RuntimeReady, kagent.OperationNone
+	v.tickReconciliation(1, v.cfg.DispatchWindow)
+	if got := v.attested(h.ID); got.State != "pending" || len(v.kg.Deleted()) != 1 || v.kg.Deleted()[0] != a.ContextID || v.attestOutcome("delete_requested") != 1 {
+		t.Fatalf("idle session not deleted first: %+v deleted=%v", got, v.kg.Deleted())
+	}
 	v.tickReconciliation(3, v.cfg.DispatchWindow)
 	got := v.attested(h.ID)
-	if got.State != "consumed" || got.By != "connector:auto-attest" || !strings.Contains(got.Evidence, "no quiescence claim") || claims.reads == 0 {
-		t.Fatalf("idle session not auto-attested: %+v reads=%d", got, claims.reads)
+	if got.State != "consumed" || got.By != "connector:auto-attest" || !strings.Contains(got.Evidence, "not found (deleted)") || claims.reads == 0 {
+		t.Fatalf("deleted session not auto-attested: %+v reads=%d", got, claims.reads)
 	}
 	if v.latest(1).ContextID == a.ContextID {
 		t.Fatal("retry reused the fenced session")
@@ -131,6 +138,15 @@ func TestAutoAttestNeverReleasesUnprovenHolds(t *testing.T) {
 			v.kg.finish(a.TaskID, kagent.StateCompleted, "done", nil)
 			v.kg.crash(a.ContextID)
 		},
+		// A refused delete leaves the actor unproven, as a partitioned one is.
+		"delete refused": func(v *env, c *fakeClaims, a *store.Attempt) {
+			v.kg.finish(a.TaskID, kagent.StateCompleted, "done", nil)
+			s := v.kg.sessions[a.ContextID]
+			s.State, s.Operation = kagent.RuntimeReady, kagent.OperationNone
+			for range 20 {
+				v.kg.deleteErr = append(v.kg.deleteErr, errors.New("rpc error: code = Unavailable desc = no atelet"))
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			claims := &fakeClaims{}
@@ -141,8 +157,8 @@ func TestAutoAttestNeverReleasesUnprovenHolds(t *testing.T) {
 			if got := v.attested(h.ID); got.State != "pending" || len(v.kg.Sends()) != 1 {
 				t.Fatalf("unproven hold released: %+v sends=%d", got, len(v.kg.Sends()))
 			}
-			if v.attestOutcome("gave_up") != 1 || v.attestOutcome("unproven")+v.attestOutcome("error") != 2 || v.attestOutcome("attested") != 0 {
-				t.Fatalf("tries not capped: unproven=%v error=%v gave_up=%v", v.attestOutcome("unproven"), v.attestOutcome("error"), v.attestOutcome("gave_up"))
+			if v.attestOutcome("gave_up") != 1 || v.attestOutcome("unproven") < 2 || v.attestOutcome("attested") != 0 {
+				t.Fatalf("tries not capped: unproven=%v gave_up=%v", v.attestOutcome("unproven"), v.attestOutcome("gave_up"))
 			}
 		})
 	}
@@ -156,7 +172,7 @@ func TestAutoAttestNeedsDeletionForAMissingTask(t *testing.T) {
 	s.State, s.Operation = kagent.RuntimeReady, kagent.OperationNone
 	v.tickReconciliation(4, v.cfg.DispatchWindow)
 	h := v.currentRecovery()
-	if h.Reason != "accepted task missing" || h.State != "pending" || len(v.kg.Sends()) != 1 {
+	if h.Reason != "accepted task missing" || h.State != "pending" || len(v.kg.Sends()) != 1 || len(v.kg.Deleted()) != 0 {
 		t.Fatalf("missing task released on an idle session: %+v", h)
 	}
 	v.e.Release()

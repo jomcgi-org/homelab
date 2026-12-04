@@ -215,55 +215,63 @@ The Go test `TestRefusedContinuationAfterRevertFails`
 
 Automatic fencing attestation of recovery holds (HOME-1557). On 2026-12-04
 operators attested 11 holds by hand with `connector recovery
-confirm-fenced`. Each time they read the same evidence: the session was
-deleted, or it had only terminal tasks and no quiescence claim. The
-connector now reads that evidence itself
+confirm-fenced`. The connector now checks the evidence itself
 ([auto_attest.go](../dispatch/auto_attest.go)).
 
 ```
-            window elapses           every execution proven?
-  pending ─────────────────▶ check ─────────────yes────────────▶ released
-     ▲                         │ no (tries < Tries)
-     └─────────────────────────┘
-                               │ no (tries = Tries)
+            window elapses        every session deleted?
+  pending ─────────────────▶ check ──────────yes─────────▶ released
+     ▲                         │ lifecycle hold, sessions look idle, no claim
+     │                         ├──▶ DeleteSession ─▶ next check
+     └─────────────────────────┘ otherwise: tries + 1
+                               │ tries = Tries
                                ▼
                            surfaced ── person fences, OperatorAttest ─▶ released
 ```
 
-An execution is proven when its session is deleted, or, for a lifecycle
-hold only, when it is idle and a fresh claim read shows no claim. A missing
-task can run unseen (`hidden`), so for a missing-task hold an idle-looking
-session proves nothing. A caller-ownership hold always needs a person, because its
-attestation also adopts the caller identity. Each hold gets
+Only deletion proves a hold fenced: kagent refuses even a forced delete
+while a quiescence claim holds, and Substrate deletes an actor through its
+node's atelet. A session that reads idle is not proof, because a crashed
+actor that a revert or a synthetic status hides may still run (`ghost`).
+For a lifecycle hold whose sessions look idle with no fresh claim, the
+connector asks kagent for a normal delete. A missing task can run unseen
+(`hidden`), so the connector never deletes a missing-task hold's session;
+the liveness lease owns it. A caller-ownership hold always needs a person,
+because its attestation also adopts the caller identity. Each hold gets
 `recoveryAutoAttest.tries` checks, `interval` apart, after its dispatch
-window. The attestation records `connector:auto-attest` and the evidence.
+window, then a check every 6 intervals. The attestation records
+`connector:auto-attest` and the evidence. Deletion after NodeGone cleanup
+can lack a kill acknowledgment; the liveness lease accepts the same gap
+(HOME-141).
 
 ### Properties
 
 | Property | Plain English |
 |---|---|
-| `NoUnfencedRelease` | A released hold has no execution that runs, runs unseen, holds a quiescence claim or can still start in its dispatch window. |
-| `FencedResolves` | Within `Tries` connector passes, a fenced hold is released or surfaced to a person. Each pass runs every tick (weak fairness), so the bound is a bound on time. |
+| `NoUnfencedRelease` | A released hold has no execution that runs, runs unseen, holds a quiescence claim, is still being deleted or can still start in its dispatch window. |
+| `FencedResolves` | Within `Tries` connector passes, a fenced hold is released, gets a delete request or is surfaced to a person. Each pass runs every tick (weak fairness), so the bound is a bound on time. |
 
 ### Broken protocols
 
 | Config | Protocol | Fails |
 |---|---|---|
 | `recovery_hold_bug_no_auto_attest.cfg` | Only an operator releases a hold, as before HOME-1557. | `FencedResolves` |
-| `recovery_hold_bug_attest_without_claim.cfg` | The check skips the quiescence claim read. | `NoUnfencedRelease` |
-| `recovery_hold_bug_attest_missing_task.cfg` | An idle-looking session releases a missing-task hold. | `NoUnfencedRelease` |
+| `recovery_hold_bug_attest_idle.cfg` | An idle-looking lifecycle session releases the hold, as the first draft of HOME-1557 did. | `NoUnfencedRelease` |
+| `recovery_hold_bug_attest_deleting.cfg` | kagent's DELETING answer to the delete request counts as proof. | `NoUnfencedRelease` |
 
 ### Results
 
 On 2026-12-04, TLC 1.7.4 checked the CI bound (two holds, two executions
-each, two tries) in 1 s: 24,753 distinct states, no error. Each broken
+each, two tries) in 1 s: 48,516 distinct states, no error. Each broken
 config and the witness fail in under 1 s.
 
 The Go tests in [auto_attest_test.go](../dispatch/auto_attest_test.go) run
-each broken trace on the real engine and store: a held claim or a running
-task never releases (`TestAutoAttestNeverReleasesUnprovenHolds`), an idle
-session never releases a missing-task hold
-(`TestAutoAttestNeedsDeletionForAMissingTask`), and without the config a
+the same cases on the real engine and store. An idle session is deleted
+before the hold is released (`TestAutoAttestDeletesAnIdleSessionThenRetries`).
+A held claim, a running task, a crash, a session still deleting or a refused
+delete never releases (`TestAutoAttestNeverReleasesUnprovenHolds`). A
+missing-task hold waits for deletion by another path
+(`TestAutoAttestNeedsDeletionForAMissingTask`). Without the config, a
 deleted session waits for an operator (`TestNoAutoAttestLeavesHoldsToOperators`).
 
 ## Running
