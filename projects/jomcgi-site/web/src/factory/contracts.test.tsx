@@ -168,3 +168,14 @@ it("never interprets tool input, output or diffs as HTML or Markdown", async () 
     container.querySelectorAll("script, a[href='https://example.invalid']"),
   ).toHaveLength(0);
 });
+
+it("converts the seven-day merge count to PRs per day", async () => {
+  const snapshot = await fixtureSnapshot();
+  snapshot.story!.stats.sevenDayMerges = {
+    label: "Merged in seven days",
+    value: 14,
+    unit: "issues",
+  };
+  render(<Pages path="/factory/metrics" snapshot={snapshot} />);
+  expect(screen.getByText("2 PRs/day")).toBeTruthy();
+});

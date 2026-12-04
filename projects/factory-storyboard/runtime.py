@@ -16,6 +16,7 @@ from connector_source import (
     pull_requests,
     reviews,
     reviews_view_ready,
+    revert_column_ready,
     session_messages,
 )
 from delivery_stats import delivery_statistics
@@ -86,6 +87,7 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
             "migration has not applied; this cycle published nothing"
         )
         return None
+    revert_ready = revert_column_ready(cursor)
     review_ready = reviews_view_ready(cursor)
     if not review_ready:
         LOG.warning(
@@ -108,7 +110,7 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
             {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
         ):
             continue
-        row = delivery(cursor, key, item["id"])
+        row = delivery(cursor, key, item["id"], revert_ready)
         if not row:
             continue
         if row["issue_key"] != item["identifier"]:

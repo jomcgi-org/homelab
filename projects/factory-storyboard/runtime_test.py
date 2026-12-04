@@ -60,6 +60,7 @@ class Store:
         monkeypatch.setattr(runtime, "pull_requests", self.pull_requests)
         monkeypatch.setattr(runtime, "reviews", self.reviews)
         monkeypatch.setattr(runtime, "messages_view_ready", lambda cursor: True)
+        monkeypatch.setattr(runtime, "revert_column_ready", lambda cursor: True)
         monkeypatch.setattr(runtime, "reviews_view_ready", lambda cursor: True)
 
     def pull_requests(self, cursor, project, issue_id):
@@ -72,7 +73,7 @@ class Store:
         self.queried.append(("reviews", issue_id))
         return [dict(v) for issue, v in self.verdicts if issue == issue_id]
 
-    def delivery(self, cursor, project, issue_id):
+    def delivery(self, cursor, project, issue_id, revert_ready):
         self.queried.append(("delivery", issue_id))
         return dict(
             issue_key=f"HOME-{issue_id}",

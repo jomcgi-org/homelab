@@ -1,9 +1,19 @@
 """Read connector facts for an already filtered itsaplan issue in one transaction."""
 
 
-def delivery(cursor, project, issue_id):
+def revert_column_ready(cursor):
+    cursor.execute("""SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_attribute
+        WHERE attrelid = to_regclass('public.storyboard_delivery')
+          AND attname = 'reverted_at' AND NOT attisdropped
+    ) AS ready""")
+    return cursor.fetchone()["ready"]
+
+
+def delivery(cursor, project, issue_id, revert_ready):
+    extra = ", reverted_at" if revert_ready else ""
     cursor.execute(
-        """SELECT issue_key, state, review_rounds, pr_number, merged_at, reverted_at
+        f"""SELECT issue_key, state, review_rounds, pr_number, merged_at{extra}
            FROM public.storyboard_delivery
            WHERE itsaplan_project = %s AND issue_id = %s""",
         (project, issue_id),

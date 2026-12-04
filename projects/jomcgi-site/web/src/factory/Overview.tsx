@@ -370,7 +370,7 @@ export function MetricsPage({
       <MetadataList title={<h2>Delivery over the last 7 days</h2>}>
         {(
           [
-            ["deployFrequency", "Deploy frequency"],
+            ["sevenDayMerges", "Deploy frequency"],
             ["changeFailureRate", "Change failure rate"],
             ["restoreHours", "Time to restore"],
           ] as const
@@ -378,7 +378,11 @@ export function MetricsPage({
           const stat = story.stats[key];
           return (
             <MetadataListItem key={key} label={label}>
-              {stat ? `${formatShort(stat.value)} ${stat.unit}` : "no data"}
+              {!stat
+                ? "no data"
+                : key === "sevenDayMerges"
+                  ? `${formatShort(stat.value / 7)} PRs/day`
+                  : `${formatShort(stat.value)} ${stat.unit}`}
             </MetadataListItem>
           );
         })}
