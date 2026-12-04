@@ -74,8 +74,8 @@ and operational acceptance are distinct; report the actual state.
 
 itsaplan project HOME tracks outstanding work; commits and PRs say
 `Refs HOME-N`
-([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6892196446)),
-and the PR that finishes an issue also says `Closes HOME-N`
+([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6892196446)).
+The session PR that finishes an issue also says `Closes HOME-N`
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1572#comment-24028)).
 A session on Joe's account may record his decisions, from an account that is
 his alone (`docs/agents/reference.md` "Tracker"); domain `ARCHITECTURE.md`
