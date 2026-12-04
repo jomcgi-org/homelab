@@ -1,27 +1,105 @@
 {
   "uid": "mandoline",
   "title": "Mandoline analysis",
-  "description": "Prometheus metrics for RPCs served by the native Mandoline analysis server.",
-  "tags": ["factory", "security"],
+  "description": "Agents' Mandoline CLI calls, from the wrapper's telemetry to factory-broker (factory_mandoline_* metrics).",
+  "tags": [
+    "factory",
+    "security"
+  ],
   "timezone": "browser",
   "editable": false,
   "graphTooltip": 1,
   "refresh": "1m",
   "schemaVersion": 39,
   "time": {
-    "from": "now-6h",
+    "from": "now-24h",
     "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "role",
+        "label": "Role",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(factory_mandoline_calls_total, role)",
+          "refId": "role"
+        },
+        "definition": "label_values(factory_mandoline_calls_total, role)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
+      }
+    ]
   },
   "panels": [
     {
+      "type": "stat",
+      "title": "Calls in range",
+      "description": "Mandoline calls that agents' wrapper reported to factory-broker.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range]))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
       "id": 1,
-      "type": "stat",
-      "title": "Scrape status",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 6,
+        "w": 4,
         "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Failed",
+      "description": "Share of calls with outcome error, timeout, blocked, unknown_cmd or unknown_flag.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "targets": [
         {
@@ -29,7 +107,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(up{job=\"mandoline\"}) or vector(-1)",
+          "expr": "sum(increase(factory_mandoline_calls_total{role=~\"$role\",outcome=~\"error|timeout|blocked|unknown_cmd|unknown_flag\"}[$__range])) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range])), 1)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -37,48 +115,53 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "No targets",
-                  "color": "orange"
-                },
-                "0": {
-                  "text": "Scrape down",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "At least one target up",
-                  "color": "green"
-                }
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.05
+              },
+              {
+                "color": "red",
+                "value": 0.15
               }
-            }
-          ]
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
+          "calcs": [
+            "lastNotNull"
+          ],
           "fields": "",
           "values": false
         },
-        "colorMode": "value"
+        "colorMode": "value",
+        "graphMode": "none"
       },
-      "description": "No targets is expected until the private Mandoline server is deployed."
-    },
-    {
       "id": 2,
-      "type": "stat",
-      "title": "Scrape targets up",
       "gridPos": {
-        "x": 6,
+        "x": 4,
         "y": 0,
-        "w": 6,
+        "w": 4,
         "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Parse warnings",
+      "description": "Share of calls where Mandoline could not parse part of the target.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "targets": [
         {
@@ -86,7 +169,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(up{job=\"mandoline\"})",
+          "expr": "sum(increase(factory_mandoline_calls_total{role=~\"$role\",outcome=\"parse_warning\"}[$__range])) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range])), 1)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -94,28 +177,53 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.1
+              },
+              {
+                "color": "red",
+                "value": 0.3
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
+          "calcs": [
+            "lastNotNull"
+          ],
           "fields": "",
           "values": false
         },
-        "colorMode": "value"
-      }
-    },
-    {
+        "colorMode": "value",
+        "graphMode": "none"
+      },
       "id": 3,
-      "type": "stat",
-      "title": "RPCs in range",
       "gridPos": {
-        "x": 12,
+        "x": 8,
         "y": 0,
-        "w": 6,
+        "w": 4,
         "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Empty results",
+      "description": "Share of calls that succeeded but found nothing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "targets": [
         {
@@ -123,7 +231,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(mandoline_requests_total{job=\"mandoline\"}[$__range]))",
+          "expr": "sum(increase(factory_mandoline_calls_total{role=~\"$role\",outcome=\"empty_result\"}[$__range])) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range])), 1)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -131,28 +239,53 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.3
+              },
+              {
+                "color": "red",
+                "value": 0.6
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
+          "calcs": [
+            "lastNotNull"
+          ],
           "fields": "",
           "values": false
         },
-        "colorMode": "value"
-      }
-    },
-    {
+        "colorMode": "value",
+        "graphMode": "none"
+      },
       "id": 4,
-      "type": "stat",
-      "title": "RPC errors in range",
       "gridPos": {
-        "x": 18,
+        "x": 12,
         "y": 0,
-        "w": 6,
+        "w": 4,
         "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "p95 duration",
+      "description": "Wall-clock time per call, over the range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "targets": [
         {
@@ -160,81 +293,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(mandoline_errors_total{job=\"mandoline\"}[$__range]))",
+          "expr": "histogram_quantile(0.95, sum by (le) (increase(factory_mandoline_duration_seconds_bucket{role=~\"$role\"}[$__range])))",
           "refId": "A",
           "instant": true,
           "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value"
-      }
-    },
-    {
-      "id": 5,
-      "type": "timeseries",
-      "title": "RPC traffic",
-      "gridPos": {
-        "x": 0,
-        "y": 4,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (rpc) (rate(mandoline_requests_total{job=\"mandoline\"}[$__rate_interval]))",
-          "refId": "A",
-          "legendFormat": "{{rpc}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        }
-      }
-    },
-    {
-      "id": 6,
-      "type": "timeseries",
-      "title": "RPC p95 by server",
-      "gridPos": {
-        "x": 12,
-        "y": 4,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "mandoline_request_duration_microseconds{job=\"mandoline\",quantile=\"0.95\"} / 1000000",
-          "refId": "A",
-          "legendFormat": "{{pod}} \u00b7 {{rpc}}"
         }
       ],
       "fieldConfig": {
@@ -244,58 +306,300 @@
         "overrides": []
       },
       "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        }
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
       },
-      "description": "Mandoline publishes a summary. Each server reports its own percentile."
+      "id": 5,
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
     },
     {
-      "id": 7,
+      "type": "stat",
+      "title": "Telemetry rejected",
+      "description": "Telemetry posts the broker rejected. Not zero means the counts above are low.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(factory_mandoline_telemetry_rejected_total[$__range]))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
       "type": "timeseries",
-      "title": "RPC errors",
+      "title": "Calls by role",
+      "description": "Calls per interval by factory role.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (role) (increase(factory_mandoline_calls_total{role=~\"$role\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{role}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 20,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Calls by outcome",
+      "description": "Calls per interval by wrapper outcome.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (outcome) (increase(factory_mandoline_calls_total{role=~\"$role\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 20,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Calls by subcommand",
+      "description": "Calls per interval by Mandoline subcommand.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{subcommand}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 20,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 9,
       "gridPos": {
         "x": 0,
         "y": 12,
         "w": 12,
         "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Outcomes by subcommand",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       },
+      "description": "Calls in range. Use the Role filter to split by role.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (rpc) (rate(mandoline_errors_total{job=\"mandoline\"}[$__rate_interval]))",
+          "expr": "sum by (subcommand, outcome) (increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range])) > 0",
           "refId": "A",
-          "legendFormat": "{{rpc}}"
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "outcome",
+            "rowField": "subcommand",
+            "valueField": "Value"
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "short",
+          "decimals": 0
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        }
-      }
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "Indexed files by server",
+        "showHeader": true
+      },
+      "id": 10,
       "gridPos": {
         "x": 12,
         "y": 12,
         "w": 12,
         "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Duration by subcommand",
+      "description": "Wall-clock time per call.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "targets": [
         {
@@ -303,23 +607,245 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mandoline_indexed_files{job=\"mandoline\"}",
+          "expr": "histogram_quantile(0.5, sum by (le, subcommand) (rate(factory_mandoline_duration_seconds_bucket{role=~\"$role\"}[$__rate_interval])))",
           "refId": "A",
-          "legendFormat": "{{pod}}"
+          "legendFormat": "p50 {{subcommand}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, subcommand) (rate(factory_mandoline_duration_seconds_bucket{role=~\"$role\"}[$__rate_interval])))",
+          "refId": "B",
+          "legendFormat": "p95 {{subcommand}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0
+          }
         },
         "overrides": []
       },
       "options": {
         "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
         }
+      },
+      "id": 11,
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Output size p95 by subcommand",
+      "description": "Bytes each call writes to the agent's context.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, subcommand) (rate(factory_mandoline_stdout_bytes_bucket{role=~\"$role\"}[$__rate_interval])))",
+          "refId": "A",
+          "legendFormat": "{{subcommand}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12,
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Calls by target language",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Calls in range by the language of the target files. none = no file target.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sort_desc(sum by (lang) (increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range])))",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{lang}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Empty results by subcommand and language",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Successful calls that found nothing, in range.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sort_desc(sum by (subcommand, lang) (increase(factory_mandoline_empty_results_total{role=~\"$role\"}[$__range])) > 0)",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{subcommand}} / {{lang}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 8,
+        "y": 28,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Telemetry rejections by reason",
+      "description": "Broker rejections of wrapper telemetry posts.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (reason) (increase(factory_mandoline_telemetry_rejected_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 16,
+        "y": 28,
+        "w": 8,
+        "h": 8
       }
     }
   ]
