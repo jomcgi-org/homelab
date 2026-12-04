@@ -11,20 +11,19 @@ PLATFORM = Path(__file__).absolute().parents[1]
 
 
 @pytest.mark.parametrize(
-    "directory,release,names",
+    "directory,release,name",
     [
-        (
-            "prometheus/resources",
-            None,
-            ["prometheus", "alertmanager", "kube-state-metrics"],
-        ),
-        ("cloudnative-pg/resources", None, ["cnpg-cloudnative-pg"]),
-        ("authentik/chart", "authentik", ["authentik-server", "authentik-worker"]),
-        ("onepassword/chart", "connect", ["onepassword-connect"]),
-        ("prometheus/resources/alert-relay/chart", "alert-relay", ["alert-relay"]),
+        ("prometheus/resources", None, "prometheus"),
+        ("prometheus/resources", None, "alertmanager"),
+        ("prometheus/resources", None, "kube-state-metrics"),
+        ("cloudnative-pg/resources", None, "cnpg-cloudnative-pg"),
+        ("authentik/chart", "authentik", "authentik-server"),
+        ("authentik/chart", "authentik", "authentik-worker"),
+        ("onepassword/chart", "connect", "onepassword-connect"),
+        ("prometheus/resources/alert-relay/chart", "alert-relay", "alert-relay"),
     ],
 )
-def test_pod_priority(directory, release, names, tmp_path):
+def test_pod_priority(directory, release, name, tmp_path):
     source = PLATFORM / directory
     if release:
         command = [os.environ.get("HELM_BIN", "helm"), "template", release, source]
@@ -42,5 +41,4 @@ def test_pod_priority(directory, release, names, tmp_path):
         for doc in yaml.safe_load_all(manifests)
         if doc and doc["kind"] in ("Deployment", "StatefulSet")
     }
-    for name in names:
-        assert pods[name].get("priorityClassName") == "factory-platform", name
+    assert pods[name].get("priorityClassName") == "factory-platform", name
