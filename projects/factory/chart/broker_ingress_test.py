@@ -32,9 +32,48 @@ def assert_ingress(rules, expected):
     }
 
 
+def broker_ingress_policies(documents):
+    # Exclude a policy only when its scope or selector rules out the broker.
+    labels = {
+        NAME: "factory-broker",
+        INSTANCE: "factory",
+        NS.removeprefix("k8s:"): "factory",
+    }
+    for doc in documents:
+        kind = doc["kind"]
+        if kind not in {
+            "CiliumClusterwideNetworkPolicy",
+            "CiliumNetworkPolicy",
+            "NetworkPolicy",
+        }:
+            continue
+        if (
+            kind != "CiliumClusterwideNetworkPolicy"
+            and doc["metadata"].get("namespace", "kagent") != "factory"
+        ):
+            continue
+        for spec in ([doc["spec"]] if "spec" in doc else []) + doc.get("specs", []):
+            if not spec.get("ingress"):
+                continue
+            selector = spec.get("endpointSelector", spec.get("podSelector", {}))
+            if any(
+                labels.get(k.removeprefix("k8s:"), v) != v
+                for k, v in selector.get("matchLabels", {}).items()
+            ):
+                continue
+            if any(
+                expr["operator"] == "In"
+                and expr["key"].removeprefix("k8s:") in labels
+                and labels[expr["key"].removeprefix("k8s:")] not in expr["values"]
+                for expr in selector.get("matchExpressions", [])
+            ):
+                continue
+            yield {**doc, "spec": spec}
+
+
 @pytest.mark.parametrize("leaderboard", [True, False])
 def test_broker_ingress(leaderboard):
-    (policy,) = render(
+    documents = render(
         [
             os.environ.get("HELM_BIN", "helm"),
             "template",
@@ -46,10 +85,9 @@ def test_broker_ingress(leaderboard):
             os.environ.get("DEPLOY_VALUES", str(CHART.parent / "deploy/values.yaml")),
             "--set",
             f"leaderboard.enabled={str(leaderboard).lower()}",
-            "-s",
-            "templates/broker-network-policy.yaml",
         ]
     )
+    (policy,) = broker_ingress_policies(documents)
     assert policy["kind"] == "CiliumNetworkPolicy"
     assert policy["metadata"]["namespace"] == "factory"
     assert policy["spec"]["endpointSelector"] == {
@@ -75,11 +113,7 @@ def test_broker_ingress(leaderboard):
 
 def test_prometheus_scrape_ingress():
     with SCRAPE.open() as stream:
-        (policy,) = [
-            doc
-            for doc in yaml.safe_load_all(stream)
-            if doc["metadata"]["name"] == "prometheus-scrape-factory-broker"
-        ]
+        (policy,) = broker_ingress_policies(yaml.safe_load_all(stream))
     assert policy["kind"] == "CiliumClusterwideNetworkPolicy"
     assert policy["spec"]["endpointSelector"] == {
         "matchLabels": {NS: "factory", NAME: "factory-broker"}
