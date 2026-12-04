@@ -222,6 +222,21 @@ def test_one_group_in_each_rule_file():
         )
 
 
+def test_scrape_alerts():
+    # Exercise the rollout contract before and after the group is activated.
+    (file,) = RULES.parent.glob("*rules/scrape.yml")
+    (group,) = yaml.safe_load(file.read_text())["groups"]
+    assert group["name"] == "scrape"
+    alerts = [rule for rule in group["rules"] if "alert" in rule]
+    assert sorted(rule["alert"] for rule in alerts) == [
+        "ScrapeJobMissing",
+        "ScrapeTargetDown",
+    ]
+    for rule in alerts:
+        assert_alert_annotations(rule)
+        assert_identity_labels(rule)
+
+
 def test_alert_annotations():
     for rule in alert_rules():
         assert_alert_annotations(rule)

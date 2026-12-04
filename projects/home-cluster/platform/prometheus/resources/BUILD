@@ -96,8 +96,12 @@ filegroup(
             "*.yaml",
             "*.yml",
             "rules/*.yml",
+            "staged-rules/*.yml",
         ],
-        exclude = ["rules/*_test.yml"],
+        exclude = [
+            "rules/*_test.yml",
+            "staged-rules/*_test.yml",
+        ],
     ) + [
         "ate_exporter.py",
         "cloudflare_exporter.py",
