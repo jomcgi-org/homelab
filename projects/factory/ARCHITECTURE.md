@@ -566,11 +566,20 @@ credential with the OAuth beta flag. API-key mode reads the mounted key for
 each permitted request, sends it in `x-api-key`, and omits Authorization and
 the OAuth beta flag. Only the broker mounts the upstream credential.
 
-The relay and `broker.claude.apiKeyMode` default to off. Before enabling
-API-key mode, the delivery owner provisions the `factory-anthropic-api`
-Secret in the broker namespace through the 1Password Operator from
-`k8s-homelab/factory-anthropic-api`, field `api-key`. Disabling the mode
-removes the mount and leaves the externally managed Secret in place.
+The relay, API-key mode and advance key provisioning default to off. With the
+1Password Operator installed and the item `k8s-homelab/factory-anthropic-api`
+available, set `broker.claude.provisionApiKey=true` to sync the Secret while
+still using OAuth. Check for a nonempty field without printing its value:
+
+```sh
+kubectl -n factory get secret factory-anthropic-api -o go-template='{{if index .data "api-key"}}ready{{end}}'
+```
+
+After this prints `ready` and the deployed broker supports API-key mode, set
+`broker.claude.apiKeyMode=true` with the relay enabled. Check the broker
+rollout and an allowlisted actor request. To revert, set API-key mode to false
+with the OAuth item available. This removes the API key mount. Keeping
+`provisionApiKey` enabled retains the API key's OnePasswordItem.
 
 ## Identities
 

@@ -4398,17 +4398,26 @@ def test_the_agent_node_label_is_one_setting() -> None:
     assert "affinity" not in browser["spec"]["template"]["spec"]
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_claude_api_key_projection(enabled: bool) -> None:
+@pytest.mark.parametrize(
+    ("enabled", "provision"), [(False, False), (False, True), (True, False)]
+)
+def test_claude_api_key_projection(enabled: bool, provision: bool) -> None:
     docs = _render(
         [
             "broker.claude.enabled=true",
+            f"broker.claude.provisionApiKey={str(provision).lower()}",
             f"broker.claude.apiKeyMode={str(enabled).lower()}",
         ]
     )
     secret = "factory-anthropic-api"
     broker = _in(docs, "Deployment", "factory", "factory-broker")
+    item = None
+    if enabled or provision:
+        item = _in(docs, "OnePasswordItem", "factory", secret)
+        assert item["spec"]["itemPath"] == f"vaults/k8s-homelab/items/{secret}"
     for doc in docs:
+        if doc == item:
+            continue
         if secret not in yaml.safe_dump(doc):
             continue
         assert enabled

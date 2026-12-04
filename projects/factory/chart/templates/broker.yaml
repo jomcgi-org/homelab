@@ -250,6 +250,21 @@ metadata:
 spec:
   itemPath: {{ $b.claude.itemPath | quote }}
 {{- end }}
+{{- if or $b.claude.provisionApiKey (and $b.claude.enabled $b.claude.apiKeyMode) }}
+---
+# The Claude API key, never injectable into an actor.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-anthropic-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: vaults/k8s-homelab/items/factory-anthropic-api
+{{- end }}
 ---
 # TokenReview for the admin and connector endpoints.
 apiVersion: rbac.authorization.k8s.io/v1
