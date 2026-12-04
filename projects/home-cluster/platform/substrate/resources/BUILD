@@ -110,3 +110,8 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+exports_files(
+    ["kagent-identity-guard.yaml"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources/admission:__pkg__"],
+)
