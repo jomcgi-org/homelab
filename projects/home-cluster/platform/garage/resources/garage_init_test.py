@@ -980,3 +980,90 @@ def test_the_snapshot_garage_restarts_a_broken_node_beside_one_healthy(monkeypat
     monkeypatch.setattr(snap, "k8s", lambda *args, **kwargs: deleted.append(args))
     assert snap.restart_broken_node(two) == "garage-1"
     assert deleted == [("DELETE", "/api/v1/namespaces/garage-snapshots/pods/garage-1")]
+
+
+def block_garage(blocks, calls):
+    """A fake admin API: blocks maps hash -> (errorCount, refcount, versions)."""
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append((method, endpoint, body, query))
+        if endpoint == "ListBlockErrors":
+            assert query == {"node": "*"}
+            return {
+                "success": {
+                    "n1": [
+                        {"blockHash": h, "errorCount": c, "refcount": r}
+                        for h, (c, r, _) in blocks.items()
+                    ]
+                },
+                "error": {},
+            }
+        if endpoint == "GetBlockInfo":
+            _, refcount, versions = blocks[body["blockHash"]]
+            return {"success": {query["node"]: {"refcount": refcount, "versions": versions}}}
+        return {"success": {query["node"]: {}}, "error": {}}
+
+    return garage
+
+
+def version(ref_deleted=False, version_deleted=True):
+    return {"versionId": "v", "refDeleted": ref_deleted, "versionDeleted": version_deleted,
+            "garbageCollected": version_deleted}
+
+
+ON_THE_HOUR = INIT.time.struct_time((2026, 12, 4, 19, 3, 0, 4, 338, 0))
+HALF_PAST = INIT.time.struct_time((2026, 12, 4, 19, 33, 0, 4, 338, 0))
+
+
+def test_stale_block_refs_are_repaired_once_an_hour(monkeypatch):
+    calls = []
+    blocks = {"orphan": (45, 1, [version()]), "young": (1, 1, [version()])}
+    monkeypatch.setattr(INIT, "garage", block_garage(blocks, calls))
+    assert INIT.heal_orphan_block_refs(HALF_PAST) == []
+    assert not [c for c in calls if c[1] == "LaunchRepairOperation"]
+    calls.clear()
+    assert INIT.heal_orphan_block_refs(ON_THE_HOUR) == []
+    repairs = [c for c in calls if c[1] == "LaunchRepairOperation"]
+    assert repairs == [("POST", "LaunchRepairOperation", {"repairType": "blockRefs"}, {"node": "n1"})]
+    # A block with few errors is still being resynced, so it is not read.
+    assert ("POST", "GetBlockInfo", {"blockHash": "young"}, {"node": "n1"}) not in calls
+
+
+def test_a_block_with_no_reference_left_is_retried(monkeypatch):
+    calls = []
+    blocks = {"gone": (45, 0, [version(ref_deleted=True)])}
+    monkeypatch.setattr(INIT, "garage", block_garage(blocks, calls))
+    INIT.heal_orphan_block_refs(HALF_PAST)
+    assert ("POST", "RetryBlockResync", {"blockHashes": ["gone"]}, {"node": "n1"}) in calls
+    assert not [c for c in calls if c[1] == "LaunchRepairOperation"]
+
+
+def test_a_block_of_a_live_object_is_never_repaired(monkeypatch):
+    calls = []
+    blocks = {"live": (45, 1, [version(version_deleted=False), version()])}
+    monkeypatch.setattr(INIT, "garage", block_garage(blocks, calls))
+    assert INIT.heal_orphan_block_refs(ON_THE_HOUR) == ["live"]
+    assert [c[1] for c in calls] == ["ListBlockErrors", "GetBlockInfo"]
+
+
+def test_bootstrap_continues_when_the_block_repair_fails(monkeypatch):
+    def broken(now=None):
+        raise SystemExit("GET ListBlockErrors: 500")
+
+    health = {"status": "healthy", "storageNodesUp": 3, "storageNodes": 3,
+              "partitionsAllOk": 256, "partitions": 256}
+    called = []
+    monkeypatch.setattr(INIT, "heal_orphan_block_refs", broken)
+    monkeypatch.setattr(INIT, "LIFECYCLE", {})
+    monkeypatch.setattr(INIT, "garage", lambda method, endpoint, *a, **k: called.append(endpoint) or health)
+    monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
+    monkeypatch.setattr(INIT, "restart_broken_node", lambda nodes: None)
+    monkeypatch.setattr(INIT, "ensure_layout", lambda nodes: None)
+    monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
+    monkeypatch.setattr(INIT, "ensure_website", lambda bucket_id, name: None)
+    monkeypatch.setattr(INIT, "discover_grants", lambda: [])
+    monkeypatch.setattr(INIT, "ensure_rule", lambda *a: None)
+    monkeypatch.setattr(INIT, "ensure_grant", lambda *a: None)
+    monkeypatch.setattr(INIT, "sweep", lambda *a: None)
+    INIT.bootstrap()
+    assert called[-1] == "GetClusterHealth"

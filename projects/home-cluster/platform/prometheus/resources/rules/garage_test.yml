@@ -102,16 +102,16 @@ tests:
     interval: 1m
     input_series:
       - series: 'block_resync_errored_blocks{job="garage", pod="garage-0"}'
-        values: "2x60 0"
+        values: "2x120 0"
     promql_expr_test:
       - expr: 'ALERTS{alertname="GarageResyncErrors", alertstate="firing"}'
-        eval_time: 59m
+        eval_time: 119m
         exp_samples: []
       - expr: 'ALERTS{alertname="GarageResyncErrors", alertstate="firing"}'
-        eval_time: 60m
+        eval_time: 120m
         exp_samples:
           - labels: 'ALERTS{alertname="GarageResyncErrors",alertstate="firing",pod="garage-0",severity="warning"}'
             value: 1
       - expr: 'ALERTS{alertname="GarageResyncErrors", alertstate="firing"}'
-        eval_time: 61m
+        eval_time: 121m
         exp_samples: []
