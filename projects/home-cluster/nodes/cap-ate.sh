@@ -75,7 +75,7 @@ if [[ ! -e "$image" ]]; then
 fi
 if ! grep -Fxq "$entry" /etc/fstab; then
 	# Replace an older entry for the image (for example without discard).
-	sed -i "\\#^$image[[:space:]]#d" /etc/fstab
+	sed -i "\\#^${image}[[:space:]]#d" /etc/fstab
 	echo "$entry" >>/etc/fstab
 fi
 systemctl daemon-reload

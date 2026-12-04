@@ -40,7 +40,7 @@ layer() {
 	if [[ ! -s "$out/wheel.whl" ]]; then
 		curl --fail --silent --show-error --location --output "$out/wheel.whl" "$WHEEL_URL"
 	fi
-	rm -rf "$out/bin"
+	rm -rf "${out:?}/bin"
 	mkdir -p "$out/bin"
 	if [[ -n "${COMPILE_CMD:-}" ]]; then
 		$COMPILE_CMD "$out/bin"

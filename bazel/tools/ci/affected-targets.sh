@@ -170,6 +170,12 @@ for file in "${changed_files[@]}"; do
 	esac
 done
 
+# ShellCheck reads tracked scripts directly, including files without Bazel labels.
+if ! git diff --quiet "$base_ref...$head_ref" -- '*.sh' ||
+	! git diff --quiet HEAD -- '*.sh'; then
+	echo "//bazel/tools/ci:shellcheck_test"
+fi
+
 # Map changed files to source labels: //package:relative/path or //:relative/path for root
 echo "affected-targets: ${#changed_files[@]} changed file(s), mapping to labels" >&2
 source_labels=()

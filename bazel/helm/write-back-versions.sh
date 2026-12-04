@@ -66,7 +66,7 @@ fi
 # The write-back parent can contain unrelated merges and is not build provenance.
 # Rollout verification must pair this source commit with the chart versions in
 # the commit body, then independently check publication and live deployment.
-PUBLISHED_SOURCE_COMMIT=$(git rev-parse --verify HEAD^{commit})
+PUBLISHED_SOURCE_COMMIT=$(git rev-parse --verify 'HEAD^{commit}')
 
 # A targetRevision line pinning an OCI chart version, as opposed to a git ref.
 # Anchored end to end so `targetRevision: HEAD` and `targetRevision: main` can

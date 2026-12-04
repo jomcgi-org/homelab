@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers for the PreToolUse hook sh_tests. Each test sources this
 # file, calls locate_hook and install_jq_stub, then runs its cases and calls
 # finish_tests.

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared assertions for the bazel/helm shell tests. The sourcing test owns
 # the failures counter and must set failures=0 first.
 
