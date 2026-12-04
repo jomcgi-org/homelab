@@ -71,6 +71,7 @@ py_test(
         "kustomization.yaml",
         "network-policy.yaml",
         "prometheus.yaml",
+        "pushgateway.yaml",
         "scrape-ingress.yaml",
     ],
     deps = ["@pip//pyyaml"],

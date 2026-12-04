@@ -1789,6 +1789,12 @@ not the target's namespace exists yet, and leave with Prometheus. A target in
 the prometheus namespace, such as kube-state-metrics or health-exporter, has
 its ingress rule in `resources/network-policy.yaml`.
 
+Batch jobs push their results to `prometheus-pushgateway`
+(`resources/pushgateway.yaml`), which Prometheus scrapes with
+`honor_labels`. It keeps them in memory only, so a restart loses them until
+each job runs again. Only Prometheus and the factory TLA+ check
+(`factory/factory-tla`) can reach it; a new pusher needs an ingress rule there.
+
 Edit a dashboard by changing its JSON; Grafana rejects saves from the UI. Each
 ConfigMap's name carries its content hash, so a change rolls the pod.
 
