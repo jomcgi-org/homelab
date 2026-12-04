@@ -136,6 +136,7 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 			state = $6, updated_at = now(),
             polled_wait = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.polled_wait END,
             ci_failing = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.ci_failing END,
+            review_wait = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.review_wait END,
             mergeable = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.mergeable END,
             held_duration = CASE WHEN pull_request.node_id = EXCLUDED.node_id THEN pull_request.held_duration ELSE interval '0' END,
             held_since = CASE WHEN pull_request.node_id = EXCLUDED.node_id THEN pull_request.held_since END
@@ -151,6 +152,7 @@ func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueSt
 		UPDATE pull_request SET head_sha = $2, state = $3, merge_queue_state = nullif($4, ''), polled_at = $5,
 			polled_wait = NULL,
             ci_failing = CASE WHEN head_sha=$2 THEN ci_failing END,
+            review_wait = CASE WHEN head_sha=$2 THEN review_wait END,
             mergeable = nullif($9, ''), title = coalesce(nullif($8, ''), title),
             held_duration = held_duration + CASE WHEN NOT $7 AND held_since IS NOT NULL
                 THEN greatest($5::timestamptz - held_since, interval '0') ELSE interval '0' END,

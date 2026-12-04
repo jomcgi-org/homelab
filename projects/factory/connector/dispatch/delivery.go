@@ -1053,6 +1053,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	checks, err := e.gh.CheckRuns(ctx, repo, d.HeadSHA)
 	if err == nil {
 		e.recordVerdict(ctx, b, pr, d.HeadSHA, checks)
+		if _, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET review_wait=$4 WHERE id=$1 AND head_sha=$2 AND node_id=$3`, pr.ID, d.HeadSHA, pr.NodeID, currentReviewWait(&b.Review, d, checks)); err != nil {
+			return err
+		}
 		var acted bool
 		if acted, err = e.capOutcome(ctx, wi, b, pr, d, checks); err != nil || acted {
 			if errors.Is(err, store.ErrNotReview) {
@@ -2103,6 +2106,10 @@ func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.Pul
 	if p.ReviewerCheck != nil && !succeeded(*p.ReviewerCheck, d.HeadSHA, checks, statuses) {
 		return false
 	}
+	return humanReviewWait(p, d) == ""
+}
+
+func humanReviewWait(p *ReviewPolicy, d *github.PullRequestDetail) string {
 	latest := map[string]github.Review{}
 	for _, rv := range d.Reviews { // oldest first
 		if !p.trustedReviewer(rv.Author) {
@@ -2117,12 +2124,45 @@ func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.Pul
 	for _, rv := range latest {
 		switch {
 		case rv.State == "CHANGES_REQUESTED":
-			return false
+			return "review_failing"
 		case rv.State == "APPROVED" && rv.CommitSHA == d.HeadSHA:
 			approved = true
 		}
 	}
-	return p.ReviewerCheck != nil || approved
+	if p.ReviewerCheck == nil && !approved {
+		return "awaiting_review"
+	}
+	return ""
+}
+
+func currentReviewWait(p *ReviewPolicy, d *github.PullRequestDetail, checks []github.CheckRun) string {
+	human := humanReviewWait(p, d)
+	want := p.ReviewerCheck
+	if want == nil {
+		return human
+	}
+	var latest *github.CheckRun
+	for i := range checks {
+		c := &checks[i]
+		if want.AppID != 0 && c.AppID == want.AppID && c.Name == want.Name && c.HeadSHA == d.HeadSHA && (latest == nil || c.ID > latest.ID) {
+			latest = c
+		}
+	}
+	if latest != nil && latest.Status == "completed" {
+		if failedConclusion(latest.Conclusion) {
+			if strings.Contains(latest.Summary, humanHoldMarker) {
+				return "human_gate"
+			}
+			return "review_failing"
+		}
+		if latest.Conclusion == "success" {
+			return human
+		}
+	}
+	if human == "review_failing" {
+		return human
+	}
+	return "awaiting_review"
 }
 
 // recordVerdict keeps the trusted reviewer check's completed verdict on the
