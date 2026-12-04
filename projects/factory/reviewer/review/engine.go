@@ -147,8 +147,7 @@ type Binding struct {
 	// DeferAtReviewCap defers a factory PR's medium findings once the
 	// connector marks the PR at its review-round cap (HOME-756). It stays
 	// off until merge-time filing of deferred findings is live.
-	DeferAtReviewCap    bool
-	DeferOrdinaryMedium bool
+	DeferAtReviewCap bool
 }
 
 // Review-cap readings saved in State.ReviewCap (HOME-756).
@@ -2957,7 +2956,6 @@ func mergeInheritedState(merged *State, st State) {
 	merged.Incomplete = merged.Incomplete || st.Incomplete
 	merged.Overflow = merged.Overflow || st.Overflow
 	merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
-	merged.DeferredMedium = mergeFindings(merged.DeferredMedium, st.DeferredMedium)
 	merged.Capped = mergeFindings(merged.Capped, st.Capped)
 	// A blocker on any shared head needs accounting at its highest severity.
 	merged.Capped = slices.DeleteFunc(merged.Capped, func(f Finding) bool {
@@ -3418,7 +3416,6 @@ heads:
 				report.Previous[i].Status = StatusOpen
 			}
 		}
-		decisions.deferOrdinaryMedium = r.stored.DeferOrdinaryMedium
 		a := AssessDecided(report, prior.Previous(), decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(prior.Cleared), true // Recovery cannot certify the complete cleared record.
 		optionalIDs := optionalReviewIDs(prior.OptionalIDs, report, a)
@@ -3844,7 +3841,6 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		decisions.Carried = in.prior.Decisions
 		recordFindings(trace.SpanFromContext(ctx), r.Findings)
-		decisions.deferOrdinaryMedium = b.DeferOrdinaryMedium
 		a := AssessDecided(r, prior, decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(in.prior.Cleared), !in.prior.ClearedComplete()
 		a.Later = in.priorHead != "" && in.priorHead != pr.HeadSHA
@@ -3893,7 +3889,6 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		st := stateOf(a, r, gate)
-		st.DeferOrdinaryMedium = b.DeferOrdinaryMedium
 		if e.cfg.ModelChecks && modelPaths(in.files) {
 			st.ModelDigest = modelDigest(r.ModelRuns)
 		}

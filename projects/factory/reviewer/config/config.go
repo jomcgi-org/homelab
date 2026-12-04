@@ -180,8 +180,7 @@ type Binding struct {
 	// connector marks it at its review-round cap (HOME-756). The chart sets
 	// it from the connector binding; it stays off until merge-time filing of
 	// deferred findings is live.
-	DeferAtReviewCap    bool `yaml:"deferAtReviewCap"`
-	DeferOrdinaryMedium bool `yaml:"deferOrdinaryMedium"`
+	DeferAtReviewCap bool `yaml:"deferAtReviewCap"`
 
 	Runtime *provenance.Runtime `yaml:"runtime"`
 }

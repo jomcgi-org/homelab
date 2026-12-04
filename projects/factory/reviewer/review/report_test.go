@@ -156,47 +156,15 @@ func TestMediumFollowup(t *testing.T) {
 		{ID: "read.go:missing-test"},
 	} {
 		f.Severity, f.Defer = SeverityMedium, true
-		if a := Assess(&Report{Findings: []Finding{f}}, nil); a.Conclusion != ConclusionFailure {
-			t.Fatal("default binding deferred medium", f.ID)
+		a := Assess(&Report{Findings: []Finding{f}}, nil)
+		if a.Conclusion != ConclusionFailure || len(a.Blocking) != 1 {
+			t.Fatalf("%s before cap: %+v", f.ID, a)
 		}
-		a := AssessDecided(&Report{Findings: []Finding{f}}, nil, Decisions{deferOrdinaryMedium: true})
+		a.AtCap()
 		wantDeferred := f.ID == "read.go:missing-test"
-		for round := 0; round < 2; round++ {
-			if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
-				t.Fatalf("%s round %d: %v", f.ID, round, a)
-			}
-			a.AtCap()
-			wantDeferred = true
+		if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
+			t.Fatalf("%s at cap: %+v", f.ID, a)
 		}
-	}
-}
-
-func TestDeferredMediumAcrossHeads(t *testing.T) {
-	medium := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true, Path: "read.go", Detail: "Missing regression coverage"}
-	high := Finding{ID: "read.go:crash", Severity: SeverityHigh}
-	first := AssessDecided(&Report{Findings: []Finding{medium, high}}, nil, Decisions{deferOrdinaryMedium: true})
-	next := &Report{Previous: []Previous{{ID: high.ID, Status: StatusFixed}}}
-	stored, ok := LoadState(encodeState(stateOf(first, nil, nil)))
-	if !ok || stored.Incomplete || first.Conclusion != ConclusionFailure {
-		t.Fatalf("first head: %+v", stored)
-	}
-	second := Assess(next, stored.Previous())
-	merged := stateOf(second, next, nil)
-	if second.Conclusion != ConclusionSuccess || len(merged.Deferred) != 1 || merged.Deferred[0].Detail != medium.Detail || merged.Previous()[0].Path != medium.Path {
-		t.Fatalf("second head: %+v", merged)
-	}
-	fixed := Assess(&Report{Previous: []Previous{{ID: medium.ID, Status: StatusFixed}}}, merged.Previous())
-	if len(fixed.Deferred) != 0 || len(fixed.Fixed) != 1 {
-		t.Fatalf("fixed: %+v", fixed)
-	}
-	medium.Defer = false
-	report, err := ParseReport("```json\n" + `{"summary":"open","previous":[{"id":"read.go:missing-test","status":"open","defer":true}],"findings":[]}` + "\n```")
-	if err != nil {
-		t.Fatal(err)
-	}
-	open := AssessDecided(report, []Finding{medium}, Decisions{deferOrdinaryMedium: true})
-	if open.Conclusion != ConclusionFailure || len(open.Blocking) != 1 {
-		t.Fatalf("legacy blocker: %+v", open)
 	}
 }
 

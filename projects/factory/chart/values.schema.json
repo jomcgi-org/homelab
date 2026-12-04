@@ -810,7 +810,6 @@
                 "type": "array",
                 "items": { "type": "string", "minLength": 1 }
               },
-              "deferOrdinaryMedium": { "type": "boolean" },
               "contextDocs": {
                 "type": "array",
                 "items": {

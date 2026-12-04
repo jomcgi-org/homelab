@@ -224,7 +224,6 @@ func run(log *slog.Logger) error {
 			TrustedCommenters: b.TrustedCommenters, ContextDocs: b.ContextDocs,
 			ItsaplanProject: b.ItsaplanProject, BranchPrefix: b.BranchPrefix, TrustedItsaplanAuthors: b.TrustedItsaplanAuthors,
 			GeneratedPaths: b.GeneratedPaths, MaxDiffLines: b.MaxDiffLines, MaxDiffFiles: b.MaxDiffFiles, DeferAtReviewCap: b.DeferAtReviewCap,
-			DeferOrdinaryMedium: b.DeferOrdinaryMedium,
 		}
 		for _, c := range b.RequiredChecks {
 			rb.RequiredChecks = append(rb.RequiredChecks, review.Check(c))
