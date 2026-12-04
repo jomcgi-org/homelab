@@ -19,15 +19,16 @@ groups:
       # A merge queue removal that the connector cannot act on (HOME-1513):
       # the re-queue cap or a round cap was reached, or a round pushed
       # nothing on a removed or conflicting head. On 2026-12-03 three green
-      # PRs parked for about 30 h after a removal with no alert.
+      # PRs parked for about 30 h after a removal with no alert. Either
+      # counter can have no series yet, so each side falls back to 0.
       - alert: FactoryMergeQueueNeedsPerson
-        expr: sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) + sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) > 0
+        expr: (sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0)) > 0
         labels:
           severity: warning
         annotations:
           summary: "{{ $value | humanize }} factory PRs left the merge queue and need a person in the last hour"
           action: "Find 'merge queue removal' with needs_person=true in the connector log. It names the PR, head and reason."
-          graph: 'sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) + sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h]))'
+          graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
           threshold: "0"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorymergequeueneedsperson"
 
