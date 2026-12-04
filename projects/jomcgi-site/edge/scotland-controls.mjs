@@ -77,7 +77,7 @@ export async function ensureControls(call, zone, dryRun) {
   for (const [phase, desired] of Object.entries(phases)) {
     const base = `/zones/${zone}/rulesets`;
     const path = `${base}/phases/${phase}/entrypoint`;
-    const current = await request("GET", path);
+    let current = await request("GET", path);
     const correct = (actual, wanted) =>
       actual &&
       Object.entries(wanted).every(([key, value]) =>
@@ -98,7 +98,7 @@ export async function ensureControls(call, zone, dryRun) {
         if (correct(current.rules?.[index], wanted)) continue;
         if (dryRun) throw new Error(`Scotland control differs: ${wanted.ref}`);
         const rules = `${base}/${current.id}/rules`;
-        await request(
+        current = await request(
           actual ? "PATCH" : "POST",
           actual ? `${rules}/${actual.id}` : rules,
           { ...wanted, position: { index: index + 1 } },

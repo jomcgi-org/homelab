@@ -13,7 +13,11 @@ import {
   sameRule,
 } from "./apply.mjs";
 
-import { scotlandPolicy, phases } from "./scotland-controls.mjs";
+import {
+  ensureControls,
+  scotlandPolicy,
+  phases,
+} from "./scotland-controls.mjs";
 
 const read = (name) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -790,3 +794,32 @@ for (const conflict of [false, true]) {
     assert.equal(reads, 2);
   });
 }
+
+test("repairs displaced rate limits in one pass", async () => {
+  const wanted = phases.http_ratelimit.map((rule) => ({
+    ...rule,
+    id: rule.ref,
+  }));
+  const [aggregate, assistant, client] = wanted;
+  const dashboard = { id: "dashboard", ref: "dashboard" };
+  const rules = [dashboard, assistant, aggregate, client];
+  const call = async (method, path, body) => {
+    if (method === "GET") {
+      const phase = path.split("/").at(-2);
+      return result({
+        id: phase,
+        rules: structuredClone(
+          phase === "http_ratelimit" ? rules : phases[phase],
+        ),
+      });
+    }
+    assert.equal(method, "PATCH");
+    const index = rules.findIndex((rule) => rule.id === path.split("/").at(-1));
+    assert.ok(index >= 0);
+    const [moved] = rules.splice(index, 1);
+    rules.splice(body.position.index - 1, 0, moved);
+    return result({ id: "http_ratelimit", rules: structuredClone(rules) });
+  };
+  await ensureControls(call, "zone", false);
+  assert.deepEqual(rules, [...wanted, dashboard]);
+});
