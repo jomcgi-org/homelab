@@ -1136,6 +1136,9 @@ func TestLegacyPlaceholderWaitsForIssueBeforeRetry(t *testing.T) {
 		for _, status := range []int{401, 403, 404, 422, 503} {
 			t.Run(fmt.Sprintf("sends=%d/status=%d", sendsBeforeUpgrade, status), func(t *testing.T) {
 				v := newEnv(t)
+				v.finishAdmission = true
+				// Exercise a tick that yields before the initial send is recorded.
+				v.cfg.AdmissionBudget = time.Nanosecond
 				v.cfg.MaxIssues, v.cfg.FinalLookups = 1, 1
 				v.e.Release()
 				v.e = v.engine("connector-b")
@@ -1144,6 +1147,9 @@ func TestLegacyPlaceholderWaitsForIssueBeforeRetry(t *testing.T) {
 				v.tick(v.e)
 				v.tickReconciliation(sendsBeforeUpgrade-1, v.cfg.DispatchWindow)
 				original := v.latest(1)
+				if got := len(v.kg.Sends()); got != sendsBeforeUpgrade {
+					t.Fatalf("upgrade fixture has %d sends, want %d", got, sendsBeforeUpgrade)
+				}
 				// Reproduce a persisted legacy attempt below or at the resend
 				// limit, then let a new connector resume it after an upgrade.
 				_, err := v.st.DB.Exec(`UPDATE delivery_attempt SET context = $2 WHERE id = $1`, original.ID, legacyIssuePlaceholder)
