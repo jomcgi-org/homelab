@@ -457,7 +457,13 @@ def test_codex_planner_render_is_unchanged(on: list[dict]) -> None:
         (["planner.namespace=factory-review-broker"], "must be separate"),
         (["planner.namespace=factory-r-other"], "kagent.rbac.namespaces"),
         (["planner.runTimeout=soon"], "Does not match pattern"),
-        (["agents.planner.autoscaling.enabled=true"], "autoscaling is not supported"),
+        (
+            [
+                "agents.planner.autoscaling.enabled=true",
+                "agents.planner.autoscaling.minReplicas=1",
+            ],
+            "autoscaling is not supported",
+        ),
         (['agents.planner.resources.cpu="2"'], "runtimeDefaults"),
         (["planner.harnessImage=latest"], "Does not match pattern"),
         ([f"planner.harnessImage={_CLAUDE_IMAGE}"], "must be a Codex harness"),
