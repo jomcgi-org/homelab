@@ -432,6 +432,7 @@ def test_a_planner_agent_entry_reaches_the_connector_exactly():
     schedules = yaml.safe_load(connector["data"]["config.yaml"])["plannerSchedules"]
     [weekly] = [schedule for schedule in schedules if schedule.get("agent") == "fable"]
     assert weekly["perRun"] == weekly["maxPerWeek"] == 2
+    assert weekly["maxPerDay"] == weekly["maxDelegatedPerDay"] == 2
     assert planner(docs) == {
         **without,
         "agents": {"fable": {"kagentNamespace": _NS, "kagentAgent": "fable"}},
