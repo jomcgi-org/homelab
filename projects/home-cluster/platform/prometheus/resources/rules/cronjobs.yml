@@ -9,17 +9,22 @@ groups:
               floor(max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"}) / 60)
             ), "job_name", "-", "cronjob", "minute"
           )
-      # Carry the observation across Job cleanup while this schedule is current.
-      # A new schedule has a different job_name. Completion clears the observation.
+      # Store 0 for a completed schedule and 1 for an observed unfinished Job.
+      # Restore the last outcome within the server's seven-day TSDB retention.
       - record: cronjob:latest_job_unfinished
         expr: |
-          cronjob:latest_scheduled_job
-          and on (namespace, cronjob, job_name) (
-            (
-              label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
-              or on (namespace, cronjob, job_name) cronjob:latest_job_unfinished
-            )
-            unless on (namespace, job_name) kube_job_status_completion_time
+          (
+            0 * cronjob:latest_scheduled_job
+            and on (namespace, job_name) kube_job_status_completion_time
+          )
+          or (
+            last_over_time(cronjob:latest_job_unfinished[7d])
+            and cronjob:latest_scheduled_job
+          )
+          or (
+            cronjob:latest_scheduled_job
+            and on (namespace, cronjob, job_name)
+            label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
           )
       - alert: CronJobLatestRunUnsuccessful
         expr: |
@@ -30,7 +35,7 @@ groups:
               max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
                 >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
               or
-              max by (namespace, cronjob) (cronjob:latest_job_unfinished)
+              max by (namespace, cronjob) (cronjob:latest_job_unfinished == 1)
             )
             unless (
               max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
