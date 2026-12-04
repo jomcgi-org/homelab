@@ -257,3 +257,17 @@ test("numbered child criteria start at one and follow partition order", () => {
     ]);
   }
 });
+
+test("each child keeps the parent section following the list", () => {
+  const heading = "## Done when";
+  for (const suffix of [
+    "\n\n**Out of scope**\nKeep X",
+    "\n~~~text\nexample\n~~~",
+  ]) {
+    const parent = heading + "\n- A\n- B" + suffix;
+    assert.deepEqual(
+      splitDescriptions(parent, [[1], [2]])?.descriptions,
+      ["- A", "- B"].map((item) => heading + "\n" + item + suffix),
+    );
+  }
+});

@@ -817,7 +817,7 @@ async function boardFixture() {
   const f = await fixture();
   const tracker = f.client.issues({ issueId: f.id });
   const description =
-    "Context from the parent.\n\n**Done when:**\n1. Build it.\n2. Test it.\n\n## Notes\nKeep this.";
+    "Context from the parent.\n\n**Done when:**\n1. Build it.\n2. Test it.\n~~~text\nShared example\n~~~\n\n**Notes**\nKeep this.";
   const patch = async (fields: Parameters<typeof tracker.patch>[0]) => {
     const reply = await tracker.patch(fields);
     expect(reply.status).toBe(200);
@@ -944,15 +944,11 @@ test("triage split commits only parent text, its partition, hashes and blocking 
     expect(detail.title).toBe(
       first ? "Reviewed title (part 1 of 2)" : "Reviewed title (part 2 of 2)",
     );
-    expect(detail.description).toContain(
-      first ? "1. Test it." : "1. Build it.",
+    expect(detail.description).toBe(
+      "Context from the parent.\n\n**Done when:**\n" +
+        (first ? "1. Test it." : "1. Build it.") +
+        "\n~~~text\nShared example\n~~~\n\n**Notes**\nKeep this.",
     );
-    expect(detail.description).not.toContain(
-      first ? "1. Build it." : "1. Test it.",
-    );
-    expect(detail.description).toContain("Context from the parent.");
-    expect(detail.description).toContain("Keep this.");
-    expect(detail.description).not.toContain("MODEL");
   }
   const child = parent.subtasks[0].id;
   expect(await f.apply("delegate", { writers: [], slots: 0 }, child)).toEqual({
@@ -968,14 +964,25 @@ test("triage split commits only parent text, its partition, hashes and blocking 
   });
 });
 
+test("split refuses a subtask with a complete partition", async () => {
+  const f = await boardFixture();
+  const parent = (
+    await f.client
+      .projects({ projectKey: "HOME" })
+      .issues.post({ title: "Parent", columnId: f.todo.id })
+  ).data!;
+  await db.update(issue).set({ parentId: parent.id }).where(eq(issue.id, f.id));
+  await f.refused("split", "parent");
+  expect((await f.read()).subtasks).toHaveLength(0);
+});
+
 test("delegate requires current eligible work, trusted fields, blockers and a free slot", async () => {
   const f = await boardFixture();
   expect(await f.apply("delegate", { updatedAt: "stale" })).toEqual({
     result: "stale",
   });
-  for (const check of ["bound_project", "recorded_stop", "coding_agent"]) {
-    await f.refused("delegate", check, { localRefusal: check });
-  }
+  await f.refused("delegate", "target", { target: "HOME-999" });
+  await f.refused("delegate", "coding_agent", { delegate: f.owner.userId });
   await f.refused("delegate", "free_slots", { slots: 0 });
   await f.refused("delegate", "title_writer", { writers: [] });
   await db
@@ -1047,6 +1054,17 @@ test("cancel requires an open issue and a trusted outgoing duplicate", async () 
     result: "stale",
   });
   expect((await f.read()).columnId).toBe(f.todo.id);
+  const canceled = f.project.columns.find((c) => c.stateType === "canceled")!;
+  await db
+    .update(projectColumn)
+    .set({ stateType: "completed" })
+    .where(eq(projectColumn.id, canceled.id));
+  await f.refused("cancel", "canceled_column");
+  expect((await f.read()).columnId).toBe(f.todo.id);
+  await db
+    .update(projectColumn)
+    .set({ stateType: "canceled" })
+    .where(eq(projectColumn.id, canceled.id));
   expect(await f.apply("cancel")).toEqual({ result: "done" });
   expect((await f.read()).columnId).toBe(
     f.project.columns.find((c) => c.stateType === "canceled")!.id,

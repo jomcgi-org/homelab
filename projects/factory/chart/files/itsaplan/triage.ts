@@ -70,6 +70,7 @@ function checklistSource(lines: string[]) {
   const start = end;
   const starts: number[] = [];
   let indent: number | undefined;
+  let contentIndent = 0;
   while (end < lines.length) {
     const line = lines[end];
     if (!literal[end] && /^ {0,3}#{1,6} /.test(line)) break;
@@ -77,15 +78,20 @@ function checklistSource(lines: string[]) {
       !literal[end] && /^( {0,3})(?:[-*+] |\d+[.)] )\s*\S/.exec(line);
     if (bullet && (indent === undefined || bullet[1].length === indent)) {
       indent = bullet[1].length;
+      contentIndent = bullet[0].length - 1;
       starts.push(end);
     } else if (
       !starts.length ||
-      (line.trim() && !/^\s/.test(line) && !lines[end - 1].trim())
+      (line.trim() &&
+        line.search(/\S/) < contentIndent &&
+        (literal[end] || !lines[end - 1].trim()))
     ) {
       break;
     }
     end++;
   }
+  // The blank lines separating the next block belong to every child.
+  while (end > start && !lines[end - 1].trim()) end--;
   if (starts.length)
     return {
       start,

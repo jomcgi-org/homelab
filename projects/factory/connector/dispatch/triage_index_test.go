@@ -389,6 +389,35 @@ func TestTriageDelegationChecksStopAndUsesReviewedIdentity(t *testing.T) {
 	}
 }
 
+func TestQueuedDelegationRequiresBoundProjectAndCodingAgent(t *testing.T) {
+	for _, check := range []string{"bound_project", "coding_agent"} {
+		t.Run(check, func(t *testing.T) {
+			v := plannerRuntimeEnv(t)
+			v.e.Release()
+			if check == "bound_project" {
+				v.cfg.Bindings[0].ItsaplanProject = "OTHER"
+			} else {
+				v.cfg.Bindings[0].Agents = []string{"missing-coder"}
+			}
+			v.cfg.PlannerSchedules[0].Name = "triage"
+			v.cfg.PlannerSchedules[0].Actions = []string{"delegate"}
+			v.cfg.PlannerSchedules[0].ApplyActions = []string{"delegate"}
+			v.e = v.engine("delegate-binding")
+			v.tick(v.e)
+			v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, UpdatedAt: "snapshot"}
+			id := v.insertTriageAction("delegate", "board_queued")
+			if _, err := v.st.DB.Exec(`UPDATE triage_action SET target='HOME-1',state_before='{"id":1,"updatedAt":"snapshot"}' WHERE id=$1`, id); err != nil {
+				t.Fatal(err)
+			}
+			v.tick(v.e)
+			var got string
+			if err := v.st.DB.QueryRow(`SELECT failed_check FROM triage_action WHERE id=$1 AND result='refused'`, id).Scan(&got); err != nil || got != check {
+				t.Fatalf("delegation refusal %q: %v", got, err)
+			}
+		})
+	}
+}
+
 func TestRevertCompletedBoardActionByID(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	id := v.insertTriageAction("set_priority", "board_queued")
