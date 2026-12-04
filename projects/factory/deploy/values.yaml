@@ -1074,7 +1074,7 @@ discord:
 # homelab agent and, through toolsFrom, the gloves-off agent.
 observe:
   repositoryReads:
-    homelab: false
+    homelab: true
   enabled: true
   # ci_log reads BuildBuddy logs with connector.buildbuddy's key (HOME-566).
   buildbuddy:
