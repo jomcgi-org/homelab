@@ -14,9 +14,12 @@ py_library(
     ),
     imports = [".."],
     deps = [
+        "@pip//boto3",
+        "@pip//botocore",
         "@pip//fastapi",
         "@pip//httpx",
         "@pip//pgvector",
+        "@pip//pillow",
         "@pip//psycopg",
         "@pip//psycopg_binary",
         "@pip//pydantic",

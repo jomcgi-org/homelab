@@ -116,7 +116,7 @@ data:
   namespace: grimoire
   secretName: grimoire-api-s3
   bucket: grimoire-private
-  access: read
+  access: readwrite
 ---
 apiVersion: v1
 kind: ConfigMap

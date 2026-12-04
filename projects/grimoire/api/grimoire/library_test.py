@@ -341,7 +341,7 @@ class TestSections:
 
 
 class TestReadBook:
-    def test_full_content_and_image_key(self, session, client):
+    def test_full_content_and_image_url(self, session, client):
         seed = seed_book(session)
         page = client.get("/api/grimoire/books/mm/read").json()
         assert [c["seq"] for c in page["items"]] == [0, 1, 2, 3]
@@ -350,11 +350,13 @@ class TestReadBook:
         # Full content, not the 200-char list preview.
         assert first["content"] == seed.c0.content
         assert len(first["content"]) > 200
-        assert first["image_key"] is None
+        assert first["image_url"] is None
         img = page["items"][2]
         assert img["kind"] == "image"
-        # Bucket-relative object key, ready for imgproxy signing server-side.
-        assert img["image_key"] == "sample.png"
+        assert img["image_url"] == f"/api/grimoire/chunks/{img['id']}/image"
+        for payload in (page, client.get(f"/api/grimoire/chunks/{img['id']}").json()):
+            for private in ("image_key", "sample.png", "/img/"):
+                assert private not in str(payload)
 
     def test_keyset_pagination(self, session, client):
         seed_book(session)
@@ -374,3 +376,44 @@ class TestReadBook:
             library._image_object_key(urlunsplit(("s3", "example.invalid", "", "", "")))
             is None
         )
+
+
+def test_private_image_cache(session, client, monkeypatch):
+    from io import BytesIO
+
+    from botocore.exceptions import ClientError
+    from botocore.response import StreamingBody
+    from PIL import Image
+
+    from grimoire import images
+
+    seed = seed_book(session)
+    url = f"/api/grimoire/chunks/{seed.c2.id}/image"
+    objects = {}
+
+    class Storage:
+        def get_object(self, *, Bucket, Key):
+            assert Bucket == "grimoire-private"
+            if Key not in objects:
+                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+            data = objects[Key]
+            return {"Body": StreamingBody(BytesIO(data), len(data))}
+
+        def put_object(self, *, Bucket, Key, Body, ContentType):
+            assert Bucket == "grimoire-private" and Key.startswith("derivatives/")
+            assert ContentType == "image/webp" and Key not in objects
+            objects[Key] = Body
+
+    monkeypatch.setenv("BUCKET", "grimoire-private")
+    monkeypatch.setattr(images, "storage", Storage)
+    assert client.get(url).status_code == 404
+    png = BytesIO()
+    Image.new("RGB", (2000, 100)).save(png, "PNG")
+    objects["sample.png"] = png.getvalue()
+    for preset, width in [("display", 1920), ("full", 2000)]:
+        path = f"{url}?preset={preset}"
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/webp"
+        assert Image.open(BytesIO(response.content)).width == width
+        assert client.get(path).content == response.content

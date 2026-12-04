@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
+from grimoire import explore, images, library, public
 from grimoire.admission import require_admission
 from grimoire.db import get_session
-from grimoire import explore, library, public
 from grimoire.models import EntityType, KnowledgeChunk
 
 router = APIRouter(
@@ -194,3 +195,23 @@ def explore_ego(
     See explore.ego_subgraph.
     """
     return explore.ego_subgraph(session, id, scope, lens)
+
+
+@router.get("/chunks/{chunk_id}/image")
+def chunk_image(
+    chunk_id: str,
+    preset: Literal["display", "full"] = "display",
+    session: Session = Depends(get_session),
+) -> StreamingResponse:
+    row = session.get(KnowledgeChunk, chunk_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="chunk not found")
+    if library.is_book_copyrighted(session, row.book_id):
+        raise HTTPException(status_code=403, detail="book image is not public")
+    key = library._image_object_key(row.image_ref)
+    body = images.derivative(key, preset) if key else None
+    if body is None:
+        raise HTTPException(status_code=404, detail="image not found")
+    return StreamingResponse(
+        body, media_type="image/webp", headers={"Cache-Control": "private, no-store"}
+    )

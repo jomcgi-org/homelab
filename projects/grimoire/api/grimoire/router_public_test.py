@@ -413,6 +413,9 @@ class TestCopyrightGate:
     def test_get_chunk_403(self, session, client):
         seed = self._seed_copyrighted(session)
         r = client.get(f"/api/grimoire/chunks/{seed.text.id}")
+        assert (
+            client.get(f"/api/grimoire/chunks/{seed.image.id}/image").status_code == 403
+        )
         assert r.status_code == 403
 
     def test_missing_book_row_fails_closed(self, session, client):
