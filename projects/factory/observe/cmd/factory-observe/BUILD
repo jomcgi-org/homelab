@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "factory-observe_lib",
@@ -17,4 +17,11 @@ go_binary(
     name = "factory-observe",
     embed = [":factory-observe_lib"],
     visibility = ["//projects/factory/connector/image:__pkg__"],
+)
+
+go_test(
+    name = "factory-observe_test",
+    srcs = ["main_test.go"],
+    embed = [":factory-observe_lib"],
+    deps = ["//projects/factory/observe"],
 )

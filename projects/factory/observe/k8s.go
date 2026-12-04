@@ -1,10 +1,14 @@
 package observe
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,6 +57,7 @@ type Reader struct {
 	Kube        *Kube
 	Prom        *Prom
 	Namespaces  Namespaces
+	restricted  bool
 	ArgoCDNS    string
 	MaxResponse int
 	// DB is the factory_observe login. It reads the triage index and
@@ -93,9 +98,15 @@ func sqlTool(name string) bool { return name == "factory_schema" || name == "fac
 
 // K8sGet reads one object of an allowlisted kind, or lists them.
 func (r *Reader) K8sGet(ctx context.Context, a GetArgs) (GetResult, error) {
+	if r.restricted && a.Kind == "applications" {
+		return GetResult{}, &ParamError{"kind", "use rollout_status for applications"}
+	}
 	k, ok := Kinds[a.Kind]
 	if !ok {
 		return GetResult{}, &ParamError{"kind", "must be one of " + strings.Join(KindNames, ", ")}
+	}
+	if r.restricted && !k.Namespaced {
+		return GetResult{}, &ParamError{"kind", "repository reads require a namespaced kind"}
 	}
 	if k.Namespaced {
 		if err := r.Namespaces.Check(a.Namespace); err != nil {
@@ -139,6 +150,11 @@ func (r *Reader) K8sGet(ctx context.Context, a GetArgs) (GetResult, error) {
 			return GetResult{}, err
 		}
 		if a.Kind == "events" {
+			if r.restricted {
+				list.Items = slices.DeleteFunc(list.Items, func(event map[string]any) bool {
+					return asString(mapAt(event, "involvedObject")["kind"]) == "Application"
+				})
+			}
 			sort.SliceStable(list.Items, func(i, j int) bool { return eventTime(list.Items[i]) > eventTime(list.Items[j]) })
 		}
 		out := GetResult{Kind: a.Kind, Count: len(list.Items), Truncated: list.Metadata.Continue != ""}
@@ -182,6 +198,7 @@ type LogsArgs struct {
 
 // PodLogs is one pod's lines.
 type PodLogs struct {
+	LineCount *int     `json:"lineCount,omitempty"`
 	Pod       string   `json:"pod"`
 	Container string   `json:"container,omitempty"`
 	Lines     []string `json:"lines"`
@@ -215,6 +232,9 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 	if a.Container != "" && !ValidName(a.Container) {
 		return LogsResult{}, &ParamError{"container", "is not a container name"}
 	}
+	if r.restricted && a.Grep != "" {
+		return LogsResult{}, &ParamError{"grep", "repository log summaries do not support text search"}
+	}
 	if len(a.Grep) > 200 {
 		return LogsResult{}, &ParamError{"grep", "at most 200 characters"}
 	}
@@ -242,6 +262,9 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 		}
 		q := url.Values{"labelSelector": {a.Selector}, "limit": {"50"}}
 		if err := r.Kube.Get(ctx, Kinds["pods"].Path(a.Namespace, ""), q, &list); err != nil {
+			if r.restricted {
+				return LogsResult{}, errors.New("pod lookup failed")
+			}
 			return LogsResult{}, err
 		}
 		// Running pods first, then by name.
@@ -265,6 +288,9 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 	}
 	grep := strings.ToLower(a.Grep)
 	out := LogsResult{Note: logsNote}
+	if r.restricted {
+		out.Note = "Line counts in the requested window, with recognized connector messages."
+	}
 	budget := r.maxResponse() / len(pods)
 	for _, pod := range pods {
 		q := url.Values{
@@ -286,7 +312,23 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 		pl := PodLogs{Pod: pod, Container: a.Container, Lines: []string{}}
 		raw, err := r.Kube.raw(ctx, Kinds["pods"].Path(a.Namespace, pod)+"/log", q)
 		if err != nil {
-			pl.Error = err.Error()
+			if r.restricted {
+				pl.Error = "log read failed"
+			} else {
+				pl.Error = err.Error()
+			}
+			out.Pods = append(out.Pods, pl)
+			continue
+		}
+		if r.restricted {
+			count := bytes.Count(raw, []byte{'\n'})
+			if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+				count++
+			}
+			pl.LineCount = &count
+			if a.Namespace == "factory" && a.Container == "connector" {
+				pl.Lines = connectorMessages(raw, tail, budget)
+			}
 			out.Pods = append(out.Pods, pl)
 			continue
 		}
@@ -335,4 +377,28 @@ func bound(name string, v, def, max int) (int, error) {
 		return 0, &ParamError{name, fmt.Sprintf("must be 1 to %d", max)}
 	}
 	return v, nil
+}
+
+// connectorMessages projects timestamped JSON logs onto fixed messages emitted by
+// connector/cmd/connector/main.go. Attributes can contain external error bodies.
+func connectorMessages(raw []byte, tail, budget int) []string {
+	lines := []string{}
+	for line := range bytes.Lines(raw) {
+		_, body, ok := bytes.Cut(line, []byte(" "))
+		var event struct {
+			Msg string `json:"msg"`
+		}
+		if !ok || json.Unmarshal(body, &event) != nil {
+			continue
+		}
+		switch event.Msg {
+		case "writer acquired", "migrations failed; retrying", "waiting for itsaplan API keys", "tick", "connector stopped":
+			if len(lines) >= tail || budget < len(event.Msg)+4 {
+				return lines
+			}
+			lines = append(lines, event.Msg)
+			budget -= len(event.Msg) + 4
+		}
+	}
+	return lines
 }

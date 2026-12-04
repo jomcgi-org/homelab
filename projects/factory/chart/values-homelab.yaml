@@ -990,6 +990,8 @@ discord:
 # factory-observe (HOME-504): read-only tools on this cluster, bound to the
 # homelab agent and, through toolsFrom, the gloves-off agent.
 observe:
+  repositoryReads:
+    homelab: false
   enabled: true
   # ci_log reads BuildBuddy logs with connector.buildbuddy's key (HOME-566).
   buildbuddy:
