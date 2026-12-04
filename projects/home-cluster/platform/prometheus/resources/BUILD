@@ -73,7 +73,6 @@ py_test(
     name = "ate_exporter_test",
     srcs = ["ate_exporter_test.py"],
     data = ["ate_exporter.py"],
-    deps = ["@pip//pytest"],
 )
 
 # The API server proxy rule on 9090 admits node host processes too; it is
