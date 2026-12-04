@@ -102,6 +102,13 @@ The connector receives a separate retain token. Hindsight accepts it at
 `POST /ext/connector/retain` and sends the request to the homelab bank.
 The tenant REST key stays inside Hindsight.
 
+MCP retain replaces caller-supplied `binding:`, `role:`, `trust:` and
+`source:` tags with `binding:<binding name>`, `role:<policy role>`,
+`trust:agent` and `source:mcp`. The legacy coder binding admits 10 retain
+calls per rolling hour. The recall-only coder binding has a cap of zero.
+The single Hindsight process counts admitted calls, including downstream
+failures, and starts a new window on restart. Connector writes keep their tags.
+
 During rollout, Hindsight and the git values preserve the legacy coder's
 recall and retain permissions. The replacement chart selects a separate recall-only credential. Its namespaced
 Role lets the injection provider get the git and configured MCP Secrets.
