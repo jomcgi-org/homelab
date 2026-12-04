@@ -1819,8 +1819,7 @@ reviewer:
   ruleIds: []
   # /healthz and /metrics; no scraper ingress is granted.
   metricsPort: 9090
-  # For criterion verdicts, off ignores blockers, observe also logs and counts them,
-  # and enforce applies them. Overall verdicts and unavailable holds always apply.
+  # Observe logs and counts goal blockers. All modes retain existing enforcement.
   goalCheckMode: enforce
   # The goal check's private reasons for a head, served on their own port
   # to the connector alone (HOME-251). The connector posts them on the issue

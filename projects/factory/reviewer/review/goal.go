@@ -1207,17 +1207,3 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 		"```json\n{\"acknowledged\": [], \"criteria\": [{\"criterion\": 1, \"verdict\": \"met\"}, {\"criterion\": 2, \"verdict\": \"not_met\"}], \"overall\": \"met\"}\n```\n")
 	return b.String()
 }
-
-// advisoryCriterion requires a valid answer for the assessed issue and head.
-func (st State) advisoryCriterion(id string) bool {
-	if (st.GoalMode != "observe" && st.GoalMode != "off") || st.Goal == nil || !strings.HasPrefix(id, st.GoalKey+":goal:criterion-") {
-		return false
-	}
-	return slices.ContainsFunc(goalFindings(st.GoalKey, st.Goal), func(f Finding) bool {
-		return f.ID == id && blocks(f.Severity)
-	})
-}
-
-func (st State) hasEnforcedBlocker() bool {
-	return slices.ContainsFunc(st.Blocking, func(f Finding) bool { return !st.advisoryCriterion(f.ID) })
-}

@@ -1176,32 +1176,9 @@ func TestGoalGateModes(t *testing.T) {
 			task := runReview(t, h, e, ctx, 7, shaA)
 			h.k.finish(task, kagent.StateCompleted, report(t, passing))
 			e.Wait()
-			want := ConclusionSuccess
-			if mode == "enforce" {
-				want = ConclusionFailure
-			}
-			if got := h.gh.check(shaA).Conclusion; got != want {
-				t.Fatalf("conclusion = %s, want %s", got, want)
-			}
-			if mode == "observe" {
-				binding := &e.cfg.Bindings[0]
-				run, err := e.reviewCheck(ctx, binding, shaA)
-				if err != nil || run == nil {
-					t.Fatalf("read review check: %v", err)
-				}
-				st, ok := LoadState(run.Text)
-				if !ok || len(st.Blocking) != 1 || st.Blocking[0].ID != "HOME-58:goal:criterion-1" || !reviewPassed(run) {
-					t.Fatalf("advisory finding lost or queue pass rejected: %+v", st)
-				}
-				e.cfg.GoalCheckMode = "enforce"
-				prs, complete, err := e.gh.ListPullRequests(ctx, binding.repo(), binding.BaseBranch)
-				if err != nil || !complete || len(prs) != 1 {
-					t.Fatalf("read reviewed PR: %v", err)
-				}
-				cur, pending, ready := e.reconcileIssues(ctx, binding, prs[0], run)
-				if !pending || !ready || reviewPassed(cur) {
-					t.Fatal("advisory pass survived restoration of enforcement")
-				}
+			run, err := e.reviewCheck(ctx, &e.cfg.Bindings[0], shaA)
+			if err != nil || run == nil || run.Conclusion != ConclusionFailure || reviewPassed(run) {
+				t.Fatal("unmet criterion must block review and queue admission")
 			}
 			count := testutil.ToFloat64(h.m.WouldBlock.WithLabelValues("goal"))
 			wantCount := 0.0
@@ -1229,6 +1206,33 @@ func TestOverallGoalAlwaysBlocks(t *testing.T) {
 			e.Wait()
 			if h.gh.check(shaA).Conclusion != ConclusionFailure {
 				t.Fatal("adverse overall verdict passed")
+			}
+		})
+	}
+}
+
+func TestGoalModeRolloutToEnforce(t *testing.T) {
+	for _, mode := range []string{"", "observe", "off"} {
+		t.Run("from-"+mode, func(t *testing.T) {
+			h, _ := issueHarness(t)
+			h.cfg.GoalCheckMode = mode
+			h.k.goal = goalReply(`{"criteria":[{"criterion":1,"verdict":"met"}],"overall":"met"}`)
+			e, ctx, _ := h.start()
+			h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+			e.Wait()
+			b := &e.cfg.Bindings[0]
+			run, err := e.reviewCheck(ctx, b, shaA)
+			if err != nil || !reviewPassed(run) {
+				t.Fatalf("initial review: %v", err)
+			}
+			e.cfg.GoalCheckMode = "enforce"
+			prs, complete, err := e.gh.ListPullRequests(ctx, b.repo(), b.BaseBranch)
+			if err != nil || !complete || len(prs) != 1 {
+				t.Fatalf("read reviewed PR: %v", err)
+			}
+			cur, pending, _ := e.reconcileIssues(ctx, b, prs[0], run)
+			if wantRefresh := mode != ""; pending != wantRefresh || reviewPassed(cur) == wantRefresh {
+				t.Fatalf("rollout from %q: pending=%v, pass=%v", mode, pending, reviewPassed(cur))
 			}
 		})
 	}
