@@ -5094,17 +5094,49 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	v.gh.summarize("sha-5", "test", "invalid commit message")
 	v.poll()
 	rounds := v.rounds()
-	if len(rounds) != 3 {
-		t.Fatalf("different checks on unchanged tree started another round: %v", rounds)
+	if len(rounds) != 4 || !strings.Contains(rounds[3].Prompt, "invalid commit message") || !strings.Contains(rounds[3].Prompt, `Check "lint"`) {
+		t.Fatalf("new failures on unchanged tree: %v", rounds)
 	}
-	var suppressed int
-	for _, ev := range v.events() {
-		if ev.CommitSHA == "sha-5" && ev.Disposition == "no_progress" {
-			suppressed++
-		}
+}
+
+func TestUnidentifiedStatusFailuresReceiveFeedback(t *testing.T) {
+	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
+	v.gh.byNumber(1).tree = "same-tree"
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	v.gh.push("factory/HL-7", "sha-2", "fix: retry")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.failStatus("sha-2", ciPrefix+"5d2f36f8-72a8-4c37-b831-4a100c9ff2a7")
+	v.poll()
+	if rounds := v.rounds(); len(rounds) != 2 || !strings.Contains(rounds[1].Prompt, "names no failing target") {
+		t.Fatalf("setup failure feedback: %v", rounds)
 	}
-	if suppressed != 2 {
-		t.Fatalf("expected both required checks to record no_progress: %v", v.events())
+}
+
+func TestRoundLimitPromotionUpdatesFailureKey(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 1
+	v.delivered()
+	v.gh.check("sha-1", "test", 100, "failure")
+	v.poll()
+	v.gh.push("factory/HL-7", "sha-2", "fix: retry")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.byNumber(1).tree = "changed-tree"
+	v.gh.check("sha-2", "test", 100, "failure")
+	v.poll()
+	var original, updated string
+	if err := v.st.DB.QueryRow("SELECT failure_key FROM review_event WHERE commit_sha='sha-2' AND disposition='round_limit'").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	v.gh.summarize("sha-2", "test", "different failing target")
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 2
+	v.poll()
+	if err := v.st.DB.QueryRow("SELECT failure_key FROM review_event WHERE commit_sha='sha-2' AND disposition='acted' AND round_run_id IS NOT NULL").Scan(&updated); err != nil || updated == original {
+		t.Fatalf("promotion: original=%q updated=%q err=%v", original, updated, err)
 	}
 }
 
