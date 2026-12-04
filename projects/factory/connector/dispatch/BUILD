@@ -107,9 +107,11 @@ go_test(
     ],
     data = [
         "//projects/factory/connector/specs:writer_model_inputs",
+        "//projects/factory/reviewer/review:review_test",
         "@postgres_test//:postgres",
-    ],
+    ],  # keep
     embed = [":dispatch"],
+    env = {"REVIEW_PEER": "$(rootpath //projects/factory/reviewer/review:review_test)"},
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/broker/grant",
@@ -130,6 +132,7 @@ go_test(
         "//projects/factory/connector/store",
         "//projects/factory/discord/archive",
         "//projects/factory/reviewer/review",
+        "//projects/factory/reviewer/reviewsim",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
