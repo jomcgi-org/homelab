@@ -13,7 +13,10 @@ go_library(
 
 go_test(
     name = "metrics_test",
-    srcs = ["pooldemand_test.go"],
+    srcs = [
+        "metrics_test.go",
+        "pooldemand_test.go",
+    ],
     embed = [":metrics"],
     deps = [
         "@com_github_prometheus_client_golang//prometheus",

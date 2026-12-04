@@ -258,6 +258,13 @@ func New(reg prometheus.Registerer) *Metrics {
 	// Establish the counter baseline before the first successful dispatch.
 	m.Sends.WithLabelValues("initial", "accepted")
 	m.Sends.WithLabelValues("continuation", "accepted")
+	// Create the needs-person removal series at zero, so increase() sees the
+	// first capped or round_limit removal after a restart and the alert fires.
+	for _, reason := range []string{"failed_checks", "merge_conflict", "invalid_merge_commit", "manual", "merged", "unread", "other"} {
+		for _, action := range []string{"capped", "round_limit"} {
+			m.QueueRemovals.WithLabelValues(reason, action)
+		}
+	}
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
