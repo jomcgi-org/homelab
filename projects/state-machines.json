@@ -260,6 +260,15 @@
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1519"
   },
   {
+    "name": "Review start order",
+    "owner_paths": [
+      "projects/factory/reviewer/review/engine.go"
+    ],
+    "spec": "projects/factory/reviewer/specs/review_start.tla",
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1728"
+  },
+  {
     "name": "INTSEC finding sync and secret alert outbox",
     "owner_paths": ["projects/factory/chart/files/semgrep_sync.py"],
     "spec": null,

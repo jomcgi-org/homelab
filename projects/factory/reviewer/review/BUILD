@@ -101,6 +101,7 @@ go_test(
         "semgrep_test.go",
         "session_test.go",
         "simulation_test.go",
+        "starve_test.go",
     ],
     data = [
         # keep

@@ -77,3 +77,31 @@ tla_drift_test(
     manifest = "tla-manifest.toml",
     observe = True,
 )
+
+# invariant: HOME-1728-1
+# Bounded wait for a review slot (review_start.tla, HOME-1728). Checks about
+# 1,100 states in seconds. The broken protocol must fail StarvedBounded.
+tla_spec_tests(
+    name = "review_start_lint_test",
+    spec = "review_start.tla",
+    tests = [
+        {
+            "name": "review_start_test",
+            "cfg": "review_start.cfg",
+        },
+        # Non-vacuity: TLC must reach a low head started ahead of a high one.
+        {
+            "name": "review_start_witness_test",
+            "cfg": "review_start_witness.cfg",
+            "expect": "fail",
+            "invariant": "NoPromotion",
+            "witness": True,
+        },
+        {
+            "name": "review_start_bug_no_aging_test",
+            "cfg": "review_start_bug_no_aging.cfg",
+            "expect": "fail",
+            "invariant": "StarvedBounded",
+        },
+    ],
+)

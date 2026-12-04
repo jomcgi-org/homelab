@@ -58,6 +58,7 @@ configMapGenerator:
       - rules/review-session-deletes.yml
       - rules/reviewer-github.yml
       - rules/reviewer-quota.yml
+      - rules/reviewer-starved.yml
       - rules/workloads.yml
   - name: kube-state-metrics-config
     namespace: prometheus

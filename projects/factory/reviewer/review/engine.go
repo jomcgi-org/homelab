@@ -256,6 +256,10 @@ type Config struct {
 	DispatchWindow time.Duration
 	// EnqueueBackoff spaces enqueue attempts for one head after a failure.
 	EnqueueBackoff time.Duration
+	// StarveAfter bounds how long priority order can hold a head back. A
+	// head that has waited this long for a review starts before any
+	// fresher head, whatever their priorities (HOME-1728).
+	StarveAfter time.Duration
 	// RuleIDs are scoped rule names that, with ContractRules, bound the rule
 	// label of the findings metrics.
 	RuleIDs  []string
@@ -359,6 +363,9 @@ type Engine struct {
 	// backlog (polling goroutine only) holds the heads that found every
 	// review slot taken. A focused tick re-examines them when a slot frees.
 	backlog map[headKey]bool
+	// greenHeads (polling goroutine only) caches starved heads whose
+	// required checks passed, for observeStarved.
+	greenHeads map[headKey]bool
 	// freed (under mu) holds the heads whose review ended since the last
 	// Freed read; slotFree signals that it is not empty.
 	freed    map[string]bool
@@ -486,6 +493,9 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 	if cfg.EnqueueBackoff <= 0 {
 		cfg.EnqueueBackoff = 5 * time.Minute
 	}
+	if cfg.StarveAfter <= 0 {
+		cfg.StarveAfter = DefaultStarveAfter
+	}
 	if cfg.Semgrep != nil && cfg.Semgrep.Wait <= 0 {
 		copy := *cfg.Semgrep
 		copy.Wait = 10 * time.Minute
@@ -527,7 +537,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
-		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1),
+		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), greenHeads: map[headKey]bool{},
 		modelSlot: make(chan struct{}, 1),
 	}
 }
@@ -933,7 +943,50 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		}
 		break
 	}
+	if focus == nil {
+		e.observeStarved(ctx, b, start)
+	}
 	e.mergeGroups(ctx, b, prs, reviews, unknown)
+}
+
+// observeStarved sets the starvation gauges from a full poll's starts: heads
+// with no running review that have waited StarveAfter or longer and, when
+// the binding reviews after checks, have green required checks. Ordering
+// lets such a head take the next free slot, so the gauges stay at zero
+// unless that cannot happen. Only green results are cached, per head, for
+// the heads still waiting.
+func (e *Engine) observeStarved(ctx context.Context, b *Binding, start []candidate) {
+	now := e.cfg.Now()
+	count, oldest := 0, time.Duration(0)
+	keep := map[headKey]bool{}
+	for _, c := range start {
+		key := headKey{b.Name, c.pr.HeadSHA}
+		w := e.waiting[prKey{b.Name, c.pr.Number}]
+		if w == nil || w.since.IsZero() || e.isRunning(key) {
+			continue
+		}
+		wait := now.Sub(w.since)
+		if wait < e.cfg.StarveAfter {
+			continue
+		}
+		if b.ReviewAfterChecks && !e.greenHeads[key] {
+			green, err := e.requiredGreen(ctx, b, c.pr.HeadSHA, e.prLog(b, c.pr))
+			if err != nil || !green {
+				continue
+			}
+			e.greenHeads[key] = true
+		}
+		keep[key] = true
+		count++
+		oldest = max(oldest, wait)
+	}
+	for key := range e.greenHeads {
+		if key.binding == b.Name && !keep[key] {
+			delete(e.greenHeads, key)
+		}
+	}
+	e.m.StarvedHeads.WithLabelValues(b.Name).Set(float64(count))
+	e.m.OldestStarvedSeconds.WithLabelValues(b.Name).Set(oldest.Seconds())
 }
 
 // quotaRecorded reports the pause recorded on this head's current check.
@@ -1211,12 +1264,31 @@ func (e *Engine) readySince(ctx context.Context, b *Binding, pr github.PullReque
 	return ready, nil
 }
 
+// DefaultStarveAfter is the wait after which a head goes ahead of priority
+// order. On 2026-12-04 eight busy slots and a steady flow of high-priority
+// heads left low and medium heads with green CI unreviewed for hours.
+const DefaultStarveAfter = 45 * time.Minute
+
 // invariant: FACT-406
+// invariant: HOME-1728-1
 // prioritize orders starts by native issue priority, author priority,
-// eligible arrival, then PR number.
+// eligible arrival, then PR number. A head that has waited StarveAfter goes
+// first, oldest wait first, so no priority can hold it back for ever.
 func (e *Engine) prioritize(b *Binding, start []candidate, priorities map[int]string) {
-	sort.Slice(start, func(i, j int) bool {
+	now := e.cfg.Now()
+	starved := func(w *waitingHead) bool {
+		return w != nil && !w.since.IsZero() && now.Sub(w.since) >= e.cfg.StarveAfter
+	}
+	sort.SliceStable(start, func(i, j int) bool {
 		pi, pj := start[i].pr, start[j].pr
+		wi, wj := e.waiting[prKey{b.Name, pi.Number}], e.waiting[prKey{b.Name, pj.Number}]
+		si, sj := starved(wi), starved(wj)
+		if si != sj {
+			return si
+		}
+		if si && !wi.since.Equal(wj.since) {
+			return wi.since.Before(wj.since)
+		}
 		ri, rj := priorityRank(priorities[pi.Number]), priorityRank(priorities[pj.Number])
 		if ri != rj {
 			return ri > rj
@@ -1225,7 +1297,6 @@ func (e *Engine) prioritize(b *Binding, start []candidate, priorities map[int]st
 		if ei != ej {
 			return ei
 		}
-		wi, wj := e.waiting[prKey{b.Name, pi.Number}], e.waiting[prKey{b.Name, pj.Number}]
 		if !wi.since.Equal(wj.since) {
 			return wi.since.Before(wj.since)
 		}
