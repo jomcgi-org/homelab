@@ -209,7 +209,9 @@ spec:
           # models, used 438 MiB on 2026-11-17.
           resources:
             requests:
-              cpu: 250m
+              # CPU: the 7-day p95 with a floor; 21m at p95 and 50m at peak to
+              # 2026-12-04 (HOME-1653).
+              cpu: 50m
               memory: 512Mi
             limits:
               memory: 2Gi

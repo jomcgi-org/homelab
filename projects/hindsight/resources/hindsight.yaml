@@ -208,7 +208,9 @@ spec:
             # 330 MiB, with bursts to about 3 GiB. The request only reserves
             # node memory; the 3Gi limit covers the bursts.
             requests:
-              cpu: 250m
+              # CPU: the 7-day p95 with a floor; 8m at p95 and 39m at peak to
+              # 2026-12-04 (HOME-1653).
+              cpu: 50m
               memory: 768Mi
             limits:
               memory: 3Gi
