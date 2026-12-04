@@ -89,7 +89,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          action: "Run `connector recovery inspect <issue>`, read the connector log line 'auto-attest gave up', then fence the session and attest by hand."
+          action: "Run `connector recovery inspect <issue>`, read the connector log lines 'auto-attest gave up' and 'requested deletion', then fence the session and attest by hand."
           graph: 'max(factory_connector_oldest_recovery_hold_seconds{job="factory-connector"})'
           threshold: "3600"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"

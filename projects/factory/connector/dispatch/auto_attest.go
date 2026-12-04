@@ -60,10 +60,11 @@ type ClaimReader interface {
 }
 
 type attestState struct {
-	tries  int
-	next   time.Time
-	gaveUp bool
-	seen   time.Time
+	tries   int
+	next    time.Time
+	gaveUp  bool
+	deletes int
+	seen    time.Time
 }
 
 type attestSchedule struct {
@@ -121,9 +122,15 @@ func (e *Engine) autoAttest(ctx context.Context, hold *store.Recovery) (bool, er
 	if errors.Is(err, errDeleteRequested) {
 		e.m.AutoAttest.WithLabelValues(attestDeleting).Inc()
 		e.log.Info("auto-attest requested deletion of an idle held session", "hold", hold.ID, "detail", err)
-		return false, nil
+		// A first request is progress; a repeated one means the delete
+		// did not finish, so it spends a try.
+		s.deletes++
+		if s.deletes == 1 {
+			return false, nil
+		}
+	} else {
+		e.m.AutoAttest.WithLabelValues(attestUnproven).Inc()
 	}
-	e.m.AutoAttest.WithLabelValues(attestUnproven).Inc()
 	if s.gaveUp {
 		// Keep checking slowly: a later sweep or lease may delete the session.
 		s.next = now.Add(6 * cfg.Interval)

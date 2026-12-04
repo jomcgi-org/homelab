@@ -210,7 +210,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		}, []string{"step"}),
 		AutoAttest: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_recovery_auto_attest_total",
-			Help: "Automatic fencing checks of recovery holds by outcome (HOME-1557): attested, unproven, error, gave_up.",
+			Help: "Automatic fencing checks of recovery holds by outcome (HOME-1557): attested, delete_requested, unproven, error, gave_up.",
 		}, []string{"outcome"}),
 		WorkerWaits: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_worker_waits_total",
@@ -264,7 +264,7 @@ func New(reg prometheus.Registerer) *Metrics {
 			Buckets: []float64{0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600},
 		}),
 	}
-	for _, o := range []string{"attested", "unproven", "error", "gave_up"} {
+	for _, o := range []string{"attested", "delete_requested", "unproven", "error", "gave_up"} {
 		m.AutoAttest.WithLabelValues(o)
 	}
 	// Establish the counter baseline before the first successful dispatch.
