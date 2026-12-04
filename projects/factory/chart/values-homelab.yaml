@@ -314,11 +314,11 @@ repositories:
       secret: hindsight-mcp
       tools: [recall, retain]
     # Pushes go through the private receiver (pushGuard below); only the
-    # receiver route gets the write credential. On while the coder still runs
-    # kagent's ordinary Codex image and the index is synthetic, so live
-    # pushes test the path with harmless data first (HOME-804, Joe
-    # 2026-12-03).
-    guardedPush: true
+    # receiver route gets the write credential. Off again: on 2026-12-03 the
+    # egress gateway rejected the receiver's serving certificate ("tls: bad
+    # certificate") and every coder push failed (HOME-804). Set it after a
+    # live push through the receiver succeeds.
+    guardedPush: false
     # factory-observe's ci_log tool, with an actor JWT; the server admits
     # this atespace for ci_log only (HOME-566).
     ciLog: true
