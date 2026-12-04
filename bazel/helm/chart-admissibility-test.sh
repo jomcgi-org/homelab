@@ -39,6 +39,7 @@ fi
 # rendered charts are extracted and validated by the same mechanism.
 REQUIRED_CRD_SCHEMAS=(
 	"argoproj.io/application_v1alpha1.json"
+	"db.atlasgo.io/atlasmigration_v1alpha1.json"
 	"gateway.envoyproxy.io/backendtrafficpolicy_v1alpha1.json"
 	"gateway.networking.k8s.io/httproute_v1.json"
 	"kargo.akuity.io/project_v1alpha1.json"
