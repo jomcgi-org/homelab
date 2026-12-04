@@ -96,7 +96,17 @@ groups:
             KagentSessionsWedged fires if the claim persists. Runbook:
             projects/home-cluster/README.md, "KagentSuspendTimedOut".
       - alert: IntsecPoolNoAcceptedSend
-        expr: max by (pool) (cnpg_intsec_attempted_at) > max by (pool) (cnpg_intsec_accepted_at)
+        expr: |
+          (
+            max by (pool) (cnpg_intsec_attempted_at)
+            > max by (pool) (cnpg_intsec_accepted_at)
+          ) or (
+            max by (pool) (label_replace(
+              kube_job_status_start_time{namespace="factory",job_name=~"factory-intsec-(audit|triage)-[0-9]+"}
+              and on (namespace, job_name) (kube_job_failed{namespace="factory",condition="true"} == 1),
+              "pool", "$1", "job_name", "factory-(intsec-(audit|triage))-[0-9]+"
+            )) > max by (pool) (cnpg_intsec_accepted_at)
+          )
         for: 1h
         labels:
           severity: warning

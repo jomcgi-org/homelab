@@ -8,9 +8,9 @@
 
 ## IntsecPoolNoAcceptedSend
 
-The exporter compares the newest dispatch session's creation time (from its UUIDv7 ID) with the newest accepted task time for the pool. The warning fires after a dispatch session has gone unmatched by an acceptance for one hour. Weekly audit gaps and triage runs with no changed issues create no dispatch session.
+The exporter compares the newest dispatch session's creation time (from its UUIDv7 ID) with the newest accepted task time for the pool. The warning fires after a dispatch session has gone unmatched by an acceptance for one hour. A failed scheduled Job also supplies its start time, including when session creation fails before a row exists. A later accepted task clears either signal. Failures earlier in the Job can also raise this warning. Weekly audit gaps and triage runs with no changed issues create no dispatch session.
 
-A dispatch creates its session before cleaning up earlier sessions, so a cleanup failure leaves an unmatched attempt. The kagent-pg setup Job reads the two job ServiceAccount UIDs after the factory chart grants access. On first install or after either account is recreated, resync kagent-pg once those accounts and Roles exist. Verify the setup log shows neither account as unavailable. Reverting the manifests leaves the creator view in the database.
+A dispatch creates its session before cleaning up earlier sessions, so a cleanup failure leaves an unmatched attempt. The kagent-pg setup Job reads the two job ServiceAccount UIDs after the factory chart grants access. On first install or after either account is recreated, resync kagent-pg once those accounts and Roles exist. Verify the setup log shows neither account as unavailable. Reverting the manifests leaves the creator view and SQL functions in the database. The protobuf helper grants no access to session rows.
 
 For an expected run, inspect its Job logs for create, send and force-delete errors. Check the named pool's worker availability and gateway connectivity. After recovery, verify that the next scheduled job sends successfully and the pool's `cnpg_intsec_accepted_at` advances.
 

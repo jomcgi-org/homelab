@@ -29,6 +29,51 @@ CREATE OR REPLACE VIEW kagent.intsec_pool_creator AS
                         ('intsec-audit', :'audit_creator')) AS p(name, creator);
 REVOKE ALL ON kagent.intsec_pool_creator FROM PUBLIC, kagent_readwrite;
 
+-- Read a length-delimited field from the stored Session protobuf. Skip other
+-- fields by wire type so field order and optional fields do not affect lookup.
+CREATE OR REPLACE FUNCTION kagent.proto_bytes(payload bytea, field_number int)
+RETURNS bytea LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
+DECLARE
+  pos int := 0;
+  tag bigint;
+  n bigint;
+  b int;
+  shift int;
+  reading_tag boolean := true;
+BEGIN
+  WHILE pos < length(payload) LOOP
+    n := 0;
+    shift := 0;
+    LOOP
+      IF pos >= length(payload) OR shift > 63 THEN RETURN NULL; END IF;
+      b := get_byte(payload, pos);
+      pos := pos + 1;
+      n := n | ((b & 127)::bigint << shift);
+      EXIT WHEN b < 128;
+      shift := shift + 7;
+    END LOOP;
+    IF reading_tag THEN
+      tag := n;
+      CASE (tag & 7)
+        WHEN 0, 2 THEN reading_tag := false;
+        WHEN 1 THEN pos := pos + 8;
+        WHEN 5 THEN pos := pos + 4;
+        ELSE RETURN NULL;
+      END CASE;
+    ELSE
+      IF (tag & 7) = 2 THEN
+        IF n < 0 OR n > length(payload) - pos THEN RETURN NULL; END IF;
+        IF tag >> 3 = field_number THEN RETURN substring(payload FROM pos + 1 FOR n::int); END IF;
+        pos := pos + n::int;
+      END IF;
+      reading_tag := true;
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION kagent.proto_bytes(bytea, int) FROM PUBLIC, kagent_readwrite;
+
 -- Task creation records dispatch acceptance, including turns that later fail.
 CREATE OR REPLACE FUNCTION kagent.intsec_last_send()
 RETURNS TABLE(pool text, accepted_at double precision, attempted_at double precision)
@@ -43,8 +88,10 @@ BEGIN
     FROM kagent.intsec_pool_creator p
     LEFT JOIN kagent.session_record s ON s.request_id LIKE p.name || '-%'
       AND p.creator <> '' AND s.user_id = p.creator
-      AND EXISTS (SELECT FROM kagent.agent_runtime_revision r
-        WHERE r.revision = s.prepared_revision AND r.namespace = 'factory-intsec' AND r.agent_name = p.name)
+      -- Session.agent (15), AgentProvenance.ref (1), ResourceReference.
+      AND EXISTS (SELECT FROM (SELECT kagent.proto_bytes(kagent.proto_bytes(s.data, 15), 1) AS ref) agent
+        WHERE kagent.proto_bytes(ref, 1) = convert_to('factory-intsec', 'UTF8')
+          AND kagent.proto_bytes(ref, 2) = convert_to(p.name, 'UTF8'))
     LEFT JOIN kagent.session_task t ON t.history_id = s.history_id
     GROUP BY p.name;
 END
