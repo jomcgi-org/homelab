@@ -189,6 +189,9 @@ const githubReconcileInterval = 10 * time.Minute
 
 // WakeGitHub runs on the dispatch goroutine, including after LISTEN reconnects.
 func (e *Engine) WakeGitHub(ctx context.Context) error {
+	if err := e.guard(ctx); err != nil {
+		return err
+	}
 	err := e.wakeFromGitHubFacts(ctx)
 	if err != nil || e.gh == nil {
 		return err
@@ -198,6 +201,13 @@ func (e *Engine) WakeGitHub(ctx context.Context) error {
 	err = e.deliverDue(ctx)
 	tracing.FinishPoll(ctx, span, err)
 	return err
+}
+
+func (e *Engine) deliveryInterval(wi *store.WorkItem) time.Duration {
+	if _, enabled := e.cfg.GitHubWakeRepositories[wi.BindingName]; enabled && wi.State != store.WorkMerging {
+		return githubReconcileInterval
+	}
+	return e.cfg.ReviewPoll
 }
 
 func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
@@ -234,11 +244,7 @@ func (e *Engine) deliverWork(ctx context.Context, wi *store.WorkItem) error {
 		// Nothing else selects an item in review without a PR again.
 		return e.stopWork(ctx, wi, "its turn finished without a pull request, so delivery had nothing to review")
 	}
-	interval := e.cfg.ReviewPoll
-	if _, enabled := e.cfg.GitHubWakeRepositories[wi.BindingName]; enabled && wi.State != store.WorkMerging {
-		interval = githubReconcileInterval
-	}
-	if pr == nil || e.cfg.Now().Sub(pr.PolledAt) < interval {
+	if pr == nil || e.cfg.Now().Sub(pr.PolledAt) < e.deliveryInterval(wi) {
 		return nil
 	}
 	err = e.pollPR(ctx, wi, b, pr)
@@ -1073,7 +1079,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Mergeable == "UNKNOWN" {
 		// GitHub is still computing mergeability, and no webhook says when
 		// it ends. Poll again soon, not after the reconcile interval.
-		return e.st.RepollSoon(ctx, pr.ID, e.cfg.Now(), e.cfg.ReviewPoll, githubFactGap)
+		return e.st.RepollSoon(ctx, pr.ID, e.cfg.Now(), e.deliveryInterval(wi), githubFactGap)
 	}
 	if err := e.guard(ctx); err != nil {
 		return err
