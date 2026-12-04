@@ -379,6 +379,7 @@ def test_logins_come_from_the_chart():
         assert secret["stringData"] == {"username": role["name"]}
     assert cluster["spec"]["bootstrap"]["initdb"]["owner"] == "grimoire_restore"
     assert cluster["spec"]["enableSuperuserAccess"] is False
+    assert cluster["spec"]["priorityClassName"] == "factory-platform"
 
     jobs = by_kind(setup, "Job")
     assert wave(jobs["grimoire-db-init"]) < wave(cluster)

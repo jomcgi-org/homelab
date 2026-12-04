@@ -244,3 +244,30 @@ tests:
       - eval_time: 31m
         alertname: CNPGReplicaMissing
         exp_alerts: []
+
+  - name: grimoire backup age exceeds 5 days for one hour
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_first_recoverability_point{job="cnpg",namespace="grimoire",cluster="grimoire"}'
+        values: "1794700860x62"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts:
+          - exp_labels:
+              cluster: grimoire
+              namespace: grimoire
+              severity: warning
+            exp_annotations:
+              action: "Check the latest scheduled backup and its retention cleanup logs."
+              graph: '(time() - min(cnpg_collector_first_recoverability_point{job="cnpg",namespace="grimoire",cluster="grimoire"} > 0)) / 86400'
+              threshold: "5"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cnpgbackupretentionexceeded"
+              summary: "grimoire first recoverability point is 5.04 days old (threshold 5 days)"

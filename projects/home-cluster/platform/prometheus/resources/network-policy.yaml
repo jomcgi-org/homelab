@@ -241,6 +241,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: authentik
             cnpg.io/podRole: instance
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: grimoire
+            cnpg.io/podRole: instance
       toPorts:
         - ports:
             - port: "9187"
