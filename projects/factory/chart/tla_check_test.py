@@ -256,7 +256,9 @@ def test_interrupted_fingerprint_uses_the_spec_path(monkeypatch):
     path = "projects/factory/connector/specs/work_item_writer.tla"
     assert check["spec_of"](target) == path
     # BUILD files usually name the spec relative to the package.
-    rule = rule.replace("//projects/factory/connector/specs:work_item_writer", "work_item_writer")
+    rule = rule.replace(
+        "//projects/factory/connector/specs:work_item_writer", "work_item_writer"
+    )
     assert check["spec_of"](target) == path
 
 
@@ -266,7 +268,9 @@ def test_clean_mutant_is_its_own_fingerprint(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     target = "//spec:writer_bug_late_send_everystate"
-    folder = tmp_path / "bazel-testlogs/spec/writer_bug_late_send_everystate/test.outputs"
+    folder = (
+        tmp_path / "bazel-testlogs/spec/writer_bug_late_send_everystate/test.outputs"
+    )
     folder.mkdir(parents=True)
     (folder / "writer_bug_late_send.json").write_text(
         json.dumps({"status": "ok", "queue": 0, "distinct": 9})
