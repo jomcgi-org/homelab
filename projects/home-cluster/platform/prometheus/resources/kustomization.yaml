@@ -37,6 +37,7 @@ configMapGenerator:
       - rules/codex.yml
       - rules/container-memory.yml
       - rules/egress-scan.yml
+      - rules/etcd-snapshots.yml
       - rules/factory-connector.yml
       - rules/factory-delivery.yml
       - rules/factory-dispatch.yml
