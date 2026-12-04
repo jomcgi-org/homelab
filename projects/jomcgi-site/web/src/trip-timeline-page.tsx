@@ -1,3 +1,6 @@
+import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import { useEffect, useState } from "react";
 import { readBoot, useTrip } from "./trips-data";
 import { DayList, LazyMap, PhotoGrid, TripFrame } from "./trips-ui";
@@ -40,20 +43,16 @@ export function TripTimelinePage({
         <>
           <DayList boot={initial} />
           <div className="trip-controls">
-            <button
-              type="button"
-              aria-pressed={view === "photos"}
-              onClick={() => changeView("photos")}
-            >
-              Photos
-            </button>
-            <button
-              type="button"
-              aria-pressed={view === "map"}
-              onClick={() => changeView("map")}
-            >
-              Map
-            </button>
+            <ToggleButton
+              label="Photos"
+              isPressed={view === "photos"}
+              onPressedChange={() => changeView("photos")}
+            />
+            <ToggleButton
+              label="Map"
+              isPressed={view === "map"}
+              onPressedChange={() => changeView("map")}
+            />
             <p>
               {filtered.length} / {initial.photoCount} photos
             </p>
@@ -72,20 +71,18 @@ export function TripTimelinePage({
                 <fieldset>
                   <legend>Filter photos by tag</legend>
                   {tags.map((tag) => (
-                    <label key={tag}>
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(tag)}
-                        onChange={() =>
-                          setSelected(
-                            selected.includes(tag)
-                              ? selected.filter((t) => t !== tag)
-                              : [...selected, tag],
-                          )
-                        }
-                      />
-                      {tag}{" "}
-                    </label>
+                    <CheckboxInput
+                      key={tag}
+                      label={tag}
+                      value={selected.includes(tag)}
+                      onChange={(checked) =>
+                        setSelected((tags) =>
+                          checked
+                            ? [...tags, tag]
+                            : tags.filter((t) => t !== tag),
+                        )
+                      }
+                    />
                   ))}
                 </fieldset>
               )}
@@ -97,12 +94,10 @@ export function TripTimelinePage({
               {state.photoBase &&
                 !state.payload &&
                 initial.photoCount > photos.length && (
-                  <button
-                    type="button"
+                  <Button
+                    label={`Load all ${initial.photoCount} photos`}
                     onClick={() => void state.load().catch(() => {})}
-                  >
-                    Load all {initial.photoCount} photos
-                  </button>
+                  />
                 )}
             </>
           )}
