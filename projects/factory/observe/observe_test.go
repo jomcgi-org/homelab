@@ -563,6 +563,27 @@ func TestRepositoryApplicationEvents(t *testing.T) {
 	}
 }
 
+func TestRepositoryEventPagination(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
+		if q.Get("fieldSelector") != "involvedObject.kind!=Application,involvedObject.name=controller" {
+			http.Error(w, "missing event scope", http.StatusBadRequest)
+			return
+		}
+		if q.Get("continue") == "" {
+			io.WriteString(w, `{"items":[],"metadata":{"continue":"next"}}`)
+			return
+		}
+		io.WriteString(w, `{"items":[{"involvedObject":{"kind":"Pod","name":"controller"}}]}`)
+	}))
+	defer srv.Close()
+	r := &Reader{Kube: &Kube{Host: srv.URL, Client: srv.Client()}, Namespaces: NewNamespaces([]string{"argocd"}), restricted: true}
+	out, err := r.K8sGet(context.Background(), GetArgs{Kind: "events", Namespace: "argocd", Name: "controller", Limit: 1})
+	if err != nil || out.Count != 1 || len(out.Items) != 1 || out.Truncated {
+		t.Fatalf("events: %+v %v", out, err)
+	}
+}
+
 func TestRepositoryLogSummary(t *testing.T) {
 	r, _ := newReader(t, map[string]string{"/api/v1/namespaces/factory/pods/p/log": `2026-01-01T00:00:00Z {"msg":"writer acquired","error":"private github text"}
 2026-01-01T00:00:00Z {"msg":"migrations failed; retrying","err":"private database details"}
