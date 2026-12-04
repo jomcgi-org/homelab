@@ -224,7 +224,7 @@ const CoverageNote = "Met Office warnings are screened for the activity region."
 
 // Apply never upgrades an unsafe verdict. Missing/stale coverage cannot produce a
 // reassuring verdict. Expired warning words are omitted from current assertions.
-func Apply(s *Snapshot, region string, now, from, until time.Time, v verdict.Verdict, why string) (verdict.Verdict, string) {
+func Apply(s *Snapshot, region string, now, from, until time.Time, v verdict.Verdict, why string) (verdict.Verdict, string, bool) {
 	unknown := regionNames[region] == "" || s == nil || !until.After(from)
 	var words []string
 	level := 0
@@ -291,7 +291,7 @@ func Apply(s *Snapshot, region string, now, from, until time.Time, v verdict.Ver
 	} else if len(words) > 0 {
 		why += "\n" + strings.Join(words, "\n")
 	}
-	return v, why
+	return v, why, !unknown
 }
 
 func nameTitle(d string) string { s, _, _ := strings.Cut(d, ": "); return s }

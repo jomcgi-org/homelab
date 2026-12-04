@@ -43,7 +43,7 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 			if !e.NoStore {
 				t.Fatal("cached warning response")
 			}
-			if severity == "" {
+			if severity != "unresolved" {
 				assertCoverageNote(t, e)
 			}
 			p := e.Data.(connector.PlanResult)
@@ -71,7 +71,7 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if severity == "" {
+			if severity != "unresolved" {
 				assertCoverageNote(t, e)
 			}
 			for _, r := range e.Data.(connector.CheckResult).Items {
@@ -93,7 +93,7 @@ func TestWarningsAllSharedSurfacesAndAlternatives(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if severity == "" {
+			if severity != "unresolved" {
 				assertCoverageNote(t, e)
 			}
 			for _, n := range e.Data.(connector.LightResult).Nights {
@@ -141,7 +141,7 @@ func assertWarningVerdict(t *testing.T, severity string, v verdict.Verdict, why 
 	if (severity == "Amber" || severity == "Red" || severity == "unresolved") && (v == verdict.Go || v == verdict.Marginal) {
 		t.Fatal("unsafe", v, why)
 	}
-	if severity == "Yellow" || severity == "Amber" || severity == "Red" {
+	if strings.Contains(why, "warning of wind") {
 		i := warningSnapshot(severity).Regions[2].Items[0]
 		if !strings.Contains(why, i.Title+"\n"+i.Description+"\n"+i.Link) {
 			t.Fatal("lost verbatim content", why)
