@@ -166,7 +166,19 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
     (project / "README.md").touch()
     include = "Includes: projects/home-cluster/platform/REVIEW.md"
     assert f"projects/sample/REVIEW.md: missing {include}" in missing.stdout
-    (project / "REVIEW.md").write_text(include + "\n")
+    review = project / "REVIEW.md"
+    review.write_text(f"# Sample\n\nReview these rules.\n{include}\n")
+    misplaced = subprocess.run(
+        command, cwd=checkout, env=env, capture_output=True, text=True
+    )
+    assert misplaced.returncode != 0
+    assert (
+        f"projects/sample/REVIEW.md: missing {include} in header before prose"
+        in misplaced.stdout
+    )
+    review.write_text(
+        "# Sample\n\nIncludes: other/REVIEW.md, projects/home-cluster/platform/REVIEW.md\n"
+    )
     subprocess.run(["git", "add", "."], cwd=checkout, check=True)
     subprocess.run(
         [

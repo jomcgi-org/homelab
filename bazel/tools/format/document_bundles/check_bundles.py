@@ -233,6 +233,26 @@ def report(errors, exemptions):
         yield f"{line}: remove stale exemption"
 
 
+def review_includes(text):
+    """Match the header parsed by includes in reviewer/review/rules.go."""
+    title_seen = False
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        if not title_seen and line.startswith("# "):
+            title_seen = True
+            continue
+        if line.startswith("Includes:"):
+            return {
+                path.strip()
+                for path in line.removeprefix("Includes:").split(",")
+                if path.strip()
+            }
+        break
+    return set()
+
+
 def main():
     if workspace := os.environ.get("BUILD_WORKSPACE_DIRECTORY"):
         os.chdir(workspace)
@@ -250,7 +270,7 @@ def main():
         and (p.parts[0] == config["scope"] or str(p) in config["templates"])
     }
     errors = validate(config, files, docs)
-    include = "Includes: projects/home-cluster/platform/REVIEW.md"
+    include = "projects/home-cluster/platform/REVIEW.md"
     application = re.compile(r"^kind:[ \t]+Application[ \t]*(?:#.*)?$", re.MULTILINE)
     reviews = {
         PurePosixPath(*p.parts[:2]) / "REVIEW.md"
@@ -261,8 +281,8 @@ def main():
         and application.search(Path(p).read_text())
     }
     for review in reviews:
-        if include not in docs.get(review, "").splitlines():
-            errors[review].append(f"missing {include}")
+        if include not in review_includes(docs.get(review, "")):
+            errors[review].append(f"missing Includes: {include} in header before prose")
     exemptions = Path("bazel/tools/format/document_bundles/exemptions.txt")
     errors = list(
         report(
