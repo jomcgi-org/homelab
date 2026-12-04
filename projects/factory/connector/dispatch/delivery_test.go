@@ -105,6 +105,7 @@ func (g *fakeGitHub) mergeLagging(pr int, sha string) {
 }
 
 type fakeBranch struct {
+	behind  int
 	ahead   int
 	head    string
 	subject string
@@ -427,15 +428,30 @@ func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, 
 	return &c, nil
 }
 
+func (g *fakeGitHub) CompareWithAttempts(ctx context.Context, repo, base, head string, before func() error) (*github.Comparison, error) {
+	if err := before(); err != nil {
+		return nil, err
+	}
+	return g.Compare(ctx, repo, base, head)
+}
+
 func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comparison, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls++
 	b := g.branches[head]
 	if b == nil {
+		for _, branch := range g.branches {
+			if branch.head == head {
+				b = branch
+				break
+			}
+		}
+	}
+	if b == nil {
 		return nil, github.ErrNotFound
 	}
-	return &github.Comparison{AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
+	return &github.Comparison{BehindBy: b.behind, AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
@@ -1980,7 +1996,7 @@ func TestRebaseRoundsHaveASeparateBound(t *testing.T) {
 			}
 			notices := 0
 			for _, c := range v.its.Comments() {
-				if strings.Contains(c.body, "rebase rounds;") && strings.Contains(c.body, "conflicts with main and waits for a person") {
+				if strings.Contains(c.body, "rebase rounds;") && strings.Contains(c.body, "needs a rebase on main and waits for a person") {
 					notices++
 				}
 			}
@@ -5192,5 +5208,107 @@ func TestScopedUnknownMergeabilityRetry(t *testing.T) {
 	v.tick(v.e)
 	if len(v.rounds()) != 1 {
 		t.Fatal("scoped retry missed the 15-second mergeability deadline")
+	}
+}
+
+func TestStaleBaseCheckFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                                   string
+		behind, bound, rebases, repairs, parks int
+	}{
+		{"current", 0, 1, 0, 1, 0},
+		{"behind", 2, 1, 1, 0, 0},
+		{"exhausted", 2, 0, 0, 0, 1},
+		{"missing trailer", 2, 0, 0, 1, 0},
+		{"review exhausted", 0, 1, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks, dispatch.Check{Name: "pr-checks", StatusCreator: "ci-bot"})
+			v.cfg.Bindings[0].Review.MaxRebaseRounds = tc.bound
+			v.delivered()
+			if tc.name == "review exhausted" {
+				v.cfg.Bindings[0].Review.MaxReviewRounds = 0
+			}
+			v.gh.branches["factory/HL-7"].behind = tc.behind
+			if tc.name == "missing trailer" {
+				v.gh.branches["factory/HL-7"].message = "missing trailer"
+			}
+			v.gh.status("sha-1", "pr-checks", "ci-bot", "failure")
+			v.poll()
+			v.poll()
+			w := v.work(101)
+			if w.RebaseRounds != tc.rebases || w.ReviewRounds != tc.repairs || testutil.ToFloat64(v.m.QueueParks) != float64(tc.parks) {
+				t.Fatalf("work = %+v, parks = %v", w, testutil.ToFloat64(v.m.QueueParks))
+			}
+			var attempts int
+			if err := v.st.DB.QueryRow("SELECT coalesce(sum(attempts),0) FROM delivery_read WHERE operation = 'compare-base' AND resource = 'main...sha-1'").Scan(&attempts); err != nil {
+				t.Fatal(err)
+			}
+			wantAttempts := 1
+			if tc.name == "missing trailer" {
+				wantAttempts = 0
+			}
+			if attempts != wantAttempts {
+				t.Fatalf("comparison attempts = %d, want %d", attempts, wantAttempts)
+			}
+			switch tc.name {
+			case "review exhausted":
+				v.cfg.Bindings[0].Review.MaxReviewRounds = 1
+				v.poll()
+				if v.work(101).ReviewRounds != 1 {
+					t.Fatal("review grant did not release the limited CI event")
+				}
+			case "exhausted":
+				v.cfg.Bindings[0].Review.MaxRebaseRounds = 1
+				v.poll()
+				if v.work(101).RebaseRounds != 1 {
+					t.Fatal("rebase grant did not release the limited CI event")
+				}
+			}
+			if tc.rebases == 1 {
+				v.gh.push("factory/HL-7", "sha-2", "fix: rebase")
+				v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Rebased.", nil)
+				v.gh.status("sha-2", "pr-checks", "ci-bot", "failure")
+				v.poll()
+				v.poll()
+				if w := v.work(101); w.RebaseRounds != 1 || w.ReviewRounds != 0 || testutil.ToFloat64(v.m.QueueParks) != 1 {
+					t.Fatalf("second stale head exceeded cap or failed to alert: %+v", w)
+				}
+			}
+		})
+	}
+}
+
+func TestIdleStaleBaseRebaseAlertsWithoutReviewerResult(t *testing.T) {
+	for _, retries := range []int{0, 2} {
+		t.Run(fmt.Sprintf("retries=%d", retries), func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks, dispatch.Check{Name: "pr-checks", StatusCreator: "ci-bot"})
+			v.cfg.Bindings[0].Review.MaxRebaseRounds = 1
+			v.cfg.Bindings[0].Review.IdleRetry = retries > 0
+			v.delivered()
+			v.gh.branches["factory/HL-7"].behind = 1
+			v.gh.check("sha-1", "test", 100, "success")
+			v.gh.status("sha-1", "pr-checks", "ci-bot", "failure")
+			v.poll()
+			if v.work(101).RebaseRounds != 1 || testutil.ToFloat64(v.m.QueueParks) != 0 {
+				t.Fatal("expected one rebase and no alert before the run finished")
+			}
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No push.", nil)
+			v.poll()
+			v.poll()
+			for attempt := 1; attempt <= retries; attempt++ {
+				if len(v.rounds()) != 1+attempt || v.work(101).RebaseRounds != 1 || testutil.ToFloat64(v.m.QueueParks) != 0 {
+					t.Fatal("idle retry should start without spending budget or parking")
+				}
+				v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Retry pushed nothing.", nil)
+				v.poll()
+				v.poll()
+			}
+			if len(v.rounds()) != 1+retries || testutil.ToFloat64(v.m.QueueParks) != 1 {
+				t.Fatal("idle rebase should park once without another round")
+			}
+		})
 	}
 }

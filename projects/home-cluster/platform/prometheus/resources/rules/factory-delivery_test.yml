@@ -60,7 +60,7 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: "1 factory PRs left the merge queue and need a person in the last hour"
+              summary: "1 factory PRs need a person after queue or rebase recovery in the last hour"
               action: "Find 'merge queue removal' with needs_person=true in the connector log. It names the PR, head and reason."
               graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
               threshold: "0"
@@ -86,7 +86,30 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: "1 factory PRs left the merge queue and need a person in the last hour"
+              summary: "1 factory PRs need a person after queue or rebase recovery in the last hour"
+              action: "Find 'merge queue removal' with needs_person=true in the connector log. It names the PR, head and reason."
+              graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorymergequeueneedsperson"
+
+  # A stale-base rebase parks before any merge queue removal exists.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_rebase_rounds_total{job="factory-connector",outcome="started"}'
+        values: "0x10 1x60"
+      - series: 'factory_connector_merge_queue_parks_total{job="factory-connector"}'
+        values: "0x40 1x30"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: FactoryMergeQueueNeedsPerson
+        exp_alerts: []
+      - eval_time: 41m
+        alertname: FactoryMergeQueueNeedsPerson
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1 factory PRs need a person after queue or rebase recovery in the last hour"
               action: "Find 'merge queue removal' with needs_person=true in the connector log. It names the PR, head and reason."
               graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
               threshold: "0"

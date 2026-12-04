@@ -528,6 +528,21 @@ func TestPullRequestDetailIncludesOlderReviews(t *testing.T) {
 }
 
 func TestLimitedReviewCredentialRetry(t *testing.T) {
+	checkCredentialRetry(t, func(c *Client, before func() error) error {
+		_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, []string{"old"}, before)
+		return err
+	})
+}
+
+func TestCompareCredentialRetry(t *testing.T) {
+	checkCredentialRetry(t, func(c *Client, before func() error) error {
+		_, err := c.CompareWithAttempts(context.Background(), "org/repo", "main", "head", before)
+		return err
+	})
+}
+
+func checkCredentialRetry(t *testing.T, read func(*Client, func() error) error) {
+	t.Helper()
 	for _, status := range []int{401, 403} {
 		for _, revoked := range []bool{false, true} {
 			calls, attempts := 0, 0
@@ -537,7 +552,7 @@ func TestLimitedReviewCredentialRetry(t *testing.T) {
 			}))
 			c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
 			fenced := errors.New("writer changed")
-			_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, []string{"old"}, func() error {
+			err := read(c, func() error {
 				attempts++
 				if revoked && attempts == 2 {
 					return fenced
