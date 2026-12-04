@@ -960,8 +960,10 @@ for a head through the connector's private reply on the HOME issue
 ([recipe](../../docs/agents/reference.md#private-goal-reasons),
 [HOME-1365](https://factory-plan.jomcgi.dev/factory/issue/HOME-1365),
 [Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1365#comment-20264)).
-That path already checks the requesting account, the current head and the
-completed check. Web sign-in to itsaplan admits only `factory-operators`
+The connector already checks the requesting account, the current head and the
+completed check. Reusing its private reply keeps maintainer requests off
+agent-facing endpoints and lets sessions read the reasons without a bucket key.
+Web sign-in to itsaplan admits only `factory-operators`
 and authentik admins, with a second factor. The storyboard publishes no issue
 comments. The goal finding text names the recipe. The reply text also stays
 in the connector's `outbox` table, which the `factory_sql` readers can read
