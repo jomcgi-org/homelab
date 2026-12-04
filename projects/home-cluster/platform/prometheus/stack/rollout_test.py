@@ -78,6 +78,10 @@ def test_receiver_cutover(tmp_path):
         "matchers": ['alertname="AlertNotificationsFailing"'],
         "receiver": "discord",
     } in config["route"]["routes"]
+    discord = next(r for r in config["receivers"] if r["name"] == "discord")
+    assert set(discord) == {"name", "discord_configs"}
+    (destination,) = discord["discord_configs"]
+    assert destination["webhook_url_file"] == "/etc/alertmanager/discord/webhook-url"
     assert {r["name"] for r in config["receivers"] if "webhook_configs" in r} == {
         "relay",
         "relay-no-resolved",
