@@ -222,6 +222,7 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         "factory-itsaplan-agent-factory-storyboard",
         "factory-itsaplan-agent-factory-reviewer",
         "factory-itsaplan-agent-homelab-planner",
+        "factory-itsaplan-agent-homelab-codex-reader",
         # Kept while the Semgrep sync is off, so the Application has no
         # extraneous Secret (HOME-950).
         "factory-itsaplan-agent-intsec-sync",
@@ -1358,11 +1359,18 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
     reader = "homelab-codex-reader"
     for enabled in (False, True):
         docs = _render(
-            ["repositories[0].mcpServers[0].enabled=true"] if enabled else []
+            [
+                "repositories[0].mcpServers[0].name=tracker",
+                f"repositories[0].mcpServers[0].secret={reader}",
+                "repositories[0].mcpServers[0].tools={get_issue,list_issue_activity}",
+            ]
+            if enabled
+            else []
         )
         scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts")
         agents = json.loads(scripts["data"]["config.json"])["agents"]
         readers = [a for a in agents if a["username"] == reader]
+        _one(docs, "Secret", f"factory-itsaplan-agent-{reader}", _NS)
         assert bool(readers) == enabled
         for kind, name in (
             ("Secret", reader),

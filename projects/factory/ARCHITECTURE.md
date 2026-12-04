@@ -1393,7 +1393,12 @@ With `observe.traces.enabled`, factory-observe exposes `traces` for span summari
 
 ## Homelab coder tracker access
 
-The homelab repository's `mcpServers` entry named `tracker` ships disabled.
+The homelab values omit the tracker entry. The coder receives tracker evidence
+through the connector's issue text. Direct tool access requires Joe's recorded
+exception to the “What the agent sees” rule in `projects/factory/REVIEW.md`
+and an implemented boundary for tool output. Once those conditions hold and
+the deployed chart supports the entry, add it to both homelab values files.
+Remove the entry before rolling the chart pin back to an incompatible version.
 With the HOME tracker installed, enabling the entry provisions the
 `homelab-codex-reader` identity through PostSync bootstrap. It has HOME
 `work_items` read access and no triggers. The coder can use `get_issue` to
