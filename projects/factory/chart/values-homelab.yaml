@@ -785,7 +785,7 @@ reviewer:
   # wrapper and factory-mandoline, with call counts in factory-broker
   # metrics (HOME-1460), and the sandboxed model checker (HOME-1384). An
   # empty value returns the reviewer to kagent's Codex harness image.
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:b9b007485b9a0baed7a5b33242cac5acb2d03dcb1d74b5e13cf0f739d0162301 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:ac5a99cffb03813a7f359aa743772b1bcfe78af7a9cbbc88e60ec7c2511bf74c # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # The model-verifier sidecar reruns the TLA+ checks a review claims
   # (HOME-1384) from its own image: Python, everystate and the
   # Landlock-confined model scripts, built at db64f93d4 (tag
