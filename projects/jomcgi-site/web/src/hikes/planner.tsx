@@ -71,6 +71,7 @@ export function HikesPlanner() {
   const [filters, setFilters] = useState(() =>
     readFilters(new URLSearchParams(window.location.search)),
   );
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [coords, setCoords] = useState<Center | null>(null);
   const [geoError, setGeoError] = useState("");
   const [MapView, setMapView] = useState<ComponentType<HikesMapProps> | null>(
@@ -119,8 +120,10 @@ export function HikesPlanner() {
     window.history.replaceState(null, "", url);
   }, [filters]);
   useEffect(() => {
-    const restore = () =>
+    const restore = () => {
+      setHistoryRevision((revision) => revision + 1);
       setFilters(readFilters(new URLSearchParams(window.location.search)));
+    };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
@@ -297,7 +300,7 @@ export function HikesPlanner() {
           ))}
         </div>
         <Collapsible defaultIsOpen={false} trigger="Limits">
-          <div className="hikes-limits">
+          <div className="hikes-limits" key={historyRevision}>
             {LIMITS.map(([key, label, step]) => (
               <div
                 key={key}
@@ -318,7 +321,8 @@ export function HikesPlanner() {
               >
                 <NumberInput
                   label={label}
-                  min={0}
+                  // Keep a typed negative value on commit, as the native input did.
+                  min={Math.min(0, Number(filters[key]))}
                   step={Number(step)}
                   hasNumberSteppers
                   value={filters[key] === "" ? null : Number(filters[key])}
