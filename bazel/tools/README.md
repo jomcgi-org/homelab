@@ -7,7 +7,7 @@ Shared Bazel build tooling: rules, wrappers, and helper binaries used across the
 | [cluster](cluster/) | Session-authenticated ArgoCD API helper | `//bazel/tools/cluster:argocd_api`; `scripts/argocd-api.sh` |
 | [buildbuddy](buildbuddy/) | `bb_usage.py`: measures BuildBuddy cache traffic and stores dated snapshots | `docs/agents/buildbuddy-usage.md` |
 | [ci](ci/) | Unified local feedback loop: selective lint/regen + `bb remote` Linux test (matches Workflows Test flags) | `ci` on PATH via direnv; `bazel/tools/ci/ci` |
-| [format](format/) | The top-level `format` multirun target plus helper scripts for updating apko locks, Python requirements, and Atlas migration checksums | No new `.bzl` rules; orchestrates aspect_rules_lint |
+| [format](format/) | The top-level `format` multirun target plus helper scripts for updating apko locks and Python requirements | No new `.bzl` rules; orchestrates aspect_rules_lint |
 | [git](git/) | Git hook scripts: commit-message ASCII check, stale-PR guard, post-rewrite format trigger, and main-branch protection | Shell scripts; no `.bzl` files |
 | [hf2oci](hf2oci/README.md) | Go binary that streams HuggingFace model weights directly into OCI layers without writing temporary files to disk | See linked README |
 | [hooks](hooks/) | Minimal Claude PreToolUse hooks (prefer `ci`/`bb remote`, CI pipe mask, read-only kubectl, em-dash, constant-change test grep, plans-retired, architecture-doc reminder) | Shell scripts + `sh_test` |

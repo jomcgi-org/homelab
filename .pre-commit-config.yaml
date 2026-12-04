@@ -38,13 +38,6 @@ repos:
         files: 'apko\.yaml$'
         pass_filenames: true
 
-      - id: update-atlas-sum
-        name: Update Atlas migration checksums
-        entry: bazel/tools/format/update-atlas-sum.sh
-        language: script
-        files: 'migrations/.*\.sql$'
-        pass_filenames: false
-
       - id: check-migration-ordering
         name: Check migration version ordering
         entry: bazel/tools/format/check-migration-ordering.sh

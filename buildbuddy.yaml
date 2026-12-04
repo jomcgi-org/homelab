@@ -278,7 +278,7 @@ actions:
               # Validate grep-based generate scripts against bazel query
               ./bazel/images/validate-generate-scripts.sh
 
-              # Enforce linear, unique Atlas migration versions.
+              # Check timestamp ordering and unique connector migration prefixes.
               ./bazel/tools/format/check-migration-ordering.sh
 
               # Enforce ASCII commit messages for Cloudflare compatibility.

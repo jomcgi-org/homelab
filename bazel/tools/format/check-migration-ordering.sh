@@ -1,18 +1,7 @@
 #!/usr/bin/env bash
-# Enforce linear, non-duplicated Atlas migration history.
-#
-# Atlas versions a migration on the leading timestamp of its filename and
-# refuses to apply a directory whose history is not strictly linear. Two files
-# sharing a version ("multiple files with the same version"), or a migration
-# whose version is below one already applied ("added out of order"), wedge the
-# ENTIRE migration pipeline at apply time, not just the offending file, and
-# `atlas migrate validate` does not catch either before merge. This guard does.
-#
-# Per migrations/ directory it enforces:
-#   1. every version prefix is unique, and
-#   2. any version not already on the base ref is strictly greater than the
-#      base ref's current maximum version (never inserted below an existing,
-#      possibly-already-applied migration).
+# Timestamp versions must be unique within each directory and new timestamps
+# must sort after the latest on the base ref. The connector retains its
+# historical timestamps and requires unique HOME prefixes for new migrations.
 #
 # Runs in the CI "Format check" (where origin/main is fetched) and as a local
 # pre-commit hook. Base versions come from `git ls-tree $MIGRATION_BASE_REF`
@@ -26,8 +15,8 @@ BASE_REF="${MIGRATION_BASE_REF:-origin/main}"
 # Files that do not match the convention are ignored (not this check's concern).
 _versions() { sed -n 's#.*/\([0-9]\{14\}\)_[^/]*\.sql$#\1#p'; }
 
-# Directories to check: the parents of any migration args (pre-commit passes the
-# changed files), or every migrations/ dir in the tree when run with no args.
+# Directories to check: the parents of explicitly supplied migration files,
+# or all tracked migration directories when invoked by pre-commit and CI.
 # A sorted-unique newline list rather than an associative array: macOS ships
 # bash 3.2 as /bin/bash, where `declare -A` is a hard error, and this hook
 # must run on developer Macs as well as CI's Linux bash.
@@ -99,8 +88,7 @@ while IFS= read -r dir; do
 			if [ ! "$v" \> "$max_base" ]; then
 				rc=1
 				echo "ERROR [$dir]: new migration $v is not after ${BASE_REF}'s latest ($max_base)." >&2
-				echo "    Rename it to a timestamp greater than $max_base; Atlas needs linear," >&2
-				echo "    non-duplicated history or the whole pipeline wedges at apply time." >&2
+				echo "    Rename it to a timestamp greater than $max_base." >&2
 			fi
 		done <<<"$wt"
 	fi
