@@ -43,6 +43,7 @@ configMapGenerator:
       - rules/factory-semgrep-sync.yml
       - rules/kagent.yml
       - rules/nodes.yml
+      - rules/otel.yml
       - rules/prometheus.yml
       - rules/relay.yml
       - rules/reviewer-quota.yml

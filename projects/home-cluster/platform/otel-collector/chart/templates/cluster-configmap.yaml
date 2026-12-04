@@ -142,6 +142,7 @@ data:
       {{- end }}
 
     service:
+      {{- include "otel-collector.telemetry" . | nindent 6 }}
       extensions: [health_check]
       pipelines:
         {{- if $ca.events.enabled }}

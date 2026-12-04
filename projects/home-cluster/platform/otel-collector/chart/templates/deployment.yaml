@@ -49,6 +49,8 @@ spec:
                   key: {{ .Values.onepassword.apiKeyIdKey }}
           {{- end }}
           ports:
+            - name: telemetry
+              containerPort: 8888
             {{- if .Values.allowedServices }}
             - name: otlp-grpc
               containerPort: 4317

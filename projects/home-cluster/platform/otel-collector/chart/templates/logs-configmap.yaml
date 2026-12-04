@@ -558,6 +558,7 @@ data:
       {{- end }}
 
     service:
+      {{- include "otel-collector.telemetry" . | nindent 6 }}
       extensions: [health_check, file_storage/logs]
       pipelines:
         {{- if .Values.logs.audit }}

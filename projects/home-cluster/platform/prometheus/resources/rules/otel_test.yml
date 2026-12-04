@@ -1,0 +1,61 @@
+rule_files: [otel.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_send_failed_spans{job="otel-collector",exporter="otlp/test"}'
+        values: "0+1x25 25+0x10"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OtelExportFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              exporter: otlp/test
+            exp_annotations:
+              summary: "A collector exporter has failed deliveries for 15 minutes."
+              action: "Check the exporter logs for backend errors and rejected batches."
+              graph: 'sum by (exporter) (increase(otelcol_exporter_send_failed_log_records{job="otel-collector"}[5m])) > 0 or sum by (exporter) (increase(otelcol_exporter_send_failed_spans{job="otel-collector"}[5m])) > 0 or sum by (exporter) (increase(otelcol_exporter_send_failed_metric_points{job="otel-collector"}[5m])) > 0'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/otel.md"
+      - eval_time: 35m
+        alertname: OtelExportFailing
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_sent_log_records{job="otel-collector",exporter="otlp/test"}'
+        values: "0 410000+0x1441"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OtelExportVolumeHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Collectors sent over 400,000 log records in 24 hours."
+              action: "Compare sent log records by exporter and pod to locate the increase."
+              graph: 'sum(increase(otelcol_exporter_sent_log_records{job="otel-collector"}[24h]))'
+              threshold: "400000"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/otel.md"
+      - eval_time: 24h2m
+        alertname: OtelExportVolumeHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'otelcol_processor_filter_spans_filtered{job="otel-collector",filter="filter/allowlist"}'
+        values: "0+1x40 40+0x10"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: OtelSpansDiscarded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The collector allowlist has discarded spans for 30 minutes."
+              action: "Check which clients are sending spans and compare their service names with the configured allowlist."
+              graph: 'sum(increase(otelcol_processor_filter_spans_filtered{job="otel-collector",filter="filter/allowlist"}[5m]))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/otel.md"
+      - eval_time: 50m
+        alertname: OtelSpansDiscarded
+        exp_alerts: []

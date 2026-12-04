@@ -73,6 +73,14 @@ spec:
             - port: "9090"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: otel-collector
+            app.kubernetes.io/instance: otel-collector
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
     # Node and pod discovery.
     - toEntities: [kube-apiserver]
       toPorts:

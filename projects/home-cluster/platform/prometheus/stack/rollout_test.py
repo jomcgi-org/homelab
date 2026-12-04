@@ -272,3 +272,48 @@ def test_alert_without_action_fails():
     }
     with pytest.raises(AssertionError, match="Example needs a non-empty action"):
         assert_alert_annotations(rule)
+
+
+def test_collector_scrape_path():
+    base = Path(__file__).resolve().parent.parent / "resources"
+    jobs = yaml.safe_load((base / "prometheus.yml").read_text())["scrape_configs"]
+    job = next(job for job in jobs if job["job_name"] == "otel-collector")
+    (discovery,) = job["kubernetes_sd_configs"]
+    assert discovery["namespaces"]["names"] == ["otel-collector"]
+    collector = {"app.kubernetes.io/instance": "otel-collector"}
+    assert discovery["selectors"] == [
+        {"role": "pod", "label": "app.kubernetes.io/instance=otel-collector"}
+    ]
+    assert job["relabel_configs"][0] == {
+        "source_labels": [
+            "__meta_kubernetes_pod_container_port_name",
+            "__meta_kubernetes_pod_phase",
+        ],
+        "regex": "telemetry;Running",
+        "action": "keep",
+    }
+    prometheus = {"app.kubernetes.io/name": "prometheus"}
+    namespace_label = "k8s:io.kubernetes.pod.namespace"
+    collectors = {namespace_label: "otel-collector", **collector}
+    port = [{"ports": [{"port": "8888", "protocol": "TCP"}]}]
+
+    def policy(file, name):
+        policies = yaml.safe_load_all((base / file).read_text())
+        return next(p for p in policies if p["metadata"]["name"] == name)
+
+    source = policy("network-policy.yaml", "prometheus")
+    assert source["metadata"]["namespace"] == "prometheus"
+    assert source["spec"]["endpointSelector"] == {"matchLabels": prometheus}
+    assert {"toEndpoints": [{"matchLabels": collectors}], "toPorts": port} in source[
+        "spec"
+    ]["egress"]
+    target = policy("scrape-ingress.yaml", "prometheus-collector-telemetry")
+    assert target["spec"]["endpointSelector"] == {"matchLabels": collectors}
+    assert target["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {"matchLabels": {namespace_label: "prometheus", **prometheus}}
+            ],
+            "toPorts": port,
+        }
+    ]

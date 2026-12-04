@@ -103,3 +103,16 @@ so the collector does not expand ${...}, single quotes doubled for YAML.
 {{- define "otel-collector.ottlString" -}}
 {{- . | replace "\\" "\\\\" | replace "\"" "\\\"" | replace "$" "$$" | replace "'" "''" -}}
 {{- end }}
+
+{{- define "otel-collector.telemetry" -}}
+telemetry:
+  metrics:
+    readers:
+      - pull:
+          exporter:
+            prometheus:
+              host: 0.0.0.0
+              port: 8888
+              without_units: true
+              without_type_suffix: true
+{{- end }}
