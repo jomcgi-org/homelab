@@ -76,6 +76,13 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
 http_file(
+    name = "barman_cloud_release",
+    downloaded_file_path = "manifest.yaml",
+    sha256 = "aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155",
+    urls = ["https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml"],
+)
+
+http_file(
     name = "cloudnative_pg_chart_0_29_0",
     downloaded_file_path = "cloudnative-pg-0.29.0.tgz",
     sha256 = "668e065ff53508d58238788fd35b355a925060843629a951df0e6a9362e6d32f",

@@ -19,6 +19,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [kube-access](kube-access/) | RBAC for kubectl through Authentik at `factory-kube.jomcgi.dev`. |
 | [onepassword](onepassword/) | 1Password Connect and operator. Every `OnePasswordItem` reconciles through it. |
 | [external-secrets](external-secrets/) | Short-lived credential operator and the isolated `factory-credentials` namespace. |
+| [barman-cloud](barman-cloud/) | CloudNativePG backup plugin and its operator network policy. |
 | [cert-manager](cert-manager/) | Certificates from self-signed Issuers, such as Kargo's webhook certificate. |
 
 ## Network and edge

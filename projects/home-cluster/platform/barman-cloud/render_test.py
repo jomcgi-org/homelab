@@ -1,0 +1,39 @@
+import base64
+import os
+from pathlib import Path
+import re
+import subprocess
+
+import yaml
+
+RESOURCES = Path(__file__).parent / "resources"
+
+
+def test_release_manifest():
+    assert (RESOURCES / "upstream/barman-install.yaml").read_bytes() == Path(
+        os.environ["RELEASE_MANIFEST"]
+    ).read_bytes()
+
+
+def test_render():
+    rendered = subprocess.check_output(
+        [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", RESOURCES]
+    )
+    objects = {
+        (doc["kind"], doc["metadata"]["name"]): doc
+        for doc in yaml.safe_load_all(rendered)
+    }
+    pod = objects["Deployment", "barman-cloud"]["spec"]["template"]["spec"]
+    containers = pod.get("initContainers", []) + pod["containers"]
+    images = [c["image"] for c in containers]
+    plugin = next(c for c in containers if c["name"] == "barman-cloud")
+    sidecar = next(env for env in plugin["env"] if env["name"] == "SIDECAR_IMAGE")
+    ref = sidecar["valueFrom"]["secretKeyRef"]
+    images.append(
+        base64.b64decode(objects["Secret", ref["name"]]["data"][ref["key"]]).decode()
+    )
+    for image in images:
+        assert re.fullmatch(r".+@sha256:[0-9a-f]{64}", image), image
+    crd = objects["CustomResourceDefinition", "objectstores.barmancloud.cnpg.io"]
+    options = crd["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+    assert {"Prune=false", "Delete=false"} <= set(options.split(","))
