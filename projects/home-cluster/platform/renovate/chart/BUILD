@@ -86,3 +86,22 @@ py_test(
     },
     deps = ["@pip//pyyaml"],
 )
+
+py_test(
+    name = "apko_review_test",
+    srcs = ["apko_review_test.py"],
+    args = ["$(rootpath apko_review_test.py)"],
+    data = [
+        ":chart",
+        "@multitool//tools/helm",
+        "@nodejs_linux_amd64//:node_bin",
+    ],
+    env = {
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)

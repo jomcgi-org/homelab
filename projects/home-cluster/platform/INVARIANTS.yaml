@@ -151,8 +151,8 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/renovate/chart/templates/cronjob.yaml
   - projects/home-cluster/platform/renovate/chart/templates/apko-lock-script.yaml
-  test: //projects/home-cluster/platform/renovate/chart:factory_deployment_test
-  state: unproven
+  test: //projects/home-cluster/platform/renovate/chart:apko_review_test
+  state: live
 # HOME-1457-1: gate_test holds the Go replay (TestPoolSweepModelReplay). The
 # TLA+ proof is
 # //projects/home-cluster/platform/substrate/egress-scan/gate/specs:pool_sweep_test,
