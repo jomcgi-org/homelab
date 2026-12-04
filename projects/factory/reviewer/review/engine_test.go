@@ -5639,13 +5639,18 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 	git("add", "projects")
 	git("commit", "-qm", "base")
 	write(model, strings.Replace(body, "x' = x", "x' = 1", 1))
-	git("commit", "-qam", "break invariant")
+	const traceName = "-observed.jsonl"
+	const observations = "{\"state\":{\"x\":0}}\n{\"state\":{\"x\":2}}\n"
+	tracePath := filepath.Join(filepath.Dir(model), traceName)
+	write(tracePath, observations)
+	git("add", "projects")
+	git("commit", "-qm", "break invariant and add mismatching observations")
 	head := git("rev-parse", "HEAD")
-	run := func(args ...string) modelRun {
+	run := func(exitCode int, args ...string) modelRun {
 		cmd := exec.Command(filepath.Join(dir, "factory-model"), args...)
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
-		if cmd.ProcessState.ExitCode() != 12 {
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitCode {
 			t.Fatalf("run: %v: %s", err, out)
 		}
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -5655,7 +5660,8 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 		}
 		return r
 	}
-	receipt := run(head, "check")
+	receipt := run(12, head, "check")
+	conformance := run(20, head, "conform", "--trace="+traceName)
 	h := newHarness(t)
 	h.cfg.ModelChecks = true
 	verifier := exec.CommandContext(t.Context(), filepath.Join(dir, "model-server"), "0")
@@ -5714,10 +5720,12 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 		t.Fatal("busy checker did not retry and execute")
 	}
 	h.gh.headFiles = map[string]string{head + ":" + path: strings.Replace(body, "x' = x", "x' = 1", 1), head + ":" + strings.TrimSuffix(path, ".tla") + ".cfg": "INIT Init\nNEXT Next\nINVARIANT Safe\n"}
-	h.gh.addPR(&fakePR{Number: 7, Head: head, Title: "Change writer", Files: []github.PullRequestFile{{Path: path, Status: "modified"}}})
+	traceFile := "projects/factory/connector/specs/" + traceName
+	h.gh.headFiles[head+":"+traceFile] = observations
+	h.gh.addPR(&fakePR{Number: 7, Head: head, Title: "Change writer", Files: []github.PullRequestFile{{Path: traceFile, Status: "added"}, {Path: path, Status: "modified"}}})
 	e, ctx, _ := h.start()
 	task := runReview(t, h, e, ctx, 7, head)
-	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Checked model", "findings": []any{}, "model_runs": []modelRun{receipt}}))
+	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Checked model", "findings": []any{}, "model_runs": []modelRun{receipt, conformance}}))
 	eventually(t, "published counterexample", func() bool { return h.gh.check(head).Conclusion == ConclusionFailure })
 	forged := receipt
 	forged.Status, forged.Trace = "complete", ""
@@ -5725,12 +5733,35 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 		t.Fatal("accepted fabricated completion")
 	}
 	summary := h.gh.check(head).Summary
-	replay := "factory-model " + head + " check --config work_item_writer.cfg"
-	if !strings.Contains(summary, replay) || !strings.Contains(summary, receipt.Trace) {
+	write(tracePath, "{\"state\":{\"x\":0}}\n")
+	seen := map[string]modelRun{}
+	for _, line := range strings.Split(summary, "\n") {
+		_, detail, found := strings.Cut(line, "Replay: ")
+		if !found {
+			continue
+		}
+		command, evidence, terminated := strings.Cut(detail, ". JSON trace (base64): ")
+		args := strings.Fields(command)
+		if !terminated || len(args) < 3 || args[0] != "factory-model" {
+			t.Fatal(line)
+		}
+		code := 12
+		if args[2] == "conform" {
+			code = 20
+		}
+		again := run(code, args[1:]...)
+		if !strings.Contains(evidence, again.Trace) {
+			t.Fatal("published evidence differs from replay")
+		}
+		seen[again.Mode] = again
+	}
+	if seen["check"] != receipt || seen["conform"] != conformance {
 		t.Fatal(summary)
 	}
-	if again := run(strings.Fields(replay)[1:]...); again.Trace != receipt.Trace {
-		t.Fatal("trace changed on replay")
+	raw, err := base64.StdEncoding.DecodeString(conformance.Trace)
+	var opened string
+	if err != nil || json.Unmarshal(raw, &opened) != nil || opened != observations {
+		t.Fatal("conformance receipt did not contain the committed observations")
 	}
 }
 

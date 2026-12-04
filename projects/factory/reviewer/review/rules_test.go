@@ -734,6 +734,9 @@ func TestModelCheckDispatch(t *testing.T) {
 		{"projects/factory/connector/specs/work_item_writer.cfg", true, true},
 	} {
 		p := Prompt(PromptInput{ModelChecks: tc.on, SHA: shaA, Files: []github.PullRequestFile{{Path: tc.path}}})
+		if !tc.want && strings.Contains(p, "factory-model "+shaA+" ") {
+			t.Errorf("unexpected replay command for %s", tc.path)
+		}
 		if strings.Contains(p, "factory-model "+shaA+" check") != tc.want {
 			t.Errorf("model check dispatch for %s, enabled=%v", tc.path, tc.on)
 		}
