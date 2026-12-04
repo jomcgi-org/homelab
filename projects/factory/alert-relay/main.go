@@ -127,6 +127,7 @@ func message(a alert, graph bool) embed {
 
 type relay struct {
 	mu                       sync.Mutex
+	inFlight                 map[deliveryKey]*delivery
 	delivered                map[deliveryKey]time.Time
 	success, failed, skipped atomic.Uint64
 	client                   *http.Client
@@ -209,32 +210,67 @@ type deliveryKey struct {
 	start               time.Time
 }
 
+type delivery struct {
+	done chan struct{}
+	err  error
+}
+
 func (r *relay) deliverOnce(ctx context.Context, a alert) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	now := time.Now()
-	for k, expiry := range r.delivered {
-		if !now.Before(expiry) {
-			delete(r.delivered, k)
-		}
-	}
 	key := deliveryKey{a.Fingerprint, a.Status, a.StartsAt.UTC()}
-	if _, ok := r.delivered[key]; ok {
-		r.skipped.Add(1)
-		return nil
-	}
-	if err := r.deliver(ctx, a); err != nil {
-		r.failed.Add(1)
-		return err
-	}
+	var pending *delivery
 	if a.Fingerprint != "" {
-		if r.delivered == nil {
-			r.delivered = make(map[deliveryKey]time.Time)
+		r.mu.Lock()
+		now := time.Now()
+		for k, expiry := range r.delivered {
+			if !now.Before(expiry) {
+				delete(r.delivered, k)
+			}
 		}
-		r.delivered[key] = time.Now().Add(15 * time.Minute)
+		if _, ok := r.delivered[key]; ok {
+			r.mu.Unlock()
+			r.skipped.Add(1)
+			return nil
+		}
+		if existing := r.inFlight[key]; existing != nil {
+			r.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-existing.done:
+				if existing.err == nil {
+					r.skipped.Add(1)
+				}
+				return existing.err
+			}
+		}
+		if r.inFlight == nil {
+			r.inFlight = make(map[deliveryKey]*delivery)
+		}
+		pending = &delivery{done: make(chan struct{})}
+		r.inFlight[key] = pending
+		r.mu.Unlock()
 	}
-	r.success.Add(1)
-	return nil
+
+	err := r.deliver(ctx, a)
+	if pending != nil {
+		r.mu.Lock()
+		if err == nil {
+			if r.delivered == nil {
+				r.delivered = make(map[deliveryKey]time.Time)
+			}
+			r.delivered[key] = time.Now().Add(15 * time.Minute)
+		}
+		pending.err = err
+		delete(r.inFlight, key)
+		close(pending.done)
+		r.mu.Unlock()
+	}
+	if err != nil {
+		r.failed.Add(1)
+	} else {
+		r.success.Add(1)
+	}
+	return err
 }
 
 func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
