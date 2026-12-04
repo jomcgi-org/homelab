@@ -1135,6 +1135,8 @@ def test_a_new_key_unknown_to_another_node_is_tried_again(monkeypatch):
         probes.append(method)
         if method == "GET" and probes.count("GET") < 3:
             raise SystemExit(f"S3 GET {path}: 403")
+        if method == "PUT" and probes.count("PUT") < 2:
+            raise SystemExit(f"S3 PUT {path}: 403")
         return 200, {}, b""
 
     monkeypatch.setattr(INIT, "garage", garage)
@@ -1142,7 +1144,7 @@ def test_a_new_key_unknown_to_another_node_is_tried_again(monkeypatch):
     monkeypatch.setattr(INIT.time, "sleep", lambda s: None)
     INIT.ensure_rule("bid", "b", 14, ["records/"])
     assert calls.count("AllowBucketKey") == 3
-    assert probes == ["GET", "GET", "GET", "PUT"]
+    assert probes == ["GET", "GET", "GET", "PUT", "PUT"]
     assert calls.count("DeleteKey") == 2
 
 

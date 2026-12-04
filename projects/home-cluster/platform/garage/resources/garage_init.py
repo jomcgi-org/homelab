@@ -481,14 +481,17 @@ def ensure_rule(bucket_id, name, days, prefixes):
     try:
         body = lifecycle_xml(days, prefixes)
         md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
-        s3(
-            "PUT",
-            f"/{name}",
-            {"lifecycle": ""},
-            body,
-            key["accessKeyId"],
-            key["secretAccessKey"],
-            {"Content-MD5": md5, "Content-Type": "application/xml"},
+        # Idempotent, and it can reach a node that does not know the key yet.
+        until_key_known(
+            lambda: s3(
+                "PUT",
+                f"/{name}",
+                {"lifecycle": ""},
+                body,
+                key["accessKeyId"],
+                key["secretAccessKey"],
+                {"Content-MD5": md5, "Content-Type": "application/xml"},
+            )
         )
     finally:
         delete_temp_key(key["accessKeyId"])
