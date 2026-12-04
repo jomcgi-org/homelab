@@ -3230,12 +3230,16 @@ func machineComment(body string) bool {
 	return false
 }
 
+func authorControlsComment(c github.Comment) bool {
+	return !c.ViaApp && ((c.Editor == "" && c.LastEditedAt == nil) || (c.Editor != "" && c.LastEditedAt != nil && strings.EqualFold(c.Editor, c.Author)))
+}
+
 // joeDecisions are the trusted comments by a human approver: Joe's, not
 // those of every login whose comments reach the prompt.
 func joeDecisions(b *Binding, pr github.PullRequest, comments []github.Comment) Decisions {
 	d := Decisions{Repo: b.repo(), Number: pr.Number}
 	for _, c := range comments {
-		if containsFold(b.HumanApprovers, c.Author) && !machineComment(c.Body) {
+		if authorControlsComment(c) && containsFold(b.HumanApprovers, c.Author) && !machineComment(c.Body) {
 			d.Comments = append(d.Comments, c)
 		}
 	}
@@ -3682,7 +3686,7 @@ func (e *Engine) trustedComments(ctx context.Context, b *Binding, pr github.Pull
 		case machineComment(c.Body):
 			dropped++
 		case strings.TrimSpace(c.Body) == "", e.ownComment(c), e.cfg.Semgrep != nil && strings.EqualFold(c.Author, semgrepAuthor):
-		case containsFold(b.TrustedCommenters, c.Author):
+		case authorControlsComment(c) && containsFold(b.TrustedCommenters, c.Author):
 			out = append(out, c)
 		default:
 			dropped++

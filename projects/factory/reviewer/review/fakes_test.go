@@ -606,8 +606,12 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out := []map[string]any{}
-		for _, c := range f.prs[n].Comments {
-			out = append(out, map[string]any{"id": c.ID, "user": map[string]string{"login": c.Author}, "updated_at": c.UpdatedAt, "body": c.Body})
+		for i, c := range f.prs[n].Comments {
+			var app any
+			if c.ViaApp {
+				app = map[string]int{"id": 1}
+			}
+			out = append(out, map[string]any{"node_id": fmt.Sprintf("IC_%d_%d", n, i), "performed_via_github_app": app, "id": c.ID, "user": map[string]string{"login": c.Author}, "updated_at": c.UpdatedAt, "body": c.Body})
 		}
 		per, _ := strconv.Atoi(q.Get("per_page"))
 		if max(p, 1)*per < len(out) {
@@ -888,6 +892,20 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case strings.Contains(req.Query, "query CommentEditors"):
+		kind = "comment_editors"
+		var nodes []map[string]any
+		for _, id := range req.Variables["ids"].([]any) {
+			var n, i int
+			fmt.Sscanf(id.(string), "IC_%d_%d", &n, &i)
+			c := f.prs[n].Comments[i]
+			var editor any
+			if c.Editor != "" {
+				editor = map[string]string{"login": c.Editor}
+			}
+			nodes = append(nodes, map[string]any{"id": id, "editor": editor, "lastEditedAt": c.LastEditedAt, "body": c.Body, "updatedAt": c.UpdatedAt})
+		}
+		reply(map[string]any{"nodes": nodes})
 	case strings.Contains(req.Query, "query PullRequestSizeFiles"):
 		kind = "size_files"
 		pr := f.prs[number]

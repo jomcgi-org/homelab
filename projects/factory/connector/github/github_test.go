@@ -979,7 +979,9 @@ func TestReviewsCommentsAndCompare(t *testing.T) {
 		case "/repos/example-org/homelab/pulls/7/reviews":
 			_, _ = w.Write([]byte(`[{"id": 80, "node_id": "PRR_80", "user": {"login": "jomcgi"}, "state": "APPROVED", "commit_id": "sha-1", "body": "ok", "submitted_at": "2026-11-14T12:00:00Z"}]`))
 		case "/repos/example-org/homelab/issues/7/comments":
-			_, _ = w.Write([]byte(`[{"user": {"login": "someone"}, "body": "hi"}]`))
+			_, _ = w.Write([]byte(`[{"node_id":"IC_1","performed_via_github_app":{"id":1},"user": {"login": "someone"}, "body": "hi"}]`))
+		case "/graphql":
+			_, _ = w.Write([]byte(`{"data":{"nodes":[{"id":"IC_1","body":"updated","updatedAt":"now","editor":{"login":"another"},"lastEditedAt":"2026-11-14T12:00:00Z"}]}}`))
 		case "/repos/example-org/homelab/compare/sha-0...sha-1":
 			_, _ = w.Write([]byte(`{"status": "ahead", "commits": [{"parents": [{"sha": "sha-0"}]}], "files": [{"filename": "a.go", "status": "modified", "additions": 2, "deletions": 1}]}`))
 		case "/repos/example-org/homelab/compare/sha-1...sha-2":
@@ -996,7 +998,7 @@ func TestReviewsCommentsAndCompare(t *testing.T) {
 		t.Fatalf("reviews = %+v, %v", rv, err)
 	}
 	cm, err := c.PullRequestComments(ctx, "example-org/homelab", 7)
-	if err != nil || len(cm) != 1 || cm[0].Author != "someone" {
+	if err != nil || len(cm) != 1 || cm[0].Author != "someone" || !cm[0].ViaApp || cm[0].Editor != "another" || cm[0].LastEditedAt == nil || cm[0].Body != "updated" {
 		t.Fatalf("comments = %+v, %v", cm, err)
 	}
 	cmp, err := c.CompareCommits(ctx, "example-org/homelab", "sha-0", "sha-1")
