@@ -115,7 +115,7 @@ compatibility hold remains binding until its migration or evidence is ready.
 | Boundary | Classification | Work required |
 | --- | --- | --- |
 | Python standalone release/date/four-platform checksums | Adapter code gap; Python 3.13 selection is a separate compatibility constraint | Update the bundle atomically and test rules_python resolution on all four platforms. Patch/rebuild maintenance can preserve 3.13; a minor/major migration must also update `python.toolchain`, `pip.parse` and compatibility validation. |
-| Atlas/CNPG raw CRD snapshots | Adapter code gap, not an intentional version freeze | Derive CRD versions from the operator update and refresh corresponding checksums/offline schema tests together. |
+| CNPG raw CRD snapshots | Adapter code gap, not an intentional version freeze | Derive CRD versions from the operator update and refresh corresponding checksums/offline schema tests together. |
 | Hex package tuples and mutable installer | Resolver/lock code gap | Regenerate and validate the complete transitive closure, including integrity, instead of changing independent tuple versions. |
 | Muse stable channel | Adapter/state code gap | Its public channel and checksum manifest are readable but lack release timestamps. Add durable first-seen aging and checksum-paired updates. Runtime fixtures must validate compatibility. |
 | Demo Abseil/Bazel distdir | Deliberate fixture compatibility hold | Regenerate its fixed offline closure and prove the zero-egress fixture before advancing the parallel URL/checksum arrays. |
