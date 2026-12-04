@@ -39,6 +39,8 @@ resources:
   - api-server-config.yaml
   - snapshot-store.yaml
   - garage-snapshots.yaml
+  # The PreSync copy into the snapshot Garage at the cutover (HOME-136).
+  - snapshot-store-copy.yaml
   - sandboxconfig-microvm.yaml
   - microvm-assets.yaml
   - microvm-actor-spike.yaml
@@ -315,6 +317,29 @@ patches:
       - op: replace
         path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
         value: 20Gi
+  # Agent nodes only (projects/home-cluster/README.md, "Agent nodes"; Joe,
+  # 2026-12-03). The atelet serves only the worker pods on its own node, and
+  # every WorkerPool requires the same label. The API server, controller and
+  # PostgreSQL stay on any node.
+  - target:
+      kind: DaemonSet
+      name: atelet
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: atelet
+      spec:
+        template:
+          spec:
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: factory.jomcgi.dev/agents
+                          operator: In
+                          values: ["true"]
   - target:
       kind: Deployment
       name: podcertificate-controller

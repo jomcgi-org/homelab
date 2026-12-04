@@ -569,6 +569,30 @@ func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, 
 		}
 		return nil, err
 	}
+	return insertRound(ctx, q, w, prompt, head, trigger)
+}
+
+// StartIdleRetry starts the one retry of a round that closed without a new
+// commit. It spends no round budget and clears the session, so the retry
+// opens a new session with the issue brief. The released session is then
+// one the work item no longer records, and the session sweep deletes it.
+func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
+	res, err := q.ExecContext(ctx, `
+		UPDATE work_item SET session_id = NULL, engineering_retries = 0, state = 'active', updated_at = now()
+		WHERE id = $1 AND state = 'review'`, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err == nil {
+			err = ErrNotReview
+		}
+		return nil, err
+	}
+	return insertRound(ctx, q, w, prompt, head, trigger)
+}
+
+func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
 	return scanRun(q.QueryRowContext(ctx, `
 		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt,
 			attempt, state, seen_visible, provenance_required, round_head_sha)

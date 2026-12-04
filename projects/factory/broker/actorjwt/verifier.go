@@ -409,13 +409,10 @@ func (k jsonKey) parse() (publicKey, error) {
 	switch k.Kty {
 	case "EC":
 		// The curve fixes the algorithm, and a JWK alg must agree with it.
-		// ES256 (P-256) stays only for the rotation window to RS256; it is
-		// removed after HOME-1426.
+		// P-256 (ES256) is not accepted (HOME-1426).
 		var curve elliptic.Curve
 		var alg string
 		switch k.Crv {
-		case "P-256":
-			curve, alg = elliptic.P256(), "ES256"
 		case "P-384":
 			curve, alg = elliptic.P384(), "ES384"
 		default:
@@ -478,8 +475,8 @@ func (v *Verifier) verifiedClaims(ctx context.Context, raw string, skew time.Dur
 	if err := decodeSegment(parts[0], &h); err != nil {
 		return claims{}, reject(ReasonMalformed)
 	}
-	// The accepted algorithms. ES256 is removed after HOME-1426.
-	if h.Alg != "RS256" && h.Alg != "ES384" && h.Alg != "ES256" {
+	// The accepted algorithms (HOME-1426).
+	if h.Alg != "RS256" && h.Alg != "ES384" {
 		return claims{}, reject(ReasonAlgorithm)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])

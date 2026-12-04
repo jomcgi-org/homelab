@@ -328,6 +328,21 @@ def test_individual_workload_entry_points(chart, kind):
     else:
         if kind == "cronjob":
             spec = spec["jobTemplate"]["spec"]
+        assert spec["activeDeadlineSeconds"] == 3600
+        config["workloads"]["app"]["activeDeadlineSeconds"] = 7200
+        spec = objects(render(chart, config))[f"{key}/app"]["spec"]
+        if kind == "cronjob":
+            spec = spec["jobTemplate"]["spec"]
+        assert spec["activeDeadlineSeconds"] == 7200
+        config["workloads"]["app"]["activeDeadlineSeconds"] = "7200"
+        result = render(chart, config)
+        assert result.returncode != 0
+        assert "activeDeadlineSeconds must be a positive integer" in result.stderr
+        for oversized in (2**63, 10**19):
+            config["workloads"]["app"]["activeDeadlineSeconds"] = oversized
+            result = render(chart, config)
+            assert result.returncode != 0
+            assert "activeDeadlineSeconds must be at most" in result.stderr
         assert spec["backoffLimit"] == 0
         assert spec["template"]["spec"]["restartPolicy"] == "Never"
 
@@ -506,7 +521,7 @@ def test_every_mirror_job_stops_before_the_writer_retention(chart):
         assert job["backoffLimit"] == 1, name
         # The writer rule adds the default 30-second termination grace.
         assert "terminationGracePeriodSeconds" not in job["template"]["spec"], name
-    assert "activeDeadlineSeconds" not in jobs["app"]
+    assert jobs["app"]["activeDeadlineSeconds"] == 3600
 
 
 def test_private_bucket_and_custom_schedule(chart):

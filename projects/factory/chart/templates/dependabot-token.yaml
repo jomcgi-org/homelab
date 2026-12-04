@@ -1,34 +1,49 @@
 {{- /*
-The INTSEC sync's Dependabot token (HOME-1161), slice 3 of the factory
+The Dependabot tokens (HOME-1161, HOME-86), slice 3 of the factory
 credentials design (projects/home-cluster/platform/external-secrets/README.md).
-ESO mints a GitHub App installation token in factory-credentials, beside the
-App's private key. The sync's namespace copies only the minted Secret, through
+ESO mints GitHub App installation tokens in factory-credentials, beside the
+App's private key. The factory namespace copies only a minted Secret, through
 a SecretStore whose identity can get that one Secret.
 
   factory-credentials:
     OnePasswordItem -> Secret factory-dependabot-sync (private-key)
-    GithubAccessToken + ExternalSecret (mint) -> Secret ...-token (token)
+    per token <name>:
+    GithubAccessToken + ExternalSecret (mint) -> Secret <name>-token (token)
                                                    ^ Role: get, this name only
-  factory (sync namespace):                        |
-    SecretStore (as ServiceAccount ...-reader) ----+
-    ExternalSecret (copy) -> Secret ...-token -> CronJob env DEPENDABOT_TOKEN
+  factory:                                         |
+    SecretStore (as ServiceAccount <name>-reader) -+
+    ExternalSecret (copy) -> Secret <name>-token
+
+Tokens of the one App factory-dependabot-sync:
+  factory-dependabot-sync     Dependabot alerts read, CronJob env of the
+                              Semgrep sync.
+  factory-dependabot-triage   Dependabot alerts write, a file in the INTSEC
+                              triage job pod only (intsecTriage.dependabot).
 
 A token expires 1 h after minting. Mint every 20 min and copy every 5 min, so
 a sync Job starts with at least 35 min left, more than its 30 min deadline.
+The triage job reads its token file on each call, and the kubelet refreshes
+the file, so a long run keeps a valid token.
 */}}
 {{- if include "factory.dependabotToken" . }}
 {{- $ns := .Values.itsaplan.namespace }}
 {{- $d := .Values.semgrepSync.dependabot }}
-{{- $name := "factory-dependabot-sync" }}
-{{- $token := "factory-dependabot-sync-token" }}
-{{- $reader := "factory-dependabot-sync-reader" }}
+{{- $key := "factory-dependabot-sync" }}
+{{- $tokens := list (dict "name" "factory-dependabot-sync" "permission" "read") }}
+{{- if include "factory.dependabotTriageToken" . }}
+{{- $tokens = append $tokens (dict "name" "factory-dependabot-triage" "permission" "write") }}
+{{- end }}
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
-  name: {{ $name }}
+  name: {{ $key }}
   namespace: factory-credentials
 spec:
-  itemPath: {{ printf "vaults/%s/items/%s" "k8s-homelab" $name }}
+  itemPath: {{ printf "vaults/%s/items/%s" "k8s-homelab" $key }}
+{{- range $tokens }}
+{{- $name := .name }}
+{{- $token := printf "%s-token" .name }}
+{{- $reader := printf "%s-reader" .name }}
 ---
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: GithubAccessToken
@@ -40,11 +55,11 @@ spec:
   installID: {{ int64 $d.installationId | toString | quote }}
   repositories: [homelab]
   permissions:
-    vulnerability_alerts: read
+    vulnerability_alerts: {{ .permission }}
   auth:
     privateKey:
       secretRef:
-        name: {{ $name }}
+        name: {{ $key }}
         key: private-key
 ---
 apiVersion: external-secrets.io/v1
@@ -159,6 +174,7 @@ spec:
       remoteRef:
         key: {{ $token }}
         property: token
+{{- end }}
 {{- if .Values.networkPolicy.cilium }}
 ---
 # Only the ESO controller calls GitHub, to mint the token.

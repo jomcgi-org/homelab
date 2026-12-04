@@ -16,7 +16,8 @@ postgres:
 atelet:
   enabled: false
 
-# Snapshots live in Garage's ate-snapshots bucket (resources/garage-snapshots.yaml).
+# Snapshots live in the ate-snapshots bucket of the one-copy snapshot Garage
+# (garage-snapshots namespace, HOME-136; resources/garage-snapshots.yaml).
 # The chart's bundled rustfs stays off. resources/snapshot-store.yaml still runs
 # the old rustfs, kept for rollback until it is removed.
 rustfs:
@@ -35,18 +36,18 @@ objectStorePlugin:
     - name: AWS_REGION
       value: garage
     - name: AWS_ENDPOINT_URL
-      value: http://garage.garage.svc:3900
+      value: http://garage.garage-snapshots.svc:3900
     - name: AWS_S3_USE_PATH_STYLE
       value: "true"
     - name: AWS_ACCESS_KEY_ID
       valueFrom:
         secretKeyRef:
-          name: ate-snapshots-s3
+          name: ate-snapshots-rf1-s3
           key: AWS_ACCESS_KEY_ID
     - name: AWS_SECRET_ACCESS_KEY
       valueFrom:
         secretKeyRef:
-          name: ate-snapshots-s3
+          name: ate-snapshots-rf1-s3
           key: AWS_SECRET_ACCESS_KEY
 
 atenetRouter:

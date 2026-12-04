@@ -93,12 +93,14 @@ installs Connect and ArgoCD from this repository's charts, and applies
 Cilium, Connect and ArgoCD installs.
 
 For the HOME-463 rollout, wait for the collector DaemonSet with the audit
-pipeline to roll out. On each node, allocating the 32 GiB image alongside
-the original `/var/lib/ate` tree must leave more than 10% of nodefs free.
-The tree must fit in the formatted image in both bytes and inodes. The
-bootstrap checks capacity before stopping k3s. A smaller existing image
-grows online to 32 GiB (`fallocate`, `losetup -c`, `resize2fs`) after the
-same host check. Run step 2 from the first node, check that each server
+pipeline to roll out. On each node, allocating the `/var/lib/ate` image
+alongside the original tree must leave more than 10% of nodefs free. The
+image is 25% of the root filesystem, at least 32 GiB and at most 64 GiB.
+To set one node's size, run `ATE_IMAGE_GIB=<n> bash nodes/cap-ate.sh` on
+that node as root. The tree must fit in the formatted image in both bytes
+and inodes. The bootstrap checks capacity before stopping k3s. A smaller
+existing image grows online (`fallocate`, `losetup -c`, `resize2fs`) after
+the same host check. A larger existing image keeps its size. Run step 2 from the first node, check that each server
 rejoins healthy before continuing, then verify audit events from each
 server in Honeycomb.
 
@@ -152,6 +154,121 @@ Kubernetes Secrets are encrypted at rest (`secrets-encryption: true` in
 `nodes/k3s-config.yaml`). etcd snapshots are encrypted with the cluster token
 on each server (`/var/lib/rancher/k3s/server/token`); keeping a copy off the nodes is part of
 the [backup plan](ARCHITECTURE.md#direction).
+
+## Agent nodes
+
+Agent workloads run only on agent nodes, the nodes with the label
+`factory.jomcgi.dev/agents=true`. Joe asked for this on 2026-12-03. On that
+day, coder and reviewer workers, atelet snapshot uploads and session
+restores ran on the operator workstation node. They filled the I/O of its
+single NVMe disk, which also serves etcd, a two-copy Garage replica and a
+Postgres replica. etcd slowed, and `kubectl exec`, `port-forward` and
+API-to-kubelet calls failed.
+
+The agent nodes are the joining servers. The first server, the operator
+workstation node, is not an agent node. All three nodes stay k3s servers and
+etcd members.
+
+```mermaid
+flowchart LR
+  subgraph WS["operator workstation node (no label)"]
+    ws1[k3s server + etcd]
+    ws2[Garage two-copy replica, Postgres replicas]
+    ws3[T3 relay, operator sessions]
+    ws4[DaemonSets: Cilium, collector, ate-exporter]
+  end
+  subgraph AG["agent nodes: factory.jomcgi.dev/agents=true"]
+    ag1[k3s server + etcd]
+    ag2[WorkerPool workers: coder, reviewer, planner, Bosun, Discord, INTSEC, Fable, Arbiter, spikes]
+    ag3[atelet DaemonSet, Bosun browser]
+    ag4[snapshot Garage, one pod per node]
+    ag5[Garage two-copy replicas, Postgres replicas, DaemonSets]
+  end
+  CP[Substrate API, controller, PostgreSQL; factory services] -.->|any node| WS
+  CP -.->|any node| AG
+```
+
+| Workload | Placement | Set in |
+| --- | --- | --- |
+| Factory WorkerPools and the Bosun browser | required label | `workers.agentNodeLabel` in the [factory chart](../factory/chart/values.yaml) |
+| Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
+| atelet DaemonSet | required label | [substrate kustomization](platform/substrate/resources/kustomization.yaml) |
+| Snapshot Garage (`garage-snapshots`) | required label, one pod per agent node | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
+| ate-api-server, ate-controller, Substrate PostgreSQL, kagent, factory services | any node | no change |
+| ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
+
+A label, not a taint on the workstation node: a taint keeps out every pod
+without a toleration, so the Garage and Postgres replicas and each
+DaemonSet there would need one. The label limits only the agent workloads,
+which this repository owns. The affinity is
+`requiredDuringSchedulingIgnoredDuringExecution`: with no agent node, agent
+pods stay Pending; they never fall back to the workstation node.
+
+The label in Git: `nodes/k3s-agent-pool.yaml` is a k3s drop-in.
+`install-node.sh` installs it to `/etc/rancher/k3s/config.yaml.d/` when
+`FACTORY_AGENT_NODE=true`, and `bootstrap-nodes.sh` sets that on each
+joining server. k3s applies `node-label` only when a node registers, so a
+node that is already in the cluster gets the live label from `kubectl`.
+
+Make the live labels match Git. Run this on the operator workstation node,
+with a kubeconfig that can patch nodes:
+
+```bash
+ws="$(hostname -s)"
+kubectl get nodes -o name | grep -vx "node/${ws}" |
+  xargs -I{} kubectl label {} factory.jomcgi.dev/agents=true --overwrite
+kubectl label node "${ws}" factory.jomcgi.dev/agents-
+kubectl get nodes -L factory.jomcgi.dev/agents
+```
+
+### First rollout
+
+1. Label the agent nodes (the command above). Without the label, every
+   agent pod and the atelet stay Pending after the sync.
+2. Sync. Each WorkerPool rolls its workers onto agent nodes. The DaemonSet
+   controller deletes the atelet pod on the workstation node. Sessions on a
+   worker that is replaced crash and recover through the reaper (factory
+   ARCHITECTURE.md, "Worker reaper").
+3. The snapshot Garage goes from three pods to two. Its PVCs use
+   `local-path`, so a PV stays on the node that first ran the pod. If a pod
+   stays Pending because its PV is on the workstation node, delete that
+   pod's two PVCs and then the pod. The StatefulSet makes new volumes on an
+   agent node. Also delete the PVCs of `garage-2`, which no pod uses now:
+
+   ```bash
+   kubectl -n garage-snapshots get pod,pvc -o wide
+   kubectl -n garage-snapshots delete pvc meta-garage-<n> data-garage-<n>
+   kubectl -n garage-snapshots delete pod garage-<n>
+   kubectl -n garage-snapshots delete pvc meta-garage-2 data-garage-2
+   ```
+
+   No snapshot is lost: Substrate does not use this Garage before its
+   cutover. If `garage status` shows a layout that names a node that is
+   gone, replace that node as [Object storage](#object-storage) describes.
+4. Check: `kubectl get pods -A -o wide -l ate.dev/worker-pool` and
+   `kubectl -n ate-system get pods -l app=atelet -o wide` show only agent
+   nodes.
+
+The `/var/lib/ate` image on the workstation node stays mounted. It keeps
+the old snapshots and actor state, and no atelet uses them. To free the
+space is a separate step.
+
+### Join or leave the pool
+
+- **Join.** Label the node (`kubectl label node <name>
+  factory.jomcgi.dev/agents=true`). For a rebuilt joining server,
+  `bootstrap-nodes.sh` adds the label. Then set the snapshot Garage's
+  `replicas` and `NODES` in `garage_init.py` to the new number of agent
+  nodes, and assign the new Garage node in its layout (garage-init does not
+  change an existing layout).
+- **Leave.** Remove the label (`kubectl label node <name>
+  factory.jomcgi.dev/agents-`). The DaemonSet controller deletes the
+  atelet there at once, so the workers on that node lose their sandboxes.
+  Delete those worker pods
+  (`kubectl delete pod -A -l ate.dev/worker-pool --field-selector spec.nodeName=<name>`):
+  their pools start them on the other agent nodes. Running pods otherwise
+  stay, because the affinity is checked only at scheduling. To keep a
+  joining server out after a rebuild, change `bootstrap-nodes.sh`.
 
 ## Retire a lost factory node
 
@@ -613,6 +730,82 @@ to `cluster_layout.rf3`, all three pods restarted together
 unavailable for about 14 seconds. Each node kept its data, and deletes the
 copies it no longer owns.
 
+### Snapshot store
+
+Substrate's actor snapshots use a second Garage with one copy of each
+object (HOME-136). It runs in the `garage-snapshots` namespace, from the
+same Application as `garage`
+([garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml)).
+All other buckets stay in the two-copy Garage.
+
+```mermaid
+flowchart LR
+  A[atelet and ate-api-server snapshot sidecars] -->|S3, key ate-snapshots-rf1-s3| S[garage.garage-snapshots.svc:3900]
+  S --> N1[agent node A: about 1/2 of objects]
+  S --> N2[agent node B: about 1/2 of objects]
+  DB[Database archives and other buckets] --> G[garage.garage.svc:3900, two copies]
+```
+
+- **Copies.** `replication_factor = 1`. If a node is down, the snapshots on
+  that node are not available, and uploads to its partitions fail. The
+  affected sessions start again.
+- **Expiry.** garage-init sets one lifecycle rule on `ate-snapshots`:
+  objects under `<ns>/atespaces/<ns>/actors/` for `factory-r-homelab` and
+  `factory-r-homelab-review` expire after 1 day. Garage runs the rule at
+  00:00 UTC, so an object goes 24 to 48 hours after its upload.
+- **Why 1 day.** A session writes a new snapshot each time it suspends
+  after a turn. The connector deletes a stopped or reviewed work
+  item's session after 1 hour, and the reviewer deletes an idle review
+  session after 1 hour. A worker session that waits more than a day (for
+  example, the factory is paused) loses its snapshot, and its next run opens
+  a new session.
+- **Not expired.** Golden tags (`.../tags/`), staged assets
+  (`microvm-assets/`, `gvisor-fork-assets/`) and the actors of other agents
+  (Discord, INTSEC, Fable, Arbiter, planner). kagent deletes their idle
+  sessions after 7 days, and Substrate then deletes the actor's prefix. A
+  new repository binding gets no rule until it is added to
+  `SNAPSHOT_BINDINGS` in `garage_init.py`.
+- **Credentials.** garage-init makes the RPC secret, the admin token
+  (`garage-snapshots/garage-secrets`) and the bucket key
+  (`ate-system/ate-snapshots-rf1-s3`). No 1Password item is necessary.
+
+Check the snapshot Garage:
+
+```bash
+kubectl -n garage-snapshots exec garage-0 -- /garage -c /etc/garage/garage.toml status
+kubectl -n garage-snapshots logs job/garage-bootstrap
+kubectl -n ate-system get secret ate-snapshots-rf1-s3 -o jsonpath='{.data.AWS_ENDPOINT_URL}' | base64 -d
+```
+
+The status shows two nodes with a role, one on each agent node
+([Agent nodes](#agent-nodes)). The log ends with
+`cluster healthy` and `ate-system/ate-snapshots-rf1-s3 has readwrite on
+ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
+
+#### Cutover
+
+1. Merge the store PR. ArgoCD starts the snapshot Garage, and garage-init
+   applies its layout and fills `ate-snapshots-rf1-s3`. Do the check above.
+2. Merge the cutover PR. It points the snapshot sidecars and the asset Jobs
+   at the snapshot Garage. Before the change, its PreSync Job
+   `snapshot-store-copy` copies golden tags, staged assets and the actors of
+   other agents to the new bucket. The keys stay the same, so snapshot URIs
+   stay valid. It does not copy coder and reviewer actor snapshots: those
+   suspended sessions start again. It writes `cutover/copy-done` in the new
+   bucket when it is done, and later syncs copy nothing. If the copy fails,
+   the sync fails and Substrate stays on the two-copy Garage.
+3. After two days without restore errors, open a PR that removes the copy
+   Job and adds a 1-day expiry for `ate-snapshots` in the two-copy Garage.
+   A later PR removes that bucket and its grant. No step deletes objects by
+   hand.
+
+#### Rollback
+
+Revert the cutover PR. The sidecars use the two-copy Garage again. Sessions
+that suspended after the cutover start again. If a golden tag made after the
+cutover is missing there, add the copy Job back in the revert with
+the endpoints and key Secrets of its `source` and `target` remotes swapped.
+
 ## Postgres
 
 If `kagent-postgres-owner` or `kagent-postgres-readwrite` in the `kagent`
@@ -893,7 +1086,7 @@ flowchart LR
    | --- | --- | --- | --- |
    | limits | 2 CPU, 1280Mi | 9 CPU, 2Gi | seed (1000m, 512 MiB cap) and 8 children (1000m, 144 MiB booked each) |
    | requests | 100m, 256Mi | 4 CPU, 1Gi (memory resized 2026-11-24 to 640Mi) | a scheduling reservation. 4 CPU matches the in-flight cap of 4: a 500m request would give four scans half a core's shares under contention. 640Mi covers the measured peak of 592 MiB |
-   | `nodeAffinity` | none | prefer `kubernetes.io/hostname: node-1`, weight 100 | Joe asked that the pool land on node-1 (the design has no selector): it has the most request room, and one node keeps latency runs comparable. Soft, so a drained node-1 does not leave the pod pending |
+   | `nodeAffinity` | none | require `factory.jomcgi.dev/agents=true` | Since 2026-12-03 ([Agent nodes](#agent-nodes)). Before, a soft preference put the pool on the operator workstation node, which had the most request room. The atelet no longer runs there |
 
    Request room on 2026-11-23, after the re-pin (allocatable minus requests,
    from `kubectl describe nodes`):
@@ -904,7 +1097,7 @@ flowchart LR
    | node-2 | 1981Mi | 957Mi | 6925m | 2925m |
    | node-3 | 2857Mi | 1833Mi | 6210m | 2210m |
 
-   The pod fits every node, so the preference never blocks it. The scheduler
+   The pod fits each node, so the required agent label alone decides where it runs. The scheduler
    starts one pod and nothing rolls: no WorkerPool is edited but this one. Read
    the room again before you merge. `kvm-pool.yaml` states the same numbers.
 
@@ -925,7 +1118,7 @@ flowchart LR
    Verify, read-only:
 
    ```sh
-   kubectl -n substrate-gvisor-fork get pod -o wide     # 1 pod, Running, on node-1
+   kubectl -n substrate-gvisor-fork get pod -o wide     # 1 pod, Running, on an agent node
    kubectl -n substrate-gvisor-fork get deploy gvisor-fork -o jsonpath='{.spec.template.spec.containers[0].args}'   # --preview=GoldenEgressPolicy,PerTemplateSnapshotLocation: no ForkSeed
    kubectl get workerpools -A                           # gvisor-fork READY 1; the others unchanged
    kubectl -n substrate-gvisor-fork get pod -o jsonpath='{.items[0].spec.containers[0].resources}'
@@ -2026,6 +2219,29 @@ kubectl get events -A --field-selector reason=FailedScheduling --sort-by=.lastTi
 kubectl get nodes -o custom-columns='NODE:.metadata.name,TAINTS:.spec.taints[*].key'
 ```
 
+#### AteFilesystemFilling and AteFilesystemCritical
+
+`/var/lib/ate` is a loop-mounted ext4 image (`/var/lib/factory-ate.ext4`)
+that `nodes/cap-ate.sh` makes. `AteFilesystemFilling` fires above 85%.
+`AteFilesystemCritical` fires above 95% for 10 min. On 2026-12-03 one node
+stayed at 97-100% for about 12 h. Actor suspends then crashed, and about 120
+sessions refused every send (`KagentSessionsWedged`).
+
+On the node in the alert:
+
+1. Read the usage and the room on the root filesystem:
+   `df -h /var/lib/ate /`.
+2. Find the largest directories: `du -xsh /var/lib/ate/* | sort -h`.
+   `snapshots/` and `actors/` are usually the largest. Do not remove files
+   there by hand: live sessions restore from them.
+3. Grow the image online as root:
+   `ATE_IMAGE_GIB=<n> bash projects/home-cluster/nodes/cap-ate.sh`.
+   Choose `<n>` larger than the current size. The grow must leave more than
+   10% of the root filesystem free, or the script stops with no change. The
+   mount stays in place. A later run of the script keeps the larger image.
+4. Check `df -h /var/lib/ate` again. Then check for wedged sessions
+   (`KagentSessionsWedged`, below).
+
 #### KagentSuspendTimedOut
 
 When a suspend exceeds the controller's two-minute deadline, the Actor can
@@ -2084,6 +2300,20 @@ kill %1
 Run it again until step 1 finds no session. Revert before the connector
 sends to the session again. A connector recovery hold left by a send to the
 crashed session needs `connector recovery confirm-fenced`.
+
+`KagentSessionsWedged` fires when quiescence claims stay for more than
+15 min. The summary gives the count. It uses the same claims as step 1
+(`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
+when the Substrate API server counts a failed suspend. Neither depends on the
+120-second deadline, so they also catch a suspend that crashed. The
+ate-api-server log then shows `workflow failed at step CallAteletSuspend:
+actor ... crashed`, often because `/var/lib/ate` is full
+(`AteFilesystemCritical`). Free space first, or new suspends fail again.
+
+A crashed suspend leaves no SUSPENDING Actor. `RevertSession` alone clears
+its claim, with no worker pod delete: run only step 4 for each session from
+step 1. Delete the worker pod (steps 2 and 3) only for an Actor that stays
+SUSPENDING.
 
 ### Measure recovery after a busy coder pod disappears
 

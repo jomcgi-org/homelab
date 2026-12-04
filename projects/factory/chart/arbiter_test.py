@@ -56,8 +56,15 @@ def _helm(
         "-f",
         str(_DEPLOY),
     ]
-    # These tests cover the Arbiter alone; fable_test.py renders both.
-    args += ["--set", "fable.enabled=false"]
+    # These tests cover the Arbiter alone; fable_test.py renders both, and
+    # the deploy values' fable schedule and its planner Agent entry.
+    schedules = [
+        s
+        for s in _deploy()["connector"]["plannerSchedules"]
+        if s.get("agent") != "fable"
+    ]
+    args += ["--set", "fable.enabled=false", "--set", "connector.plannerAgents=null"]
+    args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
     args += ["--set", f"arbiter.enabled={json.dumps(enabled)}"]
     if enabled:
         models = _base()

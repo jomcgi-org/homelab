@@ -6,6 +6,14 @@
 {{- $w := .workload -}}
 {{- include "factory-library.name" ($w.containerName | default .name) -}}
 {{- if and (hasKey $w "kubernetesApi") (not (kindIs "bool" $w.kubernetesApi)) -}}{{- fail "factory-library: kubernetesApi must be a boolean" -}}{{- end -}}
+{{- if hasKey $w "activeDeadlineSeconds" -}}
+{{- if not (has $w.kind (list "Job" "CronJob")) -}}{{- fail "factory-library: activeDeadlineSeconds requires a Job or CronJob" -}}{{- end -}}
+{{- $deadline := toJson $w.activeDeadlineSeconds -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $deadline) -}}{{- fail "factory-library: activeDeadlineSeconds must be a positive integer" -}}{{- end -}}
+{{- if or (gt (len $deadline) 19) (and (eq (len $deadline) 19) (gt $deadline "9223372036854775807")) -}}
+{{- fail "factory-library: activeDeadlineSeconds must be at most 9223372036854775807" -}}
+{{- end -}}
+{{- end -}}
 {{- range $field := list "replicas" "backoffLimit" -}}
 {{- if and (hasKey $w $field) (not (regexMatch "^[0-9]+$" (toString (index $w $field)))) -}}
 {{- fail (printf "factory-library: %s must be a nonnegative integer" $field) -}}
@@ -18,7 +26,7 @@
 {{- if not $w.hook -}}{{- fail "factory-library: hookWave requires a Job hook" -}}{{- end -}}
 {{- if not (regexMatch "^-?[0-9]+$" (toString $w.hookWave)) -}}{{- fail "factory-library: hookWave must be an integer" -}}{{- end -}}
 {{- end -}}
-{{- include "factory-library.keys" (dict "path" (printf "workload %s" .name) "value" $w "allowed" (list "kind" "image" "containerName" "replicas" "schedule" "concurrencyPolicy" "backoffLimit" "hook" "hookWave" "kubernetesApi" "resources" "command" "args" "env" "ports" "readinessProbe" "livenessProbe" "startupProbe" "writablePaths" "service" "network")) -}}
+{{- include "factory-library.keys" (dict "path" (printf "workload %s" .name) "value" $w "allowed" (list "kind" "image" "containerName" "replicas" "schedule" "concurrencyPolicy" "backoffLimit" "activeDeadlineSeconds" "hook" "hookWave" "kubernetesApi" "resources" "command" "args" "env" "ports" "readinessProbe" "livenessProbe" "startupProbe" "writablePaths" "service" "network")) -}}
 {{- $resources := $w.resources | default dict -}}
 {{- $requests := $resources.requests | default dict -}}
 {{- $limits := $resources.limits | default dict -}}
@@ -140,6 +148,7 @@ metadata:
   {{- include "factory-library.annotations" . | nindent 2 }}
   {{- end }}
 spec:
+  activeDeadlineSeconds: {{ dig "activeDeadlineSeconds" 3600 .workload }}
   backoffLimit: {{ dig "backoffLimit" 3 .workload }}
   template:
     {{- include "factory-library.pod" . | nindent 4 }}
@@ -170,6 +179,8 @@ spec:
       {{- if .mirror }}
       {{- /* The deadline counts from the Job start and bounds every pod of the Job. */}}
       activeDeadlineSeconds: {{ include "factory-library.mirrorDeadlineSeconds" . }}
+      {{- else }}
+      activeDeadlineSeconds: {{ dig "activeDeadlineSeconds" 3600 .workload }}
       {{- end }}
       backoffLimit: {{ dig "backoffLimit" 3 .workload }}
       template:

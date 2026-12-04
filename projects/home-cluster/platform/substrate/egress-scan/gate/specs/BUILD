@@ -1,4 +1,8 @@
+load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
+
+# The Go package that tla-manifest.toml anchors.
+_ANCHORED_SRCS = ["//projects/home-cluster/platform/substrate/egress-scan/gate:tla_anchored_srcs"]
 
 # invariant: HOME-1457-1
 # TLC and everystate checks of the engine gate's orphan sweep (README.md).
@@ -6,10 +10,7 @@ load("//bazel/tla:lint.bzl", "tla_spec_tests")
 # targets and feeds pool_sweep_lint_test (//bazel/tla:lint_spec.py).
 tla_spec_tests(
     name = "pool_sweep_lint_test",
-    anchored_srcs = [
-        "//projects/home-cluster/platform/substrate/egress-scan/gate:config.go",
-        "//projects/home-cluster/platform/substrate/egress-scan/gate:pool.go",
-    ],
+    anchored_srcs = _ANCHORED_SRCS,
     manifest = "tla-manifest.toml",
     modules = ["//bazel/tla/packs:SubstratePool.tla"],
     spec = "pool_sweep.tla",
@@ -46,4 +47,17 @@ tla_spec_tests(
             ("short_grace", "NoLostChild"),
         ]
     ],
+)
+
+# The lock (tla-manifest.lock.json) matches the anchored Go code.
+# Observe mode: the test prints the drift and passes. Exit rule
+# (docs/agents/evolution.md): set observe = False after 10 PRs changed an
+# anchored file, when each drift that the test printed named a change the
+# model had to follow.
+tla_drift_test(
+    name = "pool_sweep_drift_test",
+    srcs = _ANCHORED_SRCS,
+    lock = "tla-manifest.lock.json",
+    manifest = "tla-manifest.toml",
+    observe = True,
 )

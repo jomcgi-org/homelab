@@ -49,7 +49,9 @@ flowchart TD
   claim. Review counts match the public storyboard.
   `reliability-evidence` (`store/reliability_evidence.go`) holds the last 7
   days for the [Fable job](fable.md): alert names with a ticket, stopped work
-  items and failed attempts, open work older than 24 hours, and the open
+  items and failed attempts, open work older than 24 hours, work items
+  stalled now under their round caps (an idle round or refused sends for more
+  than an hour, as in the triage `Delivery` list), and the open
   `invariant:` and `incomplete:` issues of the scheduled TLA+ check from the
   triage index. `conform` and `stpa_logic_hazards` read `unavailable`: no
   source exists. It is at most 12 KiB too. It holds issue keys, counts,

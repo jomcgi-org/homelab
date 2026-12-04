@@ -15,6 +15,11 @@ exports_files(
     ],
 )
 
+exports_files(
+    ["atenet-egress-config.yaml"],
+    visibility = ["//projects/factory/chart:__pkg__"],
+)
+
 py_venv_binary(
     name = "render_egress_gateway",
     srcs = ["render_egress_gateway.py"],

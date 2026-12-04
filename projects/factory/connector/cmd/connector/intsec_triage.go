@@ -17,7 +17,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/semgreptriage"
 )
 
-// runIntsecTriage is the daily INTSEC triage job (HOME-86,
+// runIntsecTriage is the INTSEC triage job (HOME-86,
 // templates/intsec-triage.yaml). It reads and comments in INTSEC with the
 // homelab-intsec key, files HOME tickets with the homelab-intsec-fix key,
 // and holds the only Semgrep key in the triage path: the agent sandbox has
@@ -79,6 +79,18 @@ func runIntsecTriage(log *slog.Logger) error {
 		Tasks:    &kagent.A2A{BaseURL: kagentURL, Tokens: tokens, SendTimeout: kagent.CoderSendTimeout},
 		RunID:    runID,
 		Log:      log,
+	}
+	// The chart sets the token file only while intsecTriage.dependabot is on.
+	if file := os.Getenv("DEPENDABOT_TOKEN_FILE"); file != "" {
+		job.Dependabot = &intsectriage.GitHubAlerts{
+			BaseURL: "https://api.github.com",
+			Repo:    strings.TrimPrefix(cfg.Repository, "https://github.com/"),
+			Token: func() (string, error) {
+				b, err := os.ReadFile(file)
+				return strings.TrimSpace(string(b)), err
+			},
+			Client: semgreptriage.Client(nil),
+		}
 	}
 	return job.Run(ctx)
 }

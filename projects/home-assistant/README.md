@@ -31,7 +31,9 @@ The Zigbee2MQTT web UI has no route. Reach it with
 
 The **Heating** dashboard (`resources/heating-dashboard.yaml`) has one dial per
 room and Comfort, Night and Away buttons for the whole house. Change it in
-git; the UI shows it read-only.
+git; the UI shows it read-only. If a valve reports a fault, **Valve faults**
+shows its room and status on the Heating dashboard. First check the named
+radiator valve for a warning on its display.
 
 ```mermaid
 flowchart LR

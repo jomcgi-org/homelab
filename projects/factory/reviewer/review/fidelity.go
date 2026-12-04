@@ -137,6 +137,16 @@ type Delta struct {
 	// Spec and Anchors are set for DeltaAnchoredFileTouched only.
 	Spec    string   `json:"spec,omitempty"`
 	Anchors []string `json:"anchors,omitempty"`
+	// Subject is the name the delta is about, when that name comes from
+	// the merge base: an invariant, a constant or a tlc_test target that
+	// the base declares. It is never the head's text.
+	Subject string `json:"-"`
+}
+
+// about sets the delta's merge-base subject.
+func (d Delta) about(name string) Delta {
+	d.Subject = clipText(name, maxAttrBytes)
+	return d
 }
 
 // fidelityAnchors maps each anchored file to its specs and their anchor
@@ -443,7 +453,7 @@ func (a *auditRun) auditConfig(p, before, after string, present bool) {
 		old, cur map[string]bool
 	}{{DeltaInvariantRemoved, old.invariants, cur.invariants}, {DeltaPropertyRemoved, old.properties, cur.properties}} {
 		for _, name := range slices.Sorted(maps.Keys(set.old)) {
-			if !set.cur[name] && !a.add(delta(set.kind, p, clipText(name, maxAttrBytes)+" is no longer checked", name, "")) {
+			if !set.cur[name] && !a.add(delta(set.kind, p, clipText(name, maxAttrBytes)+" is no longer checked", name, "").about(name)) {
 				return
 			}
 		}
@@ -457,7 +467,7 @@ func (a *auditRun) auditConfig(p, before, after string, present bool) {
 	for _, name := range slices.Sorted(maps.Keys(old.constants)) {
 		size, okOld := bound(old.constants[name])
 		now, okNew := bound(cur.constants[name])
-		if okOld && okNew && now < size && !a.add(delta(DeltaBoundsShrunk, p, "CONSTANT "+clipText(name, maxAttrBytes), old.constants[name], cur.constants[name])) {
+		if okOld && okNew && now < size && !a.add(delta(DeltaBoundsShrunk, p, "CONSTANT "+clipText(name, maxAttrBytes), old.constants[name], cur.constants[name]).about(name)) {
 			return
 		}
 	}
@@ -586,7 +596,7 @@ func (a *auditRun) auditTLA(p, before, after string, present bool) {
 		if kept {
 			state = "changed"
 		}
-		if !a.add(delta(DeltaInvariantChanged, p, clipText(name, maxAttrBytes)+": "+reach+", "+state, old[name], now)) {
+		if !a.add(delta(DeltaInvariantChanged, p, clipText(name, maxAttrBytes)+": "+reach+", "+state, old[name], now).about(name)) {
 			return
 		}
 	}
@@ -1109,13 +1119,13 @@ func (a *auditRun) auditBuild(p, before, after string) {
 		now, kept := cur[name]
 		if !kept {
 			// tags came after the Python tool's first contract: left out here.
-			if !a.add(delta(DeltaTLCTestRemoved, p, "tlc_test "+name, describe(target, []string{"cfg", "expect", "invariant", "spec"}), "")) {
+			if !a.add(delta(DeltaTLCTestRemoved, p, "tlc_test "+name, describe(target, []string{"cfg", "expect", "invariant", "spec"}), "").about(name)) {
 				return
 			}
 			continue
 		}
 		if target["expect"] == "fail" && now["expect"] != "fail" &&
-			!a.add(delta(DeltaExpectFailDropped, p, "tlc_test "+name, `expect = "fail"`, `expect = "`+now["expect"]+`"`)) {
+			!a.add(delta(DeltaExpectFailDropped, p, "tlc_test "+name, `expect = "fail"`, `expect = "`+now["expect"]+`"`).about(name)) {
 			return
 		}
 		// A kept target that checks another config, invariant or module, or
@@ -1126,7 +1136,7 @@ func (a *auditRun) auditBuild(p, before, after string) {
 				differ = append(differ, key)
 			}
 		}
-		if len(differ) > 0 && !a.add(delta(DeltaTLCTestChanged, p, "tlc_test "+name, describe(target, differ), describe(now, differ))) {
+		if len(differ) > 0 && !a.add(delta(DeltaTLCTestChanged, p, "tlc_test "+name, describe(target, differ), describe(now, differ)).about(name)) {
 			return
 		}
 	}

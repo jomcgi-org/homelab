@@ -281,6 +281,11 @@ type Config struct {
 	GoalTasks GoalTasks
 	// GoalSessions prepares an isolated session before a goal can be sent.
 	GoalSessions GoalSessionCreator
+	// Arbiter asks an independent agent about a head that weakens an
+	// invariant and records its answer; nil is off. Observe mode: no verdict
+	// reads the answer (arbiter.go). ArbiterAudit keeps its private records.
+	Arbiter      *Arbiter
+	ArbiterAudit ArbiterAudit
 }
 
 // Engine runs the reviewer.
@@ -302,6 +307,8 @@ type Engine struct {
 	recoveries     map[prKey]recovery
 	historyRetries map[historyKey]historyRetry
 	wg             sync.WaitGroup
+	// arb is the arbiter's bookkeeping (arbiter.go). No verdict reads it.
+	arb arbiterState
 
 	// heads (under mu) is each listed PR's head. commentMu serializes
 	// comment writes and guards comments, the reviewer's comment on each PR
@@ -464,6 +471,9 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		// 30 s of clock skew, as the connector waits.
 		cfg.DispatchWindow = kagent.DefaultTimeout + 2*time.Minute + 30*time.Second
 	}
+	if cfg.Arbiter != nil && cfg.Arbiter.Timeout <= 0 {
+		cfg.Arbiter.Timeout = 15 * time.Minute
+	}
 	if cfg.EnqueueBackoff <= 0 {
 		cfg.EnqueueBackoff = 5 * time.Minute
 	}
@@ -597,6 +607,8 @@ func (e *Engine) TickFocus(ctx context.Context, f Focus) bool {
 }
 
 func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
+	e.keepRoot(ctx)
+	e.pruneArbiter()
 	now := e.cfg.Now()
 	// A root that its check state records waits for that check instead
 	// (endSuperseded).
@@ -1983,6 +1995,9 @@ type inputs struct {
 	// fidelity is the observe-mode record of weakened TLA+ model checks, or
 	// nil for a head out of scope. No verdict reads it (fidelity_observe.go).
 	fidelity *fidelity
+	// weakened names the INVARIANTS.yaml files the head weakens, as the
+	// human gate saw them. The arbiter's proposal reads it (arbiter.go).
+	weakened []string
 }
 
 // review drives one head's review to a completed check run. It makes at
@@ -2472,6 +2487,9 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			}
 			if e.finish(parent, b, currentPR, run, res.o, l) {
 				e.recordFidelity(ctx, b, in.fidelity, l)
+				// Observe only: the check and the comment are posted. The
+				// arbiter runs after them, outside this review's slot.
+				e.startArbiter(b, currentPR, in, l)
 				if in.reuse != nil {
 					// No task ran: its findings and usage were counted with the review that made them.
 					if slices.ContainsFunc(res.a.Blocking, func(x Blocked) bool { return isGate(x.Finding) }) {
@@ -2601,6 +2619,7 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		prior: prior, priorHead: head, priorUnknown: unknown,
 		// Observe only: the record is made after the gate and feeds no verdict.
 		fidelity: e.observeFidelity(ctx, gh, b, base, pr.HeadSHA, files, l),
+		weakened: weakened,
 	}, nil
 }
 

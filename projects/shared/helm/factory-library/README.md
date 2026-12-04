@@ -86,6 +86,7 @@ exceptions: []
 | `containerName` | Defaults to the workload name. One container per workload. |
 | `replicas` | Deployment replicas, default 1; zero is preserved. |
 | `schedule`, `concurrencyPolicy` | CronJob schedule is required. Concurrency defaults to `Forbid`; `Allow` and `Replace` are also accepted. |
+| `activeDeadlineSeconds` | Positive integer bounding total Job or CronJob run time in seconds. Defaults to 3600. Generated mirrors use their mirror deadline. |
 | `backoffLimit` | Job and CronJob retry count, default 3; zero is preserved. |
 | `hook` | Jobs only: `Sync` or `PostSync`. Renders the Job as an Argo CD hook with `BeforeHookCreation,HookSucceeded` deletion, so it runs on every sync. Use it for a Job whose spec changes each release, such as a deploy or a post-deploy check; a plain Job's spec is immutable. |
 | `hookWave` | Optional integer for a Job hook's Argo CD sync wave. Higher waves wait for lower waves in the same phase to finish. |

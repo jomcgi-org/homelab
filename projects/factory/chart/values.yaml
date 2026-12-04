@@ -487,6 +487,14 @@ workers:
   sandboxConfig: gvisor-default
   # Harness snapshots go to <prefix><namespace>/ in Substrate's snapshot store.
   snapshotLocationPrefix: s3://ate-snapshots/
+  # Agent nodes (projects/home-cluster/README.md, "Agent nodes"; Joe,
+  # 2026-12-03). Each WorkerPool and agent sandbox that this chart renders
+  # gets a required node affinity for this node label. Thus it runs only on
+  # agent nodes, never on the operator workstation node. null removes the
+  # affinity.
+  agentNodeLabel:
+    key: factory.jomcgi.dev/agents
+    value: "true"
 
 discordRender:
   image:
@@ -1620,9 +1628,9 @@ connector:
   # renders no key. With planner.enabled, an entry reaches the connector's
   # planner.agents; set one only when the connector image knows that field.
   # The namespace must be in kagent.rbac.namespaces. An entry in namespace
-  # factory-fable needs fable.enabled. Before any schedule sets `agent`,
-  # "Planner exception" in projects/factory/REVIEW.md needs a change that
-  # Joe approves: today it names only homelab-planner.
+  # factory-fable needs fable.enabled. "Planner exception" in
+  # projects/factory/REVIEW.md names each Agent a schedule may select:
+  # homelab-planner and fable. Another Agent needs a change Joe approves.
   # plannerAgents: {fable: {kagentNamespace: factory-fable, kagentAgent: fable}}
   plannerAgents: {}
   # Per repository binding, by its `repositories` name; every binding needs
@@ -1633,7 +1641,8 @@ connector:
   # separate rounds for the reviewer's split request), deferAtReviewCap
   # (false; at the review-round cap the reviewer defers medium findings,
   # HOME-756 connector/review-cap.md), maxRecuts (2; re-cuts of a PR whose
-  # capped review still has a critical or high finding), doneColumn;
+  # capped review still has a critical or high finding), idleRetry (true;
+  # repeat once a round that pushed no commit), doneColumn;
   # the review policy trustedReviewers (GitHub logins), requiredChecks and
   # reviewerCheck (each {name, appId} or {name, statusCreator}). Without a
   # reviewer check or trusted reviewers no PR is ever enqueued.
@@ -1959,9 +1968,16 @@ intsecTriage:
   fixProject: HOME
   # The member who gets each rotation task, with no delegate.
   assignee: joe
-  # The INTSEC label on a false positive that only Joe can dismiss (Semgrep
-  # Secrets, Dependabot).
+  # The INTSEC label on a false positive that the job cannot close itself:
+  # a Dependabot finding without the token below, or a Semgrep Secrets
+  # finding whose ID is not a number.
   dismissLabel: needs-dismissal
+  # Dismiss Dependabot false positives on GitHub. ESO mints a second token
+  # of the App factory-dependabot-sync (semgrepSync.dependabot) with
+  # Dependabot alerts write on homelab; only the triage job pod mounts it.
+  # Turn on only after the App has that permission.
+  dependabot:
+    enabled: false
   # The Secret and key in the job's namespace that hold a Semgrep Web API
   # key with triage rights. The default is the sync's key. Only the job pod
   # mounts it.
@@ -2221,8 +2237,9 @@ semgrepSync:
   deployment: ""
   # Mirror open Dependabot alerts too, one issue per advisory, deduplicated
   # against Supply Chain findings (HOME-1161). The token is an installation
-  # token of the GitHub App factory-dependabot-sync (only Dependabot alerts
-  # read, on homelab), minted by External Secrets Operator in
+  # token of the GitHub App factory-dependabot-sync (Dependabot alerts read,
+  # on homelab; intsecTriage.dependabot mints a second, write token from the
+  # same App for the triage job), minted by External Secrets Operator in
   # factory-credentials from 1Password item factory-dependabot-sync (field
   # private-key). Turn on only after that item exists. Off, or with either id
   # unset: no minting, no fetch, no api.github.com egress, and no Dependabot

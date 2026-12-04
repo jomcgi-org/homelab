@@ -785,3 +785,198 @@ def test_bootstrap_stops_after_a_restart(monkeypatch):
 
     monkeypatch.setattr(INIT, "ensure_layout", layout)
     INIT.bootstrap()
+
+
+def load_profile(monkeypatch, name):
+    monkeypatch.setenv("GARAGE_PROFILE", name)
+    spec = importlib.util.spec_from_file_location(
+        "garage_init_" + name, Path(__file__).with_name("garage_init.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_snapshot_garage_serves_only_ate_snapshots(monkeypatch):
+    # HOME-136: one copy, one bucket, one key, and no claim discovery.
+    snap = load_profile(monkeypatch, "snapshots")
+    assert snap.NAMESPACE == "garage-snapshots"
+    assert snap.ADMIN == "http://garage-admin.garage-snapshots.svc:3903"
+    assert snap.S3_ENDPOINT == "http://garage.garage-snapshots.svc:3900"
+    assert snap.BUCKETS == ["ate-snapshots"]
+    assert snap.GRANTS == [("ate-snapshots", "ate-system", "ate-snapshots-rf1-s3")]
+    assert snap.WEBSITES == {}
+    assert not snap.CLAIMS and not snap.SWEEP
+    # The default profile is unchanged.
+    assert INIT.NAMESPACE == "garage" and INIT.CLAIMS and INIT.SWEEP
+    assert "ate-snapshots" in INIT.BUCKETS
+
+
+def test_snapshot_expiry_covers_only_the_worker_actor_prefixes(monkeypatch):
+    # Never a tag a new actor may be created from, nor the staged assets.
+    snap = load_profile(monkeypatch, "snapshots")
+    days, prefixes = snap.LIFECYCLE["ate-snapshots"]
+    assert days == 1
+    assert prefixes == [
+        "factory-r-homelab/atespaces/factory-r-homelab/actors/",
+        "factory-r-homelab-review/atespaces/factory-r-homelab-review/actors/",
+    ]
+    body = snap.lifecycle_xml(days, prefixes).decode()
+    assert "tags/" not in body and "assets" not in body
+    assert body.count("<Days>1</Days>") == 2
+
+
+def test_the_snapshot_garage_never_discovers_claims_or_sweeps(monkeypatch):
+    snap = load_profile(monkeypatch, "snapshots")
+    rules, granted = [], []
+    monkeypatch.setattr(snap, "wait_for_nodes", lambda: [])
+    monkeypatch.setattr(snap, "restart_broken_node", lambda nodes: None)
+    monkeypatch.setattr(snap, "ensure_layout", lambda _: None)
+    monkeypatch.setattr(snap, "ensure_bucket", lambda name: "id-" + name)
+    monkeypatch.setattr(snap, "ensure_website", lambda *args: None)
+    monkeypatch.setattr(
+        snap, "discover_grants", lambda: pytest.fail("no claim discovery")
+    )
+    monkeypatch.setattr(snap, "ensure_rule", lambda *args: rules.append(args))
+    monkeypatch.setattr(snap, "sweep", lambda *args: pytest.fail("no sweep"))
+    monkeypatch.setattr(snap, "ensure_grant", lambda *args: granted.append(args))
+    monkeypatch.setattr(
+        snap,
+        "garage",
+        lambda *args, **kwargs: {
+            "status": "healthy",
+            "storageNodesUp": 3,
+            "storageNodes": 3,
+            "partitionsAllOk": 256,
+            "partitions": 256,
+        },
+    )
+    snap.bootstrap()
+    assert [rule[1] for rule in rules] == ["ate-snapshots"]
+    assert granted == [
+        (
+            "id-ate-snapshots",
+            "ate-snapshots",
+            "ate-system",
+            "ate-snapshots-rf1-s3",
+            "readwrite",
+        )
+    ]
+
+
+def test_the_snapshot_garage_keeps_one_copy_and_its_own_rbac():
+    import tomllib
+
+    import yaml
+
+    here = Path(__file__).parent
+    config = tomllib.loads((here / "garage-snapshots.toml").read_text())
+    assert config["replication_factor"] == 1
+    assert config["kubernetes_discovery"]["namespace"] == "garage-snapshots"
+    assert "s3_web" not in config
+    # The two-copy Garage keeps two copies for every other bucket.
+    main = tomllib.loads((here / "garage.toml").read_text())
+    assert main["replication_factor"] == 2
+    docs = [
+        d for d in yaml.safe_load_all((here / "garage-snapshots.yaml").read_text()) if d
+    ]
+    assert not any(d["kind"] in ("ClusterRole", "ClusterRoleBinding") for d in docs)
+    assert all(
+        d["metadata"].get("namespace") == "garage-snapshots"
+        for d in docs
+        if d["kind"] != "Namespace"
+    )
+    role = next(
+        d
+        for d in docs
+        if d["kind"] == "Role" and d["metadata"]["name"] == "garage-init"
+    )
+    assert not any("configmaps" in rule["resources"] for rule in role["rules"])
+    profiles = [
+        env["value"]
+        for d in docs
+        if d["kind"] in ("Job", "CronJob")
+        for container in (
+            d["spec"].get("template") or d["spec"]["jobTemplate"]["spec"]["template"]
+        )["spec"]["containers"]
+        for env in container.get("env", [])
+        if env["name"] == "GARAGE_PROFILE"
+    ]
+    assert profiles == ["snapshots"] * 3
+
+
+def test_the_snapshot_garage_runs_one_pod_on_each_agent_node(monkeypatch):
+    # Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+    import yaml
+
+    snap = load_profile(monkeypatch, "snapshots")
+    docs = [
+        d
+        for d in yaml.safe_load_all(
+            (Path(__file__).parent / "garage-snapshots.yaml").read_text()
+        )
+        if d
+    ]
+    sts = next(d for d in docs if d["kind"] == "StatefulSet")
+    assert sts["spec"]["replicas"] == snap.NODES == 2
+    assert snap.QUORUM == 1
+    affinity = sts["spec"]["template"]["spec"]["affinity"]
+    assert affinity["nodeAffinity"] == {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+                {
+                    "matchExpressions": [
+                        {
+                            "key": "factory.jomcgi.dev/agents",
+                            "operator": "In",
+                            "values": ["true"],
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+    # The restart grant names exactly the pods there are.
+    role = next(
+        d
+        for d in docs
+        if d["kind"] == "Role" and d["metadata"]["name"] == "garage-init"
+    )
+    (pods,) = [r for r in role["rules"] if r["resources"] == ["pods"]]
+    assert pods["resourceNames"] == [f"garage-{i}" for i in range(snap.NODES)]
+    # The two-copy Garage keeps three nodes.
+    assert (INIT.NODES, INIT.QUORUM) == (3, 2)
+
+
+def test_the_snapshot_garage_lays_out_both_agent_nodes(monkeypatch):
+    snap = load_profile(monkeypatch, "snapshots")
+    calls = []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        calls.append((endpoint, body))
+        if endpoint == "GetClusterLayout":
+            return {"roles": [], "version": 0}
+        return {}
+
+    monkeypatch.setattr(snap, "garage", garage)
+    with pytest.raises(SystemExit):
+        snap.ensure_layout([{"id": "n0", "hostname": "garage-0"}])
+    calls.clear()
+    snap.ensure_layout([{"id": f"n{i}", "hostname": f"garage-{i}"} for i in range(2)])
+    assert [c[0] for c in calls] == [
+        "GetClusterLayout",
+        "UpdateClusterLayout",
+        "ApplyClusterLayout",
+    ]
+    assert [r["id"] for r in calls[1][1]["roles"]] == ["n0", "n1"]
+
+
+def test_the_snapshot_garage_restarts_a_broken_node_beside_one_healthy(monkeypatch):
+    snap = load_profile(monkeypatch, "snapshots")
+    two = NODES[:2]
+    stats_result = stats("a", {"b" * 64: BAD_DBI})
+    monkeypatch.setattr(snap, "garage", lambda *args, **kwargs: stats_result)
+    deleted = []
+    monkeypatch.setattr(snap, "k8s", lambda *args, **kwargs: deleted.append(args))
+    assert snap.restart_broken_node(two) == "garage-1"
+    assert deleted == [("DELETE", "/api/v1/namespaces/garage-snapshots/pods/garage-1")]

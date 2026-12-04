@@ -59,9 +59,22 @@ def _helm(
     ]
     args += ["--set", f"fable.enabled={json.dumps(enabled)}"]
     args += ["--set", f"arbiter.enabled={json.dumps(arbiter)}"]
+    if not enabled:
+        # Off, the deploy values' fable schedule, its planner Agent entry,
+        # watch and model entry go too: the entry needs the Agent.
+        schedules = [
+            s
+            for s in _deploy()["connector"]["plannerSchedules"]
+            if s.get("agent") != "fable"
+        ]
+        unwatched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
+        args += ["--set-json", "connector.plannerAgents=null"]
+        args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
+        args += ["--set-json", f"kagent.rbac.namespaces={json.dumps(unwatched)}"]
+        args += ["--set-json", f"broker.claude.modelAllowlist={json.dumps(_base())}"]
     if enabled or arbiter:
         models = _base()
-        watched = list(_deploy()["kagent"]["rbac"]["namespaces"])
+        watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
         if enabled:
             models[_SUBJECT] = [_MODEL]
             if watch:
@@ -389,14 +402,39 @@ def test_a_planner_agent_entry_reaches_the_connector_exactly():
         connector = _one(docs, "ConfigMap", "factory-connector", "factory")
         return yaml.safe_load(connector["data"]["config.yaml"])["planner"]
 
-    without = planner(_render())
+    off = _helm(enabled=False)
+    assert off.returncode == 0, off.stderr
+    without = planner([d for d in yaml.safe_load_all(off.stdout) if d])
     assert "agents" not in without
-    docs = _render(
-        f"connector.plannerAgents.fable.kagentNamespace={_NS}",
-        "connector.plannerAgents.fable.kagentAgent=fable",
-    )
+    # The deploy values name the Fable Agent (HOME-1442).
+    docs = _render()
     assert planner(docs) == {
         **without,
         "agents": {"fable": {"kagentNamespace": _NS, "kagentAgent": "fable"}},
     }
     _one(docs, "Agent", "fable", _NS)
+
+
+def test_the_invariant_agents_run_only_on_agent_nodes():
+    # Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+    docs = _render(arbiter=True)
+    for ns in (_NS, _ARBITER_NS):
+        pools = [
+            d
+            for d in docs
+            if d["kind"] == "WorkerPool" and d["metadata"]["namespace"] == ns
+        ]
+        assert len(pools) == 1, ns
+        affinity = pools[0]["spec"]["template"]["nodeAffinity"]
+        terms = affinity["requiredDuringSchedulingIgnoredDuringExecution"]
+        assert terms["nodeSelectorTerms"] == [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    }
+                ]
+            }
+        ]

@@ -1,4 +1,8 @@
+load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
+
+# The Go package that tla-manifest.toml anchors.
+_ANCHORED_SRCS = ["//projects/factory/connector/internal/reaper:tla_anchored_srcs"]
 
 # invariant: HOME-1457-2
 # TLC and everystate checks of the worker reaper's lease (README.md). Each
@@ -6,7 +10,7 @@ load("//bazel/tla:lint.bzl", "tla_spec_tests")
 # and feeds reaper_lease_lint_test (//bazel/tla:lint_spec.py).
 tla_spec_tests(
     name = "reaper_lease_lint_test",
-    anchored_srcs = ["//projects/factory/connector/internal/reaper:lease.go"],
+    anchored_srcs = _ANCHORED_SRCS,
     manifest = "tla-manifest.toml",
     modules = ["//bazel/tla/packs:GoSqlAdvisoryLock.tla"],
     spec = "reaper_lease.tla",
@@ -43,4 +47,17 @@ tla_spec_tests(
             ("bare_close_unacquirable", "LeaseAcquirableWhenUnowned"),
         ]
     ],
+)
+
+# The lock (tla-manifest.lock.json) matches the anchored Go code.
+# Observe mode: the test prints the drift and passes. Exit rule
+# (docs/agents/evolution.md): set observe = False after 10 PRs changed an
+# anchored file, when each drift that the test printed named a change the
+# model had to follow.
+tla_drift_test(
+    name = "reaper_lease_drift_test",
+    srcs = _ANCHORED_SRCS,
+    lock = "tla-manifest.lock.json",
+    manifest = "tla-manifest.toml",
+    observe = True,
 )

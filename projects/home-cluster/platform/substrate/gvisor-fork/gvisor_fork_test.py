@@ -175,7 +175,7 @@ def test_asset_job_reaches_only_garage_and_github_releases() -> None:
     assert garage["toEndpoints"] == [
         {
             "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "garage",
+                "k8s:io.kubernetes.pod.namespace": "garage-snapshots",
                 "app.kubernetes.io/name": "garage",
             }
         }
@@ -457,19 +457,22 @@ def test_kvm_pool_template_sets_only_the_account_the_placement_and_the_resources
         v.strip() and not k.startswith("ate.dev/") and ".ate.dev/" not in k
         for k, v in template["annotations"].items()
     )
-    # Node-1 is preferred, not required: a drained or tainted node-1 must not
-    # leave the single worker pending.
-    assert set(template["nodeAffinity"]) == {
-        "preferredDuringSchedulingIgnoredDuringExecution"
-    }
-    (term,) = template["nodeAffinity"][
-        "preferredDuringSchedulingIgnoredDuringExecution"
-    ]
-    assert term["weight"] == 100
-    assert term["preference"] == {
-        "matchExpressions": [
-            {"key": "kubernetes.io/hostname", "operator": "In", "values": ["node-1"]}
-        ]
+    # Agent nodes only, where the atelet runs (projects/home-cluster/README.md,
+    # "Agent nodes").
+    assert template["nodeAffinity"] == {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+                {
+                    "matchExpressions": [
+                        {
+                            "key": "factory.jomcgi.dev/agents",
+                            "operator": "In",
+                            "values": ["true"],
+                        }
+                    ]
+                }
+            ]
+        }
     }
 
 

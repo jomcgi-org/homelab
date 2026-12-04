@@ -76,6 +76,41 @@ def test_atelet_checkpoint_delays() -> None:
         ]
 
 
+# Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+_AGENT_NODES = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    }
+                ]
+            }
+        ]
+    }
+}
+
+
+def test_atelet_and_every_worker_pool_run_only_on_agent_nodes() -> None:
+    docs = _docs()
+    assert _atelet(docs)["affinity"] == {"nodeAffinity": _AGENT_NODES}
+    pools = [d for d in docs if d["kind"] == "WorkerPool"]
+    assert {p["metadata"]["name"] for p in pools} >= {"microvm-spike", "gvisor-fork"}
+    for pool in pools:
+        assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
+    # The control plane of Substrate stays on any node.
+    for kind, name in [
+        ("Deployment", "ate-api-server"),
+        ("Deployment", "ate-controller"),
+        ("StatefulSet", "postgres"),
+    ]:
+        pod = _one(docs, kind, name)["spec"]["template"]["spec"]
+        assert "nodeAffinity" not in pod.get("affinity", {}), name
+
+
 def test_worker_certificates_use_p384() -> None:
     controller = _one(_docs(), "Deployment", "ate-controller")["spec"]["template"][
         "spec"
@@ -354,7 +389,8 @@ def test_the_receiver_route_keeps_substrate_authorization_and_scoped_mtls() -> N
             "dynamic": {},
             "policies": {
                 "backendTLS": {
-                    "hostname": host,
+                    # The servicedns certificate's only name (HOME-804).
+                    "hostname": host.removesuffix(".cluster.local"),
                     "cert": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
                     "key": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
                     "root": "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
@@ -598,7 +634,7 @@ def test_microvm_asset_job_reaches_only_garage_and_github_releases() -> None:
     assert garage["toEndpoints"] == [
         {
             "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "garage",
+                "k8s:io.kubernetes.pod.namespace": "garage-snapshots",
                 "app.kubernetes.io/name": "garage",
             }
         }

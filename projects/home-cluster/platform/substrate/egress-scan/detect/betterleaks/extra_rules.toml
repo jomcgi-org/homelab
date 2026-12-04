@@ -6,10 +6,7 @@
 #
 # A rule with the tag "egress:report" gives findings of class report: the scanner
 # counts them and never denies for them. The two Authorization rules carry it at
-# first. The gateway injects the real credential after the scan, so an actor
-# should hold none, but the shape of the placeholder that an actor does send on
-# the Hindsight route is not known to this repository. The counters show it;
-# the tag comes off in a follow-up when real traffic has been seen.
+# first, pending observation of real traffic before promotion.
 title = "egress-scan extra rules"
 
 [extend]
@@ -33,7 +30,7 @@ regex = '''(?i)\bauthorization["']?[ \t]{0,3}[:=][ \t]{0,3}["']?bearer[ \t]+([A-
 confidence = "high"
 keywords = ["authorization"]
 filter = '''
-entropy(finding["secret"]) <= 3.0
+finding["secret"] == "kagent-credential-injected" || entropy(finding["secret"]) <= 3.0
 '''
 
 [[rules]]

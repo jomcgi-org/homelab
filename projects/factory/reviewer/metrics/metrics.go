@@ -23,6 +23,7 @@ type Metrics struct {
 	Conditional      *prometheus.CounterVec // result
 	CommentWrites    *prometheus.CounterVec // binding, outcome
 	ObservedBlocks   *prometheus.CounterVec // binding, gate, reason
+	ArbiterDecisions *prometheus.CounterVec // binding, decision
 
 	// Session paths and usage of reviews (review/session.go).
 	ReviewSessions  *prometheus.CounterVec   // binding, path, reason
@@ -87,7 +88,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		KagentErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_kagent_errors_total",
 			Help: "Failed or unresolved kagent calls by binding and call (send, get_task, cancel, get_session, list_tasks, " +
-				"list_sessions, name_session, delete_session).",
+				"list_sessions, name_session, delete_session, arbiter, arbiter_send, arbiter_cancel).",
 		}, []string{"binding", "call"}),
 		Conditional: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_github_conditional_reads_total",
@@ -104,6 +105,12 @@ func New(reg prometheus.Registerer) *Metrics {
 				"weakened TLA+ model check; unavailable: the gate could not read its inputs, which an enforcing gate treats as a " +
 				"failure). Observe mode blocks nothing; each is also logged as \"observed gate\".",
 		}, []string{"binding", "gate", "reason"}),
+		ArbiterDecisions: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_reviewer_arbiter_decisions_total",
+			Help: "Arbiter records made for heads that weaken an invariant, by binding and decision (uphold, allow_weakening, " +
+				"invalid: the reply was rejected; self_proposal: the arbiter was not asked about its own proposal; unavailable: a " +
+				"timeout or a failed session or store). Observe mode: no decision changes a verdict.",
+		}, []string{"binding", "decision"}),
 		ReviewSessions: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_reviewer_review_sessions_total",
 			Help: "Review tasks kagent accepted, by binding, path (fresh, resumed: in the session that reviewed the PR's " +
@@ -136,7 +143,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.SemgrepErrors, m.ReviewsStarted, m.ReviewsCompleted, m.Findings, m.Withdrawals, m.HumanGates, m.Retries, m.SplitRequests, m.InFlight, m.Enqueues, m.MergeGroupChecks,
-			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ObservedBlocks, m.ReviewSessions, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
+			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ObservedBlocks, m.ArbiterDecisions, m.ReviewSessions, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
 			m.SessionsDeleted)
 	}
 	return m

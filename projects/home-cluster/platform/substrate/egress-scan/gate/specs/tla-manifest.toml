@@ -37,6 +37,12 @@ file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
 symbol = "pool.newName"
 
 [[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/config.go"
+symbol = "config.prefix"
+
+[[anchor]]
 name = "A2"
 kind = "assumption"
 file = "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go"
@@ -53,3 +59,9 @@ name = "G1"
 kind = "assumption"
 file = "projects/home-cluster/platform/substrate/egress-scan/gate/config.go"
 symbol = "parseConfig"
+
+[[anchor]]
+name = "G1"
+kind = "assumption"
+file = "projects/home-cluster/platform/substrate/egress-scan/gate/config.go"
+symbol = "config.validate"

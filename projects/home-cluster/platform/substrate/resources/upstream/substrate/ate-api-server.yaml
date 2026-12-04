@@ -149,19 +149,19 @@ spec:
         - name: AWS_REGION
           value: garage
         - name: AWS_ENDPOINT_URL
-          value: http://garage.garage.svc:3900
+          value: http://garage.garage-snapshots.svc:3900
         - name: AWS_S3_USE_PATH_STYLE
           value: "true"
         - name: AWS_ACCESS_KEY_ID
           valueFrom:
             secretKeyRef:
               key: AWS_ACCESS_KEY_ID
-              name: ate-snapshots-s3
+              name: ate-snapshots-rf1-s3
         - name: AWS_SECRET_ACCESS_KEY
           valueFrom:
             secretKeyRef:
               key: AWS_SECRET_ACCESS_KEY
-              name: ate-snapshots-s3
+              name: ate-snapshots-rf1-s3
         - name: OTEL_TRACES_EXPORTER
           value: none
         - name: OTEL_METRICS_EXPORTER

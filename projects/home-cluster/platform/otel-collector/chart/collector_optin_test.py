@@ -661,6 +661,7 @@ def test_factory_worker_log_boundary():
         "factory-r-homelab",
         "factory-r-homelab-review",
         "factory-intsec",
+        "factory-fable",
     } <= namespaces
     namespaces |= PLATFORM_WORKER_NAMESPACES
     config = _named_collector_config(_render_overlay("values-factory"), LOGS)
@@ -743,6 +744,7 @@ def test_factory_node_agent_pipelines():
             "discord-explorer",
             "discord-unsafe",
             "factory-intsec",
+            "factory-fable",
             "substrate-gvisor-fork",
             "substrate-microvm-spike",
             "factory-discord-agent",

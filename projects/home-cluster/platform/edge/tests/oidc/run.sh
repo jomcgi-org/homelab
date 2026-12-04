@@ -4,18 +4,36 @@ cd "$(dirname "$0")"
 chart=../../chart
 [[ $(kubectl config current-context) == kind-edge-oidc ]]
 projects=../../../../..
-namespaces=(edge kagent t3 factory-landing argocd factory grafana garage factory-discord)
-for ns in "${namespaces[@]}"; do kubectl create namespace "$ns"; done
+fixture_namespaces=(edge kagent t3 factory-landing argocd factory grafana garage factory-discord)
+for ns in "${fixture_namespaces[@]}"; do kubectl create namespace "$ns"; done
 
 # Use the CRDs and controller shipped with the edge chart.
 kubectl apply -f "$projects/home-cluster/platform/priority/priority-class.yaml"
 helm template crds "$chart"/charts/gateway-crds-helm-*.tgz --set crds.gatewayAPI.enabled=true --set crds.envoyGateway.enabled=true | kubectl apply --server-side -f -
 # Exercise the production RoleBindings against the API server's authorizer.
-# jomcgi-site-dev holds only the preview uploader's named port-forward;
-# prometheus only the node session's read-only Prometheus proxy.
-kubectl create namespace jomcgi-site-dev
-kubectl create namespace prometheus
-kubectl apply -f "$projects/home-cluster/platform/kube-access/resources/sessions.yaml"
+sessions=("$projects/home-cluster/platform/kube-access/resources/sessions.yaml" session-namespace-probe.yaml)
+# A grant in a new namespace brings its own setup through metadata.namespace.
+session_namespaces=$(
+	python3 - "${sessions[@]}" <<'PYTHON'
+import sys
+
+import yaml
+
+namespaces = set()
+for path in sys.argv[1:]:
+    with open(path) as manifest:
+        namespaces.update((doc or {}).get("metadata", {}).get("namespace") for doc in yaml.safe_load_all(manifest))
+for namespace in sorted(namespaces - {None, "kube-system"}):
+    print(namespace)
+PYTHON
+)
+while IFS= read -r ns; do
+	[[ -n "$ns" ]] || continue
+	existing=$(kubectl get namespace "$ns" --ignore-not-found -o name)
+	if [[ -z "$existing" ]]; then kubectl create namespace "$ns"; fi
+done <<<"$session_namespaces"
+# Applying the probe fails if discovery skipped its fixture-only namespace.
+for manifest in "${sessions[@]}"; do kubectl apply -f "$manifest"; done
 bash "$projects/home-cluster/platform/kube-access/check-session-access.sh" \
 	--as=oidc-test-session --as-group=authentik:factory-kube-sessions
 node_session=(--as=system:serviceaccount:kube-system:factory-node1-sessions)
@@ -62,7 +80,7 @@ trap cleanup EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=issuer.edge.svc.cluster.local' \
 	-addext 'subjectAltName=DNS:issuer.edge.svc.cluster.local' -keyout "$tmp/key.pem" -out "$tmp/ca.pem" 2>/dev/null
 kubectl -n edge create configmap issuer-ca --from-file="$tmp/ca.pem"
-for ns in "${namespaces[@]}"; do
+for ns in "${fixture_namespaces[@]}"; do
 	kubectl -n "$ns" create secret generic fixture --from-file=issuer.py --from-file="$tmp/key.pem" --from-file="$tmp/ca.pem"
 	kubectl -n "$ns" apply -f fixture.yaml
 	kubectl -n "$ns" rollout status deploy/fixture

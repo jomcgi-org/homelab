@@ -1,0 +1,33 @@
+# The snapshot Garage's configuration (garage-snapshots.yaml): one copy of
+# each object, for Substrate's ate-snapshots bucket only (HOME-136). The
+# other buckets stay on the two-copy Garage (garage.toml). The RPC secret and
+# admin token come from the GARAGE_RPC_SECRET and GARAGE_ADMIN_TOKEN
+# environment variables.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+metadata_auto_snapshot_interval = "24h"
+
+# One copy of each object. The layout spreads the partitions over the two
+# agent nodes, so each node holds about half of the objects and takes half
+# of the writes. With one node down, the objects on that node are not
+# available, and writes to its partitions fail until it is back.
+replication_factor = 1
+consistency_mode = "consistent"
+# The objectstore plugin already compresses snapshots with zstd.
+compression_level = "none"
+
+rpc_bind_addr = "0.0.0.0:3901"
+
+[kubernetes_discovery]
+namespace = "garage-snapshots"
+service_name = "garage"
+# crd.yaml installs the CRD, so the pods need no cluster-scoped access.
+skip_crd = true
+
+[s3_api]
+api_bind_addr = "0.0.0.0:3900"
+s3_region = "garage"
+
+[admin]
+api_bind_addr = "0.0.0.0:3903"

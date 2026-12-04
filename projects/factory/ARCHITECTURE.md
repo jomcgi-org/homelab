@@ -130,6 +130,33 @@ spent in that state. [Wire schema](https://github.com/kagent-dev/substrate/blob/
 
 A pool can scale to zero when idle. See [Worker pool autoscaling](worker-pool-autoscaling.md).
 
+### Agent nodes
+
+Every WorkerPool that the chart renders, and the Bosun browser, has a
+required node affinity for `workers.agentNodeLabel`
+(`factory.jomcgi.dev/agents=true`). The atelet and the snapshot Garage
+require the same label. Thus workers, sandbox I/O and snapshot traffic stay
+off the operator workstation node, whose disk also serves etcd. The broker,
+connector, reviewer service, reaper and kagent controller run on any node.
+
+```mermaid
+flowchart LR
+  subgraph AG[agent nodes]
+    W[WorkerPool workers] --> L[atelet]
+    L --> SG[snapshot Garage]
+    B[Bosun browser]
+  end
+  subgraph ANY[any node, workstation included]
+    C[connector, reviewer, broker, reaper, kagent, Substrate API]
+  end
+  C -->|places actors| W
+```
+
+With no agent node, workers stay Pending and the connector's `workerWait`
+holds sends. Joe asked for this on 2026-12-03 in a session (no comment
+link). Labels, rollout and pool changes:
+[Agent nodes](../home-cluster/README.md#agent-nodes).
+
 ### Sandbox checks
 
 The homelab coding binding supplies the local check tools and their download policy. Its prompt directs the coder to run `toolchain/bootstrap.sh` after cloning and source the generated environment in each shell. Remote tests run in PR CI.
@@ -982,6 +1009,79 @@ tier. Enforcement is a later change to the verdict logic, which the human
 gate holds, and it must fail closed on `unavailable`
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
 
+With `arbiter.enabled` in the reviewer config, the service also asks the
+arbiter about a head that weakens an invariant
+([HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445),
+[contract](reviewer/review/arbiter.md)). The setting is off by default and
+the chart does not render it yet.
+
+```mermaid
+flowchart TD
+  posted["finish: check and comment posted"] -->|"own goroutine, one at a time"| proposal{"weakening deltas or changed rows?"}
+  proposal -->|none| none["no session, no record"]
+  proposal -->|"no delta, no protocol row"| left["record left_to_joe"]
+  proposal -->|yes| own{"the arbiter's own proposal?"}
+  own -->|yes| skip["record self_proposal"]
+  own -->|no| session["one arbiter session for the head"]
+  session -->|valid JSON answer| decided["record uphold or allow_weakening"]
+  session -->|"another shape, or allow with no evidence"| invalid["record invalid"]
+  session -->|"timeout, refused or failed send"| unavailable["unavailable, retry after 30 min"]
+  session -->|newer head| cancel["cancel the task, no record"]
+  decided --> audit["private audit store: reply, reason, evidence_ref"]
+  decided --> comment["PR comment on the next poll: decision and evidence_kind"]
+```
+
+- **After the verdict.** `review` starts the arbiter after `finish` posts
+  the check and the comment. It runs in its own goroutine, one session at a
+  time, and holds no review slot. No arbiter outcome is written to the check
+  run or the review state: `mirror` adds the block to the PR comment alone,
+  from this process or from the audit store.
+- **Proposal.** The fidelity deltas except `anchored_file_touched`, and the
+  `INVARIANTS.yaml` rows that the head removes or changes and that pass the
+  row test. Each field is fixed text or text of the merge base: a fixed
+  sentence for the kind, and the path, the declared name and the old text
+  from the base. No text of the head and no PR title, description or comment
+  is sent, so the prompt is the same bytes whenever it is built for a head.
+- **Row test.** A row goes to the arbiter only when each of its `mechanism`
+  paths is a directory that holds a TLA+ module, or a file in such a
+  directory, at the merge base, `docs/THREAT-MODEL.md` at the merge base
+  does not cite its ID, and none of its `mechanism` paths is under
+  `humanGatePaths`. Every other changed row stays with Joe, and so does a
+  row when the service cannot read the tree, the document or the rows. On
+  2026-12-03 no row of the three large catalogues passes
+  (`TestArbiterLeavesTheRealSecurityRowsToJoe`).
+- **Who is asked about.** A branch of the bound repository by an author in
+  `reviewAuthors`, `trustedCommenters` or `humanApprovers`. The service
+  skips a PR whose author, head branch prefix or resolved issue creator is
+  in the `arbiter.proposer*` lists, and the config needs one of those lists
+  when `enabled` is true. A PR gets at most 3 sessions in one process.
+- **Failures.** A refused send is `unavailable` at once. kagent's client
+  reports a transport error and a 4xx or 5xx answer alike, so those get 3
+  sends. An unavailable head is not asked about again for 30 minutes.
+- **Known limits.** The retry time, the session count and the unavailable
+  outcome are in memory: a restart resets them, and the service forgets a PR
+  that is no longer listed. After the 30 minutes, only a new review of the
+  head asks again. A session for a PR that closes runs to its end. The
+  fidelity deltas have no class test: any weakened model check is sent.
+- **Record.** The audit store keeps one record for each head for 14 days.
+  The PR comment shows the fixed `decision` and `evidence_kind` names. The
+  arbiter's `reason` and `evidence_ref` are model text and stay private.
+  `factory_reviewer_arbiter_decisions_total{binding, decision}` counts each
+  record.
+
+**Why.** [Gate decision 2](../../docs/agents/invariant-agents.md#gate-decisions)
+gives an arbiter the first say on a weakened reliability or protocol
+invariant, and leaves a row to Joe when its class is not clear. Observe mode
+shows what the arbiter would decide before it gets any authority: the check
+is posted before the service asks it (`TestArbiterLeavesTheVerdictUnchanged`,
+`TestArbiterDoesNotDelayTheCheckOrHoldAReviewSlot`), and the human gate
+still holds every weakened row. The prompt holds merge-base text only
+because "What the agent sees" in `REVIEW.md` names no exception for the
+arbiter (`TestArbiterPromptHoldsNoHeadText`). The notice, the veto window
+and the overturn threshold are proposals in the contract for Joe to set on
+HOME-1445
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+
 The connector checks for holds before enqueue. Other authors can request
 auto-merge on their own PRs. The reviewer checks the queued head again
 when reporting on the merge group. If the head loses its passing verdict,
@@ -1157,6 +1257,7 @@ state remain in factory-db for inspection.
 | Give each Discord server its own persistent Hermes agent with server-locked memory ([design](discord/server-agents.md)). | [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905) | designed |
 | Isolate fork PRs. Agents preview pages locally (HOME-877), so no public preview host is planned. | [#7923](https://github.com/jomcgi-org/homelab/issues/7923) | designed |
 | Enforce the spec fidelity gate after it observed 10 PRs. | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | observe mode |
+| Give the arbiter's answer an effect after Joe sets the notice, veto window and overturn threshold. | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | observe mode, off by default |
 
 ### Discord operator session
 

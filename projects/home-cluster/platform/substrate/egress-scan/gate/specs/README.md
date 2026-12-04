@@ -66,9 +66,16 @@ Go symbol, and `pool_sweep_lint_test` checks that the symbols exist.
 
 | ID | Assumption | Code |
 | --- | --- | --- |
-| A1 | Only this pod creates children with its prefix, and it never uses a name again. | `pool.newName` |
+| A1 | Only this pod creates children with its prefix, and it never uses a name again. | `pool.newName`, `config.prefix` |
 | A2 | A child is in a tracked set before its `Create` call: `creating` on the pool path, `served` on path A. | `pool.replenish`, `pool.fallbackChild` |
-| G1 | `SweepGrace` is longer than the age of a `List` response at its sweep, plus the time path A takes from its handout to its `Create`. The defaults give 60 s against 10 s (`--api-call-timeout`) plus 5 s (`--max-deadline`). `config.validate` does not check it. | `parseConfig` |
+| G1 | `SweepGrace` is longer than the age of a `List` response at its sweep, plus the time path A takes from its handout to its `Create`. The defaults give 60 s against 10 s (`--api-call-timeout`) plus 5 s (`--max-deadline`). `config.validate` does not check it. | `parseConfig`, `config.validate` |
+
+## Code anchors
+
+[`tla-manifest.lock.json`](tla-manifest.lock.json) holds the hashes of the
+symbols that [`tla-manifest.toml`](tla-manifest.toml) anchors, and
+`pool_sweep_drift_test` prints each anchor that changed
+([procedure](../../../../../../../projects/factory/connector/specs/README.md#code-anchors)).
 
 ## Not modelled
 

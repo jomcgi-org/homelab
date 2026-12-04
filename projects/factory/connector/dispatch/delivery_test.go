@@ -814,6 +814,38 @@ func TestStoppedCreateAppearsAfterTimeout(t *testing.T) {
 	checkPending(false)
 }
 
+// TestRefusedSendMetric: an open run's attempt whose every call kagent
+// refused shows its first call time; a closed run shows nothing.
+func TestRefusedSendMetric(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	refused := func() float64 {
+		t.Helper()
+		if err := v.e.RefreshDispatchMetrics(v.ctx, v.snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return testutil.ToFloat64(v.snapshot.OldestRefusedSend)
+	}
+	if got := refused(); got != 0 {
+		t.Fatalf("oldest refused send = %v with an accepted send, want 0", got)
+	}
+	first := time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC)
+	if _, err := v.st.DB.Exec(`UPDATE delivery_attempt SET state = 'sending', execution_possible = false,
+		issues = 3, first_sent_at = $1, task_id = NULL WHERE run_id = 1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(); got != float64(first.Unix()) {
+		t.Fatalf("oldest refused send = %v, want %v", got, float64(first.Unix()))
+	}
+	if _, err := v.st.DB.Exec(`UPDATE run SET state = 'closed' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(); got != 0 {
+		t.Fatalf("oldest refused send = %v for a closed run, want 0", got)
+	}
+}
+
 func TestUnresolvedPRCreateMetrics(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
@@ -2674,6 +2706,82 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	}
 	if w := v.work(101); w.State != store.WorkReview {
 		t.Fatalf("work item = %s, want review", w.State)
+	}
+}
+
+// TestIdleRoundRetriesOnceInANewSession covers the 2026-12-03 push-guard
+// incident: a round that pushed nothing repeats once in a new session,
+// without a round from the budget, and an idle retry parks the PR.
+func TestIdleRoundRetriesOnceInANewSession(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	session := v.work(101).SessionID
+	v.gh.green("sha-1")
+	v.poll()
+	if idle := v.idleComments(); len(idle) != 0 {
+		t.Fatalf("idle-round comments = %q, want a retry first", idle)
+	}
+	if n := len(v.rounds()); n != 2 {
+		t.Fatalf("rounds = %d, want the first round and its retry", n)
+	}
+	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkActive {
+		t.Fatalf("work item = %+v, want one review round and an active retry", w)
+	}
+	sends := v.kg.Sends()
+	last := sends[len(sends)-1]
+	if last.msg.ContextID == session {
+		t.Fatalf("the retry went to the idle round's session %s", session)
+	}
+	text := last.msg.Parts[0].Text
+	for _, want := range []string{"Retry:", "git ls-remote origin refs/heads/factory/HL-7", "Fix it."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("retry prompt lacks %q: %s", want, text)
+		}
+	}
+	var said bool
+	for _, c := range v.its.Comments() {
+		said = said || strings.Contains(c.body, "repeats that round once in a new kagent session")
+	}
+	if !said {
+		t.Fatal("the retry was not reported on the issue")
+	}
+
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	v.poll()
+	idle := v.idleComments()
+	if len(idle) != 1 || !strings.Contains(idle[0], "Review round 1 of 2 for HL-7") {
+		t.Fatalf("idle-round comments = %q, want one after the idle retry", idle)
+	}
+	if n := len(v.rounds()); n != 2 {
+		t.Fatalf("rounds = %d, want no second retry on the same head", n)
+	}
+	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkReview {
+		t.Fatalf("work item = %+v, want it parked in review", w)
+	}
+}
+
+// An activation follow-up can correctly push nothing, so its idle round
+// parks without a retry.
+func TestIdleRoundOfAnActivationFollowupIsNotRetried(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	if _, err := v.st.DB.Exec(`INSERT INTO activation_followup (work_item_id, issue_id, issue_key) VALUES ($1, 101, 'HL-7')`,
+		v.work(101).ID); err != nil {
+		t.Fatal(err)
+	}
+	v.gh.green("sha-1")
+	v.poll()
+	v.poll()
+	if idle := v.idleComments(); len(idle) != 1 {
+		t.Fatalf("idle-round comments = %q, want one", idle)
+	}
+	if n := len(v.rounds()); n != 1 {
+		t.Fatalf("rounds = %d, want no retry", n)
 	}
 }
 

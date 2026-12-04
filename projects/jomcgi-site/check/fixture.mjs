@@ -63,8 +63,8 @@ export function respond(
   preview = true,
 ) {
   res.writeHead(status, {
-    ...headersFor(res.req.url, preview),
     "content-type": type,
+    ...headersFor(res.req.url, preview),
     ...extra,
   });
   res.end(body);

@@ -61,6 +61,9 @@ bucket hikes without the writer lock: a manifest names an immutable payload. */}
 {{- $egress = list (dict "peer" "met-no" "fqdn" "api.met.no" "port" 443) }}
 {{- end }}
 {{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "schedule" $schedule "args" (list $mode) "env" $env "resources" $resources "network" (dict "egress" $egress) }}
+{{- if eq $mode "catalogue" }}
+{{- $_ := set $workload "activeDeadlineSeconds" $.Values.catalogueDeadlineSeconds }}
+{{- end }}
 {{- $_ := set $writers (printf "hikes-%s" $mode) (include "factory-library.cronjob" (dict "root" $ "name" (printf "hikes-%s" $mode) "workload" $workload)) }}
 {{- end }}
 {{- if not .Values.suspendWriters }}
@@ -73,7 +76,7 @@ succeeds. */}}
 {{- if ne $site.scheme "https" }}{{- fail "hikes: seed.url must be an https URL" }}{{- end }}
 {{- $egress := list $walkhighlands (dict "peer" "jomcgi-site" "fqdn" $site.host "port" 443) }}
 {{- if $hills }}{{- $egress = append $egress $dobih }}{{- end }}
-{{- $workload := dict "kind" "Job" "hook" "Sync" "hookWave" 0 "backoffLimit" 0 "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "args" (list "bootstrap") "env" (concat $garage $hills (list (dict "name" "SEED_URL" "value" .Values.seed.url))) "resources" $resources "network" (dict "egress" $egress) }}
+{{- $workload := dict "kind" "Job" "hook" "Sync" "activeDeadlineSeconds" .Values.catalogueDeadlineSeconds "hookWave" 0 "backoffLimit" 0 "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "args" (list "bootstrap") "env" (concat $garage $hills (list (dict "name" "SEED_URL" "value" .Values.seed.url))) "resources" $resources "network" (dict "egress" $egress) }}
 {{- $_ := set $writers "hikes-bootstrap" (include "factory-library.job" (dict "root" $ "name" "hikes-bootstrap" "workload" $workload)) }}
 {{- end }}
 {{- range $name, $render := $writers }}

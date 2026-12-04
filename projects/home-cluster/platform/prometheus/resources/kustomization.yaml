@@ -34,6 +34,7 @@ configMapGenerator:
       - rules/codex.yml
       - rules/egress-scan.yml
       - rules/factory-connector.yml
+      - rules/factory-delivery.yml
       - rules/factory-dispatch.yml
       - rules/factory-health.yml
       - rules/factory-semgrep-sync.yml

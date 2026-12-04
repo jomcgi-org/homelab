@@ -86,6 +86,9 @@ type ReviewPolicy struct {
 	// on a critical or high finding closes the PR and starts the work again
 	// in a fresh session. Past the bound, the PR closes and delivery stops.
 	MaxRecuts int
+	// IdleRetry repeats, once per PR head, a round that closed without a
+	// new commit, in a new session and without a round from the budget.
+	IdleRetry bool
 	// DoneColumn names the itsaplan column a merged issue moves to; empty
 	// picks the project's first completed column.
 	DoneColumn string
@@ -1088,13 +1091,13 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Mergeable == "CONFLICTING" {
 		// A head already sent back never enters the queue, even with green
 		// checks. An idle rebase need not wait for checks that cannot merge.
-		return e.idleRound(ctx, wi, b, pr, d)
+		return e.idleRound(ctx, wi, b, pr, d, checks)
 	}
 	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
 		if !settled(&b.Review, d.HeadSHA, checks, statuses) {
 			return nil // CI or review is still running on this head
 		}
-		return e.idleRound(ctx, wi, b, pr, d)
+		return e.idleRound(ctx, wi, b, pr, d, checks)
 	}
 	if wait {
 		return nil
@@ -1699,19 +1702,27 @@ func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 	return round, err
 }
 
-// idleRound reports, once per round, a review round that closed with the PR
-// still at the head it was asked to change, once every check on that head has
-// finished and the gate is still closed, or the head still conflicts. The
-// agent pushed nothing and no current event starts another round. Without
-// this the PR waits silently (HOME-15 and HOME-18 on 2026-11-14). Independently
-// new feedback can still act, and a new commit restarts CI and review. The
-// comment posts at most once.
-func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+// idleRound acts on a review round that closed with the PR still at the
+// head it was asked to change, once every check on that head has finished
+// and the gate is still closed, or the head still conflicts. The agent
+// pushed nothing, and no current event starts another round because the
+// round consumed its events. The first time on a head, retryIdleRound
+// repeats the round. Otherwise the PR parks, and a comment reports it once
+// per round; without it the PR waits silently (HOME-15 and HOME-18 on
+// 2026-11-14). Independently new feedback can still act, and a new commit
+// restarts CI and review.
+func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun) error {
 	if wi.State != store.WorkReview {
 		return nil
 	}
 	last, err := e.st.LastRound(ctx, wi.ID)
 	if err != nil || last == nil || last.State != store.RunClosed || last.HeadSHA == "" || last.HeadSHA != d.HeadSHA {
+		return err
+	}
+	if retried, err := e.retryIdleRound(ctx, wi, b, pr, d, checks, last); err != nil || retried {
+		if errors.Is(err, store.ErrNotReview) {
+			return nil // delivery moved on meanwhile
+		}
 		return err
 	}
 	kind, count, bound := "Review", wi.ReviewRounds, b.Review.roundCap(wi)
@@ -1759,6 +1770,80 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	e.log.WarnContext(ctx, "revision round ended without a new commit", "work_item", wi.ID, "run", last.RunID,
 		"kind", last.Trigger, "pr", pr.Number, "head", d.HeadSHA)
 	return nil
+}
+
+// retryIdleRound starts the one retry of an idle round on this PR head. On
+// 2026-12-03 a push guard refused coder pushes for 12 hours, the coders
+// reported success, and 83 PRs parked after one idle round each. The retry
+// repeats the round's prompt in a new session, says that the last round
+// pushed nothing, and asks the coder to confirm its push. It spends no round
+// from the budget. An activation follow-up observes live state and can
+// correctly push nothing, and a held PR waits for a person, so neither
+// retries. The outbox key makes the retry once per head: an idle retry parks
+// the PR.
+func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest,
+	d *github.PullRequestDetail, checks []github.CheckRun, last *store.Round,
+) (bool, error) {
+	p := &b.Review
+	if !p.IdleRetry || p.held(d.Labels) != "" || reviewerHumanHold(p, d.HeadSHA, checks) {
+		return false, nil
+	}
+	if followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID); err != nil || followup {
+		return false, err
+	}
+	key := fmt.Sprintf("comment/round-retry/%d/%d/%s", wi.ID, pr.ID, d.HeadSHA)
+	if done, err := e.st.OutboxKeyExists(ctx, key); err != nil || done {
+		return false, err
+	}
+	prev, err := e.st.GetRun(ctx, last.RunID)
+	if err != nil || prev.Prompt == "" {
+		return false, err
+	}
+	reason, err := e.issueStopped(ctx, wi, b)
+	if err != nil {
+		return false, err
+	}
+	if reason != "" {
+		return false, e.stopWork(ctx, wi, reason)
+	}
+	kind := "Review"
+	switch last.Trigger {
+	case "rebase":
+		kind = "Rebase"
+	case "split":
+		kind = "Split"
+	}
+	prompt := idleRetryPrompt(wi, d.HeadSHA) + prev.Prompt
+	var round *store.Run
+	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
+		posted, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, key, 0, "",
+			commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
+				"%s round for %s pushed no commit: PR #%d (%s) is still at %s. "+
+					"The factory repeats that round once in a new kagent session, without a round from the budget, "+
+					"and asks the coder to confirm that its push reached %s.",
+				kind, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), wi.Branch)})
+		if err != nil || !posted {
+			return err
+		}
+		round, err = e.st.StartIdleRetry(ctx, tx, wi, prompt, d.HeadSHA, last.Trigger)
+		return err
+	})
+	if err != nil || round == nil {
+		return false, err
+	}
+	e.m.IdleRetries.Inc()
+	e.log.WarnContext(ctx, "retrying a round that ended without a new commit", "work_item", wi.ID, "run", round.ID,
+		"idle_run", last.RunID, "kind", last.Trigger, "pr", pr.Number, "head", d.HeadSHA)
+	return true, e.stepLocked(ctx, round.ID)
+}
+
+// idleRetryPrompt opens the prompt of a repeated idle round.
+func idleRetryPrompt(wi *store.WorkItem, head string) string {
+	return fmt.Sprintf("Retry: the previous round on %s ended, but %s is still at %s, so no commit from it reached the branch. "+
+		"This is a new session. Do the work below, commit, and push to %s. Then confirm the push: "+
+		"`git ls-remote origin refs/heads/%s` must show your new commit. If the push fails, report the error. "+
+		"Do not report success without a pushed commit.\n\n",
+		wi.IssueKey, wi.Branch, head, wi.Branch, wi.Branch)
 }
 
 // settled reports that every required check and the reviewer check has a

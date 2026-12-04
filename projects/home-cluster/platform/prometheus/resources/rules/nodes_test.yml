@@ -252,9 +252,40 @@ tests:
               action: "Inspect ATE disk usage on the affected node."
               graph: 'node:ate_filesystem_usage:ratio{node="fixture-a"}'
               threshold: "0.85"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/nodes/cap-ate.sh"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#atefilesystemfilling-and-atefilesystemcritical"
       - eval_time: 2m
         alertname: AteFilesystemFilling
+        exp_alerts: []
+
+  # fixture-a is 96% full for 15 min, then 80%. fixture-b stays at 95%,
+  # which is not above the threshold. The critical alert fires after 10 min.
+  - interval: 1m
+    input_series:
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
+        values: "96x15 80x5"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
+        values: "4x15 20x5"
+      - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
+        values: "95x20"
+      - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
+        values: "5x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AteFilesystemCritical
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: AteFilesystemCritical
+        exp_alerts:
+          - exp_labels: {node: fixture-a, mount: /var/lib/ate, severity: critical}
+            exp_annotations:
+              summary: "fixture-a /var/lib/ate is 96% full (threshold 95%)"
+              action: "Grow the node's ATE image with cap-ate.sh and check the size of snapshots/."
+              graph: 'node:ate_filesystem_usage:ratio{node="fixture-a"}'
+              threshold: "0.95"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#atefilesystemfilling-and-atefilesystemcritical"
+              description: 'Actor suspends fail when the image is full, and their sessions stay locked. Runbook: projects/home-cluster/README.md, "Alerts".'
+      - eval_time: 17m
+        alertname: AteFilesystemCritical
         exp_alerts: []
 
   # garage-1 returns 6 S3 5xx a minute (0.1/s) for 20 min, then recovers.

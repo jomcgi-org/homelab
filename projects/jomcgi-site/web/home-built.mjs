@@ -93,6 +93,17 @@ export function checkHome(dist) {
   assert.equal(all("canvas").length, 1);
   assert.equal(all("[style]").length, 0);
   assert.equal(find('a[href*="notes"]'), null);
+  const lines = read(".well-known/security.txt").toString().split("\n");
+  assert.match(lines[1], /^Expires: (\S+)$/);
+  const days = (Date.parse(lines[1].slice(9)) - Date.now()) / 86_400_000;
+  assert.ok(days >= 150 && days <= 200, "security.txt expiry");
+  assert.deepEqual(lines, [
+    "Contact: mailto:joe@jomcgi.dev",
+    lines[1],
+    "Preferred-Languages: en",
+    "Canonical: https://jomcgi.dev/.well-known/security.txt",
+    "",
+  ]);
   for (const [file, expected] of Object.entries({
     "robots.txt": robots(),
     "llms.txt": llms(posts),

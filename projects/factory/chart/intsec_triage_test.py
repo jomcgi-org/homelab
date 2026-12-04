@@ -194,6 +194,7 @@ def test_the_job_runs_every_15_minutes_with_its_two_itsaplan_keys():
     assert container["args"] == ["intsec-triage"]
     secrets = sorted(v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v)
     assert secrets == [
+        "factory-dependabot-triage-token",
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
         "factory-semgrep-sync",
@@ -209,7 +210,10 @@ def test_the_job_runs_every_15_minutes_with_its_two_itsaplan_keys():
     # semgrep.dev, and the api and the controller admit it.
     cnp = _one(docs, "CiliumNetworkPolicy", _JOB, "factory")["spec"]
     assert cnp["egress"][2] == {
-        "toFQDNs": [{"matchName": "semgrep.dev"}],
+        "toFQDNs": [
+            {"matchName": "semgrep.dev"},
+            {"matchName": "api.github.com"},
+        ],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
     assert len(cnp["egress"]) == 3 and "ingress" not in cnp
@@ -315,3 +319,60 @@ def test_workers_ai_opt_in_reaches_the_triage_agent_through_the_audits_policy():
     for d in docs:
         if d["metadata"].get("namespace") == _NS:
             assert "semgrep" not in json.dumps(d).lower(), d["metadata"]["name"]
+
+
+def _pod(docs):
+    cron = _one(docs, "CronJob", _JOB, "factory")
+    return cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+
+
+def test_the_dependabot_flag_mounts_a_write_token_in_the_job_pod_only():
+    # The deploy values turn it on; with it off, nothing renders.
+    docs = _render("intsecTriage.dependabot.enabled=false")
+    pod = _pod(docs)
+    assert "dependabot" not in {v["name"] for v in pod["volumes"]}
+    assert not [
+        d for d in docs if d["metadata"]["name"].startswith("factory-dependabot-triage")
+    ]
+
+    docs = _render()
+    pod = _pod(docs)
+    (container,) = pod["containers"]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert env["DEPENDABOT_TOKEN_FILE"] == "/var/run/secrets/dependabot/token"
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "dependabot"]
+    assert volume["secret"] == {
+        "secretName": "factory-dependabot-triage-token",
+        "optional": True,
+        "items": [{"key": "token", "path": "token"}],
+    }
+    # The same App's key, with write, on homelab only.
+    roots = "factory-credentials"
+    generator = _one(docs, "GithubAccessToken", "factory-dependabot-triage", roots)
+    assert generator["spec"]["repositories"] == ["homelab"]
+    assert generator["spec"]["permissions"] == {"vulnerability_alerts": "write"}
+    assert generator["spec"]["auth"]["privateKey"]["secretRef"] == {
+        "name": "factory-dependabot-sync",
+        "key": "private-key",
+    }
+    sync = _one(docs, "GithubAccessToken", "factory-dependabot-sync", roots)
+    assert sync["spec"]["permissions"] == {"vulnerability_alerts": "read"}
+    reader = _one(docs, "Role", "factory-dependabot-triage-reader", roots)
+    assert reader["rules"][0]["resourceNames"] == ["factory-dependabot-triage-token"]
+    # No other workload mounts or reads the write token.
+    for d in docs:
+        workload = d["kind"] in ("CronJob", "Deployment", "StatefulSet", "Job")
+        if workload and d["metadata"]["name"] != _JOB:
+            assert "factory-dependabot-triage-token" not in json.dumps(d)
+    policy = _one(docs, "CiliumNetworkPolicy", _JOB, "factory")
+    fqdns = [
+        n["matchName"] for r in policy["spec"]["egress"] for n in r.get("toFQDNs", [])
+    ]
+    assert fqdns == ["semgrep.dev", "api.github.com"]
+
+
+def test_the_dependabot_flag_needs_the_sync_app():
+    _fails(
+        "semgrepSync.dependabot.enabled=false",
+        match="intsecTriage.dependabot needs semgrepSync.dependabot",
+    )

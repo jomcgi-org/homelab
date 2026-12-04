@@ -199,3 +199,70 @@ tests:
       - eval_time: 310m
         alertname: KagentSuspendTimedOut
         exp_alerts: *timeout_2
+
+  # Two claims stay for 30 min, then end. A third claim ends after 3 min,
+  # as a usual suspend does. The exporter's empty row (0) is always there.
+  # The alert fires 15 min after the two claims start, with one alert for
+  # both, and ends when they end.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="", executor=""}'
+        values: "0x40"
+      - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="s1", executor="e1"}'
+        values: "1x30 stale"
+      - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="s2", executor="e2"}'
+        values: "1x30 stale"
+      - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="s3", executor="e3"}'
+        values: "_x5 1x3 stale"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: KagentSessionsWedged
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: KagentSessionsWedged
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: KagentSessionsWedged
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              action: "Revert each wedged session with the suspend-timeout runbook."
+              graph: 'count(max by (session, executor) (cnpg_quiescence_pending{job="cnpg",namespace="kagent-pg"} == 1))'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+              summary: "2 kagent sessions have held a quiescence claim for over 15 min (threshold 0)"
+              description: 'A wedged session refuses every send. After a crashed suspend, RevertSession alone clears the claim. A SUSPENDING Actor also needs its worker pod deleted. Runbook: projects/home-cluster/README.md, "KagentSuspendTimedOut".'
+      - eval_time: 35m
+        alertname: KagentSessionsWedged
+        exp_alerts: []
+
+  # Three suspends fail at 31 min. Failed resumes and good suspends do not
+  # count. The alert ends 15 min after the failures.
+  - interval: 1m
+    input_series:
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server", pod="ate-api-server-a", ate_actor_operation_name="suspend", error_type="crashed"}'
+        values: "0x30 3x40"
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server", pod="ate-api-server-a", ate_actor_operation_name="suspend", error_type=""}'
+        values: "0+5x70"
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server", pod="ate-api-server-a", ate_actor_operation_name="resume", error_type="crashed"}'
+        values: "0+1x70"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AteActorSuspendFailed
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: AteActorSuspendFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              action: "Read the ate-api-server log for the failed suspends, then check for wedged sessions."
+              graph: 'sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="suspend",error_type!=""}[15m]))'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+              summary: "3 Actor suspends failed in the last 15 min (threshold 0)"
+              description: 'Each failed suspend can leave its session locked. KagentSessionsWedged fires if the claim persists. Runbook: projects/home-cluster/README.md, "KagentSuspendTimedOut".'
+      - eval_time: 50m
+        alertname: AteActorSuspendFailed
+        exp_alerts: []

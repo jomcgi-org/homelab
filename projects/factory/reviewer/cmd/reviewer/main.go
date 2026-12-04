@@ -238,6 +238,17 @@ func run(log *slog.Logger) error {
 	if s := cfg.Semgrep; s != nil {
 		semgrep = &review.Semgrep{APIKey: os.Getenv("SEMGREP_API_KEY"), AppID: s.AppID, CheckName: s.CheckName, Wait: time.Duration(s.Wait)}
 	}
+	var arbiter *review.Arbiter
+	if a := cfg.Arbiter; a != nil && a.Enabled {
+		// Observe mode (HOME-1445): the answer is recorded and changes no
+		// verdict. The veto settings are proposals that nothing enforces yet.
+		arbiter = &review.Arbiter{
+			Agent: kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, Timeout: time.Duration(a.Timeout),
+			ProposerLogins: a.ProposerLogins, ProposerBranchPrefixes: a.ProposerBranchPrefixes, ProposerIssueAuthors: a.ProposerIssueAuthors,
+		}
+		log.Info("arbiter enabled in observe mode", "agent", a.KagentNamespace+"/"+a.KagentAgent, "timeout", time.Duration(a.Timeout).String(),
+			"veto_window", time.Duration(a.VetoWindow).String(), "overturn_threshold", a.OverturnThreshold, "overturn_window", a.OverturnWindow)
+	}
 	runs := &github.BrokerRuns{URL: cfg.BrokerURL, Bearer: fileToken(cfg.BrokerTokenFile)}
 	eng := review.New(review.Config{
 		Runs:               runs,
@@ -263,6 +274,8 @@ func run(log *slog.Logger) error {
 		GoalAudit:          audit,
 		GoalTasks:          audit,
 		GoalSessions:       sessions,
+		Arbiter:            arbiter,
+		ArbiterAudit:       audit,
 	}, gh, a2a, m, log)
 	if cfg.GoalReasonsAddr != "" {
 		// Apart from /metrics: the network policy admits only the connector.
@@ -361,6 +374,7 @@ func keepETags(ctx context.Context, snap *review.ETagSnapshot, etags *github.ETa
 
 // goalAuditStore is every goal audit store's surface the reviewer uses.
 type goalAuditStore interface {
+	review.ArbiterAudit
 	review.GoalAudit
 	review.GoalHistory
 	review.GoalTasks

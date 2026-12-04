@@ -59,8 +59,11 @@ func verdict(t *testing.T, c *fakeCheck) string {
 	}
 	notes, _ := json.Marshal(c.Annotations)
 	comment := recordedComment(c.Text)
-	if i := strings.Index(comment, "\n\n<details>\n<summary>Spec fidelity"); i >= 0 {
-		comment = comment[:i] + comment[i+strings.Index(comment[i:], "</details>\n")+len("</details>\n"):]
+	// The observe-mode blocks are the one allowed difference.
+	for _, block := range []string{"Spec fidelity", "Arbiter"} {
+		if i := strings.Index(comment, "\n\n<details>\n<summary>"+block+" · observe only"); i >= 0 {
+			comment = comment[:i] + comment[i+strings.Index(comment[i:], "</details>\n")+len("</details>\n"):]
+		}
 	}
 	return strings.Join([]string{c.Conclusion, c.Title, c.Summary, string(notes), string(state), strings.TrimSpace(comment)}, "\n---\n")
 }

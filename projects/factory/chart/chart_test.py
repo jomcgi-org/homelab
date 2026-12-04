@@ -23,6 +23,13 @@ _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
 )
+_SUBSTRATE_EGRESS_CONFIG = Path(
+    os.environ.get(
+        "SUBSTRATE_EGRESS_CONFIG",
+        _CHART_DIR.parents[2]
+        / "projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml",
+    )
+)
 _SUBSTRATE_NETWORK_POLICY = Path(
     os.environ.get(
         "SUBSTRATE_NETWORK_POLICY",
@@ -84,6 +91,8 @@ def _render(
             "intsecAudit.enabled=false",
             "--set",
             "intsecTriage.enabled=false",
+            "--set",
+            "fable.enabled=false",
             "--set",
             "discord.serverAgents.homelab.enabled=false",
             "--set",
@@ -776,6 +785,8 @@ def test_claude_token_is_mounted_only_in_broker() -> None:
             "actor/discord-explorer/session-*": ["claude-opus-5-5"],
             # The deploy values' weekly INTSEC audit entry (HOME-235).
             "actor/factory-intsec/session-*": ["claude-mythos-5-2"],
+            # The deploy values' weekly Fable job entry (HOME-1442).
+            "actor/factory-fable/session-*": ["claude-fable-5-2"],
         },
     }
     for d in docs:
@@ -1076,7 +1087,9 @@ def test_binding_relays_through_the_broker_with_an_actor_jwt() -> None:
 
 
 def test_binding_workspace_holds_only_placeholders() -> None:
-    docs = _render()
+    # The guarded origin's placeholders are reviewer_test.py's
+    # test_a_mandoline_coding_binding_requires_guarded_push.
+    docs = _render(["repositories[0].guardedPush=false"])
     ns = "factory-r-homelab"
     env = {
         e["name"]: e["value"] for e in _in(docs, "Harness", ns, "codex")["spec"]["env"]
@@ -1115,6 +1128,16 @@ def test_egress_gateway_admits_every_rendered_egress_origin() -> None:
         if {"port": "443", "protocol": "TCP"}
         in [p for t in rule.get("toPorts", []) for p in t["ports"]]
         for fqdn in rule.get("toFQDNs", [])
+    }
+    # In-cluster origins, such as the push receiver, take a gateway route
+    # with the same hostname instead of an FQDN rule.
+    config = yaml.safe_load(_SUBSTRATE_EGRESS_CONFIG.read_text())
+    allowed |= {
+        host
+        for bind in config.get("binds", [])
+        for listener in bind.get("listeners", [])
+        for route in listener.get("routes", [])
+        for host in route.get("hostnames", [])
     }
     origins = {
         dest["origin"]
@@ -4254,3 +4277,75 @@ def test_homelab_only_route_binds_recall_to_gateway_secret() -> None:
         if doc["kind"] == "RemoteMCPServer"
         and doc["metadata"]["name"] == "discord-memory"
     )
+
+
+# Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md): agent
+# runtime pods never run on the operator workstation node, whose disk also
+# serves etcd.
+_AGENT_AFFINITY = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    }
+                ]
+            }
+        ]
+    }
+}
+
+
+def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
+    docs = _render_deploy()
+    pools = [d for d in docs if d["kind"] == "WorkerPool"]
+    names = {(p["metadata"]["namespace"], p["metadata"]["name"]) for p in pools}
+    # The coder, reviewer and planner bindings, Bosun and INTSEC at least.
+    assert {
+        ("factory-r-homelab", "homelab-codex"),
+        ("factory-r-homelab-review", "homelab-reviewer"),
+        ("factory-r-homelab-planner", "homelab-planner"),
+        ("factory-discord-agent", "bosun"),
+        ("factory-intsec", "intsec-audit"),
+        ("factory-intsec", "intsec-triage"),
+    } <= names
+    for pool in pools:
+        name = pool["metadata"]["name"]
+        assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_AFFINITY, name
+
+
+def test_the_agent_browser_runs_only_on_agent_nodes() -> None:
+    browser = _one(_render_deploy(), "Deployment", "browser-mcp")
+    pod = browser["spec"]["template"]["spec"]
+    assert pod["affinity"] == {"nodeAffinity": _AGENT_AFFINITY}
+
+
+def test_the_agent_node_label_is_one_setting() -> None:
+    docs = _render_deploy(
+        [
+            "workers.agentNodeLabel.key=example.com/pool",
+            "workers.agentNodeLabel.value=a",
+        ]
+    )
+    for pool in (d for d in docs if d["kind"] == "WorkerPool"):
+        terms = pool["spec"]["template"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+        assert terms == [
+            {
+                "matchExpressions": [
+                    {"key": "example.com/pool", "operator": "In", "values": ["a"]}
+                ]
+            }
+        ]
+    docs = _render_deploy(["workers.agentNodeLabel=null"])
+    assert not any(
+        "nodeAffinity" in d["spec"]["template"]
+        for d in docs
+        if d["kind"] == "WorkerPool"
+    )
+    browser = _one(docs, "Deployment", "browser-mcp")
+    assert "affinity" not in browser["spec"]["template"]["spec"]

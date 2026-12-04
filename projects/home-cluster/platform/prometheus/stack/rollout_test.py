@@ -127,6 +127,11 @@ def assert_inhibitions_and_quota_route(config):
             "target_matchers": ['alertname="NodeDiskFilling"'],
             "equal": ["node"],
         },
+        {
+            "source_matchers": ['alertname="AteFilesystemCritical"'],
+            "target_matchers": ['alertname="AteFilesystemFilling"'],
+            "equal": ["node", "mount"],
+        },
     ]
     # A grant out of quota sends once per notification log retention, not
     # every 12 h.
