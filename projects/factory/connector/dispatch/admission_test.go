@@ -697,7 +697,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	v := newEnv(t)
 	v.e.Release()
 	v.cfg.AdmissionBudget = 20 * time.Millisecond
-	v.cfg.AdmissionReadTimeout = time.Minute
+	v.cfg.AdmissionReadTimeout = 2 * time.Second
 	v.e = v.engine("long-graph-with-heartbeats")
 	v.its.add(1, "coder", 101, "HL-1", "Do it.")
 	for id := int64(102); id <= 104; id++ {
@@ -718,6 +718,10 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		if deadline.After(time.Now().Add(v.cfg.AdmissionReadTimeout)) {
 			return errors.New("dependency read deadline exceeds the request timeout")
 		}
+		// Model 800 ms of service for each dependency. Three
+		// successful reads must span more than a single request timeout.
+		ready := time.NewTimer(800 * time.Millisecond)
+		defer ready.Stop()
 		reads <- readDeadline{id, deadline}
 		if id == 102 {
 			select {
@@ -726,12 +730,19 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 				return ctx.Err()
 			}
 		}
-		return nil
+		select {
+		case <-ready.C:
+			return ctx.Err()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	var firstDeadline time.Time
 	earliest := time.Now().Add(v.cfg.AdmissionReadTimeout)
 	v.tick(v.e)
 	select {
 	case first := <-reads:
+		firstDeadline = first.deadline
 		if first.id != 102 || first.deadline.Before(earliest) {
 			t.Fatalf("first read deadline = %+v", first)
 		}
@@ -750,6 +761,9 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	unblock()
 	if err := v.e.FinishAdmission(); err != nil {
 		t.Fatal(err)
+	}
+	if !time.Now().After(firstDeadline) {
+		t.Fatal("traversal completed within the first read timeout")
 	}
 	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
 		t.Fatal("a successful traversal with fresh request deadlines never dispatched")
