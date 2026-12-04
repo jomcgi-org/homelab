@@ -664,8 +664,7 @@ test("the factory-data rule caches the bucket's JSON by its own Cache-Control", 
 });
 
 test("Scotland GETs respect the origin's edge and browser cache policy", () => {
-  const rule = RULES.stagedRules.find((r) => r.description === "Scotland API");
-  assert.ok(!RULES.rules.some((r) => r.expression === rule.expression));
+  const rule = RULES.rules.find((r) => r.description === "Scotland API");
   assert.ok(rule);
   assert.equal(rule.enabled, true);
   assert.equal(rule.action, "set_cache_settings");
@@ -681,16 +680,50 @@ test("Scotland GETs respect the origin's edge and browser cache policy", () => {
 });
 
 test("rollback removes the staged Scotland rule even alongside a dashboard rule", async () => {
-  const other = [...RULES.rules, DASHBOARD_RULE];
+  const staged = RULES.rules.filter((r) => r.description === "Scotland API");
+  const rollback = {
+    ...RULES,
+    stagedRules: staged,
+    rules: RULES.rules.filter((r) => !staged.includes(r)),
+  };
+  const other = [...rollback.rules, DASHBOARD_RULE];
   const zone = fakeZone({
-    rules: [...other, { ...RULES.stagedRules[0], id: "scotland" }],
+    rules: [...other, { ...staged[0], id: "scotland" }],
   });
   await assert.rejects(
-    apply(zone.call, routesFile([]), RULES),
+    apply(zone.call, routesFile([]), rollback),
     /made in the dashboard/,
   );
   assert.deepEqual(zone.state.rules, other);
   assert.deepEqual(zone.state.writes, [
     "DELETE /zones/z1/rulesets/set/rules/scotland",
   ]);
+});
+
+test("the Job verifies warm-cache controls before any cache write", async () => {
+  const { ensureControls, phases } = await import("./scotland-controls.mjs");
+  const zone = fakeZone();
+  const installed = {};
+  const call = async (method, path, body) => {
+    if (method === "POST" && path.endsWith("/rulesets")) {
+      installed[body.phase] = structuredClone(body);
+      if (body.phase === "http_ratelimit")
+        installed[body.phase].rules[0].ratelimit.requests_to_origin = true;
+      return result({});
+    }
+    const phase = path.split("/").at(-2);
+    if (Object.hasOwn(phases, phase))
+      return installed[phase] ? result(installed[phase]) : { status: 404 };
+    return zone.call(method, path, body);
+  };
+  await assert.rejects(
+    apply(call, ROUTES, RULES, { beforeCache: ensureControls }),
+    /failed read-back in http_ratelimit/,
+  );
+  assert.deepEqual(zone.state.writes, []);
+  installed.http_ratelimit.rules[0].ratelimit.requests_to_origin = false;
+  await apply(call, ROUTES, RULES, { beforeCache: ensureControls });
+  assert.ok(
+    zone.state.rules.some((rule) => rule.description === "Scotland API"),
+  );
 });

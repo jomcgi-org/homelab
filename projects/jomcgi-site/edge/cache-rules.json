@@ -30,9 +30,7 @@
         }
       },
       "enabled": true
-    }
-  ],
-  "stagedRules": [
+    },
     {
       "description": "Scotland API",
       "expression": "(http.host eq \"scotland-mcp.jomcgi.dev\" and http.request.method eq \"GET\")",

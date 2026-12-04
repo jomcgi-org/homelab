@@ -154,7 +154,7 @@ export async function apply(
   call,
   routesFile,
   rulesFile,
-  { dryRun = false, serveRoutes = true } = {},
+  { dryRun = false, serveRoutes = true, beforeCache } = {},
 ) {
   if (routesFile.zone !== rulesFile.zone)
     throw new Error("routes and rules name different zones");
@@ -167,6 +167,7 @@ export async function apply(
   );
   if (zones.length !== 1) throw new Error(`zone ${routesFile.zone} not found`);
   const zone = zones[0].id;
+  if (beforeCache) await beforeCache(call, zone, dryRun);
   const { script } = routesFile;
   const patterns = serveRoutes ? routesFile.patterns : [];
 
