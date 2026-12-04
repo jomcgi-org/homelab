@@ -21,7 +21,7 @@ import yaml
 from projects.factory.chart.render_helper import render as render_chart
 
 _CHART = Path(__file__).resolve().parent
-_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
+_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART / "values-homelab.yaml"))
 _NS = "factory-arbiter"
 _FABLE_NS = "factory-fable"
 _MODEL = "claude-opus-5-5"

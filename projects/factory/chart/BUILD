@@ -7,6 +7,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude files
 # gazelle:python_library_naming_convention render_helper
 
+exports_files(
+    ["values-homelab.yaml"],
+    visibility = ["//projects/factory/deploy:__pkg__"],
+)
+
 py_library(
     name = "render_helper",
     srcs = ["render_helper.py"],
@@ -94,13 +99,13 @@ py_test(
         ":chart",
         ":chart.package",
         "//projects/factory/deploy:application.yaml",
-        "//projects/factory/deploy:deploy_values",
+        "//projects/factory/deploy:values.yaml",
         "@multitool//tools/helm",
     ],
     env = {
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
         "CHART_PACKAGE": "$(rootpath :chart.package)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:values.yaml)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [

@@ -19,7 +19,7 @@ from projects.factory.chart.render_helper import render as render_chart
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
-    os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
+    os.environ.get("DEPLOY_VALUES", _CHART_DIR / "values-homelab.yaml")
 )
 _APPLICATION = Path(
     os.environ.get("APPLICATION", _CHART_DIR.parent / "deploy" / "application.yaml")
@@ -1200,9 +1200,7 @@ def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
 
 
 def test_deploy_values_turn_dependabot_on():
-    deploy = yaml.safe_load(
-        (Path(__file__).parents[1] / "deploy" / "values.yaml").read_text()
-    )
+    deploy = yaml.safe_load((Path(__file__).parent / "values-homelab.yaml").read_text())
     dependabot = deploy["semgrepSync"]["dependabot"]
     assert dependabot["enabled"] is True
     assert dependabot["appId"].isdigit() and dependabot["installationId"].isdigit()

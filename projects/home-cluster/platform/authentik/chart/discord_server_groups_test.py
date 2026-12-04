@@ -16,7 +16,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 DEPLOY_VALUES = os.environ.get(
-    "DEPLOY_VALUES", ROOT / "projects/factory/deploy/values.yaml"
+    "DEPLOY_VALUES", ROOT / "projects/factory/chart/values-homelab.yaml"
 )
 EDGE_VALUES = os.environ.get(
     "EDGE_VALUES", ROOT / "projects/home-cluster/platform/edge/chart/values.yaml"

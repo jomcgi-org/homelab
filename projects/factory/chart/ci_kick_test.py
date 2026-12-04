@@ -14,7 +14,7 @@ import yaml
 from projects.factory.chart.render_helper import render as render_chart
 
 _CHART = Path(__file__).resolve().parent
-_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
+_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART / "values-homelab.yaml"))
 module = runpy.run_path(os.getenv("CI_KICK_SCRIPT", _CHART / "files/ci_kick.py"))
 
 REPO = "jomcgi-org/homelab"

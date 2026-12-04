@@ -19,7 +19,7 @@ from projects.factory.chart.render_helper import render as render_chart
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
-    os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
+    os.environ.get("DEPLOY_VALUES", _CHART_DIR / "values-homelab.yaml")
 )
 _NS = "factory"
 _SUBJECT = "system:serviceaccount:factory:factory-connector"
@@ -689,9 +689,9 @@ def test_bindings_derive_from_repositories() -> None:
         "quotaStall": "15m",
         "progressLease": "25m",
         "toolLease": "90m",
-        "reviewPoll": "10m",  # from deploy/values.yaml
-        "workerWait": "5m",  # from deploy/values.yaml
-        "forceDelete": "3m",  # from deploy/values.yaml
+        "reviewPoll": "10m",  # from values-homelab.yaml
+        "workerWait": "5m",  # from values-homelab.yaml
+        "forceDelete": "3m",  # from values-homelab.yaml
     }
     assert config["links"] == {
         "issue": "https://factory-plan.jomcgi.dev/issue/{issueId}",

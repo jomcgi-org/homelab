@@ -24,7 +24,7 @@ from projects.factory.chart.render_helper import render as render_chart
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
-    os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
+    os.environ.get("DEPLOY_VALUES", _CHART_DIR / "values-homelab.yaml")
 )
 _SUBSTRATE_EGRESS_CONFIG = Path(
     os.environ.get(

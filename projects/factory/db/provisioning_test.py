@@ -385,7 +385,9 @@ def test_managed_roles_and_databases_use_the_provisioned_logins():
 
 def test_history_sql_logins_cover_the_discord_servers():
     """One history_sql login per bridge.policy.guilds server, each only in the group."""
-    values = yaml.safe_load((ROOT / "../../factory/deploy/values.yaml").read_text())
+    values = yaml.safe_load(
+        (ROOT / "../../factory/chart/values-homelab.yaml").read_text()
+    )
     guilds = set(values["discord"]["bridge"]["policy"]["guilds"])
     prefix = "factory_discord_sql_"
     logins = {login for _, login, _, _ in LOGINS if login.startswith(prefix)}

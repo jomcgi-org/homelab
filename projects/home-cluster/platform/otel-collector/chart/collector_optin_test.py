@@ -645,7 +645,7 @@ def test_factory_worker_log_boundary():
             "--namespace",
             "kagent",
             "--values",
-            os.environ.get("DEPLOY_VALUES", str(factory / "deploy/values.yaml")),
+            os.environ.get("DEPLOY_VALUES", str(factory / "chart/values-homelab.yaml")),
             *_unstamped_tag_pins(chart),
         ],
         text=True,
