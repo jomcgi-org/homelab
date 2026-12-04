@@ -6,7 +6,9 @@
 ---
 manifest:
   modules_mapping:
+    annotated_doc: annotated_doc
     annotated_types: annotated_types
+    anyio: anyio
     attr: attrs
     attrs: attrs
     boto3: boto3
@@ -14,12 +16,26 @@ manifest:
     certifi: certifi
     colorama: colorama
     dateutil: python_dateutil
+    fastapi: fastapi
     google.protobuf: protobuf
     grpc: grpcio
+    idna: idna
     iniconfig: iniconfig
     jmespath: jmespath
     jsonschema: jsonschema
     jsonschema_specifications: jsonschema_specifications
+    opentelemetry.attributes: opentelemetry_api
+    opentelemetry.baggage: opentelemetry_api
+    opentelemetry.context: opentelemetry_api
+    opentelemetry.environment_variables: opentelemetry_api
+    opentelemetry.metrics: opentelemetry_api
+    opentelemetry.propagate: opentelemetry_api
+    opentelemetry.propagators.composite: opentelemetry_api
+    opentelemetry.propagators.textmap: opentelemetry_api
+    opentelemetry.trace: opentelemetry_api
+    opentelemetry.util.re: opentelemetry_api
+    opentelemetry.util.types: opentelemetry_api
+    opentelemetry.version: opentelemetry_api
     packaging: packaging
     pgvector: pgvector
     pluggy: pluggy
@@ -37,6 +53,7 @@ manifest:
     six: six
     sqlalchemy: sqlalchemy
     sqlmodel: sqlmodel
+    starlette: starlette
     typing_extensions: typing_extensions
     typing_inspection: typing_inspection
     tzdata: tzdata
@@ -44,4 +61,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: ac655ead5bccd52a8184dc66da92a84d5dcf0cf92ed22e80cf53680a97a9d78f
+integrity: a66af24ac31538f3232f2a366ecaee53ca78b5e0b487c57e172d55240c7409a8
