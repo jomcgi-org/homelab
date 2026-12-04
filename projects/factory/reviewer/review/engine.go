@@ -147,7 +147,8 @@ type Binding struct {
 	// DeferAtReviewCap defers a factory PR's medium findings once the
 	// connector marks the PR at its review-round cap (HOME-756). It stays
 	// off until merge-time filing of deferred findings is live.
-	DeferAtReviewCap bool
+	DeferAtReviewCap    bool
+	DeferOrdinaryMedium bool
 }
 
 // Review-cap readings saved in State.ReviewCap (HOME-756).
@@ -3046,6 +3047,7 @@ func mergeInheritedState(merged *State, st State) {
 	merged.Incomplete = merged.Incomplete || st.Incomplete
 	merged.Overflow = merged.Overflow || st.Overflow
 	merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
+	merged.DeferredMedium = mergeFindings(merged.DeferredMedium, st.DeferredMedium)
 	merged.Capped = mergeFindings(merged.Capped, st.Capped)
 	// A blocker on any shared head needs accounting at its highest severity.
 	merged.Capped = slices.DeleteFunc(merged.Capped, func(f Finding) bool {
@@ -3154,6 +3156,15 @@ func (e *Engine) decisionsChanged(ctx context.Context, b *Binding, pr github.Pul
 	}
 	st, ok := LoadState(run.Text)
 	failed := run.Conclusion == ConclusionFailure && len(st.Blocking) > 0 && run.Title != "No review report"
+	if ok && st.DeferOrdinaryMedium && (len(st.DeferredMedium) > 0 || st.Semgrep != nil && !st.Semgrep.Verified) && (run.Conclusion == ConclusionSuccess || run.Title == "Joe's decision changed") {
+		authorized, err := e.mediumPolicyAuthorized(ctx, b)
+		if err != nil {
+			return false, 0, true
+		}
+		if !authorized {
+			return true, 0, false
+		}
+	}
 	if !ok || (!failed && len(st.Decisions) == 0) {
 		return false, 0, false
 	}
@@ -3187,6 +3198,23 @@ func machineComment(body string) bool {
 		}
 	}
 	return false
+}
+
+const mediumPolicyDecision = "I authorize pre-cap deferral of eligible new and already-blocking medium findings for jomcgi-org/homelab."
+
+func (e *Engine) mediumPolicyAuthorized(ctx context.Context, b *Binding) (bool, error) {
+	const repo = "jomcgi-org/homelab"
+	if !b.DeferOrdinaryMedium || !strings.EqualFold(b.repo(), repo) {
+		return false, nil
+	}
+	comments, err := e.gh.PullRequestComments(ctx, repo, 9243)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(comments, func(c github.Comment) bool {
+		return strings.EqualFold(c.Author, "jomcgi") && c.CreatedAt != "" && c.CreatedAt == c.UpdatedAt &&
+			c.Body == mediumPolicyDecision
+	}), nil
 }
 
 // joeDecisions are the trusted comments by a human approver: Joe's, not
@@ -3505,6 +3533,9 @@ heads:
 			if stamp != nil && !verified {
 				report.Previous[i].Status = StatusOpen
 			}
+		}
+		if r.stored.DeferOrdinaryMedium {
+			decisions.deferOrdinaryMedium, _ = e.mediumPolicyAuthorized(ctx, b)
 		}
 		a := AssessDecided(report, prior.Previous(), decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(prior.Cleared), true // Recovery cannot certify the complete cleared record.
@@ -3935,6 +3966,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		decisions.Carried = in.prior.Decisions
 		recordFindings(trace.SpanFromContext(ctx), r.Findings)
+		decisions.deferOrdinaryMedium, _ = e.mediumPolicyAuthorized(ctx, b)
 		a := AssessDecided(r, prior, decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(in.prior.Cleared), !in.prior.ClearedComplete()
 		a.Later = in.priorHead != "" && in.priorHead != pr.HeadSHA
@@ -3983,6 +4015,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		st := stateOf(a, r, gate)
+		st.DeferOrdinaryMedium = decisions.deferOrdinaryMedium
 		if e.cfg.ModelChecks && modelPaths(in.files) {
 			st.ModelDigest = modelDigest(r.ModelRuns)
 		}
@@ -4002,7 +4035,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			// Save the agent assessment before adding the service finding.
 			// An agent finding with the same ID keeps its identity and severity.
 			st.Semgrep = in.semgrep.stamp()
-			enforceSemgrep(&a, in.semgrep)
+			enforceSemgrep(&a, in.semgrep, &st)
 		}
 		a.Conclusion = ConclusionSuccess
 		if len(a.Blocking) > 0 || a.Incomplete {

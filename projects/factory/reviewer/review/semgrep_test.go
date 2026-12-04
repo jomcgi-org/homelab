@@ -607,3 +607,12 @@ func TestSemgrepTriageAfterVerdict(t *testing.T) {
 		}
 	}
 }
+
+func TestUnavailableSemgrepEvidenceFollowsMediumPolicy(t *testing.T) {
+	st := State{DeferOrdinaryMedium: true}
+	var a Assessment
+	enforceSemgrep(&a, &SemgrepEvidence{Unavailable: "scan pending"}, &st)
+	if len(a.Blocking) != 0 || len(a.Deferred) != 1 || !a.Deferred[0].Defer || len(st.Deferred) != 1 || st.Deferred[0].ID != semgrepUnverified {
+		t.Fatalf("assessment %+v, follow-ups %+v", a, st.Deferred)
+	}
+}

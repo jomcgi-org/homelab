@@ -5860,3 +5860,54 @@ func TestRecoveryRestoresVerifiedModelBlocker(t *testing.T) {
 		t.Fatal(second.Summary)
 	}
 }
+
+type policyComments struct {
+	err error
+	GitHub
+	comment github.Comment
+}
+
+func (p policyComments) PullRequestComments(_ context.Context, repo string, number int) ([]github.Comment, error) {
+	if repo != "jomcgi-org/homelab" || number != 9243 {
+		return nil, errors.New("wrong decision source")
+	}
+	return []github.Comment{p.comment}, p.err
+}
+
+func TestMediumPolicyAuthorization(t *testing.T) {
+	b := &Binding{Owner: "jomcgi-org", Repo: "homelab", DeferOrdinaryMedium: true}
+	for _, tc := range []struct {
+		author, body, updated string
+		want                  bool
+	}{
+		{"jomcgi", mediumPolicyDecision, "created", true},
+		{"other", mediumPolicyDecision, "created", false},
+		{"jomcgi", "Approved", "created", false},
+		{"jomcgi", mediumPolicyDecision, "edited", false},
+	} {
+		e := Engine{gh: policyComments{comment: github.Comment{Author: tc.author, Body: tc.body, CreatedAt: "created", UpdatedAt: tc.updated}}}
+		if got, _ := e.mediumPolicyAuthorized(context.Background(), b); got != tc.want {
+			t.Fatalf("decision %+v: authorized = %v", tc, got)
+		}
+	}
+}
+
+func TestCompletedMediumPolicyRevocation(t *testing.T) {
+	b := &Binding{Owner: "jomcgi-org", Repo: "homelab", DeferOrdinaryMedium: true}
+	f := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, Text: encodeState(State{DeferOrdinaryMedium: true, DeferredMedium: []Finding{f}})}
+	for _, tc := range []struct {
+		comment         policyComments
+		changed, unread bool
+	}{
+		{policyComments{comment: github.Comment{Author: "jomcgi", Body: mediumPolicyDecision, CreatedAt: "created", UpdatedAt: "created"}}, false, false},
+		{policyComments{}, true, false},
+		{policyComments{err: errors.New("read failed")}, false, true},
+	} {
+		e := Engine{gh: tc.comment}
+		changed, _, unread := e.decisionsChanged(context.Background(), b, github.PullRequest{}, run)
+		if changed != tc.changed || unread != tc.unread {
+			t.Fatalf("changed=%v unread=%v for %+v", changed, unread, tc)
+		}
+	}
+}
