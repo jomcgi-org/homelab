@@ -2362,7 +2362,10 @@ func (e *Engine) sendEvents(ctx context.Context, r *store.Run, taskID string, ev
 	return false, nil
 }
 
+// coderBlocked reads the Factory-blocked line, which may come before the
+// optional final lessons line.
 func coderBlocked(text string) string {
+	text, _ = splitLesson(text)
 	text = strings.TrimRight(text, "\r\n")
 	line := text[strings.LastIndexByte(text, '\n')+1:]
 	class, ok := strings.CutPrefix(line, "Factory-blocked: ")

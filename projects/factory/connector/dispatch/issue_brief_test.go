@@ -280,6 +280,11 @@ func TestCoderBlockedFinalLine(t *testing.T) {
 		if coderBlocked("explanation\r\nFactory-blocked: "+class+"\r\n") != class {
 			t.Fatal(class)
 		}
+		// The optional lessons line may follow the blocked line.
+		lesson := `{"lessons":[{"kind":"tool-usage","tool":"gh","text":"x"}]}`
+		if coderBlocked("explanation\nFactory-blocked: "+class+"\n"+lesson) != class {
+			t.Fatal(class + " before a lessons line")
+		}
 	}
 	for _, answer := range []string{"Factory-blocked: unknown", "Factory-blocked: decision because ...", "Factory-blocked: criteria\nadditional text", "prefix Factory-blocked: decision"} {
 		if coderBlocked(answer) != "" {
