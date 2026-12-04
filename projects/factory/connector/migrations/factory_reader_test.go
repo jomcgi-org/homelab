@@ -596,3 +596,38 @@ func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
 		t.Errorf("factory_private tables = %v", private)
 	}
 }
+
+func TestOutboxReviewFollowupVisibility(t *testing.T) {
+	dsn := pgtest.NewDB(t)
+	open := func(login string) *sql.DB {
+		t.Helper()
+		db, err := sql.Open("postgres", strings.Replace(dsn, "user=factory_connector", "user="+login, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	owner := open("factory_connector")
+	if _, err := owner.Exec(`INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project, kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
+ VALUES ('home', 'org', 'home', 'main', 'HOME', 'factory-r-home', 'coder', 'factory/', 2);
+INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id)
+ SELECT i, 'home', i, 'HOME-' || i, 'factory/' || i, 'coder', 'factory-r-home', 'coder', 's' || i
+ FROM generate_series(1,2) AS i;
+INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
+ VALUES ('HOME-1', 1, true), ('HOME-2', 2, false);
+INSERT INTO outbox (kind, dedupe_key, payload)
+ SELECT 'review_followup', 'review/' || id, jsonb_build_object('WorkID', id, 'Finding', jsonb_build_object('Title', 'Follow up'))
+ FROM work_item`); err != nil {
+		t.Fatal(err)
+	}
+	for _, login := range []string{"bosun_reader", "bosun_gloves_reader"} {
+		if got := names(t, open(login), `SELECT dedupe_key FROM outbox ORDER BY dedupe_key`); strings.Join(got, ",") != "review/2" {
+			t.Errorf("%s reads follow-ups %v, want only review/2", login, got)
+		}
+	}
+	var readable bool
+	if err := open("factory_reader").QueryRow(`SELECT has_any_column_privilege(current_user, 'public.outbox', 'SELECT')`).Scan(&readable); err != nil || readable {
+		t.Fatalf("factory_reader outbox SELECT = %v, err = %v", readable, err)
+	}
+}
