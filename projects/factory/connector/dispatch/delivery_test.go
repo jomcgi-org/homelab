@@ -2805,7 +2805,14 @@ func (v *env) idleRound() {
 
 func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 4
+	v.cfg.Bindings[0].Review.DeferAtReviewCap = true
+	v.cfg.Bindings[0].Review.MaxRecuts = 1
+	v.e.Release()
+	v.e = v.engine("connector-a")
 	v.idleRound()
+	session := v.work(101).SessionID
 	v.poll()
 	if idle := v.idleComments(); len(idle) != 0 {
 		t.Fatalf("idle-round comments = %q while a check still runs on the head", idle)
@@ -2817,85 +2824,83 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	if len(idle) != 1 {
 		t.Fatalf("idle-round comments = %q, want exactly one", idle)
 	}
-	for _, want := range []string{
-		"Review round 1 of 2 for HL-7", "PR #1", "still at sha-1", "its checks have finished",
-		"a new commit on factory/HL-7 restarts CI and review", "round 2 of 2 starts",
-	} {
-		if !strings.Contains(idle[0], want) {
-			t.Errorf("comment lacks %q: %s", want, idle[0])
+	if got := v.work(101).SessionID; got == "" || got == session {
+		t.Fatalf("follow-up session = %q, previous = %q", got, session)
+	}
+	if rounds := v.rounds(); len(rounds) != 2 || !strings.HasSuffix(rounds[1].Prompt, rounds[0].Prompt) || !strings.Contains(rounds[1].Prompt, "git ls-remote origin refs/heads/factory/HL-7") {
+		t.Fatalf("expected one follow-up carrying the feedback, got %+v", rounds)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No commit.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	if w := v.work(101); w.ReviewRounds != 2 || w.IdleUnusedRounds != 2 {
+		t.Fatalf("idle budget accounting = %+v", w)
+	}
+	v.gh.check("sha-1", "test", 100, "failure")
+	v.gh.summarize("sha-1", "test", "private App output")
+	v.poll()
+	if github.HasReviewCapMarker(v.gh.PRs()[0].body) {
+		t.Fatal("idle head received deferral before spending its review rounds")
+	}
+	for _, operation := range []string{"issue", "columns"} {
+		var attempts int
+		if err := v.st.DB.QueryRow(`SELECT attempts FROM delivery_read WHERE message_id LIKE 'idle-review/%/sha-1/%' AND operation = $1`, operation).Scan(&attempts); err != nil || attempts != 2 {
+			t.Fatalf("journal for %s: attempts=%d err=%v", operation, attempts, err)
 		}
 	}
-	if strings.Contains(idle[0], "request changes") {
-		t.Errorf("comment offers a request for changes, which acts once per head: %s", idle[0])
+
+	for _, op := range []string{"issue", "columns"} {
+		var attempts int
+		if err := v.st.DB.QueryRow(`SELECT attempts FROM delivery_read WHERE message_id LIKE 'cap/%/sha-1/%' AND operation=$1`, op).Scan(&attempts); err != nil || attempts != 1 {
+			t.Fatalf("cap %s attempts=%d err=%v", op, attempts, err)
+		}
 	}
-	if n := len(v.rounds()); n != 1 {
-		t.Fatalf("rounds = %d, want no new round from the idle head", n)
+	var prompt string
+	if err := v.st.DB.QueryRow(`SELECT prompt FROM run WHERE trigger='recut'`).Scan(&prompt); err != nil || strings.Contains(prompt, "private App output") || !strings.Contains(prompt, `Check "test" concluded failure`) || !strings.Contains(prompt, `Check "semgrep-review" concluded success`) {
+		t.Fatalf("re-cut feedback: %q err=%v", prompt, err)
 	}
-	if w := v.work(101); w.State != store.WorkReview {
-		t.Fatalf("work item = %s, want review", w.State)
+	if w := v.work(101); w.Recuts != 1 || !w.RecutClosed || w.IdleUnusedRounds != 0 {
+		t.Fatalf("expected re-cut with fresh budget after idle limit: %+v", w)
+	}
+	if github.HasReviewCapMarker(v.gh.PRs()[0].body) || len(v.gh.Enqueues()) != 0 {
+		t.Fatal("idle limit allowed deferral or enqueue")
 	}
 }
 
-// TestReviewRoundModelReplay covers the 2026-12-03 push-guard
-// incident: a round that pushed nothing gets up to two fresh sessions,
-// without a round from the budget, and two idle retries park the PR.
-// A third no-effect turn exhausts the two retry keys.
-func TestReviewRoundModelReplay(t *testing.T) {
+func TestLegacyIdleReviewFollowUpReachesCap(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 4
+	v.cfg.Bindings[0].Review.DeferAtReviewCap = true
+	v.cfg.Bindings[0].Review.MaxRecuts = 1
+	v.e.Release()
+	v.e = v.engine("connector-a")
 	v.idleRound()
-	session := v.work(101).SessionID
 	v.gh.green("sha-1")
 	v.poll()
-	if idle := v.idleComments(); len(idle) != 0 {
-		t.Fatalf("idle-round comments = %q, want a retry first", idle)
+	// Reproduce the old connector's uncounted follow-up and its durable receipt.
+	res, err := v.st.DB.Exec(`UPDATE outbox o SET dedupe_key = 'comment/round-retry/' || p.work_item_id || '/' || p.id || '/' || p.head_sha,
+ payload = jsonb_set(o.payload, '{body}', '"Review round for HL-7 pushed no commit."'::jsonb)
+ FROM pull_request p WHERE o.dedupe_key = 'comment/round-idle/' || p.id || '/' || p.head_sha`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := len(v.rounds()); n != 2 {
-		t.Fatalf("rounds = %d, want the first round and its retry", n)
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("legacy receipts=%d err=%v", n, err)
 	}
-	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkActive {
-		t.Fatalf("work item = %+v, want one review round and an active retry", w)
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET review_rounds=1 WHERE issue_id=101`); err != nil {
+		t.Fatal(err)
 	}
-	sends := v.kg.Sends()
-	last := sends[len(sends)-1]
-	if last.msg.ContextID == session {
-		t.Fatalf("the retry went to the idle round's session %s", session)
-	}
-	text := last.msg.Parts[0].Text
-	for _, want := range []string{"Retry:", "git ls-remote origin refs/heads/factory/HL-7", "Fix it."} {
-		if !strings.Contains(text, want) {
-			t.Errorf("retry prompt lacks %q: %s", want, text)
-		}
-	}
-	var said bool
-	for _, c := range v.its.Comments() {
-		said = said || strings.Contains(c.body, "repeats that round in a new kagent session")
-	}
-	if !said {
-		t.Fatal("the retry was not reported on the issue")
-	}
-
-	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No commit.", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
 	v.poll()
+	if w := v.work(101); w.ReviewRounds != 1 || w.IdleUnusedRounds != 3 || len(v.rounds()) != 2 {
+		t.Fatalf("legacy follow-up budget: %+v", w)
+	}
 	v.poll()
-	if w := v.work(101); len(v.rounds()) != 3 || w.ReviewRounds != 1 || w.State != store.WorkActive {
-		t.Fatalf("want a second retry within the original budget, got %+v", w)
-	}
-	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Still no push.", nil)
-	v.clk.Advance(5 * time.Second)
-	v.tick(v.e)
-	v.poll()
-	idle := v.idleComments()
-	if len(idle) != 1 || !strings.Contains(idle[0], "Review round 1 of 2 for HL-7") {
-		t.Fatalf("idle-round comments = %q, want one after the idle retry", idle)
-	}
-	if n := len(v.rounds()); n != 3 {
-		t.Fatalf("rounds = %d, want no third retry on the same head", n)
-	}
-	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkReview {
-		t.Fatalf("work item = %+v, want it parked in review", w)
+	if w := v.work(101); w.Recuts != 1 {
+		t.Fatalf("legacy idle cap: %+v", w)
 	}
 	v.gh.label(1, "recover-sha-0")
 	v.poll()
@@ -2919,7 +2924,71 @@ func TestReviewRoundModelReplay(t *testing.T) {
 	}
 }
 
-// Replay the witness Round, NoEffect, Retry, NoEffect, Retry, Push against the same fixtures.
+func TestIssueStopBeforeIdleCapRecut(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.cfg.Bindings[0].Review.DeferAtReviewCap = true
+	v.cfg.Bindings[0].Review.MaxRecuts = 1
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.idleRound()
+	v.gh.green("sha-1")
+	v.poll()
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No commit.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.onChecks = func() { v.its.moveTo(101, 4, "") }
+	v.poll()
+	if w := v.work(101); w.State != store.WorkStopped || w.Recuts != 0 {
+		t.Fatalf("stopped idle head: %+v", w)
+	}
+}
+
+func TestIdleBudgetExpiresOnReplacementHead(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.idleRound()
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET idle_unused_rounds = 2 WHERE issue_id = 101`); err != nil {
+		t.Fatal(err)
+	}
+	v.gh.push(v.work(101).Branch, "sha-2", "Address feedback")
+	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-2", "Fix the replacement.")
+	v.poll()
+	if w := v.work(101); w.IdleUnusedRounds != 0 || w.ReviewRounds != 2 || w.Recuts != 0 {
+		t.Fatalf("replacement budget: %+v", w)
+	}
+}
+
+func TestIdleReviewHonorsHoldsAndStops(t *testing.T) {
+	for _, hold := range []string{"label", "reviewer", "operator", "issue"} {
+		t.Run(hold, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].Review.IdleRetry = true
+			v.idleRound()
+			v.gh.green("sha-1")
+			switch hold {
+			case "label":
+				v.gh.label(1, "needs-human")
+			case "reviewer":
+				v.gh.check("sha-1", "semgrep-review", 200, "failure")
+				v.gh.summarize("sha-1", "semgrep-review", humanHold)
+			case "operator":
+				v.gh.onChecks = func() {
+					if _, err := v.st.StopIssue(v.ctx, "HL-7", "stop", "joe"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "issue":
+				v.gh.onChecks = func() { v.its.moveTo(101, 4, "") }
+			}
+			v.poll()
+			if n := len(v.rounds()); n != 1 {
+				t.Fatalf("rounds = %d after %s, want only the original round", n, hold)
+			}
+		})
+	}
+}
+
+// Replay the witness Round, NoEffect, Retry, Push against the same fixtures.
 func TestReviewRoundModelRetryPush(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.IdleRetry = true
@@ -2929,13 +2998,6 @@ func TestReviewRoundModelRetryPush(t *testing.T) {
 	if n := len(v.rounds()); n != 2 {
 		t.Fatalf("rounds before push = %d, want the first round and its retry", n)
 	}
-	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed.", nil)
-	v.clk.Advance(5 * time.Second)
-	v.tick(v.e)
-	v.poll()
-	if n := len(v.rounds()); n != 3 {
-		t.Fatalf("rounds before recovery push = %d, want three", n)
-	}
 	v.gh.push("factory/HL-7", "sha-2", "fix: address review")
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
 	v.clk.Advance(5 * time.Second)
@@ -2943,7 +3005,7 @@ func TestReviewRoundModelRetryPush(t *testing.T) {
 	v.gh.green("sha-2")
 	v.poll()
 	pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
-	if err != nil || pr == nil || pr.HeadSHA != "sha-2" || len(v.idleComments()) != 0 {
+	if err != nil || pr == nil || pr.HeadSHA != "sha-2" || len(v.idleComments()) != 1 {
 		t.Fatalf("PR = %+v, err = %v, idle comments = %v, want the advanced head", pr, err, v.idleComments())
 	}
 }

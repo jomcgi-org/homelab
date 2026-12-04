@@ -690,7 +690,7 @@ func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trig
 // session is cleared, so the re-cut run opens a fresh session.
 func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *PullRequest, prompt, head string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
-		UPDATE work_item SET session_id = NULL, review_rounds = 0, rebase_rounds = 0, split_rounds = 0,
+		UPDATE work_item SET session_id = NULL, review_rounds = 0, idle_unused_rounds = 0, rebase_rounds = 0, split_rounds = 0,
 			ci_fix_rounds = 0, engineering_retries = 0, recuts = recuts + 1, recut_pr = $2, recut_head = $3,
 			recut_closed = false, state = 'active', updated_at = now()
 		WHERE id = $1 AND state = 'review'`, w.ID, pr.Number, head)
@@ -731,6 +731,7 @@ func (s *Store) MarkRecutClosed(ctx context.Context, workID int64) error {
 // Round is a work item's latest review round: its run, state and the head it
 // was asked to change.
 type Round struct {
+	Prompt  string
 	RunID   int64
 	State   string
 	HeadSHA string
@@ -742,9 +743,9 @@ type Round struct {
 func (s *Store) LastRound(ctx context.Context, workID int64) (*Round, error) {
 	r := &Round{}
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT id, state, coalesce(round_head_sha, ''), trigger FROM run
+		SELECT id, state, coalesce(round_head_sha, ''), trigger, prompt FROM run
 		WHERE work_item_id = $1 AND origin = 'connector' AND trigger IN ('review', 'rebase', 'split')
-		ORDER BY created_at DESC, id ASC LIMIT 1`, workID).Scan(&r.RunID, &r.State, &r.HeadSHA, &r.Trigger)
+		ORDER BY created_at DESC, id ASC LIMIT 1`, workID).Scan(&r.RunID, &r.State, &r.HeadSHA, &r.Trigger, &r.Prompt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

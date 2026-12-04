@@ -1,6 +1,6 @@
 --------------------------- MODULE review_round ---------------------------
 EXTENDS Naturals
-CONSTANTS OutageTurns, RetryLimit
+CONSTANTS OutageTurns, RetryLimit, CapEnabled
 VARIABLES head, acted, state, retries, remaining, hold, rounds
 vars == <<head, acted, state, retries, remaining, hold, rounds>>
 
@@ -26,13 +26,16 @@ Push == /\ state = "running" /\ GuardUp
         /\ head' = 1 /\ state' = "advanced"
         /\ UNCHANGED <<acted, retries, remaining, hold, rounds>>
 
-\* retryIdleRound's durable keys bound retries on the same head.
+\* A counted retry uses the remaining review round.
 Retry == /\ state = "parked" /\ retries < RetryLimit /\ ~hold
          /\ retries' = retries + 1 /\ state' = "running"
-         /\ UNCHANGED <<head, acted, remaining, hold, rounds>>
+         /\ rounds' = rounds + 1 /\ UNCHANGED <<head, acted, remaining, hold>>
 
-Next == Round \/ NoEffect \/ Push \/ Retry
+Cap == /\ state = "parked" /\ retries = 1 /\ ~hold /\ CapEnabled
+       /\ state' = "capped" /\ UNCHANGED <<head, acted, retries, remaining, hold, rounds>>
+
+Next == Round \/ NoEffect \/ Push \/ Retry \/ Cap
 Spec == Init /\ [][Next]_vars
-ParkedPR == (state = "parked" /\ GuardUp /\ ~hold) => ENABLED (Round \/ Retry)
-NoRetryPush == ~(retries = 2 /\ head = 1)
+ParkedPR == (state = "parked" /\ GuardUp /\ ~hold) => ENABLED (Round \/ Retry \/ Cap)
+NoRetryPush == ~(retries = 1 /\ head = 1)
 =============================================================================

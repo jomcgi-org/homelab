@@ -89,8 +89,8 @@ type ReviewPolicy struct {
 	// on a critical or high finding closes the PR and starts the work again
 	// in a fresh session. Past the bound, the PR closes and delivery stops.
 	MaxRecuts int
-	// IdleRetry repeats, up to twice per PR head, a round that closed without a
-	// new commit, in a new session and without a round from the budget.
+	// IdleRetry repeats, once per PR head, a round that closed without a
+	// new commit, in a new session and counts review retries against the review budget.
 	IdleRetry bool
 	// DoneColumn names the itsaplan column a merged issue moves to; empty
 	// picks the project's first completed column.
@@ -100,13 +100,13 @@ type ReviewPolicy struct {
 // atCap reports a work item whose PR the reviewer reviews at the review
 // cap: it spent its review rounds on a binding that defers at the cap.
 func (p *ReviewPolicy) atCap(wi *store.WorkItem) bool {
-	return p.DeferAtReviewCap && wi.ReviewRounds >= p.roundCap(wi)
+	return p.DeferAtReviewCap && wi.ReviewRounds >= p.MaxReviewRounds+wi.GrantedRounds
 }
 
 // roundCap is the work item's review-round bound: the binding's bound plus
-// the one round a triage grant_round may add (HOME-566).
+// any triage grant, less the budget retired after a second idle round.
 func (p *ReviewPolicy) roundCap(wi *store.WorkItem) int {
-	return p.MaxReviewRounds + wi.GrantedRounds
+	return p.MaxReviewRounds + wi.GrantedRounds - wi.IdleUnusedRounds
 }
 
 // Links are URL templates for the PR body and the Done comment. {issue},
@@ -1052,6 +1052,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
 		return err
 	}
+	if pr.HeadSHA != d.HeadSHA {
+		wi.IdleUnusedRounds = 0 // SetPolled clears the persisted retirement on a new head.
+	}
 	pr.HeadSHA, pr.State, pr.MergeQueueState = d.HeadSHA, state, d.MergeQueueState
 	if d.MergeGroupSHA != "" {
 		pr.MergeGroupSHA = d.MergeGroupSHA
@@ -1158,10 +1161,10 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Mergeable == "CONFLICTING" {
 		// A head already sent back never enters the queue, even with green
 		// checks. An idle rebase need not wait for checks that cannot merge.
-		return e.idleRound(ctx, wi, b, pr, d, checks, true)
+		return e.idleRound(ctx, wi, b, pr, d, checks, statuses, true)
 	}
 	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
-		return e.idleRound(ctx, wi, b, pr, d, checks, settled(&b.Review, d.HeadSHA, checks, statuses))
+		return e.idleRound(ctx, wi, b, pr, d, checks, statuses, settled(&b.Review, d.HeadSHA, checks, statuses))
 	}
 	if wait {
 		return nil
@@ -1668,18 +1671,11 @@ func roundSession(wi *store.WorkItem) string {
 // work item in review.
 func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun) (bool, error) {
 	p := &b.Review
-	if !p.atCap(wi) || wi.State != store.WorkReview || p.ReviewerCheck == nil || p.ReviewerCheck.AppID == 0 ||
+	if !p.DeferAtReviewCap || !p.atCap(wi) || wi.State != store.WorkReview || p.ReviewerCheck == nil || p.ReviewerCheck.AppID == 0 ||
 		p.held(d.Labels) != "" {
 		return false, nil
 	}
-	var latest *github.CheckRun
-	for i := range checks {
-		c := &checks[i]
-		if c.Name == p.ReviewerCheck.Name && c.AppID == p.ReviewerCheck.AppID && c.HeadSHA == d.HeadSHA &&
-			(latest == nil || c.ID > latest.ID) {
-			latest = c
-		}
-	}
+	latest := newestReview(p, d.HeadSHA, checks)
 	if latest == nil || latest.Status != "completed" || !failedConclusion(latest.Conclusion) {
 		return false, nil
 	}
@@ -1687,8 +1683,30 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 	if !ok || !applied || (blocking == 0 && !incomplete) {
 		return false, nil // not capped yet, or only the human gate holds it
 	}
+	return e.applyCapOutcome(ctx, wi, b, pr, d, latest, nil, nil)
+}
+
+func (e *Engine) deliveryIssueStopped(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, kind, head string) (string, error) {
+	return e.readIssueStopped(ctx, wi, b, func(operation string) error {
+		resource := strconv.FormatInt(wi.IssueID, 10)
+		if operation == "columns" {
+			resource = b.ItsaplanProject
+		}
+		return e.beginDeliveryRead(ctx, pr, kind, head, operation, resource)
+	})
+}
+
+func (e *Engine) applyCapOutcome(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, latest *github.CheckRun, checks []github.CheckRun, statuses []github.Status) (bool, error) {
+	p := &b.Review
+	reason, err := e.deliveryIssueStopped(ctx, wi, b, pr, "cap", d.HeadSHA)
+	if err != nil {
+		return false, err
+	}
+	if reason != "" {
+		return true, e.stopWork(ctx, wi, reason)
+	}
 	if wi.Recuts >= p.MaxRecuts {
-		reason := fmt.Sprintf("PR #%d (%s) still had a critical or high finding at the review-round cap after %d re-cuts; "+
+		reason := fmt.Sprintf("PR #%d (%s) still had an unresolved review at the review-round cap after %d re-cuts; "+
 			"the factory closed it", pr.Number, pr.URL, wi.Recuts)
 		if err := e.st.JournalCapClose(ctx, e.st.DB, wi.ID, pr.Number, d.HeadSHA); err != nil {
 			return false, err
@@ -1699,8 +1717,40 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 		}
 		return true, e.closeCapped(ctx, wi, b)
 	}
-	why := fmt.Sprintf("used all %d review rounds, and its review still fails on a critical or high finding", p.roundCap(wi))
-	prompt, err := e.recutPrompt(ctx, wi, b, pr, d, latest, why, "")
+	why := fmt.Sprintf("used all %d review rounds, and its review still fails", p.roundCap(wi))
+	var feedback []string
+	for _, want := range p.RequiredChecks {
+		if want.AppID != 0 {
+			var newest *github.CheckRun
+			for i := range checks {
+				c := &checks[i]
+				if c.HeadSHA == d.HeadSHA && c.Name == want.Name && c.AppID == want.AppID && (newest == nil || c.ID > newest.ID) {
+					newest = c
+				}
+			}
+			if newest != nil && newest.Status == "completed" && failedConclusion(newest.Conclusion) {
+				feedback = append(feedback, fmt.Sprintf("Check %q concluded failure.", want.Name))
+			}
+			continue
+		}
+		for _, st := range statuses {
+			if st.SHA != d.HeadSHA || st.Context != want.Name || want.StatusCreator == "" || !strings.EqualFold(st.Creator, want.StatusCreator) {
+				continue
+			}
+			if st.State == "failure" || st.State == "error" {
+				feedback = append(feedback, fmt.Sprintf("Status %q is %s.", st.Context, st.State))
+				log, err := e.ciFailures(ctx, b, pr, d, d.HeadSHA, st.URL)
+				if err != nil {
+					return false, err
+				}
+				if log != "" {
+					feedback = append(feedback, log)
+				}
+			}
+			break // statuses are newest first
+		}
+	}
+	prompt, err := e.recutPrompt(ctx, wi, b, pr, d, latest, why, strings.Join(feedback, "\n"))
 	if err != nil {
 		return false, err
 	}
@@ -1712,7 +1762,7 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recut/%d/%d", wi.ID, wi.Recuts+1), round.ID, "",
 			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-				"%s used its %d review rounds on PR #%d (%s), and the review of %s still fails on a critical or high finding. "+
+				"%s used its %d review rounds on PR #%d (%s), and the review of %s still fails. "+
 					"The factory closes that PR and starts re-cut %d of %d in a fresh kagent session; a new PR follows.",
 				wi.IssueKey, p.roundCap(wi), pr.Number, pr.URL, short(d.HeadSHA), wi.Recuts+1, p.MaxRecuts)})
 	})
@@ -1823,16 +1873,9 @@ func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 	return round, err
 }
 
-// idleRound acts on a review round that closed with the PR still at the
-// head it was asked to change, once every check on that head has finished
-// and the gate is still closed, or the head still conflicts. The agent
-// pushed nothing, and no current event starts another round because the
-// round consumed its events. While a retry remains on a head, retryIdleRound
-// repeats the round. Otherwise the PR parks, and a comment reports it once
-// per round; without it the PR waits silently (HOME-15 and HOME-18 on
-// 2026-11-14). Independently new feedback can still act, and a new commit
-// restarts CI and review.
-func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, settledOrConflict bool) error {
+// idleRound follows up once on a settled, unchanged review head. Other
+// round types and exhausted budgets retain their once-per-round report.
+func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, settledOrConflict bool) error {
 	if wi.State != store.WorkReview || (!settledOrConflict && wi.RebaseRounds == 0) {
 		return nil
 	}
@@ -1844,7 +1887,34 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	if !settledOrConflict && last.Trigger != "rebase" {
 		return nil
 	}
-	if retried, err := e.retryIdleRound(ctx, wi, b, pr, d, checks, last); err != nil || retried {
+	if last.Trigger == "review" {
+		if b.Review.DeferAtReviewCap && wi.ReviewRounds >= b.Review.roundCap(wi) && b.Review.held(d.Labels) == "" && !reviewerHumanHold(&b.Review, d.HeadSHA, checks) {
+			repeated, err := idleReviewRepeated(ctx, e.st.DB, wi.ID, pr.ID, d.HeadSHA)
+			if err != nil {
+				return err
+			}
+			if repeated {
+				var review *github.CheckRun
+				if r := b.Review.ReviewerCheck; r != nil && r.AppID != 0 {
+					review = newestReview(&b.Review, d.HeadSHA, checks)
+				}
+				_, err := e.applyCapOutcome(ctx, wi, b, pr, d, review, checks, statuses)
+				if errors.Is(err, store.ErrNotReview) {
+					return nil
+				}
+				return err
+			}
+		}
+		if b.Review.IdleRetry && wi.ReviewRounds < b.Review.roundCap(wi) {
+			followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID)
+			if err != nil {
+				return err
+			}
+			if !followup {
+				return e.followUpIdleReview(ctx, wi, b, pr, d, checks, last)
+			}
+		}
+	} else if retried, err := e.retryIdleRound(ctx, wi, b, pr, d, checks, last); err != nil || retried {
 		if errors.Is(err, store.ErrNotReview) {
 			return nil // delivery moved on meanwhile
 		}
@@ -1996,6 +2066,82 @@ func idleRetryPrompt(wi *store.WorkItem, head string) string {
 		"`git ls-remote origin refs/heads/%s` must show your new commit. If the push fails, report the error. "+
 		"Do not report success without a pushed commit.\n\n",
 		wi.IssueKey, wi.Branch, head, wi.Branch, wi.Branch)
+}
+
+// Older connectors used one retry key for review, rebase and split. Their
+// connector-authored comment records which kind spent the retry.
+func idleReviewRepeated(ctx context.Context, q store.Querier, workID, prID int64, head string) (bool, error) {
+	var repeated bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbox
+ WHERE dedupe_key = $1 OR (dedupe_key IN ($2, $2 || '/2') AND payload->>'body' LIKE 'Review round for %'))`,
+		fmt.Sprintf("comment/round-idle/%d/%s", prID, head),
+		fmt.Sprintf("comment/round-retry/%d/%d/%s", workID, prID, head)).Scan(&repeated)
+	return repeated, err
+}
+
+func (e *Engine) followUpIdleReview(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest,
+	d *github.PullRequestDetail, checks []github.CheckRun, last *store.Round,
+) error {
+	count, bound := wi.ReviewRounds, b.Review.roundCap(wi)
+	if b.Review.held(d.Labels) != "" || reviewerHumanHold(&b.Review, d.HeadSHA, checks) {
+		return nil
+	}
+	reason, err := e.deliveryIssueStopped(ctx, wi, b, pr, "idle-review", d.HeadSHA)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return e.stopWork(ctx, wi, reason)
+	}
+	var round *store.Run
+	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
+		var matches bool
+		err := tx.QueryRowContext(ctx, `SELECT number = $2 AND head_sha = $3 FROM pull_request WHERE id = $1 FOR UPDATE`, pr.ID, pr.Number, d.HeadSHA).Scan(&matches)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil || !matches {
+			return err
+		}
+		var current int
+		err = tx.QueryRowContext(ctx, `SELECT review_rounds FROM work_item
+			WHERE id = $1 AND state = 'review' FOR UPDATE`, wi.ID).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil || current != count {
+			return err
+		}
+		repeated, err := idleReviewRepeated(ctx, tx, wi.ID, pr.ID, d.HeadSHA)
+		if err != nil {
+			return err
+		}
+		if repeated {
+			_, err = tx.ExecContext(ctx, `UPDATE work_item SET idle_unused_rounds = $2 WHERE id = $1`, wi.ID, wi.IdleUnusedRounds+bound-count)
+			return err
+		}
+		key := fmt.Sprintf("comment/round-idle/%d/%s", pr.ID, d.HeadSHA)
+		first, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, key, 0, "",
+			commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
+				"Review round %d ended without a new commit on PR #%d at %s. Starting follow-up round %d of %d in a fresh session.",
+				count, pr.Number, short(d.HeadSHA), count+1, bound)})
+		if err != nil || !first {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET session_id = NULL WHERE id = $1`, wi.ID); err != nil {
+			return err
+		}
+		round, err = e.st.StartRound(ctx, tx, wi, idleRetryPrompt(wi, d.HeadSHA)+last.Prompt, d.HeadSHA)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if round != nil {
+		e.m.IdleRetries.Inc()
+		return e.dispatchReviewRound(ctx, wi, round)
+	}
+	return nil
 }
 
 // settled reports that every required check and the reviewer check has a
@@ -2516,10 +2662,14 @@ func reviewerHumanHold(p *ReviewPolicy, head string, checks []github.CheckRun) b
 // beginEjectionRead journals an idempotent read before the external call.
 // Retried queries share this message ID, but always read current external state.
 func (e *Engine) beginEjectionRead(ctx context.Context, pr *store.PullRequest, operation, resource string) error {
+	return e.beginDeliveryRead(ctx, pr, "ejection", pr.EnqueuedHeadSHA, operation, resource)
+}
+
+func (e *Engine) beginDeliveryRead(ctx context.Context, pr *store.PullRequest, kind, head, operation, resource string) error {
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
-	messageID := fmt.Sprintf("ejection/%d/%s/%s/%s", pr.ID, pr.EnqueuedHeadSHA, operation, resource)
+	messageID := fmt.Sprintf("%s/%d/%s/%s/%s", kind, pr.ID, head, operation, resource)
 	if err := e.st.RecordDeliveryRead(ctx, pr.ID, e.w.Epoch, messageID, operation, resource); err != nil {
 		return err
 	}
