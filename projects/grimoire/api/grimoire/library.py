@@ -350,7 +350,7 @@ def read_page(
     """Seq-ordered page of FULL chunks for the continuous book reader.
 
     The reader reconstructs the book: complete text, and for image chunks the
-    bucket-relative object key plus the caption as ``content``. Keyset
+    gated image URL plus the caption as ``content``. Keyset
     paginated on ``seq`` (cursor = last seq returned; NULL-seq boundary rows
     end the page rather than emitting a "None" cursor).
 
@@ -381,7 +381,9 @@ def read_page(
             "section_path": chunk.section_path,
             "kind": _kind(chunk),
             "content": chunk.content,
-            "image_key": _image_object_key(chunk.image_ref),
+            "image_url": f"/api/grimoire/chunks/{chunk.id}/image"
+            if _image_object_key(chunk.image_ref)
+            else None,
             "entities": mentions_by_chunk.get(chunk.id, []),
         }
         for chunk in rows

@@ -59,7 +59,7 @@ PEERS = {
 CLAIMS = {
     ("grimoire-backup-s3", "grimoire-backups", "readwrite"),
     ("grimoire-recovery-s3", "grimoire-backups", "read"),
-    ("grimoire-api-s3", "grimoire-private", "read"),
+    ("grimoire-api-s3", "grimoire-private", "readwrite"),
     ("grimoire-worker-s3", "grimoire-private", "readwrite"),
     ("grimoire-object-copy-s3", "grimoire-private", "readwrite"),
 }

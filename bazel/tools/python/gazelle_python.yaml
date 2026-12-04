@@ -6,6 +6,7 @@
 ---
 manifest:
   modules_mapping:
+    PIL: pillow
     annotated_doc: annotated_doc
     annotated_types: annotated_types
     anyio: anyio
@@ -69,4 +70,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: b7c4ec678c5ea62dc0565101057e218ee40d67cd20af177e490ecf1d6695323f
+integrity: cf8e134a602919b8b944400b2b8687e438413acdc32c43eb5b2ca282e10ea616

@@ -17,9 +17,11 @@ py_library(
     deps = [
         "//projects/grimoire/api/auth",
         "@pip//boto3",
+        "@pip//botocore",
         "@pip//fastapi",
         "@pip//httpx",
         "@pip//pgvector",
+        "@pip//pillow",
         "@pip//psycopg",
         "@pip//psycopg_binary",
         "@pip//pydantic",
