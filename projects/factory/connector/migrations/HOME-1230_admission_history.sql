@@ -101,9 +101,6 @@ CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (reln
         ('storyboard_delivery', 'withheld'), ('triage_override', 'withheld'),
         ('storyboard_messages', 'withheld'), ('storyboard_prose_messages', 'withheld'),
         ('storyboard_pull_requests', 'withheld'), ('storyboard_reviews', 'withheld'),
-        ('storyboard_task_messages', 'withheld'), ('storyboard_tasks', 'withheld'),
-        -- Storyboard messages of any project.
-        ('storyboard_approved_message', 'withheld'),
         -- Discord requests: a request before it is filed has no issue, and
         -- the agent column marks gloves-off rows.
         ('bosun_request', 'withheld'),

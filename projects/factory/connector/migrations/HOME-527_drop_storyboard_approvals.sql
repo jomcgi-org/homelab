@@ -38,6 +38,8 @@ CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (reln
         ('admission_read', 'withheld'), ('task_metadata_read', 'withheld'),
         ('unassigned_worker_loss', 'withheld'), ('worker_fence', 'withheld'),
         ('scoped_worker_fence', 'withheld'), ('worker_deletion', 'withheld'),
+        ('admission_hold_interval', 'withheld'), ('coder_slot_interval', 'withheld'),
+        ('coder_pool_history', 'withheld'),
         ('worker_pool_capacity', 'withheld'), ('delivery_read', 'withheld'),
         ('human_gate_issue', 'withheld'), ('human_gate_attempt', 'withheld'),
         ('pending_merge_review', 'withheld'), ('recovery_hold', 'withheld'),
