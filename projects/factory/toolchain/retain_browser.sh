@@ -6,7 +6,7 @@ repo=jomcgi-org/homelab
 commit="$(git rev-parse HEAD)"
 # A publisher can also seed the release from a previously downloaded APK.
 archive=""
-if (( $# )); then
+if (($#)); then
 	archive="$(realpath "$1")"
 fi
 work="$(mktemp -d)"
