@@ -239,7 +239,7 @@ actions:
 
           # ---- 2. tests ---------------------------------------------------
           if [ "${GIT_BRANCH:-}" = "factory/HOME-1278" ]; then
-            bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
+            bazel test --config=ci --test_sharding_strategy=disabled //projects/factory/connector/dispatch:dispatch_test \
               --test_arg='-test.run=^(TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
               --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
               --remote_download_regex='(^|/)projects/factory/connector/dispatch/dispatch_test/test[.]log$' \
