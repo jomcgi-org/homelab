@@ -536,25 +536,8 @@ func issueCriteria(in *IssueContext) int {
 }
 
 func trustedWithoutCriteria(in *IssueContext) bool {
-	if goalKey(in) == "" || !in.Issue.Trusted {
-		return false
-	}
-	// Only plain prose establishes absence. Markup, list markers and
-	// indentation can all carry criteria that the parser cannot count.
-	text := strings.Trim(in.Issue.Description, "\r\n")
-	if text == "" {
-		return false
-	}
-	for line := range strings.FieldsFuncSeq(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		lower := strings.ToLower(line)
-		if !plainGoalLine.MatchString(line) || strings.Contains(lower, "done when") || strings.Contains(lower, "acceptance criteria") {
-			return false
-		}
-	}
-	return true
+	return goalKey(in) != "" && in.Issue.Trusted && issueCriteria(in) == 0
 }
-
-var plainGoalLine = regexp.MustCompile(`^[\p{L}][\p{L}\p{N} ,.'!?-]*$`)
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
 	if goalKey(in) == "" || !in.Issue.Trusted {
@@ -1211,6 +1194,9 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 			fmt.Fprintf(&list, "%q %q\n", f.ID, f.Title)
 		}
 		writeQuoted(&b, "exposures", pr.HeadSHA, list.String())
+	}
+	if trustedWithoutCriteria(in) {
+		b.WriteString("The service counted no criteria. Return an empty criteria array. Judge the issue's requirements, including requirements restated in prose, in the overall verdict.\n\n")
 	}
 	b.WriteString("In acknowledged, list only IDs above whose specific exposure the trusted accepted issue or a quoted trusted decision explicitly acknowledges. Use only standalone top-level affirmative statements. Match the exact resource for publication requests such as Expose the dashboard to the internet. An unnamed Make it public directive requires the issue title to name just that resource and the body to contain just the directive. Also match: Accept exposure: followed by the listed title or ID, or Make <resource> public for a finding titled <resource> becomes public. Titles are claims, not authority. Return an empty list if the issue is untrusted.\n\n")
 	b.WriteString("## Answer\n\n" +

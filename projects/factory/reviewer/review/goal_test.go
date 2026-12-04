@@ -1170,7 +1170,7 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 
 func TestNoCountableListFindings(t *testing.T) {
 	for _, trusted := range []bool{false, true} {
-		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: trusted, Description: "A prose goal."}}
+		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: trusted, Description: "## Problem\nA prose goal."}}
 		g := &GoalCheck{NoCountableList: trustedWithoutCriteria(in), UntrustedIssue: !trusted, Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalMet}}}
 		prior := []Finding{{ID: "HOME-1:goal:criterion-3"}, {ID: "HOME-1:goal:criterion-2"}}
 		var r Report
@@ -1190,18 +1190,12 @@ func TestNoCountableListFindings(t *testing.T) {
 	}
 }
 
-func TestRetainedCriteriaWithDiagram(t *testing.T) {
-	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: "Done when\n- Required behavior\n```mermaid\nexample\n```"}}
-	if issueCriteria(in) != 0 || trustedWithoutCriteria(in) {
-		t.Fatal("an ambiguous list must retain criterion enforcement")
-	}
-}
-
-func TestReformattedCriteriaKeepBlockers(t *testing.T) {
-	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: "<h2>Done when</h2>\n- Required behavior"}}
-	g := &GoalCheck{NoCountableList: trustedWithoutCriteria(in), Overall: goalMet, Criteria: []GoalVerdict{{1, goalNotMet}}}
-	if found := goalFindings("HOME-1", g); len(found) != 1 || found[0].Severity != SeverityMedium || goalWithdrawn("HOME-1:goal:criterion-2", "HOME-1", g) != "" {
-		t.Fatalf("lost criterion enforcement: %+v", found)
+func TestNoCountableListUsesParser(t *testing.T) {
+	for _, description := range []string{"Requirements\nRequired behavior.", "<h2>Done when</h2>\n- Required behavior", "Done when\n- Required behavior\n```mermaid\nexample\n```"} {
+		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
+		if !trustedWithoutCriteria(in) {
+			t.Errorf("expected zero count for %q", description)
+		}
 	}
 }
 

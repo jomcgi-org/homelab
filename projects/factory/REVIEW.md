@@ -96,9 +96,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   must number the same count. A numbering gap or any other ambiguity
   counts nothing, as does an issue with an HTML tag start, triple backtick or
   triple tilde: comments, code fences and HTML can hide or fake list items.
-  When a trusted, readable issue contains only plain prose with no criteria heading, a valid
-  answer reports only the overall finding and withdraws prior criterion findings
-  for that issue with a fixed note. Markup, list markers, indentation and ambiguous headings keep criterion enforcement.
+  When the service counts zero criteria for a trusted, readable issue, a valid
+  answer reports only the overall finding and withdraws earlier criterion findings
+  for that issue with the note "Withdrawn: the trusted issue has no countable criteria list."
+  The overall verdict assesses requirements expressed in prose as well.
   Untrusted or unreadable issue text keeps prior goal findings open. History replay withdraws nothing. A restated criterion gets
   a fresh verdict under the same ID. A missing reference or disagreement with
   a positive count withdraws nothing. The
