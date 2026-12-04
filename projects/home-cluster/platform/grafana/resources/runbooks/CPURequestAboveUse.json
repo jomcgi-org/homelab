@@ -1,0 +1,7 @@
+{
+  "graph": "last_over_time(namespace_container:cpu_usage_rate5m:p95_7d{namespace=~@namespace,container=~@container}[2h])",
+  "check": "last_over_time(namespace_container:cpu_request_running:max{namespace=~@namespace,container=~@container}[2h]) / last_over_time(namespace_container:cpu_usage_rate5m:p95_7d{namespace=~@namespace,container=~@container}[2h])",
+  "condition": "lt",
+  "limit": 3,
+  "steps": "The request is more than 3 times the container's 7-day p95 CPU use. CPU is compressible: a request is the pod's share under contention, and idle CPU stays usable by any pod. A large idle request only stops other pods from being scheduled (HOME-1653).\n\n1. Read the p95 and the request in the graph above, or:\n\nexport KUBECONFIG=~/.kube/factory-sessions.yaml\nkubectl get --raw '/api/v1/namespaces/prometheus/services/prometheus:9090/proxy/api/v1/query?query=last_over_time(namespace_container:cpu_usage_rate5m:p95_7d[2h])'\n\n2. Find the request in Git: grep the namespace's chart values or manifests for the container's `resources.requests.cpu`.\n3. Set it to about the p95, with a floor of 10-50m. Use the 7-day peak instead for a pod on a deny path or with deadlines. Leave CPU limits and memory as they are.\n4. Land the change through a PR. Do not edit the cluster. The alert clears at the next hourly evaluation after the new pods run."
+}

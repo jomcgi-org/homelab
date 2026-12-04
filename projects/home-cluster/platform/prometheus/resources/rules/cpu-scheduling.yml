@@ -1,0 +1,22 @@
+groups:
+  - name: cpu-scheduling
+    rules:
+      # kube-state-metrics has no scheduling reason, so the rule infers CPU
+      # requests as the cause: a node has over 90% of its CPU requested while
+      # the cluster uses under half of its CPU (HOME-1653).
+      - alert: CPURequestsBlockScheduling
+        expr: >-
+          count(kube_pod_status_unschedulable{job="kube-state-metrics"} == 1) > 0
+          and on ()
+          (sum(rate(container_cpu_usage_seconds_total{job="kubelet-resource",container!="",container!="POD"}[5m])) / sum(kube_node_status_allocatable{job="kube-state-metrics",resource="cpu"}) < 0.5)
+          and on ()
+          (max(sum by (node) (kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu"} * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{job="kube-state-metrics",phase="Running"}) == 1)) / on (node) max by (node) (kube_node_status_allocatable{job="kube-state-metrics",resource="cpu"})) > 0.9)
+        for: 20m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value }} pods are unschedulable while cluster CPU use is under 50% and a node has over 90% of its CPU requested (threshold 0.9 of allocatable)'
+          action: 'Confirm "Insufficient cpu" in the FailedScheduling events, then lower the requests that CPURequestAboveUse names in Git.'
+          graph: 'sum by (node) (kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu"} * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{job="kube-state-metrics",phase="Running"}) == 1)) / on (node) max by (node) (kube_node_status_allocatable{job="kube-state-metrics",resource="cpu"})'
+          threshold: '0.9'
+          runbook: 'https://factory-runbooks.jomcgi.dev/CPURequestsBlockScheduling'

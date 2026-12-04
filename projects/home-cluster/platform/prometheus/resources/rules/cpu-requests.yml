@@ -1,0 +1,31 @@
+groups:
+  - name: cpu-requests
+    # Hourly: the 7-day subquery reads about 4M samples. Read the recorded
+    # series with last_over_time(...[2h]), because an instant query sees a
+    # sample for only 5 min (HOME-1653).
+    interval: 1h
+    rules:
+      # The 7-day p95 of the busiest pod's 5-minute CPU rate, per namespace
+      # and container. Replica names change, so the series drop the pod.
+      - record: namespace_container:cpu_usage_rate5m:p95_7d
+        expr: >-
+          quantile_over_time(0.95, (max by (namespace, container) (rate(container_cpu_usage_seconds_total{job="kubelet-resource",container!="",container!="POD"}[5m])))[7d:5m])
+      # The largest CPU request of a Running pod, per namespace and container.
+      # A finished Job pod reserves nothing.
+      - record: namespace_container:cpu_request_running:max
+        expr: >-
+          max by (namespace, container) (kube_pod_container_resource_requests{job="kube-state-metrics",resource="cpu"} * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{job="kube-state-metrics",phase="Running"}) == 1))
+      - alert: CPURequestAboveUse
+        expr: >-
+          namespace_container:cpu_request_running:max >= 0.25
+          and on (namespace, container)
+          namespace_container:cpu_request_running:max > 3 * namespace_container:cpu_usage_rate5m:p95_7d
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.namespace }}/{{ $labels.container }} requests {{ $value }} CPU cores, above 3 times its 7-day p95 use of {{ with printf "namespace_container:cpu_usage_rate5m:p95_7d{namespace=%q,container=%q}" $labels.namespace $labels.container | query }}{{ . | first | value | printf "%.3f" }}{{ end }} cores (threshold 3 times, 0.25 cores or more)'
+          action: 'Lower the CPU request in Git to about the 7-day p95 (floor 10-50m) through a PR. Do not edit the cluster.'
+          graph: 'max by (namespace, container) (rate(container_cpu_usage_seconds_total{namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }},job="kubelet-resource"}[5m]))'
+          threshold: '{{ $value }}'
+          runbook: 'https://factory-runbooks.jomcgi.dev/CPURequestAboveUse'

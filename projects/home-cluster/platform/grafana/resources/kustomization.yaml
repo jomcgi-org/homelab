@@ -49,6 +49,8 @@ configMapGenerator:
       - runbooks/NodeDiskCritical.json
       - runbooks/NodeDiskPressure.json
       - runbooks/PodsUnschedulable.json
+      - runbooks/CPURequestAboveUse.json
+      - runbooks/CPURequestsBlockScheduling.json
       - runbooks/KagentSuspendTimedOut.json
       - runbooks/FactoryCodexQuotaLow.json
       - runbooks/FactoryCodexQuotaExhausted.json
