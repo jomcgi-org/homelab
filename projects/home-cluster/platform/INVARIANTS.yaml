@@ -94,8 +94,8 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/apps-project.yaml
   - bazel/helm/content_rules/content_rules.py
-  test: //projects/factory-landing/deploy:template_test
-  state: unproven
+  test: //bazel/helm/content_rules:apps_scope_test
+  state: live
 - id: PLAT-16
   statement: Factory and platform policies restrict egress to the kube-apiserver entity to TCP port 6443.
   mechanism:

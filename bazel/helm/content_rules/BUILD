@@ -4,6 +4,7 @@
 # gazelle:exclude content_rules.py
 # gazelle:exclude content_rules_test.py
 # gazelle:exclude coverage_test.py
+# gazelle:exclude apps_scope_test.py
 
 load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
@@ -66,6 +67,17 @@ py_test(
         "KUSTOMIZATION": "$(rootpath //projects:factory_kustomization)",
     },
     deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "apps_scope_test",
+    srcs = ["apps_scope_test.py"],
+    data = ["//projects:home-cluster/platform/apps-project.yaml"],
+    deps = [
+        ":content_rules_lib",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
