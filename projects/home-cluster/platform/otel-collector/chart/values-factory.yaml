@@ -10,12 +10,11 @@
 # source is cut to an allowlist and scraped every 120s. Measured on
 # 2026-11-13 with 55 pods: about 120 metric datapoints a minute (kubelet and
 # host about 90, Hubble about 27, API servers and operators about 17), about
-# 5.3M a month at most. Logs ran at 45-60 lines a minute (about 2-2.6M a
-# month), most of them Cilium's "Skipping named port" warnings about
-# ate-system policies; Warning events add a few a minute. That is about 8M a
-# month beside the hub's 4M. The collector has no hard log rate cap: dedup
-# (below) absorbs repeats, and a noisy component needs its own fix or an
-# exclusion. Halve an interval only after checking Honeycomb's usage view.
+# 5.3M a month at most. The pre-filter 24 h sample reported in HOME-1267
+# included about 75,000 Cilium "Skipping named port" warnings for ate-system
+# pods out of 150,000 pod log lines, and 2,880 CoreDNS import-glob warnings.
+# Warning events add a few a minute. The collector has no hard log rate cap.
+# Halve a scrape interval only after checking Honeycomb's usage view.
 #
 # API audit events (logs.audit) were outside that plan: 3,049,067 in the 24 h
 # to 2026-12-02 22:00Z, the busiest day so far, and 8.3M since 2026-11-28.

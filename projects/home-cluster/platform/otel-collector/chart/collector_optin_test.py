@@ -1633,3 +1633,71 @@ def _otlp_value(value):
 
 def _otlp_attributes(values):
     return [{"key": key, "value": _otlp_value(value)} for key, value in values.items()]
+
+
+def test_factory_known_noise_in_collector(tmp_path):
+    config = _named_collector_config(_render_overlay("values-factory"), LOGS)
+    port = 'level=warn msg="Skipping named port" pod=ate-system/example'
+    structured = {
+        "msg": "Skipping named port",
+        "level": "warn",
+        "pod": "ate-system/example",
+    }
+    glob = (
+        "[WARNING] No files matching import glob pattern: /etc/coredns/custom/*.server"
+    )
+    warning = 'level=warn msg="Endpoint regeneration failed"'
+    error = "[ERROR] plugin/errors: upstream timeout"
+    other_pod = port.replace("ate-system/", "other/") + " service=ate-system/backend"
+    other_json = json.dumps(
+        {**structured, "pod": "other/example", "service": "ate-system/backend"}
+    )
+    samples = {
+        "cilium-agent": [
+            port,
+            json.dumps(structured),
+            json.dumps(dict(reversed(structured.items()))),
+            warning,
+            other_pod,
+            other_json,
+        ],
+        "coredns": [glob, error],
+        "other": [glob, port],
+    }
+    resources = [
+        {
+            "resource": {
+                "attributes": _otlp_attributes(
+                    {
+                        "k8s.namespace.name": "kube-system",
+                        "k8s.container.name": container,
+                    }
+                )
+            },
+            "scopeLogs": [{"logRecords": [{"body": _otlp_value(s)} for s in lines]}],
+        }
+        for container, lines in samples.items()
+    ]
+    processors = {
+        name: config["processors"][name]
+        for name in config["service"]["pipelines"]["logs"]["processors"]
+        if name in {"filter/known-noise", "transform/parse", "filter/severity"}
+    }
+    exported = _replay_otlp(tmp_path, "logs", {"resourceLogs": resources}, processors)
+    kept = {}
+    for resource in json.loads(exported)["resourceLogs"]:
+        container = next(
+            attr["value"]["stringValue"]
+            for attr in resource["resource"]["attributes"]
+            if attr["key"] == "k8s.container.name"
+        )
+        kept[container] = [
+            record["body"]["stringValue"]
+            for scope in resource["scopeLogs"]
+            for record in scope["logRecords"]
+        ]
+    assert kept == {
+        "cilium-agent": [warning, other_pod, structured["msg"]],
+        "coredns": [error],
+        "other": [glob, port],
+    }

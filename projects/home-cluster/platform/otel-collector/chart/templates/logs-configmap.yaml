@@ -142,6 +142,14 @@ data:
       {{- end }}
 
     processors:
+      # Match the raw body before JSON parsing replaces it with the message.
+      filter/known-noise:
+        error_mode: ignore
+        logs:
+          log_record:
+            - 'resource.attributes["k8s.namespace.name"] == "kube-system" and resource.attributes["k8s.container.name"] == "cilium-agent" and IsMatch(log.body, "(?:^| )msg=\"Skipping named port\"|\"msg\"[ ]*:[ ]*\"Skipping named port\"") and IsMatch(log.body, "(?:^|[[:space:]])pod=\"?ate-system/|\"pod\"[[:space:]]*:[[:space:]]*\"ate-system/")'
+            - 'resource.attributes["k8s.namespace.name"] == "kube-system" and resource.attributes["k8s.container.name"] == "coredns" and IsMatch(log.body, "^\\[WARNING\\] No files matching import glob pattern(?::| |$)")'
+
       {{- if .Values.logs.audit }}
       {{- $af := .Values.logs.auditFilter }}
       {{- $routine := concat $af.routine $af.routineExtra }}
@@ -566,7 +574,7 @@ data:
         {{- end }}
         logs:
           receivers: [file_log]
-          processors: [memory_limiter{{ if .Values.logs.sanitize }}, transform/sanitize{{ end }}, transform/parse, filter/severity{{ if .Values.logs.redact }}, transform/redact{{ end }}{{ if .Values.logs.dedup.enabled }}, log_dedup{{ end }}, k8s_attributes, transform/service{{ if .Values.environment }}, resource/environment{{ end }}{{ if .Values.clusterName }}, resource/cluster{{ end }}, batch]
+          processors: [memory_limiter{{ if .Values.logs.sanitize }}, transform/sanitize{{ end }}, filter/known-noise, transform/parse, filter/severity{{ if .Values.logs.redact }}, transform/redact{{ end }}{{ if .Values.logs.dedup.enabled }}, log_dedup{{ end }}, k8s_attributes, transform/service{{ if .Values.environment }}, resource/environment{{ end }}{{ if .Values.clusterName }}, resource/cluster{{ end }}, batch]
           exporters: [{{ $hcExporter }}]
         {{- if $cm.enabled }}
         metrics:
