@@ -295,4 +295,10 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 			t.Fatalf("poll %d: got %d posts", i, got)
 		}
 	}
+	body := `{"version":"4","alerts":[{"fingerprint":"acbd1234","status":"firing","startsAt":"2026-01-01T00:05:00Z","labels":{"alertname":"AlertmanagerScrapeDown"}}]}`
+	resp := httptest.NewRecorder()
+	r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
+	if resp.Code != http.StatusNoContent || posts.Load() != 1 {
+		t.Fatalf("webhook after poll: status %d, Discord posts %d", resp.Code, posts.Load())
+	}
 }
