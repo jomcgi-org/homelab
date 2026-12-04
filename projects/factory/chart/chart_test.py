@@ -146,13 +146,16 @@ def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
 
 
 def test_binding_codex_code_mode_image() -> None:
-    assert "workload" not in _one(_render(), "Harness", "codex")["spec"]
+    # Deploy values give the coder the Mandoline image; code mode replaces it.
+    no_image = ["repositories[0].harnessImage="]
+    assert "workload" not in _one(_render(no_image), "Harness", "codex")["spec"]
     digest = "sha256:" + "a" * 64
     for mode in ("false", "true"):
         docs = _render(
             [
                 f"codexTrial.image.digest={digest}",
                 f"repositories[0].codexCodeMode={mode}",
+                *no_image,
             ]
         )
         spec = _one(docs, "Harness", "codex")["spec"]
@@ -1094,7 +1097,9 @@ def test_binding_relays_through_the_broker_with_an_actor_jwt() -> None:
 def test_binding_workspace_holds_only_placeholders() -> None:
     # The guarded origin's placeholders are reviewer_test.py's
     # test_a_mandoline_coding_binding_requires_guarded_push.
-    docs = _render(["repositories[0].guardedPush=false"])
+    docs = _render(
+        ["repositories[0].guardedPush=false", "repositories[0].harnessImage="]
+    )
     ns = "factory-r-homelab"
     env = {
         e["name"]: e["value"] for e in _in(docs, "Harness", ns, "codex")["spec"]["env"]
@@ -1414,6 +1419,8 @@ _MEMORY = [
     "http://hindsight-api.hindsight.svc.cluster.local:8888/mcp/homelab/",
     "repositories[0].memory.secret=hindsight-mcp",
     "repositories[0].memory.tools={recall}",
+    # The Mandoline prompt section would follow the memory one.
+    "repositories[0].harnessImage=",
 ]
 
 

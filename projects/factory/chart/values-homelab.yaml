@@ -327,6 +327,12 @@ repositories:
     # rejected the receiver's certificate; #9380 verifies it by the name it
     # holds, which checks with the servicedns trust bundle (HOME-804).
     guardedPush: true
+    # The private Codex+mandoline image built at 297369c50 (tag
+    # 2026.12.03.21.55.25-297369c50): the read-write `mandoline` wrapper and
+    # factory-mandoline on the same base as kagent.config.harnessImages.codex.
+    # It needs guardedPush and the production push-guard index (HOME-804,
+    # Joe 2026-12-03). Remove the line to return the coder to kagent's image.
+    harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:b6a207e5b1e05b345bfd0701fd537c687a6cc575c828f942f54934128135f341 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
     # factory-observe's ci_log tool, with an actor JWT; the server admits
     # this atespace for ci_log only (HOME-566).
     ciLog: true
