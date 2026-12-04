@@ -276,14 +276,14 @@ relative to `hub-final:projects/monolith/` unless stated otherwise.
   matching connector `internal/connector/connector.go:169`. Package `LICENSE`
   is byte-identical to root MPL-2.0
   (`sha256sum LICENSE projects/scotland-connector/plugin/LICENSE`). This does
-  not license upstream datasets. **FAIL (light-pollution attribution, #7253).**
-  The connector source explicitly leaves that render unattributed pending
-  open #7253. **PASS (recorded Walkhighlands sourcing boundary).** Walkhighlands
+  not license upstream datasets. **PASS (connector light-pollution attribution).**
+  Stargazing answers credit the [Falchi atlas](https://doi.org/10.5880/GFZ.1.4.2016.001)
+  under CC BY-NC 4.0 (see `TestAtlasCredit`). **PASS (recorded Walkhighlands sourcing boundary).** Walkhighlands
   sourcing was decided in completed #7252 and recorded in the connector's
   `ARCHITECTURE.md:454`: facts and links, with route prose, maps and GPX
   excluded. **FAIL (public NOAA/GMTED2010 attribution).** Aurora adds their
   provenance in `internal/connector/aurora.go:35`, absent from the page's source list.
-  Proposed correction: resolve the #7253 attribution gap and add the missing
+  Proposed correction: add the missing
   NOAA/GMTED2010 attribution to the public list before publication. This audit
   makes no new rights-clearance or legal decision; provider rights remain
   **UNVERIFIED under #7688**.

@@ -28,11 +28,11 @@ flowchart LR
 
 | Component | Role | Code | Pin | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
-| itsaplan | Owns requests and run history | `chart/templates/itsaplan.yaml` | Community 1.10.0 | Issues and comments | Database, S3 and OIDC secrets |
-| itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.10.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
+| itsaplan | Owns requests and run history | `chart/templates/itsaplan.yaml` | Community 1.13.0 | Issues and comments | Database, S3 and OIDC secrets |
+| itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.13.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
 | connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
 | taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
-| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork 8ca835bb6927 | Tasks and session messages | Controller ServiceAccount |
+| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork c1864918989e | Tasks and session messages | Controller ServiceAccount |
 | Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `1e7a877d0` | Workspace traffic | Actor identity and credentials scoped by policy |
 | browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
 | toolchain | Installs local checks for the coding binding | `toolchain/` | Built from this repo | Tool downloads | None |
@@ -49,10 +49,11 @@ flowchart LR
 | kagent-postgres | kagent's CNPG Cluster and the Secrets the factory chart reads | `kagent-postgres/` | CNPG operator | kagent controller queries | Generated database logins |
 | buckets | The factory namespace's Garage bucket keys | `buckets/` | Garage | None | Garage bucket keys |
 | discord | Routes mentions to Bosun | `discord/` | Built from this repo | Discord messages | Bot token and Discord memory access |
-| observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader` and `bosun_gloves_reader` logins, with SELECT on factory_connector only |
+| observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504), and read-only SQL to the factory's coder, reviewer and planner agents (HOME-1163) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader`, `bosun_gloves_reader` and `factory_reader` logins, with SELECT on factory_connector only |
 | alert-relay | Forwards Alertmanager notifications to Discord | `alert-relay/` | Built from this repo | Alertmanager webhooks | Discord webhook URL |
 | harness | Private Codex and Claude harness images with Semgrep Mandoline; a slim Hermes Agent image with the kagent fork's runner, for the homelab Discord agent (HOME-907) | `harness/` | Built from this repo on the pinned Codex and Claude harness images, Hermes Agent 0.23.4 and the fork's hermes-runner | Task and checkout; Hermes gets A2A turn text | Gateway placeholders |
-| mandoline | Runs bounded analysis on a pinned, clean checkout | `mandoline/` | Static command in the private Codex and Claude harnesses only | Tool output and checkout | None |
+| mandoline | `factory-mandoline` runs bounded, attested analysis on a pinned, clean checkout. The `mandoline` wrapper runs the free-form CLI with Git and cache hygiene, refuses edits and checkout configuration for read-only roles, appends one line of enum-only telemetry for each call to `/tmp/mandoline-telemetry.jsonl` in the actor pod, and posts the same enums to factory-broker, which exports `factory_mandoline_*` counters (HOME-1461); `mandoline/digest/digest.py` summarizes the log (HOME-1460) | `mandoline/` | Static commands in the private Codex and Claude harnesses only | Tool output and checkout | None; sends no OTLP (HOME-544-1) |
+| preflight | Gives invariant agents deterministic scans and capped Workers AI triage before they read code (HOME-1438) | `preflight/` | Built from this repo; no agent runs it yet | Checkout, diffs, Mandoline output and model answers | None; the egress gateway adds the Workers AI token |
 | intsec-harness | Finds and verifies security bugs in one git range of one subsystem (HOME-233) | `intsec-harness/` | Fork of defending-code-reference-harness d3bea6b5793b; trailofbits/skills pinned at run time | Checkout and agent output | None; runs in the private Claude harness |
 
 ## Current state
@@ -129,6 +130,33 @@ spent in that state. [Wire schema](https://github.com/kagent-dev/substrate/blob/
 
 A pool can scale to zero when idle. See [Worker pool autoscaling](worker-pool-autoscaling.md).
 
+### Agent nodes
+
+Every WorkerPool that the chart renders, and the Bosun browser, has a
+required node affinity for `workers.agentNodeLabel`
+(`factory.jomcgi.dev/agents=true`). The atelet and the snapshot Garage
+require the same label. Thus workers, sandbox I/O and snapshot traffic stay
+off the operator workstation node, whose disk also serves etcd. The broker,
+connector, reviewer service, reaper and kagent controller run on any node.
+
+```mermaid
+flowchart LR
+  subgraph AG[agent nodes]
+    W[WorkerPool workers] --> L[atelet]
+    L --> SG[snapshot Garage]
+    B[Bosun browser]
+  end
+  subgraph ANY[any node, workstation included]
+    C[connector, reviewer, broker, reaper, kagent, Substrate API]
+  end
+  C -->|places actors| W
+```
+
+With no agent node, workers stay Pending and the connector's `workerWait`
+holds sends. Joe asked for this on 2026-12-03 in a session (no comment
+link). Labels, rollout and pool changes:
+[Agent nodes](../home-cluster/README.md#agent-nodes).
+
 ### Sandbox checks
 
 The homelab coding binding supplies the local check tools and their download policy. Its prompt directs the coder to run `toolchain/bootstrap.sh` after cloning and source the generated environment in each shell. Remote tests run in PR CI.
@@ -177,8 +205,25 @@ Fork-runner scripts call Cloudflare Workers AI for Clef and Clairic
 The sandbox holds a placeholder, and the egress gateway injects the token.
 `OnePasswordItem` `factory-workers-ai` in `factory-r-homelab` supplies key
 `api-token`. EgressPolicy `workers-ai` binds it to `https://api.cloudflare.com` as
-`Authorization: Bearer`. No Agent references `workers-ai`, so no actor has the
-route until HOME-925 gives it to fork children.
+`Authorization: Bearer`.
+
+Joe decided that every factory agent gets the route
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
+HOME-1458). Each agent opts in through values, and the chart defaults keep
+every agent off:
+
+| Agent | Value | Namespace |
+| --- | --- | --- |
+| Coder, reviewer, planner | `workers-ai` in `agents.<agent>.egress` | The binding's namespace |
+| INTSEC audit and triage | `intsecAudit.workersAI: true` | `factory-intsec` |
+
+For an agent that opts in, the chart renders the item and the policy in that
+namespace and adds `workers-ai` to the Agent's `egressPolicyRefs`. An Agent
+without the ref has no route. The item and the policy in `factory-r-homelab`
+render without an opt-in. In `factory-intsec`, Role
+`factory-intsec-secret-reader` lets Substrate's credential provider read only
+Secret `factory-workers-ai`. Each namespace also needs its entry in Substrate's
+`credentialProvider.namespacePolicies`.
 
 The gateway refuses each request to `api.cloudflare.com` with 403, with one
 exception: a `POST` to the homelab account's run path for
@@ -188,13 +233,44 @@ the catch-all HTTPS route in
 reads `destination.hostname`, the value that authorizes the request and selects
 the token. A route matched by hostname misses `API.cloudflare.com`, which that
 value still admits. The egress scan does not read these request bodies: its
-HTTPS policy names `api.abliteration.ai` only.
+HTTPS policy names `api.abliteration.ai` only. An INTSEC session with the
+route can therefore send unpublished findings to Workers AI in a prompt.
 
 ### Memory
 
 Coders can only recall from Hindsight. When the submitted head merges, the
 connector retains its lesson. [Factory memory](memory.md) covers the coding
 binding, bank configuration and recovery procedure.
+
+### Invariant agents
+
+**Staged: off in the chart defaults.** Three Claude Code agents work on the
+invariant catalogue ([design](../../docs/agents/invariant-agents.md)). Each
+has its own namespace, atespace and broker actor, and reads the public
+repository from `github.com` with no credential.
+
+| Agent | Values key | Namespace | Model | Started by |
+| --- | --- | --- | --- | --- |
+| INTSEC audit and triage (Mythos) | `intsecAudit`, `intsecTriage` | `factory-intsec` | `claude-mythos-5-2` | Their CronJobs |
+| Fable, reliability | `fable` | `factory-fable` | `claude-fable-5-2` | A connector planner schedule (HOME-1442) |
+| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `max` | A later reviewer change, in observe mode (HOME-1445) |
+
+The render fails unless the actor's `broker.claude.modelAllowlist` entry lists
+only the agent's model. It also fails when another actor lists the Mythos or
+the Fable model, or when `arbiter.model` equals `fable.model`. The broker
+admits an atespace only while its agent is enabled. The Arbiter holds no
+GitHub or itsaplan token, so the chart gives it no merge, approval or write
+authority. `fable.workersAI` and `arbiter.workersAI` add the
+[Workers AI](#workers-ai) route to that Agent. [Fable](chart/templates/fable.yaml),
+[Arbiter](chart/templates/arbiter.yaml) and their
+[shared template](chart/templates/_invariant-agent.tpl).
+
+**Why.** Joe decided on 2026-12-03 to build Fable and the Arbiter now
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+Fable gets its own actor so that the Fable model stays with that actor
+([gate decision 3](../../docs/agents/invariant-agents.md#gate-decisions)).
+The Arbiter uses a different model because it never decides on its own
+proposal.
 
 ### Discord bot
 
@@ -221,6 +297,46 @@ waits for the next pass. The bridge serves `factory_discord_backfill_*` on
 Job stopped the factory sync three times on 2026-11-26.
 
 [Per-server agents](discord/server-agents.md) designs one persistent Hermes agent per server on ATE, with server-locked memory and per-server tools (HOME-905).
+
+### factory_sql for factory agents
+
+The coder, reviewer and planner agents read factory-db through
+factory-observe's `factory_schema` and `factory_sql` tools, as the
+`factory_reader` login (HOME-1163). The login reads a reviewed allowlist of
+16 tables under row policies that hide unpublished security work. Every view,
+the transcripts, the outbox and the other relations whose links no row rule
+checks are withheld. One owner-run rule, `factory_reader_work_item_visible`,
+decides the delivery chain, and three sets built from it once per statement
+(`factory_reader_visible_work_items`, `_runs` and `_attempts`) are the only
+predicates the policies use. Every policy that follows a work item, run or
+attempt column tests it against the matching set
+(`TestEveryLinkUsesTheVisibilityPredicate`). factory-observe refuses calls
+while a readable table lacks its effective restrictive SELECT policy
+(`factory_reader_policy_effective`), or while the login can skip row
+security. The policy check guards against drift, not against the owner.
+[Server agents](discord/server-agents.md) has the full rule.
+
+Joe's decisions:
+
+- Planners, triage and coders get the tools
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18471)).
+  The reviewer gets them too, under the embargo
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18472)).
+- Goal-check tasks may call the tools; the goal check does not change
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18490)).
+- The storyboard's per-issue withheld flag moves into factory-db, and row
+  security filters on it, in the follow-up #9106
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18491)).
+- The reviewer may read goal-check reasons in factory-db as untrusted
+  history and never restates them as its own findings
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18586),
+  [PR comment](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7347592266)).
+- The embargo helpers answer only yes or no, by design
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-19628),
+  [PR comment](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7353238372)).
+- The scored reviewer replay runs after rollout
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-19627),
+  [PR comment](https://github.com/jomcgi-org/homelab/pull/9098#issuecomment-7351567702)).
 
 ### itsaplan
 
@@ -415,355 +531,43 @@ records how they relate and routes results and feedback between them.
 
 ## Credential broker
 
-The reviewer calls `/github/reviewer-*` on the `factory-review-broker` Service in its own eponymous namespace with a separately projected audience. Its Deployment alone mounts the reviewer App key and writes the git tokens of the review bindings and, when `planner.enabled`, the planner binding. Admission lets it write only `github-git` in those namespaces. Each broker checks the App ID from its mounted Secret against its configured identity before minting. Prometheus scrapes both brokers for mint outcomes. Quota and run accounting stay on the author broker.
+**Live in the deployment values.** Two Deployments hold separate GitHub App
+keys. Each broker checks its mounted App ID before minting a token for a
+bound repository. The chart uses separate ServiceAccounts and admission rules
+to limit which namespaces each broker can write. [Author broker](chart/templates/broker.yaml),
+[review broker](chart/templates/review-broker.yaml) and [Secret admission](chart/templates/broker-admission.yaml).
 
-`projects/factory/broker`, one replica with `Recreate`. It reuses the Codex
-OAuth code in `projects/shared/go/tokenbroker`, with the grant Secret prefix
-(`factory-broker-grant-`), metric prefix (`factory_broker_`) and refresh
-window configured per consumer. No Lease: grant
-writes are newer-only and a `refresh_token_reused` answer rereads the Secret
-and retries once, using a newer durable grant when available. Repeated reuse
-stops further provider calls for that token and exposes `refresh_blocked` in
-the grant state metric and admin responses. Valid cached access tokens remain
-usable. The operator can await a pending writer or complete a new device login
-if the replacement was lost. Storage reads cannot distinguish a lost rotation
-from a successful rotation whose writes keep failing, so elapsed time never
-promotes this state to `login_required`. Relay failures remain recoverable 503s
-without causing the connector to persist a credential block. A newer stored
-grant with a different refresh token or a completed device login clears the
-reuse state, even after a prolonged persistence failure.
+- **Author.** `factory-broker` writes the coder's `github-git` Secret and
+  serves `/github/connector-token` to the connector. It relays model calls
+  using the verified actor identity and holds the provider credentials.
+  `GET /v1/task-analysis-pin` uses that identity's namespace to select the
+  coder or reviewer dispatcher. The dispatcher verifies the actor and returns
+  the main commit pinned for its active task. [Route registration](broker/cmd/broker/main.go)
+  and [pin handler](taskpin/http.go).
+- **Review.** `factory-review-broker` serves reviewer token and comment
+  requests from the reviewer dispatcher using the `factory-review-broker`
+  token audience. The chart helper `factory.reviewBrokerBindings` adds a
+  reviewer namespace per repository when review is enabled. With the planner
+  enabled it also adds the planner namespace for its selected repository.
+  The review broker writes read-only git tokens to `github-git` in those
+  namespaces. The planner consumes the Secret without calling a reviewer
+  endpoint. [Binding construction](chart/templates/_helpers.tpl) and
+  [planner deployment](chart/templates/planner.yaml).
 
-- **Codex relay.** The ModelConfig uses `provider: OpenAI`,
-  `openAI.apiFormat: responses`, `openAI.baseUrl` set to the broker's
-  Service with `/v1` (a DNS name, not an IP), and `actorJwt.audiences:
-  [factory-broker]`. [V] The name carries the cluster domain: Substrate
-  resolves actor destinations as absolute names, so `<svc>.<ns>.svc` gets
-  NXDOMAIN. [V] kagent binds that origin's `authorization` header
-  with prefix `Bearer `; Codex in the actor holds a placeholder that the
-  Substrate gateway replaces with a JWT minted for the actor, also over
-  cleartext `http`. The broker verifies it against the issuer's discovery
-  document and key set: signature (ES256 or RS256), `iss`, `aud`, `exp` and
-  `nbf` with 30 s skew, `sub` = `actor/<atespace>/<name>` with the
-  `actor.ate.dev` claim, and it rejects `worker-for-actor` tokens. Keys
-  refresh every 5 minutes; an unknown `kid` refetches at most every
-  30 seconds. The call is logged against the actor, atespace and actor UID
-  (the UID can be stale for a recreated actor, Substrate #2208). The relay
-  accepts `POST /v1/responses`, `POST /v1/responses/compact` and
-  `GET /v1/models` (the last two [I]), and forwards to
-  `chatgpt.com/backend-api/codex` with the grant's access token and
-  `chatgpt-account-id`, streaming SSE back. That the backend accepts the
-  Responses request Codex sends in API-key mode is [I] until the first live
-  run. Provider credentials exist only in the broker.
-- **Task analysis pins.** The broker routes the verified actor namespace
-  to its dispatcher. The dispatcher returns the main commit recorded for
-  that actor's active task. A later main commit does not change the pin.
-  The coder and reviewer dispatchers own these records. The author broker
-  serves the pin relay and the reviewer's bind and read routes, because it
-  holds the actor relay and the run database. The review broker gets no new
-  route, and the author broker gets no reviewer App material.
-  [Delivery scope](https://factory-plan.jomcgi.dev/factory/issue/HOME-727#comment-9802)
-- **Claude Code relay (HOME-232).** `broker.claude.enabled` defaults to
-  false. When enabled, the broker accepts only `POST /anthropic/v1/messages`
-  and `POST /anthropic/v1/messages/count_tokens`. It forwards them to
-  `https://api.anthropic.com/v1/messages` and its `count_tokens` endpoint.
-  SSE bytes flush as they arrive. The broker adds `Authorization: Bearer`
-  with Joe's Claude Code OAuth token and `anthropic-beta: oauth-2025-04-20`.
-  It preserves the client's other beta flags, API version and Claude Code
-  headers. It drops inbound credentials and cookies, and refuses redirects.
-
-  ```mermaid
-  flowchart LR
-    C[Claude Code actor] -->|placeholder x-api-key| G[Substrate gateway]
-    G -->|actor JWT, audience factory-broker| B[Broker Claude relay]
-    P[1Password factory-claude-cvp token] -->|broker-only Secret mount| B
-    B -->|OAuth Bearer, Messages API| A[Anthropic]
-    A -->|SSE| B
-    B -->|SSE| C
-  ```
-
-  The chart syncs `k8s-homelab/factory-claude-cvp`, field `token`, into the
-  broker namespace. Only the broker mounts it, at
-  `/etc/factory-claude-cvp/token`, without `subPath`. Each permitted request
-  rereads the file to pick up Secret rotation. The Secret has no Substrate
-  injection label or actor binding. This relay supports no API keys, refresh
-  flow or quota reading.
-
-  `broker.claude.modelAllowlist` maps verified JWT subjects,
-  `actor/<atespace>/<actorName>`, to exact model IDs. An empty map, missing
-  actor or unlisted model denies the request with 403 `claude_model_denied`.
-  Configure only Claude Code actors; requests also need `User-Agent:
-  claude-cli/...` and `x-app: cli`. These client markers do not replace JWT
-  verification or the allowlist. kagent's
-  [actor name](https://github.com/kagent-dev/kagent/blob/558e3d761d8ed2b0d23bfef1867a9d1915210121/go/core/internal/substrate/client.go#L284)
-  is `session-<lowercase-session-ID>`. The key `actor/<atespace>/session-*`
-  matches every session actor of that atespace, such as each run of a
-  scheduled planner. It is the only wildcard; config validation refuses
-  every other `*`. An exact key wins over the wildcard for its subject.
-  The existing `actorJwt.allowedAtespaces` restriction also applies.
-  JSON bodies are bounded, inspected and re-encoded before forwarding;
-  compressed bodies are refused. Limits default to 32 MiB, 64 concurrent
-  calls and a five-minute stream idle timeout. The listener's two-minute
-  request read timeout also applies.
-
-  Local failures use `factory_error`: `actor_unauthenticated` (401),
-  `claude_code_required` or `claude_model_denied` (403),
-  `claude_token_unavailable` (503), and `claude_upstream_unreachable` (502).
-  An upstream 401 becomes `claude_login_required` (401), without a retry;
-  replace the 1Password token. Upstream 429 status, body and `Retry-After`
-  pass through. Other upstream errors use `claude_upstream_error`, preserving
-  the status; redirects become 502. Logs exclude credentials and bodies.
-  The chart renders no Claude configuration, token mount, 1Password item or
-  Anthropic egress rule with the [chart default](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/chart/values.yaml#L234-L235)
-  of `broker.claude.enabled: false`. The [homelab deployment values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L45-L46) set it to `true`.
-
-  **kagent v1.0.1 compatibility: verified in source.** Its
-  [Claude compiler](https://github.com/kagent-dev/kagent/blob/558e3d761d8ed2b0d23bfef1867a9d1915210121/go/core/internal/translator/claude/compiler.go#L182)
-  accepts `ModelConfig.spec.anthropic.baseUrl` and sets `ANTHROPIC_BASE_URL`.
-  An agent profile with `harness: claude` (only `agents.planner`) renders
-  that ModelConfig: `provider: Anthropic`, `anthropic.baseUrl` set to the
-  broker Service URL ending in `/anthropic`, without `/v1`, and
-  `actorJwt.audiences: [factory-broker]`.
-  Its [credential target](https://github.com/kagent-dev/kagent/blob/558e3d761d8ed2b0d23bfef1867a9d1915210121/go/core/internal/translator/credentials.go#L259)
-  injects the JWT into `x-api-key` without a prefix. The broker verifies that
-  header or a Bearer JWT and rejects requests containing both. The sandbox
-  holds only the `ANTHROPIC_API_KEY` placeholder. The
-  [harness pin](https://github.com/kagent-dev/kagent/blob/558e3d761d8ed2b0d23bfef1867a9d1915210121/go/harness/claude/config/config.go#L25)
-  is Claude Code 2.1.285. Its published package confirms the OAuth beta and
-  client headers. [V] Live subscription acceptance and Mythos entitlement
-  remain untested; this change does not enable the relay or add an audit binding.
-
-  **Verification.** The broker contract uses a local TLS identity provider,
-  signed actor JWTs and a fake Anthropic server; it needs no provider credential.
-  `TestClaudeCodeSubscriptionRelayThroughBroker` loads the file configuration
-  and runs the production builder, verifier and relay listener. It sends the
-  harness's `x-api-key` JWT and checks that only the broker's fixture token
-  reaches the provider, as OAuth Bearer with the beta header. It checks both
-  endpoint paths, actor and model denial, upstream 401/429 and receipt of an
-  SSE event while the provider still holds the rest of the response.
-
-  | Contract | Registered test evidence |
-  | --- | --- |
-  | Configuration through provider request, including credential replacement | `//projects/factory/broker/cmd/broker:broker_test`, `TestClaudeCodeSubscriptionRelayThroughBroker` in [main_test.go](broker/cmd/broker/main_test.go) |
-  | JWT authentication and default-deny allowlist | `TestClaudeAuthenticatesAndDefaultsToDeny` and `TestClaudeValidatesModelAndRoutesBeforeUpstream` in [claude_test.go](broker/relay/claude_test.go) |
-  | Incremental SSE and upstream 401/429 | `TestClaudeStreamsBeforeCompletion` and `TestClaudeUpstreamErrors` in the same relay test file |
-  | Secret isolation and disabled chart default | Claude tests in [chart_test.py](chart/chart_test.py) |
-
-  The relay tests are registered in
-  `//projects/factory/broker/relay:relay_test`; PR CI runs the Go targets.
-  The chart tests render manifests with Helm. These fixtures establish the
-  broker's protocol and credential boundary. A later enabled audit binding
-  must check live subscription acceptance and the chosen Mythos model ID.
-- **Relay errors** are JSON `{"factory_error": ...}`: `actor_unauthenticated`
-  (401); `codex_login_required` (401, for an empty grant or `invalid_grant`);
-  `codex_quota_exhausted` (429 with `resets_at`, from the `x-codex-*` headers or a
-  `usage_limit_reached` body; a current exhausted window blocks before the
-  backend is called). It sends no `Retry-After`: Codex sleeps until that
-  deadline, so on 2026-11-16 three turns held coding slots for 12 hours.
-  Without it, Codex 0.161.0 fails the turn at once, and the connector pauses
-  the grant until `GET /codex/quota` reads usable
-  (HOME-127); `codex_grant_unavailable` (503, transient: a failed
-  refresh, an unresolved consumed token, a missing grant Secret, or the
-  backend refusing a freshly refreshed token); `relay_busy` (503). A backend 401 replaces the token
-  once, and concurrent 401s for the same token wait on that one refresh.
-  Other backend 429s pass through for Codex to retry. The connector treats
-  the login and quota codes as credential and quota failures.
-- **Limits.** Request bodies up to 32 MiB read within 2 minutes, at most 64
-  requests in flight, and any upstream response silent for 5 minutes is cut.
-  Each verified actor subject can hold up to eight slots by default
-  (`codex.maxConcurrentRequestsPerActor`). Excess requests receive 429
-  `relay_actor_busy` with `Retry-After: 5`. When `codex.allowedModels` is
-  non-empty, both response endpoints require a listed JSON model or return
-  400 `model_not_allowed`. An empty list permits all models.
-  The body watchdog starts at response headers for each attempt. Initial
-  and retried 401 drains and 429 inspection each read at most 64 KiB within
-  `StreamIdleTimeout` (5 minutes by default), even if bytes keep arriving.
-  A timed-out 401 drain still permits the one token refresh and retry;
-  two stalled 401 bodies spend at most twice that limit reading bodies,
-  plus the separately bounded refresh and response-header waits. A stalled
-  429 returns `codex_upstream_unreachable` (502) unless quota exhaustion is
-  already known. Other responses reset the idle deadline as bytes arrive,
-  so active SSE has no overall time limit. Actor cancellation aborts body
-  reads immediately; completion or failure releases the concurrency slot.
-  Quota observations are committed off the request path, latest only.
-- **Quota reading.** A reading comes from relayed `x-codex-*` headers or
-  from `GET chatgpt.com/backend-api/wham/usage`. It expires 30 minutes after
-  it arrives, or at its first window reset if that is sooner. Every minute
-  the broker checks the stored reading and reads the usage endpoint once it
-  has expired, so relayed traffic defers the read. A failed read keeps the
-  old reading and retries after 5 minutes; one read runs at a time.
-- **Refresh.** One grant, `codex-primary`, from the broker's own device
-  login: `POST /admin/codex/login` returns the user code, `GET` reports
-  state, `POST /admin/codex/refresh` forces a refresh. These require a
-  projected ServiceAccount token (audience `factory-broker`) whose TokenReview
-  username is in `tokenReview.adminSubjects`. `broker.operatorServiceAccount`
-  creates a ServiceAccount for operators and adds it there; they mint a
-  short-lived token for it, and a ValidatingAdmissionPolicy keeps any Pod
-  from running as it. The grant refreshes when under
-  24 h from expiry or 7 days old, single-flight, written to the Secret
-  before use, checked every 10 minutes without traffic. When a refresh fails
-  but the stored access token is still valid, the relay keeps serving it and
-  the grant state metric reports the failure. The chart pre-creates the
-  empty grant Secret: the store only updates it, so a missing Secret is a
-  deployment fault (state `missing`, 503) that a login cannot fix. ActorJWT
-  leaves no relay key to rotate.
-  Once a device code has been exchanged, installing the login waits for any
-  active refresh and retries persistence five times with a 10 s deadline per
-  attempt. Cancellation of the device flow does not cancel these writes.
-  Exhaustion reports `persistence_pending`; POST the login endpoint again to
-  save the retained bundle without exchanging the code again. This recovery
-  state is in memory and does not survive a broker restart.
-- **GitHub.** Installation tokens from the factory GitHub App (key, App ID
-  and installation ID mounted from the 1Password Secret). Every 30 minutes
-  the broker mints one token per repository binding (`repositories=[repo]`,
-  `contents: write`) and writes Secret `github-git` in the binding's
-  namespace: key `basic` holds base64 of `x-access-token:<token>`, labelled
-  `substrate.ate.dev/injectable: "true"`. The agent's git sends a placeholder
-  `Authorization: Basic` header that the gateway replaces for
-  `https://github.com`; Substrate's credential provider needs a RoleBinding
-  in each binding namespace (step 8). The connector fetches its own token
-  from `GET /github/connector-token?repository=<owner/name>` with a
-  TokenReview-checked projected token: contents and pull requests write,
-  checks and statuses read, and `merge_queues: write` [I]. A token must name
-  exactly the repository and exactly the requested permissions (GitHub adds
-  `metadata: read`); any other token is revoked and the mint fails. The
-  broker only updates a `github-git` Secret labelled
-  `app.kubernetes.io/managed-by=factory-broker`. `GET /codex/quota` serves
-  `connectorSubjects` and `reviewerSubjects` the stored quota reading:
-  `exhausted` (the relay's pre-check without its probe), `resets_at` and
-  `received_at`. It never calls the backend.
-- **Reviewer App.** `githubReview` configures the reviewer App
-  (`jomcgi-factory-review`, "Merge authority") the same way, kept apart from
-  the author's: it mints a read-only (`contents: read`) `github-git` Secret
-  in each `reviewBindings` namespace, which must not be a coding binding's,
-  and serves `GET /github/reviewer-token?repository=` to `reviewerSubjects`
-  only, with checks and merge queues write, pull requests, contents and
-  statuses read. The reviewer's PR comment needs a separate token with
-  `issues: write` and `pull_requests: write`
-  (`githubReview.commentPermissions`): GitHub refused a PR conversation
-  comment from a token with `issues: write` alone (HTTP 403, 2026-11-15).
-  `pull_requests: write` could approve, so that token never leaves the
-  broker. `/github/reviewer-comments` (`github.CommentProxy`), for the same
-  subjects only, finds the oldest comment
-  `githubReview.commentAuthor`, the reviewer's bot login, wrote on a PR
-  (reading up to 10,000 comments a page at a time and stopping at the first
-  match, so the reviewer makes one request), creates a comment on a pull
-  request (an issue number is refused), and edits a comment on a pull
-  request that the bot login wrote. Lookup has a five-minute budget in both
-  the reviewer and its broker client. The comment write gets a fresh
-  30-second budget after lookup. The inline operation checks the PR head,
-  submits COMMENT reviews, and replies to and resolves finding threads
-  identified by the bot login and a service marker. A refused thread
-  operation logs the operation, the thread and GitHub's reasons in the
-  broker. GitHub's `FORBIDDEN` answers `403 github_forbidden`: the comment
-  token lacks a permission. The reviewer then stops at once. Any other
-  failed resolution retries after one minute, doubled each time, and stops
-  after six tries for that check; a new check or a restart starts again.
-  On 2026-11-29 the live comment token replied to a thread on #8823 but
-  could not resolve it (HOME-952): `resolveReviewThread` answered
-  `FORBIDDEN: Resource not accessible by integration`. GitHub's reference
-  names no permission for that mutation; other projects report that an App
-  token resolves a thread only with `contents: write`.
-  `githubReview.commentContentsWrite` (chart value
-  `reviewer.commentContentsWrite`, default off) adds `contents: write` to
-  the comment token and to no other token. The reviewer agent's
-  `github-git` token and the check token keep `contents: read`, and the
-  config refuses the option under `github` and refuses `contents` in
-  `commentPermissions`. Joe approved this wider token on 2026-11-29 in his
-  session. With the option on, the review broker's comment token could
-  write repository contents. The token stays in the broker, the proxy
-  sends no contents request with it, and the merge queue and branch
-  protection still guard `main`. Activation has two steps, in order:
-  (a) Joe sets the App's Contents permission to "Read and write" and
-  accepts it on the org installation; (b) a values PR sets
-  `reviewer.commentContentsWrite: true`. Before (a), GitHub refuses a
-  token request that asks for `contents: write`, and every reviewer
-  comment fails. The proxy serves
-  only these comment operations, and runs only when that login is set. An App without those
-  permissions fails only the comment, and the check token never gains
-  them. `merge_queues: write` alone does not let this token
-  enqueue: the first live attempt was refused with `FORBIDDEN` (2026-11-14),
-  so the reviewer enqueues nothing ("Merge authority"). With `reviewer.enabled`, the chart mounts the separate App from
-  `reviewer.githubApp.itemPath`, derives `reviewBindings` from the review
-  namespaces and, when `planner.enabled`, the planner namespace, and admits only `factory-reviewer` in `reviewerSubjects`.
-  The config refuses loading both App keys into one process, a writable
-  agent token, any reviewer write besides checks and merge queues, a
-  comment token writing anything but issues, and a
-  subject that is also a connector or admin subject.
-- **Listeners.** The relay port admits only Substrate's egress gateway; a
-  second port serves the admin endpoints, connector tokens, the connector's
-  quota read and metrics, and
-  admits the connector and, when enabled, the reviewer, so no actor can reach
-  them. Operators use a port-forward. Cilium L7 rules could split one port instead, but Hubble
-  would then record each relayed request's actor JWT.
-- **RBAC** the chart grants the broker: `create` on `tokenreviews`; in its
-  own namespace `get`/`update` on the grant Secret and the quota ConfigMap
-  by `resourceNames`; in each binding namespace `create` on Secrets (RBAC
-  cannot restrict `create` by name) and `get`/`update` on `github-git` by
-  `resourceNames`. A ValidatingAdmissionPolicy closes the `create` gap: the
-  broker's ServiceAccount may write only its grant Secret and Opaque
-  `github-git` Secrets in binding namespaces, so it cannot mint a
-  ServiceAccount token. Its image, like every first-party image, is private
-  on GHCR; the chart syncs `k8s-homelab/ghcr-read-permissions` into the
-  factory namespace as a pull secret.
-- **Metrics** (`factory_broker_*`): grant state and expiry, refresh checks
-  and the shared refresh counters, relay requests by outcome and status
-  class, actor JWT rejections by reason, GitHub mints by kind, binding and
-  outcome, usage endpoint reads by outcome, and the shared quota gauges.
-  Labels come only from fixed sets or configuration.
+[Broker operations](broker/README.md) covers token rotation, Secret writes
+and the reviewer's broker-held comment credential.
 
 ## Identities
 
 The connector sends fixed-field notifications to the in-cluster Discord bridge. See [activation and caller credentials](deploy/notify.md).
 
-**Scheduled planner identity (HOME-40).** `planner.enabled` is false in the
-chart's defaults and true in the deploy values (2026-11-25, on Claude Opus 5.5).
-When set, the chart renders:
-
-- an itsaplan `cron` schedule `planner-<job>` per `connector.plannerSchedules`
-  entry that sets `cron` and `prompt`. The bootstrap Job writes it on the
-  `homelab-planner` agent. Its prompt is `factory-planner-schedule:<job>`: it
-  only names the job for the connector and never reaches a model. The
-  bootstrap pauses, and never deletes, a schedule that leaves the values;
-- one kagent Agent (`agents.planner`) in its own namespace, with a read-only
-  `github-git` token, no memory or MCP server, no push-guard rewrite and no
-  itsaplan or coding key. It runs on Codex, or with `harness: claude` on
-  Claude Code through the broker's Claude relay. Claude needs
-  `broker.claude.enabled` and a digest-pinned Claude `planner.harnessImage`;
-  the render fails without them;
-- the connector's `planner` config (agent key, key file, Agent, run timeout),
-  and the planner's key file beside the agents' in the connector's key volume.
-
-A schedule's `inputs` adds data that the connector reads from its own
-database, as quoted evidence ([Inputs](connector/planner.md)). The planner
-Agent itself still reads only the repository.
-
-```mermaid
-flowchart LR
-  B[bootstrap Job] -->|cron schedule planner-job| I[itsaplan]
-  I -->|run, trigger schedule| C[connector]
-  C -->|fixed prompt from main, fresh session| P[planner Agent]
-  R[review broker: reviewer App contents read] -->|github-git| P
-```
-
-**Why.** The planner's token comes from the reviewer App's existing agent
-permission (`contents: read`), through a review broker binding for the planner
-namespace, so no App permission changes. The author broker has no planner
-binding and only relays the planner's model calls. The planner calls no broker
-endpoint, so the review broker admits only the reviewer. The itsaplan `homelab-planner` agent
-is `readOnly` (work items read) with no triggers; a cron schedule needs
-neither, because `runnerScope: team` lets the admin schedule it
-(`isTriggerableBy`). The `/projects/<key>/agent-schedules` routes exist on the
-live instance (HOME, 2026-11-24: HTTP 200, no schedules yet), so finding 13's
-core schedules need no Pro. A schedule below the workspace's
-`minScheduleIntervalSeconds` is refused by itsaplan and stops the bootstrap.
-To turn it on: add the namespace to `kagent.rbac.namespaces` and to Substrate's
-`credentialProvider.namespacePolicies`, set `planner.enabled`, and give each
-job a `cron` and `prompt`. A Claude planner also needs its model in the
-broker's `claude.modelAllowlist`. Each run starts a fresh session, so the entry
-is the wildcard `actor/<planner atespace>/session-*` (#8690). The deploy values
-run a Codex planner on `gpt-6.2-astra` (2026-12-01), so they list no planner
-entry, and run a `smoke` job that fires once (cron `0 14 26 11 *`) with ceiling backlog.
-HOME-40 closes when that run passes; the smoke entry is then removed.
+**Live in the deployment configuration.** The connector and reviewer
+dispatchers authenticate to their respective brokers with projected
+ServiceAccount tokens. Coder, reviewer and planner actors use their
+namespace's git credential. Their model calls go through the author broker
+with a Substrate actor JWT. The scheduled planner gets its prompt from
+the connector and its repository access from the review broker.
+[Deployment values](deploy/values.yaml) and [planner inputs](connector/planner.md).
 
 ### Factory front page
 
@@ -782,10 +586,10 @@ Concurrent GitHub batches across bindings read checks, the reviewer check
 (or review decision) and queue state. No issue bodies, check output,
 transcripts or tokens enter the response.
 
-The itsaplan contract is pinned to v1.10.0 commit `6c7c2fe2`: the
-[project route](https://github.com/croffasia/itsaplan/blob/6c7c2fe2cb9d810d29c68e054de25876b47434f8/apps/api/src/modules/projects/index.ts#L143)
+The itsaplan contract is pinned to v1.13.0 commit `52f87275`: the
+[project route](https://github.com/croffasia/itsaplan/blob/52f87275434853618e8852085d22461d92c33a83/apps/api/src/modules/projects/index.ts#L151)
 returns assignees with `userId`, nullable `username` and `kind`, and the
-[issue listing](https://github.com/croffasia/itsaplan/blob/6c7c2fe2cb9d810d29c68e054de25876b47434f8/apps/api/src/modules/issues/index.ts#L462)
+[issue listing](https://github.com/croffasia/itsaplan/blob/52f87275434853618e8852085d22461d92c33a83/apps/api/src/modules/issues/index.ts#L498)
 filters by `assigneeUserId` (at most 500) but not by a null delegate, which the
 connector checks. Without a member `joe`, `needsYou` is null and only Needs you
 shows as unavailable. On 2026-11-16 HOME's assignees included `joe` (`member`).
@@ -800,9 +604,9 @@ HOME-644 owns
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-439#comment-7511)). On the same port,
 `POST /decide` accepts `{"key":"HOME-42","choice":1}` with a one-based choice
 number. Send the status item's `choiceRevision` in double quotes in the
-`If-Match` header. An edited or reordered list returns 409. This endpoint
-is staged. HOME-440 wires the front page and HOME-441 wires the Discord bridge,
-including their token mounts and submission clients. Both callers require
+`If-Match` header. An edited or reordered list returns 409. The pick route is live in the deployment configuration. Landing submits picks
+through its [server](../factory-landing/server.mjs) with the token projected by
+its [Deployment](../factory-landing/chart/templates/workloads.yaml). Callers require
 projected ServiceAccount tokens with audience `factory-decide` and subjects
 `system:serviceaccount:factory-landing:factory-landing` and
 `system:serviceaccount:factory-discord:discord-bridge`. The connector reads
@@ -837,7 +641,7 @@ upstream listing, a failed refresh or a stopped poller clears it, and
 `/status` returns 503. Each failed refresh logs `status refresh failed` with
 its stage (`needs_you`, `work_items`, `github_budget`, `github`, `titles` or
 `other`) and a timeout flag, but no upstream error text. Visitors trigger no
-upstream reads; the credential-free landing server proxies only this snapshot,
+upstream reads; the landing status handler proxies this snapshot,
 with a two-second timeout.
 
 **Why.** The connector already has the store and coordinator read access. The
@@ -871,7 +675,7 @@ landing handler uses its fixed token file. Each connector endpoint accepts
 only its listed audience and rejects tokens for every other action.
 Send the revision Joe saw in a quoted `If-Match`. On conflict, refresh
 and require a new selection. The [pick proxy](../factory-landing/server.mjs)
-exists today. All other write routes and their audiences below are proposed.
+is live. The remaining actions below describe the control centre design.
 
 | Action | Connector endpoint | Token audience | Revision and effect |
 | --- | --- | --- | --- |
@@ -908,38 +712,11 @@ Each step fits one PR:
 
 ### Authentication
 
-The factory edge checks operator membership on every protected browser request.
-The gateway-wide SecurityPolicy covers the landing page, Argo CD, itsaplan and
-Grafana. The kagent HTTPRoute has its own SecurityPolicy because it also forwards
-the access token. Both policies verify the ID token against the factory-edge
-issuer and audience and allow the request only when the token’s `groups` array
-contains `authentik Admins`, the group bound to the Authentik application.
-That group is the operators group the edge requires
-([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-291#comment-3907)).
-A signed-in user whose token lacks that membership receives HTTP 403 at Envoy.
-
-The HOME-291 integration test installs the production HTTPRoutes in kind with
-an echo service behind each route. Its issuer signs tokens for both an operator
-and an applicant so the gateway makes the authorization decision in both cases.
-For each of the five application hosts, the test completes the OAuth callback,
-sends the resulting session cookies on a fresh request to `/`, and requires the
-operator to receive HTTP 200 from the backend and the applicant to receive
-HTTP 403. The kagent backend must also receive the operator’s bearer token.
-The PR runner's kernel has no key sysctls, so the test skips there; HOME-421
-runs it in CI, and a live check after rollout covers the five hosts
-([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-291#comment-4159)).
-[Session assertions](../home-cluster/platform/edge/tests/oidc/session.py) ·
-[Route and backend setup](../home-cluster/platform/edge/tests/oidc/run.sh)
-
-| Who | How |
-| --- | --- |
-| Humans to itsaplan | Edge OIDC, then itsaplan's own OIDC client `factory-itsaplan` in Authentik; invite-only registration; a break-glass admin with a generated password |
-| Humans to kagent | Edge OIDC forwards the access token to kagent in trusted-proxy mode. Session ownership limits each user to their own sessions |
-| Connector to kagent | Projected ServiceAccount token (audience `kagent-invocation`) of the kept ServiceAccount `factory/factory-connector`, reviewed by kagent with TokenReview; principal `kubernetes:<authority>` and the ServiceAccount UID (finding 15) |
-| Connector to itsaplan | A coordinator external agent for comments, human-gate issues, run lookups and moving merged issues to Done (`work_items` create, read and edit, `ai_agents read` in each bound project); the coding agent's key claims runs |
-| Connector and agents to GitHub | Broker-minted App tokens, one repository per binding. The connector fetches its token with a projected ServiceAccount token (audience `factory-broker`, subject in the broker's `connectorSubjects`) and caches it until 15 minutes before expiry; a GitHub 401 refetches once |
-| Independent review | During bootstrap, local review agents approving as a trusted reviewer (`jomcgi`); afterwards the reviewer App's required `factory review` check ("Merge authority") |
-| Workloads | Substrate pod certificates and actor SPIFFE IDs; no SPIRE |
+**Live in the edge configuration.** Envoy checks operator group membership
+on protected browser routes. The kagent route also forwards the access token.
+The connector authenticates to kagent separately using its projected
+`kagent-invocation` token. [Edge session checks](../home-cluster/platform/edge/tests/oidc/session.py)
+and [connector chart](chart/templates/connector.yaml).
 
 ## Merge authority
 
@@ -1058,6 +835,15 @@ apply. HOME-416 covers plain lists only, and HOME-436 owns unusual Markdown
 and full CommonMark parsing
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-416#comment-4353)).
 
+Criterion findings advise on docs, test and spike heads
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235)).
+`goalClass` in `reviewer/review/goal.go` classes each head from GitHub's
+file list and the trusted issue title. The saved State keeps the class
+(`GoalCheck.Class`), so a replay renders the same findings. On those heads
+`goalFindings` renders a `not_met` or `unclear` criterion low, and `Assess`
+keeps it low when the same criterion blocked an earlier head. The overall
+finding keeps its severity. The goal check span carries `review.goal.class`.
+
 The reviewer stores private goal replies and goal task indexes for 14 days
 from first receipt. `reviewer.goalAudit.storage` selects the store
 ([HOME-1164](https://factory-plan.jomcgi.dev/factory/issue/HOME-1164)):
@@ -1089,6 +875,23 @@ the cluster after the switch. An operator deletes them after the last
 mirror copy log shows equal counts:
 `kubectl -n factory delete cronjob/factory-reviewer-goal-audit
 networkpolicy/factory-reviewer-goal-audit pvc/factory-reviewer-goal-audit`.
+
+Only the reviewer reads the bucket. A maintainer session reads the reasons
+for a head through the connector's private reply on the HOME issue
+([recipe](../../docs/agents/reference.md#private-goal-reasons),
+[HOME-1365](https://factory-plan.jomcgi.dev/factory/issue/HOME-1365),
+[Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1365#comment-20264)).
+That path already checks the requesting account, the current head and the
+completed check. Web sign-in to itsaplan admits only `factory-operators`
+and authentik admins, with a second factor. The storyboard publishes no issue
+comments. The goal finding text names the recipe. The reply text also stays
+in the connector's `outbox` table, which the `factory_sql` readers can read
+([HOME-1366](https://factory-plan.jomcgi.dev/factory/issue/HOME-1366)).
+
+| Option | Why not chosen |
+| --- | --- |
+| A read tool on factory-observe or factory-mcp | Factory agents call these services, so the tool needs a new caller identity and its own head checks. |
+| A session key for the bucket | A second bucket credential with no head or check proof, and a raw record holds more than the reasons. |
 
 The connector sends actionable findings to the coder for revision. When
 only human approval is outstanding, it waits. The reviewer checks Joe's
@@ -1127,19 +930,176 @@ keeps the check blocked and carries every known finding. No review or
 approval clears it; open a new PR from commits no review has seen, such
 as a rebase or squash onto main (#8009).
 
+The reviewer records spec fidelity in observe mode
+([HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459)). A head
+is in scope when it changes a TLA+ module, a TLC config, a `BUILD` file
+beside a module, a `tla-manifest` file or a file that a
+`tla-manifest.lock.json` anchors. The service compares the merge base with
+the head (`reviewer/review/fidelity.go`) and reports each weakened model
+check as a delta.
+
+```mermaid
+flowchart LR
+  gather["gather: read merge base and head"] -->|bounded file reads| audit["FidelityAudit"]
+  audit -->|kinds and paths| state["review state"]
+  audit -->|kinds and paths| comment["PR comment, collapsed block"]
+  audit -->|log line and counter| metric["factory_reviewer_observed_blocks_total"]
+  gather -->|unchanged| verdict["human gate, findings, check conclusion"]
+```
+
+The delta kinds are `invariant_removed`, `property_removed`,
+`invariant_changed`, `tlc_test_removed`, `tlc_test_changed`,
+`expect_fail_dropped`, `config_removed`, `spec_removed`, `bounds_shrunk`,
+`constraint_added` and `anchored_file_touched`. All but the last are a
+shared contract with the deterministic tier of the Python tool that agents
+run in sandboxes. That tool (`preflight/fidelity_audit.py`), the
+`tla_spec_tests` macro and the lock file arrive with #9342, #9343 and #9351.
+Until they land, the fixtures in `reviewer/review/fidelity_test.go` are the
+contract, and a repository with no lock file anchors nothing.
+
+The record changes no verdict
+(`TestFidelityObservationLeavesTheVerdictUnchanged`). It is `unavailable`,
+never clean, in these cases:
+
+- a failed read, more than 80 file reads, more than 2 MiB read or more than
+  20 locks;
+- an input over a budget (`over_budget`).
+
+Any PR author controls the parsed text, and the reviewer cannot recover from
+an out-of-memory kill. So one allowance of 1,000,000 units covers a whole
+audit. The audit charges each byte it parses and each byte or element it
+keeps before it takes the memory. These caps apply too:
+
+| Input | Cap |
+| --- | --- |
+| `.tla` module | 128 KiB |
+| `.cfg` config, lock file | 64 KiB |
+| `BUILD` file | 8 KiB, lines of 2 KiB, 64 bracket levels, 500 targets, 200 bytes of each attribute |
+| Locks in one audit | 40, with 2,000 anchors in total |
+| Deltas in one audit | 1,000 |
+
+The audits of concurrent reviews run one at a time (`fidelityGate`), so one
+audit's worst case is the service's. The `BUILD` parser's time is quadratic
+in the length of an operator chain, so a file with a long line is never
+parsed (`TestFidelityNeverParsesAHostileBuildShape`). Review of the audit
+measured a peak RSS of 20 MiB for one audit and 50 MiB for eight concurrent
+reviews. One audit can allocate about 40 MiB in total, for seven modules of
+128 KiB; that is garbage, and the live heap stays under 2.3 MiB. The tests
+assert the Go heap (`TestFidelityRetainedInputIsBounded`,
+`TestFidelityLargestAcceptedInputsAreBounded`,
+`TestFidelityBuildEvaluatorIsBounded`). The reviewer's memory limit is
+256Mi. When the locks cannot be read and the head changes no model file, the
+service cannot decide the scope: it logs the failure and keeps no record.
+
+The record does not cover these, so enforcement must close them first:
+
+| Gap | Why it is open |
+| --- | --- |
+| A head that passes as "Review skipped: author approves", exceeds the diff budget, or spends its attempts with no report | `outcome` does not run, so the head gets no record and the count of observed PRs misses it. |
+| A changed `Next` or other operator that no invariant reaches | The audit compares only the operators that an invariant or property reaches. |
+| An invariant operator in a module whose configs sit in another directory | The audit takes invariant names from the module's own directory. |
+| A deleted lock, or anchors removed from a lock | A changed lock is in scope and gives no delta. |
+| A `tla_spec_tests` list that the evaluator cannot read | The audit compares counts of `tlc_test(` and `expect = "fail"` only. |
+| A symlinked model file | The Contents API follows the link. Enforcement must read the head tree's file modes. |
+
+**Why.** A new gate starts in [observe mode](../../docs/agents/evolution.md#learn-without-growing-the-instructions):
+it records what it would block and blocks nothing until it saw 10 PRs. The
+reviewer service runs no Python, so it has a Go port of the deterministic
+tier. Enforcement is a later change to the verdict logic, which the human
+gate holds, and it must fail closed on `unavailable`
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+
+With `arbiter.enabled` in the reviewer config, the service also asks the
+arbiter about a head that weakens an invariant
+([HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445),
+[contract](reviewer/review/arbiter.md)). The setting is off by default and
+the chart does not render it yet.
+
+```mermaid
+flowchart TD
+  posted["finish: check and comment posted"] -->|"own goroutine, one at a time"| proposal{"weakening deltas or changed rows?"}
+  proposal -->|none| none["no session, no record"]
+  proposal -->|"no delta, no protocol row"| left["record left_to_joe"]
+  proposal -->|yes| own{"the arbiter's own proposal?"}
+  own -->|yes| skip["record self_proposal"]
+  own -->|no| session["one arbiter session for the head"]
+  session -->|valid JSON answer| decided["record uphold or allow_weakening"]
+  session -->|"another shape, or allow with no evidence"| invalid["record invalid"]
+  session -->|"timeout, refused or failed send"| unavailable["unavailable, retry after 30 min"]
+  session -->|newer head| cancel["cancel the task, no record"]
+  decided --> audit["private audit store: reply, reason, evidence_ref"]
+  decided --> comment["PR comment on the next poll: decision and evidence_kind"]
+```
+
+- **After the verdict.** `review` starts the arbiter after `finish` posts
+  the check and the comment. It runs in its own goroutine, one session at a
+  time, and holds no review slot. No arbiter outcome is written to the check
+  run or the review state: `mirror` adds the block to the PR comment alone,
+  from this process or from the audit store.
+- **Proposal.** The fidelity deltas except `anchored_file_touched`, and the
+  `INVARIANTS.yaml` rows that the head removes or changes and that pass the
+  row test. Each field is fixed text or text of the merge base: a fixed
+  sentence for the kind, and the path, the declared name and the old text
+  from the base. No text of the head and no PR title, description or comment
+  is sent, so the prompt is the same bytes whenever it is built for a head.
+- **Row test.** A row goes to the arbiter only when each of its `mechanism`
+  paths is a directory that holds a TLA+ module, or a file in such a
+  directory, at the merge base, `docs/THREAT-MODEL.md` at the merge base
+  does not cite its ID, and none of its `mechanism` paths is under
+  `humanGatePaths`. Every other changed row stays with Joe, and so does a
+  row when the service cannot read the tree, the document or the rows. On
+  2026-12-03 no row of the three large catalogues passes
+  (`TestArbiterLeavesTheRealSecurityRowsToJoe`).
+- **Who is asked about.** A branch of the bound repository by an author in
+  `reviewAuthors`, `trustedCommenters` or `humanApprovers`. The service
+  skips a PR whose author, head branch prefix or resolved issue creator is
+  in the `arbiter.proposer*` lists, and the config needs one of those lists
+  when `enabled` is true. A PR gets at most 3 sessions in one process.
+- **Failures.** A refused send is `unavailable` at once. kagent's client
+  reports a transport error and a 4xx or 5xx answer alike, so those get 3
+  sends. An unavailable head is not asked about again for 30 minutes.
+- **Known limits.** The retry time, the session count and the unavailable
+  outcome are in memory: a restart resets them, and the service forgets a PR
+  that is no longer listed. After the 30 minutes, only a new review of the
+  head asks again. A session for a PR that closes runs to its end. The
+  fidelity deltas have no class test: any weakened model check is sent.
+- **Record.** The audit store keeps one record for each head for 14 days.
+  The PR comment shows the fixed `decision` and `evidence_kind` names. The
+  arbiter's `reason` and `evidence_ref` are model text and stay private.
+  `factory_reviewer_arbiter_decisions_total{binding, decision}` counts each
+  record.
+
+**Why.** [Gate decision 2](../../docs/agents/invariant-agents.md#gate-decisions)
+gives an arbiter the first say on a weakened reliability or protocol
+invariant, and leaves a row to Joe when its class is not clear. Observe mode
+shows what the arbiter would decide before it gets any authority: the check
+is posted before the service asks it (`TestArbiterLeavesTheVerdictUnchanged`,
+`TestArbiterDoesNotDelayTheCheckOrHoldAReviewSlot`), and the human gate
+still holds every weakened row. The prompt holds merge-base text only:
+"What the agent sees" in `REVIEW.md` admits that text and no head text
+(`TestArbiterPromptHoldsNoHeadText`). The notice, the veto window
+and the overturn threshold are proposals in the contract for Joe to set on
+HOME-1445
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+
 The connector checks for holds before enqueue. Other authors can request
 auto-merge on their own PRs. The reviewer checks the queued head again
 when reporting on the merge group. If the head loses its passing verdict,
 the reviewer fails the group on its next poll and the queue drops it.
+A poll that cannot read the queued PR's review state, for example at the
+GitHub rate limit, posts no group conclusion and the next poll tries again
+(HOME-751). A group with no posted check waits; if no poll can read the
+state, the queue's own check timeout drops the PR. A group that already
+passed keeps its pass while reads fail, and the next readable poll fails it
+if the head stopped passing.
 The organization-admin bypass covers Joe's emergency access and the chart
 version write-back.
 
-## Proposed GitHub webhook receiver
+## GitHub webhook receiver
 
 ```mermaid
 flowchart LR
-    author[jomcgi-factory App] --> edge[Cloudflare]
-    review[jomcgi-factory-review App] --> edge
+    repo[jomcgi-org/homelab repository webhook] --> edge[Cloudflare]
     edge --> hook["POST /webhooks/github · signature required"]
     hook --> db[(factory-db)]
     db --> reviewer[Independent reviewer]
@@ -1148,32 +1108,48 @@ flowchart LR
 
 ### Authenticate before storing
 
-Give each App its own webhook secret. Deliver both to the receiver through
-the 1Password Operator. Bound the request body to 25 MiB while reading,
+One plain repository webhook on `jomcgi-org/homelab` sends all events with
+one secret. Joe chose it over two App webhooks on 2026-12-03
+([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096)).
+The 1Password Operator delivers the secret from the `factory-github-webhook`
+item (`githubReceiver.webhookItem`) to the receiver. The webhook sends all
+events as JSON. The receiver stores `pull_request` (with labels and draft
+state), `pull_request_review`, `check_run`, `check_suite`, `status`,
+`merge_group` (with the PR number from its queue ref), `push` and
+`issue_comment` on PRs, and answers 204 to other signed events without
+storing them. Each fact records `received_at`, so consumers can measure the
+time from an event's commit to their action. Bound the request body to 25 MiB while reading,
 including chunked requests. Before parsing JSON, compute HMAC-SHA256 over
 the exact request body bytes and compare the digest in constant time with
 the hex digest in `X-Hub-Signature-256` (required prefix `sha256=`).
-Identify the App by the matching secret and validate its allowed installation,
-repository and event shape. Require a valid delivery GUID in `X-GitHub-Delivery`.
+Validate the allowed repository and the event shape. Repository webhooks
+send no installation, so the receiver does not check one. Require a valid delivery GUID in `X-GitHub-Delivery`.
 Return empty responses with fixed status codes (413 for oversize, 401 for
 signature failure, 400 for malformed input, 503 for storage failure).
+GitHub does not retry a failed delivery, and each CI run sends a burst of
+check and status events. Each pod bounds the request bytes it holds (64 MiB),
+not the request count, and a request waits up to 5 s for room before 503.
+The receiver is stateless and receipts are idempotent, so it scales out: an
+HPA keeps 2 to 6 replicas on CPU, and a PodDisruptionBudget keeps one up
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096#comment-21505)).
 Keep payloads, private issue text, signatures and internal errors out of
 public responses and PR comments. Store only the fields consumers need.
 
 ### State and wakeups
 
-In one PostgreSQL transaction insert a receipt unique on (App ID, delivery
-GUID), update the affected state and signal its consumers. A receipt conflict
+In one PostgreSQL transaction insert a receipt unique on the delivery GUID
+(the `app` column holds the constant 0), update the affected state and signal its consumers. A receipt conflict
 is a successful no-op. Acknowledge with 204 after commit. Failure rolls back
-the receipt with the state so a redelivery can succeed. Both Apps may report
-the same change with different GUIDs, so upserts also use GitHub object keys.
+the receipt with the state so a redelivery can succeed. A redelivery or a
+second event about the same change can arrive with a new GUID, so upserts
+also use GitHub object keys.
 
 - Key a PR by (repository ID, PR number). `pull_request` records lifecycle,
   base and current head SHA. Key head facts by (repository ID, full SHA).
   `pull_request_review` records review ID, state and reviewed commit under
   the PR. Apply a review to the head it covered.
 - Under the head key, upsert `check_run` and `check_suite` by their respective
-  IDs and `status` by (context, creator login), retaining the latest status ID
+  IDs and `status` by (context, creator login, read from the webhook `sender`), retaining the latest status ID
   per pair so consumers can select the trusted creator. `merge_group`
   tracks the queue's synthetic head and its lifecycle separately from PR heads.
   For `push` to `refs/heads/main`, advance the stored ref only when its
@@ -1189,21 +1165,82 @@ the same change with different GUIDs, so upserts also use GitHub object keys.
   or a missed signal, replay from the checkpoint. The receiver has no review
   or enqueue authority. See [Merge authority](#merge-authority).
 
+### Reviewer wakeups
+
+With `reviewer.githubStateWakeups`, the reviewer LISTENs on `github_state`
+and reads facts above its row in `github_consumer_checkpoint`. Joe chose
+webhook-native GitHub interactions on 2026-12-03
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096#comment-21500)).
+
+```mermaid
+flowchart LR
+    n[NOTIFY github_state] --> d[wait 250 ms for the burst]
+    d --> f[read facts above checkpoint]
+    f --> m{map to PRs}
+    m -->|PR numbers, head SHAs| t[focused tick: reread only those PRs]
+    m -->|merge group with no PR| r[full reconcile]
+    t --> c[save checkpoint]
+    t -->|a PR unread| u[retry it from memory every 30 s]
+    r --> c
+    p[poll interval] --> r
+    s[review slot frees] --> t
+```
+
+A fact is a hint, not state: the focused tick rereads each named PR from
+GitHub and applies the existing gates, so a stale or repeated fact costs one
+read and acts on nothing old. The reviewer's own check runs and comments do
+not wake it. A focused tick lists the open PRs, for shared heads, but reads
+no other PR's review state, and other PRs' merge groups get no conclusion
+until their own fact or the next reconcile. When a review ends, a focused
+tick on that head and on heads that waited for a slot enqueues the pass or
+starts the next review. The checkpoint moves after each batch; a PR that a
+pass could not read waits in memory for a retry every 30 s, so one
+unreadable PR never hides newer facts. The reconcile runs at start and
+every `reviewer.intervals.poll`; it repairs missed deliveries and covers
+unread PRs after a restart. A full pass over 100+ open PRs takes minutes,
+and the engine runs one pass at a time, so the reconcile rereads the open
+PRs in chunks of 10, newest first, and handles new facts between chunks. Every sixth
+reconcile is one full pass, which also refreshes the queue snapshot. GitHub's merge queue read can lag
+a `merge_group` event, so the group's PR gets two more focused ticks 15 s
+and 45 s later. One reviewer replica consumes facts; its engine state is
+in memory ([HOME-1435](https://factory-plan.jomcgi.dev/factory/issue/HOME-1435)
+tracks sharing work across replicas).
+
+### Connector wakeups
+
+With `connector.githubStateWakeups`, a NOTIFY on `github_state` starts a
+connector tick at once (after 250 ms for the rest of a burst). The tick's
+first GitHub phase reads facts above the `connector` row in
+`github_consumer_checkpoint`. In one transaction it makes each open owned
+PR that a fact names due for its delivery and human-gate polls, and moves
+the checkpoint. PR, review, comment and merge group facts name a PR by
+number; check and status facts name its head or merge group SHA. The polls
+then read GitHub and apply the existing gates in the same tick, so a fact
+schedules work and never acts by itself. `connector.intervals.reviewPoll`
+stays as the reconcile for missed deliveries. The connector stays a
+single writer; [HOME-1435](https://factory-plan.jomcgi.dev/factory/issue/HOME-1435)
+tracks consumers that share work across replicas.
+
 ### Routing and recovery
 
 Stage through GitOps under the [repository boundaries](../../AGENTS.md#boundaries).
-Provision the database schema, scoped roles and both signing secrets first.
-Deploy the private receiver with network policy allowing ingress from the
-Cloudflare tunnel and database access from the receiver. Verify signed,
-duplicate and invalid deliveries internally. The [platform edge policy](../home-cluster/platform/REVIEW.md)
-requires Authentik and limits its public-route exception to the Scotland connector.
-Keep this receiver private and consumers polling until Joe authorizes a reviewed
-platform exception for the exact signed POST route. Record that authorization
-in the route PR before enabling public ingress. Configure one App at a time, compare stored facts with GitHub,
+Provision the database schema, scoped roles and the signing secret first.
+Deploy the receiver with network policy allowing ingress from the edge proxy
+and database access from the receiver. Verify signed, duplicate and invalid
+deliveries internally. The [platform edge policy](../home-cluster/platform/REVIEW.md)
+requires Authentik except on routes Joe names. On 2026-12-03 Joe approved
+this route as one
+([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096)):
+`https://github-hooks.jomcgi.dev/webhooks/github` has no Authentik. The edge
+admits only POST to that exact path from GitHub's `hooks` ranges
+(`https://api.github.com/meta`), and the receiver still requires a valid HMAC
+signature. Other methods and paths answer 404; callers outside GitHub's ranges
+get 403 ([route and policy](../home-cluster/platform/edge/chart/templates/github-hooks-route.yaml)).
+Compare stored facts with GitHub,
 then enable consumer wakeups. Both consumers reconcile active PRs, heads,
 queue groups and main against GitHub roughly every 10 minutes to repair
-missed deliveries. To roll back, restore polling, disable App deliveries and
-remove the route before withdrawing the receiver. Receipts and projected
+missed deliveries. To roll back, restore polling, disable the repository
+webhook and remove the route before withdrawing the receiver. Receipts and projected
 state remain in factory-db for inspection.
 
 ## Direction
@@ -1213,11 +1250,14 @@ state remain in factory-db for inspection.
 | Build the factory-landing control centre in single-PR steps. | [HOME-957](https://factory-plan.jomcgi.dev/factory/issue/HOME-957) | designed |
 | Let Joe triage from Discord or start urgent work on reserved capacity. | [HOME-314](https://factory-plan.jomcgi.dev/factory/issue/HOME-314) | step 1 enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L479-L480) (`discord.operator.enabled: true`) |
 | Deliver private goal-assessment reasons to the delivery owner. | [HOME-251](https://factory-plan.jomcgi.dev/factory/issue/HOME-251) | private reasons enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L403-L404) (`reviewer.goalReasons.enabled: true`) |
+| Run the Fable reliability agent and the Arbiter on their own broker actors. | [HOME-1442](https://factory-plan.jomcgi.dev/factory/issue/HOME-1442), [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | chart fields off by default |
 | Verify the factory App author when adopting a PR. | [#7920](https://github.com/jomcgi-org/homelab/issues/7920) | live |
 | Remove third-party Apps from the merge trust path. | [#7921](https://github.com/jomcgi-org/homelab/issues/7921) | designed |
 | Move CI and the registry into the cluster and scope the chart write-back identity. | [#7922](https://github.com/jomcgi-org/homelab/issues/7922) | designed |
 | Give each Discord server its own persistent Hermes agent with server-locked memory ([design](discord/server-agents.md)). | [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905) | designed |
 | Isolate fork PRs. Agents preview pages locally (HOME-877), so no public preview host is planned. | [#7923](https://github.com/jomcgi-org/homelab/issues/7923) | designed |
+| Enforce the spec fidelity gate after it observed 10 PRs. | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | observe mode |
+| Give the arbiter's answer an effect after Joe sets the notice, veto window and overturn threshold. | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | observe mode, off by default |
 
 ### Discord operator session
 
@@ -1286,7 +1326,9 @@ Each step is its own PR with live evidence recorded on #7817.
 1. This document.
 2. Align Substrate with kagent: fork charts and images, preview gates,
    credential provider, egress CA, router and owner entries.
-3. Garage (three replicas) and the factory CNPG cluster.
+3. Garage and the factory CNPG cluster. Garage keeps two copies of each object across three nodes.
+   With [write quorum 1](../home-cluster/README.md#replication-and-consistency),
+   writes can continue with one node down.
 4. Move the Codex OAuth provider out of EmberVM's `internal/`.
 5. Chart scaffold with kagent.
 6. itsaplan.

@@ -96,7 +96,7 @@ spec:
                   path: ca.pem
               - podCertificate:
                   signerName: postgres.podcert.ate.dev/identity
-                  keyType: ECDSAP256
+                  keyType: ECDSAP384
                   credentialBundlePath: client.pem
                   userAnnotations:
                     postgres.podcert.ate.dev/username: factory_reaper
@@ -229,10 +229,12 @@ spec:
   matchConditions:
     - name: action-identity
       expression: request.userInfo.username == 'system:serviceaccount:grafana:runbook-kagent-revert'
+  # The coder pool moves from homelab-codex to factory-agents (HOME-1388).
+  # Both names pass until the old pool is gone.
   validations:
     - expression: >-
         request.operation != 'DELETE' ||
-        ((request.namespace == 'factory-r-homelab' && request.name.matches('^homelab-codex-[0-9a-f]{8,10}-[a-z0-9]{5}$') ||
+        ((request.namespace == 'factory-r-homelab' && request.name.matches('^(homelab-codex|factory-agents)-[0-9a-f]{8,10}-[a-z0-9]{5}$') ||
           request.namespace == 'factory-r-homelab-review' && request.name.matches('^homelab-reviewer-[0-9a-f]{8,10}-[a-z0-9]{5}$')) &&
           has(params.data) && params.data.phase == 'deleting' && params.data['namespace'] == request.namespace &&
           params.data.pod == request.name && params.data.uid == oldObject.metadata.uid)

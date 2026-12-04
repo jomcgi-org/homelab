@@ -9,7 +9,8 @@ invariants:
   state: unproven
 - id: PLAT-2
   statement: Every route on the edge Gateway requires requester authentication except for the sign-in
-    flow and the approved public Scotland forecast and astronomy endpoints.
+    flow, the approved public Scotland forecast and astronomy endpoints, and the approved GitHub
+    webhook route (POST from GitHub's hook ranges, HMAC checked by the receiver).
   mechanism:
   - projects/home-cluster/platform/edge/chart
   test: //projects/home-cluster/platform/edge/chart:edge_test
@@ -111,13 +112,13 @@ invariants:
   statement: The egress IP change alert counts and names addresses observed in the last hour,
     including after the exporter goes stale.
   mechanism:
-  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/cloudflare.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: PLAT-19
   statement: The CNPG retention alert fires after one hour above three days of backup age for kagent-pg or sixteen days for factory-db and authentik-pg.
   mechanism:
-  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-295-1
@@ -151,3 +152,14 @@ invariants:
   - projects/home-cluster/platform/renovate/chart/templates/apko-lock-script.yaml
   test: //projects/home-cluster/platform/renovate/chart:factory_deployment_test
   state: unproven
+# HOME-1457-1: gate_test holds the Go replay (TestPoolSweepModelReplay). The
+# TLA+ proof is
+# //projects/home-cluster/platform/substrate/egress-scan/gate/specs:pool_sweep_test,
+# and :pool_sweep_bug_prune_without_grace_swept_test is its negative control.
+- id: HOME-1457-1
+  statement: The engine gate's sweep deletes no child inside SweepGrace of its handout, also when the List response it reads is older than the handout.
+  mechanism:
+  - projects/home-cluster/platform/substrate/egress-scan/gate/pool.go
+  - projects/home-cluster/platform/substrate/egress-scan/gate/specs
+  test: //projects/home-cluster/platform/substrate/egress-scan/gate:gate_test
+  state: live

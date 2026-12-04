@@ -27,6 +27,8 @@ seed:
 # UTC. met.no allows 20 requests/s for each application. Each refresh job
 # starts up to about 15/s, so no two may overlap. See "met.no budget" in
 # docs/static-page-writers.md.
+# Both the monthly scrape and first-install bootstrap run the full catalogue.
+catalogueDeadlineSeconds: 14400
 jobs:
   # Monthly, after the 05:40 refresh. The scrape does not use met.no. If it
   # holds the lock at 07:40, that refresh waits. The next met.no job after
@@ -60,3 +62,6 @@ hills:
   url: https://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip
   sha256: 8d1c5379c080a32a058705f619aeec0b39d3942e352ad321662804aad76f5e58
   version: "18.6"
+
+campingMembership:
+  enabled: false

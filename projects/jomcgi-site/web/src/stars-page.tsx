@@ -12,6 +12,7 @@ import {
 import { Shell } from "./Shell";
 import {
   EMPTY_SUMMARY,
+  OS_CREDIT,
   REFRESH_MS,
   isStale,
   makeSummary,
@@ -271,6 +272,11 @@ export function StarsPage() {
   const lastPage = Math.max(0, Math.ceil(rows.length / 30) - 1);
   const currentPage = Math.min(sitePage, lastPage);
   const pageStart = currentPage * 30;
+  const pageRows = rows.slice(pageStart, pageStart + 30);
+  const hasFullList = Boolean(view.mode === "live" ? snapshot : history);
+  const showsPlace = hasFullList
+    ? selected?.nearby_place || pageRows.some((site) => site.nearby_place)
+    : summary.showsPlace;
   useEffect(
     () => setSitePage(0),
     [view.mode, view.selectedMonth, effectiveNight],
@@ -452,9 +458,7 @@ export function StarsPage() {
       <section
         id="stars-summary"
         aria-label="Forecast snapshot"
-        data-full-list={
-          (view.mode === "live" ? snapshot : history) ? "" : undefined
-        }
+        data-full-list={hasFullList ? "" : undefined}
         dangerouslySetInnerHTML={{ __html: summaryHtml(summary, now) }}
       />
       {selected && (
@@ -474,7 +478,7 @@ export function StarsPage() {
           }}
         />
       )}
-      {(view.mode === "live" ? snapshot : history) && (
+      {hasFullList && (
         <section aria-labelledby="stars-sites-heading">
           <h2 id="stars-sites-heading" ref={listHeading} tabIndex={-1}>
             {view.mode === "historical"
@@ -492,7 +496,7 @@ export function StarsPage() {
                 of {rows.length} sites.
               </p>
               <ul className="stars-site-list">
-                {rows.slice(pageStart, pageStart + 30).map((site) => (
+                {pageRows.map((site) => (
                   <li key={site.id}>
                     <button
                       type="button"
@@ -549,8 +553,15 @@ export function StarsPage() {
         / <a href="https://openfreemap.org/">OpenFreeMap</a>. Weather:{" "}
         <a href="https://www.met.no/en">MET Norway</a> (
         <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).
-        Climatology: <a href="https://climate.copernicus.eu/">Copernicus</a>,
-        ERA5 reanalysis seasonal baseline.
+        Climatology:{" "}
+        <a href="https://climate.copernicus.eu/">
+          Copernicus CERRA regional reanalysis
+        </a>
+        . Generated using Copernicus Climate Change Service information.
+        <span
+          id="stars-os-credit"
+          dangerouslySetInnerHTML={{ __html: showsPlace ? OS_CREDIT : "" }}
+        />
       </p>
     </Shell>
   );

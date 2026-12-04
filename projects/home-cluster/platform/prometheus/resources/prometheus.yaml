@@ -112,9 +112,10 @@ spec:
             # bound what one request can load. The bound is per query:
             # --query.max-concurrency keeps its default of 20. One PromQL
             # query may hold at most 20M samples: at least 320 MB of floats,
-            # more with the JSON response. The pod uses about 935 MiB of its 1536 MiB limit, and
-            # the default (50M) could exhaust it alone. The heaviest dashboard,
-            # rule and alert-relay graph queries need a few million.
+            # more with the JSON response. The pod idles near 1,070 MiB of
+            # its 4 GiB limit (2026-12-02), and one query at the default
+            # (50M) could take most of the rest. The heaviest dashboard, rule
+            # and alert-relay graph queries need a few million.
             - --query.max-samples=20000000
             # Remote read (POST /api/v1/read) is always served and has its
             # own limits (default 50M samples, 10 at once). Nothing here uses
@@ -145,12 +146,22 @@ spec:
             periodSeconds: 10
             failureThreshold: 60
           resources:
-            # 2-day peak 634Mi (2026-11-16); it grows with retention.
+            # Working set on 2026-12-02: about 1,070 MiB idle, and a peak of
+            # 1,530 MiB (1,604 MB) at 21:15Z during wide range queries, which
+            # was 99.6% of the old 1536Mi limit. An earlier 6 h peak was
+            # 1,266 MiB (1,328 MB) on 2026-11-29. The WAL replay after the
+            # start of 2026-12-02 20:27Z needed more: the Go heap in use
+            # (go_memstats_heap_inuse_bytes) peaked at 2,430 MiB and the
+            # resident set at 1,801 MiB. Both grow with retention and the
+            # series count. An out-of-memory kill stops every alert, and one
+            # during replay repeats at each restart, so the limit leaves 40%
+            # over the replay heap. The request is the query peak, and
+            # PrometheusMemoryNearLimit warns at 85% of the limit (HOME-1196).
             requests:
               cpu: 100m
-              memory: 768Mi
-            limits:
               memory: 1536Mi
+            limits:
+              memory: 4Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -160,12 +171,18 @@ spec:
             - name: config
               mountPath: /etc/prometheus
               readOnly: true
+            - name: rules
+              mountPath: /etc/prometheus-rules
+              readOnly: true
             - name: data
               mountPath: /prometheus
       volumes:
         - name: config
           configMap:
             name: prometheus-config
+        - name: rules
+          configMap:
+            name: prometheus-rules
   # apiVersion, kind and volumeMode are the defaults, stated so ArgoCD's diff
   # owns them.
   volumeClaimTemplates:

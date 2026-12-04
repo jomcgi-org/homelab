@@ -1,8 +1,6 @@
 # gazelle:ignore
 load("//bazel/tools/oci:apko_image.bzl", "apko_image")
 
-exports_files(["next-security.patch"])
-
 genrule(
     name = "standalone_tar",
     srcs = [

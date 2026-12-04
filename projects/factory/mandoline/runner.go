@@ -19,13 +19,20 @@ import (
 )
 
 const (
-	toolVersion = "0.25.0"
+	toolVersion = "0.27.1"
 	runLimit    = 90 * time.Second
 	cleanupTime = 2 * time.Second
 	outputLimit = 1 << 20
 	trustedRepo = "https://github.com/jomcgi-org/homelab.git"
 	taskPinURL  = "http://factory-broker.factory.svc.cluster.local/v1/task-analysis-pin" // ratchet-allow: svc-url (the launcher must use the fixed broker route that injects the actor identity)
 )
+
+// ToolVersion is the pinned Mandoline version.
+const ToolVersion = toolVersion
+
+// BrokerOrigin is factory-broker's fixed origin, where the egress gateway
+// binds the actor JWT. The wrapper posts its telemetry there.
+var BrokerOrigin = strings.TrimSuffix(taskPinURL, "/v1/task-analysis-pin")
 
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 

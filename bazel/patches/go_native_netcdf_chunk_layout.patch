@@ -1,0 +1,21 @@
+--- a/netcdf/hdf5/hdf5.go
++++ b/netcdf/hdf5/hdf5.go
+@@ -1971,13 +1971,17 @@
+ 		case typeDatatype:
+ 			obj.isGroup = false
+ 			logger.Info("Datatype")
+-			// Preserve dimensions and noDf from the existing objAttr across the datatype re-read.
++			// Preserve dimensions, noDf and the chunk layout from the existing
++			// objAttr across the datatype re-read. A header may hold the Data
++			// Layout message before the Datatype message.
+ 			save := obj.objAttr.dimensions
+ 			noDf := obj.objAttr.noDf
++			layout := obj.objAttr.layout
+ 			obj.objAttr = h5.readDatatype(f)
+ 			logger.Info("dimensions are", obj.objAttr.dimensions)
+ 			obj.objAttr.dimensions = save
+ 			obj.objAttr.noDf = noDf
++			obj.objAttr.layout = layout
+ 
+ 		case typeDataStorageFillValueOld:
+ 			obj.isGroup = false

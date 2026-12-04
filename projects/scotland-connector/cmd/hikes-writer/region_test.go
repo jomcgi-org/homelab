@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -40,5 +41,29 @@ func TestEncodeAssignsWarningRegion(t *testing.T) {
 	}
 	if err := json.Unmarshal(payload.Bytes(), &top); err != nil || top.Source == "" {
 		t.Fatalf("no warning_region_source: %v", err)
+	}
+}
+
+func TestCampingFields(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Setenv("CAMPING_MEMBERSHIP_ENABLED", strconv.FormatBool(enabled))
+		var row map[string]any
+
+		var buf bytes.Buffer
+		if err := encode(&buf, snapshot{Walks: []walk{{Lat: 56.084, Lon: -4.548}}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		var doc struct{ Walks []map[string]any }
+		if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		row = doc.Walks[0]
+
+		for key, want := range map[string]string{"camping_zone": "East Loch Lomond", "national_park": "Loch Lomond and The Trossachs"} {
+			got, ok := row[key]
+			if ok != enabled || enabled && got != want {
+				t.Errorf("enabled=%v %s=%v present=%v", enabled, key, got, ok)
+			}
+		}
 	}
 }

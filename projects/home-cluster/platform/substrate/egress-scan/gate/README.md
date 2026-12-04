@@ -620,6 +620,8 @@ them, and `go test -race -count=3` passes. No cluster is needed.
   children kept while the create fails, readiness after a burst and while
   draining, bounded delete workers, back-off, a failed fork, a slow fork, the sweep,
   shutdown.
+- Sweep model: [`specs/`](specs/README.md) holds a TLA+ model of the sweep.
+  `TestPoolSweepModelReplay` runs its counterexample against the pool.
 - Gate: reply unchanged, forged actor names, limits, deadline header
   (default, cap, overflow, bad values, propagation), early 413 with a full gate, scanner leaving, shed, path A and its
   bounds, the API down, router error, child crash mid-request (retry, no time

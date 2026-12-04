@@ -15,6 +15,7 @@ package review
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,11 +46,13 @@ import (
 
 // GitHub is the part of the GitHub client the reviewer uses.
 type GitHub interface {
+	GetPullRequest(ctx context.Context, repo string, number int) (*github.PullRequest, error)
 	PullRequestAppComments(ctx context.Context, repo string, number int, author string, appID int64, limit int) ([]github.AppComment, int, bool, error)
 	ListPullRequests(ctx context.Context, repo, base string) ([]github.PullRequest, bool, error)
 	ListCheckRuns(ctx context.Context, repo, sha string, f github.CheckRunFilter) ([]github.CheckRun, error)
 	CreateCheckRun(ctx context.Context, repo string, w github.CheckRunWrite) (*github.CheckRun, error)
 	UpdateCheckRun(ctx context.Context, repo string, id int64, w github.CheckRunWrite) (*github.CheckRun, error)
+	PullRequestSizeFiles(ctx context.Context, repo string, pr github.PullRequest) ([]github.PullRequestFile, error)
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
 	PullRequestHeads(ctx context.Context, repo string, number int, f github.CheckRunFilter) (*github.HeadHistory, error)
 	PullRequestHeadsBefore(ctx context.Context, repo string, number int, f github.CheckRunFilter, before string) (*github.HeadHistory, error)
@@ -72,6 +75,7 @@ type GitHub interface {
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
 	PullRequestQueue(ctx context.Context, repo string, number int) (*github.PullRequestQueue, error)
 	EnqueuePullRequest(ctx context.Context, repo, nodeID, headSHA string) (string, error)
+	MergeGroupHeads(ctx context.Context, repo, branch string) (map[string]bool, error)
 	MergeQueueEntries(ctx context.Context, repo, branch string) ([]github.MergeQueueEntry, error)
 	CitedPullRequest(ctx context.Context, repo string, number int) (*github.CitedPullRequest, error)
 	RulesReader
@@ -109,6 +113,10 @@ type Binding struct {
 	closedScanDone         bool
 	closedScanSince        time.Time
 	closedScanAfter        time.Time
+	queueRefreshAt         time.Time
+	queuePRs               map[int]queuePollPR
+	queueHeads             map[string]bool
+	queueEntries           []github.MergeQueueEntry
 	closedPages            map[int]string
 	closedFinished         map[int]bool
 	Name                   string
@@ -273,6 +281,11 @@ type Config struct {
 	GoalTasks GoalTasks
 	// GoalSessions prepares an isolated session before a goal can be sent.
 	GoalSessions GoalSessionCreator
+	// Arbiter asks an independent agent about a head that weakens an
+	// invariant and records its answer; nil is off. Observe mode: no verdict
+	// reads the answer (arbiter.go). ArbiterAudit keeps its private records.
+	Arbiter      *Arbiter
+	ArbiterAudit ArbiterAudit
 }
 
 // Engine runs the reviewer.
@@ -285,14 +298,17 @@ type Engine struct {
 	rules map[string]bool
 	epoch string
 
-	mu           sync.Mutex
-	inflight     map[headKey]*running
-	parked       map[headKey]*parkedRoot // under mu
-	pendingHolds map[headKey]*github.CheckRun
-	contexts     map[string]*heldContext
-	rootScans    map[prKey]rootScan
-	recoveries   map[prKey]recovery
-	wg           sync.WaitGroup
+	mu             sync.Mutex
+	inflight       map[headKey]*running
+	parked         map[headKey]*parkedRoot // under mu
+	pendingHolds   map[headKey]*github.CheckRun
+	contexts       map[string]*heldContext
+	rootScans      map[prKey]rootScan
+	recoveries     map[prKey]recovery
+	historyRetries map[historyKey]historyRetry
+	wg             sync.WaitGroup
+	// arb is the arbiter's bookkeeping (arbiter.go). No verdict reads it.
+	arb arbiterState
 
 	// heads (under mu) is each listed PR's head. commentMu serializes
 	// comment writes and guards comments, the reviewer's comment on each PR
@@ -330,6 +346,14 @@ type Engine struct {
 
 	// Under mu: the scheduling candidates left after the last poll.
 	queueSnapshot QueueSnapshot
+
+	// backlog (polling goroutine only) holds the heads that found every
+	// review slot taken. A focused tick re-examines them when a slot frees.
+	backlog map[headKey]bool
+	// freed (under mu) holds the heads whose review ended since the last
+	// Freed read; slotFree signals that it is not empty.
+	freed    map[string]bool
+	slotFree chan struct{}
 
 	// Under mu: each binding's last session sweep, and whether one runs.
 	swept    map[string]time.Time
@@ -447,6 +471,9 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		// 30 s of clock skew, as the connector waits.
 		cfg.DispatchWindow = kagent.DefaultTimeout + 2*time.Minute + 30*time.Second
 	}
+	if cfg.Arbiter != nil && cfg.Arbiter.Timeout <= 0 {
+		cfg.Arbiter.Timeout = 15 * time.Minute
+	}
 	if cfg.EnqueueBackoff <= 0 {
 		cfg.EnqueueBackoff = 5 * time.Minute
 	}
@@ -491,6 +518,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
+		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1),
 	}
 }
 
@@ -523,9 +551,64 @@ func (e *Engine) Wait() {
 	e.mu.Unlock()
 }
 
+// Focus names the PRs that a wakeup re-examines: PR numbers and head SHAs.
+type Focus struct {
+	PRs   map[int]bool
+	Heads map[string]bool
+}
+
+func (f *Focus) covers(pr github.PullRequest) bool {
+	return f == nil || f.PRs[pr.Number] || f.Heads[pr.HeadSHA]
+}
+
+// Empty reports a Focus that names nothing.
+func (f Focus) Empty() bool { return len(f.PRs) == 0 && len(f.Heads) == 0 }
+
 // Tick polls every binding once. Reviews it starts run in the background
 // under ctx.
-func (e *Engine) Tick(ctx context.Context) {
+func (e *Engine) Tick(ctx context.Context) { e.tick(ctx, nil) }
+
+// Reconcile is a Tick that reports whether it read every PR, so a caller
+// can advance a checkpoint past the changes it covered.
+func (e *Engine) Reconcile(ctx context.Context) bool { return e.tick(ctx, nil) }
+
+// OpenPRs lists the open PR numbers of every binding, newest first, for a
+// reconcile in chunks: after a restart the PRs most likely waiting on a
+// review are reread first. ok is false when a listing failed or was
+// incomplete.
+func (e *Engine) OpenPRs(ctx context.Context) (numbers []int, ok bool) {
+	ok = true
+	for i := range e.cfg.Bindings {
+		b := &e.cfg.Bindings[i]
+		prs, complete, err := e.gh.ListPullRequests(ctx, b.repo(), b.BaseBranch)
+		if err != nil || !complete {
+			ok = false
+			continue
+		}
+		for _, pr := range prs {
+			numbers = append(numbers, pr.Number)
+		}
+	}
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	slices.Reverse(numbers)
+	return numbers, ok
+}
+
+// TickFocus is a Tick that re-examines only the focused PRs. It still lists
+// the open PRs, so shared heads and closed PRs are seen, but it reads no
+// other PR's review state. Merge groups of other PRs get no conclusion. It
+// reports whether every focused PR was read.
+func (e *Engine) TickFocus(ctx context.Context, f Focus) bool {
+	if f.Empty() {
+		return true
+	}
+	return e.tick(ctx, &f)
+}
+
+func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
+	e.keepRoot(ctx)
+	e.pruneArbiter()
 	now := e.cfg.Now()
 	// A root that its check state records waits for that check instead
 	// (endSuperseded).
@@ -533,17 +616,26 @@ func (e *Engine) Tick(ctx context.Context) {
 	snapshot := QueueSnapshot{ObservedAt: now.UTC(), Complete: true, Waiting: []QueueEntry{}, QuotaHeld: []QueueEntry{}}
 	for i := range e.cfg.Bindings {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot)
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus)
 	}
 	e.startCleanupProbes(ctx)
+	if focus != nil {
+		// A partial pass replaces only its own PRs' queue entries, so a
+		// reconcile in chunks builds the whole queue after a restart.
+		e.mu.Lock()
+		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus)
+		e.mu.Unlock()
+		return snapshot.Complete
+	}
 	e.mu.Lock()
 	e.queueSnapshot = snapshot
 	e.mu.Unlock()
 	// The worker may discover a comment limit after a check was completed.
 	// Refresh its notice only after every binding's merge groups reconcile.
 	e.noteCommentLimits(ctx)
+	return snapshot.Complete
 }
 
 type cleanupRequest struct {
@@ -565,7 +657,7 @@ type candidate struct {
 	run *github.CheckRun
 }
 
-func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot) {
+func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus) {
 	repo := b.repo()
 	bl := e.log.With("binding", b.Name, "repo", repo)
 	if b.startupBefore == nil {
@@ -573,7 +665,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		if err != nil {
 			e.ghError(ctx, bl, b, "creation_boundary", err)
 			snapshot.Complete = false
-			e.mergeGroups(ctx, b, nil)
+			e.mergeGroups(ctx, b, nil, nil, nil)
 			return
 		}
 		b.startupBefore = &boundary
@@ -582,7 +674,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	if err != nil {
 		e.ghError(ctx, bl, b, "list_pulls", err)
 		snapshot.Complete = false
-		e.mergeGroups(ctx, b, nil)
+		e.mergeGroups(ctx, b, nil, nil, nil)
 		return
 	}
 	if !complete {
@@ -603,9 +695,17 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 
 	var attach, start []candidate
 	reviews := map[int]*github.CheckRun{}
+	// unknown lists PRs whose review state this poll could not read. Their
+	// merge groups get no conclusion this poll (HOME-751).
+	unknown := map[int]bool{}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
 		if pr.BaseRef != b.BaseBranch || pr.HeadSHA == "" || pr.Draft {
+			continue
+		}
+		if !focus.covers(pr) {
+			// This pass read nothing about the PR: its merge group waits.
+			unknown[pr.Number] = true
 			continue
 		}
 		if !complete || counts[pr.HeadSHA] > 1 || e.pendingHold(headKey{b.Name, pr.HeadSHA}) != nil {
@@ -640,7 +740,8 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		run, err := e.reviewCheck(ctx, b, pr.HeadSHA)
 		if err != nil {
 			snapshot.Complete = false
-			reviews[pr.Number] = nil // Unknown approval must also fail a queued group.
+			reviews[pr.Number] = nil // Unknown approval must not authorize a queued group.
+			unknown[pr.Number] = true
 			continue
 		}
 		reviews[pr.Number] = run
@@ -650,7 +751,8 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		switch {
 		case !recovered && (sharedHeadHeld(run) || !foreign):
 			snapshot.Complete = false
-			reviews[pr.Number] = nil // An unconfirmed context must also fail a queued group.
+			reviews[pr.Number] = nil // An unconfirmed context must not authorize a queued group.
+			unknown[pr.Number] = true
 		case sharedHeadHeld(run):
 			// A resolved duplicate needs its remaining PR reviewed afresh.
 			start = append(start, candidate{pr, run})
@@ -672,6 +774,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		case unread:
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
+			unknown[pr.Number] = true
 		case revoked:
 			// Joe edited or deleted a decision this review relied on: withdraw
 			// the pass, and review the head again until a review runs. Its
@@ -739,7 +842,9 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			// A failed write returns nil; do not refetch the stale pass.
 			reviews[pr.Number] = cur
 			if !held && cur != nil && cur.Conclusion == ConclusionSuccess {
-				reviews[pr.Number] = e.maybeEnqueue(ctx, b, pr, cur)
+				var unread bool
+				reviews[pr.Number], unread = e.maybeEnqueue(ctx, b, pr, cur)
+				unknown[pr.Number] = unread
 			}
 			e.replayComment(ctx, b, pr, reviews[pr.Number])
 		}
@@ -750,12 +855,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		pending[c.run.ID] = true
 	}
 	for id, req := range e.cleanupRequests {
-		if req.b.Name == b.Name && !pending[id] {
+		if req.b.Name == b.Name && !pending[id] && focus.covers(req.pr) {
 			delete(e.cleanupRequests, id)
 		}
 	}
 	for id, check := range e.cleanupChecks {
-		if check.binding == b.Name && !pending[id] {
+		if check.binding == b.Name && !pending[id] && focus == nil {
 			check.cancel()
 			select {
 			case <-check.result:
@@ -771,6 +876,16 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	// Reviews already in progress (after a restart) go before new heads.
 	prioritizeResumed(b, attach)
 	waiting := append(attach, start...)
+	for k := range e.backlog {
+		if k.binding == b.Name && (focus == nil || focus.Heads[k.sha]) {
+			delete(e.backlog, k)
+		}
+	}
+	if focus != nil {
+		for _, c := range waiting {
+			delete(e.backlog, headKey{b.Name, c.pr.HeadSHA})
+		}
+	}
 	for i, c := range waiting {
 		full, quotaHeld, incomplete := e.begin(ctx, b, c.pr, c.run)
 		if incomplete {
@@ -789,6 +904,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			if e.isRunning(headKey{b.Name, queued.pr.HeadSHA}) {
 				continue
 			}
+			e.backlog[headKey{b.Name, queued.pr.HeadSHA}] = true
 			entry := QueueEntry{
 				Repository: repo, PullRequest: queued.pr.Number, Head: queued.pr.HeadSHA,
 				Resume: i+j < len(attach), Priority: priorities[queued.pr.Number],
@@ -803,7 +919,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		}
 		break
 	}
-	e.mergeGroups(ctx, b, reviews)
+	e.mergeGroups(ctx, b, prs, reviews, unknown)
 }
 
 // quotaRecorded reports the pause recorded on this head's current check.
@@ -1146,6 +1262,32 @@ func (e *Engine) done(key headKey) {
 	defer e.mu.Unlock()
 	delete(e.inflight, key)
 	e.m.InFlight.Set(float64(len(e.inflight)))
+	e.freed[key.sha] = true
+	select {
+	case e.slotFree <- struct{}{}:
+	default:
+	}
+}
+
+// SlotFreed signals after a review ends. Its own check write is not a
+// webhook wakeup, so the waker reads Freed to enqueue a pass or to start a
+// head that waited for the slot.
+func (e *Engine) SlotFreed() <-chan struct{} { return e.slotFree }
+
+// Freed returns a Focus on the heads whose review ended since the last call
+// and on every head that waits for a slot.
+func (e *Engine) Freed() Focus {
+	f := Focus{Heads: map[string]bool{}}
+	e.mu.Lock()
+	for sha := range e.freed {
+		f.Heads[sha] = true
+	}
+	clear(e.freed)
+	e.mu.Unlock()
+	for k := range e.backlog {
+		f.Heads[k.sha] = true
+	}
+	return f
 }
 
 func (e *Engine) prLog(b *Binding, pr github.PullRequest) *slog.Logger {
@@ -1365,6 +1507,9 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 		return recoveryUnknown, nil
 	}
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+	if err == nil && hist.HeadSHA != pr.HeadSHA {
+		err = errors.New("PR head changed during history read")
+	}
 	if err != nil {
 		e.ghError(ctx, l, b, "pull_request_heads", err)
 		return recoveryPending, err
@@ -1517,13 +1662,22 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		}
 		if !rec.QuotaSince.IsZero() {
 			l := e.prLog(b, pr)
-			files, err := e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
-			if err != nil {
-				e.ghError(ctx, l, b, "files", err)
-				return false, false, true
-			}
-			if e.requestSplit(ctx, b, pr, run, measure(b, files), l) {
-				return false, false, false
+			digest := quotaDiffDigest(b, pr)
+			if digest == "" || rec.QuotaDiff != digest {
+				comparison, err := e.prComparison(ctx, b, pr)
+				if err != nil {
+					e.ghError(ctx, l, b, "files", err)
+					return false, false, true
+				}
+				size, err := e.comparisonSize(ctx, b, pr, comparison)
+				if err != nil {
+					e.ghError(ctx, l, b, "files", err)
+					return false, false, true
+				}
+				if e.requestSplit(ctx, b, pr, run, size, l) {
+					return false, false, false
+				}
+				rec.QuotaDiff = digest
 			}
 			if e.waitForQuota(ctx, b, run, rec, l) {
 				return false, true, false
@@ -1670,6 +1824,7 @@ type recorded struct {
 	Issues          string
 	// QuotaRetry gives a resumed send a new identity without spending an
 	// attempt. QuotaSince persists the wait across service restarts.
+	QuotaDiff  string
 	QuotaRetry int
 	QuotaSince time.Time
 	Semgrep    string
@@ -1679,7 +1834,7 @@ type recorded struct {
 // from every text the agent or the PR supplies, and the last marker counts.
 var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))? -->`)
 
-var quotaMarker = regexp.MustCompile(`<!-- factory-review:quota retry=([0-9]+) since=([0-9]+) -->`)
+var quotaMarker = regexp.MustCompile(`<!-- factory-review:quota retry=([0-9]+) since=([0-9]+) -->(?:\n<!-- factory-review:sized ([a-f0-9]{64}) -->)?`)
 
 // RecordedTask is the attempt and kagent task an in-progress review check
 // run records.
@@ -1697,6 +1852,7 @@ func RecordedTask(summary string) recorded {
 	}
 	if all := quotaMarker.FindAllStringSubmatch(summary, -1); len(all) > 0 {
 		m := all[len(all)-1]
+		rec.QuotaDiff = m[3]
 		rec.QuotaRetry, _ = strconv.Atoi(m[1])
 		if ns, err := strconv.ParseInt(m[2], 10, 64); err == nil && ns > 0 {
 			rec.QuotaSince = time.Unix(0, ns)
@@ -1745,8 +1901,20 @@ func progressSummary(b *Binding, gate *Gate, rec recorded, note string) string {
 			since = rec.QuotaSince.UnixNano()
 		}
 		s += fmt.Sprintf("\n\n<!-- factory-review:quota retry=%d since=%d -->", rec.QuotaRetry, since)
+		if !rec.QuotaSince.IsZero() && rec.QuotaDiff != "" {
+			s += "\n<!-- factory-review:sized " + rec.QuotaDiff + " -->"
+		}
 	}
 	return s
+}
+
+// quotaDiffDigest identifies the inputs to a successful size check across polls and restarts.
+func quotaDiffDigest(b *Binding, pr github.PullRequest) string {
+	if pr.HeadSHA == "" || pr.BaseSHA == "" {
+		return ""
+	}
+	inputs := fmt.Sprintf("compare %d %q %q %q %d %d %q", pr.Number, pr.HeadSHA, pr.BaseRef, pr.BaseSHA, b.MaxDiffLines, b.MaxDiffFiles, b.GeneratedPaths)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(inputs)))
 }
 
 // requestSplit reports whether the diff is over budget. Its check can
@@ -1793,6 +1961,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 
 // inputs are what a review is judged with, read before its task is sent.
 type inputs struct {
+	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string
 	issues          *IssueContext
@@ -1823,6 +1992,12 @@ type inputs struct {
 	// (reviewBasis), set once the message is built or reuse is decided.
 	reuse *reuse
 	basis string
+	// fidelity is the observe-mode record of weakened TLA+ model checks, or
+	// nil for a head out of scope. No verdict reads it (fidelity_observe.go).
+	fidelity *fidelity
+	// weakened names the INVARIANTS.yaml files the head weakens, as the
+	// human gate saw them. The arbiter's proposal reads it (arbiter.go).
+	weakened []string
 }
 
 // review drives one head's review to a completed check run. It makes at
@@ -1963,9 +2138,9 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 						// A complete replay restores the state; otherwise
 						// it stays incomplete and keeps the check blocked.
 						var replayResult replay
-						st, replayResult = e.recoverState(ctx, b, pr, run, st)
+						st, replayResult = e.retrySameHeadHistory(ctx, b, pr, run, st)
 						if replayResult == replayUnread {
-							return // Keep the check intact and retry on the next poll.
+							return // Keep the check intact until history can be read.
 						}
 					}
 					if st.Incomplete || st.Blocking != nil || (st.Gate != nil && len(st.Gate.Findings) > 0) {
@@ -2011,7 +2186,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				in.gate, _ = e.recoveryGate(b, pr, in.gate)
 				in.gate, _ = e.retainGate(b, pr, in.gate, false)
 			case errors.Is(err, errPriorStateUnread):
-				return // Retry next poll without spending a review attempt.
+				return // Leave the retry pending without spending a review attempt.
 			case rec.ID == "" && e.waitForQuota(ctx, b, run, rec, l):
 				// Unreadable PR data must not hold a worker or spend an
 				// attempt while the grant is also blocked.
@@ -2026,9 +2201,12 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				e.sleep(ctx, e.cfg.Reissue)
 				continue
 			}
-			if rec.ID == "" && e.requestSplit(ctx, b, pr, run, in.size, l) {
-				codeExit = "split_requested"
-				return
+			if rec.ID == "" {
+				if e.requestSplit(ctx, b, pr, run, in.size, l) {
+					codeExit = "split_requested"
+					return
+				}
+				rec.QuotaDiff = in.quotaDiff
 			}
 		}
 		if b.ItsaplanProject != "" && len(in.issues.Pending) > 0 {
@@ -2208,7 +2386,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			// Record the usage kagent reported before revalidation, which
 			// can return early. Each span counts each task once.
 			recordUsage(ctx, t)
-			current, err := e.gh.PullRequestQueue(ctx, b.repo(), pr.Number)
+			current, err := e.gh.GetPullRequest(ctx, b.repo(), pr.Number)
 			if err != nil {
 				e.ghError(ctx, l, b, "pull_request", err)
 				endFinished(t, "revalidation_failed")
@@ -2221,8 +2399,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}}, l)
 				return
 			}
-			currentPR := pr
-			currentPR.Labels = current.Labels
+
 			prs, complete, err := e.gh.ListPullRequests(ctx, b.repo(), b.BaseBranch)
 			if err != nil {
 				e.ghError(ctx, l, b, "list_pulls", err)
@@ -2250,7 +2427,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}}, l)
 				return
 			}
-			currentPR = prs[listed] // Body/branch references can change on the same head.
+			currentPR := prs[listed] // Body/branch references can change on the same head.
 			if in.gate == nil {
 				in.gate = &Gate{ObservedLabels: []string{}}
 			}
@@ -2309,6 +2486,10 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}
 			}
 			if e.finish(parent, b, currentPR, run, res.o, l) {
+				e.recordFidelity(ctx, b, in.fidelity, l)
+				// Observe only: the check and the comment are posted. The
+				// arbiter runs after them, outside this review's slot.
+				e.startArbiter(b, currentPR, in, l)
 				if in.reuse != nil {
 					// No task ran: its findings and usage were counted with the review that made them.
 					if slices.ContainsFunc(res.a.Blocking, func(x Blocked) bool { return isGate(x.Finding) }) {
@@ -2352,19 +2533,31 @@ func (e *Engine) sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-// invariantMergeBase resolves the common ancestor of the PR snapshot's two commits.
-func (e *Engine) invariantMergeBase(ctx context.Context, b *Binding, pr github.PullRequest) (string, error) {
+// prComparison reads the diff between the two commits observed in the PR snapshot.
+func (e *Engine) prComparison(ctx context.Context, b *Binding, pr github.PullRequest) (*github.CommitComparison, error) {
 	if pr.BaseSHA == "" || pr.HeadSHA == "" {
-		return "", errors.New("missing pull request commit for invariant policy")
+		return nil, errors.New("missing pull request commit for invariant policy")
 	}
 	comparison, err := e.gh.CompareCommits(ctx, b.repo(), pr.BaseSHA, pr.HeadSHA)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if comparison.MergeBase == "" {
-		return "", errors.New("comparison missing merge base for invariant policy")
+		return nil, errors.New("comparison missing merge base for invariant policy")
 	}
-	return comparison.MergeBase, nil
+	return comparison, nil
+}
+
+func (e *Engine) comparisonSize(ctx context.Context, b *Binding, pr github.PullRequest, comparison *github.CommitComparison) (DiffSize, error) {
+	files := comparison.Files
+	if comparison.Truncated {
+		full, err := e.gh.PullRequestSizeFiles(ctx, b.repo(), pr)
+		if err != nil {
+			return DiffSize{}, err
+		}
+		files = full
+	}
+	return measure(b, files), nil
 }
 
 // gather reads the PR's changed files and the previous round's state.
@@ -2381,7 +2574,12 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 	if unknown != "" {
 		l.WarnContext(ctx, "previous review state is incomplete; retaining the hold and asking for a full review", "reason", unknown)
 	}
-	base, err := e.invariantMergeBase(ctx, b, pr)
+	comparison, err := e.prComparison(ctx, b, pr)
+	if err != nil {
+		return nil, err
+	}
+	base := comparison.MergeBase
+	size, err := e.comparisonSize(ctx, b, pr, comparison)
 	if err != nil {
 		return nil, err
 	}
@@ -2396,12 +2594,14 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 			}
 		}
 	}
-	policy, err := readInvariantPolicy(ctx, e.gh, b.repo(), base, scopes)
+	// One read of the base tree serves the policy and the fidelity record.
+	gh := &treeMemo{GitHub: e.gh}
+	policy, err := readInvariantPolicy(ctx, gh, b.repo(), base, scopes)
 	if err != nil {
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
 	}
-	weakened, err := policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files)
+	weakened, err := policy.weakened(ctx, gh, b.repo(), base, pr.HeadSHA, files)
 	if err != nil {
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
@@ -2415,13 +2615,52 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 	}
 	return &inputs{
 		invariantScopes: scopes, invariantBase: base, issues: e.issueContext(ctx, b, pr, files),
-		files: files, size: measure(b, files), gate: gate,
+		files: files, size: size, quotaDiff: quotaDiffDigest(b, pr), gate: gate,
 		prior: prior, priorHead: head, priorUnknown: unknown,
+		// Observe only: the record is made after the gate and feeds no verdict.
+		fidelity: e.observeFidelity(ctx, gh, b, base, pr.HeadSHA, files, l),
+		weakened: weakened,
 	}, nil
 }
 
 // maxPreviousLookups bounds the earlier heads whose review check is read.
 const maxPreviousLookups = 20
+
+type historyKey struct {
+	prKey
+	head     string
+	sameHead bool // Same-head replay and prior-state lookup can fail independently.
+}
+
+type historyRetry struct {
+	delay time.Duration
+	after time.Time
+}
+
+func (e *Engine) historyDeferred(key historyKey) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cfg.Now().Before(e.historyRetries[key].after)
+}
+
+func (e *Engine) recordHistoryRead(key historyKey, failed bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !failed {
+		delete(e.historyRetries, key)
+		return
+	}
+	if e.historyRetries == nil {
+		e.historyRetries = make(map[historyKey]historyRetry)
+	}
+	retry, repeated := e.historyRetries[key]
+	// Preserve the next-poll retry for an isolated failure.
+	if repeated {
+		retry.delay = min(max(time.Minute, 2*retry.delay), 8*time.Minute)
+		retry.after = e.cfg.Now().Add(retry.delay)
+	}
+	e.historyRetries[key] = retry
+}
 
 // previousState reads the State kept by the review of the newest earlier
 // head of the PR that has one, and that head. One GraphQL read lists the
@@ -2431,7 +2670,16 @@ const maxPreviousLookups = 20
 // stops at a bound (an older timeline than was read, or more reviewed heads
 // than maxPreviousLookups), unknown says so instead of starting fresh.
 func (e *Engine) previousState(ctx context.Context, b *Binding, pr github.PullRequest) (st State, head, unknown string, err error) {
+	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, false}
+	if e.historyDeferred(key) {
+		return State{}, "", "", errPriorStateUnread
+	}
+	defer func() { e.recordHistoryRead(key, err != nil) }()
+
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+	if err == nil && hist.HeadSHA != pr.HeadSHA {
+		err = errors.New("PR head changed during history read")
+	}
 	if err != nil {
 		e.ghError(ctx, e.prLog(b, pr), b, "pull_request_heads", err)
 		return State{}, "", "", err
@@ -2466,6 +2714,9 @@ func (e *Engine) recoverRoots(ctx context.Context, b *Binding, prs []github.Pull
 			continue
 		}
 		page, err := e.gh.PullRequestHeadsBefore(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID}, scan.before)
+		if err == nil && page.HeadSHA != pr.HeadSHA {
+			err = errors.New("PR head changed during history read")
+		}
 		if err != nil {
 			e.ghError(ctx, e.prLog(b, pr), b, "pull_request_heads", err)
 			continue
@@ -2512,6 +2763,9 @@ func (e *Engine) endClosedReviews(ctx context.Context, b *Binding) bool {
 		}
 		cursor := b.closedPages[pr.Number]
 		hist, err := e.gh.PullRequestHeadsPage(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID}, cursor, maxPreviousLookups)
+		if err == nil && hist.HeadSHA != pr.HeadSHA {
+			err = errors.New("PR head changed during history read")
+		}
 		if err != nil {
 			e.ghError(ctx, e.prLog(b, pr.PullRequest), b, "pull_request_heads", err)
 			done, failed = false, true
@@ -2642,6 +2896,7 @@ func (e *Engine) previousStateFrom(ctx context.Context, b *Binding, pr github.Pu
 }
 
 func (e *Engine) previousStateWalk(ctx context.Context, b *Binding, pr github.PullRequest, hist *github.HeadHistory, inherit bool, exhaustedRound *int) (st State, head, unknown string, found bool, err error) {
+	var merged State
 	seen := map[string]bool{pr.HeadSHA: true}
 	looked := 0
 	for i := len(hist.Heads) - 1; i >= 0; i-- {
@@ -2664,6 +2919,19 @@ func (e *Engine) previousStateWalk(ctx context.Context, b *Binding, pr github.Pu
 			}
 			continue
 		}
+		if inherit {
+			// Recovery replays this PR's own reports. Missing foreign history
+			// stays incomplete alongside findings from other shared heads.
+			if head == "" {
+				head, merged = h.SHA, st
+			} else {
+				mergeInheritedState(&merged, st)
+			}
+			if st.Incomplete {
+				unknown = "an inherited review state is incomplete"
+			}
+			continue
+		}
 		if st.Incomplete {
 			recovered, rec := e.recoverState(ctx, b, pr, run, st)
 			if rec == replayDone {
@@ -2676,7 +2944,31 @@ func (e *Engine) previousStateWalk(ctx context.Context, b *Binding, pr github.Pu
 		}
 		return st, h.SHA, "", true, nil
 	}
-	return State{}, "", "", false, nil
+	return merged, head, unknown, head != "", nil
+}
+
+func mergeInheritedState(merged *State, st State) {
+	merged.Incomplete = merged.Incomplete || st.Incomplete
+	merged.Overflow = merged.Overflow || st.Overflow
+	merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
+	merged.Capped = mergeFindings(merged.Capped, st.Capped)
+	// A blocker on any shared head needs accounting at its highest severity.
+	merged.Capped = slices.DeleteFunc(merged.Capped, func(f Finding) bool {
+		i := slices.IndexFunc(merged.Blocking, func(b Finding) bool { return b.ID == f.ID })
+		if i < 0 {
+			return false
+		}
+		if rank(f.Severity) < rank(merged.Blocking[i].Severity) {
+			merged.Blocking[i] = f
+		}
+		return true
+	})
+	if st.Gate != nil {
+		if merged.Gate == nil {
+			merged.Gate = &Gate{}
+		}
+		merged.Gate.Findings = mergeFindings(merged.Gate.Findings, st.Gate.Findings)
+	}
 }
 
 // statefulReview is the newest completed review check on sha that keeps
@@ -2731,16 +3023,7 @@ func (e *Engine) statefulReview(ctx context.Context, b *Binding, pr int, sha str
 				}
 				continue
 			}
-			merged.Incomplete = merged.Incomplete || st.Incomplete
-			merged.Overflow = merged.Overflow || st.Overflow
-			merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
-			merged.Capped = mergeFindings(merged.Capped, st.Capped)
-			if st.Gate != nil {
-				if merged.Gate == nil {
-					merged.Gate = &Gate{}
-				}
-				merged.Gate.Findings = mergeFindings(merged.Gate.Findings, st.Gate.Findings)
-			}
+			mergeInheritedState(&merged, st)
 			continue
 		}
 		if st, ok := LoadState(r.Text); ok {
@@ -2836,6 +3119,16 @@ const (
 	replayDone
 )
 
+func (e *Engine) retrySameHeadHistory(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun, saved State) (State, replay) {
+	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, true}
+	if e.historyDeferred(key) {
+		return saved, replayUnread
+	}
+	st, result := e.recoverState(ctx, b, pr, run, saved)
+	e.recordHistoryRead(key, result == replayUnread)
+	return st, result
+}
+
 // recoverState replays original reports back to a complete v2 checkpoint or
 // the beginning of a complete PR timeline. It never infers resolution from a
 // passing conclusion. Lossless legacy snapshots can reconstruct findings
@@ -2850,6 +3143,9 @@ func (e *Engine) recoverState(ctx context.Context, b *Binding, pr github.PullReq
 	unread := func() (State, replay) { return saved, replayUnread }
 	gap := func() (State, replay) { return carryKnown(saved, known, overflow), replayGap }
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+	if err == nil && hist.HeadSHA != pr.HeadSHA {
+		err = errors.New("PR head changed during history read")
+	}
 	if err != nil {
 		return unread()
 	}
@@ -3402,14 +3698,19 @@ func (e *Engine) recordProgress(ctx context.Context, b *Binding, run *github.Che
 			st.Trace.Round = r.round
 		}
 	}
+	previousText := run.Text
 	run.Text = encodeState(st)
 	title := "Review in progress"
 	if !rec.QuotaSince.IsZero() {
 		title = "Waiting for Codex quota"
 	}
+	summary := keepEnqueueHistory(progressSummary(b, gate, rec, note), run)
+	if !rec.QuotaSince.IsZero() && run.Title == title && run.Summary == summary && previousText == run.Text {
+		return
+	}
 	_, err := e.gh.UpdateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
 		ExternalID: run.ExternalID,
-		Output:     &github.CheckRunOutput{Title: title, Summary: keepEnqueueHistory(progressSummary(b, gate, rec, note), run), Text: run.Text},
+		Output:     &github.CheckRunOutput{Title: title, Summary: summary, Text: run.Text},
 	})
 	if err != nil {
 		e.ghError(ctx, l, b, "update_check", err)
@@ -3576,6 +3877,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.Round = round
 		st.InvariantBase = in.invariantBase
+		st.Fidelity = in.fidelity.observation()
 		st.PendingResolutions = in.prior.PendingResolutions
 		if stored, _ := LoadState(encodeState(st)); !a.Incomplete && !stored.Incomplete {
 			st.PendingResolutions = e.postInline(ctx, b, pr, &a, in, r)
@@ -3595,6 +3897,10 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		o.Comment = reviewComment(a, r, b, gate)
 		if summary := acceptanceSummary(st.Goal); !a.Incomplete && summary != "" && st.Goal.Head == pr.HeadSHA {
 			body := summary + "\n\n" + *o.Comment.Findings
+			o.Comment.Findings = &body
+		}
+		if block := fidelityComment(in.fidelity.observation()); block != "" && len(*o.Comment.Findings)+len(block) < maxFindings {
+			body := *o.Comment.Findings + "\n\n" + block
 			o.Comment.Findings = &body
 		}
 		// A retained low finding can survive even when omitted from this report.
@@ -3750,7 +4056,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	if st.Incomplete {
 		before := st
 		var rec replay
-		st, rec = e.recoverState(ctx, b, pr, run, st)
+		st, rec = e.retrySameHeadHistory(ctx, b, pr, run, st)
 		if rec == replayUnread {
 			return run, true
 		}
@@ -3769,9 +4075,10 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	}
 	// Recompute the path decision against current base policy before trusting a saved pass.
 	const policyWait = "Waiting for invariant policy"
-	base, err := e.invariantMergeBase(ctx, b, pr)
+	comparison, err := e.prComparison(ctx, b, pr)
 	pathsChanged := false
-	if err == nil && st.InvariantBase != base {
+	if err == nil && st.InvariantBase != comparison.MergeBase {
+		base := comparison.MergeBase
 		var policy invariantPolicy
 		policy, err = loadInvariantPolicy(ctx, e.gh, b.repo(), base)
 		var files []github.PullRequestFile
@@ -4118,7 +4425,8 @@ func ownedSection(st State) string {
 // base branch, and it is not queued. Other authors' PRs get the check only.
 // The check run records the enqueue, so a head the queue sends back is not
 // enqueued again; a new push starts over.
-func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (current *github.CheckRun) {
+// unread reports that a failed read left the PR's state unknown.
+func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (current *github.CheckRun, unread bool) {
 	current = run
 	if !reviewPassed(run) || strings.Contains(run.Summary, enqueuedMarker) || !containsFold(b.EnqueueAuthors, pr.Author) {
 		return
@@ -4135,13 +4443,13 @@ func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullReq
 	q, err := e.gh.PullRequestQueue(ctx, b.repo(), pr.Number)
 	if err != nil {
 		e.ghError(ctx, l, b, "pull_request", err)
-		return nil
+		return nil, true
 	}
 	switch {
 	case q.State != "open" || q.Draft || q.BaseRef != b.BaseBranch || q.HeadSHA != pr.HeadSHA:
 		l.InfoContext(ctx, "not enqueuing: the PR changed since it was listed",
 			"state", q.State, "draft", q.Draft, "base", q.BaseRef, "head", q.HeadSHA)
-		return nil
+		return nil, false
 	case !slices.Equal(gateLabels(b, pr.Labels), gateLabels(b, q.Labels)):
 		pr.Labels = q.Labels
 		current, _ = e.reconcileGate(ctx, b, pr, run)
@@ -4222,19 +4530,69 @@ func (e *Engine) requiredGreen(ctx context.Context, b *Binding, sha string, l *s
 // maxGroups bounds the merge group commits remembered.
 const maxGroups = 1000
 
+type queuePollPR struct {
+	head             string
+	updated          time.Time
+	passed, enqueued bool
+}
+
 // mergeGroups posts the review check on each merge group commit, whose
-// required checks GitHub evaluates again: success when the queued PR's head
-// passed review, failure otherwise. A group posted as passing is checked on
-// every poll: once its PR's head stops passing (a hold label or a newer
-// review), the group gets a failing check, so the queue cannot merge it on
-// the earlier pass. The group's other PRs are ahead of it in the queue and
-// carry their own groups.
-func (e *Engine) mergeGroups(ctx context.Context, b *Binding, reviews map[int]*github.CheckRun) {
+// required checks GitHub evaluates again: success when this poll read a
+// pass on the queued PR's head, failure when it read a non-pass. A group
+// posted as passing is checked on every readable poll: once its PR's head
+// stops passing (a hold label or a newer review), the group gets a failing
+// check, so the queue cannot merge it on the earlier pass. The group's
+// other PRs are ahead of it in the queue and carry their own groups.
+//
+// A PR in unknown, or every PR when reviews is nil, has no readable review
+// state this poll (for example a GitHub rate limit). Its group gets no new
+// conclusion and the next poll tries again (HOME-751, Joe's 2026-12-03
+// decision). A group with no posted check never passes on an unread state;
+// if no poll reads it, the queue's own check timeout removes it. A group
+// that already passed keeps its pass until the next readable poll.
+func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun, unknown map[int]bool) {
+	if reviews == nil {
+		return // The PR listing failed: no review state was read.
+	}
+	stamp := make(map[int]queuePollPR, len(prs))
+	for _, pr := range prs {
+		run := reviews[pr.Number]
+		if prev, ok := b.queuePRs[pr.Number]; ok && unknown[pr.Number] && prev.head == pr.HeadSHA && prev.updated.Equal(pr.UpdatedAt) {
+			// An unread PR (say outside a focused tick) keeps its last stamp,
+			// so it alone does not force a queue read. It gets no conclusion.
+			stamp[pr.Number] = prev
+			continue
+		}
+		stamp[pr.Number] = queuePollPR{
+			head: pr.HeadSHA, updated: pr.UpdatedAt,
+			passed:   reviewPassed(run),
+			enqueued: run != nil && strings.Contains(run.Summary, enqueuedMarker),
+		}
+	}
+	now := e.cfg.Now()
 	repo := b.repo()
-	entries, err := e.gh.MergeQueueEntries(ctx, repo, b.BaseBranch)
-	if err != nil {
-		e.ghError(ctx, e.log.With("binding", b.Name, "repo", repo), b, "merge_queue", err)
-		return
+	heads, refErr := e.gh.MergeGroupHeads(ctx, repo, b.BaseBranch)
+	entries := b.queueEntries
+	if refErr != nil || !now.Before(b.queueRefreshAt) || !maps.Equal(stamp, b.queuePRs) || !maps.Equal(heads, b.queueHeads) {
+		var err error
+		entries, err = e.gh.MergeQueueEntries(ctx, repo, b.BaseBranch)
+		b.queueRefreshAt = time.Time{}
+		if err != nil {
+			e.ghError(ctx, e.log.With("binding", b.Name, "repo", repo), b, "merge_queue", err)
+			return
+		}
+		confirmed := map[string]bool{}
+		for _, entry := range entries {
+			if entry.HeadCommit != "" {
+				confirmed[entry.HeadCommit] = true
+			}
+		}
+		// A ref change can race the GraphQL read. Retry discovery next poll
+		// unless both snapshots agree on the group commits.
+		if refErr == nil && maps.Equal(confirmed, heads) {
+			b.queueRefreshAt = now.Add(5 * time.Minute)
+			b.queuePRs, b.queueHeads, b.queueEntries = stamp, heads, entries
+		}
 	}
 	if len(e.groups) > maxGroups {
 		clear(e.groups)
@@ -4262,6 +4620,10 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, reviews map[int]*g
 				}
 			}
 		}
+		if unknown[en.Number] {
+			l.DebugContext(ctx, "merge group check deferred: the queued PR's review state is unread this poll")
+			continue
+		}
 		review := reviews[en.Number] // Only this poll can authorize the queued head.
 		passed := reviewPassed(review) && review.HeadSHA == en.PRHeadSHA
 		o := github.CheckRunOutput{
@@ -4286,7 +4648,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, reviews map[int]*g
 			continue // posted and still passing
 		}
 		now := e.cfg.Now().UTC()
-		_, err = e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
+		_, err := e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
 			Name: e.cfg.CheckName, HeadSHA: en.HeadCommit, Status: "completed", Conclusion: conclusion,
 			StartedAt: &now, CompletedAt: &now, Output: &o,
 		})

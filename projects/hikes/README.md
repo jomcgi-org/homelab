@@ -52,6 +52,7 @@ After the rollout:
 
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
+4. Check the monthly `hikes-catalogue` Job log for `catalogue summary: pages=N skipped=N name=N URL=N coordinates=N distance=N ascent=N time=N`. A route can lack several fields. A failed route fetch counts as one skip. The Job exits non-zero before publication when more than half the unique route pages are skipped. Exactly half is allowed.
 
 ## Warning regions (HOME-1081)
 
@@ -175,9 +176,30 @@ For each walk start, the job takes the nearest cell of the standard grid
 T+54: wind and gust at 10 m (km/h), cloud base where cover is 2.5 oktas or
 more (metres above ground) and freezing level. The provider gives the freezing
 level above ground; the job adds the cell's model orography to give metres
-above mean sea level. A missing file or a provider fill value gives `null`.
+above mean sea level. A missing file or a missing cell gives `null`.
 The job checks the result with the connector's own parser before it writes
 `latest.json`. Points are walk starts only: no summit coverage is claimed.
+
+The job publishes a field only when the decoded grid is sound (HOME-1194).
+It checks each file before it samples:
+
+| Check | Fault |
+| --- | --- |
+| Fill values | A cell holds the netCDF default fill where the orography is valid. |
+| Smooth rows | The mean step between neighbour cells along one axis is more than twice the mean step along the other. The check needs 1,000 neighbour pairs on each axis. |
+| Gust and wind | Gust is below wind at more than half of the sampled points. The job then drops both fields. |
+
+A field with a fault in one hour is `null` in every hour of that run. The
+job logs the first fault and writes it to `omissions` in `latest.json`, as
+`{"field": "wind_kmh", "reason": "..."}`. A faulty orography stops the run,
+and the previous snapshot stays.
+
+`go-native-netcdf` decodes the provider files. The pinned version loses the
+chunk layout when the object header holds the Data Layout message before the
+Datatype message. The wind speed and cloud base files have that header order.
+`bazel/patches/go_native_netcdf_chunk_layout.patch` corrects the decode, and
+`TestDecodeUKVProviderLayout` fails without it. A plain `go build` does not
+apply the patch; the checks above then drop the two fields.
 
 To stop the job, set `ukv.enabled: false`. R2 keeps the last snapshot, and the
 connector marks it stale after 12 hours.

@@ -127,6 +127,11 @@ def assert_inhibitions_and_quota_route(config):
             "target_matchers": ['alertname="NodeDiskFilling"'],
             "equal": ["node"],
         },
+        {
+            "source_matchers": ['alertname="AteFilesystemCritical"'],
+            "target_matchers": ['alertname="AteFilesystemFilling"'],
+            "equal": ["node", "mount"],
+        },
     ]
     # A grant out of quota sends once per notification log retention, not
     # every 12 h.
@@ -138,22 +143,95 @@ def assert_inhibitions_and_quota_route(config):
     assert quota["repeat_interval"] == "120h"
 
 
+RULES = Path(__file__).absolute().parent.parent / "resources/rules"
+
+
+def rule_files():
+    # <group>.yml holds the rules; <group>_test.yml holds its promtool tests.
+    files = sorted(
+        file for file in RULES.glob("*.yml") if not file.name.endswith("_test.yml")
+    )
+    assert files, f"{RULES} has no rule files"
+    return files
+
+
+def alert_rules():
+    alerts = [
+        rule
+        for file in rule_files()
+        for group in yaml.safe_load(file.read_text())["groups"]
+        for rule in group["rules"]
+        if "alert" in rule
+    ]
+    assert alerts, f"{RULES} has no alert rules"
+    return alerts
+
+
+def test_prometheus_loads_every_rule_file(tmp_path):
+    # kustomize takes no glob, so resources/kustomization.yaml lists the rule
+    # files. A file that is not in the list would never reach Prometheus.
+    source = Path(__file__).absolute().parent
+    base = shutil.copytree(source.parent / "resources", tmp_path / "resources")
+    listed = next(
+        generator["files"]
+        for generator in yaml.safe_load((base / "kustomization.yaml").read_text())[
+            "configMapGenerator"
+        ]
+        if generator["name"] == "prometheus-rules"
+    )
+    assert listed == [f"rules/{file.name}" for file in rule_files()], (
+        "the prometheus-rules list in resources/kustomization.yaml must name "
+        "every rules/*.yml file once, in name order"
+    )
+    docs = render(os.environ["KUSTOMIZE_BIN"], "build", base)
+    prometheus = next(
+        doc
+        for doc in docs
+        if doc["kind"] == "StatefulSet" and doc["metadata"]["name"] == "prometheus"
+    )
+    pod = prometheus["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+
+    def mounted(path):
+        # The data of the ConfigMap that the container mounts at this path.
+        (mount,) = [m for m in container["volumeMounts"] if m["mountPath"] == path]
+        (volume,) = [v for v in pod["volumes"] if v["name"] == mount["name"]]
+        (config,) = [
+            doc
+            for doc in docs
+            if doc["kind"] == "ConfigMap"
+            and doc["metadata"]["namespace"] == "prometheus"
+            and doc["metadata"]["name"] == volume["configMap"]["name"]
+        ]
+        return config["data"]
+
+    assert "--config.file=/etc/prometheus/prometheus.yml" in container["args"]
+    config = yaml.safe_load(mounted("/etc/prometheus")["prometheus.yml"])
+    (pattern,) = config["rule_files"]
+    directory, _, glob = pattern.rpartition("/")
+    assert glob == "*.yml"
+    assert mounted(directory) == {file.name: file.read_text() for file in rule_files()}
+
+
+def test_one_group_in_each_rule_file():
+    # Two PRs that change different groups then change different files.
+    for file in rule_files():
+        groups = yaml.safe_load(file.read_text())["groups"]
+        assert [group["name"] for group in groups] == [file.stem], (
+            f"{file.name} must hold one group named {file.stem}"
+        )
+
+
 def test_alert_annotations():
-    rules = Path(__file__).absolute().parent.parent / "resources/rules.yml"
-    for group in yaml.safe_load(rules.read_text())["groups"]:
-        for rule in group["rules"]:
-            if "alert" in rule:
-                assert_alert_annotations(rule)
+    for rule in alert_rules():
+        assert_alert_annotations(rule)
 
 
 def test_alert_labels_are_identity():
     # A label whose value changes while the incident lasts (a count, a start
     # time, a Job name) makes each change a new alert and a new message.
-    rules = Path(__file__).absolute().parent.parent / "resources/rules.yml"
-    for group in yaml.safe_load(rules.read_text())["groups"]:
-        for rule in group["rules"]:
-            if "alert" in rule:
-                assert_identity_labels(rule)
+    for rule in alert_rules():
+        assert_identity_labels(rule)
 
 
 def assert_identity_labels(rule):

@@ -364,7 +364,7 @@ invariants:
   statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
   mechanism:
   - projects/factory/connector/dispatch/admission.go
-  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-119-1
@@ -397,4 +397,21 @@ invariants:
   mechanism:
   - projects/factory/broker/config/config.go
   test: //projects/factory/broker/config:config_test
+  state: live
+- id: HOME-1392-1
+  statement: A coder send reaches kagent no later than kagent.CoderSendTimeout after the attempt's sent_at, which is the clock at the MarkIssued commit; a later call sends nothing.
+  mechanism:
+  - projects/factory/connector/dispatch/engine.go
+  test: //projects/factory/connector/dispatch:dispatch_test
+  state: live
+# HOME-1457-2: reaper_test holds the Go replay (TestReaperLeaseModelReplay).
+# The TLA+ proof is
+# //projects/factory/connector/internal/reaper/specs:reaper_lease_test, and
+# :reaper_lease_bug_bare_close_unacquirable_test is its negative control.
+- id: HOME-1457-2
+  statement: When a reaper releases its lease, or fails to take it, its PostgreSQL session keeps no advisory lock; the session unlocks or the pool closes it.
+  mechanism:
+  - projects/factory/connector/internal/reaper/lease.go
+  - projects/factory/connector/internal/reaper/specs
+  test: //projects/factory/connector/internal/reaper:reaper_test
   state: live

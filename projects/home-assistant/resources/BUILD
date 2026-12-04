@@ -25,7 +25,9 @@ py_test(
     name = "backup_test",
     srcs = ["backup_test.py"],
     data = [
+        "backup.sh",
         "backup.yaml",
+        "fake_rclone.sh",
         "home-assistant.yaml",
         "kustomization.yaml",
         "zigbee2mqtt.yaml",
@@ -36,4 +38,28 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_test(
+    name = "configuration_test",
+    srcs = ["configuration_test.py"],
+    data = [
+        "bedroom-dashboard.yaml",
+        "bedroom-package.yaml",
+        "configuration.yaml",
+        "heating-dashboard.yaml",
+        "home-assistant.yaml",
+        "kustomization.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "heating_dashboard_test",
+    srcs = ["heating_dashboard_test.py"],
+    data = ["heating-dashboard.yaml"],
+    deps = ["@pip//pyyaml"],
 )

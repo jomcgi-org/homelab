@@ -33,7 +33,7 @@ The collector exports over OTLP/HTTP (`honeycomb.protocol: "http"`).
 
 Record work in code we write as spans with attributes describing the operation and its outcome. Use logs for startup, crashes and third-party components.
 
-The factory broker follows this rule. With tracing on, its relays write no per-request log line: the actor, status and outcome go on the relay span. The factory collector keeps every error trace, every trace of 10 s or longer and 0.1% of the rest, so most fast successful requests leave no per-request record. Joe accepted this ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7036)). Grant manager log lines written during a traced relay request, such as a failed refresh after a backend 401, move to HOME-649 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7476)).
+The factory broker follows this rule. With tracing on, its relays write no per-request log line: the actor, status and outcome go on the relay span. The [factory collector sampling policy](../projects/home-cluster/platform/otel-collector/chart/values-factory.yaml) keeps every error trace, every trace lasting at least 10 seconds, and every trace with a span whose `factory.lifecycle` attribute is `pr_head_delivery` or `review_transition`. Traces outside these rules are sampled at a baseline rate of 0.1%, so most fast successful relay requests leave no per-request record. Joe accepted this ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7036)). Grant manager log lines written during a traced relay request, such as a failed refresh after a backend 401, move to HOME-649 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7476)).
 
 ## Trace admission is deny-by-default
 
@@ -46,19 +46,18 @@ While the list is empty the rendered collector has:
 - no traces pipeline
 - no container or Service ports for OTLP gRPC on 4317 or OTLP HTTP on 4318
 
-A service that dials the collector without being listed gets connection
-refused. The gate is a property of the rendered config, not a convention about
-what nobody has pointed at it.
+With an empty list, a connection attempt to either OTLP port fails because the
+collector has no listener. See the [OTLP receiver template](../projects/home-cluster/platform/otel-collector/chart/templates/configmap.yaml#L38-L48).
 
 Admitting a service is a one-line `allowedServices` override in
 the cluster’s values file, using the exact OpenTelemetry `service.name`. A non-empty
 allowlist renders the OTLP receiver, trace pipeline, ports, allowlist filter, and
 tail sampler. The workload must also configure its exporter endpoint.
 
-Those two edits have to agree. The filter drops any span whose `service.name` is
-not on the list, so a service whose `OTEL_SERVICE_NAME` differs from its
-allowlist entry exports successfully and has every span discarded, with nothing
-reporting the mismatch.
+With a non-empty list, any workload that can reach the receiver can connect.
+If traces are missing after a successful export, check the span’s resource
+attribute `service.name` against `allowedServices`. The collector
+[drops each span with a missing or unlisted name](../projects/home-cluster/platform/otel-collector/chart/templates/configmap.yaml#L80-L89).
 
 The factory gateway accepts only traces, and only from the `factory-connector`, `factory-broker` and `factory-reviewer` pods and the kagent controller. Actor pods have no route to it. A Codex harness sends its spans to the kagent controller over its control plane route. The controller accepts them only from a verified actor, keeps an attribute allowlist, sets `service.name` to `kagent-harness` and `kagent.session.id` to the actor's Session, and exports them to the gateway (`kagent.config.runtimeDefaults.traceRelay`, HOME-862). Before sampling, the factory collector deletes `gen_ai` prompt, completion, message, system instruction and tool call argument and result attributes from spans and span events. Token counts, model names and tool names remain.
 
@@ -86,10 +85,11 @@ namespaces, and anything below WARN, still stay only in the pod logs.
 
 ## Alerting
 
-Prometheus evaluates
-`projects/home-cluster/platform/prometheus/resources/rules.yml`. The
-[Alerts section](../projects/home-cluster/README.md#alerts) of the
-factory cluster README lists each alert, the Discord path and the runbooks.
+Prometheus evaluates the rule files in
+[`projects/home-cluster/platform/prometheus/resources/rules/`](../projects/home-cluster/platform/prometheus/resources/rules/README.md),
+one rule group in each file. `<group>.md` there lists the alerts of the group.
+The [Alerts section](../projects/home-cluster/README.md#alerts) of the
+factory cluster README gives the Discord path and the runbooks.
 
 ## Configuration
 

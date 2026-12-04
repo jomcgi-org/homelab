@@ -39,6 +39,8 @@ resources:
   - api-server-config.yaml
   - snapshot-store.yaml
   - garage-snapshots.yaml
+  # The PreSync copy into the snapshot Garage at the cutover (HOME-136).
+  - snapshot-store-copy.yaml
   - sandboxconfig-microvm.yaml
   - microvm-assets.yaml
   - microvm-actor-spike.yaml
@@ -191,6 +193,19 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --snapshot-detach-delay=5m
+  # Worker pods request their atunnel identity certificate on P-384 (HOME-1425,
+  # fork flag). The podidentity CA does not change here; HOME-1426 rotates the
+  # CA pools.
+  - target:
+      kind: Deployment
+      name: ate-controller
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: ate-controller
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --worker-certificate-key-type=ECDSAP384
   # Memory requests at the 99th-percentile working set plus 10% (14-16 Nov);
   # the limits stay. The API server peaked at 68Mi against the chart's 256Mi,
   # and its snapshot plugin, which the chart leaves without resources, at
@@ -302,6 +317,29 @@ patches:
       - op: replace
         path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
         value: 20Gi
+  # Agent nodes only (projects/home-cluster/README.md, "Agent nodes"; Joe,
+  # 2026-12-03). The atelet serves only the worker pods on its own node, and
+  # every WorkerPool requires the same label. The API server, controller and
+  # PostgreSQL stay on any node.
+  - target:
+      kind: DaemonSet
+      name: atelet
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: atelet
+      spec:
+        template:
+          spec:
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: factory.jomcgi.dev/agents
+                          operator: In
+                          values: ["true"]
   - target:
       kind: Deployment
       name: podcertificate-controller
@@ -328,3 +366,165 @@ patches:
           local all all trust
           hostssl all postgres all reject
           hostssl atepg substrate_owner_user,substrate_readwrite_user,factory_reaper all cert
+  # Every podCertificate projection of the rendered Substrate workloads requests
+  # a P-384 key (HOME-1426). The charts hard-code keyType: ECDSAP256, so each
+  # patch tests the volume name and the old key type before it replaces it: a
+  # chart change that moves a source fails the build, not a wrong field.
+  # resources_test.py checks that no ECDSAP256 projection is left except in the
+  # completed Job gvisor-fork-x5-6, whose pod template cannot change. Keep these
+  # patches last: their indexes are those of the patched objects.
+  - target:
+      kind: Deployment
+      name: ate-api-server
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/6/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/6/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/6/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/7/name
+        value: postgres
+      - op: test
+        path: /spec/template/spec/volumes/7/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/7/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/7/projected/sources/1/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/7/projected/sources/1/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: ate-controller
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: ate-idp-server
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/0/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/0/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/0/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: atenet-egress
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/2/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/3/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: atenet-router
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/3/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/3/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: Deployment
+      name: k8s-credential-provider
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/1/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+      - op: test
+        path: /spec/template/spec/volumes/2/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/2/name
+        value: servicedns
+      - op: test
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/2/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384
+  - target:
+      kind: DaemonSet
+      name: atelet
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/9/name
+        value: podidentity
+      - op: test
+        path: /spec/template/spec/volumes/9/projected/sources/0/podCertificate/keyType
+        value: ECDSAP256
+      - op: replace
+        path: /spec/template/spec/volumes/9/projected/sources/0/podCertificate/keyType
+        value: ECDSAP384

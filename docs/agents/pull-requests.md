@@ -114,8 +114,7 @@ without following one. Prefix each line in Related with how it relates:
 - `Blocks`, `Blocked by` or `Replaces`: another PR or issue.
 - `Closes`: a GitHub issue this PR resolves. GitHub closes it on merge.
 - `Decision`: where Joe made a decision that the change relies on. The
-  code review gets no itsaplan text and no evidence read from it, because
-  the issue and its decisions are private and the review is public. When
+  code review never takes a decision from itsaplan or factory-db text. When
   the code review must rely on the decision, link Joe's comment on the PR.
 - `Evidence`: a log query, dashboard or comment that holds the proof.
 

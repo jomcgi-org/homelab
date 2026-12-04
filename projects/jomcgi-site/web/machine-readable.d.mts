@@ -1,6 +1,7 @@
 import type { HomePost } from "./src/home-data";
 export function robots(): string;
 export function llms(posts: HomePost[]): string;
+export function atom(posts: (HomePost & { published?: boolean })[]): string;
 export function webmanifest(): {
   name: string;
   short_name: string;

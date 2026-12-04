@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
@@ -10,8 +11,10 @@ import (
 func (h *Handler) aurora(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var p connector.AuroraParams
-	var err error
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		err = &connector.ParamError{Param: "query", Message: "malformed query encoding"}
+	}
 	if len(r.URL.RawQuery) > 1024 {
 		err = &connector.ParamError{Param: "query", Message: "query too large"}
 	}
@@ -22,7 +25,10 @@ func (h *Handler) aurora(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Lat, err = floatParam(q.Get("lat"), "lat", err)
 	p.Lon, err = floatParam(q.Get("lon"), "lon", err)
-	p.At = q.Get("at")
+	if q.Has("at") {
+		at := q.Get("at")
+		p.At = &at
+	}
 	var env *connector.Envelope
 	if err == nil {
 		env, err = h.svc.Aurora(p)

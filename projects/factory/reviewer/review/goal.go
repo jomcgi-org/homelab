@@ -83,6 +83,92 @@ type GoalCheck struct {
 	// Activation: step this answer judged, or "" when there was none. A later
 	// head with another step, or none, judges every criterion again.
 	Activation string `json:"activation,omitempty"`
+	// Class is the head's goal class (goalClass): docs, test or spike, or ""
+	// for any other head. The service sets it on every review of the head,
+	// and the State keeps it so that a replay renders the same findings.
+	Class string `json:"class,omitempty"`
+}
+
+// Goal classes (HOME-1127). On a docs, test or spike head, a not_met or
+// unclear criterion finding advises and does not block. The overall finding,
+// the code review and the human gate block as on any other head
+// ([Joe's decision]).
+//
+// [Joe's decision]: https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235
+const (
+	goalClassDocs  = "docs"
+	goalClassTest  = "test"
+	goalClassSpike = "spike"
+)
+
+// advisoryClass says the class is one whose criterion findings advise.
+func advisoryClass(class string) bool {
+	return class == goalClassDocs || class == goalClassTest || class == goalClassSpike
+}
+
+// goalClass classes a head from facts its author cannot declare: the paths
+// GitHub lists for the PR and the trusted issue title.
+//
+//   - docs: every changed path is Markdown or under a docs/ directory.
+//   - test: every changed path is a test file (*_test.go, test_*.py,
+//     *_test.py) or under a tests/ directory.
+//   - spike: the first word of the issue title is "Spike", and the issue
+//     text has only trusted authors and editors.
+//
+// Both sides of a rename count. A path under a templates/ directory is never
+// docs or test: Helm renders every file there. A head with docs and test
+// paths together has no class, and neither does an empty or a full file
+// list, because GitHub lists at most MaxFilePages pages. The PR's title,
+// description, labels, commits and branch never set the class.
+func goalClass(issue *IssueEvidence, files []github.PullRequestFile) string {
+	docs, test := false, false
+	if n := len(files); n > 0 && n < github.MaxFilePages*github.MaxListed {
+		docs, test = true, true
+		for _, f := range files {
+			paths := []string{f.Path}
+			if f.PreviousPath != "" {
+				paths = append(paths, f.PreviousPath)
+			}
+			for _, p := range paths {
+				d, t := pathClass(p)
+				docs, test = docs && d, test && t
+			}
+		}
+	}
+	switch {
+	case docs:
+		return goalClassDocs
+	case test:
+		return goalClassTest
+	case issue != nil && issue.Trusted && !issue.Clipped && spikeTitle(issue.Title):
+		return goalClassSpike
+	}
+	return ""
+}
+
+// pathClass says whether one changed path is docs and whether it is test.
+func pathClass(p string) (docs, test bool) {
+	parts := strings.Split(p, "/")
+	dirs, base := parts[:len(parts)-1], parts[len(parts)-1]
+	if base == "" || slices.Contains(dirs, "templates") {
+		return false, false
+	}
+	lower := strings.ToLower(base)
+	docs = strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") || slices.Contains(dirs, "docs")
+	test = strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, "_test.py") ||
+		(strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")) || slices.Contains(dirs, "tests")
+	return docs, test
+}
+
+// spikeTitle says the title's first word is "Spike", in any case. "Spikes in
+// latency" is no spike.
+func spikeTitle(title string) bool {
+	title = strings.TrimSpace(title)
+	if len(title) < len("spike") || !strings.EqualFold(title[:len("spike")], "spike") {
+		return false
+	}
+	rest := []rune(title[len("spike"):])
+	return len(rest) == 0 || !(unicode.IsLetter(rest[0]) || unicode.IsDigit(rest[0]))
 }
 
 // activationDigest names an Activation step in the public State without
@@ -242,8 +328,17 @@ func (g *GoalCheck) explainsUnclear(reply string) bool {
 	return true
 }
 
+// goalReasonsPrivate tells the author how to read the private reasons. The
+// reasons never reach GitHub: they come from the private issue. Keep it no
+// longer than the text it replaced: 50 criteria must fit in one check.
+const goalReasonsPrivate = "The goal check's reasons are private, because the issue is: " +
+	"docs/agents/reference.md \"Private goal reasons\" says how to read them."
+
 // goalFindings renders a goal check. Each word is the service's: the issue
-// key, a criterion number and fixed text. A nil check is unavailable.
+// key, a criterion number, the head's goal class and fixed text. A nil check
+// is unavailable. On a docs, test or spike head (GoalCheck.Class), a not_met
+// or unclear criterion is low and its title ends "(advisory)". The overall
+// finding keeps its severity on every head.
 func goalFindings(key string, g *GoalCheck) []Finding {
 	if g == nil {
 		return []Finding{{
@@ -253,7 +348,8 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	}
 	var out []Finding
 	// title is the title's start; subject names what the goal check judged.
-	add := func(id, title, subject, verdict string) {
+	// advisory lowers a not_met or unclear verdict: only a criterion's.
+	add := func(id, title, subject, verdict string, advisory bool) {
 		f := Finding{ID: id, Verdict: verdict}
 		switch verdict {
 		case goalOwned:
@@ -262,8 +358,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		case goalNotMet:
 			f.Severity, f.Title = SeverityMedium, title+"not met"
 			f.Detail = "The goal check found that the diff does not meet " + subject +
-				". Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " +
-				"The goal check's reasons are private, because the issue is: the delivery owner reads them in the reviewer's goal audit record for this head."
+				". Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " + goalReasonsPrivate
 		case goalUnclear:
 			f.Severity, f.Title, f.Kind = SeverityMedium, title+"unverified", KindEvidence
 			f.Detail = "Missing evidence, not a confirmed defect: the goal check cannot verify the PR against " + subject +
@@ -276,19 +371,24 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		default:
 			return
 		}
+		if advisory && (verdict == goalNotMet || verdict == goalUnclear) {
+			f.Severity, f.Advisory = SeverityLow, true
+			f.Title += " (advisory)"
+			f.Detail = "Advisory on a " + g.Class + " PR: a criterion finding does not block. " + f.Detail
+		}
 		out = append(out, f)
 	}
 	if g.Overall == goalNotMet {
 		out = append(out, Finding{
 			ID: key + ":goal", Severity: SeverityHigh, Verdict: goalNotMet, Title: key + ": stated problem not addressed",
-			Detail: "The goal check found that the PR does not address the stated problem of " + key + ".",
+			Detail: "The goal check found that the PR does not address the stated problem of " + key + ". " + goalReasonsPrivate,
 		})
 	} else {
-		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall)
+		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall, false)
 	}
 	for _, c := range g.Criteria {
 		n := strconv.Itoa(c.Criterion)
-		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict)
+		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict, advisoryClass(g.Class))
 	}
 	return out
 }
@@ -538,7 +638,18 @@ func goalKey(in *IssueContext) string {
 func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullRequest, round int, in *inputs, r *Report, activation string, l *slog.Logger) (answer *GoalCheck) {
 	ctx, span := otel.Tracer("factory-reviewer").Start(ctx, "goal check", reviewAttributes(pr, round))
 	ctx = withUsage(ctx, span)
+	var issue *IssueEvidence
+	if in.issues != nil {
+		issue = in.issues.Issue
+	}
+	class := goalClass(issue, in.files)
+	span.SetAttributes(attribute.String("review.goal.class", class))
 	defer func() {
+		if answer != nil {
+			// The cached answer too: the class is a fact of this head's
+			// file list and issue evidence, not of the model's reply.
+			answer.Class = class
+		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {
 			span.SetAttributes(attribute.String("review.verdict", "unavailable"))

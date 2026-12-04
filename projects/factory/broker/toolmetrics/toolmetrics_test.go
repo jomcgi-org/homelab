@@ -1,0 +1,130 @@
+package toolmetrics
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+)
+
+type verifier struct{}
+
+func (verifier) Verify(_ context.Context, raw string) (actorjwt.Identity, error) {
+	if raw != "good-jwt" {
+		return actorjwt.Identity{}, errors.New("bad")
+	}
+	return actorjwt.Identity{Atespace: "factory-r-homelab", ActorName: "session-abc"}, nil
+}
+
+const event = `{"role":"reviewer","subcommand":"find","outcome":"empty_result","lang":"go","duration_ms":1500,"stdout_bytes":50,"empty_result":true}`
+
+func post(t *testing.T, h http.Handler, method, body string, headers map[string]string) int {
+	t.Helper()
+	req := httptest.NewRequest(method, "/v1/telemetry/mandoline", strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Add(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func TestCountsAValidEventFromEitherHeader(t *testing.T) {
+	m := NewMetrics()
+	h := Handler(verifier{}, m, nil)
+	for _, headers := range []map[string]string{
+		{"Authorization": "Bearer good-jwt"}, // Codex actors
+		{"X-Api-Key": "good-jwt"},            // Claude actors
+	} {
+		if code := post(t, h, http.MethodPost, event, headers); code != http.StatusNoContent {
+			t.Fatalf("%v: %d", headers, code)
+		}
+	}
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("reviewer", "find", "empty_result", "go")); got != 2 {
+		t.Fatalf("calls %v", got)
+	}
+	if got := testutil.ToFloat64(m.EmptyResults.WithLabelValues("reviewer", "find", "go")); got != 2 {
+		t.Fatalf("empty %v", got)
+	}
+	if n := testutil.CollectAndCount(m.Duration); n != 1 {
+		t.Fatalf("duration series %d", n)
+	}
+}
+
+func TestRejectsWithoutCounting(t *testing.T) {
+	m := NewMetrics()
+	h := Handler(verifier{}, m, nil)
+	good := map[string]string{"Authorization": "Bearer good-jwt"}
+	cases := []struct {
+		name, method, body string
+		headers            map[string]string
+		code               int
+		reason             string
+	}{
+		{"get", http.MethodGet, "", good, 405, "method"},
+		{"no token", http.MethodPost, event, nil, 401, "token"},
+		{"two tokens", http.MethodPost, event, map[string]string{"Authorization": "Bearer good-jwt", "X-Api-Key": "good-jwt"}, 401, "token"},
+		{"placeholder", http.MethodPost, event, map[string]string{"Authorization": "Bearer factory-placeholder"}, 401, "actor"},
+		{"symbol as subcommand", http.MethodPost, strings.Replace(event, `"find"`, `"MySecretFunction"`, 1), good, 400, "enum"},
+		{"path as lang", http.MethodPost, strings.Replace(event, `"go"`, `"internal/payments/charge.go"`, 1), good, 400, "enum"},
+		{"unknown field", http.MethodPost, strings.Replace(event, `{`, `{"raw_cmd_token":"x",`, 1), good, 400, "body"},
+		{"two objects", http.MethodPost, event + event, good, 400, "body"},
+		{"oversized", http.MethodPost, strings.Replace(event, `"go"`, `"go"`+strings.Repeat(" ", 600), 1), good, 400, "body"},
+	}
+	for _, c := range cases {
+		if code := post(t, h, c.method, c.body, c.headers); code != c.code {
+			t.Errorf("%s: got %d, want %d", c.name, code, c.code)
+		}
+	}
+	if n := testutil.CollectAndCount(m.Calls); n != 0 {
+		t.Fatalf("a rejected event was counted: %d series", n)
+	}
+	for _, reason := range rejectReasons {
+		if reason == "busy" {
+			continue
+		}
+		if testutil.ToFloat64(m.Rejected.WithLabelValues(reason)) == 0 {
+			t.Errorf("no rejection counted for %s", reason)
+		}
+	}
+}
+
+func TestRegisters(t *testing.T) {
+	NewMetrics().Register(prometheus.NewRegistry())
+}
+
+func TestRoleComesFromTheVerifiedAtespace(t *testing.T) {
+	roleOf := RoleOf([]string{"factory-r-homelab"}, []string{"factory-r-homelab-review"})
+	for atespace, want := range map[string]string{
+		"factory-r-homelab":         "coder",
+		"factory-r-homelab-review":  "reviewer",
+		"factory-r-homelab-planner": "planner",
+		"factory-intsec":            "intsec",
+		"factory-fable":             "fable",
+		"factory-arbiter":           "arbiter",
+		"factory-other":             "",
+	} {
+		if got := roleOf(atespace); got != want {
+			t.Errorf("%s: %q, want %q", atespace, got, want)
+		}
+	}
+	// The verifier stub's actor is in factory-r-homelab: a coder that
+	// claims to be the reviewer is counted as the coder.
+	m := NewMetrics()
+	h := Handler(verifier{}, m, roleOf)
+	if code := post(t, h, http.MethodPost, event, map[string]string{"Authorization": "Bearer good-jwt"}); code != http.StatusNoContent {
+		t.Fatal(code)
+	}
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("coder", "find", "empty_result", "go")); got != 1 {
+		t.Fatalf("coder calls %v", got)
+	}
+	if n := testutil.CollectAndCount(m.Calls); n != 1 {
+		t.Fatalf("series %d", n)
+	}
+}

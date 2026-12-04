@@ -163,6 +163,10 @@ func TestRunStopMigrationPreservesExistingStops(t *testing.T) {
 			f := newRecoveryFixture(t)
 			_, err := f.st.DB.Exec(tc.setup)
 			f.must(err)
+			// The reader's embargo policies name stopped_reason; Apply makes
+			// them again (HOME-1163).
+			_, err = migrations.DropReaderPolicies(f.ctx, f.st.DB)
+			f.must(err)
 			_, err = f.st.DB.Exec(`
 				ALTER TABLE run DROP COLUMN stopped_reason;
 				DELETE FROM schema_migrations WHERE version = '20261116120000_run_stops'`)

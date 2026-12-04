@@ -529,37 +529,73 @@ the same on a phone and a desktop:
 ## Factory preview (HOME-224)
 
 `web/factory/index.html` is the pre-rendered shell for `/factory`.
-`web/public/_redirects` rewrites `/factory` and `/factory/*` to `/factory/`; the story,
-goal, issue and session routes share that entry. Client navigation preserves
-ordinary links and focuses the selected record or transcript turn.
+`web/public/_redirects` rewrites `/factory` and `/factory/*` to `/factory/`;
+every factory route shares that entry. Client navigation preserves ordinary
+links and each history entry keeps the reader's place.
+
+```mermaid
+flowchart TD
+  O["Overview /factory"] --> W["Work /factory/work"]
+  O --> M["Metrics /factory/metrics"]
+  M --> P["Project /factory/goals/:id"]
+  W --> I["Issue /factory/issues/:key"]
+  I --> S["Session /factory/sessions/:id"]
+  I -->|back to the same results| W
+  S -->|back to the same history row| I
+```
+
+A bar with Overview, Work and Metrics stays at the top of every factory page
+([UX review](https://github.com/jomcgi-org/homelab/issues/9193)).
+
+- **Overview.** The count of shipped issues, one action into the work, three
+  figures, the floor and two short lists. It fits one desktop screen.
+- **Work.** One list of issues at a time. The address holds the state, the
+  search words, the project and the order (`?state=shipped&q=review&sort=oldest`),
+  so a link, a reload and Back return to the same list. A long list shows 50
+  rows and adds 50 on request.
+- **Metrics.** Four charts, each with one sentence. A week that has not ended
+  says "so far". One sentence states how "shipped" (an issue's state) and
+  "merged" (a pull request event) differ, with the counts.
+- **Project.** Its progress, its scope chart and its count for each state.
+  The floor is on the Overview only and the scope chart is here only.
+- **Issue.** The state and dates, what the last review said, the pull
+  requests, the brief and the history. A panel beside the page gives the way
+  back to the list the reader came from, the issue's place in that list, the
+  issues before and after in the same list, and a jump to each event.
+- **Session.** Named by its place in the issue ("Session 2"), with a turn
+  index and the way back to its row in the issue's history.
 
 ```mermaid
 flowchart LR
   Manifest["/data/factory/manifest.json"] -->|object paths| Reader["Factory reader"]
-  Objects["/data/factory/objects/*.json"] -->|schema and hash checks| Reader
-  Reader --> Story[Story]
-  Story --> Goal[Goal]
-  Goal --> Issue[Issue]
-  Issue --> Session[Session]
+  Story["story object"] -->|index of every issue| Reader
+  Objects["issue and session objects"] -->|"read for one page, 6 at a time"| Reader
 ```
 
 The reader uses `projects/factory-storyboard/schema` and polls each minute.
-Successful immutable objects are reused; failed objects retry on the next poll.
-An unavailable object gets an inline state. A failed manifest refresh keeps
-the last snapshot with a visible notice. Text stays plain text, and narrative
-numbers come from the story's named stats. Unknown stats show an en dash.
+The story's `issues` index lists every published issue with its state and
+dates, so the Overview and Work pages read three objects, and an issue page
+reads its own record and transcripts. A snapshot without the index makes the
+reader read every issue object. A site build from before the index rejects
+a story that holds it, so the publisher writes the index only after the
+prod pin includes this reader (HOME-1377). The reader runs at most 16 object
+reads at once and tries a busy or failing read three times: the host answered a burst
+of several hundred reads with HTTP 429, and the pages then counted a partial
+set. Every count now comes from the one index. An issue whose record did not
+load keeps its row, one notice says so, and "Try again" reads it again. An
+address the snapshot does not publish gets a "No published" page.
+Successful immutable objects are reused. A failed manifest refresh keeps
+the last snapshot with a visible notice. Narrative numbers come from the
+story's named stats. Unknown stats show an en dash.
 
 Vite serves the invented fixtures on `/data/factory/` in development, and
 the local preview (below) serves them beside a production build. Tests use
-the same files. Production builds include no fixtures and show unavailable
-states until HOME-213 publishes snapshots. Charts use the shared chart
-library and have value tables. Per-issue and per-PR measurements show as
-counts in fixed columns, with the median in the caption. Issue and transcript
-text renders a Markdown subset as elements, and links only this repository.
-The story opens with a statement and the floor: one square for each issue,
-coloured by state, linked to that issue. Each measure is one row: a sentence
-written from the snapshot, then its chart. The exporter's narrative shows
-when the snapshot has one.
+the same files. Charts use the shared chart library and have value tables.
+Per-issue and per-PR measurements show as counts in fixed columns, with the
+median in the sentence. Issue briefs, transcript turns and review findings
+render through one Markdown component as elements, never as HTML, and link
+only this repository and published issues. Tool input, tool output and diffs
+stay preformatted text.
 The Factory pages use the site look (see "Site look" below). On the floor a
 shipped issue is solid ink and work in review is solid blue. Work in
 progress is a blue outline and stopped work is a grey outline
@@ -578,8 +614,7 @@ edge routes, charts or deployment files. HOME-414 routed `/factory*` and its
 data to the Worker, and the nav now links `/factory` (`live: true`, HOME-225),
 so a reader stays on this site. After the dev
 deploy, the delivery owner checks
-`https://next.jomcgi.dev/factory` and `/factory/goals/x` for HTTP 200 and the
-shell's unavailable states. Local build checks do not establish that rollout.
+`https://next.jomcgi.dev/factory` and `/factory/goals/x` for HTTP 200. Local build checks do not establish that rollout.
 
 ## Trips rollout (HOME-242)
 

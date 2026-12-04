@@ -1,6 +1,7 @@
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The test needs installer and unit files as runfiles.
+# gazelle:exclude agent_pool_test.py
 # gazelle:exclude install_t3_socket_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_ksm_off_test.py
@@ -15,6 +16,26 @@ exports_files(
         "factory-session-token.py",
     ],
     visibility = ["//projects/home-cluster/platform/kube-access/resources:__pkg__"],
+)
+
+exports_files(
+    ["install-node.sh"],
+    visibility = ["//bazel/helm:__pkg__"],
+)
+
+py_test(
+    name = "agent_pool_test",
+    srcs = ["agent_pool_test.py"],
+    data = [
+        "bootstrap-nodes.sh",
+        "install-node.sh",
+        "k3s-agent-pool.yaml",
+        "k3s-config.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(

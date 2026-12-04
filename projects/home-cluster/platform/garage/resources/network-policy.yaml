@@ -105,6 +105,9 @@ spec:
                 - atelet
                 - microvm-assets-init
                 - gvisor-fork-assets-init
+                # The one-time copy into the snapshot Garage at the cutover
+                # (projects/home-cluster/README.md, "Snapshot store").
+                - snapshot-store-copy
       toPorts:
         - ports:
             - port: "3900"

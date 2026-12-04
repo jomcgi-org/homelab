@@ -98,6 +98,8 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
     ]
     for override in overrides or []:
         argv += ["--set", override]
@@ -171,7 +173,7 @@ def test_images_are_upstream_by_digest() -> None:
         image = _one(docs, "Deployment", f"factory-itsaplan-{component}")["spec"][
             "template"
         ]["spec"]["containers"][0]["image"]
-        assert image.startswith(f"ghcr.io/croffasia/itsaplan-{component}:1.10.0@")
+        assert image.startswith(f"ghcr.io/croffasia/itsaplan-{component}:1.13.0@")
 
 
 @pytest.mark.parametrize("broker_enabled", [True, False])
@@ -1065,7 +1067,13 @@ def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
         (_DEPENDABOT_ON, True),
     )
     for flag, on in cases:
-        docs = _render(["semgrepSync.enabled=true", *flag])
+        # Start from "off": the deploy values turn Dependabot on (HOME-1161).
+        off = [
+            "semgrepSync.dependabot.enabled=false",
+            "semgrepSync.dependabot.appId=",
+            "semgrepSync.dependabot.installationId=",
+        ]
+        docs = _render(["semgrepSync.enabled=true", *off, *flag])
         spec = _one(docs, "CronJob", name)["spec"]["jobTemplate"]["spec"]
         (container,) = spec["template"]["spec"]["containers"]
         tokens = [v for v in container["env"] if v["name"] == "DEPENDABOT_TOKEN"]
@@ -1083,14 +1091,25 @@ def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
         ]
         if on:
             (token,) = tokens
+            # Optional, so a failed mint cannot stop the Semgrep sync.
             assert token["valueFrom"]["secretKeyRef"] == {
                 "name": "factory-dependabot-sync-token",
                 "key": "token",
+                "optional": True,
             }
             assert fqdns == ["semgrep.dev", "api.github.com"]
             assert {d["kind"] for d in minting} == _DEPENDABOT_KINDS
         else:
             assert tokens == [] and fqdns == ["semgrep.dev"] and minting == []
+
+
+def test_deploy_values_turn_dependabot_on():
+    deploy = yaml.safe_load(
+        (Path(__file__).parents[1] / "deploy" / "values.yaml").read_text()
+    )
+    dependabot = deploy["semgrepSync"]["dependabot"]
+    assert dependabot["enabled"] is True
+    assert dependabot["appId"].isdigit() and dependabot["installationId"].isdigit()
 
 
 def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name():

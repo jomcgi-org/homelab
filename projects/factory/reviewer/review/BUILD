@@ -3,6 +3,8 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "review",
     srcs = [
+        "arbiter.go",
+        "arbiter_audit.go",
         "audit.go",
         "audit_bucket.go",
         "authorapproved.go",
@@ -11,6 +13,9 @@ go_library(
         "comment.go",
         "commits.go",
         "engine.go",
+        "etag_snapshot.go",
+        "fidelity.go",
+        "fidelity_observe.go",
         "gate.go",
         "goal.go",
         "goalapi.go",
@@ -25,6 +30,7 @@ go_library(
         "semgrep.go",
         "session.go",
     ],
+    embedsrcs = ["arbiter.md"],
     importpath = "github.com/jomcgi/homelab/projects/factory/reviewer/review",
     visibility = ["//visibility:public"],
     deps = [
@@ -36,6 +42,7 @@ go_library(
         "//projects/factory/connector/semgreptriage",
         "//projects/factory/reviewer/config",
         "//projects/factory/reviewer/metrics",
+        "@com_github_bazelbuild_buildtools//build",
         "@in_gopkg_yaml_v3//:yaml_v3",
         "@io_opentelemetry_go_otel//:otel",
         "@io_opentelemetry_go_otel//attribute",
@@ -47,6 +54,7 @@ go_library(
 go_test(
     name = "review_test",
     srcs = [
+        "arbiter_test.go",
         "audit_bucket_test.go",
         "audit_test.go",
         "authorapproved_test.go",
@@ -56,8 +64,14 @@ go_test(
         "commits_test.go",
         "convergence_test.go",
         "engine_test.go",
+        "etag_snapshot_test.go",
         "fakes_test.go",
+        "fidelity_budget_test.go",
+        "fidelity_observe_test.go",
+        "fidelity_test.go",
+        "focus_test.go",
         "goal_activation_test.go",
+        "goal_class_test.go",
         "goal_test.go",
         "goalapi_test.go",
         "invariant_ids_test.go",
@@ -72,6 +86,7 @@ go_test(
         "semgrep_test.go",
         "session_test.go",
     ],
+    data = ["//projects:invariant_catalogues"],  # keep
     embed = [":review"],
     deps = [
         "//projects/factory/broker/config",
@@ -81,7 +96,9 @@ go_test(
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/provenance",
+        "//projects/factory/reviewer/config",
         "//projects/factory/reviewer/metrics",
+        "@com_github_bazelbuild_buildtools//build",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_opentelemetry_go_otel//:otel",
         "@io_opentelemetry_go_otel_sdk//trace",

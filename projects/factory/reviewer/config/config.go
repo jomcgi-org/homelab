@@ -25,6 +25,10 @@ const DefaultCheckName = "factory review"
 type Config struct {
 	// Semgrep enables evidence from the Semgrep GitHub App; nil is off.
 	Semgrep *Semgrep `yaml:"semgrep"`
+	// Arbiter asks an independent agent about a head that weakens a
+	// reliability or protocol invariant, and records its answer (HOME-1445).
+	// Observe mode: the answer changes no verdict. Nil or not enabled is off.
+	Arbiter *Arbiter `yaml:"arbiter"`
 	// ReviewBrokerURL serves GitHub tokens and comments. BrokerURL serves quota and run accounting.
 	ReviewBrokerURL       string `yaml:"reviewBrokerURL"`
 	ReviewBrokerTokenFile string `yaml:"reviewBrokerTokenFile"`
@@ -70,6 +74,44 @@ type Semgrep struct {
 	CheckName string   `yaml:"checkName"`
 	Wait      Duration `yaml:"wait"`
 }
+
+// Arbiter configures the arbiter session (reviewer/arbiter.md). VetoWindow,
+// OverturnThreshold and OverturnWindow are the proposed defaults for Joe's
+// veto (HOME-1445). The service validates and logs them; nothing enforces
+// them in observe mode.
+type Arbiter struct {
+	Enabled bool `yaml:"enabled"`
+	// KagentNamespace and KagentAgent name the arbiter's kagent Agent. It
+	// is never a binding's review agent: the arbiter is an independent judge.
+	KagentNamespace string `yaml:"kagentNamespace"`
+	KagentAgent     string `yaml:"kagentAgent"`
+	// Timeout bounds the wait for one answer. Past it the record is
+	// "unavailable" and the review completes.
+	Timeout Duration `yaml:"timeout"`
+	// VetoWindow is how long Joe can veto an allowed weakening.
+	VetoWindow Duration `yaml:"vetoWindow"`
+	// The arbiter loses its authority after OverturnThreshold vetoes in its
+	// last OverturnWindow decisions.
+	OverturnThreshold int `yaml:"overturnThreshold"`
+	OverturnWindow    int `yaml:"overturnWindow"`
+	// The arbiter never decides on its own proposal. A PR is one when its
+	// author is in ProposerLogins, its head branch starts with one of
+	// ProposerBranchPrefixes, or the service resolves its issue's creator
+	// to one of ProposerIssueAuthors (itsaplan usernames).
+	ProposerLogins         []string `yaml:"proposerLogins"`
+	ProposerBranchPrefixes []string `yaml:"proposerBranchPrefixes"`
+	ProposerIssueAuthors   []string `yaml:"proposerIssueAuthors"`
+}
+
+// Arbiter defaults.
+const (
+	DefaultArbiterNamespace         = "factory-arbiter"
+	DefaultArbiterAgent             = "arbiter"
+	DefaultArbiterTimeout           = 15 * time.Minute
+	DefaultArbiterVetoWindow        = 24 * time.Hour
+	DefaultArbiterOverturnThreshold = 2
+	DefaultArbiterOverturnWindow    = 10
+)
 
 // Intervals are the loop timings.
 type Intervals struct {
@@ -273,6 +315,46 @@ func Parse(b []byte) (*Config, error) {
 			s.Wait = Duration(10 * time.Minute)
 		}
 	}
+	if a := c.Arbiter; a != nil {
+		if a.KagentNamespace == "" {
+			a.KagentNamespace = DefaultArbiterNamespace
+		}
+		if a.KagentAgent == "" {
+			a.KagentAgent = DefaultArbiterAgent
+		}
+		for _, d := range []struct {
+			v   *Duration
+			def time.Duration
+		}{{&a.Timeout, DefaultArbiterTimeout}, {&a.VetoWindow, DefaultArbiterVetoWindow}} {
+			if *d.v == 0 {
+				*d.v = Duration(d.def)
+			}
+			if *d.v < 0 {
+				return nil, fmt.Errorf("config: arbiter durations must be positive")
+			}
+		}
+		if a.OverturnThreshold == 0 {
+			a.OverturnThreshold = DefaultArbiterOverturnThreshold
+		}
+		if a.OverturnWindow == 0 {
+			a.OverturnWindow = DefaultArbiterOverturnWindow
+		}
+		if a.OverturnThreshold < 1 || a.OverturnWindow < a.OverturnThreshold {
+			return nil, fmt.Errorf("config: arbiter.overturnThreshold must be from 1 to overturnWindow")
+		}
+		// With no proposer named, the service cannot tell the arbiter's own
+		// proposal from another, so it must not ask the arbiter at all.
+		if a.Enabled && len(a.ProposerLogins)+len(a.ProposerBranchPrefixes)+len(a.ProposerIssueAuthors) == 0 {
+			return nil, fmt.Errorf("config: arbiter.enabled needs a proposer list (proposerLogins, proposerBranchPrefixes or proposerIssueAuthors)")
+		}
+		for _, list := range [][]string{a.ProposerLogins, a.ProposerBranchPrefixes, a.ProposerIssueAuthors} {
+			for _, v := range list {
+				if strings.TrimSpace(v) == "" {
+					return nil, fmt.Errorf("config: arbiter proposer lists must not hold an empty value")
+				}
+			}
+		}
+	}
 	c.CommentAuthor = strings.TrimSpace(c.CommentAuthor)
 	if strings.ContainsAny(c.CommentAuthor, " \t\n/") {
 		return nil, fmt.Errorf("config: commentAuthor %q is not a GitHub login", c.CommentAuthor)
@@ -315,6 +397,9 @@ func Parse(b []byte) (*Config, error) {
 		}
 		if b.BranchPrefix == "" {
 			b.BranchPrefix = "factory/"
+		}
+		if a := c.Arbiter; a != nil && a.KagentNamespace == b.KagentNamespace && a.KagentAgent == b.KagentAgent {
+			return nil, fmt.Errorf("config: binding %s: the arbiter must not be the binding's review agent", b.Name)
 		}
 		for field, v := range map[string]string{
 			"name": b.Name, "owner": b.Owner, "repo": b.Repo, "baseBranch": b.BaseBranch,

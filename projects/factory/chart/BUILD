@@ -53,6 +53,14 @@ helm_chart(
     ],
 )
 
+# The collector's worker log boundary test renders the package. The chart
+# sources would add this directory's tests to that pytest run.
+alias(
+    name = "collector_test_chart",
+    actual = ":chart.package",
+    visibility = ["//projects/home-cluster/platform/otel-collector/chart:__pkg__"],
+)
+
 # Kept here, not generated from deploy/application.yaml, because gazelle
 # resets chart visibility otherwise.
 argocd_app(
@@ -101,6 +109,7 @@ py_test(
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
+        "//projects/home-cluster/platform/substrate/resources:atenet-egress-config.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
@@ -112,6 +121,7 @@ py_test(
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "SUBSTRATE_EGRESS_CONFIG": "$(rootpath //projects/home-cluster/platform/substrate/resources:atenet-egress-config.yaml)",
         "SUBSTRATE_NETWORK_POLICY": "$(rootpath //projects/home-cluster/platform/substrate/resources:network-policy.yaml)",
     },
     deps = [
@@ -234,6 +244,8 @@ py_test(
         "//projects/factory/deploy:deploy_values",
         "//projects/home-cluster/platform/garage/resources:garage_init.py",
         "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "charts/**",
@@ -305,6 +317,52 @@ py_test(
 )
 
 py_test(
+    name = "arbiter_test",
+    srcs = ["arbiter_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = ["@pip//pyyaml"],
+)
+
+py_test(
+    name = "fable_test",
+    srcs = ["fable_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = ["@pip//pyyaml"],
+)
+
+py_test(
     name = "intsec_triage_test",
     srcs = ["intsec_triage_test.py"],
     data = [
@@ -321,6 +379,30 @@ py_test(
         "templates/**",
     ]),
     env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = ["@pip//pyyaml"],
+)
+
+py_test(
+    name = "ci_kick_test",
+    srcs = ["ci_kick_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "CI_KICK_SCRIPT": "$(rootpath files/ci_kick.py)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },

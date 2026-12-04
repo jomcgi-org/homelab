@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
@@ -30,5 +31,27 @@ func TestResultCarriesWarningRegion(t *testing.T) {
 	}
 	if len(ds.Sites) != len(want) {
 		t.Fatalf("parsed %d sites, want %d", len(ds.Sites), len(want))
+	}
+}
+
+func TestCampingFields(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Setenv("CAMPING_MEMBERSHIP_ENABLED", strconv.FormatBool(enabled))
+		var row map[string]any
+
+		body, err := json.Marshal(newResult(site{location: location{Lat: 56.084, Lon: -4.548}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(body, &row); err != nil {
+			t.Fatal(err)
+		}
+
+		for key, want := range map[string]string{"camping_zone": "East Loch Lomond", "national_park": "Loch Lomond and The Trossachs"} {
+			got, ok := row[key]
+			if ok != enabled || enabled && got != want {
+				t.Errorf("enabled=%v %s=%v present=%v", enabled, key, got, ok)
+			}
+		}
 	}
 }

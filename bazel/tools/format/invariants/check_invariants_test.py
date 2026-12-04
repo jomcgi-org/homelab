@@ -302,6 +302,52 @@ def test_marker_on_an_unlisted_path_still_cannot_go(tmp_path, monkeypatch):
         check_markers({Path("INVARIANTS.yaml"): {"invariants": [ROW]}}, "HEAD^")
 
 
+@pytest.mark.parametrize(
+    ("mechanism", "marked", "error"),
+    [
+        # The split edits the mechanism, so the human gate reviews the move.
+        (["rules/a.yml"], True, None),
+        (["rules/a.yml"], False, "tests.yml: dropped invariant marker"),
+        # The mechanism file stays: nothing sends this change to the gate.
+        (["rules.yml"], True, "tests.yml: dropped invariant marker"),
+    ],
+)
+def test_marker_moves_when_a_file_is_split(
+    tmp_path, monkeypatch, mechanism, marked, error
+):
+    from check_invariants import check_markers
+
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q")
+    marker = "# invariant: " + ROW["id"] + "\n"
+    row = ROW | {"mechanism": ["rules.yml"]}
+    Path("INVARIANTS.yaml").write_text(yaml.safe_dump({"invariants": [row]}))
+    Path("rules.yml").write_text(marker + "".join(f"rule {n}\n" for n in range(40)))
+    # The tests file was never a mechanism path.
+    Path("tests.yml").write_text(marker + "".join(f"case {n}\n" for n in range(40)))
+    git("add", ".")
+    git("commit", "-qm", "base")
+    row = ROW | {"mechanism": mechanism}
+    Path("INVARIANTS.yaml").write_text(yaml.safe_dump({"invariants": [row]}))
+    Path("tests.yml").unlink()
+    Path("rules").mkdir()
+    if mechanism != ["rules.yml"]:
+        Path("rules.yml").unlink()
+        Path("rules/a.yml").write_text(marker + "rule 1\n")
+        Path("rules/b.yml").write_text("rule 2\n")
+    # Each part is too small for Git to report a rename.
+    Path("rules/a_test.yml").write_text((marker if marked else "") + "case 1\n")
+    Path("rules/b_test.yml").write_text("case 2\n")
+    git("add", "-A")
+    git("commit", "-qm", "split")
+    docs = {Path("INVARIANTS.yaml"): {"invariants": [row]}}
+    if error is None:
+        check_markers(docs, "HEAD^")
+        return
+    with pytest.raises(ValueError, match=error):
+        check_markers(docs, "HEAD^")
+
+
 def git(*args):
     import subprocess
 

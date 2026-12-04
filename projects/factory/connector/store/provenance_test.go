@@ -17,6 +17,11 @@ func TestProvenanceMigrationLeavesHistoricalRunsNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Restore the pre-migration shape with a real historical row, then apply it.
+	// The reader's embargo policies name run and attempt columns; Apply
+	// makes them again (HOME-1163).
+	if _, err := migrations.DropReaderPolicies(ctx, st.DB); err != nil {
+		t.Fatal(err)
+	}
 	_, err := st.DB.Exec(`DROP FUNCTION public.record_reviewer_run(text,text,text,text,text,text,text,text,text);
  ALTER TABLE run DROP COLUMN model,DROP COLUMN reasoning_effort,DROP COLUMN arm,DROP COLUMN base_sha,
  DROP COLUMN prompt_hash,DROP COLUMN task_class,DROP COLUMN reviewer_message_id,DROP COLUMN guidance_system_prompt,DROP COLUMN provenance_required;

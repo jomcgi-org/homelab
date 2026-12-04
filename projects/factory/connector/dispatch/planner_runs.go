@@ -30,6 +30,9 @@ type PlannerRuntime struct {
 	Agent kagent.AgentRef
 	// RunTimeout bounds one session from admission.
 	RunTimeout time.Duration
+	// Agents holds the Agents a schedule can select by name
+	// (planner.Schedule.Agent). A schedule that names none uses Agent.
+	Agents map[string]kagent.AgentRef
 }
 
 const (
@@ -242,7 +245,26 @@ func (e *Engine) activePlannerRuns(ctx context.Context) ([]plannerRun, error) {
 	return out, rows.Err()
 }
 
-func (e *Engine) plannerRef() kagent.AgentRef { return e.cfg.Planner.Agent }
+// plannerRef is the Agent of a schedule's sessions: the one its reviewed
+// config names, or the planner Agent. A name with no entry gets the zero
+// Agent, which kagent refuses, so a run never moves to another Agent.
+func (e *Engine) plannerRef(schedule string) kagent.AgentRef {
+	name := e.plannerSchedule(schedule).Agent
+	if name == "" {
+		return e.cfg.Planner.Agent
+	}
+	return e.cfg.Planner.Agents[name]
+}
+
+// plannerSchedule returns the reviewed schedule, or the zero value.
+func (e *Engine) plannerSchedule(name string) planner.Schedule {
+	for _, s := range e.cfg.PlannerSchedules {
+		if s.Name == name {
+			return s
+		}
+	}
+	return planner.Schedule{}
+}
 
 // plannerCaller pins one kagent caller for a step, as coding dispatch does.
 func (e *Engine) plannerCaller(ctx context.Context) (context.Context, error) {
@@ -305,8 +327,14 @@ func plannerTask(r *plannerRun) string {
 }
 
 func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
-	ref := e.plannerRef()
+	ref := e.plannerRef(r.Schedule)
+	if ref.Namespace == "" || ref.Name == "" {
+		return e.failPlannerRun(ctx, r, "schedule names no configured planner agent")
+	}
 	prompt := plannerTask(r)
+	if e.plannerSchedule(r.Schedule).ReproGate {
+		prompt += " " + planner.ReproFormat
+	}
 	if ops := e.scheduleActions(r.Schedule); len(ops) > 0 && !r.SendStarted.Valid {
 		var raw []byte
 		if err := e.st.DB.QueryRowContext(ctx, "SELECT triage_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
@@ -451,7 +479,7 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
-	t, err := e.tasks.GetTask(ctx, e.plannerRef(), r.TaskID)
+	t, err := e.tasks.GetTask(ctx, e.plannerRef(r.Schedule), r.TaskID)
 	if errors.Is(err, kagent.ErrTaskNotFound) {
 		return e.failPlannerRun(ctx, r, "planner task is gone")
 	}
@@ -483,7 +511,7 @@ func (e *Engine) failPlannerRun(ctx context.Context, r *plannerRun, reason strin
 	if r.TaskID != "" {
 		// Stop a task that may still run. Its outcome no longer matters.
 		if ctx, err := e.plannerCaller(ctx); err == nil {
-			if _, err := e.tasks.CancelTask(ctx, e.plannerRef(), r.TaskID); err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
+			if _, err := e.tasks.CancelTask(ctx, e.plannerRef(r.Schedule), r.TaskID); err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
 				e.log.WarnContext(ctx, "planner task cancel failed", "run", r.ID, "error", err)
 			}
 		}
@@ -499,7 +527,7 @@ func (e *Engine) endPlannerRun(ctx context.Context, r *plannerRun, status, messa
 	var in, out sql.NullInt64
 	if r.ContextID != "" {
 		if err := e.st.DB.QueryRowContext(ctx, `SELECT input_tokens, output_tokens FROM planner_session_usage($1, $2)`,
-			e.cfg.Planner.Agent.Namespace, r.ContextID).Scan(&in, &out); err != nil {
+			e.plannerRef(r.Schedule).Namespace, r.ContextID).Scan(&in, &out); err != nil {
 			return err
 		}
 	}
@@ -659,13 +687,27 @@ type triageSnapshot struct {
 	OpenIssues   int
 	State        json.RawMessage
 	PRs          []triagePR
-	// Delivery lists the work items at the review-round or rebase bound;
-	// State and PRs cover them too (HOME-566).
-	Delivery []string
+	// Delivery lists the work items at the review-round or rebase bound
+	// (HOME-566), then the work items stalled under it (HOME-386), each with
+	// its reason; State and PRs cover them too.
+	Delivery []triageDelivery
 }
 
-// triageDeliveryRows bounds the capped work items one snapshot adds.
-const triageDeliveryRows = 20
+// triageDelivery is one Delivery row. Reason is round_cap or rebase_cap
+// for a work item at its bound, or a store.Stalled* reason. Hours is how
+// long a stalled work item has waited.
+type triageDelivery struct {
+	Key    string  `json:"key"`
+	Reason string  `json:"reason"`
+	Hours  float64 `json:"hours,omitempty"`
+}
+
+// triageDeliveryRows bounds the capped work items one snapshot adds, and
+// triageStalledRows the stalled ones.
+const (
+	triageDeliveryRows = 20
+	triageStalledRows  = 15
+)
 
 // triageDescriptionBytes bounds one issue description in a triage snapshot.
 const triageDescriptionBytes = 2 << 10
@@ -760,7 +802,8 @@ func (e *Engine) scheduleInputs(name string) []string {
 // plannerInputs builds the schedule's inputs once per run, stores them on
 // the run and returns them as one quoted evidence block. A retried send
 // reuses the stored inputs. The inputs come from the connector's own store
-// and are bounded (MaxDeliveryMetricsBytes); the block is still data.
+// and each is bounded (MaxDeliveryMetricsBytes, MaxReliabilityEvidenceBytes);
+// the block is still data.
 func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []string) (string, error) {
 	var raw []byte
 	if err := e.st.DB.QueryRowContext(ctx, "SELECT input_snapshot FROM planner_run WHERE run_id=$1", r.ID).Scan(&raw); err != nil {
@@ -783,6 +826,23 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 					return "", err
 				}
 				enc, err := m.Encode(store.MaxDeliveryMetricsBytes)
+				if err != nil {
+					return "", err
+				}
+				data[in] = enc
+			case planner.InputReliabilityEvidence:
+				b := e.binding("homelab")
+				if b == nil || b.ItsaplanProject != "HOME" {
+					return "", errors.New("missing HOME binding for reliability evidence")
+				}
+				ev, err := e.st.ReliabilityEvidence(ctx, store.ReliabilityEvidenceQuery{
+					Project: b.ItsaplanProject, Now: e.cfg.Now(),
+					MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds,
+				})
+				if err != nil {
+					return "", err
+				}
+				enc, err := ev.Encode(store.MaxReliabilityEvidenceBytes)
 				if err != nil {
 					return "", err
 				}
@@ -865,26 +925,48 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	}
 	// Work items at the review-round or rebase bound, whatever the batch, so
 	// the model can choose grant_round or recut for them (HOME-566).
-	drows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key FROM work_item WHERE binding_name='homelab' AND state='review'
+	drows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,
+ CASE WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' ELSE 'rebase_cap' END
+ FROM work_item WHERE binding_name='homelab' AND state='review'
  AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2) ORDER BY updated_at LIMIT $3`,
 		b.Review.MaxReviewRounds, b.Review.MaxRebaseRounds, triageDeliveryRows)
 	if err != nil {
 		return s, err
 	}
+	listed := map[string]bool{}
 	for drows.Next() {
-		var key string
-		if err := drows.Scan(&key); err != nil {
+		var d triageDelivery
+		if err := drows.Scan(&d.Key, &d.Reason); err != nil {
 			drows.Close()
 			return s, err
 		}
-		s.Delivery = append(s.Delivery, key)
-		if s.Board[key] == nil {
-			keys = append(keys, key)
-		}
+		s.Delivery = append(s.Delivery, d)
+		listed[d.Key] = true
 	}
 	drows.Close()
 	if err := drows.Err(); err != nil {
 		return s, err
+	}
+	// Work items stalled under the bound: an idle round or refused sends
+	// for over an hour. No connector path moves them on (HOME-386).
+	stalled, _, err := e.st.StalledDeliveries(ctx, store.StalledDeliveryQuery{
+		Project: b.ItsaplanProject, Now: e.cfg.Now(),
+		MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds, Limit: triageStalledRows,
+	})
+	if err != nil {
+		return s, err
+	}
+	for _, r := range stalled {
+		if listed[r.Issue] {
+			continue
+		}
+		s.Delivery = append(s.Delivery, triageDelivery{Key: r.Issue, Reason: r.Reason, Hours: r.Hours})
+		listed[r.Issue] = true
+	}
+	for _, d := range s.Delivery {
+		if s.Board[d.Key] == nil {
+			keys = append(keys, d.Key)
+		}
 	}
 	err = e.st.DB.QueryRowContext(ctx, `WITH work AS (SELECT id,issue_key,state,review_rounds,rebase_rounds,ci_fix_rounds,recuts,granted_rounds,stops,stopped_reason,stopped_by FROM work_item WHERE binding_name='homelab' AND issue_key = ANY($1::text[])),
  runs AS (SELECT r.id,r.work_item_id,r.state,r.origin,r.attempt,r.stopped_reason FROM run r JOIN work w ON w.id=r.work_item_id),

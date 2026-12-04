@@ -26,6 +26,7 @@ go_test(
     name = "observe_test",
     srcs = [
         "ci_test.go",
+        "factory_agents_test.go",
         "observe_test.go",
         "sql_test.go",
         "triage_test.go",
@@ -35,7 +36,9 @@ go_test(
     data = ["@postgres_test//:postgres"],
     embed = [":observe"],
     deps = [
+        "//projects/factory-storyboard/publishrule",
         "//projects/factory/broker/actorjwt",
         "//projects/factory/connector/internal/pgtest",
+        "//projects/factory/connector/migrations",
     ],
 )

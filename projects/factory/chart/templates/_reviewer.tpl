@@ -66,7 +66,8 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- range $k, $v := omit $b "namespace" }}
 {{- $_ := set $binding $k $v }}
 {{- end }}
-{{- $agentBinding := dict "agent" "reviewer" }}
+{{- /* The review Agent's prompt depends on its image (the Mandoline section), so provenance renders with it too. */}}
+{{- $agentBinding := dict "agent" "reviewer" "workloadImage" ($.Values.reviewer.harnessImage | default "") }}
 {{- $_ := set $binding "runtime" (include "factory.runRuntime" (dict "root" $ "binding" $agentBinding) | fromJson) }}
 {{- $bindings = append $bindings $binding }}
 {{- end }}
@@ -100,6 +101,10 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- end }}
 {{- with $c.semgrep }}
 {{- $_ := set $config "semgrep" . }}
+{{- end }}
+{{- /* The arbiter session (HOME-1445). Unset renders no key: a reviewer image without the field rejects it. */}}
+{{- with $c.arbiter }}
+{{- $_ := set $config "arbiter" . }}
 {{- end }}
 {{- $config | toYaml }}
 {{- end }}

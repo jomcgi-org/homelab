@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
+
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
 )
@@ -154,7 +156,13 @@ func merge(data *snapshot, updates []walk) {
 			added++
 		}
 	}
-	log.Printf("catalogue: %d routes, %d updated, %d added, %d walks", len(updates), len(updates)-added, added, len(data.Walks))
+	withSummits := 0
+	for _, w := range data.Walks {
+		if w.SummitNames != nil && len(*w.SummitNames) > 0 {
+			withSummits++
+		}
+	}
+	log.Printf("catalogue: %d routes, %d updated, %d added, %d walks, %d with summit names", len(updates), len(updates)-added, added, len(data.Walks), withSummits)
 }
 
 func run(mode string) error {
@@ -356,6 +364,7 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 		w.Hours = keep
 		// Every write derives the region from the start point, so a seeded
 		// or merged walk never keeps a stale one.
+		w.Membership = camping.Lookup(w.Lat, w.Lon)
 		w.WarningRegion = warnregion.Lookup(w.Lat, w.Lon)
 		if i > 0 {
 			buf.WriteByte(',')

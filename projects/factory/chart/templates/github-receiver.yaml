@@ -1,15 +1,15 @@
 {{- if .Values.githubReceiver.enabled }}
 {{- $cfg := .Values.githubReceiver }}
-{{- if not (and .Values.networkPolicy.cilium .Values.broker.enabled .Values.broker.githubApp.enabled (eq .Values.broker.namespace "factory") $cfg.repositoryIds) }}
-{{- fail "githubReceiver requires Cilium, the factory author App and allowed repository IDs" }}
+{{- if not (and .Values.networkPolicy.cilium $cfg.repositoryIds) }}
+{{- fail "githubReceiver requires Cilium and allowed repository IDs" }}
 {{- end }}
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
-  name: factory-review-webhook
+  name: factory-github-webhook
   namespace: factory
 spec:
-  itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "configure a signing-only review App item" $cfg.reviewSigningItem) | quote }}
+  itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "configure the repository webhook item" $cfg.webhookItem) | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -17,7 +17,7 @@ metadata:
   name: factory-github-receiver
   namespace: factory
 spec:
-  replicas: 1
+  {{- /* The HorizontalPodAutoscaler below owns the replica count. */}}
   selector:
     matchLabels: {app.kubernetes.io/name: factory-github-receiver}
   template:
@@ -25,6 +25,12 @@ spec:
       labels: {app.kubernetes.io/name: factory-github-receiver}
     spec:
       automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: factory-github-receiver}
       {{- include "factory.imagePullSecrets" . | nindent 6 }}
       securityContext:
         runAsNonRoot: true
@@ -43,6 +49,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           resources:
+            {{- /* The handler holds up to 64 MiB of request bodies (main.go budget). */}}
             requests: {cpu: 50m, memory: 128Mi}
             limits: {memory: 512Mi}
           ports: [{name: http, containerPort: 8080}]
@@ -57,18 +64,42 @@ spec:
               {{- end }}
               value: {{ join "," $ids | quote }}
           volumeMounts:
-            - {name: author, mountPath: /etc/factory-github-app, readOnly: true}
-            - {name: review, mountPath: /etc/factory-review-github-app, readOnly: true}
+            - {name: webhook, mountPath: /etc/factory-github-webhook, readOnly: true}
       volumes:
-        {{- range $name, $secret := dict "author" "factory-github-app" "review" "factory-review-webhook" }}
-        - name: {{ $name }}
+        - name: webhook
           secret:
-            secretName: {{ $secret }}
+            secretName: factory-github-webhook
             items:
-              - {key: app-id, path: app-id}
-              - {key: installation-id, path: installation-id}
               - {key: webhook-secret, path: webhook-secret}
-        {{- end }}
+---
+# The receiver is stateless and receipts are idempotent, so it scales out.
+# GitHub does not retry a failed delivery: two replicas survive a restart or
+# a node drain, and CPU adds more during a burst.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: factory-github-receiver}
+  minReplicas: 2
+  # factory_webhook allows 18 connections: 3 per pod (main.go).
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: factory-github-receiver}
 ---
 apiVersion: v1
 kind: Service
@@ -88,11 +119,13 @@ spec:
   endpointSelector:
     matchLabels: {app.kubernetes.io/name: factory-github-receiver}
   ingress:
+    # Only the edge proxy, which admits POST to the webhook path from
+    # GitHub's hook ranges (projects/home-cluster/platform/edge/chart/templates/github-hooks-route.yaml).
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: cfgate-system
-            app.kubernetes.io/name: cloudflared
-            app.kubernetes.io/managed-by: cfgate
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
   egress:
     - toEndpoints:

@@ -109,8 +109,8 @@ spec:
   # stays fixed, and it must never scale to zero while the engine tier is on.
   replicas: 1
   # The fork build of ateworker-gvisor, published by
-  # .github/workflows/substrate-fork-images.yml at fork commit c7f37a993862.
-  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-c7f37a993862@sha256:e6d5716a890a7ce202aef1a4d18656a85e853bfa6eedfdf93a4847040b59e4c1
+  # .github/workflows/substrate-fork-images.yml at fork commit 8aafbf768247.
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-8aafbf768247@sha256:3a1db9bdf8eb6243be863c362a75e9e09e235f433915f28ce62788c68ddb07e9
   sandboxClasses:
     - name: gvisor
       platform: kvm
@@ -127,14 +127,15 @@ spec:
     annotations:
       factory.jomcgi.dev/worker-restart: "2026-12-02 clear any atespace pin for X5 run -6"
     serviceAccountName: fork-worker
+    # Agent nodes only (projects/home-cluster/README.md, "Agent nodes"): the
+    # atelet runs only there.
     nodeAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          preference:
-            matchExpressions:
-              - key: kubernetes.io/hostname
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
                 operator: In
-                values: [node-1]
+                values: ["true"]
     resources:
       limits:
         cpu: "9"

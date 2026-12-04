@@ -3,6 +3,7 @@ package reaper
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"time"
@@ -30,15 +31,21 @@ func TryLease(ctx context.Context, db *sql.DB) (*Lease, error) {
 		return nil, err
 	}
 	var ok bool
-	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, leaseKey).Scan(&ok); err != nil || !ok {
-		conn.Close()
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, leaseKey).Scan(&ok); err != nil {
+		// The answer is lost, so the session can hold the lock.
+		discard(conn)
 		return nil, err
+	}
+	if !ok {
+		// Another session holds the lock. This one holds nothing.
+		conn.Close()
+		return nil, nil
 	}
 	var epoch int64
 	if err := conn.QueryRowContext(ctx, `INSERT INTO reaper_writer (id, epoch) VALUES (1, 1)
 		ON CONFLICT (id) DO UPDATE SET epoch = reaper_writer.epoch + 1, acquired_at = now()
 		RETURNING epoch`).Scan(&epoch); err != nil {
-		conn.Close()
+		release(conn)
 		return nil, err
 	}
 	return &Lease{conn: conn, Epoch: epoch}, nil
@@ -49,7 +56,43 @@ func (l *Lease) Close() error {
 	if l == nil || l.conn == nil {
 		return nil
 	}
-	return l.conn.Close()
+	return release(l.conn)
+}
+
+// releaseTimeout bounds the unlock statement.
+const releaseTimeout = 5 * time.Second
+
+// invariant: HOME-1457-2
+
+// release unlocks the lease and returns the session to the pool. A session
+// advisory lock belongs to the PostgreSQL session: conn.Close alone puts the
+// session back in the idle pool with the lock, and no reaper can take the
+// lease (specs/reaper_lease.tla). The unlock does not use the scan's context,
+// because that context can be cancelled when the lease closes. If the unlock
+// does not confirm, the pool drops the session.
+func release(conn *sql.Conn) error {
+	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+	defer cancel()
+	var unlocked bool
+	err := conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock($1)`, leaseKey).Scan(&unlocked)
+	if errors.Is(err, sql.ErrConnDone) {
+		return err // closed before: the lease was released then
+	}
+	if err != nil || !unlocked {
+		return discard(conn)
+	}
+	return conn.Close()
+}
+
+// discard makes the pool close the session, so PostgreSQL releases every
+// lock that the session holds.
+func discard(conn *sql.Conn) error {
+	err := conn.Raw(func(any) error { return driver.ErrBadConn })
+	conn.Close() //nolint:errcheck // the connection is done after Raw
+	if errors.Is(err, driver.ErrBadConn) {
+		return nil
+	}
+	return err
 }
 
 // begin journals a deletion under its stable operation ID while the lease's

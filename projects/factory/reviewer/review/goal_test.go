@@ -63,16 +63,18 @@ func TestParseGoalAcceptsOnlyNumbersAndVerdicts(t *testing.T) {
 // Every public word comes from the issue key, a criterion number or the
 // service's fixed text.
 func TestGoalFindingsUseOnlyKeyNumberAndFixedText(t *testing.T) {
+	const reasonsText = "The goal check's reasons are private, because the issue is: " +
+		"docs/agents/reference.md \"Private goal reasons\" says how to read them."
 	got := goalFindings("HOME-58", &GoalCheck{Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalMet}, {2, goalNotMet}, {3, goalUnclear}, {4, goalLive}}})
 	want := []Finding{
 		{
 			ID: "HOME-58:goal", Severity: SeverityHigh, Verdict: goalNotMet, Title: "HOME-58: stated problem not addressed",
-			Detail: "The goal check found that the PR does not address the stated problem of HOME-58.",
+			Detail: "The goal check found that the PR does not address the stated problem of HOME-58. " + reasonsText,
 		},
 		{
 			ID: "HOME-58:goal:criterion-2", Severity: SeverityMedium, Verdict: goalNotMet, Title: "HOME-58 criterion 2: not met",
 			Detail: "The goal check found that the diff does not meet criterion 2 of HOME-58. Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " +
-				"The goal check's reasons are private, because the issue is: the delivery owner reads them in the reviewer's goal audit record for this head.",
+				reasonsText,
 		},
 		{
 			ID: "HOME-58:goal:criterion-3", Severity: SeverityMedium, Verdict: goalUnclear, Kind: KindEvidence, Title: "HOME-58 criterion 3: unverified",
@@ -427,7 +429,9 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 				}
 				return state
 			}
-			if g := run(original); g.Goal.Overall != goalNotMet || len(g.Blocking) != 4 {
+			// #8260 changed one *_test.py file: a test head. Its three unmet
+			// criteria advise, and the overall finding blocks (HOME-1127).
+			if g := run(original); g.Goal.Overall != goalNotMet || g.Goal.Class != goalClassTest || len(g.Blocking) != 1 || g.Blocking[0].ID != "HOME-351:goal" {
 				t.Fatalf("initial verdict = %+v", g)
 			}
 			h.gh.push(7, tc.revision)

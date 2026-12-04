@@ -13,7 +13,12 @@ const pages = [
   ["/factory", "1 of 5 issues shipped."],
   ["/factory/goals/reading-list", "Return to the reading list"],
   ["/factory/issues/DEMO-104", "Open a saved reading list"],
-  ["/factory/sessions/demo-build", "Remember the saved reading list"],
+  [
+    "/factory/sessions/demo-build",
+    "Session 1: Remember the saved reading list",
+  ],
+  ["/factory/work", "Work"],
+  ["/factory/metrics", "Metrics"],
 ];
 
 describe.each(["light", "dark"] as const)("%s theme", (mode) => {
@@ -22,7 +27,7 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
     async (path, title) => {
       window.history.replaceState(null, "", path);
       mockFiles();
-      if (path === "/factory") {
+      if (path === "/factory/metrics") {
         await import("../DashboardPlot");
         // Happy DOM has no layout. Supply a width so axe sees the rendered plots.
         vi.stubGlobal(
@@ -55,7 +60,7 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
         </Theme>,
       );
       await screen.findByRole("heading", { level: 1, name: title });
-      if (path === "/factory") {
+      if (path === "/factory/metrics") {
         await waitFor(() =>
           expect(
             container.querySelectorAll(".dashboard-chart-plot svg"),
@@ -93,12 +98,15 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
       // blocks one in HTML. A component may set custom properties at
       // runtime through the CSS object model, which the CSP allows
       // (HOME-965). Any other declaration is a style written by hand.
-      for (const element of container.querySelectorAll("[style]"))
+      // An Astryx layer, a popover, also places itself at runtime.
+      for (const element of container.querySelectorAll(
+        "[style]:not([popover])",
+      ))
         for (const declaration of (element.getAttribute("style") ?? "")
           .split(";")
           .map((part) => part.trim())
           .filter(Boolean))
-          expect(declaration, element.className).toMatch(/^--/);
+          expect(declaration, element.outerHTML.slice(0, 200)).toMatch(/^--/);
       expect([...document.querySelectorAll("style")]).toEqual(styles);
     },
   );

@@ -159,7 +159,7 @@ is unavailable. Separating numerical geometry, hourly sample support and night
 suitability preserves that distinction without extending producers or fetching
 another forecast.
 
-**Why.** Light reuses plan's browser and Cloudflare cache headers, with a
+**Why.** With warning screening off, light reuses plan's browser and Cloudflare cache headers, with a
 snapshot-version, as-of-hour, freshness-state and canonical-query ETag.
 Night explanations use the as-of hour; exact site expiry is included in the
 ETag even when it falls inside that hour. Forecast-backed support can change
@@ -259,7 +259,7 @@ the wide question, and a check is the close look.
 
 **Why.** `check` is a POST with a JSON body over REST because its input is a
 list of items. Its answers are not cached (`no-store`); `plan`, the open
-question an assistant asks first, is a GET and caches at the edge. A CORS
+question an assistant asks first, is a GET and permits edge caching under the conditions below. A CORS
 preflight answer lets browser callers POST.
 
 **Why.** No live weather call: every answer comes from the in-memory
@@ -568,8 +568,8 @@ Every response is `{data, meta}`. `meta` carries `api_version`,
 `forecast_fetched_at` (the older fetch when an answer draws on both
 snapshots), `data_version` (the R2 ETags behind the answer), `method_url`,
 and `sources` with attribution and licence for MET Norway, Walkhighlands,
-Copernicus CERRA, OpenStreetMap and Natural Earth, as the answer uses them. The light-pollution render is not
-attributed until its licence is confirmed (#7253).
+Copernicus CERRA, OpenStreetMap and Natural Earth, as the answer uses them. Stargazing answers also credit the render sampled from
+[Falchi et al. (2016)](https://doi.org/10.5880/GFZ.1.4.2016.001) under CC BY-NC 4.0.
 
 Caps live in `internal/connector` and are mirrored in `openapi.json` and the
 MCP input schemas; tests fail if any copy drifts. A plan covers at most 7
@@ -595,7 +595,9 @@ radius, and can search for anything obscure. A gazetteer here would be a
 dataset to license and maintain, and the 50-place seed it replaced answered
 "Skye" with nothing, which reads to a model as "not covered".
 
-plan answers carry `Cache-Control: public, max-age=60, s-maxage=600,
+With warning screening on, successful plan and light answers send `no-store` in both
+cache headers and skip ETag validation. Walk plans do the same whenever the
+roadworks feed is enabled. Other successful plan and light answers carry `Cache-Control: public, max-age=60, s-maxage=600,
 stale-while-revalidate=3600, stale-if-error=86400` plus
 `Cloudflare-CDN-Cache-Control: public, max-age=600, stale-while-revalidate=3600,
 stale-if-error=86400`, and a strong ETag over the dataset version, the as-of
@@ -684,7 +686,7 @@ grid before the moon added about 13%), so the full assistant MCP budget across b
 400 requests a second on average, is a fraction of one core; a burst of the
 whole minute's budget queues briefly rather than failing. The ceiling is the shared
 hub (one core node, two Envoy replicas, the tunnel), not this service, and
-REST answers are edge-cached; MCP calls are POSTs and always reach the
+cacheable REST answers can be served at the edge; MCP calls are POSTs and always reach the
 origin.
 
 **Why.** The pods hold no state and start in seconds, so the cheapest
@@ -867,7 +869,11 @@ Wind/gust use km/h (0 to 500); cloud base uses metres (0 to 20,000) and an
 explicit `mean_sea_level`, `above_ground` or `unknown` reference. Freezing
 level uses metres above mean sea level (-1,000 to 20,000). Point/model surface
 elevations are -500 to 2,000 metres above mean sea level. Invalid values reject
-the replacement; missing values remain null. Above-ground cloud requires
+the replacement; missing values remain null. An optional `omissions` list
+names each field that the producer left null for the whole run, with the
+reason (HOME-1194). The reader accepts at most four entries, each with a
+known field name and a reason of 1 to 300 bytes; `walk.ukv` does not show
+them. Above-ground cloud requires
 model orography for comparison. Route ascent never supplies elevation. Valid
 provenance records the UKV source prefix, CC BY-SA URI and adaptation text.
 Each returned weather field has its own `meta.sources` entry; paid access
@@ -938,3 +944,13 @@ start points already available; routing needs a separate graph and acceptance.
 The factory copy reads `roadworks/latest.json` from R2 `factory-public`,
 which the Hikes `hikes-roadworks` job publishes through the factory-public
 mirror.
+
+### Winter avalanche forecasts
+
+From 1 December through 30 April inclusive, plan and check include
+`winter_note` when the walk starts inside one of six approximate area
+boxes. The boxes in `internal/connector/trip.go` include a margin for
+approach routes around Lochaber, Glencoe, Creag Meagaidh, the Northern
+and Southern Cairngorms, and Torridon. The note gives the area name and
+a link to its SAIS avalanche forecast. The connector makes no avalanche
+assessment, and the link has no effect on the walk verdict.

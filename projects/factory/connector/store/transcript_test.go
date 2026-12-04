@@ -16,7 +16,11 @@ func TestTranscriptByteMigrationPreservesExistingJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Recreate the previous schema with a persisted journal, then migrate it.
-	// That schema had no storyboard view over the journal.
+	// That schema had no storyboard view over the journal. Apply makes the
+	// reader's embargo policies again (HOME-1163).
+	if _, err := migrations.DropReaderPolicies(ctx, st.DB); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.DB.ExecContext(ctx, `
 		DROP VIEW public.storyboard_task_messages, public.storyboard_messages, public.storyboard_prose_messages;
 		ALTER TABLE task_transcript ALTER COLUMN state TYPE jsonb USING convert_from(state, 'UTF8')::jsonb;

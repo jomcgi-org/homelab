@@ -110,7 +110,7 @@ func (j *Job) Run(ctx context.Context) error {
 	for fp := range known {
 		fps = append(fps, fp)
 	}
-	answer, failure := j.session(ctx, deadline, j.Config.Prompt(subsystem, cursor.Head, fps))
+	answer, failure, last := j.session(ctx, deadline, j.Config.Prompt(subsystem, cursor.Head, fps))
 	var env *Envelope
 	detail := ""
 	if failure == "" {
@@ -127,7 +127,10 @@ func (j *Job) Run(ctx context.Context) error {
 		// A fresh context: the run's may have ended, and this record matters.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if err := j.Tracker.Comment(cctx, parent, FailedComment(subsystem, failure)+detail); err != nil {
+		// The session's last events show how the turn ended: the job
+		// cannot read the transcript itself.
+		body := FailedComment(subsystem, failure) + detail + SessionDigest(last)
+		if err := j.Tracker.Comment(cctx, parent, body); err != nil {
 			j.Log.WarnContext(ctx, "intsec-audit failure comment", "error", err)
 		}
 		return errors.New("intsec-audit: " + failure)
@@ -245,13 +248,13 @@ func (j *Job) cursor(ctx context.Context, me string, parent int64) (Cursor, erro
 }
 
 // session runs the audit in a fresh kagent session and returns the final
-// message, or a fixed failure text.
-func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (string, string) {
+// message or a fixed failure text, and the last task it read.
+func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (string, string, *kagent.Task) {
 	return SessionRun{
 		Sessions: j.Sessions, Tasks: j.Tasks,
 		Agent: kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
 		Kind:  "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
-	}.Run(ctx, prompt)
+	}.RunTask(ctx, prompt)
 }
 
 // SessionRun is one message to a fresh kagent session of one Agent, which
@@ -272,16 +275,41 @@ type SessionRun struct {
 
 // Run sends prompt and returns the final message, or a fixed failure text.
 func (s SessionRun) Run(ctx context.Context, prompt string) (string, string) {
+	answer, failure, _ := s.RunTask(ctx, prompt)
+	return answer, failure
+}
+
+// sendWait caps how long RunTask resends a message that kagent did not
+// accept, for example while a fresh session is not yet available.
+const sendWait = 10 * time.Minute
+
+// NotAccepted is true when failure is a RunTask failure text from before
+// kagent accepted the message: the model never ran.
+func NotAccepted(kind, failure string) bool {
+	switch failure {
+	case "kagent did not create the session",
+		"the session does not belong to the " + kind + " Agent",
+		"kagent did not accept the " + kind + " message":
+		return true
+	}
+	return false
+}
+
+// RunTask is Run, and also returns the last task it read: nil when kagent
+// gave none. A failure comment uses it to show the session's last events.
+// A send that kagent did not accept (kagent.ErrNotAccepted) is sent again
+// after Poll, for at most sendWait and never past Deadline.
+func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string, *kagent.Task) {
 	ref := s.Agent
 	name := "intsec-" + s.Kind
 	id := fmt.Sprintf("%s-%x", name, sha256.Sum256([]byte(s.RunID)))[:45]
 	sess, err := s.Sessions.CreateSession(ctx, ref, id)
 	if err != nil {
 		s.Log.WarnContext(ctx, name+" create session", "error", err)
-		return "", "kagent did not create the session"
+		return "", "kagent did not create the session", nil
 	}
 	if sess == nil || sess.ContextID == "" || sess.AgentNamespace != ref.Namespace || sess.AgentName != ref.Name {
-		return "", "the session does not belong to the " + s.Kind + " Agent"
+		return "", "the session does not belong to the " + s.Kind + " Agent", nil
 	}
 	defer func() {
 		// A fresh context: the run's may have ended.
@@ -291,48 +319,72 @@ func (s SessionRun) Run(ctx context.Context, prompt string) (string, string) {
 			s.Log.WarnContext(ctx, name+" delete session", "session", sess.ID, "error", err)
 		}
 	}()
-	task, err := s.Tasks.Send(ctx, ref, kagent.Message{
+	msg := kagent.Message{
 		MessageID: id,
 		ContextID: sess.ContextID,
 		Parts:     []kagent.Part{{Text: prompt}},
 		Metadata:  map[string]any{"factory.jomcgi.dev/" + name + "-run": s.RunID},
-	})
-	if err != nil || task == nil || task.ID == "" {
-		s.Log.WarnContext(ctx, name+" send", "error", err)
-		return "", "kagent did not accept the " + s.Kind + " message"
 	}
+	sendBy := s.Now().Add(sendWait)
+	if s.Deadline.Before(sendBy) {
+		sendBy = s.Deadline
+	}
+	var task *kagent.Task
+	for {
+		task, err = s.Tasks.Send(ctx, ref, msg)
+		if err == nil && task != nil && task.ID != "" {
+			break
+		}
+		// kagent dispatched nothing, so the same message may be sent again.
+		if !errors.Is(err, kagent.ErrNotAccepted) || !s.Now().Before(sendBy) {
+			s.Log.WarnContext(ctx, name+" send", "error", err)
+			return "", "kagent did not accept the " + s.Kind + " message", nil
+		}
+		s.Log.InfoContext(ctx, name+" send not accepted; retrying", "error", err)
+		select {
+		case <-ctx.Done():
+			s.Log.WarnContext(ctx, name+" send", "error", ctx.Err())
+			return "", "kagent did not accept the " + s.Kind + " message", nil
+		case <-time.After(s.Poll):
+		}
+	}
+	var last *kagent.Task
 	for {
 		if s.Now().After(s.Deadline) {
 			if _, err := s.Tasks.CancelTask(ctx, ref, task.ID); err != nil {
 				s.Log.WarnContext(ctx, name+" cancel", "error", err)
 			}
-			return "", "the run passed its timeout"
+			return "", "the run passed its timeout", last
 		}
 		select {
 		case <-ctx.Done():
-			return "", "the job stopped before the run ended"
+			return "", "the job stopped before the run ended", last
 		case <-time.After(s.Poll):
 		}
 		t, err := s.Tasks.GetTask(ctx, ref, task.ID)
 		if errors.Is(err, kagent.ErrTaskNotFound) {
-			return "", "the " + s.Kind + " task is gone"
+			return "", "the " + s.Kind + " task is gone", last
 		}
 		if err != nil {
 			s.Log.WarnContext(ctx, name+" read task", "error", err)
 			continue
 		}
+		last = t
 		switch state := t.Status.State; {
 		case state == kagent.StateCompleted || state == kagent.StateInputRequired:
 			// A finished turn, as the planner reads it (dispatch/planner_runs.go).
-			return Answer(t), ""
+			return Answer(t), "", t
 		case kagent.Quiescent(state):
-			return "", "the " + s.Kind + " task ended as " + strings.ToLower(strings.TrimPrefix(state, "TASK_STATE_"))
+			return "", "the " + s.Kind + " task ended as " + strings.ToLower(strings.TrimPrefix(state, "TASK_STATE_")), t
 		}
 	}
 }
 
 // Answer is the task's final message: the status message, else the last
-// agent message.
+// agent message, else the last text run of the artifacts. kagent's Claude
+// harness ends a turn with no status message and keeps the model's text
+// only in artifacts, one per run of text between tool calls, so its final
+// message is the last text artifact (HOME-235).
 func Answer(t *kagent.Task) string {
 	text := func(m *kagent.Message) string {
 		var parts []string
@@ -354,6 +406,44 @@ func Answer(t *kagent.Task) string {
 				return s
 			}
 		}
+	}
+	for i := len(t.Artifacts) - 1; i >= 0; i-- {
+		if s := artifactText(t.Artifacts[i]); strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// artifactText is the text of an artifact that holds no tool activity: its
+// text parts, less thought parts, are the deltas of one run of model text.
+func artifactText(a *kagent.Artifact) string {
+	if a == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range a.Parts {
+		if toolPart(p) != "" {
+			return ""
+		}
+		// A thought part summarizes the model's reasoning, not its answer.
+		if thought, _ := p.Metadata[thoughtKey].(bool); thought {
+			continue
+		}
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
+
+// thoughtKey marks a text part that summarizes the model's reasoning
+// (kagent go/api/a2a/metadata.go, ThoughtMetadataKey).
+const thoughtKey = "kagent.dev/a2a/thought"
+
+// toolPart is the part's tool activity kind, or "" for other parts.
+func toolPart(p kagent.Part) string {
+	switch kind, _ := p.Metadata[kagent.PartTypeKey].(string); kind {
+	case kagent.PartToolCall, kagent.PartToolResponse:
+		return kind
 	}
 	return ""
 }

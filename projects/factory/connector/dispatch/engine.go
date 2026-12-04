@@ -37,6 +37,7 @@ type Itsaplan interface {
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
+	ArchivedIssues(context.Context, string) ([]itsaplan.Issue, error)
 	StartDeferred(context.Context, int64, itsaplan.DeferredRequest) (*itsaplan.DeferredReceipt, error)
 	Claim(ctx context.Context, agent string) (*itsaplan.Run, error)
 	Heartbeat(ctx context.Context, agent string, runID int64, attempt int) error
@@ -136,8 +137,13 @@ type Config struct {
 	FinalLookups int
 	// CancelInterval spaces CancelTask requests for one task.
 	CancelInterval time.Duration
-	// ReviewPoll spaces polls of one owned PR, 60 s.
+	// ReviewPoll spaces polls of one owned PR, 60 s by default; 10 min in
+	// the homelab deploy, where GitHub webhook facts wake each poll.
 	ReviewPoll time.Duration
+	// GitHubFacts makes owned PRs that GitHub webhook facts name due for
+	// a poll at once (github_facts.go, HOME-1096). ReviewPoll then only
+	// reconciles missed deliveries.
+	GitHubFacts bool
 	// SessionCheck spaces checks of a running turn's session for a crash.
 	SessionCheck time.Duration
 	// Quota reads the broker's quota while a quota failure pauses a grant
@@ -212,17 +218,19 @@ type Engine struct {
 	// to the notify sink and the alert Discord webhook (HOME-386).
 	NotifyTriageDigest func(ctx context.Context, d TriageDigest) error
 	phaseFailures      map[string]time.Time
-	cfg                Config
-	st                 *store.Store
-	its                Itsaplan
-	tasks              Tasks
-	sessions           Sessions
-	gh                 GitHub
-	m                  *metrics.Metrics
-	log                *slog.Logger
-	w                  *store.Writer
-	locks              sync.Map   // run ID -> *sync.Mutex
-	starts             sync.Mutex // serialize slot checks and starts across admission and delivery
+	// archiveReadAt is each binding's last archive read for withheld flags.
+	archiveReadAt map[string]time.Time
+	cfg           Config
+	st            *store.Store
+	its           Itsaplan
+	tasks         Tasks
+	sessions      Sessions
+	gh            GitHub
+	m             *metrics.Metrics
+	log           *slog.Logger
+	w             *store.Writer
+	locks         sync.Map   // run ID -> *sync.Mutex
+	starts        sync.Mutex // serialize slot checks and starts across admission and delivery
 	// checked holds when each running attempt's session was last checked.
 	checked sync.Map // attempt ID -> sessionCheck
 	// workers is the state of the worker wait (workers.go).
@@ -484,6 +492,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"runs", e.stepRuns},
 		{"leases", e.checkLeases},
 		{"cancellations", e.stepCancellations},
+		{"github_facts", e.wakeFromGitHubFacts},
 		{"delivery", e.stepDelivery},
 		{"merged_reviews", e.pollMergedReviews},
 		{"manual_goal_feedback", e.stepManualGoalFeedback},
@@ -1822,10 +1831,29 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	if err != nil {
 		return err
 	}
-	if issued, err := e.st.MarkIssued(ctx, e.w, a, r.Attempt, now); err != nil || !issued {
+	// sent_at is the clock just before the commit, not the start of issue:
+	// provenance reads can take minutes. DispatchWindow and the send
+	// deadline both count from it (specs/README.md, T1).
+	// invariant: HOME-1392-1
+	issuedAt := e.cfg.Now()
+	if issued, err := e.st.MarkIssued(ctx, e.w, a, r.Attempt, issuedAt); err != nil || !issued {
 		return err
 	}
-	task, err := e.tasks.Send(ctx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
+	if err := e.guard(ctx); err != nil {
+		return err
+	}
+	// A call that stalls after the commit must not reach kagent after the
+	// attempt can close as not_started. The deadline makes such a stall an
+	// ambiguous error, which the read-only reconciliation handles.
+	left := issuedAt.Add(kagent.CoderSendTimeout).Sub(e.cfg.Now())
+	if left <= 0 {
+		e.m.Sends.WithLabelValues(a.Kind, "ambiguous").Inc()
+		e.log.WarnContext(ctx, "send deadline passed before the call; reconciling the original message read-only", "run", r.ID, "message_id", a.MessageID)
+		return nil
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
+	task, err := e.tasks.Send(sendCtx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
 		MessageID: a.MessageID,
 		ContextID: sendContext,
 		Parts:     []kagent.Part{{Text: text}},

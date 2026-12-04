@@ -51,6 +51,11 @@ type Tokens interface {
 
 // Client calls the GitHub API.
 type Client struct {
+	// ObserveQuota receives primary quota headers for the installation serving repo.
+	ObserveQuota func(repo, resource string, remaining, limit int)
+	// ObserveRequest, when set, is told about each answered request, so a
+	// caller can count what spends its quota.
+	ObserveRequest func(RequestObservation)
 	// BaseURL is the REST root, https://api.github.com by default. GraphQL is
 	// served at BaseURL + /graphql.
 	BaseURL string
@@ -434,7 +439,21 @@ func (c *Client) once(ctx context.Context, repo, method, path string, body, out 
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if c.ObserveQuota != nil {
+		remaining, re := strconv.Atoi(resp.Header.Get("X-RateLimit-Remaining"))
+		limit, le := strconv.Atoi(resp.Header.Get("X-RateLimit-Limit"))
+		resource := resp.Header.Get("X-RateLimit-Resource")
+		if re == nil && le == nil && limit > 0 && remaining >= 0 && resource != "" {
+			c.ObserveQuota(repo, resource, remaining, limit)
+		}
+	}
 	c.RateLimit.observe(req, resp, body, data)
+	if c.ObserveRequest != nil {
+		c.ObserveRequest(RequestObservation{
+			Operation: githubOperation(req.URL.EscapedPath(), body),
+			Kind:      requestKind(method, path, cache, conditional, cached != nil, resp.StatusCode),
+		})
+	}
 	if err != nil {
 		return err
 	}
@@ -974,3 +993,36 @@ func ActivationTrailer(message string) (string, bool) {
 }
 
 var trailerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*:`)
+
+// RequestObservation is one answered GitHub request. Operation names the
+// endpoint without repository names or IDs; Kind says what it cost.
+type RequestObservation struct {
+	Operation string
+	// Kind is one of: not_modified (a 304, free), changed (a conditional
+	// read with a new body), first_read (a cacheable read with no cached
+	// ETag: after a restart or an eviction), uncached (a read that skips
+	// the cache), write, graphql (the GraphQL budget, including GraphQL
+	// errors in a 200) or error (any other status of 300 or more; a 401
+	// costs no quota).
+	Kind string
+}
+
+func requestKind(method, path string, cache, conditional, cached bool, status int) string {
+	switch {
+	case status == http.StatusNotModified && cached:
+		return "not_modified"
+	case status >= 300:
+		return "error"
+	case path == "/graphql":
+		return "graphql"
+	case method != http.MethodGet:
+		return "write"
+	case !cache:
+		return "uncached"
+	case conditional && cached:
+		return "changed"
+	case conditional:
+		return "first_read"
+	}
+	return "uncached"
+}

@@ -13,8 +13,9 @@ from pathlib import Path
 
 import yaml
 
-_MANDOLINE = "usr/local/bin/mandoline"
+_MANDOLINE = "usr/local/libexec/mandoline-bin"
 _RUNNER = "usr/local/bin/factory-mandoline"
+_WRAPPER = "usr/local/bin/mandoline"
 
 
 def _blob(layout: Path, digest: str) -> Path:
@@ -47,8 +48,9 @@ def test_image_keeps_the_pinned_harness_and_adds_the_audit_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    # mandoline, factory-mandoline, Python, Go and the Go module proxy.
-    assert len(image) == len(base) + 5
+    # mandoline, factory-mandoline, Python, Go, the Go module proxy and the
+    # wrapper.
+    assert len(image) == len(base) + 6
 
 
 def _names(layer: Path) -> set[str]:
@@ -81,7 +83,9 @@ def test_image_holds_python_go_and_the_module_proxy() -> None:
 def test_image_runs_the_pinned_mandoline() -> None:
     last = _added(0)
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(last) as layer:
-        member = layer.getmember(_MANDOLINE)
+        member = next(
+            m for m in layer.getmembers() if m.name.removeprefix("./") == _MANDOLINE
+        )
         assert member.isfile() and member.mode & 0o111
         layer.extract(member, tmp, filter="data")
         binary = Path(tmp) / _MANDOLINE
@@ -89,7 +93,7 @@ def test_image_runs_the_pinned_mandoline() -> None:
         out = subprocess.run(
             [str(binary), "--version"], capture_output=True, text=True, check=True
         ).stdout
-    assert re.match(r"mandoline 0\.25\.0 ", out), out
+    assert re.match(r"mandoline 0\.27\.1 ", out), out
 
 
 def test_image_runs_the_factory_mandoline_command() -> None:
@@ -109,6 +113,26 @@ def test_image_runs_the_factory_mandoline_command() -> None:
     assert "-commit string" in out
     assert "-base string" not in out
     assert "<audit|surface>" in out
+
+
+def test_image_installs_the_read_only_wrapper(tmp_path: Path) -> None:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added(5)) as layer:
+        (member,) = [m for m in layer.getmembers() if not m.isdir()]
+        assert member.name.removeprefix("./") == _WRAPPER
+        assert member.isfile() and member.mode & 0o111
+        layer.extract(member, tmp, filter="data")
+        telemetry = tmp_path / "t.jsonl"
+        done = subprocess.run(
+            [str(Path(tmp) / _WRAPPER), "edit-file", "a.go"],
+            capture_output=True,
+            text=True,
+            env={"MANDOLINE_TELEMETRY_PATH": str(telemetry)},
+        )
+    assert done.returncode == 2
+    assert "read-only mode" in done.stderr
+    record = json.loads(telemetry.read_text())
+    assert (record["actor_role"], record["mode"]) == ("intsec", "ro")
+    assert record["error_class"] == "blocked"
 
 
 def test_base_digest_matches_the_claude_harness_kagent_runs() -> None:

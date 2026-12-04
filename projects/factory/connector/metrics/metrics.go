@@ -22,19 +22,21 @@ type Metrics struct {
 	HeldRuns            prometheus.Gauge
 	OldestHold          prometheus.Gauge
 
-	PullRequests      *prometheus.CounterVec // outcome
-	ReviewEvents      *prometheus.CounterVec // kind, disposition
-	ReviewRounds      prometheus.Counter
-	RebaseRounds      *prometheus.CounterVec // outcome
-	SplitRounds       *prometheus.CounterVec // outcome
-	IdleRounds        prometheus.Counter
-	MergeQueue        *prometheus.CounterVec // outcome
-	CILogReads        *prometheus.CounterVec // outcome
-	GoalReasonReads   *prometheus.CounterVec // outcome
-	SessionRecoveries *prometheus.CounterVec // kind
-	SessionsDeleted   *prometheus.CounterVec // reason
-	StuckTurns        *prometheus.CounterVec // step
-	WorkerWaits       *prometheus.CounterVec // outcome
+	PullRequests          *prometheus.CounterVec // outcome
+	ReviewEvents          *prometheus.CounterVec // kind, disposition
+	ReviewRounds          prometheus.Counter
+	RebaseRounds          *prometheus.CounterVec // outcome
+	SplitRounds           *prometheus.CounterVec // outcome
+	IdleRounds            prometheus.Counter
+	IdleRetries           prometheus.Counter
+	MergeQueue            *prometheus.CounterVec // outcome
+	CILogReads            *prometheus.CounterVec // outcome
+	GoalReasonReads       *prometheus.CounterVec // outcome
+	SessionRecoveries     *prometheus.CounterVec // kind
+	SessionDeletesRefused prometheus.Gauge
+	SessionsDeleted       *prometheus.CounterVec // reason
+	StuckTurns            *prometheus.CounterVec // step
+	WorkerWaits           *prometheus.CounterVec // outcome
 
 	CredentialRefusals *prometheus.CounterVec // role, kind
 
@@ -47,12 +49,18 @@ type Metrics struct {
 	PlannerLastTokens   *prometheus.GaugeVec   // schedule, direction
 	PlannerBreakerOpen  *prometheus.GaugeVec   // schedule
 	PlannerSessionError *prometheus.CounterVec // step
+
+	// GitHub webhook facts (HOME-1096).
+	GitHubFacts    prometheus.Counter
+	GitHubWoken    prometheus.Counter
+	GitHubEventLag prometheus.Histogram
 }
 
 // DispatchSnapshot holds the queue gauges for a single scrape.
 type DispatchSnapshot struct {
 	UnresolvedPRCreates     prometheus.Gauge
 	OldestPRCreateTimestamp prometheus.Gauge
+	OldestRefusedSend       prometheus.Gauge
 	BusyRuns                *prometheus.GaugeVec
 	DispatchedRuns          *prometheus.GaugeVec
 	RunnableRuns            prometheus.Gauge
@@ -65,6 +73,7 @@ func NewDispatchSnapshot() *DispatchSnapshot {
 		BusyRuns:                prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_busy_runs", Help: "Runs occupying scheduler slots by agent."}, []string{"agent"}),
 		DispatchedRuns:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_dispatched_runs", Help: "Runs currently dispatched by agent."}, []string{"agent"}),
 		RunnableRuns:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_runnable_runs", Help: "Queued runs without an admission, work item or grant block."}),
+		OldestRefusedSend:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_refused_send_timestamp_seconds", Help: "Unix timestamp of the first call of the oldest open run attempt whose every call kagent refused, or zero."}),
 	}
 }
 
@@ -152,7 +161,11 @@ func New(reg prometheus.Registerer) *Metrics {
 		}, []string{"outcome"}),
 		IdleRounds: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factory_connector_idle_review_rounds_total",
-			Help: "Review rounds that closed with the PR still at the head they were asked to change.",
+			Help: "Review rounds that closed with the PR still at the head they were asked to change and parked it for new feedback or a person.",
+		}),
+		IdleRetries: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "factory_connector_idle_round_retries_total",
+			Help: "Rounds repeated once in a new session because the previous round on the same head pushed no commit.",
 		}),
 		CILogReads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_ci_log_reads_total",
@@ -170,6 +183,7 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_session_recoveries_total",
 			Help: "kagent session recoveries by kind (revert, replace).",
 		}, []string{"kind"}),
+		SessionDeletesRefused: prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_session_deletes_refused", Help: "Sessions whose deletion has been refused for over one hour."}),
 		SessionsDeleted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_sessions_deleted_total",
 			Help: "kagent sessions the connector deleted by reason: its work item is done, stopped or waited in review, or it was replaced.",
@@ -217,6 +231,19 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_planner_step_errors_total",
 			Help: "Planner runtime step failures by step: claim, session, send, read, report, delete.",
 		}, []string{"step"}),
+		GitHubFacts: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "factory_connector_github_facts_total",
+			Help: "GitHub webhook facts the connector read above its checkpoint.",
+		}),
+		GitHubWoken: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "factory_connector_github_prs_woken_total",
+			Help: "Owned PRs that GitHub webhook facts made due for a poll.",
+		}),
+		GitHubEventLag: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "factory_connector_github_event_lag_seconds",
+			Help:    "Time from the receiver's commit of a GitHub fact to the connector tick that made its PR due.",
+			Buckets: []float64{0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600},
+		}),
 	}
 	// Establish the counter baseline before the first successful dispatch.
 	m.Sends.WithLabelValues("initial", "accepted")
@@ -224,8 +251,8 @@ func New(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
-			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
-			m.HeldRuns, m.OldestHold)
+			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
+			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag)
 	}
 	return m
 }

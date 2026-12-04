@@ -76,6 +76,89 @@ def test_atelet_checkpoint_delays() -> None:
         ]
 
 
+# Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+_AGENT_NODES = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    }
+                ]
+            }
+        ]
+    }
+}
+
+
+def test_atelet_and_every_worker_pool_run_only_on_agent_nodes() -> None:
+    docs = _docs()
+    assert _atelet(docs)["affinity"] == {"nodeAffinity": _AGENT_NODES}
+    pools = [d for d in docs if d["kind"] == "WorkerPool"]
+    assert {p["metadata"]["name"] for p in pools} >= {"microvm-spike", "gvisor-fork"}
+    for pool in pools:
+        assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
+    # The control plane of Substrate stays on any node.
+    for kind, name in [
+        ("Deployment", "ate-api-server"),
+        ("Deployment", "ate-controller"),
+        ("StatefulSet", "postgres"),
+    ]:
+        pod = _one(docs, kind, name)["spec"]["template"]["spec"]
+        assert "nodeAffinity" not in pod.get("affinity", {}), name
+
+
+def test_worker_certificates_use_p384() -> None:
+    controller = _one(_docs(), "Deployment", "ate-controller")["spec"]["template"][
+        "spec"
+    ]
+    (container,) = [
+        c for c in controller["containers"] if c["name"] == "ate-controller"
+    ]
+    assert [
+        arg
+        for arg in container["args"]
+        if arg.startswith("--worker-certificate-key-type=")
+    ] == ["--worker-certificate-key-type=ECDSAP384"]
+
+
+# A completed Job's pod template cannot change, so it keeps the key type it ran
+# with.
+_COMPLETED_P256_JOBS = {"gvisor-fork-x5-6"}
+
+
+def test_pod_certificates_use_p384() -> None:
+    key_types = {}
+    for doc in _docs():
+        if doc["kind"] not in {"Deployment", "DaemonSet", "StatefulSet", "Job"}:
+            continue
+        for volume in doc["spec"]["template"]["spec"].get("volumes", []):
+            for source in volume.get("projected", {}).get("sources", []):
+                if "podCertificate" in source:
+                    key = (doc["kind"], doc["metadata"]["name"], volume["name"])
+                    key_types.setdefault(key, set()).add(
+                        source["podCertificate"]["keyType"]
+                    )
+    # Every chart workload that the kustomization patches is present.
+    workloads = {(kind, name) for kind, name, _ in key_types}
+    assert {
+        ("Deployment", "ate-api-server"),
+        ("Deployment", "ate-controller"),
+        ("Deployment", "ate-idp-server"),
+        ("Deployment", "atenet-egress"),
+        ("Deployment", "atenet-router"),
+        ("Deployment", "k8s-credential-provider"),
+        ("StatefulSet", "postgres"),
+        ("DaemonSet", "atelet"),
+    } <= workloads
+    for (kind, name, volume), types in key_types.items():
+        want = {"ECDSAP256"} if name in _COMPLETED_P256_JOBS else {"ECDSAP384"}
+        assert types == want, (kind, name, volume)
+
+
 def test_plugin_directory_is_an_emptydir_filled_from_the_pinned_image() -> None:
     pod = _atelet(_docs())
     (bin_volume,) = [
@@ -306,7 +389,8 @@ def test_the_receiver_route_keeps_substrate_authorization_and_scoped_mtls() -> N
             "dynamic": {},
             "policies": {
                 "backendTLS": {
-                    "hostname": host,
+                    # The servicedns certificate's only name (HOME-804).
+                    "hostname": host.removesuffix(".cluster.local"),
                     "cert": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
                     "key": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
                     "root": "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
@@ -550,7 +634,7 @@ def test_microvm_asset_job_reaches_only_garage_and_github_releases() -> None:
     assert garage["toEndpoints"] == [
         {
             "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "garage",
+                "k8s:io.kubernetes.pod.namespace": "garage-snapshots",
                 "app.kubernetes.io/name": "garage",
             }
         }
@@ -653,6 +737,32 @@ def test_router_allows_exactly_the_three_client_identities() -> None:
     assert re.findall(r'"([^"]+)"', ids) == _ROUTER_CLIENTS
     assert "egress-scan" not in rule["allow"] and "*" not in rule["allow"]
     assert "engine-gate" not in rule["allow"]
+
+
+def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
+    # The rendered ConfigMap carries credentialProvider.namespacePolicies from
+    # values/substrate.yaml. An atespace reads only the namespace of its own
+    # name, and only Secrets with the injectable label. factory-intsec,
+    # factory-fable and factory-arbiter hold only their Agents' Workers AI
+    # token (HOME-1458).
+    config = _one(_docs(), "ConfigMap", "k8s-credential-provider-namespace-policy")
+    policies = yaml.safe_load(config["data"]["namespace-policy.yaml"])["policies"]
+    atespaces = [p["atespace"] for p in policies]
+    assert len(set(atespaces)) == len(atespaces)
+    assert {
+        "factory-r-homelab",
+        "factory-r-homelab-review",
+        "factory-r-homelab-planner",
+        "factory-intsec",
+        "factory-fable",
+        "factory-arbiter",
+    } <= set(atespaces)
+    for policy in policies:
+        assert policy == {
+            "atespace": policy["atespace"],
+            "allowedNamespaces": [policy["atespace"]],
+            "secretSelector": {"matchLabels": {"substrate.ate.dev/injectable": "true"}},
+        }
 
 
 def test_engine_gate_is_not_a_global_owner() -> None:
@@ -1246,13 +1356,21 @@ def test_fork_seed_gate_is_on() -> None:
 
 # 8cf248b96e08 contains the earlier KVM-only ForkSeed patch (1e7a877d0ca3), so
 # both builds give the gate to KVM pools' workers only.
-_KVM_ONLY_GATE_BUILDS = {"fork-1e7a877d0ca3", "fork-8cf248b96e08", "fork-c7f37a993862"}
+_KVM_ONLY_GATE_BUILDS = {
+    "fork-1e7a877d0ca3",
+    "fork-8cf248b96e08",
+    "fork-c7f37a993862",
+    "fork-51d92eb8fdc8",
+    "fork-8aafbf768247",
+}
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-c7f37a993862"
+_FORK_TAG = "fork-8aafbf768247"
+# The build the completed conformance Job ran with.
+_CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
 _FORK_DIGESTS = {
-    "ateapi": "c8389dcf2f0d5229db59125a9a5a0d26cc284783b9a6dad772901471d8018a5b",
-    "atecontroller": "3750e645a59ba980bb3b4c502940f267060cb37157b980bca0eb69ca809992d1",
-    "atelet": "da40d52d3d83164d706c9278fb6cda8b9b3ef3bdb652946b3451a0541b39a736",
+    "ateapi": "8bf0dc2f576944ce07e4f7fcb103baeda703ed4764ca5052ff6e1af1a0ee5926",
+    "atecontroller": "a59731759dc1953eee5007078cd07e57ef871669541c0d7eb9a75ed6f62d5be8",
+    "atelet": "deb62889b11ae8474a16747b1a397fbb2c07d84a8646f571bdefee4bbd911c0b",
 }
 
 
@@ -1290,8 +1408,7 @@ def test_control_plane_and_atelet_run_the_fork_images_by_digest() -> None:
 
 
 def test_fork_images_share_one_fork_commit_tag() -> None:
-    # The control plane, the pool's worker and the conformance Job's kubectl-ate
-    # are built from one fork commit. A worker and a controller from different
+    # The control plane and the pool's worker are built from one fork commit. A worker and a controller from different
     # commits can disagree on the preview gates or the fork wire (the
     # controller passes --preview to the worker).
     docs = _docs()
@@ -1307,15 +1424,19 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     refs["workerpool/gvisor-fork"] = _one(docs, "WorkerPool", "gvisor-fork")["spec"][
         "workerImage"
     ]
+    tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
+    assert set(tags.values()) == {_FORK_TAG}, tags
+    # The conformance Job ran once and is complete. A Job's pod template cannot
+    # change, so its CLI keeps the build it ran with. 8aafbf768247 changes no
+    # API the CLI calls.
     job = _one(docs, "Job", "gvisor-fork-conformance-7")
     (cli,) = [
         v["image"]["reference"]
         for v in job["spec"]["template"]["spec"]["volumes"]
         if v["name"] == "cli"
     ]
+    assert cli.split("@")[0].rsplit(":", 1)[1] == _CONFORMANCE_CLI_TAG, cli
     refs["conformance/cli"] = cli
-    tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
-    assert set(tags.values()) == {_FORK_TAG}, tags
     for key, ref in refs.items():
         assert ref.startswith(_FORK_IMAGES), key
         assert re.search(r"@sha256:[0-9a-f]{64}$", ref), key

@@ -11,6 +11,7 @@ import { headersFor, releaseHeaderRules } from "./headers.mjs";
 import {
   SUMMARY_END,
   SUMMARY_START,
+  stampSummary,
   summaryHtml,
 } from "../data/stars-summary.mjs";
 
@@ -53,14 +54,7 @@ export function checkReleasePage(deployed, release, path) {
     );
     return;
   }
-  const stamped = splitSlot(
-    deployed,
-    release,
-    path,
-    SUMMARY_START,
-    SUMMARY_END,
-  );
-  if (stamped === null) {
+  if (!release.includes(SUMMARY_START)) {
     assert.deepEqual(
       deployed,
       release,
@@ -68,15 +62,26 @@ export function checkReleasePage(deployed, release, path) {
     );
     return;
   }
+  const html = deployed.toString();
+  const stamped = html.slice(
+    html.indexOf(SUMMARY_START),
+    html.indexOf(SUMMARY_END) + SUMMARY_END.length,
+  );
   const data =
     /<script type="application\/json" id="stars-summary-data">(.*?)<\/script>/s.exec(
       stamped,
     )?.[1];
   assert.ok(data, `${path}: stamped summary has no data`);
+  const summary = JSON.parse(data);
   assert.equal(
     stamped,
-    summaryHtml(JSON.parse(data)),
+    summaryHtml(summary),
     `${path}: stamped summary does not match its data`,
+  );
+  assert.deepEqual(
+    deployed,
+    Buffer.from(stampSummary(release.toString(), summary)),
+    `${path}: deployed page differs from this release`,
   );
 }
 export { JUNK_PATH } from "./scope.mjs";

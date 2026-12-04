@@ -1,0 +1,234 @@
+# Connector protocol specs
+
+TLA+ models of the connector protocols that decide who may write. TLC checks
+them in CI. The first model covers the work item, run and attempt writer
+protocol from
+[scheduled-agents.md](../../../../docs/agents/scheduled-agents.md#4-check-state-machines-and-hostile-parsers)
+(HOME-1357).
+
+**A clean model check proves the model, not the Go code.** The model
+abstracts the engine, and its assumptions below can be wrong. The Go replay
+test ([writer_replay_test.go](../dispatch/writer_replay_test.go)) runs the
+same event sequences against the real engine, store and fake kagent. A change
+to this protocol updates the model and the replay traces in the same PR.
+
+## work_item_writer.tla
+
+### What is modelled
+
+```
+                 RecordNext            Issue (MarkIssued, fenced)
+   (none) ───────────────▶ sending ─────────────────────────▶ ambiguous
+                             ▲                                  │   │
+                             │ HandleReply(refused)             │   │ HandleReply(ok)
+                             └──────────────────────────────────┘   │ or Reconcile
+                                                                    ▼
+   closed ◀── CloseAttempt / ConfirmCancel, only on Stopped(a) ── accepted
+```
+
+- **Writer epochs.** Each takeover of the advisory lock increments `epoch`.
+  The actions that decide (`Claim`, `RecordNext`, `Issue`, `Reconcile`,
+  `CloseAttempt`, `ConfirmCancel`, `Resume` and an accepted reply) commit in
+  a transaction fenced on the process's epoch (`Writer.Tx`). Three writes
+  are not fenced. `MarkNotAccepted` and `MarkPlacementWait` record kagent's
+  refusal of the process's own message; the model lets a process that lost
+  the lock apply a refusal (`HandleReply`). `CountCancelRequest` only counts
+  a `CancelTask` call and is not modelled. The network send after
+  `MarkIssued` is not fenced either: a process that lost the lock can still
+  be inside the call (`Wire`).
+- **Runs and reassignment.** A claim while another run is busy advances the
+  work item epoch, marks the busy run `canceling` and makes the new run wait.
+  `MarkIssued` refuses a send while any cancellation is pending.
+- **Attempts.** Each attempt records its message ID, session and bytes
+  before its first send. A definitive refusal returns it to `sending`; a
+  retransmission uses the recorded bytes.
+- **kagent.** A message in flight can be saved later, refused (busy session
+  or no capacity) or never saved. A message ID that kagent holds returns the
+  same task. A session runs one non-quiescent task. Replies can be lost.
+- **Time.** Two timing steps count from an attempt's `sent_at`
+  (assumption T1). `SendDeadline` drops every call for the attempt that
+  has not left its process, in every process. `WindowElapse` ends kagent's
+  reservation of every copy that reached it, and the not_started proof
+  depends on it. A call can stall for any time between `Issue` and `Wire`.
+
+### Invariants
+
+| Invariant | Plain English |
+|---|---|
+| `OneActiveWriter` | At most one kagent task for the work item is non-quiescent, across sessions, runs and writer epochs. |
+| `SendJournaled` | Every message on the wire has a durable attempt row, committed before the call. |
+| `RetransmitSameBytes` | Every send of a message ID carries the bytes recorded for it, also after the issue changes. |
+| `ClosedMeansStopped` | A closed attempt has no running task, no copy in flight and no queued send. A timed-out reply or an expired reservation alone does not close an attempt. |
+| `TypeOK` | Variables stay in their domains. |
+
+`NoReassignedTurnAfterTakeover` is a non-vacuity witness. TLC must find a
+replacement run's send that started a task, where:
+
+- the process of the last epoch sent it, so the send follows the takeover;
+- the superseded run had a turn and closed before the send.
+
+The history variable `turnLog` records, for each task, the epoch of the
+sender and the `afterClose` flag of its message. A send before the takeover
+or before the close does not satisfy the witness. The safety configs use
+`VIEW SafetyView`, which leaves out these witness-only fields, so they add no
+states.
+
+### Broken protocols
+
+`Bug` selects a broken protocol. Each must fail the invariant it targets.
+
+| `Bug` | Breakage | Caught by |
+|---|---|---|
+| `close_on_timeout` | A lost or timed-out reply closes the attempt and permits a replacement | `ClosedMeansStopped` |
+| `expiry_without_scan` | The dispatch window closes an ambiguous attempt without the task scan | `ClosedMeansStopped` |
+| `no_cancel_fence` | A reassigned run dispatches and sends while the cancellation is pending | `OneActiveWriter` |
+| `rerender_retry` | A retransmission after a refusal renders the current issue text | `RetransmitSameBytes` |
+| `late_send` | A call that stalls after `MarkIssued` has no send deadline. It reaches kagent after `WindowElapse`, the attempt closes as not_started, and the late copy starts a second task. | `OneActiveWriter` |
+
+The `late_send` config leaves out `ClosedMeansStopped`. That invariant
+fails first, at the close, on a shorter trace.
+
+### Assumptions
+
+The model is correct only if these hold. A failure of one is a model defect,
+not a pass.
+
+| ID | Assumption | Where the code relies on it |
+|---|---|---|
+| T1 | `sent_at` is the clock just before the `MarkIssued` commit. No copy of a send reaches kagent later than `sent_at` + `kagent.CoderSendTimeout` (90 s): the send's context has that deadline. `DispatchWindow` (at least 90 s + 2 min reservation + 30 s skew = 240 s) after `sent_at`, every copy is a saved task or is never saved. | anchor `T1` in [`tla-manifest.toml`](tla-manifest.toml) |
+| T2 | `TaskLease` is at least `DispatchWindow`, so a `lease_expired` cancellation never decides inside the window. `config.Parse` rejects other values. `stepCancellation` also waits for `DispatchWindow` itself. | anchor `T2` in the manifest |
+| K3 | kagent starts its two-minute dispatch reservation no later than the connector's send deadline. A request that the router parks starts its reservation before the client stops waiting. This repo cannot check it: the reservation start is inside kagent and its router. [HOME-1393](https://factory-plan.jomcgi.dev/factory/issue/HOME-1393) proposes a server-side not-after time in the message metadata. | T1 |
+| K1 | kagent saves at most one task per message ID and one non-quiescent task per session. | `kagent.Send` contract |
+| K2 | A terminal task, or a session that kagent reports deleted, has stopped executing. Substrate's NodeGone path does not fully prove this ([ARCHITECTURE.md](../ARCHITECTURE.md#task-reconciliation)). | `confirmCancel`, `forceDelete` |
+| D1 | `Writer.Tx` checks the epoch and commits the write atomically on the lock's connection. | anchor `D1` in the manifest |
+
+### Not modelled
+
+Quota stalls, liveness leases on progress, RevertSession, caller identity
+pinning, idle expiry of kagent creation receipts after a day, outbox
+delivery, itsaplan redelivery of a known run (it reuses the latest attempt)
+and liveness. The next scheduled-agent slices add these where a risk needs
+them.
+
+### Results
+
+TLC 2.19 (`tla2tools.jar` 1.7.4), Temurin 21, symmetry over runs and
+sessions, 4 workers on a shared host, 2026-12-03. Every config has two
+epochs, two runs, two sessions and two attempts a run.
+
+| Config | Bound | Expect | Distinct states | Wall time |
+|---|---|---|---|---|
+| `work_item_writer.cfg` (CI) | 3 attempts, no edits | pass | 526,876, depth 43 | 7 s, 0.97 GB RSS |
+| `work_item_writer_edits.cfg` (CI) | 2 attempts, 1 edit | pass | 197,398, depth 33 | 4 s |
+| `work_item_writer_witness.cfg` (CI) | 3 attempts | witness reached | 9,640, depth 16 | 1 s |
+| `work_item_writer_bug_*.cfg` (CI) | 2 or 3 attempts | named violation | 55 to 3,052 | 1 s each |
+| `work_item_writer_large.cfg` (scheduled) | 4 attempts, 1 edit | pass | 26,554,692, depth 56 | 20 min, 1.7 GB RSS |
+
+The large bound row is from the model before the send deadline (HOME-1392).
+The deadline change added 0.5% states to the CI bounds. The large bound used
+4 workers on shared cores and finished just inside its 20-minute limit. The
+scheduled runner needs more workers or a smaller bound. If it stops early,
+the driver reports INCOMPLETE.
+
+## Running
+
+```
+ci test -- //projects/factory/connector/specs/...      # CI bounds
+ci test -- //projects/factory/connector/specs:work_item_writer_large_test
+```
+
+`tlc_test` ([defs.bzl](../../../../bazel/tla/defs.bzl)) runs
+[tlc.sh](../../../../bazel/tla/tlc.sh). Each test has a wall-time bound
+(`stop_after`) and a 1.5 GiB heap. A run that stops early or exhausts memory
+or disk is INCOMPLETE and fails. TLC output is in the test's
+`test.outputs/outputs.zip`.
+
+Each config also has a sibling test with the suffix `_everystate`.
+Both checkers must reproduce the same expected verdict during the 14-day
+cross-check. Everystate uses four workers, the same model bounds, and a
+240-second CI timeout (1200 seconds for the manual large config). Its JSON
+result, including the state trace for a violation, is in the sibling test's
+`test.outputs/outputs.zip`.
+
+`work_item_writer_lint_test`
+([lint_spec.py](../../../../bazel/tla/lint_spec.py)) reads the spec and the
+configs without a model checker. It fails when a `Bug` value changes no
+action, or when the witness or the broken configs are missing.
+
+## Code anchors
+
+[`tla-manifest.toml`](tla-manifest.toml) names the Go symbol for each model
+action, and for the assumptions T1, T2 and D1.
+`work_item_writer_lint_test` fails when an anchored symbol does not exist.
+
+`tla-manifest.lock.json` holds two hashes for each anchor: the symbol's
+body, and the bodies of the functions it calls in its own package.
+[`drift.py`](../../../../bazel/tla/drift.py) documents the hash rules.
+Comments and white space do not change a hash.
+
+```mermaid
+flowchart LR
+  M[tla-manifest.toml] -->|drift.py lock| L[tla-manifest.lock.json]
+  G[anchored Go code] -->|drift.py lock| L
+  L -->|drift.py check| T[work_item_writer_drift_test]
+  G -->|drift.py check| T
+```
+
+`work_item_writer_drift_test` compares the lock with the code and prints
+each anchor that changed. It is in observe mode and passes. When it prints
+a drift:
+
+1. Read the changed Go code against the model. Change the model and the
+   replay traces if the protocol changed.
+2. Write the lock again and commit it:
+
+   ```sh
+   bazel run //bazel/tla:drift -- lock
+   # or, with Python 3.11 or later and no Bazel:
+   python3 bazel/tla/drift.py lock
+   ```
+
+`drift.py pr-drift --base <sha> --head <sha>` prints the changed anchors
+between two commits as JSON. Each anchor has a `change`: `body`, `callee`,
+`missing`, `anchor-removed` or `manifest-removed`. The file doc of
+`drift.py` defines them.
+
+The hash follows a call into the same Go package only. A store method that
+the engine calls, and each constant the model depends on, needs its own
+anchor.
+
+To anchor a new spec, write a `tla-manifest.toml` beside it
+([schema](../../../../bazel/tla/manifest.py)), run the `lock` command, and add
+`manifest`, `anchored_srcs` and a `tla_drift_test`
+([drift.bzl](../../../../bazel/tla/drift.bzl)) to its BUILD file, as
+[BUILD](BUILD) does here.
+
+The shared Linux x64 binary is everystate 0.4.6, pinned by SHA-256 in
+[repositories.bzl](../../../../bazel/tla/repositories.bzl). To replay a
+simulation from the repository root, repeat the command with the same seed,
+config, depth and behavior count:
+
+```sh
+bazel build @everystate_linux_amd64//:everystate
+checker=$(bazel info execution_root)/$(bazel cquery --output=files @everystate_linux_amd64//:everystate)
+"$checker" -simulate num=100 -seed 42 -depth 100 -json \
+  -config projects/factory/connector/specs/work_item_writer.cfg \
+  projects/factory/connector/specs/work_item_writer.tla
+```
+
+## Replaying a counterexample in Go
+
+1. Read the TLC trace. Each state names its action.
+2. Map each action to a step in `writer_replay_test.go`. One `Tick` covers
+   all enabled connector actions. Environment actions (`Deliver`,
+   `LoseReply`, `Finish`, `Takeover`, `EditIssue`) have their own steps.
+   `Stall` advances the fake clock between `MarkIssued` and the wire, as a
+   live process that stalls inside `Wire`. `Takeover` stops the old
+   process, so it never sends again. `ListUnavailable` and `ListRestored`
+   make kagent's task listing and reads fail, so an attempt stays ambiguous
+   until the clock crosses `TaskLease` and the lease cancellation decides.
+3. Add the trace to `TestWriterModelReplay` with the executions and sends it
+   must end with. The harness checks the model's invariants after each step.
+
+[`tla-manifest.toml`](tla-manifest.toml) maps each model action to its Go
+symbol.

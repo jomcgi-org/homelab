@@ -1,5 +1,16 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
+# The package sources, for the spec drift check: specs/tla-manifest.toml
+# anchors symbols here, and //bazel/tla:drift.py reads their callees.
+filegroup(
+    name = "tla_anchored_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/gate/specs:__pkg__"],
+)
+
 go_library(
     name = "gate_lib",
     srcs = [
@@ -42,6 +53,7 @@ go_test(
         "bench_test.go",
         "fake_test.go",
         "gate_test.go",
+        "pool_replay_test.go",
         "pool_test.go",
         "tls_test.go",
     ],

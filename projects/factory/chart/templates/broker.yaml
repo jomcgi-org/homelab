@@ -42,6 +42,13 @@ gets no planner binding.
 {{- if .Values.intsecAudit.enabled }}
 {{- $atespaces = append $atespaces .Values.intsecAudit.namespace }}
 {{- end }}
+{{- /* Fable and the Arbiter (fable, arbiter) run Claude Code through the relay. */}}
+{{- if .Values.fable.enabled }}
+{{- $atespaces = append $atespaces (include "factory.fableNamespace" .) }}
+{{- end }}
+{{- if .Values.arbiter.enabled }}
+{{- $atespaces = append $atespaces (include "factory.arbiterNamespace" .) }}
+{{- end }}
 {{- /* The connector's own ServiceAccount fetches connector tokens. */}}
 {{- $connectorSubjects := $b.connectorSubjects }}
 {{- if .Values.connector.enabled }}

@@ -1,7 +1,14 @@
+{{- define "factory.reviewerRunbookSelector" -}}
+app.kubernetes.io/name: factory-reviewer-runbook
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
 {{- define "runbook.ownerContainer" -}}
 - name: runbook-owner
   image: {{ include "factory.connectorImage" .root | quote }}
   args: ["runbook-kagent-revert"]
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
   env:
     - {name: RUNBOOK_OWNER, value: {{ .owner }}}
     - {name: KAGENT_AUTHORITY, value: {{ .root.Values.kagent.config.server.auth.serviceAccount.authority | quote }}}
@@ -27,7 +34,7 @@
           path: ca.pem
       - podCertificate:
           signerName: postgres.podcert.ate.dev/identity
-          keyType: ECDSAP256
+          keyType: ECDSAP384
           credentialBundlePath: client.pem
           userAnnotations:
             postgres.podcert.ate.dev/username: factory_reaper

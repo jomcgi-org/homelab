@@ -45,6 +45,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
             {{- include "factory.reviewerSelector" . | nindent 12 }}
+        {{- if .Values.runbookRevert.enabled }}
+        # The reviewer's runbook owner (reviewer-runbook.yaml).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            {{- include "factory.reviewerRunbookSelector" . | nindent 12 }}
+        {{- end }}
         {{- end }}
         {{- if .Values.intsecAudit.enabled }}
         # The weekly INTSEC audit job, for its one Agent (templates/intsec-audit.yaml).
@@ -53,7 +59,7 @@ spec:
             app.kubernetes.io/name: factory-intsec-audit
         {{- end }}
         {{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled }}
-        # The daily INTSEC triage job, for its one Agent (templates/intsec-triage.yaml).
+        # The INTSEC triage job, for its one Agent (templates/intsec-triage.yaml).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
             app.kubernetes.io/name: factory-intsec-triage

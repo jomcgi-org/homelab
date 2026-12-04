@@ -1,11 +1,10 @@
 # itsaplan web source
 
 The factory runs the itsaplan Community web app under AGPL-3.0. Its
-[corresponding upstream source](https://github.com/croffasia/itsaplan/tree/6c7c2fe2cb9d810d29c68e054de25876b47434f8)
-is pinned to v1.10.0 in the root Bazel module.
+[corresponding upstream source](https://github.com/croffasia/itsaplan/tree/52f87275434853618e8852085d22461d92c33a83)
+is pinned to v1.13.0 in the root Bazel module.
 
-Bazel applies [the Next.js security patch](next-security.patch) before
-installing the web dependencies from the lockfile. [The build](build.sh)
+The upstream lockfile includes Next.js 16.4.6, superseding the factory security patch. [The build](build.sh)
 then applies [the Agent runs patch](run-phases.patch) and packages the
 standalone Next.js output. The patched source and lockfile set the Next.js
 build ID. The package uses the image path in its runtime configuration and

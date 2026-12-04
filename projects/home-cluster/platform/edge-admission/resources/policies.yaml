@@ -340,6 +340,11 @@ spec:
         !has(object.spec.hostnames) ||
         !object.spec.hostnames.exists(h, h == 'scotland-mcp.jomcgi.dev')
       message: Only the edge namespace may route scotland-mcp.jomcgi.dev.
+    - expression: >-
+        request.namespace == 'edge' ||
+        !has(object.spec.hostnames) ||
+        !object.spec.hostnames.exists(h, h == 'github-hooks.jomcgi.dev')
+      message: Only the edge namespace may route github-hooks.jomcgi.dev.
     # Its route adds the CSP sandbox that untrusted artifacts rely on.
     - expression: >-
         request.namespace == 'edge' ||

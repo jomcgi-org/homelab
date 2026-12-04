@@ -75,7 +75,7 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{/* The itsaplan agent of the weekly INTSEC audit (HOME-235). */}}
 {{- define "factory.intsecAuditAgentKey" -}}homelab-intsec{{- end }}
 
-{{/* The HOME itsaplan agent of the daily INTSEC triage (HOME-86). */}}
+{{/* The HOME itsaplan agent of the INTSEC triage (HOME-86). */}}
 {{- define "factory.intsecTriageFixAgentKey" -}}homelab-intsec-fix{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
@@ -190,6 +190,18 @@ volumeMounts:
 "true" when the INTSEC sync reads Dependabot alerts: the flag is on and the
 GitHub App's id and installation id are set (dependabot-token.yaml).
 */}}
+{{/* The INTSEC triage's Dependabot write token (HOME-86): the same App as
+the sync's token, so it needs that token on. */}}
+{{- define "factory.dependabotTriageToken" -}}
+{{- $t := .Values.intsecTriage -}}
+{{- if and .Values.intsecAudit.enabled $t.enabled $t.dependabot.enabled -}}
+{{- if not (include "factory.dependabotToken" .) -}}
+{{- fail "intsecTriage.dependabot needs semgrepSync.dependabot with the App's ids: both use the GitHub App factory-dependabot-sync" -}}
+{{- end -}}
+true
+{{- end }}
+{{- end }}
+
 {{- define "factory.dependabotToken" -}}
 {{- $d := .Values.semgrepSync.dependabot }}
 {{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled $d.enabled (gt (int64 $d.appId) 0) (gt (int64 $d.installationId) 0) -}}

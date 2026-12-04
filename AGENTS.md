@@ -24,7 +24,10 @@ it in that session
 ([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6891640540),
 [#8049 scope](https://github.com/jomcgi-org/homelab/issues/8049)).
 Renovate is excluded even on Joe's account. Explicit holds still require an
-APPROVED review; required CI, independent review and the merge queue apply.
+APPROVED review. Required CI, the current-head `factory review` check and
+the merge queue apply. On an eligible head, the reviewer can record
+"Review skipped: author approves" under the
+[authorApproved policy](projects/factory/ARCHITECTURE.md#merge-authority).
 
 Routine autonomous maintenance includes model choice and IDs, and supported
 CLI/runtime version bumps. Use proportionate compatibility checks, including
@@ -62,8 +65,9 @@ work through to completion without a routine handoff to Joe.
 
 ## Delivery outcomes
 
-Claims need evidence: required checks and independent review must cover the
-current PR head before landing through the merge queue. Changed behaviour
+Required checks must cover the current PR head before landing through the
+merge queue. Independent review must cover that head unless the reviewer
+records the authorship pass described above. Changed behaviour
 needs proportionate validation; docs need no invented test or planning phases.
 Deployment claims need a verified live rollout. Role completion, merged code
 and operational acceptance are distinct; report the actual state.

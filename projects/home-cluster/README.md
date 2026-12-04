@@ -93,12 +93,14 @@ installs Connect and ArgoCD from this repository's charts, and applies
 Cilium, Connect and ArgoCD installs.
 
 For the HOME-463 rollout, wait for the collector DaemonSet with the audit
-pipeline to roll out. On each node, allocating the 32 GiB image alongside
-the original `/var/lib/ate` tree must leave more than 10% of nodefs free.
-The tree must fit in the formatted image in both bytes and inodes. The
-bootstrap checks capacity before stopping k3s. A smaller existing image
-grows online to 32 GiB (`fallocate`, `losetup -c`, `resize2fs`) after the
-same host check. Run step 2 from the first node, check that each server
+pipeline to roll out. On each node, allocating the `/var/lib/ate` image
+alongside the original tree must leave more than 10% of nodefs free. The
+image is 25% of the root filesystem, at least 32 GiB and at most 64 GiB.
+To set one node's size, run `ATE_IMAGE_GIB=<n> bash nodes/cap-ate.sh` on
+that node as root. The tree must fit in the formatted image in both bytes
+and inodes. The bootstrap checks capacity before stopping k3s. A smaller
+existing image grows online (`fallocate`, `losetup -c`, `resize2fs`) after
+the same host check. A larger existing image keeps its size. Run step 2 from the first node, check that each server
 rejoins healthy before continuing, then verify audit events from each
 server in Honeycomb.
 
@@ -152,6 +154,121 @@ Kubernetes Secrets are encrypted at rest (`secrets-encryption: true` in
 `nodes/k3s-config.yaml`). etcd snapshots are encrypted with the cluster token
 on each server (`/var/lib/rancher/k3s/server/token`); keeping a copy off the nodes is part of
 the [backup plan](ARCHITECTURE.md#direction).
+
+## Agent nodes
+
+Agent workloads run only on agent nodes, the nodes with the label
+`factory.jomcgi.dev/agents=true`. Joe asked for this on 2026-12-03. On that
+day, coder and reviewer workers, atelet snapshot uploads and session
+restores ran on the operator workstation node. They filled the I/O of its
+single NVMe disk, which also serves etcd, a two-copy Garage replica and a
+Postgres replica. etcd slowed, and `kubectl exec`, `port-forward` and
+API-to-kubelet calls failed.
+
+The agent nodes are the joining servers. The first server, the operator
+workstation node, is not an agent node. All three nodes stay k3s servers and
+etcd members.
+
+```mermaid
+flowchart LR
+  subgraph WS["operator workstation node (no label)"]
+    ws1[k3s server + etcd]
+    ws2[Garage two-copy replica, Postgres replicas]
+    ws3[T3 relay, operator sessions]
+    ws4[DaemonSets: Cilium, collector, ate-exporter]
+  end
+  subgraph AG["agent nodes: factory.jomcgi.dev/agents=true"]
+    ag1[k3s server + etcd]
+    ag2[WorkerPool workers: coder, reviewer, planner, Bosun, Discord, INTSEC, Fable, Arbiter, spikes]
+    ag3[atelet DaemonSet, Bosun browser]
+    ag4[snapshot Garage, one pod per node]
+    ag5[Garage two-copy replicas, Postgres replicas, DaemonSets]
+  end
+  CP[Substrate API, controller, PostgreSQL; factory services] -.->|any node| WS
+  CP -.->|any node| AG
+```
+
+| Workload | Placement | Set in |
+| --- | --- | --- |
+| Factory WorkerPools and the Bosun browser | required label | `workers.agentNodeLabel` in the [factory chart](../factory/chart/values.yaml) |
+| Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
+| atelet DaemonSet | required label | [substrate kustomization](platform/substrate/resources/kustomization.yaml) |
+| Snapshot Garage (`garage-snapshots`) | required label, one pod per agent node | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
+| ate-api-server, ate-controller, Substrate PostgreSQL, kagent, factory services | any node | no change |
+| ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
+
+A label, not a taint on the workstation node: a taint keeps out every pod
+without a toleration, so the Garage and Postgres replicas and each
+DaemonSet there would need one. The label limits only the agent workloads,
+which this repository owns. The affinity is
+`requiredDuringSchedulingIgnoredDuringExecution`: with no agent node, agent
+pods stay Pending; they never fall back to the workstation node.
+
+The label in Git: `nodes/k3s-agent-pool.yaml` is a k3s drop-in.
+`install-node.sh` installs it to `/etc/rancher/k3s/config.yaml.d/` when
+`FACTORY_AGENT_NODE=true`, and `bootstrap-nodes.sh` sets that on each
+joining server. k3s applies `node-label` only when a node registers, so a
+node that is already in the cluster gets the live label from `kubectl`.
+
+Make the live labels match Git. Run this on the operator workstation node,
+with a kubeconfig that can patch nodes:
+
+```bash
+ws="$(hostname -s)"
+kubectl get nodes -o name | grep -vx "node/${ws}" |
+  xargs -I{} kubectl label {} factory.jomcgi.dev/agents=true --overwrite
+kubectl label node "${ws}" factory.jomcgi.dev/agents-
+kubectl get nodes -L factory.jomcgi.dev/agents
+```
+
+### First rollout
+
+1. Label the agent nodes (the command above). Without the label, every
+   agent pod and the atelet stay Pending after the sync.
+2. Sync. Each WorkerPool rolls its workers onto agent nodes. The DaemonSet
+   controller deletes the atelet pod on the workstation node. Sessions on a
+   worker that is replaced crash and recover through the reaper (factory
+   ARCHITECTURE.md, "Worker reaper").
+3. The snapshot Garage goes from three pods to two. Its PVCs use
+   `local-path`, so a PV stays on the node that first ran the pod. If a pod
+   stays Pending because its PV is on the workstation node, delete that
+   pod's two PVCs and then the pod. The StatefulSet makes new volumes on an
+   agent node. Also delete the PVCs of `garage-2`, which no pod uses now:
+
+   ```bash
+   kubectl -n garage-snapshots get pod,pvc -o wide
+   kubectl -n garage-snapshots delete pvc meta-garage-<n> data-garage-<n>
+   kubectl -n garage-snapshots delete pod garage-<n>
+   kubectl -n garage-snapshots delete pvc meta-garage-2 data-garage-2
+   ```
+
+   No snapshot is lost: Substrate does not use this Garage before its
+   cutover. If `garage status` shows a layout that names a node that is
+   gone, replace that node as [Object storage](#object-storage) describes.
+4. Check: `kubectl get pods -A -o wide -l ate.dev/worker-pool` and
+   `kubectl -n ate-system get pods -l app=atelet -o wide` show only agent
+   nodes.
+
+The `/var/lib/ate` image on the workstation node stays mounted. It keeps
+the old snapshots and actor state, and no atelet uses them. To free the
+space is a separate step.
+
+### Join or leave the pool
+
+- **Join.** Label the node (`kubectl label node <name>
+  factory.jomcgi.dev/agents=true`). For a rebuilt joining server,
+  `bootstrap-nodes.sh` adds the label. Then set the snapshot Garage's
+  `replicas` and `NODES` in `garage_init.py` to the new number of agent
+  nodes, and assign the new Garage node in its layout (garage-init does not
+  change an existing layout).
+- **Leave.** Remove the label (`kubectl label node <name>
+  factory.jomcgi.dev/agents-`). The DaemonSet controller deletes the
+  atelet there at once, so the workers on that node lose their sandboxes.
+  Delete those worker pods
+  (`kubectl delete pod -A -l ate.dev/worker-pool --field-selector spec.nodeName=<name>`):
+  their pools start them on the other agent nodes. Running pods otherwise
+  stay, because the affinity is checked only at scheduling. To keep a
+  joining server out after a rebuild, change `bootstrap-nodes.sh`.
 
 ## Retire a lost factory node
 
@@ -613,6 +730,82 @@ to `cluster_layout.rf3`, all three pods restarted together
 unavailable for about 14 seconds. Each node kept its data, and deletes the
 copies it no longer owns.
 
+### Snapshot store
+
+Substrate's actor snapshots use a second Garage with one copy of each
+object (HOME-136). It runs in the `garage-snapshots` namespace, from the
+same Application as `garage`
+([garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml)).
+All other buckets stay in the two-copy Garage.
+
+```mermaid
+flowchart LR
+  A[atelet and ate-api-server snapshot sidecars] -->|S3, key ate-snapshots-rf1-s3| S[garage.garage-snapshots.svc:3900]
+  S --> N1[agent node A: about 1/2 of objects]
+  S --> N2[agent node B: about 1/2 of objects]
+  DB[Database archives and other buckets] --> G[garage.garage.svc:3900, two copies]
+```
+
+- **Copies.** `replication_factor = 1`. If a node is down, the snapshots on
+  that node are not available, and uploads to its partitions fail. The
+  affected sessions start again.
+- **Expiry.** garage-init sets one lifecycle rule on `ate-snapshots`:
+  objects under `<ns>/atespaces/<ns>/actors/` for `factory-r-homelab` and
+  `factory-r-homelab-review` expire after 1 day. Garage runs the rule at
+  00:00 UTC, so an object goes 24 to 48 hours after its upload.
+- **Why 1 day.** A session writes a new snapshot each time it suspends
+  after a turn. The connector deletes a stopped or reviewed work
+  item's session after 1 hour, and the reviewer deletes an idle review
+  session after 1 hour. A worker session that waits more than a day (for
+  example, the factory is paused) loses its snapshot, and its next run opens
+  a new session.
+- **Not expired.** Golden tags (`.../tags/`), staged assets
+  (`microvm-assets/`, `gvisor-fork-assets/`) and the actors of other agents
+  (Discord, INTSEC, Fable, Arbiter, planner). kagent deletes their idle
+  sessions after 7 days, and Substrate then deletes the actor's prefix. A
+  new repository binding gets no rule until it is added to
+  `SNAPSHOT_BINDINGS` in `garage_init.py`.
+- **Credentials.** garage-init makes the RPC secret, the admin token
+  (`garage-snapshots/garage-secrets`) and the bucket key
+  (`ate-system/ate-snapshots-rf1-s3`). No 1Password item is necessary.
+
+Check the snapshot Garage:
+
+```bash
+kubectl -n garage-snapshots exec garage-0 -- /garage -c /etc/garage/garage.toml status
+kubectl -n garage-snapshots logs job/garage-bootstrap
+kubectl -n ate-system get secret ate-snapshots-rf1-s3 -o jsonpath='{.data.AWS_ENDPOINT_URL}' | base64 -d
+```
+
+The status shows two nodes with a role, one on each agent node
+([Agent nodes](#agent-nodes)). The log ends with
+`cluster healthy` and `ate-system/ate-snapshots-rf1-s3 has readwrite on
+ate-snapshots`. The endpoint is `http://garage.garage-snapshots.svc:3900`.
+
+#### Cutover
+
+1. Merge the store PR. ArgoCD starts the snapshot Garage, and garage-init
+   applies its layout and fills `ate-snapshots-rf1-s3`. Do the check above.
+2. Merge the cutover PR. It points the snapshot sidecars and the asset Jobs
+   at the snapshot Garage. Before the change, its PreSync Job
+   `snapshot-store-copy` copies golden tags, staged assets and the actors of
+   other agents to the new bucket. The keys stay the same, so snapshot URIs
+   stay valid. It does not copy coder and reviewer actor snapshots: those
+   suspended sessions start again. It writes `cutover/copy-done` in the new
+   bucket when it is done, and later syncs copy nothing. If the copy fails,
+   the sync fails and Substrate stays on the two-copy Garage.
+3. After two days without restore errors, open a PR that removes the copy
+   Job and adds a 1-day expiry for `ate-snapshots` in the two-copy Garage.
+   A later PR removes that bucket and its grant. No step deletes objects by
+   hand.
+
+#### Rollback
+
+Revert the cutover PR. The sidecars use the two-copy Garage again. Sessions
+that suspended after the cutover start again. If a golden tag made after the
+cutover is missing there, add the copy Job back in the revert with
+the endpoints and key Secrets of its `source` and `target` remotes swapped.
+
 ## Postgres
 
 If `kagent-postgres-owner` or `kagent-postgres-readwrite` in the `kagent`
@@ -893,7 +1086,7 @@ flowchart LR
    | --- | --- | --- | --- |
    | limits | 2 CPU, 1280Mi | 9 CPU, 2Gi | seed (1000m, 512 MiB cap) and 8 children (1000m, 144 MiB booked each) |
    | requests | 100m, 256Mi | 4 CPU, 1Gi (memory resized 2026-11-24 to 640Mi) | a scheduling reservation. 4 CPU matches the in-flight cap of 4: a 500m request would give four scans half a core's shares under contention. 640Mi covers the measured peak of 592 MiB |
-   | `nodeAffinity` | none | prefer `kubernetes.io/hostname: node-1`, weight 100 | Joe asked that the pool land on node-1 (the design has no selector): it has the most request room, and one node keeps latency runs comparable. Soft, so a drained node-1 does not leave the pod pending |
+   | `nodeAffinity` | none | require `factory.jomcgi.dev/agents=true` | Since 2026-12-03 ([Agent nodes](#agent-nodes)). Before, a soft preference put the pool on the operator workstation node, which had the most request room. The atelet no longer runs there |
 
    Request room on 2026-11-23, after the re-pin (allocatable minus requests,
    from `kubectl describe nodes`):
@@ -904,7 +1097,7 @@ flowchart LR
    | node-2 | 1981Mi | 957Mi | 6925m | 2925m |
    | node-3 | 2857Mi | 1833Mi | 6210m | 2210m |
 
-   The pod fits every node, so the preference never blocks it. The scheduler
+   The pod fits each node, so the required agent label alone decides where it runs. The scheduler
    starts one pod and nothing rolls: no WorkerPool is edited but this one. Read
    the room again before you merge. `kvm-pool.yaml` states the same numbers.
 
@@ -925,7 +1118,7 @@ flowchart LR
    Verify, read-only:
 
    ```sh
-   kubectl -n substrate-gvisor-fork get pod -o wide     # 1 pod, Running, on node-1
+   kubectl -n substrate-gvisor-fork get pod -o wide     # 1 pod, Running, on an agent node
    kubectl -n substrate-gvisor-fork get deploy gvisor-fork -o jsonpath='{.spec.template.spec.containers[0].args}'   # --preview=GoldenEgressPolicy,PerTemplateSnapshotLocation: no ForkSeed
    kubectl get workerpools -A                           # gvisor-fork READY 1; the others unchanged
    kubectl -n substrate-gvisor-fork get pod -o jsonpath='{.items[0].spec.containers[0].resources}'
@@ -1187,6 +1380,95 @@ Run `-1` (2026-11-28 10:42Z) failed before any seed: the API refuses a container
 remove `x5` from `gvisor-fork/kustomization.yaml`; the ate-client router grant
 stays.
 
+#### P-384 worker certificates (HOME-1425)
+
+Fork `51d92eb8fdc8` (on `fork/seed-slice1`) adds P-384 CA pools
+(`make-ca-pool --key-type ECDSAP384`), an RS256 key size option
+(`make-jwt-pool --rsa-bits`) and the atecontroller flag
+`--worker-certificate-key-type`. `resources/kustomization.yaml` sets the flag to
+`ECDSAP384`, so each worker pod requests its atunnel identity certificate on
+P-384. Every signer takes a P-384 leaf from any CA, so the CA pools stay as
+they are. HOME-1426 rotates them.
+
+The re-pin moves ateapi, atecontroller, atelet and the `gvisor-fork` worker
+to `fork-51d92eb8fdc8`. The completed Jobs `gvisor-fork-conformance-7` and
+`gvisor-fork-x5-6` keep their `fork-c7f37a993862` CLI: a Job's pod template
+cannot change. The new flag changes the worker pod template, so the controller
+rolls the workers of every WorkerPool.
+
+Verify, read-only:
+
+```sh
+kubectl get workerpools -A                     # every pool Ready
+kubectl -n ate-system get pods -l 'app in (ate-api-server,ate-controller,atelet)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].imageID}{"\n"}{end}'   # fork-51d92eb8fdc8 digests
+kubectl get deploy -A -l ate.dev/worker-pool -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.volumes[?(@.projected)].projected.sources[*].podCertificate.keyType}{"\n"}{end}'   # ECDSAP384
+```
+
+Then check that an existing actor still starts (the smoke test in "Agent
+Substrate"). To roll back, revert the PR: the images return to
+`fork-c7f37a993862` and the workers to `ECDSAP256`. Do not lower only the
+atecontroller pin: the older binary does not know
+`--worker-certificate-key-type` and crashloops, so remove the flag patch in
+the same change.
+
+#### P-384 CA pools and leaf keys (HOME-1426)
+
+Fork `8aafbf768247` mints P-384 leaf keys in three more places: the
+podidentity client (`kubectl-ate`), the actor egress credential in atunnel
+(the `gvisor-fork` worker) and the atenet MITM minter. This cluster runs
+agentgateway as the egress gateway, so the atenet minter is not deployed.
+Workers of the release WorkerPools keep a P-256 actor key until they move to
+a fork worker image. `resources/kustomization.yaml` sets `keyType: ECDSAP384`
+on every podCertificate projection of the rendered charts, and the factory
+chart and the gate StatefulSet set it in their templates. The completed Job
+`gvisor-fork-x5-6` keeps `ECDSAP256`: a Job's pod template cannot change.
+`bootstrap-substrate.sh` makes all five CA pools on P-384 with the fork CLI.
+
+The live pools were rotated on 2026-12-03 without a new root lifetime. The
+rotation of one pool:
+
+```mermaid
+flowchart LR
+    A[Add a P-384 CA to the pool] --> B[Trust bundles carry both roots]
+    B --> C[Restart readers that load trust once]
+    C --> D[Set ActiveForSigning to the P-384 CA]
+    D --> E[Wait 24 h of leaf lifetime]
+    E --> F[Remove the old CA]
+```
+
+1. Add a P-384 CA with a new ID to the pool Secret. Keep `ActiveForSigning`
+   on the old CA.
+2. ate-controller and the podcertificate controller publish every root of
+   the pool: the ClusterTrustBundles carry both roots. For `actor-id-ca-pool`,
+   rerun the `actor-id-ca-certs` step of `bootstrap-substrate.sh`.
+3. Restart the homelab readers that load trust once at startup. These are
+   the actorjwt `CAFile` users: broker, connector, reaper, reviewer,
+   reviewer-runbook, bosun-artifacts, bosun-history, bosun-requests,
+   factory-observe, push-guard and runbook-kagent-revert. Also delete the
+   kagent-controller pod. Substrate components read the bundle again through
+   `credbundle.PoolLoader` and need no restart.
+4. Set `ActiveForSigning` to the P-384 CA ID. Each pool Secret's `tls.crt`
+   and `tls.key` mirror the active CA, so change them in the same write.
+   agentgateway signs egress MITM leaves with `egress-mitm-ca-pool`'s
+   `tls.*`, so that pool switches only when both change.
+5. After 24 h, the longest leaf lifetime, remove the old CA from the pool.
+   The bundles then carry only the P-384 root.
+
+The checks for each step are in `substrate-ca-rotation.md`. On 2026-12-03 the
+service-dns, pod-identity, postgres and actor-id pools sign with P-384, and
+egress-mitm holds a P-384 CA that is not active yet.
+
+Verify, read-only:
+
+```sh
+kubectl get deploy,sts,ds -n ate-system -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.volumes[*].projected.sources[*].podCertificate.keyType}{"\n"}{end}'   # ECDSAP384 only
+kubectl get clustertrustbundles -o name
+kubectl -n ate-system get pods -l 'app in (ate-api-server,ate-controller,atelet)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].imageID}{"\n"}{end}'   # fork-8aafbf768247 digests
+```
+
+To roll back, revert the PR. The pools keep both roots until step 5, so the
+old leaves and the new leaves stay valid in both directions.
+
 #### Isolation gates
 
 X1 to X7 and X9 run in the cluster during the scanner's 7-day observe window
@@ -1423,6 +1705,80 @@ For pod logs, query the `factory-k8s-logs` dataset and group by
 out of a pod's reach, so etcd health comes from the API servers' readiness
 checks instead.
 
+### API audit events
+
+Each server node writes every API request to `/var/log/k3s-audit` at the
+Metadata level ([policy](nodes/audit-policy.yaml)): the identity, verb,
+object and response code, and never a request or response body. A node keeps
+at most 250 MB of it, in five files (`nodes/k3s-config.yaml`). The three
+servers logged about three million requests on 2026-12-02, so the copy on a
+node is short-lived. The log agent exports the security-relevant part to the
+`factory-k8s-logs` dataset
+([HOME-1195](https://factory-plan.jomcgi.dev/factory/issue/HOME-1195)). The
+rest stays on the node until the log rotates.
+
+```mermaid
+flowchart TD
+  E["Audit event"] --> R{"HTTP 401 or 403?"}
+  R -->|yes| KR["Export: refused"]
+  R -->|no| H{"healthz, livez or readyz path?"}
+  H -->|yes| D["Drop"]
+  H -->|no| U{"Machine identity that does not impersonate?"}
+  U -->|no| KU["Export: user"]
+  U -->|yes| I{"exec, attach, portforward or proxy?"}
+  I -->|yes| KI["Export: interactive"]
+  I -->|no| L{"On the routine list?"}
+  L -->|yes| D
+  L -->|no| S{"get, list, watch or dry run?"}
+  S -->|no| KC["Export: change"]
+  S -->|yes| Q{"On a Secret, and not the end of a watch?"}
+  Q -->|yes| KS["Export: secret"]
+  Q -->|no| D
+```
+
+- A machine identity is a service account, a kubelet or a control plane
+  component (`logs.auditFilter.machineUsers` in the collector chart's
+  `values.yaml`). Every other identity has all of its requests exported: a
+  person through Authentik, the admin certificate (`system:admin`),
+  `system:anonymous` and any name the pattern does not know.
+- A dry run changes nothing and returns the object, so it counts as a read.
+  Argo CD dry-runs every resource of an Application with
+  `ServerSideDiff=true` on each refresh. Only a create, update or patch with
+  no subresource and a whole `dryRun=All` query segment counts. A delete
+  ignores its query when it has a body, and a subresource such as
+  `serviceaccounts/token` can still act, so neither is a dry run. Such
+  events carry `audit.dry_run`.
+- The routine list (`logs.auditFilter.routine` and, for this cluster,
+  `routineExtra` in `values-factory.yaml`) names requests of machine
+  identities that are dropped: leases, events, endpoints written by the
+  endpoint controllers, status subresources, access reviews made for
+  another identity, a kubelet's tokens, the pods and Jobs that
+  built-in controllers derive from a workload, and the records that Argo CD,
+  Cilium, Garage and the credential broker keep in their own objects.
+- Two Secret reads are on that list: a kubelet's reads for its own pods,
+  which the node authorizer limits, and Argo CD's dry runs of the Secrets
+  it manages. Every other Secret read is exported, including the polls of
+  `factory-broker` and `garage-init`: their Roles can read more Secrets than
+  the ones they poll.
+- No entry may match a change to a Secret or an RBAC object.
+  `collector_optin_test.py` checks that, and runs the collector on one
+  audit line for each rule.
+- A read of an RBAC object by a machine identity is dropped. A change to
+  one is always exported.
+
+Each exported event has `audit.keep` (the reason in the diagram),
+`audit.user`, `audit.verb`, `audit.resource`, `audit.namespace`,
+`audit.subresource`, `audit.response_code`, `audit.path` (no query string)
+and `audit.stage`, plus `audit.dry_run` on a dry run. To see what the export holds, filter on
+`audit.keep exists` and group by `audit.keep`, `audit.user` and
+`audit.resource`. If one group grows, add a routine entry for it, with its
+count, in `values-factory.yaml`.
+
+The node audit policy could drop the same requests before they are written.
+That also keeps more days of the log on the node. It needs a new policy file
+and a k3s restart on each server (`nodes/install-node.sh`), so the filter is
+in the collector.
+
 ## Metrics view
 
 `resources/prometheus.yml` names every target, and a new one needs three
@@ -1461,7 +1817,8 @@ to the edge Gateway and inherits its default-deny SecurityPolicy. See the
 [gateway policy](platform/edge/chart/templates/security-policy.yaml)
 and [group authorization rule](platform/edge/chart/templates/_oidc.tpl).
 
-Prometheus evaluates `resources/rules.yml` and sends firing alerts to one
+Prometheus evaluates the rule files in `platform/prometheus/resources/rules/`
+and sends firing alerts to one
 Alertmanager (`resources/alertmanager.yaml`), which forwards them to alert-relay. The relay queries Prometheus for a graph
 and posts it to the homelab Discord channel. Select a firing alert’s title
 to inspect the same query in Grafana Explore. AlertRelayDown goes directly
@@ -1526,31 +1883,9 @@ curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2
   -d '[{"labels":{"alertname":"AlertPathTest"},"annotations":{"summary":"Test relay availability (minimum 1 replica)","graph":"up{job=\"prometheus\"}","threshold":"1","action":"Verify the attached graph.","runbook":"https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#alertrelaydown"}}]'
 ```
 
-| Alert | Fires when |
-| --- | --- |
-| `NodeDiskFilling` | A node's root filesystem is more than 72% full by `df` for 10 min (warning). The disk-pressure taint was observed at about 80%, image garbage collection starts at 85% and the kubelet evicts pods at 90%. It stays on for 15 min after usage drops. While `NodeDiskCritical` or `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
-| `NodeDiskCritical` | A node's root filesystem is more than 78% full by `df` for 5 min (critical). It stays on for 15 min after usage drops. While `NodeDiskPressure` fires on the same node, it sends no repeat and no resolved message |
-| `NodeDiskPressure` | A node has the `DiskPressure` condition or the `node.kubernetes.io/disk-pressure` taint for 2 min (critical). No new pod starts there |
-| `PodsUnschedulable` | At least one pod has been unschedulable (the state of a `FailedScheduling` event) for 20 min |
-| `CNPGBackupRetentionExceeded` | Oldest recoverable point exceeds 3 days for kagent-pg or 16 days for factory-db or authentik-pg for 1 hour |
-| `ArgoCDAppStuck` | For 1 h, an Argo CD Application's sync is Running or Terminating, or it Failed and the app is not `Synced`, or its health is `Degraded` or `Missing` (warning). OutOfSync after a Succeeded sync is drift and does not fire. The message names the sync and health status and the last operation phase |
-| `ArgoCDAppMetricsMissing` | Prometheus has no Argo CD Application status series from kube-state-metrics for 15 min (warning), so `ArgoCDAppStuck` cannot fire |
-| `KagentSuspendTimedOut` | A `SuspendActor` call passed the controller's 120-second deadline. There is one alert for each controller pod, so one incident sends one message. The summary gives the count since the controller started. The alert ends an hour after the last timeout and sends nothing then |
-| `FactoryItsaplanOutage` | A connector dispatch phase has been failing on itsaplan for 10 min. A failure shorter than 10 min sends nothing. The runbook page lists the checks: connector and itsaplan API logs, the coordinator key counter ([HOME-385 procedure](../factory/deploy/notify.md#home-385-rollout-verification)) and the connector outbox. |
-| `FactoryCodexQuotaLow` | A Codex grant has used 90% or more of a quota window for 5 min |
-| `FactoryCodexQuotaExhausted` | A Codex grant is out of quota for 5 min. Coder and review turns fail until a person resets the plan or changes the account. The message gives, for each window the grant has used up, its reset time or that it has none; when no window reads 100%, every window's reset. It and `FactoryCodexQuotaLow` repeat every 120 h, not every 12 h. It suppresses `FactoryCodexQuotaLow` for the same grant |
-| `FactoryCodexGrantNotReady` | A Codex grant is in a state other than `ready` (`login_required`, `refresh_blocked`, `error` or `missing`) for 10 min, also across a move between those states. The message names the current state |
-| `FactoryCodexQuotaReadingStale` | The broker's newest Codex quota reading is more than 2 h old, or there is no reading at all, for 15 min, so the quota alerts could not fire |
-| `FactoryWorkerWaitNotHolding` | The connector's send wait recorded a `timeout` or `unknown` in the last 15 min: a send went with no free worker, or with no fresh capacity row. A pool at zero can then fail the send with "no worker has room". Check the reaper and the pool's HPA ([verify steps](../factory/ARCHITECTURE.md#worker-pool-autoscaling)). It stays on for 15 min more, so bursts with short gaps are one alert |
-| `SemgrepSyncFailed` | The newest Semgrep to INTSEC sync Job in its namespace has failed. A run of failed Jobs is one alert; it ends 45 min after the last failed Job |
-| `EgressScanDetectorFailing` | The egress scanner detector had a call with no verdict (timeout, budget, oversize, error or panic) in the last 5 min (warning). With enforce mode and failure mode deny, each one denied a request. See the [scanner alerts](platform/substrate/egress-scan/README.md#alerts) |
-| `EgressScanBlockSpike` | The scanner found 5 or more credential block findings for one route in the last 5 min (warning). It counts in observe mode too |
-| `EgressScanScrapeDown` | Fewer than 2 egress scanner pods (the chart replica count) answer the scrape for 5 min (warning) |
-| `AlertRelayDown` | No ready relay replica for 5 min |
-| `FactoryHealthUnhealthy` | The public `health.json` reports a `status` other than `healthy` for 5 min. The message names each down component |
-| `FactoryHealthStale` | The newest `health.json` that Prometheus read has a `generatedAt` more than 10 min old, or Prometheus read none in 15 min, for 2 min |
-| `FactoryEgressIPChanged` | The egress IP that Cloudflare sees differs from an address of the last hour. It fires at the first scrape of the new address, names both addresses and clears 1 h later |
-| `CloudflareCredentialRefused` | Cloudflare refuses a factory API token with HTTP 401 or 403 for 5 min. The message names the token and the current egress IP. The R2 keys are not tested |
+Each rule group has its own files in
+[`platform/prometheus/resources/rules/`](platform/prometheus/resources/rules/README.md).
+`<group>.md` there lists the alerts of the group and when each one fires.
 
 #### CNPGBackupRetentionExceeded
 
@@ -1584,7 +1919,33 @@ kube-state-metrics logs for its custom resource config, and check its
 ClusterRole still lists and watches `applications.argoproj.io` and
 `customresourcedefinitions`.
 
+#### PrometheusMemoryNearLimit
+
+Prometheus evaluates every alert, so an out-of-memory kill stops them all
+until the pod restarts and replays its WAL. The limit is 4Gi
+(`platform/prometheus/resources/prometheus.yaml`). The working set idles
+near 1,070 MiB and reached 1,530 MiB on 2026-12-02 during wide range
+queries (HOME-1196). The WAL replay at a start needs the most: the Go heap
+in use peaked at 2,430 MiB that day. The alert reads the limit from
+kube-state-metrics, so it follows the manifest.
+
+1. Read the working set and its trend: the alert's graph, or
+   `kubectl -n prometheus top pod prometheus-0 --containers`.
+2. A step up that started with a query is a wide range query: a session's
+   proxied read or a Grafana Explore query over days. Stop it. The working
+   set falls within minutes.
+3. A slow rise with no query is series growth: `prometheus_tsdb_head_series`
+   rises too. Find the job that grew with
+   `topk(10, sum by (job) (scrape_samples_scraped))`, and drop the new
+   series in its `metric_relabel_configs`.
+4. If the load is expected, raise the limit and the request in
+   `prometheus.yaml`, and state the new measurements in its comment.
+
 #### Writing an alert
+
+Add a new alert as a new rule group in its own files. The
+[rule file layout](platform/prometheus/resources/rules/README.md#add-an-alert)
+gives the steps.
 
 Write a `summary` that gives the observed value and the threshold, with units.
 Give the responder one concrete next step in `action` and link the relevant
@@ -1610,6 +1971,13 @@ after a newer sync Job replaces the failed one, unless that Job also fails.
 
 Inspect the alert-relay Deployment and pod events in the prometheus namespace.
 Restore one ready replica and post the test alert above to verify delivery.
+
+#### ReviewerGitHubQuotaLow
+
+Check the installation and resource in the alert. For core quota, compare changed and
+unchanged reads in `factory_reviewer_github_conditional_reads_total`. For GraphQL,
+inspect the open PR backlog and merge queue. Space reviewer polls further apart
+if usage continues to fall before the hourly reset.
 
 #### FactoryCodexQuotaLow, FactoryCodexQuotaExhausted
 
@@ -1851,6 +2219,29 @@ kubectl get events -A --field-selector reason=FailedScheduling --sort-by=.lastTi
 kubectl get nodes -o custom-columns='NODE:.metadata.name,TAINTS:.spec.taints[*].key'
 ```
 
+#### AteFilesystemFilling and AteFilesystemCritical
+
+`/var/lib/ate` is a loop-mounted ext4 image (`/var/lib/factory-ate.ext4`)
+that `nodes/cap-ate.sh` makes. `AteFilesystemFilling` fires above 85%.
+`AteFilesystemCritical` fires above 95% for 10 min. On 2026-12-03 one node
+stayed at 97-100% for about 12 h. Actor suspends then crashed, and about 120
+sessions refused every send (`KagentSessionsWedged`).
+
+On the node in the alert:
+
+1. Read the usage and the room on the root filesystem:
+   `df -h /var/lib/ate /`.
+2. Find the largest directories: `du -xsh /var/lib/ate/* | sort -h`.
+   `snapshots/` and `actors/` are usually the largest. Do not remove files
+   there by hand: live sessions restore from them.
+3. Grow the image online as root:
+   `ATE_IMAGE_GIB=<n> bash projects/home-cluster/nodes/cap-ate.sh`.
+   Choose `<n>` larger than the current size. The grow must leave more than
+   10% of the root filesystem free, or the script stops with no change. The
+   mount stays in place. A later run of the script keeps the larger image.
+4. Check `df -h /var/lib/ate` again. Then check for wedged sessions
+   (`KagentSessionsWedged`, below).
+
 #### KagentSuspendTimedOut
 
 When a suspend exceeds the controller's two-minute deadline, the Actor can
@@ -1879,13 +2270,14 @@ FIRST=$(claims); sleep 150
 SESSIONS=$(comm -12 <(echo "$FIRST") <(claims) | cut -d' ' -f1 | sort -u)
 KUBECONFIG=~/.kube/factory.yaml kubectl -n kagent port-forward svc/kagent-controller 18083:8083 &
 for SESSION in $SESSIONS; do
-  # 2. Its worker pod: homelab-codex-* for a coder, homelab-reviewer-* for a reviewer.
+  # 2. Its worker pod: homelab-codex-* or factory-agents-* for a coder (HOME-1388),
+  #    homelab-reviewer-* for a reviewer.
   POD=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n ate-system exec postgres-0 -c postgres -- \
     psql -U postgres -d atepg -At -c "select substring(encode(proto, 'escape')
-      from 'homelab-[a-z]+-[0-9a-f]{8,10}-[a-z0-9]{5}') from substrate.actors where name = 'session-$SESSION'")
+      from '(?:homelab|factory)-[a-z]+-[0-9a-f]{8,10}-[a-z0-9]{5}') from substrate.actors where name = 'session-$SESSION'")
   # The worker namespace and the session's creator, who reverts it.
   case "$POD" in
-    homelab-codex-*) NS=factory-r-homelab SA=factory-connector ;;
+    homelab-codex-*|factory-agents-*) NS=factory-r-homelab SA=factory-connector ;;
     homelab-reviewer-*) NS=factory-r-homelab-review SA=factory-reviewer ;;
     *) echo "$SESSION: no worker pod found"; continue ;;
   esac
@@ -1908,6 +2300,20 @@ kill %1
 Run it again until step 1 finds no session. Revert before the connector
 sends to the session again. A connector recovery hold left by a send to the
 crashed session needs `connector recovery confirm-fenced`.
+
+`KagentSessionsWedged` fires when quiescence claims stay for more than
+15 min. The summary gives the count. It uses the same claims as step 1
+(`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
+when the Substrate API server counts a failed suspend. Neither depends on the
+120-second deadline, so they also catch a suspend that crashed. The
+ate-api-server log then shows `workflow failed at step CallAteletSuspend:
+actor ... crashed`, often because `/var/lib/ate` is full
+(`AteFilesystemCritical`). Free space first, or new suspends fail again.
+
+A crashed suspend leaves no SUSPENDING Actor. `RevertSession` alone clears
+its claim, with no worker pod delete: run only step 4 for each session from
+step 1. Delete the worker pod (steps 2 and 3) only for an Actor that stays
+SUSPENDING.
 
 ### Measure recovery after a busy coder pod disappears
 

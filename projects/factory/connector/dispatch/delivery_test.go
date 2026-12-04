@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 // branch, reviews, check runs and statuses per commit, and a merge queue that
 // takes a PR only at its expected head.
 type fakeGitHub struct {
+	probeEnqueue    bool
 	mergedListing   []github.PullRequest
 	listedMergeTime time.Time
 	scanRevert      func(time.Time, time.Time, func(int) error) (*time.Time, error)
@@ -514,6 +516,8 @@ func (g *fakeGitHub) Statuses(_ context.Context, _, sha string) ([]github.Status
 	return append([]github.Status(nil), g.statuses[sha]...), nil
 }
 
+var errProbeEnqueue = errors.New("observed enqueue at expected head")
+
 func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -525,6 +529,9 @@ func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head strin
 		g.sync(p)
 		if p.pr.HeadSHA != head {
 			return "", errors.New("github: graphql UNPROCESSABLE: head changed")
+		}
+		if g.probeEnqueue {
+			return "", errProbeEnqueue
 		}
 		g.enqueues = append(g.enqueues, head)
 		p.queue = "QUEUED"
@@ -811,6 +818,38 @@ func TestStoppedCreateAppearsAfterTimeout(t *testing.T) {
 		t.Fatalf("late PR state %s, comment %q", v.gh.byNumber(1).pr.State, v.gh.stopComment)
 	}
 	checkPending(false)
+}
+
+// TestRefusedSendMetric: an open run's attempt whose every call kagent
+// refused shows its first call time; a closed run shows nothing.
+func TestRefusedSendMetric(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	refused := func() float64 {
+		t.Helper()
+		if err := v.e.RefreshDispatchMetrics(v.ctx, v.snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return testutil.ToFloat64(v.snapshot.OldestRefusedSend)
+	}
+	if got := refused(); got != 0 {
+		t.Fatalf("oldest refused send = %v with an accepted send, want 0", got)
+	}
+	first := time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC)
+	if _, err := v.st.DB.Exec(`UPDATE delivery_attempt SET state = 'sending', execution_possible = false,
+		issues = 3, first_sent_at = $1, task_id = NULL WHERE run_id = 1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(); got != float64(first.Unix()) {
+		t.Fatalf("oldest refused send = %v, want %v", got, float64(first.Unix()))
+	}
+	if _, err := v.st.DB.Exec(`UPDATE run SET state = 'closed' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(); got != 0 {
+		t.Fatalf("oldest refused send = %v for a closed run, want 0", got)
+	}
 }
 
 func TestUnresolvedPRCreateMetrics(t *testing.T) {
@@ -1789,10 +1828,13 @@ func TestUnknownMergeabilityWaits(t *testing.T) {
 			if len(v.rounds()) != 0 || len(v.gh.Enqueues()) != 0 || len(v.events()) != 0 {
 				t.Fatal("unknown mergeability acted")
 			}
+			// No webhook says when mergeability is known: the PR is polled
+			// again 15 s later, well before the review poll interval.
 			v.gh.conflict(1)
-			v.poll()
+			v.clk.Advance(16 * time.Second)
+			v.tick(v.e)
 			if len(v.rounds()) != 1 {
-				t.Fatal("known conflict did not start a round on the next poll")
+				t.Fatal("known conflict did not start a round 16 s later")
 			}
 		})
 	}
@@ -2670,6 +2712,82 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	}
 	if w := v.work(101); w.State != store.WorkReview {
 		t.Fatalf("work item = %s, want review", w.State)
+	}
+}
+
+// TestIdleRoundRetriesOnceInANewSession covers the 2026-12-03 push-guard
+// incident: a round that pushed nothing repeats once in a new session,
+// without a round from the budget, and an idle retry parks the PR.
+func TestIdleRoundRetriesOnceInANewSession(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	session := v.work(101).SessionID
+	v.gh.green("sha-1")
+	v.poll()
+	if idle := v.idleComments(); len(idle) != 0 {
+		t.Fatalf("idle-round comments = %q, want a retry first", idle)
+	}
+	if n := len(v.rounds()); n != 2 {
+		t.Fatalf("rounds = %d, want the first round and its retry", n)
+	}
+	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkActive {
+		t.Fatalf("work item = %+v, want one review round and an active retry", w)
+	}
+	sends := v.kg.Sends()
+	last := sends[len(sends)-1]
+	if last.msg.ContextID == session {
+		t.Fatalf("the retry went to the idle round's session %s", session)
+	}
+	text := last.msg.Parts[0].Text
+	for _, want := range []string{"Retry:", "git ls-remote origin refs/heads/factory/HL-7", "Fix it."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("retry prompt lacks %q: %s", want, text)
+		}
+	}
+	var said bool
+	for _, c := range v.its.Comments() {
+		said = said || strings.Contains(c.body, "repeats that round once in a new kagent session")
+	}
+	if !said {
+		t.Fatal("the retry was not reported on the issue")
+	}
+
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	v.poll()
+	idle := v.idleComments()
+	if len(idle) != 1 || !strings.Contains(idle[0], "Review round 1 of 2 for HL-7") {
+		t.Fatalf("idle-round comments = %q, want one after the idle retry", idle)
+	}
+	if n := len(v.rounds()); n != 2 {
+		t.Fatalf("rounds = %d, want no second retry on the same head", n)
+	}
+	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkReview {
+		t.Fatalf("work item = %+v, want it parked in review", w)
+	}
+}
+
+// An activation follow-up can correctly push nothing, so its idle round
+// parks without a retry.
+func TestIdleRoundOfAnActivationFollowupIsNotRetried(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	if _, err := v.st.DB.Exec(`INSERT INTO activation_followup (work_item_id, issue_id, issue_key) VALUES ($1, 101, 'HL-7')`,
+		v.work(101).ID); err != nil {
+		t.Fatal(err)
+	}
+	v.gh.green("sha-1")
+	v.poll()
+	v.poll()
+	if idle := v.idleComments(); len(idle) != 1 {
+		t.Fatalf("idle-round comments = %q, want one", idle)
+	}
+	if n := len(v.rounds()); n != 1 {
+		t.Fatalf("rounds = %d, want no retry", n)
 	}
 }
 
@@ -4356,30 +4474,34 @@ func TestIssueReviewQueueMatchesCurrentRepositoryAndHead(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
 	binding := v.cfg.Bindings[0]
+	var complete atomic.Bool
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/review-queue" {
 			t.Errorf("queue path = %q", r.URL.Path)
 		}
 		repo := binding.Owner + "/" + binding.Repo
-		fmt.Fprintf(w, `{"observedAt":"2026-11-21T01:00:00Z","complete":true,
+		fmt.Fprintf(w, `{"observedAt":"2026-11-21T01:00:00Z","complete":%t,
 			"active":[{"repository":%q,"pullRequest":1,"head":"old-head"}],
 			"waiting":[
 				{"repository":"other/repo","pullRequest":1,"head":"sha-1","position":1},
 				{"repository":%q,"pullRequest":2,"head":"sha-1","position":2},
 				{"repository":%q,"pullRequest":1,"head":"sha-1","position":3,"priority":"urgent"}
-			]}`, repo, repo, repo)
+			]}`, complete.Load(), repo, repo, repo)
 	}))
 	defer source.Close()
-	got, err := v.e.IssueReviewQueue(v.ctx, 101, source.URL, source.Client())
-	if err != nil || got == nil || got.Phase != "queued" || got.Position != 3 || got.Head != "sha-1" {
-		t.Fatalf("issue review = %+v, %v", got, err)
-	}
 	if unrelated, err := v.e.IssueReviewQueue(v.ctx, 999, source.URL, source.Client()); err != nil || unrelated != nil {
 		t.Fatalf("unrelated issue review = %+v, %v", unrelated, err)
 	}
-	queue, err := v.e.ProjectReviews(v.ctx, binding.ItsaplanProject, source.URL, source.Client())
-	if err != nil || len(queue.Items) != 1 || queue.Items[0].IssueID != 101 || queue.Items[0].Position != 3 || queue.Items[0].Priority != "urgent" || queue.Items[0].Reason == "" {
-		t.Fatalf("project queue = %+v, %v", queue, err)
+	for _, wantPosition := range []int{0, 3, 0, 3} {
+		complete.Store(wantPosition != 0)
+		got, err := v.e.IssueReviewQueue(v.ctx, 101, source.URL, source.Client())
+		if err != nil || got == nil || got.Phase != "queued" || got.Position != wantPosition || got.Head != "sha-1" {
+			t.Fatalf("issue review = %+v, %v", got, err)
+		}
+		queue, err := v.e.ProjectReviews(v.ctx, binding.ItsaplanProject, source.URL, source.Client())
+		if err != nil || len(queue.Items) != 1 || queue.Items[0].Phase != "queued" || queue.Items[0].IssueID != 101 || queue.Items[0].Position != wantPosition || queue.Items[0].Priority != "urgent" || queue.Items[0].Reason == "" {
+			t.Fatalf("project queue = %+v, %v", queue, err)
+		}
 	}
 
 	v.gh.push("factory/HL-7", "sha-2", "fix(test): update head")
@@ -4568,6 +4690,8 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 	v.delivered()
 	head := capRounds(v, 1)
 	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "medium")
+	v.poll()
 	v.gh.reviewerState(head, true, "high")
 	v.poll()
 
@@ -4607,6 +4731,8 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 
 	head = capRounds(v, 10)
 	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "medium")
+	v.poll()
 	v.gh.reviewerState(head, true, "high")
 	v.poll()
 	if w := v.work(101); w.State != store.WorkStopped || w.Recuts != 1 || w.RecutPR != 2 || !w.RecutClosed {
@@ -4614,6 +4740,23 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 	}
 	if prs := v.gh.PRs(); prs[1].pr.State != "closed" {
 		t.Fatalf("PR past the re-cut bound = %s", prs[1].pr.State)
+	}
+	for _, key := range []string{fmt.Sprintf("comment/round/%d/1", w.ID), fmt.Sprintf("comment/round-limit/%d", w.ID)} {
+		var exists bool
+		if err := v.st.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM outbox WHERE dedupe_key = $1)`, key).Scan(&exists); err != nil || !exists {
+			t.Fatalf("legacy outbox key %s: exists=%v err=%v", key, exists, err)
+		}
+	}
+	for _, want := range []string{"started review round 1 of 2 for HL-7 on PR #2", "bound of 2 review rounds on PR #2"} {
+		count := 0
+		for _, c := range v.its.Comments() {
+			if strings.Contains(c.body, want) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("got %d comments containing %q, want one", count, want)
+		}
 	}
 	var stopped bool
 	for _, c := range v.its.Comments() {

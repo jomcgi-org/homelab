@@ -12,8 +12,9 @@ from pathlib import Path
 
 import yaml
 
-_MANDOLINE = "usr/local/bin/mandoline"
+_MANDOLINE = "usr/local/libexec/mandoline-bin"
 _RUNNER = "usr/local/bin/factory-mandoline"
+_WRAPPER = "usr/local/bin/mandoline"
 
 
 def _blob(layout: Path, digest: str) -> Path:
@@ -35,18 +36,23 @@ def _layers(layout: Path) -> list[str]:
     return [layer["digest"] for layer in _manifest(layout)["layers"]]
 
 
-def test_image_keeps_the_pinned_harness_and_adds_two_analysis_layers() -> None:
+def _member(layer: tarfile.TarFile, name: str) -> tarfile.TarInfo:
+    return next(m for m in layer.getmembers() if m.name.removeprefix("./") == name)
+
+
+def test_image_keeps_the_pinned_harness_and_adds_three_analysis_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    assert len(image) == len(base) + 2
+    # The real binary, factory-mandoline and the wrapper.
+    assert len(image) == len(base) + 3
 
 
 def test_image_runs_the_pinned_mandoline() -> None:
     layout = Path(os.environ["IMAGE_LAYOUT"])
-    last = _blob(layout, _layers(layout)[-2])
+    last = _blob(layout, _layers(layout)[-3])
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(last) as layer:
-        member = layer.getmember(_MANDOLINE)
+        member = _member(layer, _MANDOLINE)
         assert member.isfile() and member.mode & 0o111
         layer.extract(member, tmp, filter="data")
         binary = Path(tmp) / _MANDOLINE
@@ -54,16 +60,14 @@ def test_image_runs_the_pinned_mandoline() -> None:
         out = subprocess.run(
             [str(binary), "--version"], capture_output=True, text=True, check=True
         ).stdout
-    assert re.match(r"mandoline 0\.25\.0 ", out), out
+    assert re.match(r"mandoline 0\.27\.1 ", out), out
 
 
 def test_image_runs_the_factory_mandoline_command() -> None:
     layout = Path(os.environ["IMAGE_LAYOUT"])
-    runner_layer = _blob(layout, _layers(layout)[-1])
+    runner_layer = _blob(layout, _layers(layout)[-2])
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(runner_layer) as layer:
-        member = next(
-            m for m in layer.getmembers() if m.name.removeprefix("./") == _RUNNER
-        )
+        member = _member(layer, _RUNNER)
         assert member.isfile() and member.mode & 0o111
         layer.extract(member, tmp, filter="data")
         out = subprocess.run(
@@ -75,6 +79,32 @@ def test_image_runs_the_factory_mandoline_command() -> None:
     assert "-commit string" in out
     assert "-base string" in out
     assert "<diff|callers>" in out
+
+
+def test_image_installs_the_read_write_wrapper(tmp_path: Path) -> None:
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        tarfile.open(_blob(layout, _layers(layout)[-1])) as layer,
+    ):
+        (member,) = [m for m in layer.getmembers() if not m.isdir()]
+        assert member.name.removeprefix("./") == _WRAPPER
+        assert member.isfile() and member.mode & 0o111
+        layer.extract(member, tmp, filter="data")
+        telemetry = tmp_path / "t.jsonl"
+        # The real binary is not in this temporary root, so the coder's
+        # edit gets past the wrapper and fails to start.
+        done = subprocess.run(
+            [str(Path(tmp) / _WRAPPER), "edit-file", "a.go"],
+            capture_output=True,
+            text=True,
+            env={"MANDOLINE_TELEMETRY_PATH": str(telemetry)},
+        )
+    assert done.returncode == 127, done.stderr
+    assert "/usr/local/libexec/mandoline-bin" in done.stderr
+    record = json.loads(telemetry.read_text())
+    assert (record["actor_role"], record["mode"]) == ("coder", "rw")
+    assert record["mandoline_version"] == "0.27.1"
 
 
 def test_base_digest_matches_the_deployed_codex_harness() -> None:

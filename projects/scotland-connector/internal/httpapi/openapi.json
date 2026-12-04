@@ -321,13 +321,13 @@
           {
             "name": "at",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "date-time",
               "maxLength": 40
             },
-            "description": "Requested instant with timezone. Only NOAA's forecast_at instant is supported; there is no fixed 90-minute validity interval."
+            "description": "Defaults to the snapshot forecast_at. Only NOAA's forecast_at instant is supported; there is no fixed 90-minute validity interval."
           }
         ],
         "responses": {
@@ -591,7 +591,7 @@
           "site_id": { "type": "string" },
           "site_lat": { "type": "number" },
           "site_lon": { "type": "number" },
-          "distance_km": { "type": "number", "maximum": 1 },
+          "distance_km": { "type": "number", "minimum": 0 },
           "evidence": {
             "type": "object",
             "required": ["noaa", "weather", "terrain", "darkness"],
@@ -884,6 +884,7 @@
               }
             }
           },
+          "winter_note": { "$ref": "#/components/schemas/WinterNote" },
           "road_note": { "$ref": "#/components/schemas/RoadNote" },
           "walk_id": {
             "type": "string",
@@ -1522,6 +1523,15 @@
           "location": {
             "type": "string"
           }
+        }
+      },
+      "WinterNote": {
+        "type": "object",
+        "description": "From 1 December through 30 April, walk starts within our approximate area boxes carry a link to the regional SAIS avalanche forecast. The link has no effect on the verdict.",
+        "required": ["area", "url"],
+        "properties": {
+          "area": { "type": "string" },
+          "url": { "type": "string", "format": "uri" }
         }
       },
       "RoadNote": {

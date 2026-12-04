@@ -96,7 +96,7 @@ the writer fence. A stop that commits first prevents the send (HOME-151).
 
 ## Planner proposals (staged off)
 
-An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md). The runtime is off until the connector config has a `planner` block.
+An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md) and sees work items that stall under the round caps. A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). The runtime is off until the connector config has a `planner` block.
 
 **Why.** Joe chose delegated fixes for the three pilots
 ([decision](https://github.com/jomcgi-org/homelab/issues/7935#issuecomment-6891325789),
@@ -220,8 +220,8 @@ sequenceDiagram
     C->>G: Poll current head for checks and review
 ```
 
-**Review.** Poll each owned PR every `reviewPoll` (120 s in the homelab
-deploy; no public webhook): GraphQL for the PR, reviews and threads, and
+**Review.** Poll each owned PR when a webhook fact names it (at most every
+15 s) and every `reviewPoll` (10 min in homelab) for missed deliveries: GraphQL for the PR, reviews and threads, and
 conditional REST reads (a 304 is free) of the head's check runs and statuses.
 Delivery and status share the installation cooldown, per REST and GraphQL
 limit, and honor `Retry-After`. Each GitHub response is logged with its
@@ -249,9 +249,9 @@ mention-run: itsaplan v1.10.0 starts no run for an agent's comment.
 The round is a connector run (negative id, message IDs
 `factory-review/<n>/<decision>`) that dispatch sends like any other
 continuation in the mapped session, with no lease, transcript or result in
-itsaplan; its record lives in the connector database and on the issue. A
-round holds a slot of its agent key's concurrency and waits for one. A
-failed round returns the work item to review.
+itsaplan; its record lives in the connector database and on the issue. A round
+waits for a slot of its agent key's concurrency. A failed round returns the
+work item to review. An [idle round](idle-rounds.md) repeats once.
 
 ## Conflicts and size limits
 
@@ -576,8 +576,8 @@ for its issue. Before deleting a session its work item still records, the
 connector clears it from the work item, as operator recovery does. A run that
 resumes the work item then opens a new session with the issue brief.
 
-**Why.** Each session keeps a Substrate snapshot (about 340 MB, two
-Garage copies) until it is deleted, and kagent's idle TTL is 7 days. On
+**Why.** Each session keeps a Substrate snapshot (about 340 MB, one
+Garage copy) until it is deleted, and kagent's idle TTL is 7 days. On
 2026-11-16, 26 of 47 sessions were for done, stopped or replaced work
 (HOME-136). On 2026-12-02, sessions of work items waiting in review held
 40 GiB and filled a node to 86%. Joe chose an hour for both cases

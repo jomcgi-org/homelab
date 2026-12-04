@@ -37,6 +37,7 @@ configMapGenerator:
       - dashboards/cnpg.json
       - dashboards/factory-delivery.json
       - dashboards/factory-agents.json
+      - dashboards/scotland-connector.json
       - dashboards/mandoline.json
       - dashboards/egress-scanning.json
       - dashboards/hindsight.json

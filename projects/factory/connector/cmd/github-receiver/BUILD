@@ -5,7 +5,10 @@ go_library(
     srcs = ["main.go"],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/cmd/github-receiver",
     visibility = ["//visibility:private"],
-    deps = ["@com_github_lib_pq//:pq"],
+    deps = [
+        "@com_github_lib_pq//:pq",
+        "@org_golang_x_sync//semaphore",
+    ],
 )
 
 go_binary(

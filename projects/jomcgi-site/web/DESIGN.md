@@ -92,33 +92,43 @@ State in the PR how the change meets each one that applies.
    own name is the last breadcrumb item.
 10. **One left edge.** Headings, rows, sentences and cards start on the same
     edge. A row's hover band reaches past the edge; the text does not move.
-11. **Smooth on every change.** A change of page cross-fades in under
-    200 ms and lands at its scroll position; hover marks fade in 120 ms;
-    nothing on the page jumps while data loads. A reader who asks for less
-    motion gets each change at once.
+11. **Smooth on every change.** A change of page takes under 200 ms and
+    lands at its scroll position: the old page fades out before the new one
+    fades in, so two pages of text never show at once, and the parts both
+    pages share stay still. Hover marks fade in 120 ms; nothing on the page
+    jumps while data loads. A reader who asks for less motion gets each
+    change at once.
+12. **One grid, and no column without a job.** The parts of a page share
+    column edges: halves on the Factory overview, and two thirds beside one
+    third on a page a reader reads through. A column that stays in view
+    holds what the reader needs there, such as the way back and a jump to
+    each part. One thing has one home: a chart or a picture is not repeated
+    on a second page.
 
 ## Hand-built pieces
 
 Requirement 1 asks for a reason for each piece that is not an Astryx
 component. These stay, for these reasons (HOME-965):
 
-| Piece                                               | Reason                                                                                                                                                               |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pull-request glyph in `LinkRow`                     | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.                                                 |
-| Issue history rail (`ol.timeline`)                  | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`.                                               |
-| Factory floor squares                               | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                                                                    |
-| Tool-call folds in a turn (`details.tool`)          | Each fold holds raw tool input and output as preformatted text; a native `details` keeps it out of the page until opened, with no script.                            |
-| State mark (`Status` in `factory/Pages.tsx`)        | Shape tells the states apart without colour: solid, outline and faded squares. Astryx `StatusDot` has no outline form, and `Badge` is for exceptions, not every row. |
-| Arrow glyph (`Arrow`)                               | Astryx icons have no plain left or right arrow. The glyph follows the text colour.                                                                                   |
-| Issue rows (`IssueRows`, `a.record`)                | A row can hold a second link, to its project. Astryx `ListItem` forbids interactive content inside an interactive row.                                               |
-| Project rows (`.chapter`)                           | Each row lays out a title, state, progress bar and arrow in one grid. Astryx `ClickableCard` is the next candidate.                                                  |
-| Previous and next issue (`Neighbours`, `nav.pager`) | Astryx `Pagination` numbers pages; it cannot name the neighbouring issues.                                                                                           |
-| Floor key links (`.floor-key`)                      | Each link holds a state mark and a count with one target; a press filters the floor to that state.                                                                   |
-| Session turn index (`ol.turns`)                     | Jump links to turns on the same page. Astryx `Pagination` pages through results and cannot target an anchor.                                                         |
-| Transcript turns (`TranscriptTurn`)                 | A turn shows an agent's report, its tool calls and its diff in a reading column. Astryx `ChatMessage` is a two-sided chat bubble layout.                             |
-| Notices (`.notice`, `.withheld`, `NotAvailable`)    | One status line inside a list, a turn or a section. Astryx `Banner` is a page-level message.                                                                         |
-| Site header menus (`details` in `Shell.tsx`)        | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
-| Page moves (`factory/moves.ts`)                     | ← and → follow the pager, Esc follows the trail up, and a sideways swipe follows the pager. Astryx has no page-level shortcuts; key caps use Astryx `Kbd`.           |
+| Piece                                            | Reason                                                                                                                                                               |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pull-request glyph in `LinkRow`                  | Astryx has no pull-request icon. The glyph is an SVG component passed to Astryx `Icon`, as the Astryx icon docs say.                                                 |
+| Issue history rail (`ol.timeline`)               | Astryx has no timeline. The rail is CSS on a list; each row's content uses Astryx `Collapsible`, `Heading` and `Link`.                                               |
+| Factory floor squares                            | Astryx has no calendar or heat-map grid. Each square opens an Astryx `HoverCard`.                                                                                    |
+| Tool-call folds in a turn (`details.tool`)       | Each fold holds raw tool input and output as preformatted text; a native `details` keeps it out of the page until opened, with no script.                            |
+| State mark (`Status` in `factory/parts.tsx`)     | Shape tells the states apart without colour: solid, outline and faded squares. Astryx `StatusDot` has no outline form, and `Badge` is for exceptions, not every row. |
+| Arrow glyph (`Arrow`)                            | Astryx icons have no plain left or right arrow. The glyph follows the text colour.                                                                                   |
+| Issue rows (`Rows`, `a.record`)                  | A row can hold a second link, to its project. Astryx `ListItem` forbids interactive content inside an interactive row.                                               |
+| Project rows (`.chapter`)                        | Each row lays out a title, state, progress bar and arrow in one grid. Astryx `ClickableCard` is the next candidate.                                                  |
+| Where the reader is (`Context`, `div.context`)   | The way back to the list, the place in it and the neighbours by name. Astryx `Pagination` numbers pages; it cannot name the neighbouring issues.                     |
+| Floor key links (`.floor-key`)                   | Each link holds a state mark and a count with one target; a press filters the floor to that state.                                                                   |
+| Session turn index (`ol.turns`)                  | Jump links to turns on the same page. Astryx `Pagination` pages through results and cannot target an anchor.                                                         |
+| Transcript turns (`TranscriptTurn`)              | A turn shows an agent's report, its tool calls and its diff in a reading column. Astryx `ChatMessage` is a two-sided chat bubble layout.                             |
+| Notices (`.notice`, `.withheld`, `NotAvailable`) | One status line inside a list, a turn or a section. Astryx `Banner` is a page-level message.                                                                         |
+| Overview figures (`dl.figures`)                  | A value above the words for its measure, three across. Astryx `MetadataList` sets a label beside a value at text size.                                               |
+| Review findings (`ul.finding-list`)              | Each finding holds a severity, a title, prose and the reviewer's reference. Astryx `List` rows hold one line of content.                                             |
+| Site header menus (`details` in `Shell.tsx`)     | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
+| Page moves (`factory/moves.ts`)                  | ← and → follow the pager, Esc follows the trail up, and a sideways swipe follows the pager. Astryx has no page-level shortcuts; key caps use Astryx `Kbd`.           |
 
 ## Rules
 

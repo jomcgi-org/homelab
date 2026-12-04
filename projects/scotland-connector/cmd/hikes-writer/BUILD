@@ -14,6 +14,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//projects/scotland-connector/internal/astro",
+        "//projects/scotland-connector/internal/camping",
         "//projects/scotland-connector/internal/r2",
         "//projects/scotland-connector/internal/summits",
         "//projects/scotland-connector/internal/walks",

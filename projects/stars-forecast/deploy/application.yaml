@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: stars-forecast
-    targetRevision: 0.64.37
+    targetRevision: 0.73.11
     helm:
       releaseName: stars-forecast
   destination:
@@ -32,6 +32,8 @@ spec:
   syncPolicy:
     managedNamespaceMetadata:
       labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
         pod-security.kubernetes.io/warn: restricted
         pod-security.kubernetes.io/audit: restricted
     automated:

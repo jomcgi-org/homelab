@@ -11,6 +11,7 @@ go_library(
         "deferred.go",
         "delivery.go",
         "delivery_metrics.go",
+        "github_facts.go",
         "human_gate.go",
         "notify.go",
         "planner.go",
@@ -18,12 +19,15 @@ go_library(
         "pooldemand.go",
         "provenance.go",
         "recovery.go",
+        "reliability_evidence.go",
         "renovate.go",
         "sessions.go",
+        "stalled_delivery.go",
         "status.go",
         "store.go",
         "transcript.go",
         "usage.go",
+        "withheld.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/store",
     visibility = ["//visibility:public"],
@@ -43,14 +47,17 @@ go_test(
     srcs = [
         "deferred_test.go",
         "delivery_metrics_test.go",
+        "github_facts_test.go",
         "planner_test.go",
         "poolcapacity_test.go",
         "pooldemand_test.go",
         "provenance_test.go",
         "recovery_test.go",
+        "reliability_evidence_test.go",
         "renovate_test.go",
         "reviewer_provenance_test.go",
         "rounds_test.go",
+        "stalled_delivery_test.go",
         "status_test.go",
         "store_test.go",
         "storyboard_messages_test.go",
@@ -75,4 +82,15 @@ go_test(
         "//projects/factory/connector/planner",
         "//projects/factory/connector/provenance",
     ],
+)
+
+# The package sources, for the spec drift check: ../specs/tla-manifest.toml
+# anchors symbols here, and //bazel/tla:drift.py reads their callees.
+filegroup(
+    name = "tla_anchored_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//projects/factory/connector/specs:__pkg__"],
 )

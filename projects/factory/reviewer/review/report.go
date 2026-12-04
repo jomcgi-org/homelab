@@ -129,6 +129,11 @@ type Finding struct {
 	// the re-report rule, so an unclear answer cannot lower a not_met to a
 	// severity a note can justify.
 	Verdict string `json:"-"`
+	// Advisory marks a criterion finding the service rendered low on a docs,
+	// test or spike head (goalFindings, HOME-1127); the agent cannot set it.
+	// Reported again after it blocked an earlier head, it stays low: the
+	// head's class decides, not the earlier severity.
+	Advisory bool `json:"-"`
 }
 
 // Previous is the agent's account of a previous round's blocking finding.
@@ -633,7 +638,8 @@ const MaxLow = 5
 // justified high or a "decision:" medium without such a comment, a
 // justification without a note) still blocks. A previous
 // finding reported again keeps the higher of its two severities unless it
-// is marked fixed or withdrawn. A previous human-gate finding that is not
+// is marked fixed or withdrawn, or the service renders it as an advisory
+// criterion finding of a docs, test or spike head (HOME-1127). A previous human-gate finding that is not
 // fixed or withdrawn is a human-gate finding of this head too: only a
 // person's approval of this head clears it.
 func Assess(r *Report, prior []Finding) Assessment {
@@ -717,7 +723,7 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 	current := map[string]bool{}
 	low := 0
 	for _, f := range r.Findings {
-		if p, was := priorByID[f.ID]; was && f.Verdict != goalLive && f.Verdict != goalOwned && !cleared(f.ID) && rank(p.Severity) < rank(f.Severity) {
+		if p, was := priorByID[f.ID]; was && f.Verdict != goalLive && f.Verdict != goalOwned && !f.Advisory && !cleared(f.ID) && rank(p.Severity) < rank(f.Severity) {
 			reason[f.ID] = fmt.Sprintf("reported again as %s; it keeps its earlier severity", f.Severity)
 			f.Severity = p.Severity
 		}
@@ -1228,6 +1234,9 @@ type State struct {
 	// Trace records the review's root span while its check is in progress.
 	// A worker that reattaches to the check after a restart continues it.
 	Trace *TraceState `json:"trace,omitempty"`
+	// Fidelity is the observe-mode record of weakened TLA+ model checks
+	// (fidelity_observe.go). Nothing reads it to decide a verdict.
+	Fidelity *FidelityObservation `json:"fidelity,omitempty"`
 }
 
 // TraceState is a review root span that a later process can continue.
@@ -1726,6 +1735,11 @@ func encodeState(st State) string {
 		return statePrefix + base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(b.String()))) + stateSuffix
 	}
 	out := enc(st)
+	if len(out) > maxState && st.Fidelity != nil {
+		// The observe-mode record goes first, so it never costs a finding.
+		st.Fidelity = nil
+		out = enc(st)
+	}
 	if len(out) > maxState && len(st.OptionalIDs) > 0 {
 		st.OptionalIDs = nil
 		out = enc(st)

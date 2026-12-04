@@ -11,9 +11,9 @@ config has a `planner` block (HOME-40).
 flowchart TD
   C["itsaplan cron run<br/>prompt: factory-planner-schedule:NAME"] --> A{"admit_planner_run"}
   A -->|refused| R["Result: Not admitted<br/>no session"]
-  A -->|admitted| S["fresh kagent session<br/>one send, message ID recorded first"]
+  A -->|admitted| S["fresh kagent session on the schedule's Agent<br/>one send, message ID recorded first"]
   S --> T["final message → planner_run"]
-  T --> P["Parse, tracker dedupe,<br/>reserve_planner_proposal"]
+  T --> P["Parse, repro gate (reproGate),<br/>tracker dedupe, reserve_planner_proposal"]
   P --> F["one issue per tick<br/>from schedule title + evidence block"]
   F --> O["outcome sync: Done = reproducible<br/>Canceled or failed fix = rejected"]
   O --> B["cooldown and breaker"]
@@ -23,14 +23,20 @@ flowchart TD
   planner run is active, one session at a time. The itsaplan prompt only names
   the schedule. The model never reads it. A run with an issue, an unknown
   schedule, a disabled schedule or one with no prompt is refused.
+- **Agent.** A schedule with `agent: <name>` runs its session on that entry
+  of the connector's `planner.agents` map (`kagentNamespace`,
+  `kagentAgent`). A schedule with no `agent` runs on the planner Agent. The
+  config is refused when a schedule names an agent that the map lacks. All
+  schedules share the itsaplan agent, the one session slot and `runTimeout`.
 - **Admission.** `admit_planner_run` runs before any model call. It refuses a
   run during a schedule's minimum interval, while another run is active, or
   while its low-yield score is four. A refused run gets a successful result
   that says it was not admitted. The claim, the admission and the run's
   itsaplan ID commit in one transaction. A redelivered claim finds its row and
   starts nothing (invariant HOME-40-1).
-- **Inputs.** A schedule with `inputs: [delivery-metrics]` gets connector
-  data after its reviewed prompt, in one quoted `<untrusted-evidence>` block.
+- **Inputs.** A schedule with `inputs` gets connector data after its
+  reviewed prompt, in one quoted `<untrusted-evidence>` block. The inputs are
+  `delivery-metrics` and `reliability-evidence`.
   The connector builds the input once per run from its own database, keeps
   it in `planner_run.input_snapshot` and sends the same data on a retry.
   `delivery-metrics` (`store/delivery_metrics.go`) compares `last_7d` with
@@ -40,7 +46,36 @@ flowchart TD
   issue key and PR number. The snapshot is at most 12 KiB, beside the 16 KiB
   prompt bound. A value with no data is null or listed in `unavailable`. The
   issue creation time is in itsaplan, so the window starts at the first coder
-  claim. Review counts match the public storyboard. Inputs and triage
+  claim. Review counts match the public storyboard.
+  `reliability-evidence` (`store/reliability_evidence.go`) holds the last 7
+  days for the [Fable job](fable.md): alert names with a ticket, stopped work
+  items and failed attempts, open work older than 24 hours, work items
+  stalled now under their round caps (an idle round or refused sends for more
+  than an hour, as in the triage `Delivery` list), and the open
+  `invariant:` and `incomplete:` issues of the scheduled TLA+ check from the
+  triage index. `conform` and `stpa_logic_hazards` read `unavailable`: no
+  source exists. It is at most 12 KiB too. It holds issue keys, counts,
+  times and fixed class names. A stop reason becomes a class. No
+  description, comment or alert label reaches the agent. Two names from
+  outside do: an alert name of at most 100 letters, digits and underscores,
+  and the `<spec>:<Name>` of a check issue's title, at most 120 characters
+  of path and identifier characters. A name outside its pattern becomes
+  `unparseable`. Inputs and triage `actions` cannot be combined.
+- **Repro gate.** A schedule with `reproGate: true` accepts a proposal only
+  with a `verdict`. The connector sets the title prefix and the first
+  instructions from the verdict, before the schedule's own:
+
+  | `verdict` | Accepted when | Title prefix | Yield |
+  | --- | --- | --- | --- |
+  | `CONFIRMED_BUG` | `repro.test` is one Bazel test label and `repro.commit` is 40 hex characters | `Confirmed bug:` | yes |
+  | `FALSE_POSITIVE_OR_INTENT` | it has no `repro` | `Model-assumption fix:` | no |
+  | `MODEL_ONLY` | it has no `repro` | `Test seam:` | no |
+
+  The connector rejects a proposal with a missing or unknown verdict and
+  counts it in the run's `dropped` total. A confirmed bug's instructions are
+  fixed text: the fix PR must contain the failing test. The test label and
+  the commit are model text, so they stay in the quoted evidence block
+  (`Repro`). The verdict is kept in `planner_proposal.verdict`. `reproGate` and
   `actions` cannot be combined.
 - **Caps.** `reserve_planner_proposal` drops a proposal over the caps. A
   schedule without caps shares 4 a day, 6 a week and 2 delegated a day with
@@ -67,7 +102,11 @@ flowchart TD
   counts the proposal as deduplicated. Postgres covers open and cooled-down
   proposals.
 - **Outcomes.** The connector reads a few filed issues per tick. Done calls
-  `mark_planner_reproducible` and closes the proposal. A Canceled, archived or
+  `mark_planner_reproducible` and closes the proposal. For a proposal with a
+  verdict, only `CONFIRMED_BUG` makes that call: a Done issue of another
+  verdict closes and leaves the low-yield score. A schedule that lands only
+  proofs and model fixes therefore stops after four runs, until an operator
+  resets its breaker. A Canceled, archived or
   deleted issue, or a delegated issue whose latest coder run failed, closes it
   as rejected. Either closing starts the fingerprint's cooldown, so a failed fix
   is not delegated again inside it.

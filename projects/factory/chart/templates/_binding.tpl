@@ -11,6 +11,11 @@
 {{- $worker := printf "%s-worker" $agent }}
 {{- $toolchain := eq ($r.toolchain | default "") "homelab" }}
 {{- $guard := and .coder $r.guardedPush }}
+{{- /* The Workers AI item and policy (HOME-926) render for the homelab coding
+binding, and for each binding whose agent lists `workers-ai` in
+agents.<agent>.egress (HOME-1458). A binding has its namespace alone
+(validate.yaml), so they render once in a namespace. */}}
+{{- $workersAI := or (and .coder (eq $ns "factory-r-homelab")) (has "workers-ai" $a.egress) }}
 {{- $mandoline := regexMatch "^ghcr[.]io/jomcgi/homelab/projects/factory/(harness/(codex|claude)|reviewer/harness)@" ($r.harnessImage | default "") }}
 {{- if and .coder $mandoline (not $guard) }}
 {{- fail "Mandoline coding images require guardedPush" }}
@@ -33,6 +38,10 @@ BuildBuddy; otherwise ciLog adds nothing. */}}
 {{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled ($.Values.observe.buildbuddy | default dict).enabled (include "factory.discordToolAtespaces" $ | fromJsonArray) }}
 {{- if and .coder $r.ciLog $observed }}
 {{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" (list "ci_log")) }}
+{{- end }}
+{{- /* factory_sql for every coder, reviewer and planner binding (HOME-1163, templates/_factory_sql.tpl). */}}
+{{- with include "factory.factorySQLServer" $ }}
+{{- $servers = append $servers (fromJson .) }}
 {{- end }}
 {{- $names := dict }}
 ---
@@ -70,7 +79,7 @@ automountServiceAccountToken: false
 {{- $reader := ternary "factory-binding-secret-reader" "substrate-credential-provider" $cutover }}
 {{- if $cutover }}
 {{- $secrets := list }}
-{{- if and .coder (eq $ns "factory-r-homelab") }}{{- $secrets = append $secrets "factory-workers-ai" }}{{- end }}
+{{- if $workersAI }}{{- $secrets = append $secrets "factory-workers-ai" }}{{- end }}
 {{- if has "github-git" $a.egress }}{{- $secrets = append $secrets "github-git" }}{{- end }}
 {{- range $server := $servers }}
 {{- if eq $server.secret "hindsight-mcp" }}{{ fail "the legacy hindsight-mcp credential is unavailable to this binding" }}{{ end }}
@@ -133,6 +142,10 @@ spec:
         name: {{ $.Values.workers.sandboxConfig }}
   template:
     serviceAccountName: {{ $worker }}
+    {{- with include "factory.agentNodeAffinity" $ }}
+    nodeAffinity:
+      {{- . | nindent 6 }}
+    {{- end }}
     resources:
       {{- toYaml $a.worker.resources | nindent 6 }}
 {{- include "factory.workerPoolAutoscaler" (dict "root" $ "agent" $a "key" $r.agent "binding" $r.name "namespace" $ns "pool" $agent) }}
@@ -217,47 +230,8 @@ spec:
           name: github-git
           key: basic
 {{- end }}
-{{- if and .coder (eq $ns "factory-r-homelab") }}
----
-# The Workers AI token for Clef and Clairic calls (HOME-926). The label lets
-# Substrate's credential provider inject its `api-token` field at the egress
-# gateway; no pod mounts the Secret. The item is in the vault that holds the
-# image pull secret.
-apiVersion: onepassword.com/v1
-kind: OnePasswordItem
-metadata:
-  name: factory-workers-ai
-  namespace: {{ $ns }}
-  labels:
-    {{- include "factory.labels" $ | nindent 4 }}
-    substrate.ate.dev/injectable: "true"
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-spec:
-  itemPath: {{ printf "%s/factory-workers-ai" (dir $.Values.imagePullSecret.itemPath) | quote }}
----
-# No Agent references this policy: an actor gets the route only when a later
-# change adds `workers-ai` to its egressPolicyRefs. The gateway refuses every
-# request to this origin except a POST to a Clef or Clairic run path
-# (projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml).
-apiVersion: api.kagent.dev/v1alpha3
-kind: EgressPolicy
-metadata:
-  name: workers-ai
-  namespace: {{ $ns }}
-  labels:
-    {{- include "factory.labels" $ | nindent 4 }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "2"
-spec:
-  destinations:
-    - origin: https://api.cloudflare.com
-      authentication:
-        header: Authorization
-        prefix: "Bearer "
-        secretKeyRef:
-          name: factory-workers-ai
-          key: api-token
+{{- if $workersAI }}
+{{ include "factory.workersAIEgress" (dict "root" $ "namespace" $ns "granted" (has "workers-ai" $a.egress)) }}
 {{- end }}
 {{- if $toolchain }}
 ---
@@ -461,4 +435,61 @@ spec:
               protocol: TCP
 {{- end }}
 
+{{- end }}
+
+{{/*
+The Workers AI token item and its EgressPolicy for one namespace (HOME-926).
+Takes root, namespace and granted: true when an Agent in the namespace
+references the policy. The caller grants Substrate's credential provider the
+read of Secret factory-workers-ai.
+*/}}
+{{- define "factory.workersAIEgress" -}}
+{{- $ := .root }}
+---
+# The Workers AI token for Clef and Clairic calls (HOME-926). The label lets
+# Substrate's credential provider inject its `api-token` field at the egress
+# gateway; no pod mounts the Secret. The item is in the vault that holds the
+# image pull secret.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-workers-ai
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+    substrate.ate.dev/injectable: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ printf "%s/factory-workers-ai" (dir $.Values.imagePullSecret.itemPath) | quote }}
+---
+{{- if .granted }}
+# Only an Agent in this namespace that lists `workers-ai` in its
+# egressPolicyRefs has the route (HOME-1458). The gateway refuses every
+# request to this origin except a POST to a Clef or Clairic run path
+# (projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml).
+{{- else }}
+# No Agent references this policy: an actor gets the route only when a later
+# change adds `workers-ai` to its egressPolicyRefs. The gateway refuses every
+# request to this origin except a POST to a Clef or Clairic run path
+# (projects/home-cluster/platform/substrate/resources/atenet-egress-config.yaml).
+{{- end }}
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: workers-ai
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  destinations:
+    - origin: https://api.cloudflare.com
+      authentication:
+        header: Authorization
+        prefix: "Bearer "
+        secretKeyRef:
+          name: factory-workers-ai
+          key: api-token
 {{- end }}

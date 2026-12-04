@@ -16,6 +16,20 @@
 # month beside the hub's 4M. The collector has no hard log rate cap: dedup
 # (below) absorbs repeats, and a noisy component needs its own fix or an
 # exclusion. Halve an interval only after checking Honeycomb's usage view.
+#
+# API audit events (logs.audit) were outside that plan: 3,049,067 in the 24 h
+# to 2026-12-02 22:00Z, the busiest day so far, and 8.3M since 2026-11-28.
+# logs.auditFilter keeps the security-relevant part (HOME-1195). Of that
+# day's events it keeps about 61,000: 33,500 Secret reads, 14,500 changes,
+# 8,400 requests of the admin certificate and 4,400 exec, portforward and
+# proxy requests. Two more kinds are kept that the old export could not
+# count, because it had no response code and no query string: refused
+# requests, and Argo CD's real applies among its 318,000 patches (the rest
+# are ServerSideDiff dry runs, which are dropped). The factory Application
+# has 390 resources and changed 83 times that day, so the applies are at
+# most 32,000. Expect 65,000 to 95,000 audit events on such a day and about
+# half on a mean day (1.7M unfiltered): about 1M a month. To check, count
+# events with audit.keep in factory-k8s-logs, grouped by audit.keep.
 
 # The hub's ingest key (vault k8s-homelab, fields honeycomb-key-secret and
 # honeycomb-key-id). It writes to the homelab environment.
@@ -71,6 +85,26 @@ sampling:
 logs:
   discordTurns: true
   audit: true
+  # This cluster's routine requests, beside the chart's list (values.yaml).
+  # Each count is that entry's events in 24 h on 2026-12-02 (HOME-1195).
+  auditFilter:
+    routineExtra:
+      # Argo CD writes sync and health status into its own Applications,
+      # which have no status subresource: 22,097.
+      - '^system:serviceaccount:argocd:argocd-application-controller (update|patch) applications$'
+      # Argo CD dry-runs each Secret of a ServerSideDiff Application on
+      # every refresh: about 14,000. Its get, list and watch of Secrets and
+      # its real applies stay exported.
+      - '^system:serviceaccount:argocd:argocd-application-controller patch secrets dry-run$'
+      # Cilium's record of each pod and identity: 27,941. Network policies
+      # are other resources, and their changes stay exported.
+      - '^system:serviceaccount:kube-system:cilium(-operator)? \S+ (ciliumendpoints|ciliumidentities|ciliumnodes)$'
+      # Garage publishes each node's address for its peers: 4,318.
+      - '^system:serviceaccount:garage:garage update garagenodes$'
+      # The credential broker writes its quota readings to a ConfigMap:
+      # 8,336. Its Secret reads stay exported: its Role can read more than
+      # its grant Secret (14,017 a day with garage-init's polls).
+      - '^system:serviceaccount:factory:factory-broker update configmaps$'
   enabled: true
   # 198Mi median and 238Mi peak per agent over 14-16 Nov, near the old 256Mi
   # limit. Requested at the 99th percentile plus 10%; the limit is 1.5 times
@@ -98,6 +132,14 @@ logs:
     - hindsight-discord
     - factory-r-homelab
     - factory-r-homelab-review
+    - factory-r-homelab-planner
+    - factory-discord-operator
+    - discord-explorer
+    - discord-unsafe
+    - factory-intsec
+    - factory-fable
+    - substrate-gvisor-fork
+    - substrate-microvm-spike
     - factory-discord-agent
     - factory-discord
     - discord-1501965852042330302

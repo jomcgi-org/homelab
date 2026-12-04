@@ -10,22 +10,19 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(["cloudflare_exporter.py"])
 
-# The alert rules' unit tests: promtool evaluates rules.yml against the
-# series in rules_test.yml (1 min rule grid) and rules_30s_test.yml (the
-# production 30 s grid). pr-checks runs it when any of its inputs changes
-# (bazel/tools/ci/affected-targets.sh).
+# The alert rules' unit tests. rules/ has one rule file for each group, with
+# its promtool tests beside it: <group>_test.yml (1 min rule grid) and, for
+# some, <group>_30s_test.yml (the production 30 s grid). The globs take a new
+# file with no edit here. pr-checks runs the test when any of its inputs
+# changes (bazel/tools/ci/affected-targets.sh).
 sh_test(
     name = "rules_test",
     srcs = ["rules_test.sh"],
     args = [
         "$(rootpath @promtool_3_15_1_linux_amd64//:binary)",
-        "$(rootpath rules_test.yml)",
-        "$(rootpath rules_30s_test.yml)",
+        package_name() + "/rules",
     ],
-    data = [
-        "rules.yml",
-        "rules_30s_test.yml",
-        "rules_test.yml",
+    data = glob(["rules/*.yml"]) + [
         "@promtool_3_15_1_linux_amd64//:binary",
     ],
 )
@@ -85,11 +82,9 @@ filegroup(
         [
             "*.yaml",
             "*.yml",
+            "rules/*.yml",
         ],
-        exclude = [
-            "rules_30s_test.yml",
-            "rules_test.yml",
-        ],
+        exclude = ["rules/*_test.yml"],
     ) + [
         "ate_exporter.py",
         "cloudflare_exporter.py",
@@ -100,7 +95,10 @@ filegroup(
 
 exports_files(
     ["network-policy.yaml"],
-    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
+    visibility = [
+        "//projects/factory/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
+    ],
 )
 
 # The image audit renders this directory with kustomize

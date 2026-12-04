@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
 	"gopkg.in/yaml.v3"
@@ -148,9 +149,10 @@ type Intervals struct {
 	ForceDelete   Duration `yaml:"forceDelete"`
 }
 
-// MinDispatchWindow covers the 90 s coder send timeout (kagent.CoderSendTimeout),
-// kagent's two-minute dispatch reservation and 30 s of clock skew.
-const MinDispatchWindow = 240 * time.Second
+// MinDispatchWindow covers the coder send deadline (kagent.CoderSendTimeout
+// after sent_at), kagent's two-minute dispatch reservation and 30 s of clock
+// skew (specs/README.md, assumption T1).
+const MinDispatchWindow = kagent.CoderSendTimeout + 2*time.Minute + 30*time.Second
 
 // Coordinator is the itsaplan agent that reads runs and comments.
 type Coordinator struct {
@@ -177,6 +179,17 @@ type Planner struct {
 	KagentNamespace string   `yaml:"kagentNamespace"`
 	KagentAgent     string   `yaml:"kagentAgent"`
 	RunTimeout      Duration `yaml:"runTimeout"`
+	// Agents names more kagent Agents. A planner schedule selects one with
+	// its `agent` field and otherwise runs on the Agent above. Each lives in
+	// its own namespace too. The itsaplan agent and the one planner slot
+	// stay shared.
+	Agents map[string]PlannerAgent `yaml:"agents"`
+}
+
+// PlannerAgent is one kagent Agent a planner schedule can select.
+type PlannerAgent struct {
+	KagentNamespace string `yaml:"kagentNamespace"`
+	KagentAgent     string `yaml:"kagentAgent"`
 }
 
 // DefaultPlannerRunTimeout bounds one planner session.
@@ -209,7 +222,11 @@ type Binding struct {
 	// MaxRecuts bounds re-cuts of a PR whose review at the cap still has a
 	// critical or high finding (HOME-756, default 2). 0 stops delivery at
 	// the first such review instead.
-	MaxRecuts  *int   `yaml:"maxRecuts"`
+	MaxRecuts *int `yaml:"maxRecuts"`
+	// IdleRetry repeats once, in a new session and without a round from the
+	// budget, a round that closed with the PR still at its head (default
+	// true). false parks the PR after the first idle round.
+	IdleRetry  *bool  `yaml:"idleRetry"`
 	DoneColumn string `yaml:"doneColumn"`
 
 	// HOME routes human-gate issues to joe by default. Other projects opt in;
@@ -389,6 +406,9 @@ func Parse(b []byte) (*File, error) {
 	if f.Intervals.TaskLease == 0 {
 		f.Intervals.TaskLease = Duration(5 * time.Minute)
 	}
+	if f.Intervals.TaskLease < f.Intervals.DispatchWindow {
+		return nil, fmt.Errorf("config: taskLease must be at least dispatchWindow (%s)", time.Duration(f.Intervals.DispatchWindow))
+	}
 	if f.Intervals.ProgressLease == 0 {
 		f.Intervals.ProgressLease = Duration(20 * time.Minute)
 	}
@@ -443,6 +463,18 @@ func Parse(b []byte) (*File, error) {
 		}
 		if time.Duration(p.RunTimeout) < time.Minute {
 			return nil, fmt.Errorf("config: planner runTimeout must be at least one minute")
+		}
+		for name, a := range p.Agents {
+			if !planner.ValidAgentName(name) || a.KagentNamespace == "" || a.KagentAgent == "" {
+				return nil, fmt.Errorf("config: planner agent %q needs a lower-case name, kagentNamespace and kagentAgent", name)
+			}
+		}
+		// Without the planner block no schedule runs, so its agent is not
+		// checked: the chart renders a schedule with the runtime off.
+		for _, s := range f.PlannerSchedules {
+			if _, ok := p.Agents[s.Agent]; s.Agent != "" && !ok {
+				return nil, fmt.Errorf("config: planner schedule %q names unknown agent %q", s.Name, s.Agent)
+			}
 		}
 	}
 	drain := map[string]bool{}
@@ -508,6 +540,10 @@ func Parse(b []byte) (*File, error) {
 		}
 		if *b.MaxRecuts < 0 {
 			return nil, fmt.Errorf("config: binding %s: maxRecuts must be non-negative", b.Name)
+		}
+		if b.IdleRetry == nil {
+			on := true
+			b.IdleRetry = &on
 		}
 		if b.MaxSplitRounds == nil {
 			one := 1

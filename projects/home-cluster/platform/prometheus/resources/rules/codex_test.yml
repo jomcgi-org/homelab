@@ -1,0 +1,237 @@
+# promtool unit tests for codex.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - codex.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A grant at 85% then 95%: the low-quota warning fires after 5 min at 95%.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_grant_quota_used_percent{grant="codex-primary", provider="codex", window="primary"}'
+        values: "85x10 95x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FactoryCodexQuotaLow
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryCodexQuotaLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              grant: codex-primary
+              window: primary
+            exp_annotations:
+              action: "Schedule a quota reset for this grant."
+              graph: "factory_broker_grant_quota_used_percent{grant=\"codex-primary\",window=\"primary\"}"
+              threshold: "90"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaLow"
+              summary: "Codex grant codex-primary has used 95% of its primary window (threshold 90%)"
+              description: 'Coder and review turns stop at 100%. Plan a reset or another account. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  # An exhausted grant pages after 5 min with the reset time of the window it
+  # used up, not a later reset of another window; before that it is quiet.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_grant_quota_exhausted{grant="codex-primary"}'
+        values: "0x10 1x20"
+      - series: 'factory_broker_quota_resets_at_seconds{provider="codex", window="primary"}'
+        values: "1795565640x30"
+      - series: 'factory_broker_quota_resets_at_seconds{provider="codex", window="secondary"}'
+        values: "1796000000x30"
+      - series: 'factory_broker_grant_quota_used_percent{grant="codex-primary", provider="codex", window="primary"}'
+        values: "100x30"
+      - series: 'factory_broker_grant_quota_used_percent{grant="codex-primary", provider="codex", window="secondary"}'
+        values: "40x30"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FactoryCodexQuotaExhausted
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryCodexQuotaExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              grant: codex-primary
+            exp_annotations:
+              action: "Reset the exhausted grant."
+              graph: "factory_broker_grant_quota_exhausted{grant=\"codex-primary\"}"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted"
+              summary: "Codex grant codex-primary is out of quota (exhausted flag 1 of 1)"
+              description: 'Coder turns fail until then. The primary window resets at 2026-11-25 00:14:00 +0000 UTC. Runbook: projects/home-cluster/README.md, "Alerts". Codex login: https://factory.jomcgi.dev/admin/codex/'
+
+  # A grant that needs a login pages after 10 min; ready is quiet.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_codex_grant_state{grant="codex-primary", state="ready"}'
+        values: "1x10 0x20"
+      - series: 'factory_broker_codex_grant_state{grant="codex-primary", state="login_required"}'
+        values: "0x10 1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: FactoryCodexGrantNotReady
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: FactoryCodexGrantNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              grant: codex-primary
+            exp_annotations:
+              action: "Repeat device login for this grant."
+              graph: "factory_broker_codex_grant_state{grant=\"codex-primary\",state!=\"ready\"}"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexGrantNotReady"
+              summary: "Codex grant codex-primary is login_required (non-ready flag 1 of 1)"
+              description: 'The broker cannot relay Codex turns with this grant. Runbook: projects/home-cluster/README.md, "Alerts". Codex login: https://factory.jomcgi.dev/admin/codex/'
+
+  # A grant that moves from login_required to error at 17 min stays not
+  # ready: the alert fires 10 min after the first state, naming the current.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_codex_grant_state{grant="codex-primary", state="ready"}'
+        values: "1x10 0x21"
+      - series: 'factory_broker_codex_grant_state{grant="codex-primary", state="login_required"}'
+        values: "0x10 1x5 0x15"
+      - series: 'factory_broker_codex_grant_state{grant="codex-primary", state="error"}'
+        values: "0x16 1x15"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryCodexGrantNotReady
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: FactoryCodexGrantNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              grant: codex-primary
+            exp_annotations:
+              action: "Repeat device login for this grant."
+              graph: "factory_broker_codex_grant_state{grant=\"codex-primary\",state!=\"ready\"}"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexGrantNotReady"
+              summary: "Codex grant codex-primary is error (non-ready flag 1 of 1)"
+              description: 'The broker cannot relay Codex turns with this grant. Runbook: projects/home-cluster/README.md, "Alerts". Codex login: https://factory.jomcgi.dev/admin/codex/'
+
+  # A grant refused with no window at 100% names every window's reset.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_grant_quota_exhausted{grant="codex-primary"}'
+        values: "1x10"
+      - series: 'factory_broker_quota_resets_at_seconds{provider="codex", window="primary"}'
+        values: "1795565640x10"
+      - series: 'factory_broker_grant_quota_used_percent{grant="codex-primary", provider="codex", window="primary"}'
+        values: "97x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FactoryCodexQuotaExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              grant: codex-primary
+            exp_annotations:
+              action: "Reset the exhausted grant."
+              graph: "factory_broker_grant_quota_exhausted{grant=\"codex-primary\"}"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted"
+              summary: "Codex grant codex-primary is out of quota (exhausted flag 1 of 1)"
+              description: 'Coder turns fail until then. The primary window resets at 2026-11-25 00:14:00 +0000 UTC. Runbook: projects/home-cluster/README.md, "Alerts". Codex login: https://factory.jomcgi.dev/admin/codex/'
+
+  # A full window without a reset time says so; it never borrows the reset
+  # of another window.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_grant_quota_exhausted{grant="codex-primary"}'
+        values: "1x10"
+      - series: 'factory_broker_grant_quota_used_percent{grant="codex-primary", provider="codex", window="primary"}'
+        values: "100x10"
+      - series: 'factory_broker_grant_quota_used_percent{grant="codex-primary", provider="codex", window="secondary"}'
+        values: "40x10"
+      - series: 'factory_broker_quota_resets_at_seconds{provider="codex", window="secondary"}'
+        values: "1796000000x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FactoryCodexQuotaExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              grant: codex-primary
+            exp_annotations:
+              action: "Reset the exhausted grant."
+              graph: "factory_broker_grant_quota_exhausted{grant=\"codex-primary\"}"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted"
+              summary: "Codex grant codex-primary is out of quota (exhausted flag 1 of 1)"
+              description: 'Coder turns fail until then. The primary window has no reset time. Runbook: projects/home-cluster/README.md, "Alerts". Codex login: https://factory.jomcgi.dev/admin/codex/'
+
+  # A reading that goes stale and then disappears keeps one alert: it fires
+  # 15 min after the reading turned stale, not 15 min after it disappeared.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_quota_observed_at_seconds{provider="codex"}'
+        values: "0x130"
+      - series: 'up{job="factory-broker"}'
+        values: "1x200"
+    alert_rule_test:
+      - eval_time: 145m
+        alertname: FactoryCodexQuotaReadingStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              provider: codex
+            exp_annotations:
+              action: "Check the broker quota refresh logs."
+              graph: "time() - max(factory_broker_quota_observed_at_seconds{provider=\"codex\"}) or vector(0)"
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale"
+              summary: "The broker has no Codex quota reading (maximum age 2h)"
+              description: 'The quota alerts cannot fire on an old reading. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  # No quota reading at all (a fresh broker whose usage reads fail) fires
+  # after 15 min.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-broker"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryCodexQuotaReadingStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryCodexQuotaReadingStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              provider: codex
+            exp_annotations:
+              action: "Check the broker quota refresh logs."
+              graph: "time() - max(factory_broker_quota_observed_at_seconds{provider=\"codex\"}) or vector(0)"
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale"
+              summary: "The broker has no Codex quota reading (maximum age 2h)"
+              description: 'The quota alerts cannot fire on an old reading. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  # A reading that stops at time 0 is stale after 2 h, and the alert fires
+  # 15 min later.
+  - interval: 1m
+    input_series:
+      - series: 'factory_broker_quota_observed_at_seconds{provider="codex"}'
+        values: "0x200"
+    alert_rule_test:
+      - eval_time: 130m
+        alertname: FactoryCodexQuotaReadingStale
+        exp_alerts: []
+      - eval_time: 140m
+        alertname: FactoryCodexQuotaReadingStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              provider: codex
+            exp_annotations:
+              action: "Check the broker quota refresh logs."
+              graph: "time() - max(factory_broker_quota_observed_at_seconds{provider=\"codex\"}) or vector(0)"
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale"
+              summary: "The broker has not read the Codex quota for 2h 20m 0s (maximum age 2h)"
+              description: 'The quota alerts cannot fire on an old reading. Runbook: projects/home-cluster/README.md, "Alerts".'

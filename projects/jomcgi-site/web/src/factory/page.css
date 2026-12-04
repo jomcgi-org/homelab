@@ -30,8 +30,7 @@
  * own mark shows where the reader is. */
 .factory #factory-content:focus,
 .factory #transcript:focus,
-.factory #transcript-end:focus,
-.factory .state-group:focus,
+.factory .timeline > li:focus,
 .factory .turn:focus {
   outline: none;
 }
@@ -85,6 +84,13 @@
 .factory .event-heading > span,
 .factory .floor-readout,
 .factory .pager-label,
+.factory .context,
+.factory .factory-bar-time,
+.factory .work-count,
+.factory .tab-count,
+.factory .timeline-note,
+.factory .finding-ref,
+.factory .figures dt,
 .factory caption,
 .factory thead th:not(:where([class*="astryx-"] *)) {
   font-size: 0.875rem;
@@ -98,6 +104,13 @@
 .factory .event-heading > span,
 .factory .floor-readout,
 .factory .pager-label,
+.factory .factory-bar-time,
+.factory .work-count,
+.factory .tab-count,
+.factory .timeline-note,
+.factory .finding-ref,
+.factory .context-place,
+.factory .figures dt,
 .factory caption {
   color: var(--color-text-secondary);
 }
@@ -139,34 +152,119 @@
   font-size: 0.875rem;
 }
 
+/* The factory's own bar: its three views and the time of the data. It
+ * stays at the top of the screen, so every view is one press away. */
+.factory .factory-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  background: var(--color-background-body);
+  border-bottom: 1px solid var(--color-border);
+  view-transition-name: factory-bar;
+}
+.factory .factory-bar-time {
+  margin: 0;
+  white-space: nowrap;
+}
+/* A jump lands below the bar. */
+.factory [id],
+.factory [data-select] {
+  scroll-margin-top: 4.5rem;
+}
+
 /* Page lead */
 .factory .lead {
-  margin-block: 1.5rem 3.5rem;
+  margin-block: 0 2.5rem;
 }
-.factory .trail + .lead {
+.factory .trail + .lead,
+.factory .context + .lead {
   margin-top: 0.5rem;
 }
 .factory .lead h1 {
-  margin-block: 0.25rem 1rem;
+  margin-block: 0.25rem 0.75rem;
 }
-.factory .record-lead {
-  margin-bottom: 2.5rem;
+/* A page that names a view: its title is the smallest title size. */
+.factory .page-lead {
+  margin-bottom: 1.5rem;
 }
-.factory .record-lead h1 {
-  font-size: clamp(1.625rem, 3.6vw, 2.25rem);
+.factory .page-lead h1 {
+  font-size: 2rem;
   letter-spacing: -0.03em;
   line-height: 1.15;
-  max-width: 30ch;
 }
-/* The story's title is its count, set large. */
+.factory .record-lead h1 {
+  font-size: clamp(1.625rem, 3vw, 2rem);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  max-width: 32ch;
+}
+/* The story: its words beside the floor on a wide screen, so the count,
+ * the way into the work and the picture of it share one screen. */
+.factory .story-lead {
+  display: grid;
+  /* The same two columns as the lists under it. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem 3.5rem;
+  margin-bottom: 2.5rem;
+}
+/* The figures rest on the line the floor's key ends on. */
+.factory .story-words {
+  display: flex;
+  flex-direction: column;
+}
+.factory .story-words .figures {
+  margin-top: auto;
+}
+/* The story's title is its count. */
 .factory .story-lead h1 {
-  margin: 0 0 1.25rem;
-  max-width: 14ch;
-  font-size: clamp(2.5rem, 8.5vw, 5.5rem);
+  margin: 0 0 1rem;
+  max-width: 11ch;
+  font-size: clamp(2.25rem, 4.4vw, 3rem);
   font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.05em;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
   text-wrap: balance;
+}
+.factory .story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  margin: 1.25rem 0 1.75rem;
+}
+/* Three figures: the value, and under it what it measures. */
+.factory .figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2.5rem;
+  margin: 1.75rem 0 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--color-border);
+}
+.factory .figures div {
+  display: flex;
+  flex-direction: column;
+  max-width: 11rem;
+}
+.factory .figures dd {
+  order: -1;
+}
+.factory .figures dt {
+  text-wrap: balance;
+}
+.factory .figures dd {
+  margin: 0;
+  max-width: none;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
 }
 /* The facts under a title: the state, then one sentence, at reading
  * size on one line with the state. */
@@ -182,6 +280,13 @@
   font-size: 1rem;
   color: var(--color-text-primary);
 }
+/* Where the issue stands, when its dates do not say. */
+.factory .standing {
+  margin: 0.5rem 0 0;
+}
+.factory .definition {
+  max-width: 42rem;
+}
 .factory .lead .progress {
   max-width: 32rem;
   margin-top: 1.25rem;
@@ -191,17 +296,36 @@
   white-space: pre-wrap;
 }
 /* A time inside a sentence takes the sentence's size. */
-.factory .narrative time {
+.factory :is(.narrative, .facts) time {
   font-size: inherit;
   color: inherit;
 }
-.factory .lead .narrative p:first-child {
-  font-size: 1.125rem;
-  line-height: 1.5;
+.factory .story-lead .narrative p {
+  margin: 0;
   color: var(--color-text-secondary);
 }
-.factory .story-lead .narrative {
-  margin-bottom: 2.5rem;
+/* Two short lists side by side: what is moving, and what just shipped. */
+.factory .story-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5rem 3.5rem;
+}
+.factory .list-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin: 0.5rem 0 0;
+}
+.factory .list-more a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.factory :is(.list-more, .fold-link, .context-back, .turn-latest) a > span,
+.factory a.turn-latest {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .factory .lead code {
@@ -213,7 +337,7 @@
 
 /* Sections */
 .factory #factory-content > section {
-  margin-block: 4rem;
+  margin-block: 3rem;
 }
 .factory .section-head,
 .factory .section-band {
@@ -280,6 +404,10 @@
   background: none;
   box-shadow: inset 0 0 0 2px var(--factory-stopped);
 }
+.factory .floor-key [data-state="unread"]::before {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--factory-stopped);
+}
 
 /* The floor: a square for each issue, marked as the states are above. */
 /* Columns fill top to bottom (Pages.tsx sets the row count), so the newest
@@ -287,13 +415,17 @@
 .factory .floor-grid {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(var(--floor-rows, 8), 22px);
-  grid-auto-columns: 22px;
-  gap: 3px;
+  /* The size a square aims for (parts.tsx reads it). The grid has no text. */
+  font-size: 14px;
+  grid-template-rows: repeat(var(--floor-rows, 16), auto);
+  /* Each square takes an equal share of the width. */
+  grid-auto-columns: calc(
+    (100% - (var(--floor-columns, 30) - 1) * 2px) / var(--floor-columns, 30)
+  );
+  gap: 2px;
 }
 .factory .floor-grid a[data-key] {
-  width: 22px;
-  height: 22px;
+  aspect-ratio: 1;
   border-radius: var(--radius-inner);
   background: var(--factory-review);
   transition: opacity 120ms ease-out;
@@ -372,9 +504,9 @@
 }
 .factory .floor-key {
   list-style: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 2rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0 1.5rem;
   margin: 0.5rem 0 0;
   padding: 0;
 }
@@ -404,8 +536,12 @@
   text-decoration: underline;
   text-decoration-color: var(--color-border-emphasized);
 }
-.factory section > .floor {
-  margin-block: 0 2rem;
+/* A touch has no pointer to name a square before it opens one: there the
+ * floor is a picture, and the counts under it are the way in. */
+@media (hover: none) {
+  .factory .floor-grid a[data-key] {
+    pointer-events: none;
+  }
 }
 
 /* Goals: a row for each. The whole row opens the goal. */
@@ -604,6 +740,14 @@
 .factory .records li:hover::before {
   background: var(--color-background-muted);
 }
+/* The row the reader last opened: a band and an ink rule. */
+.factory .records li[data-current]::before {
+  background: var(--color-background-muted);
+  box-shadow: inset 3px 0 0 var(--color-text-primary);
+}
+.factory .record-title[data-unread] {
+  color: var(--color-text-secondary);
+}
 .factory .record {
   flex: 1 1 22rem;
   display: grid;
@@ -636,6 +780,47 @@
 .factory .record-meta .state {
   min-width: 6.5rem;
 }
+/* The work browser: the search, the order and the states stay under the
+ * factory's bar while the list scrolls. */
+.factory .work-tools {
+  position: sticky;
+  top: 2.75rem;
+  z-index: 2;
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  background: var(--color-background-body);
+}
+.factory .work-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.factory .work-fields > :first-child {
+  flex: 1 1 16rem;
+}
+.factory .tab-count {
+  margin-left: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.factory .work-count {
+  margin: 1rem 0 0.5rem;
+}
+.factory .work-results .records {
+  border-top: 0;
+}
+.factory .load-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-block: 0 1.5rem;
+  white-space: normal;
+}
+.factory .load-notice p {
+  margin: 0;
+}
 /* A second link in a row stays above the row's own link. */
 .factory .record-parent {
   position: relative;
@@ -660,28 +845,21 @@
   margin: 0;
 }
 
-/* A goal page lists each state. A row repeats neither state nor goal. */
-.factory .state-group {
-  margin-top: 2.5rem;
-  scroll-margin-top: 1rem;
-}
-.factory .state-group .section-band {
-  margin-bottom: 0.6rem;
-}
-/* The list that the address names is underlined, as the current page is
- * in the site menu. */
-.factory .state-group[data-current] h3 {
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 0.35em;
-}
-
 /* An issue: the brief, then its whole history, in one column a reader
  * scrolls through. */
 .factory .record-body {
   display: grid;
   gap: 3rem;
   max-width: 46rem;
+}
+/* A long brief shows its start and fades; a button under it opens it. */
+.factory .brief[data-folded] {
+  max-height: 24rem;
+  overflow: hidden;
+  mask-image: linear-gradient(var(--color-text-primary) 65%, transparent);
+}
+.factory .timeline-note {
+  margin: 0 0 0.75rem;
 }
 .factory .record-body h2 {
   margin-bottom: 0.75rem;
@@ -715,6 +893,13 @@
 .factory .timeline > [data-kind="session"]::before {
   background: var(--color-background-body);
   box-shadow: inset 0 0 0 1.5px var(--color-border-emphasized);
+}
+/* The session the reader came back from: an ink mark on the rail. */
+.factory .timeline > [data-current]::before {
+  background: var(--color-text-primary);
+  box-shadow:
+    0 0 0 3px var(--color-background-body),
+    0 0 0 4.5px var(--color-text-primary);
 }
 .factory .timeline time {
   display: block;
@@ -791,26 +976,72 @@
   margin: 0.5rem 0 0;
   font-size: 0.875rem;
 }
-.factory .fold-link a {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
+/* The way to a session's own page sits beside its name, before its turns. */
+.factory .session-fold {
+  display: flex;
+  flex-direction: column;
 }
-/* A review's findings: agent-written plain text at reading size. Line
- * breaks inside a paragraph stay, and a long path wraps. */
-.factory .findings > p:not(.fold-link) {
+.factory .session-fold > .fold-link {
+  order: -1;
+  align-self: flex-end;
+  margin: 0 0 -2rem;
+  position: relative;
+  z-index: 1;
+  line-height: 2rem;
+}
+/* A review's findings: the count, then each finding under its severity. */
+.factory .findings-summary {
   margin: 0.5rem 0 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.factory .findings-section h4 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.factory .finding-list {
+  list-style: none;
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+}
+.factory .finding-list li {
   max-width: 68ch;
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--color-border-emphasized);
+}
+.factory .finding-list li[data-severity="high"] {
+  border-left-color: var(--color-text-primary);
+}
+.factory .event .finding-head {
+  margin: 0 0 0.25rem;
   font-size: 1rem;
   color: var(--color-text-primary);
-  white-space: pre-wrap;
+}
+.factory .severity {
+  margin-right: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+}
+.factory [data-severity="high"] .severity {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.factory .event .finding-ref {
+  margin: 0.25rem 0 0;
+}
+.factory .finding-ref code {
+  font: 0.875rem var(--font-family-code);
   overflow-wrap: anywhere;
 }
 
 /* A session page's turn index: one chip for each turn. */
 .factory .turns {
   list-style: none;
-  margin: 0.25rem 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
@@ -832,61 +1063,135 @@
   font-variant-numeric: tabular-nums;
   text-decoration: none;
 }
-.factory .turns a:hover {
+.factory .turns a:hover,
+.factory .turns a[aria-current] {
   background: var(--color-text-primary);
   color: var(--color-background-body);
 }
 .factory .turn-index {
-  margin-bottom: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
 }
 
-/* The issue before and the issue after. */
-.factory .pager {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
-  margin-top: 4rem;
+/* Where the reader is: the way back to the list, the place in it, and the
+ * issue before and after. On a narrow screen it is one row above the
+ * title. On a wide one it stays in view beside the page. */
+.factory .context {
+  margin-bottom: 1rem;
 }
-.factory .pager a {
+.factory .context .pager,
+.factory nav.context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.factory .context-back {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.75rem;
+  margin: 0;
+}
+.factory .context-back a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  font-weight: 600;
+}
+.factory .context-place {
+  font-variant-numeric: tabular-nums;
+}
+.factory .context-moves {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+.factory .context-moves a {
   display: block;
-  padding: 0.9rem 1.1rem;
+  padding: 0.5rem 0.75rem;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-container);
+  border-radius: var(--radius-element);
   text-decoration: none;
-}
-.factory .pager a {
   transition: border-color 120ms ease-out;
 }
-.factory .pager a:hover {
+.factory .context-moves a:hover {
   border-color: var(--color-border-emphasized);
-}
-.factory .pager [rel="next"] {
-  text-align: right;
 }
 .factory .pager-label {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  white-space: nowrap;
 }
-.factory .pager [rel="next"] .pager-label {
-  justify-content: flex-end;
-}
+/* The neighbour's title shows where there is room for it. */
 .factory .pager-title {
-  display: block;
+  display: none;
   margin-top: 0.15rem;
-  text-wrap: balance;
+  font-size: 0.875rem;
+  color: var(--color-text-primary);
+}
+/* The list of the page's parts shows where the panel is beside the page. */
+.factory .context-outline {
+  display: none;
+}
+@media (min-width: 64rem) {
+  .factory .context-outline {
+    display: block;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--color-border);
+  }
+  .factory .record-page {
+    display: grid;
+    /* Two thirds to read, one third for where the reader is. */
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    column-gap: 3.5rem;
+    align-items: start;
+  }
+  .factory .record-page > * {
+    grid-column: 1;
+  }
+  .factory .record-page > .context {
+    grid-column: 2;
+    grid-row: 1 / span 12;
+    position: sticky;
+    top: 4.5rem;
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    max-height: calc(100vh - 6rem);
+    overflow-y: auto;
+  }
+  .factory .context .pager,
+  .factory nav.context {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .factory .context-moves {
+    display: grid;
+    margin: 0;
+  }
+  .factory .pager-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
 }
 
 /* Transcript: the speaker in the margin, the words beside. */
 .factory #transcript {
-  max-width: 60rem;
+  max-width: 46rem;
   overflow: hidden;
 }
 .factory .turn {
   display: grid;
-  grid-template-columns: 9rem minmax(0, 1fr);
+  grid-template-columns: 7rem minmax(0, 1fr);
   padding: 1.1rem 1.25rem;
-  scroll-margin-top: 1rem;
 }
 .factory .turn + .turn {
   border-top: 1px solid var(--color-border);
@@ -916,20 +1221,11 @@
 .factory .turn-body > :first-child {
   margin-top: 0;
 }
-.factory #transcript-end {
-  margin-top: 1.25rem;
-}
 /* An Astryx Link wraps its words in one span; keep an arrow on their line. */
-.factory :is(#transcript-end, .event-heading) a > span {
+.factory .event-heading a > span {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-}
-.factory #transcript-end a {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 44px;
 }
 .factory .tool {
   border: 1px solid var(--color-border);
@@ -969,34 +1265,61 @@
   color: var(--color-blog-warning);
 }
 
-/* A change of page cross-fades (factory-page.tsx). */
-::view-transition-old(root),
+/* A change of page (factory-page.tsx): the old page fades out, then the
+ * new one fades in, so two pages of text never show at once. The site
+ * header and the factory's bar have their own names: they are the same
+ * before and after, so they stay still. */
+.site-header {
+  view-transition-name: site-header;
+}
+::view-transition-old(root) {
+  animation: factory-leave 70ms ease-in both;
+}
 ::view-transition-new(root) {
-  animation-duration: 180ms;
-  animation-timing-function: ease-out;
+  animation: factory-enter 110ms ease-out 70ms both;
+}
+@keyframes factory-leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes factory-enter {
+  from {
+    opacity: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .factory .floor-grid a[data-key],
   .factory .records li::before,
   .factory .chapter,
-  .factory .pager a {
+  .factory .context-moves a {
     transition: none;
   }
 }
 
 /* Phones: one column. */
 @media (max-width: 40rem) {
-  /* Smaller squares keep the floor to about a third of a phone screen. */
+  /* Smaller squares keep the floor to about a quarter of a phone screen. */
   .factory .floor-grid {
-    grid-template-rows: repeat(var(--floor-rows, 8), 14px);
-    grid-auto-columns: 14px;
-    gap: 2px;
+    font-size: 10px;
   }
   .factory .floor-grid a[data-key] {
-    width: 14px;
-    height: 14px;
     border-radius: 2px;
+  }
+  .factory .floor-grid a[data-state="Working"] {
+    box-shadow: inset 0 0 0 1.5px var(--factory-review);
+  }
+  .factory .floor-grid a[data-key]:not([data-state]),
+  .factory .floor-grid a[data-state="Stopped"] {
+    box-shadow: inset 0 0 0 1.5px var(--factory-stopped);
+  }
+  .factory .story-lead,
+  .factory .story-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .factory .factory-bar-time {
+    display: none;
   }
   .factory .floor-key {
     gap: 0 1.5rem;
@@ -1061,18 +1384,15 @@
   .factory .timeline {
     padding-inline: 1rem;
   }
-  .factory .pager {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .factory .pager > span {
-    display: none;
-  }
 }
 
-/* Holds a section's place while the first snapshot loads. */
+/* Quiet blocks hold the page's shape while the first snapshot loads. */
 .factory .pending {
+  display: grid;
+  gap: 1rem;
+}
+.factory .pending div {
   height: 6rem;
-  margin-top: 0.75rem;
   border-radius: var(--radius-container);
   background: var(--color-background-muted);
 }
@@ -1130,4 +1450,33 @@
     opacity: 0;
     transform: translateX(-1.5rem);
   }
+}
+
+/* The overview on a wide screen: the count, the floor and both lists share
+ * one screen, so each sample row keeps to one line. Its whole title is on
+ * the issue's page and in the row's name. */
+.factory .figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem 1.5rem;
+}
+@media (min-width: 40.01rem) {
+  .factory .story-lists .record-title {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .factory .story-lists .record {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+/* A pointer needs less room than a finger. */
+@media (hover: hover) and (pointer: fine) {
+  .factory .floor-key li {
+    min-height: 2rem;
+  }
+}
+.factory .standing a {
+  text-decoration: underline;
 }

@@ -131,9 +131,9 @@ type fakeGitHub struct {
 	failCheckSHA string
 	// failCommentPage rejects one page of the reviewer's comment lookup.
 	failCommentPage int
-	// afterQueueRead changes metadata after its GraphQL snapshot was returned.
+	// afterPullRead changes metadata after its REST snapshot was returned.
 	// It runs once under mu, before the caller's subsequent open-PR listing.
-	afterQueueRead   func()
+	afterPullRead    func()
 	afterReviewsRead func()
 	// fail answers "METHOD /path" with a status code; failGQL fails a
 	// GraphQL call by kind.
@@ -386,11 +386,25 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/git/matching-refs/heads/gh-readonly-queue/"):
+		refs := []map[string]any{}
+		for _, en := range f.queue {
+			if en.HeadCommit != "" {
+				refs = append(refs, map[string]any{"object": map[string]string{"sha": en.HeadCommit}})
+			}
+		}
+		f.get(w, r, refs)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		f.graphql(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/pulls/") && pullNumberErr == nil:
 		if pr := f.prs[pullNumber]; pr != nil {
-			f.get(w, r, f.pullJSON(pr))
+			out := f.pullJSON(pr)
+			out["user"] = map[string]string{"login": pr.Author}
+			f.get(w, r, out)
+			if after := f.afterPullRead; after != nil {
+				f.afterPullRead = nil
+				after()
+			}
 			return
 		}
 		http.NotFound(w, r)
@@ -658,7 +672,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if pr != nil && base == f.baseHead {
 			// The base tip against a PR head: the PR branched from it.
-			f.get(w, r, map[string]any{"status": "ahead", "files": pr.Files, "merge_base_commit": map[string]string{"sha": f.baseHead}})
+			f.get(w, r, map[string]any{"status": "ahead", "files": pr.Files[:min(len(pr.Files), github.MaxCompareFiles)], "merge_base_commit": map[string]string{"sha": f.baseHead}})
 			return
 		}
 		if pr == nil || !slices.Contains(pr.Heads, base) {
@@ -874,6 +888,22 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case strings.Contains(req.Query, "query PullRequestSizeFiles"):
+		kind = "size_files"
+		pr := f.prs[number]
+		cursor, _ := req.Variables["after"].(string)
+		start, _ := strconv.Atoi(cursor)
+		end := min(start+100, len(pr.Files))
+		nodes := slices.Clone(pr.Files[start:end])
+		for i := range nodes {
+			if nodes[i].Status == "removed" {
+				nodes[i].Status = "deleted"
+			}
+			nodes[i].Status = strings.ToUpper(nodes[i].Status)
+		}
+		reply(map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
+			"headRefOid": pr.Head, "baseRefOid": f.baseHead, "files": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": end < len(pr.Files), "endCursor": strconv.Itoa(end)}},
+		}}})
 	case strings.Contains(req.Query, "query PullRequestBodyProof"):
 		kind = "body_proof"
 		pr := f.prs[number]
@@ -1009,7 +1039,7 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 				"oid": h, "checkSuites": map[string]any{"nodes": sn},
 			}})
 		}
-		reply(map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"timelineItems": map[string]any{
+		reply(map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"headRefOid": pr.Head, "timelineItems": map[string]any{
 			"pageInfo": map[string]any{"hasPreviousPage": pr.TimelineTruncated || start > 0, "startCursor": strconv.Itoa(start)}, "nodes": nodes,
 		}}}})
 	case strings.Contains(req.Query, "mergeQueueEntry"):
@@ -1036,10 +1066,7 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 			"baseRefName": pr.Base, "baseRefOid": f.baseHead, "mergeQueueEntry": entry,
 			"labels": map[string]any{"nodes": labels, "pageInfo": map[string]bool{"hasNextPage": false}},
 		}}})
-		if after := f.afterQueueRead; after != nil {
-			f.afterQueueRead = nil
-			after()
-		}
+
 	default:
 		f.t.Errorf("unexpected GraphQL query %s", req.Query)
 	}
@@ -1073,16 +1100,21 @@ func (f *fakeGitHub) ownComments(number int) []github.Comment {
 // when its content differs. A message naming a context opens its task in
 // that session, which must exist for the same agent.
 type fakeKagent struct {
-	mu         sync.Mutex
-	tasks      map[string]*fakeTask
-	initial    map[string]string          // message ID -> task ID
-	texts      map[string]string          // message ID -> first text sent
-	gone       map[string]bool            // context IDs whose sessions were deleted
-	created    map[string]kagent.AgentRef // Sessions prepared before their first task.
-	sends      []kagent.Message
-	executions int
-	nextTaskID int // Expired tasks must never have their IDs reused.
-	cancels    []string
+	// arbiter answers a message whose ID ends in "/arbiter" at once, in
+	// arbiterState (completed when empty); arbiterErr refuses its send.
+	arbiter      string
+	arbiterState string
+	arbiterErr   error
+	mu           sync.Mutex
+	tasks        map[string]*fakeTask
+	initial      map[string]string          // message ID -> task ID
+	texts        map[string]string          // message ID -> first text sent
+	gone         map[string]bool            // context IDs whose sessions were deleted
+	created      map[string]kagent.AgentRef // Sessions prepared before their first task.
+	sends        []kagent.Message
+	executions   int
+	nextTaskID   int // Expired tasks must never have their IDs reused.
+	cancels      []string
 	// cancelErr fails cancellations, leaving the task running.
 	cancelErr error
 	rejected  int
@@ -1167,6 +1199,9 @@ func (k *fakeKagent) Send(_ context.Context, agent kagent.AgentRef, msg kagent.M
 
 func (k *fakeKagent) send(agent kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	k.sends = append(k.sends, msg)
+	if strings.HasSuffix(msg.MessageID, "/arbiter") && k.arbiterErr != nil {
+		return nil, k.arbiterErr
+	}
 	if len(k.sendErr) > 0 {
 		err := k.sendErr[0]
 		k.sendErr = k.sendErr[1:]
@@ -1201,6 +1236,15 @@ func (k *fakeKagent) send(agent kagent.AgentRef, msg kagent.Message) (*kagent.Ta
 	k.executions++
 	if k.onGoal != nil && strings.Contains(msg.MessageID, "/goal/") {
 		k.onGoal()
+	}
+	if strings.HasSuffix(msg.MessageID, "/arbiter") && k.arbiter != "" {
+		t := &k.tasks[id].task
+		reply := &kagent.Message{MessageID: id + "-reply", TaskID: id, Role: "ROLE_AGENT", Parts: []kagent.Part{{Text: k.arbiter}}}
+		state := kagent.StateCompleted
+		if k.arbiterState != "" {
+			state = k.arbiterState
+		}
+		t.History, t.Status = append(t.History, reply), kagent.TaskStatus{State: state, Message: reply}
 	}
 	goal := k.goal
 	if strings.Contains(msg.MessageID, "/goal/") && len(k.goalReplies) > 0 {

@@ -31,9 +31,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-connector
+        # The reviewer's runbook owner reads alerts before a revert (HOME-1411).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reviewer
+            app.kubernetes.io/name: factory-reviewer-runbook
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: capacity-forecast
             app.kubernetes.io/name: capacity-forecast
@@ -146,6 +147,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-connector
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: scotland-connector
+            app.kubernetes.io/name: scotland-connector
       toPorts:
         - ports:
             - port: "9090"
@@ -178,6 +182,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: egress-scan
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atelet
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: ate-api-server
       toPorts:
         - ports:
             - port: "9090"

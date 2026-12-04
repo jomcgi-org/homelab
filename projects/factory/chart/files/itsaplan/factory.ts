@@ -1,5 +1,5 @@
 // invariant: HOME-640-1
-// Narrow, authenticated extension to the pinned itsaplan v1.10.0 API. Use the
+// Narrow, authenticated extension to the pinned itsaplan v1.13.0 API. Use the
 // upstream services so activity, status history, notifications, schedules and
 // webhook outboxes retain the same behavior as its ordinary routes.
 import { Elysia, t } from "elysia";
@@ -24,7 +24,7 @@ import { startDeferred, type DeferredStart as Start } from "./factory-deferred";
 import { getProjectById } from "./modules/projects/service";
 import pkg from "../../../package.json";
 
-if (pkg.version !== "1.10.0") {
+if (pkg.version !== "1.13.0") {
   throw new Error(
     "Revalidate the deferred transaction adapter before upgrading itsaplan",
   );

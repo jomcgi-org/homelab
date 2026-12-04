@@ -1,0 +1,14 @@
+groups:
+  - name: relay
+    rules:
+      - alert: AlertRelayDown
+        expr: (min(kube_deployment_status_replicas_available{namespace="prometheus",deployment="alert-relay"}) or vector(0)) < 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          action: "Restore one ready alert-relay replica."
+          graph: "min(kube_deployment_status_replicas_available{namespace=\"prometheus\",deployment=\"alert-relay\"}) or vector(0)"
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/AlertRelayDown"
+          summary: "Alert relay has {{ $value }} available replicas (minimum 1)"

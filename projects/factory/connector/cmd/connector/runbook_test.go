@@ -16,6 +16,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/internal/reaper"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	v1 "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -90,9 +91,35 @@ func (s *lockedSession) RevertSession(ctx context.Context, id string) (*kagent.S
 func TestDurableRecoveryAndAuditRetry(t *testing.T) {
 	for _, target := range []revertTarget{
 		{"locked", "executor", "factory-r-homelab", "homelab-codex-deadbeef-abcde", "uid", "factory-connector"},
+		// The coder pool's new name (HOME-1388).
+		{"locked", "executor", "factory-r-homelab", "factory-agents-deadbeef-abcde", "uid", "factory-connector"},
 		{"locked", "executor", "factory-r-homelab-review", "homelab-reviewer-deadbeef-abcde", "uid", "factory-reviewer"},
 	} {
-		t.Run(target.Creator, func(t *testing.T) { testConfirmedRecovery(t, target) })
+		t.Run(target.Pod, func(t *testing.T) { testConfirmedRecovery(t, target) })
+	}
+}
+
+// Worker names: each pool's pods only, in its own namespace and for its own
+// creator. The coder pool has two names until HOME-1388 removes the old one.
+func TestWorkerName(t *testing.T) {
+	for _, tc := range []struct {
+		pod  string
+		want bool
+	}{
+		{"homelab-codex-deadbeef-abcde", true},
+		{"factory-agents-deadbeef-abcde", true},
+		{"homelab-reviewer-deadbeef-abcde", true},
+		{"factory-agents-deadbeef", false},
+		{"other-agents-deadbeef-abcde", false},
+		{"xfactory-agents-deadbeef-abcde", false},
+	} {
+		if got := workerName.MatchString(tc.pod); got != tc.want {
+			t.Errorf("workerName(%q) = %v, want %v", tc.pod, got, tc.want)
+		}
+	}
+	if !reaper.CoderWorkerPod("factory-agents-deadbeef-abcde") || !reaper.CoderWorkerPod("homelab-codex-deadbeef-abcde") ||
+		reaper.CoderWorkerPod("homelab-reviewer-deadbeef-abcde") {
+		t.Error("CoderWorkerPod accepts the wrong pools")
 	}
 }
 

@@ -460,7 +460,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		if sky = s.Data.Current(); sky == nil {
 			return nil, ErrUnavailable
 		}
-		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth)
+		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth, sourceFalchi)
 	}
 	if err := q.WeatherLimits.needsComplete(wk); err != nil {
 		return nil, err
@@ -524,7 +524,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		options = append(options, day.Walks...)
 	}
 	hillMeta(&meta, wk, options)
-	parts := []string{"plan-v3", meta.DataVersion, meta.AsOf, canonical(q)}
+	parts := []string{"plan-v5", meta.DataVersion, meta.AsOf, canonical(q)}
 	if wk != nil && s.RoadworksData != nil {
 		parts = append(parts, roads.Validator(now))
 	}

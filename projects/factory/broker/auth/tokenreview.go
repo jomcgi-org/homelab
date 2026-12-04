@@ -100,6 +100,20 @@ func BearerToken(r *http.Request) (string, bool) {
 	return strings.TrimSpace(token), true
 }
 
+// ActorToken extracts an actor JWT. kagent v1.0.1 injects it into
+// x-api-key without a prefix for Anthropic bindings and into the Bearer
+// Authorization header otherwise. It never accepts both headers at once.
+func ActorToken(r *http.Request) (string, bool) {
+	keys, bearer := r.Header.Values("X-Api-Key"), r.Header.Values("Authorization")
+	if len(keys) == 1 && len(bearer) == 0 {
+		return keys[0], keys[0] != ""
+	}
+	if len(keys) == 0 && len(bearer) == 1 {
+		return BearerToken(r)
+	}
+	return "", false
+}
+
 func writeError(w http.ResponseWriter, status int, reason string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

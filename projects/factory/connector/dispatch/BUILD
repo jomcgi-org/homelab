@@ -12,6 +12,7 @@ go_library(
         "deferred.go",
         "delivery.go",
         "engine.go",
+        "github_facts.go",
         "goal_reasons.go",
         "human_gate.go",
         "issue_brief.go",
@@ -38,6 +39,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/dispatch",
     visibility = ["//visibility:public"],
     deps = [
+        "//projects/factory-storyboard/publishrule",
         "//projects/factory/connector/buildbuddy",
         "//projects/factory/connector/github",
         "//projects/factory/connector/internal/tracing",
@@ -70,6 +72,7 @@ go_test(
         "engine_test.go",
         "export_test.go",
         "fakes_test.go",
+        "github_facts_test.go",
         "goal_reasons_test.go",
         "human_gate_commit_test.go",
         "human_gate_test.go",
@@ -78,6 +81,7 @@ go_test(
         "joe_decisions_test.go",
         "liveness_test.go",
         "manual_goal_feedback_test.go",
+        "planner_fable_test.go",
         "planner_runs_test.go",
         "planner_test.go",
         "provenance_test.go",
@@ -89,11 +93,13 @@ go_test(
         "task_metadata_test.go",
         "task_output_test.go",
         "transcript_test.go",
+        "transitions_test.go",
         "triage_delivery_test.go",
         "triage_index_test.go",
         "triage_queue_test.go",
         "usage_test.go",
         "workers_test.go",
+        "writer_replay_test.go",
     ],
     data = ["@postgres_test//:postgres"],
     embed = [":dispatch"],
@@ -125,4 +131,15 @@ go_test(
         "@io_opentelemetry_go_otel_sdk//trace",
         "@io_opentelemetry_go_otel_sdk//trace/tracetest",
     ],
+)
+
+# The package sources, for the spec drift check: ../specs/tla-manifest.toml
+# anchors symbols here, and //bazel/tla:drift.py reads their callees.
+filegroup(
+    name = "tla_anchored_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//projects/factory/connector/specs:__pkg__"],
 )

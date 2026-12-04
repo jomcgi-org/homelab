@@ -10,6 +10,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/scotland-connector/cmd/stars-forecast",
     visibility = ["//visibility:private"],
     deps = [
+        "//projects/scotland-connector/internal/camping",
         "//projects/scotland-connector/internal/r2",
         "//projects/scotland-connector/internal/stars",
         "//projects/scotland-connector/internal/warnregion",

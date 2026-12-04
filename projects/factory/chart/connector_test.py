@@ -91,9 +91,15 @@ def _render(
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
         # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
         "--set",
         "observe.buildbuddy.enabled=false",
+        # The fallback pr-checks trigger's key (HOME-1370); ci_kick_test.py
+        # covers it.
+        "--set",
+        "ciKick.enabled=false",
     ]
     if trial:
         args += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
@@ -170,14 +176,15 @@ def test_deploy_values_turn_the_connector_on() -> None:
     ]
     # The smoke job (HOME-40) files to Backlog and delegates nothing. The
     # triage job (HOME-564) only records the actions it would take. The three
-    # pilots Joe approved (#7935, decision 6891325789) and the delivery
-    # metrics agent may delegate a fix.
+    # pilots Joe approved (#7935, decision 6891325789), the delivery metrics
+    # agent and the Fable job (HOME-1442) may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
         "triage": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
         "delivery-metrics": "delegate",
+        "fable": "delegate",
         "smoke": "backlog",
     }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
@@ -337,6 +344,8 @@ def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
             "intsecAudit.enabled=false",
             "--set",
             "intsecTriage.enabled=false",
+            "--set",
+            "fable.enabled=false",
         ]
         assert _helm(_CHART_DIR, off) == _helm(bare, off)
 
@@ -649,7 +658,7 @@ def test_bindings_derive_from_repositories() -> None:
         "quotaStall": "15m",
         "progressLease": "25m",
         "toolLease": "90m",
-        "reviewPoll": "120s",  # from deploy/values.yaml
+        "reviewPoll": "10m",  # from deploy/values.yaml
         "workerWait": "5m",  # from deploy/values.yaml
         "forceDelete": "3m",  # from deploy/values.yaml
     }
@@ -1367,3 +1376,33 @@ def test_leaderboard_uses_its_own_credentials_when_enabled():
         "name": "factory-leaderboard-db",
         "key": "DATABASE_URL",
     }
+
+
+def test_runbook_container_resources_and_probes() -> None:
+    docs = [doc for doc in yaml.safe_load_all(_helm(_CHART_DIR, [])) if doc]
+    for namespace, deployment, name in (
+        ("grafana", "runbook-deadline", "webhook"),
+        (_NS, "factory-connector", "runbook-owner"),
+        (_NS, "factory-reviewer-runbook", "runbook-owner"),
+    ):
+        pod = _in(docs, "Deployment", namespace, deployment)["spec"]["template"]["spec"]
+        (container,) = [c for c in pod["containers"] if c["name"] == name]
+        assert container["resources"]["requests"] == {"cpu": "10m", "memory": "32Mi"}
+        assert container["resources"]["limits"]["memory"] == "128Mi"
+        if name == "webhook":
+            for probe in ("readinessProbe", "livenessProbe"):
+                assert container[probe]["tcpSocket"]["port"] == 8443
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_github_state_wakeups(enabled: bool) -> None:
+    # HOME-1096: the connector wakes on GitHub webhook facts only when asked.
+    docs = _render([f"connector.githubStateWakeups={str(enabled).lower()}"])
+    connector = _in(docs, "Deployment", "factory", "factory-connector")
+    (container,) = [
+        c
+        for c in connector["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "connector"
+    ]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert (env.get("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true") == enabled

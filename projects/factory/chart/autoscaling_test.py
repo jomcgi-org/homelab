@@ -74,7 +74,14 @@ def _one(docs, kind, ns, name):
 
 
 def _hpas(docs):
-    return [d for d in docs if d["kind"] == "HorizontalPodAutoscaler"]
+    """Worker pool HPAs. The webhook receiver's own CPU HPA is not one
+    (chart_test.py covers it)."""
+    return [
+        d
+        for d in docs
+        if d["kind"] == "HorizontalPodAutoscaler"
+        and d["metadata"]["name"] != "factory-github-receiver"
+    ]
 
 
 def _reaper_env(docs, name: str) -> str | None:
@@ -353,6 +360,52 @@ def test_the_ignore_check_catches_a_pool_with_no_entry():
     assert _unignored(on, app) == {_CODER}
     app["spec"]["ignoreDifferences"][0]["group"] = "ate.dev"
     assert _unignored(on, app) == set()
+
+
+def _connector_binding(docs, name: str) -> dict[str, Any]:
+    cm = _one(docs, "ConfigMap", "factory", "factory-connector")
+    (binding,) = [
+        b
+        for b in yaml.safe_load(cm["data"]["config.yaml"])["bindings"]
+        if b["name"] == name
+    ]
+    return binding
+
+
+def test_the_coder_pool_name_is_a_value_every_consumer_follows():
+    # HOME-1388 moves the coder Agent and WorkerPool from homelab-codex to
+    # factory-agents in stages. repositories[].pool names both; the deploy
+    # values leave it unset, and the old name set explicitly changes nothing.
+    assert _render(defaults=False) == _render(
+        ["repositories[0].pool=homelab-codex"], defaults=False
+    )
+    docs = _render(["repositories[0].pool=factory-agents"], defaults=False)
+    ns, name = _CODER[0], "factory-agents"
+    pool = _one(docs, "WorkerPool", ns, name)
+    assert pool["metadata"]["labels"]["kagent.dev/worker-pool-name"] == name
+    assert pool["spec"]["template"]["serviceAccountName"] == f"{name}-worker"
+    _one(docs, "ServiceAccount", ns, f"{name}-worker")
+    assert _one(docs, "Agent", ns, name)["spec"]["harnessRef"] == {"name": "codex"}
+    assert _one(docs, "Harness", ns, "codex")["spec"]["substrate"]["workerPoolRef"] == {
+        "name": name
+    }
+    hpa = _one(docs, "HorizontalPodAutoscaler", ns, name)
+    assert hpa["spec"]["scaleTargetRef"]["name"] == name
+    (metric,) = hpa["spec"]["metrics"]
+    assert metric["external"]["metric"]["selector"]["matchLabels"]["pool"] == name
+    assert f"{ns}/{name}=2" in _reaper_pools(docs).split(",")
+    assert _connector_binding(docs, "homelab")["kagentAgent"] == name
+    # Argo CD ignores the replicas of the new name too.
+    assert _unignored(docs, yaml.safe_load(_APPLICATION.read_text())) == set()
+    # Nothing keeps the old name, and the review and planner bindings, which
+    # copy the repository entry, keep theirs.
+    names = {
+        (d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs
+    }
+    assert not {n for n in names if n[2].startswith(_CODER[1])}
+    assert ("WorkerPool", *_REVIEW) in names
+    assert ("Agent", *_REVIEW) in names
+    assert ("Agent", "factory-r-homelab-planner", "homelab-planner") in names
 
 
 def test_deploy_values_let_the_coder_pool_scale_to_zero_behind_a_send_wait():

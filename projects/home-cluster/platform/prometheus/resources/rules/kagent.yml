@@ -1,0 +1,93 @@
+groups:
+  - name: kagent
+    rules:
+      # The suspend timeouts that the kagent controller process has counted,
+      # or 0 while its target is up and it has counted none. The counter
+      # itself first appears at 1, in a new pod or after a container
+      # restart; the 0 before it makes that first timeout a step. While the
+      # target is down this is absent, so a scrape gap is no step.
+      - record: kagent:suspend_timeouts:sum
+        expr: |
+          sum by (pod) (rpc_client_call_duration_seconds_count{job="kagent-controller", rpc_method="substrate.ateapi.v1.Control/SuspendActor", rpc_response_status_code="DEADLINE_EXCEEDED"})
+          or
+          0 * group by (pod) (up{job="kagent-controller"} == 1)
+      # The deployed controller allows 120 seconds for SuspendActor. A suspend
+      # past it can leave the Actor SUSPENDING and hold its worker slot.
+      # The alert fires for an hour after the count rises, or while a
+      # controller process younger than an hour has counted a timeout: its
+      # first scrape can already show one. Its only label is the pod, so one
+      # incident is one alert and one message. The summary gives the count.
+      # On 2026-12-01 one incident sent 7 messages, because the count and
+      # the process start time were labels (HOME-1173).
+      - alert: KagentSuspendTimedOut
+        expr: |
+          kagent:suspend_timeouts:sum > 0
+            and on (pod)
+          (
+            increase(kagent:suspend_timeouts:sum[1h]) > 0
+            or
+            time() - process_start_time_seconds{job="kagent-controller"} < 3600
+          )
+        labels:
+          severity: critical
+        annotations:
+          action: "Recover the locked session using the suspend-timeout runbook."
+          graph: "kagent:suspend_timeouts:sum{pod={{ printf \"%q\" $labels.pod }}}"
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+          summary: "A kagent session suspend passed the 120-second deadline ({{ $value }} since the controller started)"
+          description: >-
+            The session can stay locked while the reaper waits five minutes.
+            If the lock persists, use the suspend-timeout runbook.
+      # The kagent-pg exporter reports each pending quiescence claim
+      # (session and executor) as cnpg_quiescence_pending 1 (the
+      # session-claims ConfigMap in projects/factory/kagent-postgres). A claim
+      # usually ends within the 120-second suspend deadline, and the reaper
+      # frees a SUSPENDING Actor after five minutes. A claim seen now and
+      # 10 min ago, for 5 min, is wedged. On 2026-12-03 suspends crashed on a
+      # full /var/lib/ate, KagentSuspendTimedOut stayed silent, and about 120
+      # sessions refused every send for about 12 h. The count is the value,
+      # so one incident is one alert.
+      - alert: KagentSessionsWedged
+        expr: |
+          count(
+            max by (session, executor) (cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg"} == 1)
+              and on (session, executor)
+            max by (session, executor) (cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg"} offset 10m == 1)
+          ) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          action: "Revert each wedged session with the suspend-timeout runbook."
+          graph: 'count(max by (session, executor) (cnpg_quiescence_pending{job="cnpg",namespace="kagent-pg"} == 1))'
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+          summary: "{{ $value }} kagent sessions have held a quiescence claim for over 15 min (threshold 0)"
+          description: >-
+            A wedged session refuses every send. After a crashed suspend,
+            RevertSession alone clears the claim. A SUSPENDING Actor also
+            needs its worker pod deleted. Runbook:
+            projects/home-cluster/README.md, "KagentSuspendTimedOut".
+      # The Substrate API server counts each failed Actor operation with a
+      # non-empty error_type. A crashed suspend ("workflow failed at step
+      # CallAteletSuspend") leaves a quiescence claim, and
+      # KagentSuspendTimedOut counts only the controller's deadline. A series
+      # that first appears at 1 (the first failure of an error type after an
+      # API server start) shows no increase, so this alert can miss a single
+      # failure. KagentSessionsWedged still catches its claim.
+      - alert: AteActorSuspendFailed
+        expr: |
+          sum(increase(ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server", ate_actor_operation_name="suspend", error_type!=""}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          action: "Read the ate-api-server log for the failed suspends, then check for wedged sessions."
+          graph: 'sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="suspend",error_type!=""}[15m]))'
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+          summary: '{{ $value | printf "%.0f" }} Actor suspends failed in the last 15 min (threshold 0)'
+          description: >-
+            Each failed suspend can leave its session locked.
+            KagentSessionsWedged fires if the claim persists. Runbook:
+            projects/home-cluster/README.md, "KagentSuspendTimedOut".

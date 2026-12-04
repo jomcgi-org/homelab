@@ -2,9 +2,9 @@ apiVersion: v2
 name: factory-landing
 description: Static Astryx operator tools landing page
 type: application
-version: 0.89.37
+version: 0.100.11
 appVersion: "1.0.0"
 dependencies:
   - name: factory-library
-    version: "0.1.0"
+    version: "0.1.1"
     repository: "file://../../shared/helm/factory-library/chart"

@@ -1,6 +1,6 @@
 # cloudflare-exporter (HOME-634): cloudflare_exporter.py from a ConfigMap on
 # the pinned Python image, for the FactoryEgressIPChanged and
-# CloudflareCredentialRefused alerts in rules.yml. Every factory Cloudflare
+# CloudflareCredentialRefused alerts in rules/cloudflare.yml. Every factory Cloudflare
 # credential accepts calls only from the home IPv4 address.
 #
 # - prometheus: reads the egress IP from https://api.cloudflare.com/cdn-cgi/trace.

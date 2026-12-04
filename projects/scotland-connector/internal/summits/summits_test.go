@@ -28,6 +28,26 @@ func TestSharedContract(t *testing.T) {
 	}
 }
 
+func TestOmissions(t *testing.T) {
+	with := func(omissions string) []byte {
+		return []byte(strings.Replace(string(fixture), `"points":`, `"omissions": `+omissions+`, "points":`, 1))
+	}
+	d, e := Parse(with(`[{"field": "wind_kmh", "reason": "12 fill cells where the model has ground"}]`))
+	if e != nil || len(d.Omissions) != 1 || d.Omissions[0].Field != Fields[0] {
+		t.Fatal(d, e)
+	}
+	for _, bad := range []string{
+		`[{"field": "wind", "reason": "x"}]`,
+		`[{"field": "wind_kmh", "reason": ""}]`,
+		`[{"field": "wind_kmh", "reason": "` + strings.Repeat("x", 301) + `"}]`,
+		`[` + strings.Repeat(`{"field": "wind_kmh", "reason": "x"},`, 4) + `{"field": "wind_kmh", "reason": "x"}]`,
+	} {
+		if _, e := Parse(with(bad)); e == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
 func TestInvalidReplacements(t *testing.T) {
 	for _, change := range [][2]string{
 		{`"schema_version": 1`, `"schema_version": 2`},

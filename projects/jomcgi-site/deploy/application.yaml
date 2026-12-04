@@ -17,7 +17,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: jomcgi-site
-    targetRevision: 0.181.11
+    targetRevision: 0.195.11
     helm:
       releaseName: jomcgi-site-dev
   destination:
@@ -26,6 +26,8 @@ spec:
   syncPolicy:
     managedNamespaceMetadata:
       labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
         pod-security.kubernetes.io/warn: restricted
         pod-security.kubernetes.io/audit: restricted
     automated:

@@ -22,7 +22,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: egress-scan
-      targetRevision: 0.51.22
+      targetRevision: 0.61.11
       helm:
         releaseName: egress-scan
         # The one detector of the scanner. Joe chose Betterleaks on 2026-11-24
@@ -45,11 +45,15 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: ate-system
-  # garage-init writes the bucket key into this Secret.
+  # garage-init writes the bucket keys into these Secrets.
   ignoreDifferences:
     - kind: Secret
       namespace: ate-system
       name: ate-snapshots-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: ate-system
+      name: ate-snapshots-rf1-s3
       jsonPointers: [/data]
   syncPolicy:
     automated:

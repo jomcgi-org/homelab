@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "reaper_lease.tla",
+  "anchors": [
+    {
+      "name": "Checkout",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "TryLease",
+      "body": "sha256:cbfbe430da47a83382608dd9c18cd52e2179627c9fb9bc2d8b2fa4b8327c3485",
+      "callee_slice": "sha256:cc208ca2b381ac948b84faa6644b50543e8afc126876cc9ee64ee647367f2ae7",
+      "callees": {
+        "discard": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45",
+        "release": "sha256:10a1a1964592707b8e0c61bb6f78ae0cf2dd20c5786902720fe98be1526d41c7"
+      }
+    },
+    {
+      "name": "Acquire",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "TryLease",
+      "body": "sha256:cbfbe430da47a83382608dd9c18cd52e2179627c9fb9bc2d8b2fa4b8327c3485",
+      "callee_slice": "sha256:cc208ca2b381ac948b84faa6644b50543e8afc126876cc9ee64ee647367f2ae7",
+      "callees": {
+        "discard": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45",
+        "release": "sha256:10a1a1964592707b8e0c61bb6f78ae0cf2dd20c5786902720fe98be1526d41c7"
+      }
+    },
+    {
+      "name": "Acquire",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "leaseKey",
+      "body": "sha256:769b41b8d8ca1dca320cd18fcfb18755e816d2e30871582bc1a67e764905fe1e",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "AcquireFails",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "TryLease",
+      "body": "sha256:cbfbe430da47a83382608dd9c18cd52e2179627c9fb9bc2d8b2fa4b8327c3485",
+      "callee_slice": "sha256:cc208ca2b381ac948b84faa6644b50543e8afc126876cc9ee64ee647367f2ae7",
+      "callees": {
+        "discard": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45",
+        "release": "sha256:10a1a1964592707b8e0c61bb6f78ae0cf2dd20c5786902720fe98be1526d41c7"
+      }
+    },
+    {
+      "name": "Unlock",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "release",
+      "body": "sha256:10a1a1964592707b8e0c61bb6f78ae0cf2dd20c5786902720fe98be1526d41c7",
+      "callee_slice": "sha256:ede70c16dd1a9acd78b4233eb3d242c3cfdb088f635c32ba75b4c895411f023e",
+      "callees": {
+        "discard": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45"
+      }
+    },
+    {
+      "name": "Unlock",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "leaseKey",
+      "body": "sha256:769b41b8d8ca1dca320cd18fcfb18755e816d2e30871582bc1a67e764905fe1e",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Close",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "release",
+      "body": "sha256:10a1a1964592707b8e0c61bb6f78ae0cf2dd20c5786902720fe98be1526d41c7",
+      "callee_slice": "sha256:ede70c16dd1a9acd78b4233eb3d242c3cfdb088f635c32ba75b4c895411f023e",
+      "callees": {
+        "discard": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45"
+      }
+    },
+    {
+      "name": "Close",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "Lease.Close",
+      "body": "sha256:f95a4fbb1629138c321d16b7ff433d83b32ea4ae19d75e58387d70b9881d866e",
+      "callee_slice": "sha256:87229d4b5b1b4b2a414907204a1b1002f85c82bb4b9ff26df0898a8f2b4d9628",
+      "callees": {
+        "release": "sha256:10a1a1964592707b8e0c61bb6f78ae0cf2dd20c5786902720fe98be1526d41c7"
+      }
+    },
+    {
+      "name": "Discard",
+      "kind": "action",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "discard",
+      "body": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "S1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "Lease",
+      "body": "sha256:dd2f5fa89f9e707265b052883fb9d6487d7669dd7f85ba6bf8167914c25c191e",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "S2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "release",
+      "body": "sha256:10a1a1964592707b8e0c61bb6f78ae0cf2dd20c5786902720fe98be1526d41c7",
+      "callee_slice": "sha256:ede70c16dd1a9acd78b4233eb3d242c3cfdb088f635c32ba75b4c895411f023e",
+      "callees": {
+        "discard": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45"
+      }
+    },
+    {
+      "name": "S2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "releaseTimeout",
+      "body": "sha256:f6ff67cc21ea1c57db7cb60129b748874d58ba0a0955f85e56ac5e4698a46418",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "S3",
+      "kind": "assumption",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "discard",
+      "body": "sha256:3f5f2c20458cdcd153f4856d1cc653dc24d6f3aa16beaca36ff8d6d3081d4a45",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "E1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/internal/reaper/lease.go",
+      "symbol": "Lease.begin",
+      "body": "sha256:5329575493cb3dd8767eaeb6fc5c81a4025741252874465ef611b68c9fcf8ac1",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    }
+  ]
+}

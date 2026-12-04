@@ -22,5 +22,7 @@ go_test(
     deps = [
         "//projects/home-cluster/platform/substrate/egress-scan/detect",
         "//projects/home-cluster/platform/substrate/egress-scan/detect/detecttest",
+        "@com_github_betterleaks_betterleaks_v2//config",
+        "@com_github_betterleaks_betterleaks_v2//scan",
     ],
 )

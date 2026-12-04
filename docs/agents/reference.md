@@ -236,19 +236,6 @@ completed column (HOME-55). A canceled blocker or a cycle keeps the hold and
 gets a comment; complete the blocker or change the link. Never predict a new issue's
 key: other sessions create issues concurrently, so read it from the response.
 
-Joe can request private goal feedback for a maintainer PR by posting an
-original comment on the HOME ticket named by the review. Use the full head
-SHA on a single line.
-
-```text
-Request goal feedback for jomcgi-org/homelab#8538@<full head SHA>
-```
-
-The connector checks the authenticated maintainer, current head, independent
-review and ticket before it replies with the bounded private assessment. It
-checks them again before posting. Each request can receive one reply. A new
-head or another assessment requires a new request.
-
 To schedule factory work for later, put the issue in Backlog, set its start
 date, add the project label `deferred`, and leave its delegate empty. The
 bootstrap creates this label in each bound project. On the first poll on
@@ -262,6 +249,69 @@ For a full observation window, calculate its end from verified rollout.
 If the end falls after midnight UTC, set the deferred start date to the
 following UTC date. To run earlier on the day the window ends, delegate after
 its end time.
+
+### Private goal reasons
+
+A `factory review` goal finding, such as `HOME-N: stated problem not
+addressed` or `HOME-N criterion 3: not met`, gives no reason on GitHub. The
+reasons come from the private issue, so they stay off GitHub. The reviewer
+keeps them in its goal audit bucket, which only the reviewer can read.
+
+- **Factory PR:** the connector sends the reasons to the coder with its
+  revision task.
+- **Maintainer PR** (author `jomcgi`): request them on the HOME issue
+  that the finding names. The connector replies there with a comment.
+
+```mermaid
+sequenceDiagram
+  participant S as Session (joesessions)
+  participant I as itsaplan HOME issue
+  participant C as Connector
+  participant R as Reviewer
+  S->>I: Request goal feedback for repo#PR@head
+  C->>I: Read the request (every 120 s, 4 PRs a poll)
+  C->>R: Read the reasons for that head and check
+  C->>I: Reply comment with the reasons
+  S->>I: Read the reply
+```
+
+1. Wait until `factory review` completes on the current head of the PR.
+   The PR must be open, not a draft, on a branch in `jomcgi-org/homelab`,
+   with base `main`.
+2. Sign in as `joesessions` ([API access](#api-access)). Get the issue ID
+   from `GET /projects/HOME/issues/<N>`.
+3. Post a comment with `POST /issues/<id>/comments`. Put the full head SHA
+   on one line:
+
+   ```text
+   Request goal feedback for jomcgi-org/homelab#9098@<full head SHA>
+   ```
+
+4. Read the reply with
+   `GET /issues/<id>/feed?filter=comments&order=desc&limit=20`. It starts
+   with "The reviewer's goal check gave these reasons for PR #N". Each
+   120 s poll visits 4 open maintainer PRs in turn. With 12 open PRs, the
+   connector finds the request in up to 6 minutes, then sends the reply.
+
+The connector checks the maintainer, the current head, the completed review
+check and the issue before it replies, and again before it posts. Each
+request gets one reply. A new head needs a new request. Do not edit the
+request: the connector reads only unedited comments. No reply comes in these
+cases:
+
+- The head moved, or the review check is incomplete, cancelled or overflowed.
+- The goal check gave no reasons.
+- The request is not in the issue's newest 100 comments.
+- An account other than `joe` or `joesessions` posted the request.
+
+The reply is private. Use it to change the diff or the issue. Keep its text
+off GitHub: PR text, comments and commits. Keep it out of issue titles and
+descriptions, because the storyboard publishes those. Keep it out of factory
+agent tasks. The storyboard does not publish issue comments. Web sign-in to
+itsaplan admits only `factory-operators` and authentik admins, with a second
+factor. Dispatched agents have no itsaplan access. The connector also keeps
+the reply in its `outbox` table, which the `factory_sql` readers can read
+([HOME-1366](https://factory-plan.jomcgi.dev/factory/issue/HOME-1366)).
 
 ## Human handoff
 
@@ -328,16 +378,25 @@ On a PR, `human` means a person owns it and `needs-human` asks for a decision.
 Both hold the PR at the connector and the reviewer, and agents must not add or
 remove them without an explicit handoff instruction.
 
-A PR that hit its round bound (`maxReviewRounds` or `maxRebaseRounds`, 6
-each) waits for a person. The connector records the refused event as
-`round_limit` and never reads it again, so raising the bound restarts nothing
-by itself until HOME-109 lands.
+When the connector records an event as `round_limit`, check both the event
+lookup and the dispatch budget. On its next poll, the connector can reconsider
+a recorded `conflicting` event if `rebase_rounds < maxRebaseRounds`. For any
+other recorded `round_limit` event, including a split-required check failure,
+lookup requires `review_rounds < maxReviewRounds`. The event must still match
+the current PR head and pass the duplicate checks for event ID and for event
+kind and source already acted on for that head.
+
+At dispatch, an eligible conflict makes the whole batch use the rebase budget.
+If the sole eligible event is a split-required check failure, dispatch requires
+`split_rounds < maxSplitRounds`. All other batches use the review budget.
+For recovery, raise each exhausted bound needed for lookup and dispatch through
+a reviewed values change. The next poll can then act without a new review.
 
 A `jomcgi` changes-requested review restarts a PR only when two things hold:
 its work item has review rounds left (`review_rounds < maxReviewRounds`, for
 example after the bound was raised), and no earlier `jomcgi` changes-requested
 review acted on the same head. A second one on that head counts as a
-duplicate. In that case:
+duplicate. When a fresh review is needed:
 
 1. Check that its head is unchanged and no run is open (the query above).
 2. Post the review on that exact head. Give it the reviewer's blocking

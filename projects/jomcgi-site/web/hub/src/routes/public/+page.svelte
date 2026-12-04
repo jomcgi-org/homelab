@@ -198,7 +198,7 @@
 
 <Seo
   title="Joe McGinley · Senior Platform Engineer"
-  description="Joe McGinley's homelab: a Kubernetes cluster running agents, maps, and a knowledge graph."
+  description="Joe McGinley's homelab: a Kubernetes cluster running agents and maps."
   path="/"
 />
 

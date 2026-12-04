@@ -964,3 +964,16 @@ func TestHumanGateMergeDuringSearchFailure(t *testing.T) {
 		t.Fatal("merge update was not acknowledged")
 	}
 }
+
+// A work item whose only pull request was recut has no live head. The poll
+// skips it instead of dereferencing a nil pull request.
+func TestHumanGateSkipsWorkItemWithOnlyARecutPullRequest(t *testing.T) {
+	v := newHumanGateEnv(t)
+	v.readyGate("sha-1")
+	v.poll()
+	v.gateIssue(1, "sha-1")
+	if _, err := v.st.DB.Exec(`UPDATE pull_request SET state = 'recut'`); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+}

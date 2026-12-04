@@ -4,12 +4,14 @@ import {
   elapsed,
   firstPassSentence,
   formatClock,
+  formatDate,
   formatDay,
   formatInstant,
   median,
   mergeSentence,
   roundsSentence,
   shippedSentence,
+  weekOpen,
   weekSentence,
   sessionLabel,
   tallyCounts,
@@ -53,7 +55,18 @@ it("writes one sentence for each measure, or none without data", () => {
     { label: "Week of 2026-11-16", value: 135 },
   ];
   expect(weekSentence(weeks)).toBe(
-    "135 issues merged in the week of 16 Nov, after 18 the week before.",
+    "135 issues merged in the week of 16 Nov, after 18 in the week before.",
+  );
+  // A week that has not ended at the time of the snapshot is not final.
+  expect(weekOpen("Week of 2026-11-16", "2026-11-18T10:00:00Z")).toBe(true);
+  expect(weekOpen("Week of 2026-11-16", "2026-11-23T00:00:00Z")).toBe(false);
+  expect(weekOpen("PR 1", "2026-11-18T10:00:00Z")).toBe(false);
+  expect(weekOpen(undefined, "soon")).toBe(false);
+  expect(weekSentence(weeks, "2026-11-18T10:00:00Z")).toBe(
+    "135 issues merged so far in the week of 16 Nov, after 18 in the whole week before.",
+  );
+  expect(firstPassSentence(weeks, "2026-11-18T10:00:00Z")).toBe(
+    "135% of PRs passed review the first time so far in the week of 16 Nov.",
   );
   expect(weekSentence(weeks.slice(1))).toBe(
     "135 issues merged in the week of 16 Nov.",
@@ -87,6 +100,8 @@ it("takes the first line of a turn as plain words", () => {
 it("states days, clock times, elapsed time and the weeks after a series", () => {
   expect(formatDay("2026-11-29T23:07:04Z")).toBe("29 Nov 2026");
   expect(formatDay("soon")).toBe("soon");
+  expect(formatDate("2026-11-29T23:07:04Z")).toBe("29 Nov");
+  expect(formatDate("soon")).toBe("soon");
   expect(formatClock("2026-11-28T14:28:51Z")).toBe("28 Nov, 14:28 UTC");
   expect(elapsed("2026-11-28T09:09:26Z", "2026-11-29T23:07:04Z")).toBe(
     "38 hours",

@@ -170,13 +170,15 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        {{- if .Values.runbookRevert.enabled }}
-        {{- include "runbook.ownerContainer" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
-        {{- end }}
+        # The runbook owner runs in reviewer-runbook.yaml (HOME-1411).
         - name: reviewer
           image: {{ include "factory.reviewerImage" . | quote }}
           imagePullPolicy: {{ $c.image.pullPolicy }}
           env:
+            {{- if $c.githubStateWakeups }}
+            - name: FACTORY_REVIEWER_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: factory-reviewer-db, key: DATABASE_URL}}
+            {{- end }}
             {{- with .Values.reviewer.traceEndpoint }}
             - name: OTEL_SERVICE_NAME
               value: factory-reviewer
@@ -251,9 +253,6 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
-        {{- if .Values.runbookRevert.enabled }}
-        {{- include "runbook.ownerVolumes" (dict "root" . "owner" "factory-reviewer") | nindent 8 }}
-        {{- end }}
         {{- if ne $c.goalAudit.storage "bucket" }}
         - name: goal-audit
           persistentVolumeClaim:

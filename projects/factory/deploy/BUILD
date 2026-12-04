@@ -15,6 +15,7 @@ filegroup(
         "//projects/factory/harness/claude:__pkg__",
         "//projects/factory/harness/codex:__pkg__",
         "//projects/home-cluster/platform/authentik/chart:__pkg__",
+        "//projects/home-cluster/platform/otel-collector/chart:__pkg__",
     ],
 )
 

@@ -138,18 +138,44 @@ func run(log *slog.Logger) error {
 		_ = srv.Shutdown(sctx)
 	}()
 
+	quota := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "factory_reviewer_github_quota_remaining_ratio",
+		Help: "Fraction of primary GitHub quota remaining for an App installation (App ID and account).",
+	}, []string{"installation", "resource"})
+	reg.MustRegister(quota)
+	requests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "factory_reviewer_github_requests_total",
+		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, " +
+			"graphql, error). graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; " +
+			"not_modified and a 401 error are free. first_read is a read with no cached ETag (a restart or an eviction).",
+	}, []string{"operation", "kind"})
+	reg.MustRegister(requests)
+	etags := &github.ETagCache{Observe: func(notModified bool) {
+		if notModified {
+			m.Conditional.WithLabelValues("not_modified").Inc()
+		} else {
+			m.Conditional.WithLabelValues("changed").Inc()
+		}
+	}}
+	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "factory_reviewer_github_etag_entries",
+		Help: "GitHub responses held in the reviewer's ETag cache.",
+	}, func() float64 { return float64(etags.Len()) }))
+	reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+		Name: "factory_reviewer_github_etag_evictions_total",
+		Help: "ETag cache entries dropped to stay within its bound; the next read of each is a first_read.",
+	}, func() float64 { return float64(etags.Evictions()) }))
 	gh := &github.Client{
+		ObserveRequest: func(o github.RequestObservation) { requests.WithLabelValues(o.Operation, o.Kind).Inc() },
+		ObserveQuota: func(repo, resource string, remaining, limit int) {
+			owner, _, _ := strings.Cut(repo, "/")
+			quota.WithLabelValues(fmt.Sprintf("%d/%s", cfg.AppID, strings.ToLower(owner)), resource).Set(float64(remaining) / float64(limit))
+		},
 		BaseURL: cfg.GitHubURL,
 		Tokens: &github.BrokerTokens{
 			URL: cfg.ReviewBrokerURL, Path: reviewerTokenPath, Bearer: fileToken(cfg.ReviewBrokerTokenFile),
 		},
-		ETags: &github.ETagCache{Observe: func(notModified bool) {
-			if notModified {
-				m.Conditional.WithLabelValues("not_modified").Inc()
-			} else {
-				m.Conditional.WithLabelValues("changed").Inc()
-			}
-		}},
+		ETags: etags,
 	}
 	kagentTokens := &kagent.TokenSource{Path: cfg.KagentTokenFile}
 	a2a := &kagent.A2A{BaseURL: cfg.KagentURL, Tokens: kagentTokens}
@@ -212,6 +238,17 @@ func run(log *slog.Logger) error {
 	if s := cfg.Semgrep; s != nil {
 		semgrep = &review.Semgrep{APIKey: os.Getenv("SEMGREP_API_KEY"), AppID: s.AppID, CheckName: s.CheckName, Wait: time.Duration(s.Wait)}
 	}
+	var arbiter *review.Arbiter
+	if a := cfg.Arbiter; a != nil && a.Enabled {
+		// Observe mode (HOME-1445): the answer is recorded and changes no
+		// verdict. The veto settings are proposals that nothing enforces yet.
+		arbiter = &review.Arbiter{
+			Agent: kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, Timeout: time.Duration(a.Timeout),
+			ProposerLogins: a.ProposerLogins, ProposerBranchPrefixes: a.ProposerBranchPrefixes, ProposerIssueAuthors: a.ProposerIssueAuthors,
+		}
+		log.Info("arbiter enabled in observe mode", "agent", a.KagentNamespace+"/"+a.KagentAgent, "timeout", time.Duration(a.Timeout).String(),
+			"veto_window", time.Duration(a.VetoWindow).String(), "overturn_threshold", a.OverturnThreshold, "overturn_window", a.OverturnWindow)
+	}
 	runs := &github.BrokerRuns{URL: cfg.BrokerURL, Bearer: fileToken(cfg.BrokerTokenFile)}
 	eng := review.New(review.Config{
 		Runs:               runs,
@@ -237,6 +274,8 @@ func run(log *slog.Logger) error {
 		GoalAudit:          audit,
 		GoalTasks:          audit,
 		GoalSessions:       sessions,
+		Arbiter:            arbiter,
+		ArbiterAudit:       audit,
 	}, gh, a2a, m, log)
 	if cfg.GoalReasonsAddr != "" {
 		// Apart from /metrics: the network policy admits only the connector.
@@ -267,13 +306,75 @@ func run(log *slog.Logger) error {
 		}()
 		defer pin.Close()
 	}
+	if snap := openETagSnapshot(); snap != nil {
+		restoreETags(ctx, snap, etags, log)
+		saved := make(chan struct{})
+		go func() { defer close(saved); keepETags(ctx, snap, etags, log) }()
+		// Cancel first: an early return must start the final save, not wait.
+		defer func() { stop(); <-saved }()
+	}
 	log.Info("reviewer started", "bindings", names, "check", cfg.CheckName, "app_id", cfg.AppID, "comment_author", cfg.CommentAuthor,
 		"concurrency", cfg.Concurrency, "poll", time.Duration(cfg.Intervals.Poll).String())
+	if dsn := os.Getenv("FACTORY_REVIEWER_DATABASE_URL"); dsn != "" {
+		return runGitHubState(ctx, dsn, eng, time.Duration(cfg.Intervals.Poll), cfg.AppID, cfg.CommentAuthor, reg, log)
+	}
 	return eng.Run(ctx, time.Duration(cfg.Intervals.Poll))
+}
+
+// openETagSnapshot keeps the GitHub ETag cache in the goal audit bucket
+// when the reviewer has its key (HOME-1411): a restart then revalidates
+// its reads (304s are free) instead of reading about 700 paths cold.
+func openETagSnapshot() *review.ETagSnapshot {
+	switch os.Getenv("FACTORY_REVIEWER_GOAL_AUDIT") {
+	case "bucket", "mirror":
+		return review.OpenBucketETagSnapshot(goalAuditKeyDir())
+	}
+	return nil
+}
+
+// restoreETags loads the last snapshot. The bucket never stops a start: a
+// slow or failed read starts with an empty cache.
+func restoreETags(ctx context.Context, snap *review.ETagSnapshot, etags *github.ETagCache, log *slog.Logger) {
+	lctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	entries, err := snap.Load(lctx)
+	if err != nil {
+		log.Warn("github etag cache not restored", "error", err)
+		return
+	}
+	log.Info("github etag cache restored", "entries", etags.Restore(entries))
+}
+
+// keepETags saves the cache every 10 minutes and once on shutdown, while
+// the reviews drain, so a rollout's next process starts warm.
+func keepETags(ctx context.Context, snap *review.ETagSnapshot, etags *github.ETagCache, log *slog.Logger) {
+	save := func(final bool) {
+		sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		kept, err := snap.Save(sctx, etags.Entries())
+		switch {
+		case err != nil:
+			log.Warn("github etag cache not saved", "error", err)
+		case final:
+			log.Info("github etag cache saved", "entries", kept)
+		}
+	}
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			save(true)
+			return
+		case <-t.C:
+			save(false)
+		}
+	}
 }
 
 // goalAuditStore is every goal audit store's surface the reviewer uses.
 type goalAuditStore interface {
+	review.ArbiterAudit
 	review.GoalAudit
 	review.GoalHistory
 	review.GoalTasks

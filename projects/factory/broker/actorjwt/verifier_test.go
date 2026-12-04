@@ -3,6 +3,9 @@ package actorjwt
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"sync"
@@ -206,5 +209,117 @@ func TestAdminSubject(t *testing.T) {
 		if (field == "valid") != (err == nil && subject == "operator") {
 			t.Fatalf("%s: subject %q, err %v", field, subject, err)
 		}
+	}
+}
+
+// TestAlgorithms covers each accepted and rejected algorithm and key size.
+// ES256 (P-256) is rejected since HOME-1426.
+func TestAlgorithms(t *testing.T) {
+	idp := fakes.NewIdP(t)
+	c := &clock{now: time.Unix(1_800_000_000, 0)}
+	rs3072 := fakes.NewRSASigner(t, "rs3072")
+	rs4096 := fakes.NewRSASignerBits(t, "rs4096", 4096)
+	rs2048 := fakes.NewRSASignerBits(t, "rs2048", 2048)
+	es384 := fakes.NewES384Signer(t, "es384")
+	es256 := fakes.NewES256Signer(t, "es256")
+	k521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es512 := fakes.Signer{Kid: "es512", Alg: "ES512", EC: k521}
+
+	// JWKs whose alg disagrees with their key type or curve.
+	relabel := func(s fakes.Signer, kid, alg string) (fakes.Signer, map[string]string) {
+		s.Kid = kid
+		jwk := s.JWK()
+		jwk["alg"] = alg
+		return s, jwk
+	}
+	p256AsES384, p256AsES384JWK := relabel(es256, "p256-as-es384", "ES384")
+	p384AsES256, p384AsES256JWK := relabel(es384, "p384-as-es256", "ES256")
+	rsaAsRS384, rsaAsRS384JWK := relabel(rs3072, "rsa-as-rs384", "RS384")
+	p521JWK := es512.JWK()
+	p521JWK["crv"], p521JWK["alg"] = "P-521", "ES512"
+
+	idp.PublishJWKs(rs3072.JWK(), rs4096.JWK(), rs2048.JWK(), es384.JWK(), es256.JWK(),
+		p256AsES384JWK, p384AsES256JWK, rsaAsRS384JWK, p521JWK)
+	v := newVerifier(t, idp, c)
+	ctx := context.Background()
+
+	header := func(s fakes.Signer, alg string) fakes.Signer { s.Alg = alg; return s }
+	for name, tc := range map[string]struct {
+		signer fakes.Signer
+		want   string
+	}{
+		"RS256 RSA-3072":            {rs3072, ""},
+		"RS256 RSA-4096":            {rs4096, ""},
+		"ES384 P-384":               {es384, ""},
+		"ES256 P-256 rejected":      {es256, ReasonAlgorithm},
+		"RS256 RSA-2048 rejected":   {rs2048, ReasonUnknownKey},
+		"ES512 P-521 rejected":      {es512, ReasonAlgorithm},
+		"RS384 header":              {header(rs3072, "RS384"), ReasonAlgorithm},
+		"ES384 header, P-256 key":   {header(es256, "ES384"), ReasonUnknownKey},
+		"ES256 header, P-384 key":   {header(es384, "ES256"), ReasonAlgorithm},
+		"RS256 header, P-384 key":   {header(es384, "RS256"), ReasonAlgorithm},
+		"ES384 header, RSA key":     {header(rs3072, "ES384"), ReasonAlgorithm},
+		"P-256 JWK labelled ES384":  {p256AsES384, ReasonAlgorithm},
+		"P-384 JWK labelled ES256":  {p384AsES256, ReasonUnknownKey},
+		"RSA JWK labelled RS384":    {rsaAsRS384, ReasonUnknownKey},
+		"ES384 header on P-256 JWK": {header(p256AsES384, "ES384"), ReasonUnknownKey},
+		"RS256 header on RS384 JWK": {header(rsaAsRS384, "RS256"), ReasonUnknownKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := v.Verify(ctx, tc.signer.Sign(t, claimsAt(idp, c.Now()))); reason(err) != tc.want {
+				t.Fatalf("Verify() reason = %q, want %q", reason(err), tc.want)
+			}
+		})
+	}
+}
+
+// TestParseKey checks which JWKs the key set keeps, and the algorithm each
+// key may verify.
+func TestParseKey(t *testing.T) {
+	rsaJWK := func(bits int, alg string) jsonKey {
+		s := fakes.NewRSASignerBits(t, "r", bits)
+		j := s.JWK()
+		return jsonKey{Kty: "RSA", Kid: "r", Alg: alg, N: j["n"], E: j["e"]}
+	}
+	ecJWK := func(s fakes.Signer, crv, alg string) jsonKey {
+		j := s.JWK()
+		return jsonKey{Kty: "EC", Kid: "e", Crv: crv, Alg: alg, X: j["x"], Y: j["y"]}
+	}
+	p256, p384 := fakes.NewES256Signer(t, "e"), fakes.NewES384Signer(t, "e")
+	rsa3072 := rsaJWK(3072, "RS256")
+	for name, tc := range map[string]struct {
+		key  jsonKey
+		want string // accepted alg, or "" when rejected
+	}{
+		"RSA-3072 RS256":        {rsa3072, "RS256"},
+		"RSA-3072 no alg":       {rsaJWK(3072, ""), "RS256"},
+		"RSA-2048":              {rsaJWK(2048, "RS256"), ""},
+		"RSA RS384":             {rsaJWK(3072, "RS384"), ""},
+		"RSA with crv":          {func() jsonKey { k := rsa3072; k.Crv = "P-384"; return k }(), ""},
+		"P-384 ES384":           {ecJWK(p384, "P-384", "ES384"), "ES384"},
+		"P-384 no alg":          {ecJWK(p384, "P-384", ""), "ES384"},
+		"P-384 labelled ES256":  {ecJWK(p384, "P-384", "ES256"), ""},
+		"P-256 ES256":           {ecJWK(p256, "P-256", "ES256"), ""},
+		"P-256 labelled ES384":  {ecJWK(p256, "P-256", "ES384"), ""},
+		"P-256 coords as P-384": {ecJWK(p256, "P-384", "ES384"), ""},
+		"P-521":                 {jsonKey{Kty: "EC", Kid: "e", Crv: "P-521", Alg: "ES512"}, ""},
+		"RSA kty with EC alg":   {func() jsonKey { k := rsa3072; k.Alg = "ES384"; return k }(), ""},
+		"oct":                   {jsonKey{Kty: "oct", Kid: "o", Alg: "HS256"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := tc.key.parse()
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("parse() accepted %s key", got.alg)
+				}
+				return
+			}
+			if err != nil || got.alg != tc.want {
+				t.Fatalf("parse() = %q, %v; want %q", got.alg, err, tc.want)
+			}
+		})
 	}
 }

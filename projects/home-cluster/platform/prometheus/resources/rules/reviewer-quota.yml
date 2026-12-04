@@ -1,0 +1,16 @@
+groups:
+  # The reviewer reads every open PR's heads on each poll, from the App
+  # installation's hourly GitHub quota. Warn before it runs out, because a
+  # rate-limited reviewer starts no reviews (HOME-1091).
+  - name: reviewer-quota
+    rules:
+      - alert: ReviewerGitHubQuotaLow
+        expr: factory_reviewer_github_quota_remaining_ratio <= 0.2
+        labels:
+          severity: warning
+        annotations:
+          action: "Inspect reviewer GitHub request volume for this resource and reduce polling until quota resets."
+          graph: "factory_reviewer_github_quota_remaining_ratio"
+          threshold: "0.20"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#reviewergithubquotalow"
+          summary: "Reviewer installation {{ $labels.installation }} has at most 20% of its {{ $labels.resource }} quota left"

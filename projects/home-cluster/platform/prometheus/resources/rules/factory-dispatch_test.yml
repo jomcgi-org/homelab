@@ -1,0 +1,153 @@
+# promtool unit tests for factory-dispatch.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - factory-dispatch.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The send wait works while every send is "ready" or "waiting". A "timeout"
+  # or an "unknown" in the last 15 min fires the alert. It stays on for 15
+  # min more, so it clears 30 min after the last one.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_worker_waits_total{job="factory-connector",outcome="ready"}'
+        values: "0+1x40"
+      - series: 'factory_connector_worker_waits_total{job="factory-connector",outcome="waiting"}'
+        values: "0+3x40"
+      - series: 'factory_connector_worker_waits_total{job="factory-connector",outcome="timeout"}'
+        values: "0x10 1x30"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FactoryWorkerWaitNotHolding
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: FactoryWorkerWaitNotHolding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              outcome: timeout
+            exp_annotations:
+              action: "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events)."
+              graph: 'sum(increase(factory_connector_worker_waits_total{job="factory-connector",outcome="timeout"}[15m]))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+              summary: "The connector's worker wait ended as timeout 1 time(s) in the last 15 min"
+      - eval_time: 35m
+        alertname: FactoryWorkerWaitNotHolding
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              outcome: timeout
+            exp_annotations:
+              action: "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events)."
+              graph: 'sum(increase(factory_connector_worker_waits_total{job="factory-connector",outcome="timeout"}[15m]))'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+              summary: "The connector's worker wait ended as timeout 1 time(s) in the last 15 min"
+      - eval_time: 45m
+        alertname: FactoryWorkerWaitNotHolding
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_runnable_runs{job="factory-connector"}'
+        values: "1x32"
+      - series: 'factory_connector_sends_total{job="factory-connector",kind="initial",outcome="accepted"}'
+        values: "0x30 1x1"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: FactoryConnectorStalled
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              action: "Check connector logs for dispatch errors and compare occupied scheduler slots by agent with its concurrency limit."
+              graph: 'max(factory_connector_runnable_runs{job="factory-connector"})'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
+              summary: "Runnable factory runs have waited 30 minutes without a successful send."
+      - eval_time: 31m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_runnable_runs{job="factory-connector"}'
+        values: "0x40"
+      - series: 'factory_connector_held_runs{job="factory-connector"}'
+        values: "2x40"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+
+  # A send at minute 29 prevents notification even if other work keeps waiting.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_runnable_runs{job="factory-connector"}'
+        values: "1x31"
+      - series: 'factory_connector_sends_total{job="factory-connector",kind="initial",outcome="accepted"}'
+        values: "0x28 1x2"
+    alert_rule_test:
+      - eval_time: 28m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+      - eval_time: 29m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+
+  # The failed collection at minute 20 omits the runnable gauge. Fresh
+  # positive observations start at minute 21, even if work changed in the gap.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_runnable_runs{job="factory-connector"}'
+        values: "1x19 stale 1x30"
+      - series: 'factory_connector_dispatch_collection_success{job="factory-connector"}'
+        values: "1x19 0 1x30"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: FactoryConnectorStalled
+        exp_alerts: []
+      - eval_time: 51m
+        alertname: FactoryConnectorStalled
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              action: "Check connector logs for dispatch errors and compare occupied scheduler slots by agent with its concurrency limit."
+              graph: 'max(factory_connector_runnable_runs{job="factory-connector"})'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
+              summary: "Runnable factory runs have waited 30 minutes without a successful send."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"}'
+        values: "0 60x16 0"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Factory has waited over 15 minutes to find a pull request after creation"
+              action: "Check the work item logs and search GitHub for open and closed PRs on the branch."
+              graph: 'time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0)'
+              threshold: "900"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
+      - eval_time: 18m
+        alertname: FactoryUnresolvedPRCreate
+        exp_alerts: []

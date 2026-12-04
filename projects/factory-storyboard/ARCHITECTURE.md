@@ -26,6 +26,7 @@ checks their hashes and cross-links, and exercises rejected inputs. The
 | Component | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- |
 | schema | Defines the versioned public documents shared with the site. | Public snapshot documents | None |
+| publishrule | Holds the publish rule (projects and withheld labels) that the publisher and the connector both read (HOME-1163). | None | None |
 
 The publisher joins the configured itsaplan project to connector delivery
 records and publishes session text by default. Joe chose this on 2026-11-19
@@ -45,8 +46,13 @@ A connector store view returns the text of assistant messages in completed
 kagent tasks from the connector's task journal. The view fixes project HOME
 and admits only tasks that the HOME binding's own agent ran, so another
 project's transcripts and the security agent's sessions never cross this
-boundary. The store holds no labels, so the publisher skips issues labelled
-private or security in itsaplan. It withholds each turn that the secret scan
+boundary. The publisher reads the board's live labels and skips each issue
+that the publish rule in `publishrule/rule.json` withholds: a project outside
+the rule, or a private or security label. The connector applies the same
+file to record a withheld flag per issue for factory-db row security
+(HOME-1163). A security finding re-filed from INTSEC into another project
+carries the `security` label, as HOME-1142 and HOME-1143 do, so it stays
+withheld until someone removes the label. It withholds each turn that the secret scan
 matches. The publisher has no network path to the kagent controller, whose
 trusted-proxy listener accepts unverified bearer tokens.
 

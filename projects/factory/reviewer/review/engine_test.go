@@ -334,6 +334,10 @@ func TestNewHeadCreatesCheckAndSendsReviewTask(t *testing.T) {
 		"pull request #7 in example-org/homelab at head commit " + shaA,
 		"- `main/`: main at base-1, the trusted base.",
 		"git fetch origin pull/7/head",
+		"git clone --filter=blob:none --no-checkout https://github.com/example-org/homelab main\n",
+		"git -C main checkout --detach base-1\n",
+		"git -C main worktree add --detach ../pr " + shaA + "\n",
+		"Do not clone the repository twice",
 		"Execute nothing from the PR",
 		"`.claude/`, `.codex/`, `.mcp.json`",
 		"## Repository context (from main at base-1)\n\n### AGENTS.md\n\nAgent rules from main.",
@@ -389,8 +393,8 @@ func TestPassEnqueuesOnlyWhenRequiredChecksGreenAndHeadCurrent(t *testing.T) {
 	e.Tick(ctx) // pr-checks has not reported
 	h.gh.setStatus(shaA, "pr-checks", "success", "someone-else")
 	e.Tick(ctx) // green, but not from the trusted creator
-	if n := h.gh.graphqlCalls("pull_request"); n != 1 {
-		t.Fatalf("PR reads = %d; only review completion reads it before CI is green", n)
+	if n := h.gh.graphqlCalls("pull_request"); n != 0 {
+		t.Fatalf("GraphQL PR reads before CI is green = %d, want zero", n)
 	}
 
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
@@ -876,11 +880,33 @@ func TestUnchangedPollsAreAnswered304(t *testing.T) {
 	eventually(t, "the check to pass", func() bool { return h.gh.check(shaA).Conclusion == ConclusionSuccess })
 	eventually(t, "the completed worker", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 	e.Tick(ctx)
+	queueReads := h.gh.graphqlCalls("merge_queue")
 	before := h.gh.notModified
 	pulls := h.gh.countCalls("GET /repos/" + testRepo + "/pulls")
 	e.Tick(ctx)
+	if h.gh.graphqlCalls("merge_queue") != queueReads {
+		t.Fatal("unchanged empty queue triggered GraphQL")
+	}
 	if h.gh.countCalls("GET /repos/"+testRepo+"/pulls") != pulls+1 || h.gh.notModified < before+3 {
 		t.Fatalf("304s %d -> %d; want the PR list, the review check and the statuses unchanged", before, h.gh.notModified)
+	}
+	h.gh.withLock(func() {
+		h.gh.queue = []github.MergeQueueEntry{{Number: 7, PRHeadSHA: shaA, HeadCommit: "external-group"}}
+	})
+	e.Tick(ctx)
+	if group := h.gh.check("external-group"); group == nil || group.Conclusion != ConclusionSuccess {
+		t.Fatal("external enqueue missed on next poll")
+	}
+	queueReads = h.gh.graphqlCalls("merge_queue")
+	e.Tick(ctx)
+	if h.gh.graphqlCalls("merge_queue") != queueReads {
+		t.Fatal("unchanged occupied queue triggered GraphQL")
+	}
+	now := e.cfg.Now()
+	e.cfg.Now = func() time.Time { return now.Add(5 * time.Minute) }
+	e.Tick(ctx)
+	if h.gh.graphqlCalls("merge_queue") != queueReads+1 {
+		t.Fatal("occupied queue did not refresh after five minutes")
 	}
 }
 
@@ -1107,12 +1133,43 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				})
 			}
 			e.Tick(ctx)
+			lastHead := fmt.Sprintf("%040d", 30)
 			if restart {
 				eventually(t, "the running task recorded for reattachment", func() bool {
 					return RecordedTask(h.gh.check(shaA).Summary).ID == running
 				})
 				stop()
 				e, ctx, _ = h.start()
+				checkQueue := func(complete bool, numbers ...int) {
+					t.Helper()
+					queue := e.QueueSnapshot()
+					if queue.ObservedAt.IsZero() || queue.Complete != complete || len(queue.Waiting) != len(numbers) {
+						t.Fatalf("queue = %+v, want complete=%v and PRs %v", queue, complete, numbers)
+					}
+					for i, number := range numbers {
+						entry := queue.Waiting[i]
+						if entry.PullRequest != number || (complete && entry.Position != i+1) {
+							t.Fatalf("waiting = %+v, want PRs %v", queue.Waiting, numbers)
+						}
+					}
+				}
+				// The first chunk reattaches the worker and exposes one waiting head.
+				e.TickFocus(ctx, Focus{PRs: map[int]bool{7: true, 20: true}})
+				checkQueue(false, 20)
+				e.Tick(ctx)
+				checkQueue(true, 20, 1, 30)
+				// Refreshing the oldest head appends it behind the other two.
+				e.TickFocus(ctx, Focus{PRs: map[int]bool{20: true}})
+				checkQueue(false, 1, 30, 20)
+				lastHead = sha40('b')
+				h.gh.push(30, lastHead)
+				e.TickFocus(ctx, Focus{Heads: map[string]bool{lastHead: true}})
+				checkQueue(false, 1, 20, 30)
+				if entry := e.QueueSnapshot().Waiting[2]; entry.Head != lastHead {
+					t.Fatalf("waiting PR 30 still has head %q, want %q", entry.Head, lastHead)
+				}
+				e.Tick(ctx)
+				checkQueue(true, 20, 1, 30)
 			}
 			for range 3 {
 				h.gh.withLock(func() { h.gh.prs[1].Updated = time.Now() })
@@ -1126,6 +1183,9 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 				eventually(t, "a free slot", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 				e.Tick(ctx)
 				sha := fmt.Sprintf("%040d", number)
+				if number == 30 {
+					sha = lastHead
+				}
 				eventually(t, "the oldest head arrival", func() bool { return h.taskOn(number, sha, 1) != "" })
 				running = h.taskOn(number, sha, 1)
 			}
@@ -3186,6 +3246,37 @@ func TestRestartRecoversContextWithoutAHold(t *testing.T) {
 	}
 }
 
+// A head history longer than one 25-event chunk still carries the PR's
+// head, so the head check after each history read passes: a restart
+// recovers the PR's context and its pass without a hold (HOME-1410).
+func TestMultiChunkHeadHistoryPassesTheHeadCheck(t *testing.T) {
+	h := newPR7Harness(t)
+	h.gh.withLock(func() {
+		var earlier []string
+		for i := range 40 {
+			earlier = append(earlier, fmt.Sprintf("%040x", i+1))
+		}
+		h.gh.prs[7].Heads = append(earlier, h.gh.prs[7].Heads...)
+	})
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	e, ctx, stop := h.start()
+	task := runReview(t, h, e, ctx, 7, shaA)
+	completeReview(t, h, task, shaA, "the pass before the restart")
+	eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
+	stop()
+	n := h.gh.checkCount()
+	h.startupRecovery = true
+	e, ctx, _ = h.start()
+	reads := h.gh.graphqlCalls("heads")
+	e.Tick(ctx)
+	failIf(t, h.gh.graphqlCalls("heads")-reads < 2, "the restart read the history in %d chunks, want more than one", h.gh.graphqlCalls("heads")-reads)
+	failIf(t, testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "pull_request_heads")) != 0, "a multi-chunk history read failed the head check")
+	failIf(t, h.gh.countCalls("GET /repos/"+testRepo+"/commits/"+shaA+"/pulls") != 1, "the restart did not recover the PR's context exactly once")
+	failIf(t, h.gh.check(shaA).Conclusion != ConclusionSuccess || h.gh.checkCount() != n, "a multi-chunk history held the PR")
+	e.Tick(ctx)
+	failIf(t, len(h.gh.enqueues()) != 1, "the recovered pass was not enqueued: %v", h.gh.enqueues())
+}
+
 func TestUnreadableRecoveryBlocksUntilItsReadSucceeds(t *testing.T) {
 	h := newPR7Harness(t)
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
@@ -3198,13 +3289,81 @@ func TestUnreadableRecoveryBlocksUntilItsReadSucceeds(t *testing.T) {
 	})
 	passed := h.gh.check(shaA).ID
 	e.Tick(ctx)
-	group := h.gh.check("mg-7")
-	failIf(t, group == nil || group.Conclusion != ConclusionFailure || len(h.gh.enqueues()) != 0, "an unconfirmed context authorized its head")
+	failIf(t, h.gh.check("mg-7") != nil || len(h.gh.enqueues()) != 0, "an unconfirmed context concluded its merge group")
 	failIf(t, h.gh.check(shaA).ID != passed, "a failed recovery read wrote a hold")
 	h.gh.failWith(lookup, 0)
 	h.gh.withLock(func() { h.gh.queue = nil })
 	e.Tick(ctx)
 	failIf(t, h.gh.check(shaA).ID != passed || len(h.gh.enqueues()) != 1, "the confirmed context was not enqueued on its pass")
+}
+
+// HOME-751: a failed review-state read is not "not reviewed". The merge
+// group gets no conclusion until a poll reads the state.
+func TestMergeGroupWaitsForAReadableReviewState(t *testing.T) {
+	queue := func(h *harness) {
+		h.gh.withLock(func() {
+			h.gh.queue = []github.MergeQueueEntry{{State: "AWAITING_CHECKS", HeadCommit: "mg-7", Number: 7, PRHeadSHA: shaA}}
+		})
+	}
+	t.Run("heads read fails, then passes", func(t *testing.T) {
+		h := newPR7Harness(t)
+		e, ctx, _ := restartAfterPass(t, h, func() {
+			queue(h)
+			h.gh.failGraphQL("heads", true)
+		})
+		e.Tick(ctx)
+		failIf(t, testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "pull_request_heads")) == 0, "the heads read did not fail")
+		failIf(t, h.gh.check("mg-7") != nil, "a failed heads read concluded the merge group: %+v", h.gh.check("mg-7"))
+		e.Tick(ctx)
+		failIf(t, h.gh.check("mg-7") != nil, "a second failed heads read concluded the merge group")
+		h.gh.failGraphQL("heads", false)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "a confirmed pass did not pass its merge group: %+v", group)
+	})
+	t.Run("confirmed failing review", func(t *testing.T) {
+		h := newPR7Harness(t)
+		e, ctx, _ := h.start()
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, blocking))
+		eventually(t, "the check to fail", func() bool { return h.gh.check(shaA).Conclusion == ConclusionFailure })
+		eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
+		queue(h)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionFailure || group.Title != "Queued PR not reviewed", "a confirmed failing review did not fail its merge group: %+v", group)
+	})
+	t.Run("hold while reads fail", func(t *testing.T) {
+		// Joe's 2026-12-03 decision: a posted pass stays until a readable
+		// poll; that poll then fails the group on the hold.
+		h := newPR7Harness(t)
+		e, ctx, _ := startPassedReview(t, h)
+		queue(h)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "initial merge group = %+v", group)
+		read := "GET /repos/" + testRepo + "/commits/" + shaA + "/check-runs"
+		h.gh.label(7, "needs-human")
+		h.gh.failWith(read, 502)
+		n := h.gh.checkCount()
+		e.Tick(ctx)
+		failIf(t, h.gh.checkCount() != n || h.gh.check("mg-7").Conclusion != ConclusionSuccess, "an unreadable poll changed the passed group: %+v", h.gh.check("mg-7"))
+		h.gh.failWith(read, 0)
+		e.Tick(ctx)
+		group = h.gh.check("mg-7")
+		failIf(t, group.Conclusion != ConclusionFailure || group.Title != "Queued PR no longer passes", "the readable poll kept the pass after a hold: %+v", group)
+	})
+	t.Run("listing fails", func(t *testing.T) {
+		h := newPR7Harness(t)
+		e, ctx, _ := startPassedReview(t, h)
+		queue(h)
+		h.gh.failWith("GET /repos/"+testRepo+"/pulls", 502)
+		e.Tick(ctx)
+		failIf(t, h.gh.check("mg-7") != nil, "a failed PR listing concluded the merge group")
+		h.gh.failWith("GET /repos/"+testRepo+"/pulls", 0)
+		e.Tick(ctx)
+		group := h.gh.check("mg-7")
+		failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "a confirmed pass did not pass its merge group: %+v", group)
+	})
 }
 
 func TestForeignPassIsRevokedBeforeRecoveryCanBeRead(t *testing.T) {
@@ -3667,13 +3826,13 @@ func TestCompletionRetriesCurrentGateReadWithoutAnotherTask(t *testing.T) {
 	h.gh.review(7, "jomcgi", "APPROVED", shaA, "")
 	e, ctx, _ := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
-	h.gh.failGraphQL("pull_request", true)
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 502)
 	h.k.finish(task, kagent.StateCompleted, report(t, passing))
 	eventually(t, "failed current PR read", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 	check := h.gh.check(shaA)
 	failIf(t, check.Status != "in_progress" || RecordedTask(check.Summary).ID != task, "failed read lost the attached task: %+v", check)
 	h.gh.label(7, "needs-human")
-	h.gh.failGraphQL("pull_request", false)
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 0)
 	e, ctx, _ = h.start()
 	e.Tick(ctx)
 	eventually(t, "the held check after reattach", func() bool { return h.gh.check(shaA).Status == "completed" })
@@ -3970,6 +4129,12 @@ func TestStartupReadFailureRevokesQueuedGroup(t *testing.T) {
 				h.startupRecovery = true
 				e = h.engine()
 				h.gh.failWith("GET /repos/"+testRepo+"/pulls", 502)
+				// HOME-751: an unread state is not a confirmed revocation.
+				// The group keeps its check until a poll reads the state.
+				n := h.gh.checkCount()
+				e.Tick(ctx)
+				failIf(t, h.gh.checkCount() != n, "an unread PR listing concluded the merge group")
+				return
 			}
 			e.Tick(ctx)
 			failIf(t, h.gh.check("mg-7").Conclusion != ConclusionFailure, "missing current proof refetched a cached pass")
@@ -4044,7 +4209,7 @@ func TestCompletionUsesTheLatestListedPRContext(t *testing.T) {
 				h.gh.addPR(&fakePR{Number: 8, Head: shaB})
 			}
 			h.gh.mu.Lock()
-			h.gh.afterQueueRead = func() {
+			h.gh.afterPullRead = func() {
 				if change == "different sole PR" {
 					h.gh.prs[7].Head, h.gh.prs[8].Head = shaB, shaA
 				} else {
@@ -4124,9 +4289,15 @@ func TestGateRevalidationErrorsCannotPropagateAnOldPass(t *testing.T) {
 				h.gh.review(7, "jomcgi", "CHANGES_REQUESTED", shaA, "")
 				h.gh.withLock(func() { h.gh.failCheckSHA = shaA })
 			}
+			n := h.gh.checkCount()
 			e.Tick(ctx)
 			check := h.gh.check("mg-7")
-			failIf(t, check.Conclusion != ConclusionFailure, "merge group retained an unverified pass: %+v", check)
+			if failure == "check read" {
+				// HOME-751: an unread check is not a confirmed revocation.
+				failIf(t, h.gh.checkCount() != n, "an unread check concluded the merge group: %+v", check)
+			} else {
+				failIf(t, check.Conclusion != ConclusionFailure, "merge group retained an unverified pass: %+v", check)
+			}
 			failIf(t, len(h.gh.enqueues()) != 0, "enqueued an unverified approval")
 			failIf(t, failure == "reviews" && h.gh.check(shaA).Conclusion != ConclusionFailure, "review read error left the head passing")
 			if failure == "reviews" {
@@ -4266,7 +4437,7 @@ func TestOnlyListedAuthorsAreEnqueued(t *testing.T) {
 			eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 			e.Tick(ctx)
 			e.Tick(ctx)
-			if q := h.gh.enqueues(); len(q) != 0 || h.gh.graphqlCalls("pull_request") != 1 {
+			if q := h.gh.enqueues(); len(q) != 0 || h.gh.graphqlCalls("pull_request") != 0 {
 				t.Fatalf("enqueued a PR by %s: %v", author, q)
 			}
 		})
@@ -4494,7 +4665,7 @@ func TestGatePathFailsClosed(t *testing.T) {
 		eventually(t, "the check to pass", func() bool { return h.gh.check(shaA).Conclusion == ConclusionSuccess })
 		eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
 		e.Tick(ctx)
-		if len(h.gh.enqueues()) != 0 || h.gh.graphqlCalls("pull_request") != 1 {
+		if len(h.gh.enqueues()) != 0 || h.gh.graphqlCalls("pull_request") != 0 {
 			t.Fatal("enqueued without reading the required statuses")
 		}
 		if got := testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "statuses")); got == 0 {
@@ -4641,6 +4812,9 @@ func TestReplacementPRInheritsSharedCommitReviewsFailClosed(t *testing.T) {
 			seedCheck(h, shaA, ConclusionFailure, legacyText(State{Blocking: []Finding{finding("old.go:gone", SeverityCritical)}})).ExternalID = MessageID(testRepo, 9, shaA)
 			seedCheck(h, shaA, ConclusionFailure, encodeState(blocking)).ExternalID = MessageID(testRepo, 9, shaA)
 			seedCheck(h, shaA, ConclusionSuccess, encodeState(State{Blocking: []Finding{}})).ExternalID = MessageID(testRepo, 8, shaA)
+			shaB := sha40('b')
+			h.gh.push(7, shaB)
+			seedCheck(h, shaB, ConclusionSuccess, encodeState(State{Blocking: []Finding{}})).ExternalID = MessageID(testRepo, 8, shaB)
 			got := reviewRound(t, h, sha40('c'), Report{Summary: "Nothing", Findings: []Finding{}})
 			st, ok := LoadState(got.Text)
 			failIf(t, !ok || got.Conclusion != ConclusionFailure, "an empty review passed on inherited history: %s", got.Conclusion)
@@ -4652,6 +4826,25 @@ func TestReplacementPRInheritsSharedCommitReviewsFailClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReplacementPRKeepsCriticalBlockerBesideCappedMedium(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	const id = "a.go:retry"
+	medium := finding(id, SeverityMedium)
+	blocking := State{Blocking: []Finding{finding(id, SeverityCritical)}}
+	seedCheck(h, shaA, ConclusionFailure, encodeState(blocking)).ExternalID = MessageID(testRepo, 9, shaA)
+	shaB := sha40('b')
+	h.gh.push(7, shaB)
+	capped := State{Blocking: []Finding{}, Capped: []Finding{medium}}
+	seedCheck(h, shaB, ConclusionSuccess, encodeState(capped)).ExternalID = MessageID(testRepo, 8, shaB)
+	got := reviewRound(t, h, sha40('c'), Report{
+		Summary: "Retry is intentional", Findings: []Finding{medium},
+		Previous: []Previous{{ID: id, Status: StatusJustified, Note: "Intentional: the retry is idempotent."}},
+	})
+	st, ok := LoadState(got.Text)
+	failIf(t, !ok || got.Conclusion != ConclusionFailure || !hasID(st.Blocking, id), "capped medium hid critical blocker: %s %+v", got.Conclusion, st)
 }
 
 // TestInheritanceKeepsReadableFindingsBesideAnUnreadableSource: one source
@@ -4673,6 +4866,9 @@ func TestInheritanceKeepsReadableFindingsBesideAnUnreadableSource(t *testing.T) 
 			}
 			seed[0]()
 			seed[1]()
+			shaB := sha40('b')
+			h.gh.push(7, shaB)
+			seedCheck(h, shaB, ConclusionSuccess, encodeState(State{Blocking: []Finding{}})).ExternalID = MessageID(testRepo, 8, shaB)
 			got := reviewRound(t, h, sha40('c'), Report{Summary: "Nothing", Findings: []Finding{}})
 			st, ok := LoadState(got.Text)
 			failIf(t, !ok || got.Conclusion != ConclusionFailure || !st.Incomplete || !hasID(st.Blocking, "a.go:nil-deref"), "an unreadable source discarded readable findings: %s %+v", got.Conclusion, st)
@@ -5314,6 +5510,7 @@ func TestPriorStateReplayRetriesRateLimit(t *testing.T) {
 	e := h.engine()
 	b := &e.cfg.Bindings[0]
 	pr := github.PullRequest{Number: 7, HeadSHA: sha40('b')}
+	h.gh.prs[7].Head = pr.HeadSHA
 	hist := &github.HeadHistory{Heads: []github.Head{{SHA: shaA, Checked: true}}}
 	read := func() (State, string, string, error) { return e.previousStateFrom(context.Background(), b, pr, hist) }
 	want, head, unknown, err := read()
@@ -5329,5 +5526,61 @@ func TestPriorStateReplayRetriesRateLimit(t *testing.T) {
 	got, retryHead, unknown, err := read()
 	if err != nil || unknown != "" || retryHead != head || encodeState(got) != encodeState(want) {
 		t.Fatalf("retry head=%s unknown=%q err=%v state=%+v", retryHead, unknown, err, got)
+	}
+}
+
+type historyProbe struct {
+	GitHub
+	calls  int
+	failed bool
+}
+
+func (p *historyProbe) PullRequestHeads(context.Context, string, int, github.CheckRunFilter) (*github.HeadHistory, error) {
+	p.calls++
+	if p.failed {
+		return nil, errors.New("history unavailable")
+	}
+	return &github.HeadHistory{HeadSHA: shaA}, nil
+}
+
+func TestPriorHistoryRetryDelayAndReset(t *testing.T) {
+	h := newHarness(t)
+	now := time.Unix(100, 0)
+	h.cfg.Now = func() time.Time { return now }
+	e := h.engine()
+	reader := &historyProbe{GitHub: e.gh, failed: true}
+	e.gh = reader
+	read := func(wantCall bool) {
+		t.Helper()
+		before := reader.calls
+		_, _, _, err := e.previousState(context.Background(), &e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: shaA})
+		if (reader.calls > before) != wantCall || (err != nil) != reader.failed {
+			t.Fatalf("time %v: calls %d -> %d, err %v", now, before, reader.calls, err)
+		}
+	}
+	read(true)
+	read(true)
+	for _, delay := range []time.Duration{1, 2, 4, 8, 8} {
+		now = now.Add(delay*time.Minute - time.Second)
+		read(false)
+		now = now.Add(time.Second)
+		read(true)
+	}
+	now = now.Add(8 * time.Minute)
+	reader.failed = false
+	read(true)
+	reader.failed = true
+	read(true)
+	read(true)
+	now = now.Add(time.Minute)
+	read(true)
+}
+
+func TestPreviousStateRejectsHeadChangedSinceListing(t *testing.T) {
+	h := newPR7Harness(t)
+	e := h.engine()
+	_, _, _, err := e.previousState(context.Background(), &e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: sha40('b')})
+	if err == nil {
+		t.Fatal("accepted history for a different head")
 	}
 }

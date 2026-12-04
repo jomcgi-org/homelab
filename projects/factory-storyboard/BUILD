@@ -1,7 +1,7 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("//bazel/tools/oci:py3_image.bzl", "py3_image")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # Hand-maintained snapshot contract, fixtures and their conformance test.
@@ -64,7 +64,11 @@ py_test(
         "publisher_test.py",
         "session_history.py",
     ],
-    data = ["@gitleaks_linux_amd64//:gitleaks"],
+    data = [
+        "//projects/factory-storyboard/publishrule:cases.json",
+        "//projects/factory-storyboard/publishrule:rule.json",
+        "@gitleaks_linux_amd64//:gitleaks",
+    ],
     env = {"GITLEAKS_BIN": "$(rootpath @gitleaks_linux_amd64//:gitleaks)"},
     deps = ["@pip//pytest"],
 )
@@ -96,6 +100,7 @@ py_venv_binary(
         "publisher.py",
         "runtime.py",
     ],
+    data = ["//projects/factory-storyboard/publishrule:rule.json"],
     imports = ["."],
     main = "runtime.py",
     deps = [
@@ -132,9 +137,18 @@ py_test(
         "runtime.py",
         "runtime_test.py",
     ],
-    data = [":schema"],
+    data = [
+        ":schema",
+        "//projects/factory-storyboard/publishrule:rule.json",
+    ],
     deps = [
         "@pip//jsonschema",
         "@pip//pytest",
     ],
+)
+
+# The preflight parser test compares its reader with PyYAML on this file.
+exports_files(
+    ["INVARIANTS.yaml"],
+    visibility = ["//projects/factory/preflight:__pkg__"],
 )

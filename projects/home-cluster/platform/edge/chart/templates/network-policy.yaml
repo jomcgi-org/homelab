@@ -181,6 +181,15 @@ spec:
         - ports:
             - port: "3000"
               protocol: TCP
+    # The GitHub webhook receiver, for github-hooks.jomcgi.dev.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.githubHooks.service.namespace }}
+            app.kubernetes.io/name: {{ .Values.githubHooks.service.name }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.githubHooks.service.port | quote }}
+              protocol: TCP
     # Grafana (projects/home-cluster/platform/grafana).
     - toEndpoints:
         - matchLabels:

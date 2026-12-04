@@ -9,7 +9,8 @@ for asset in audit-policy.yaml cap-ate.sh; do
 	grep -Fq "$asset" install-node.sh
 	grep -Fq "$asset" bootstrap-nodes.sh
 done
-grep -Fq 'fallocate -l 32G' cap-ate.sh
+grep -Fq 'fallocate -l "$size"' cap-ate.sh
+grep -Fq 'ATE_IMAGE_GIB' cap-ate.sh
 grep -Fq 'losetup -c' cap-ate.sh
 grep -Fq 'resize2fs' cap-ate.sh
 grep -Fq 'RequiresMountsFor=' cap-ate.sh

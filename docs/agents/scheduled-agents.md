@@ -280,8 +280,11 @@ authority text must link Joe's decision and receives the existing human gate.
 ### 4. Check state machines and hostile parsers
 
 Use one weekly analyst for new counterexamples and risk-weighted coverage
-gaps. It reads pinned main, test/model inventory, minimized failing corpora
-and sanitized state snapshots. It gets no production execution tools.
+gaps. The Fable reliability job owns this role on its own actor and model
+([invariant agents](invariant-agents.md), HOME-1442). It reads pinned
+main, test/model inventory, minimized failing corpora, sanitized state
+snapshots, incidents, alerts, failed deliveries and conform divergences. It
+gets no production execution tools.
 The connector and reviewer defects above justify the initial scope.
 Existing regression tests already cover many individual failures; extend
 their sequences rather than proposing a rewrite
@@ -290,17 +293,19 @@ their sequences rather than proposing a rewrite
 
 | Surface | Invariant to check | Technique and schedule value |
 | --- | --- | --- |
-| Connector work item, run and attempt | At most one non-quiescent writer across sessions, redelivery and epochs. Every send has a durable attempt; retransmission preserves ID and bytes. A timed-out response or expired reservation does not prove an accepted task stopped. | TLA+/TLC with two epochs, two runs and two sessions, lost/delayed replies, restart and reassignment. Replay counterexamples in Go state-machine/property tests using the fake clock and Postgres fixtures. Small exhaustive bounds in CI; larger bounds weekly. |
+| Connector work item, run and attempt | At most one non-quiescent writer across sessions, redelivery and epochs. Every send has a durable attempt; retransmission preserves ID and bytes. A timed-out response or expired reservation does not prove an accepted task stopped. | TLA+/TLC with two epochs, two runs and two sessions, lost/delayed replies, restart and reassignment. Replay counterexamples in Go state-machine/property tests using the fake clock and Postgres fixtures. Small exhaustive bounds in CI; larger bounds daily ([HOME-1382](https://factory-plan.jomcgi.dev/factory/issue/HOME-1382#comment-20503)). |
 | Stop and completion | Lost writer ownership permits no new side effect. Cancellation cannot send work; replacement requires proven cessation. Done requires observed merge. Stale attempts cannot advance current work. | Generated event sequences across guard/write/call/acknowledgement boundaries. Weekly read-only join of connector state and kagent inventories detects stopped-but-active work and multiple live generations. |
 | Reviewer verdict and human gate | Success needs a usable report, no retained blocking finding, and required approval on the exact head. Dismissal, a later hold or a superseding review invalidates stale approval. Unknown severity/parse failure never passes. | Truth tables and property tests for report/gate logic; state model for head, labels, approvals and restart. Weekly comparison of live records catches changed external state beyond CI's fixtures. |
-| ALLGREEN merge groups | Every queued prefix member remains eligible. A held earlier PR cannot ride a later passing group. An incomplete reread after a hold cannot reuse success. | Three-PR model with prefix groups, ejection/rebuild and API errors; a negative configuration without ALLGREEN must fail. Trust drift checks the actual ruleset daily. |
+| ALLGREEN merge groups | Every queued prefix member remains eligible. A held earlier PR cannot ride a later passing group. An incomplete reread after a hold cannot post a new success. A group check that already passed stays until the next readable poll, also after a restart whose recovery read fails (HOME-751, Joe's 2026-12-03 decision). | Three-PR model with prefix groups, ejection/rebuild and API errors; a negative configuration without ALLGREEN must fail. Trust drift checks the actual ruleset daily. |
 | REVIEW Includes | Root, ancestors, both rename paths and include closure are covered at the pinned base revision. Heading/blank lines cannot silently omit includes; cycles, missing files and bounds are explicit errors. | Go fuzzing plus properties over an in-memory tree, seeded by #7951 and actual rule files. Short corpus in CI; longer weekly exploration only after a harness exists. |
 | Strict config | Unknown/duplicate keys, extra documents, invalid durations, overlapping identities and excessive permissions cannot become permissive defaults. Explicit empty lists keep their meaning. | Fuzz connector/reviewer/broker parsing and mutate valid fixtures. Require semantic reject/accept properties as well as no panic. |
 | GraphQL and A2A | Partial data with errors, missing objects, wrong IDs, unknown task states, truncation and incomplete pagination cannot grant merge permission or prove cessation. | Fuzz HTTP fake-server envelopes and call-site properties; retain minimized failures in CI. Weekly longer runs use new protocol versions and corpus seeds. |
 
-Reuse [TLC infrastructure](https://github.com/jomcgi-org/homelab/blob/hub-final/bazel/tla/tlc_test.sh) and
-[EmberVM specs](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/embervm/specs/BUILD). Tag `hub-final`
-keeps the specs. [oom-inference's verification](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/oom-inference/specs/README.md)
+The [connector specs](../../projects/factory/connector/specs/README.md)
+hold the first model, for the work item, run and attempt row, with its
+[Go replay](../../projects/factory/connector/dispatch/writer_replay_test.go)
+(HOME-1357). [`tlc_test`](../../bazel/tla/defs.bzl) runs TLC as a Bazel test.
+[oom-inference's verification](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/oom-inference/specs/README.md)
 already separates small CI models and larger runs with broken mutants.
 Choose TLA+ first; a Quint migration needs a demonstrated modelling or
 maintenance benefit. A deliberately broken writer, stale approval, omitted
@@ -318,8 +323,8 @@ Fingerprint `invariant:<subsystem>:<invariant-id>:<cause>`; two proposals
 with replayable seeds or an exact coverage gap. Success requires a reproducer
 and an accepted CI regression or model invariant. Stop the analyst after
 four runs with neither; retain CI. Prerequisites beyond #7935 are the
-models, fuzz/property harnesses, redacted state collector and isolated
-runner. Risks are abstract proofs mistaken for implementation proofs,
+remaining models, fuzz/property harnesses, redacted state collector and
+isolated runner. Risks are abstract proofs mistaken for implementation proofs,
 incomplete snapshots, untrusted corpus text and duplication of known issues.
 
 ### 5. Find upgrade and vulnerability work Renovate misses

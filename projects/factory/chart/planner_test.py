@@ -83,6 +83,21 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        # fable_test.py renders the deploy values' Fable Agent and its
+        # planner Agent entry.
+        "--set",
+        "fable.enabled=false",
+        # --set-json, so a test's own --set-json map replaces it.
+        "--set-json",
+        "connector.plannerAgents=null",
+        # The deploy values give each agent the Workers AI route (HOME-1458);
+        # these tests start from the chart's default egress.
+        "--set-json",
+        'agents.codex.egress=["github-git"]',
+        "--set-json",
+        'agents.planner.egress=["github-git"]',
+        "--set-json",
+        'agents.reviewer.egress=["github-git"]',
         "--set",
         f"planner.enabled={str(planner).lower()}",
     ]
@@ -160,10 +175,22 @@ def test_off_asks_the_bootstrap_to_pause_every_planner_schedule(
     assert config["plannerSchedules"] == []
 
 
-def test_planner_agent_is_read_only_and_tool_free(on: list[dict]) -> None:
+# The planner's only tools are factory-observe's read-only factory_sql
+# (HOME-1163); it has no other MCP server.
+_FACTORY_SQL_TOOLS = [
+    {
+        "mcp": {
+            "server": {"kind": "RemoteMCPServer", "name": "factory-db"},
+            "tools": ["factory_schema", "factory_sql"],
+        }
+    }
+]
+
+
+def test_planner_agent_is_read_only_with_only_factory_sql(on: list[dict]) -> None:
     agent = _in(on, "Agent", _NS, "homelab-planner")
     inline = agent["spec"]["template"]["inline"]
-    assert "tools" not in inline
+    assert inline["tools"] == _FACTORY_SQL_TOOLS
     assert agent["spec"]["egressPolicyRefs"] == [{"name": "github-git"}]
     assert inline["modelConfig"] == {"name": "planner"}
     prompt = inline["systemPrompt"]
@@ -176,7 +203,9 @@ def test_planner_agent_is_read_only_and_tool_free(on: list[dict]) -> None:
     ):
         assert phrase in prompt.replace("\n", " ")
     kinds = {d["kind"] for d in _in_ns(on, _NS)}
-    assert "RemoteMCPServer" not in kinds
+    servers = [d for d in _in_ns(on, _NS) if d["kind"] == "RemoteMCPServer"]
+    assert [d["metadata"]["name"] for d in servers] == ["factory-db"]
+    assert servers[0]["spec"]["actorJwt"] == {"audiences": ["factory-observe"]}
     assert {"Agent", "Harness", "WorkerPool", "EgressPolicy"} <= kinds
 
 
@@ -366,9 +395,9 @@ def test_claude_planner_calls_the_brokers_claude_relay(claude: list[dict]) -> No
     agent = _in(claude, "Agent", _NS, "homelab-planner")
     assert agent["spec"]["harnessRef"] == {"name": "claude"}
     assert agent["spec"]["egressPolicyRefs"] == [{"name": "github-git"}]
-    assert "tools" not in agent["spec"]["template"]["inline"]
+    assert agent["spec"]["template"]["inline"]["tools"] == _FACTORY_SQL_TOOLS
     kinds = [d["kind"] for d in _in_ns(claude, _NS)]
-    assert "RemoteMCPServer" not in kinds
+    assert kinds.count("RemoteMCPServer") == 1
     assert kinds.count("ModelConfig") == 1
 
 
@@ -502,3 +531,146 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
     partial = {k: v for k, v in metrics.items() if k != "maxPerWeek"}
     with pytest.raises(RuntimeError, match="maxPerWeek"):
         _helm("connector.plannerSchedules=" + json.dumps([partial]))
+
+
+_FABLE = {"fable": {"kagentNamespace": "factory-fable", "kagentAgent": "fable"}}
+_FABLE_SET = "connector.plannerAgents=" + json.dumps(_FABLE)
+
+
+def test_planner_agents_are_absent_until_values_name_one(on: list[dict]) -> None:
+    # A connector image without planner.agents rejects the key, so the
+    # default and an empty map render none.
+    assert "agents" not in _config(on, "factory-connector")["planner"]
+    empty = _helm("connector.plannerAgents={}")
+    assert _config(empty, "factory-connector") == _config(on, "factory-connector")
+
+
+def test_planner_agents_reach_the_connector_exactly() -> None:
+    # fable_test.py renders the factory-fable entry with its Agent on; this
+    # entry needs none.
+    other = {"other": {"kagentNamespace": "factory-other", "kagentAgent": "other"}}
+    scheduled = [
+        {
+            **_SCHEDULES[0],
+            "agent": "other",
+            "reproGate": True,
+            "inputs": ["reliability-evidence"],
+        },
+        _SCHEDULES[1],
+    ]
+    sets = [
+        "connector.plannerAgents=" + json.dumps(other),
+        "connector.plannerSchedules=" + json.dumps(scheduled),
+    ]
+    config = _config(_helm(*sets), "factory-connector")
+    assert config["planner"] == {
+        "agentKey": "homelab-planner",
+        "apiKeyFile": "/var/run/secrets/factory-itsaplan/homelab-planner",
+        "kagentNamespace": _NS,
+        "kagentAgent": "homelab-planner",
+        "runTimeout": "30m",
+        "agents": other,
+    }
+    smoke, drift = config["plannerSchedules"]
+    assert (smoke["agent"], smoke["reproGate"]) == ("other", True)
+    assert smoke["inputs"] == ["reliability-evidence"]
+    assert "agent" not in drift and "reproGate" not in drift
+    # Without the planner runtime the connector gets no planner block.
+    assert "planner" not in _config(_helm(*sets, planner=False), "factory-connector")
+
+
+@pytest.mark.parametrize(
+    ("sets", "message"),
+    [
+        # The fable Agent renders only with fable.enabled.
+        ([_FABLE_SET], "needs fable.enabled"),
+        ([_FABLE_SET, "fable.enabled=false"], "needs fable.enabled"),
+        # A schedule selects only a named Agent.
+        (
+            [
+                "connector.plannerSchedules="
+                + json.dumps([{**_SCHEDULES[0], "agent": "fable"}])
+            ],
+            "agent fable is not in connector.plannerAgents",
+        ),
+        # The schema admits only the two keys the connector reads.
+        (
+            [
+                "connector.plannerAgents="
+                + json.dumps({"other": {**_FABLE["fable"], "model": "x"}})
+            ],
+            "Additional property model is not allowed",
+        ),
+        (
+            ['connector.plannerAgents={"other":{"kagentNamespace":"factory-other"}}'],
+            "kagentAgent",
+        ),
+        (
+            [
+                'connector.plannerAgents={"Other":{"kagentNamespace":"a","kagentAgent":"b"}}'
+            ],
+            "connector.plannerAgents",
+        ),
+        (
+            [
+                "connector.plannerSchedules="
+                + json.dumps([{**_SCHEDULES[0], "reproGates": True}])
+            ],
+            "Additional property reproGates is not allowed",
+        ),
+    ],
+)
+def test_planner_agents_fail_closed(sets: list[str], message: str) -> None:
+    with pytest.raises(RuntimeError, match=message):
+        _helm(*sets)
+
+
+def test_workers_ai_opt_in_gives_only_the_planner_the_route(on: list[dict]) -> None:
+    # HOME-1458. Off, the planner namespace has no Workers AI resource.
+    assert not [d for d in _in_ns(on, _NS) if "workers-ai" in yaml.safe_dump(d)]
+    docs = _helm('agents.planner.egress=["github-git","workers-ai"]')
+    assert [
+        (d["metadata"]["namespace"], d["metadata"]["name"])
+        for d in docs
+        if d["kind"] == "Agent"
+        and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
+    ] == [(_NS, "homelab-planner")]
+    agent = _in(docs, "Agent", _NS, "homelab-planner")["spec"]
+    assert agent["egressPolicyRefs"] == [{"name": "github-git"}, {"name": "workers-ai"}]
+    item = _in(docs, "OnePasswordItem", _NS, "factory-workers-ai")
+    assert item["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
+    assert _in(docs, "EgressPolicy", _NS, "workers-ai")["spec"]["destinations"] == [
+        {
+            "origin": "https://api.cloudflare.com",
+            "authentication": {
+                "header": "Authorization",
+                "prefix": "Bearer ",
+                "secretKeyRef": {"name": "factory-workers-ai", "key": "api-token"},
+            },
+        }
+    ]
+    # FACT-1: no pod spec names the token's Secret, and it renders only for
+    # the coding binding (HOME-926) and the planner.
+    named = [d for d in docs if "factory-workers-ai" in yaml.safe_dump(d)]
+    assert {d["kind"] for d in named} <= {"EgressPolicy", "OnePasswordItem", "Role"}
+    assert {d["metadata"]["namespace"] for d in named} == {"factory-r-homelab", _NS}
+    reader = _in(docs, "RoleBinding", _NS, "substrate-credential-provider")
+    assert reader["roleRef"]["kind"] == "ClusterRole"
+
+
+def test_deployed_planner_runs_the_mandoline_image() -> None:
+    # HOME-1460: the deploy values select the private Codex+mandoline image.
+    deployed = yaml.safe_load(_DEPLOY.read_text())["planner"]["harnessImage"]
+    assert deployed.startswith(
+        "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:"
+    )
+    docs = _helm(f"planner.harnessImage={deployed}")
+    [harness] = [
+        d for d in docs if d["kind"] == "Harness" and d["metadata"]["namespace"] == _NS
+    ]
+    assert harness["spec"]["workload"] == {"image": deployed}
+    [agent] = [
+        d for d in docs if d["kind"] == "Agent" and d["metadata"]["namespace"] == _NS
+    ]
+    prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
+    assert "\n" + prompt in agent["spec"]["template"]["inline"]["systemPrompt"]

@@ -25,10 +25,12 @@ Chart.yaml, which holds in the repo and in the runfiles tree alike.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
 import subprocess
+import tarfile
 import time
 from pathlib import Path
 
@@ -598,6 +600,89 @@ def test_factory_renders_gateway():
     assert ("Deployment", CLUSTER) in kinds
 
 
+# WorkerPools that the platform declares outside the factory chart
+# (projects/home-cluster/platform/substrate). The factory render cannot find
+# them, so the test names them.
+PLATFORM_WORKER_NAMESPACES = {"substrate-gvisor-fork", "substrate-microvm-spike"}
+
+
+def _unstamped_tag_pins(chart: Path) -> list[str]:
+    """A PR build does not stamp chart.package, so each image tag stays the
+    "{STABLE_IMAGE_TAG}" placeholder. YAML reads that as a mapping and the
+    chart schema rejects it. Pin each such tag to a string. A stamped package
+    and the chart sources have string tags and get no pin."""
+    if not chart.is_file():
+        return []
+    with tarfile.open(chart) as archive:
+        member = archive.extractfile("factory/values.yaml")
+        assert member is not None, "package is missing values.yaml"
+        values = yaml.safe_load(member.read())
+    pins: list[str] = []
+
+    def walk(node, path):
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            here = [*path, str(key).replace(".", r"\.")]
+            if key == "tag" and isinstance(value, dict):
+                pins.extend(["--set-json", ".".join(here) + '="unstamped"'])
+            else:
+                walk(value, here)
+
+    walk(values, [])
+    return pins
+
+
+def test_factory_worker_log_boundary():
+    factory = _chart_dir().parents[3] / "factory"
+    chart = Path(os.environ.get("FACTORY_CHART", factory / "chart"))
+    manifests = subprocess.check_output(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(chart),
+            "--namespace",
+            "kagent",
+            "--values",
+            os.environ.get("DEPLOY_VALUES", str(factory / "deploy/values.yaml")),
+            *_unstamped_tag_pins(chart),
+        ],
+        text=True,
+        timeout=120,
+    )
+    namespaces = {
+        doc["metadata"]["namespace"]
+        for doc in yaml.safe_load_all(manifests)
+        if doc and doc["kind"] == "WorkerPool"
+    }
+    # Each enabled pool must appear, or an empty render would pass the test.
+    assert {
+        "factory-r-homelab",
+        "factory-r-homelab-review",
+        "factory-intsec",
+        "factory-fable",
+    } <= namespaces
+    namespaces |= PLATFORM_WORKER_NAMESPACES
+    config = _named_collector_config(_render_overlay("values-factory"), LOGS)
+    receiver = config["receivers"]["file_log"]
+
+    def collects(namespace):
+        path = f"/var/log/pods/{namespace}_example_uid/app/0.log"
+        return any(
+            fnmatch.fnmatchcase(path, g) for g in receiver["include"]
+        ) and not any(fnmatch.fnmatchcase(path, g) for g in receiver["exclude"])
+
+    assert not {ns for ns in namespaces if collects(ns)}
+    assert collects("ordinary-app")
+    pipeline = config["service"]["pipelines"]["logs"]
+    assert pipeline["receivers"] == ["file_log"]
+    assert "filter/severity" in pipeline["processors"]
+    assert config["processors"]["filter/severity"]["logs"]["log_record"] == [
+        "log.severity_number < 13"
+    ]
+
+
 def test_factory_node_agent_pipelines():
     docs = _render_overlay("values-factory")
     config = _named_collector_config(docs, LOGS)
@@ -654,6 +739,14 @@ def test_factory_node_agent_pipelines():
             "hindsight-discord",
             "factory-r-homelab",
             "factory-r-homelab-review",
+            "factory-r-homelab-planner",
+            "factory-discord-operator",
+            "discord-explorer",
+            "discord-unsafe",
+            "factory-intsec",
+            "factory-fable",
+            "substrate-gvisor-fork",
+            "substrate-microvm-spike",
             "factory-discord-agent",
             "factory-discord",
             "discord-1501965852042330302",
@@ -869,7 +962,12 @@ def test_redaction_is_off_by_default():
             assert "transform/redact" not in doc["data"]["collector.yaml"]
 
 
-def test_factory_audit_export_after_offline_rotation(tmp_path):
+def _factory_audit_pipeline(tmp_path):
+    """The factory's logs/audit pipeline as a config the collector can run in
+    a test: the rendered receiver and processors, reading tmp_path/audit*.log
+    and writing tmp_path/export.json. memory_limiter is left out. Returns the
+    config file, the output file and a function that runs the collector until
+    the output holds each given string."""
     collector = os.environ["OTELCOL_BIN"]
     version = yaml.safe_load(_values("values").read_text())["image"]["tag"]
     assert (
@@ -878,6 +976,14 @@ def test_factory_audit_export_after_offline_rotation(tmp_path):
     )
     config = _named_collector_config(_render_overlay("values-factory"), LOGS)
     pipeline = config["service"]["pipelines"]["logs/audit"]
+    assert pipeline["processors"] == [
+        "memory_limiter",
+        "transform/audit",
+        "filter/audit",
+        "resource/environment",
+        "resource/cluster",
+        "batch",
+    ]
     receiver = config["receivers"]["file_log/audit"]
     receiver["include"] = [
         str(tmp_path / Path(path).name) for path in receiver["include"]
@@ -897,27 +1003,17 @@ def test_factory_audit_export_after_offline_rotation(tmp_path):
         "exporters": {"file": {"path": str(output), "append": True}},
         "service": {
             "extensions": ["file_storage/logs"],
+            "telemetry": {"metrics": {"level": "none"}},
             "pipelines": {"logs/audit": pipeline},
         },
     }
     conf = tmp_path / "config.yaml"
     conf.write_text(yaml.safe_dump(config))
-    active = tmp_path / "audit.log"
-    path = "/api/v1/namespaces/default/pods/example/exec"
-
-    def append(event_id):
-        event = {
-            "auditID": event_id,
-            "requestURI": path + "?command=secret-password",
-            "annotations": {"private": "secret-password" * 150},
-        }
-        with active.open("a") as stream:
-            print(json.dumps(event), file=stream)
 
     def collect(*expected):
         proc = subprocess.Popen([collector, "--config", str(conf)])
         try:
-            for _ in range(150):
+            for _ in range(300):
                 assert proc.poll() is None
                 if output.exists() and all(
                     event in output.read_text() for event in expected
@@ -930,6 +1026,23 @@ def test_factory_audit_export_after_offline_rotation(tmp_path):
             proc.terminate()
             proc.wait(timeout=10)
 
+    return output, collect
+
+
+def test_factory_audit_export_after_offline_rotation(tmp_path):
+    output, collect = _factory_audit_pipeline(tmp_path)
+    active = tmp_path / "audit.log"
+    path = "/api/v1/namespaces/default/pods/example/exec"
+
+    def append(event_id):
+        event = {
+            "auditID": event_id,
+            "requestURI": path + "?command=secret-password",
+            "annotations": {"private": "secret-password" * 150},
+        }
+        with active.open("a") as stream:
+            print(json.dumps(event), file=stream)
+
     append("audit-first")
     collect("audit-first")
     append("audit-offline")
@@ -941,6 +1054,378 @@ def test_factory_audit_export_after_offline_rotation(tmp_path):
     assert exported.count(path) == 3
     for event_id in ("audit-first", "audit-offline", "audit-current"):
         assert exported.count(event_id) == 1
+
+
+# ---------------------------------------------------------------------------
+# Audit export filter (HOME-1195): which API audit events leave the node.
+# ---------------------------------------------------------------------------
+ARGOCD = "system:serviceaccount:argocd:argocd-application-controller"
+SESSIONS = "system:serviceaccount:kube-system:factory-node1-sessions"
+KAGENT = "system:serviceaccount:kagent:kagent-controller"
+KUBELET = "system:node:server-a"
+BROKER = "system:serviceaccount:factory:factory-broker"
+KUBE_SYSTEM = "system:serviceaccount:kube-system:"
+SENSITIVE = ("secrets", "roles", "rolebindings", "clusterroles", "clusterrolebindings")
+CHANGES = ("create", "update", "patch", "delete", "deletecollection")
+
+
+def _audit(user, verb, resource=None, sub=None, **fields):
+    """One audit event at the Metadata level, as the API server writes it.
+    Returns (the line the routine patterns match, event)."""
+    path = fields.pop("uri", None)
+    event = {
+        "kind": "Event",
+        "apiVersion": "audit.k8s.io/v1",
+        "level": "Metadata",
+        "stage": fields.pop("stage", "ResponseComplete"),
+        "verb": verb,
+        "user": {"username": user, "groups": ["system:authenticated"]},
+        "sourceIPs": ["192.0.2.10"],
+        "responseStatus": {"metadata": {}, "code": fields.pop("code", 200)},
+    }
+    if resource:
+        ref = {"resource": resource, "namespace": "factory", "name": "example"}
+        path = path or f"/api/v1/namespaces/factory/{resource}/example"
+        if sub:
+            ref["subresource"] = sub
+            path += f"/{sub}"
+        event["objectRef"] = ref
+    query = fields.pop("query", "")
+    event["requestURI"] = path + query
+    if "impersonate" in fields:
+        event["impersonatedUser"] = {"username": fields.pop("impersonate")}
+    assert not fields, fields
+    what = " ".join([user, verb, "/".join(filter(None, [resource, sub]))])
+    dry_run = (
+        verb in ("create", "update", "patch")
+        and sub is None
+        and re.search(r"^[^?]*\?([^&]*&)*dryRun=All(&|$)", event["requestURI"])
+    )
+    return what + (" dry-run" if dry_run else ""), event
+
+
+DRY_RUN = "?dryRun=All&fieldManager=argocd-controller&force=true"
+
+# (name, expected audit.keep or None when the event is dropped, event). Each
+# rule of transform/audit and each routine entry has a case.
+AUDIT_CASES = [
+    # Refused requests are kept, whoever asks and whatever they ask for.
+    ("refused-machine-read", "refused", _audit(SESSIONS, "get", "secrets", code=403)),
+    ("refused-lease", "refused", _audit(KUBELET, "update", "leases", code=403)),
+    (
+        "refused-anonymous",
+        "refused",
+        _audit("system:anonymous", "get", uri="/api", code=401),
+    ),
+    (
+        "refused-health",
+        "refused",
+        _audit("system:anonymous", "get", uri="/readyz", code=403),
+    ),
+    # An identity that is not a machine: every request, reads included.
+    ("user-oidc-read", "user", _audit("authentik:joe", "list", "pods")),
+    ("user-admin-cert", "user", _audit("system:admin", "get", "configmaps")),
+    ("user-admin-watch", "user", _audit("system:admin", "watch", "secrets")),
+    ("user-unknown-name", "user", _audit("new-component", "watch", "pods")),
+    ("user-lease", "user", _audit("authentik:joe", "update", "leases")),
+    ("user-dry-run", "user", _audit("authentik:joe", "patch", "pods", query=DRY_RUN)),
+    (
+        "user-impersonated",
+        "user",
+        _audit(SESSIONS, "get", "pods", impersonate="system:admin"),
+    ),
+    # exec, attach, portforward and proxy, from a machine identity too.
+    ("exec", "interactive", _audit(SESSIONS, "create", "pods", "exec", code=101)),
+    ("attach", "interactive", _audit(SESSIONS, "get", "pods", "attach", code=101)),
+    (
+        "portforward",
+        "interactive",
+        _audit(SESSIONS, "get", "pods", "portforward", code=101),
+    ),
+    ("service-proxy", "interactive", _audit(SESSIONS, "get", "services", "proxy")),
+    ("node-proxy", "interactive", _audit(KAGENT, "get", "nodes", "proxy")),
+    # Secret reads by machine identities.
+    ("secret-get", "secret", _audit(KAGENT, "get", "secrets")),
+    ("secret-list", "secret", _audit(ARGOCD, "list", "secrets")),
+    (
+        "secret-watch-start",
+        "secret",
+        _audit(KAGENT, "watch", "secrets", stage="ResponseStarted"),
+    ),
+    ("secret-dry-run", "secret", _audit(KAGENT, "patch", "secrets", query=DRY_RUN)),
+    ("secret-argocd-get", "secret", _audit(ARGOCD, "get", "secrets")),
+    ("secret-broker-list", "secret", _audit(BROKER, "list", "secrets")),
+    ("secret-watch-end", None, _audit(KAGENT, "watch", "secrets")),
+    # Changes by machine identities. Secrets and RBAC objects first.
+    *[
+        (f"change-{verb}-{resource}", "change", _audit(ARGOCD, verb, resource))
+        for resource in SENSITIVE
+        for verb in CHANGES
+    ],
+    (
+        "change-gc-secret",
+        "change",
+        _audit(KUBE_SYSTEM + "generic-garbage-collector", "delete", "secrets"),
+    ),
+    ("change-pod", "change", _audit(KAGENT, "create", "pods")),
+    ("change-policy", "change", _audit(ARGOCD, "patch", "ciliumnetworkpolicies")),
+    ("change-configmap", "change", _audit(KAGENT, "update", "configmaps")),
+    ("change-eviction", "change", _audit(KAGENT, "create", "pods", "eviction")),
+    (
+        "change-token",
+        "change",
+        _audit("system:kube-controller-manager", "create", "serviceaccounts", "token"),
+    ),
+    ("change-application", "change", _audit(KAGENT, "patch", "applications")),
+    ("change-broker-grant", "change", _audit(BROKER, "update", "secrets")),
+    (
+        "change-no-object",
+        "change",
+        _audit(KAGENT, "create", uri="/apis/unknown.example/v1/things"),
+    ),
+    # A cluster-scoped object and a response with no code: fields are absent.
+    (
+        "change-sparse",
+        "change",
+        (
+            f"{KAGENT} create namespaces",
+            {
+                "stage": "ResponseComplete",
+                "verb": "create",
+                "user": {"username": KAGENT},
+                "objectRef": {"resource": "namespaces"},
+                "responseStatus": {"metadata": {}},
+                "requestURI": "/api/v1/namespaces",
+            },
+        ),
+    ),
+    # Reads and dry runs by machine identities are dropped.
+    ("read-get", None, _audit(ARGOCD, "get", "configmaps")),
+    ("read-list", None, _audit(SESSIONS, "list", "pods")),
+    ("read-watch", None, _audit(KUBELET, "watch", "pods", stage="ResponseStarted")),
+    ("read-rbac", None, _audit(ARGOCD, "get", "rolebindings")),
+    ("read-log", None, _audit(SESSIONS, "get", "pods", "log")),
+    ("read-discovery", None, _audit(ARGOCD, "get", uri="/openapi/v2")),
+    ("read-metrics", None, _audit("system:apiserver", "get", uri="/metrics")),
+    ("read-supervisor", None, _audit("system:k3s-supervisor", "get", "nodes")),
+    ("dry-run-patch", None, _audit(ARGOCD, "patch", "deployments", query=DRY_RUN)),
+    ("dry-run-rbac", None, _audit(ARGOCD, "patch", "rolebindings", query=DRY_RUN)),
+    (
+        "dry-run-create",
+        None,
+        _audit(ARGOCD, "create", "services", query="?fieldManager=x&dryRun=All"),
+    ),
+    # Health endpoints are dropped for every identity.
+    ("health-readyz", None, _audit("system:anonymous", "get", uri="/readyz")),
+    ("health-livez", None, _audit("system:admin", "get", uri="/livez/ping")),
+    ("health-healthz", None, _audit("health-checker", "get", uri="/healthz")),
+    # Routine requests: the chart's list.
+    ("routine-lease", None, _audit("k3s-cloud-controller-manager", "update", "leases")),
+    ("routine-node-lease", None, _audit(KUBELET, "update", "leases")),
+    ("routine-event", None, _audit(KUBELET, "create", "events")),
+    ("routine-event-patch", None, _audit(KAGENT, "patch", "events")),
+    (
+        "routine-endpoints",
+        None,
+        _audit(KUBE_SYSTEM + "endpoint-controller", "update", "endpoints"),
+    ),
+    (
+        "routine-endpointslices",
+        None,
+        _audit(KUBE_SYSTEM + "endpointslice-controller", "update", "endpointslices"),
+    ),
+    ("routine-tokenreview", None, _audit(KUBELET, "create", "tokenreviews")),
+    ("routine-access-review", None, _audit(KAGENT, "create", "subjectaccessreviews")),
+    ("routine-status", None, _audit(KAGENT, "update", "deployments", "status")),
+    ("routine-pod-status", None, _audit(KUBELET, "patch", "pods", "status")),
+    ("routine-kubelet-secret", None, _audit(KUBELET, "get", "secrets")),
+    (
+        "routine-kubelet-secret-watch",
+        None,
+        _audit(KUBELET, "watch", "secrets", stage="ResponseStarted"),
+    ),
+    (
+        "routine-kubelet-token",
+        None,
+        _audit(KUBELET, "create", "serviceaccounts", "token"),
+    ),
+    (
+        "routine-binding",
+        None,
+        _audit("system:kube-scheduler", "create", "pods", "binding"),
+    ),
+    ("routine-job-pod", None, _audit(KUBE_SYSTEM + "job-controller", "create", "pods")),
+    (
+        "routine-cronjob",
+        None,
+        _audit(KUBE_SYSTEM + "cronjob-controller", "delete", "jobs"),
+    ),
+    (
+        "routine-replicaset",
+        None,
+        _audit(KUBE_SYSTEM + "deployment-controller", "update", "replicasets"),
+    ),
+    (
+        "routine-gc",
+        None,
+        _audit(KUBE_SYSTEM + "generic-garbage-collector", "delete", "pods"),
+    ),
+    # Routine requests: the factory's list.
+    ("routine-argocd-status", None, _audit(ARGOCD, "patch", "applications")),
+    (
+        "routine-argocd-secret-diff",
+        None,
+        _audit(ARGOCD, "patch", "secrets", query=DRY_RUN),
+    ),
+    (
+        "routine-cilium-identity",
+        None,
+        _audit(KUBE_SYSTEM + "cilium-operator", "delete", "ciliumidentities"),
+    ),
+    (
+        "routine-cilium-endpoint",
+        None,
+        _audit(KUBE_SYSTEM + "cilium", "create", "ciliumendpoints"),
+    ),
+    (
+        "routine-garage",
+        None,
+        _audit("system:serviceaccount:garage:garage", "update", "garagenodes"),
+    ),
+    ("routine-broker-quota", None, _audit(BROKER, "update", "configmaps")),
+    # Secret reads by the broker and garage-init stay exported.
+    ("secret-broker-grant", "secret", _audit(BROKER, "get", "secrets")),
+    (
+        "secret-garage-init",
+        "secret",
+        _audit("system:serviceaccount:garage:garage-init", "get", "secrets"),
+    ),
+    # A dryRun=All that is not a whole query segment, a delete, or a
+    # subresource is a real request and stays a change.
+    (
+        "spoof-dry-run-segment",
+        "change",
+        _audit(
+            ARGOCD, "create", "clusterrolebindings", query="?fieldManager=x?dryRun=All"
+        ),
+    ),
+    (
+        "spoof-dry-run-delete",
+        "change",
+        _audit(ARGOCD, "delete", "rolebindings", query="?dryRun=All"),
+    ),
+    (
+        "spoof-dry-run-token",
+        "change",
+        _audit(KAGENT, "create", "serviceaccounts", "token", query="?dryRun=All"),
+    ),
+    # Endpoints written by any other identity, and self reviews, stay
+    # exported.
+    ("endpoints-other-writer", "change", _audit(KAGENT, "update", "endpointslices")),
+    (
+        "access-review-self",
+        "change",
+        _audit(KAGENT, "create", "selfsubjectrulesreviews"),
+    ),
+]
+
+
+def _factory_routine():
+    """The routine patterns the factory render joins, read from the values
+    files (the rendered statement holds them escaped)."""
+    base = yaml.safe_load(_values("values").read_text())["logs"]["auditFilter"]
+    factory = yaml.safe_load(_values("values-factory").read_text())["logs"]
+    extra = factory["auditFilter"]["routineExtra"]
+    assert base["routine"] and extra
+    return base["routine"] + extra
+
+
+def test_factory_audit_filter_exports_security_events_only(tmp_path):
+    output, collect = _factory_audit_pipeline(tmp_path)
+    names = [name for name, _, _ in AUDIT_CASES]
+    assert len(set(names)) == len(names)
+    with (tmp_path / "audit.log").open("w") as stream:
+        for name, _, (_, event) in AUDIT_CASES:
+            print(json.dumps({**event, "auditID": name}), file=stream)
+        # Kept, and last in the file: when it is exported, every line before
+        # it has passed the filter.
+        _, last = _audit("system:admin", "get", "pods", "log")
+        print(json.dumps({**last, "auditID": "last-line"}), file=stream)
+    collect("last-line")
+
+    exported = {}
+    for line in output.read_text().splitlines():
+        for resource in json.loads(line)["resourceLogs"]:
+            for scope in resource["scopeLogs"]:
+                for record in scope["logRecords"]:
+                    attrs = {
+                        a["key"]: next(iter(a["value"].values()))
+                        for a in record["attributes"]
+                    }
+                    assert record["body"] == {"stringValue": "Kubernetes API audit"}
+                    assert attrs["audit.id"] not in exported
+                    exported[attrs["audit.id"]] = attrs
+    kept = {name: attrs["audit.keep"] for name, attrs in exported.items()}
+    assert kept.pop("last-line") == "user"
+    assert kept == {name: keep for name, keep, _ in AUDIT_CASES if keep}
+
+    # The fields a query groups by.
+    assert exported["exec"] == {
+        "audit.id": "exec",
+        "audit.keep": "interactive",
+        "audit.verb": "create",
+        "audit.stage": "ResponseComplete",
+        "audit.user": SESSIONS,
+        "audit.path": "/api/v1/namespaces/factory/pods/example/exec",
+        "audit.resource": "pods",
+        "audit.namespace": "factory",
+        "audit.subresource": "exec",
+        "audit.response_code": "101",
+        "log.file.name": "audit.log",
+    }
+    assert exported["user-impersonated"]["audit.impersonated_user"] == "system:admin"
+    assert exported["secret-dry-run"]["audit.path"].endswith("/secrets/example")
+    assert exported["secret-dry-run"]["audit.dry_run"] is True
+    assert "audit.dry_run" not in exported["spoof-dry-run-segment"]
+    assert "audit.dry_run" not in exported["spoof-dry-run-delete"]
+    assert "audit.resource" not in exported["refused-anonymous"]
+
+
+def test_audit_routine_entries_cover_no_secret_or_rbac_change():
+    """An entry that matched a Secret or RBAC change would drop it without a
+    sign. Every entry must also drop one of the cases above, so a pattern
+    that matches nothing does not stay in the list."""
+    routine = [re.compile(pattern) for pattern in _factory_routine()]
+    users = {event["user"]["username"] for _, _, (_, event) in AUDIT_CASES}
+    for pattern in routine:
+        for user in users:
+            for verb in CHANGES:
+                for resource in SENSITIVE:
+                    line = f"{user} {verb} {resource}"
+                    assert not pattern.search(line), (pattern.pattern, line)
+    dropped = [
+        what
+        for name, keep, (what, _) in AUDIT_CASES
+        if keep is None and name.startswith("routine-")
+    ]
+    for pattern in routine:
+        assert any(pattern.search(what) for what in dropped), pattern.pattern
+
+
+def test_audit_filter_requires_a_routine_list():
+    """An empty list would join to a pattern that matches every line, and
+    drop every machine change."""
+    result = _run_render(
+        ["values", "values-factory"],
+        [
+            "--set-json",
+            "logs.auditFilter.routine=[]",
+            "--set-json",
+            "logs.auditFilter.routineExtra=[]",
+        ],
+    )
+    assert result.returncode != 0
+    assert "logs.auditFilter.routine" in result.stderr
 
 
 @pytest.mark.parametrize("service_name", ["factory-reviewer", "kagent-harness"])

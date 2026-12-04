@@ -35,6 +35,13 @@ spec:
               protocol: TCP
     {{- end }}
   egress:
+    {{- if .Values.reviewer.githubStateWakeups }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-db
+            cnpg.io/cluster: factory-db
+      toPorts: [{ports: [{port: "5432", protocol: TCP}]}]
+    {{- end }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
@@ -43,25 +50,6 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
-    {{- if .Values.runbookRevert.enabled }}
-    - toEntities: [kube-apiserver]
-      toPorts:
-        - ports:
-            - port: "6443"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: ate-system
-            app: postgres
-      toPorts:
-        - ports: [{port: "5432", protocol: TCP}]
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: prometheus
-            app.kubernetes.io/name: prometheus
-      toPorts:
-        - ports: [{port: "9090", protocol: TCP}]
-    {{- end }}
     {{- if .Values.reviewer.traceEndpoint }}
     - toEndpoints:
         - matchLabels:

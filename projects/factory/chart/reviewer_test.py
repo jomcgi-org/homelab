@@ -110,6 +110,19 @@ def _helm(
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
+        # The receiver needs Cilium, which some renders turn off;
+        # chart_test.py covers it.
+        "--set",
+        "githubReceiver.enabled=false",
+        # The deploy values give each agent the Workers AI route (HOME-1458);
+        # these tests start from the chart's default egress. --set-json, so
+        # a test's own override replaces it.
+        "--set-json",
+        'agents.codex.egress=["github-git"]',
+        "--set-json",
+        'agents.reviewer.egress=["github-git"]',
     ]
     if enable:
         args += [
@@ -129,6 +142,46 @@ def _helm(
     if result.returncode:
         raise RuntimeError(result.stderr)
     return result.stdout
+
+
+def test_workers_ai_opt_in_gives_only_the_reviewer_the_route() -> None:
+    # HOME-1458: the coder's Agent stays without the route, and the token's
+    # item renders only for the coding binding (HOME-926) and the reviewer.
+    off = _render()
+    assert not [
+        d
+        for d in off
+        if d["metadata"].get("namespace") == _REVIEW_NS
+        and "workers-ai" in yaml.safe_dump(d)
+    ]
+    docs = _render(["agents.reviewer.egress={github-git,workers-ai}"])
+    assert [
+        (d["metadata"]["namespace"], d["metadata"]["name"])
+        for d in docs
+        if d["kind"] == "Agent"
+        and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
+    ] == [(_REVIEW_NS, "homelab-reviewer")]
+    agent = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer")["spec"]
+    assert agent["egressPolicyRefs"] == [{"name": "github-git"}, {"name": "workers-ai"}]
+    item = _in(docs, "OnePasswordItem", _REVIEW_NS, "factory-workers-ai")
+    assert item["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
+    coder = _in(docs, "OnePasswordItem", "factory-r-homelab", "factory-workers-ai")
+    assert item["spec"] == coder["spec"]
+    policy = _in(docs, "EgressPolicy", _REVIEW_NS, "workers-ai")["spec"]
+    assert (
+        policy == _in(docs, "EgressPolicy", "factory-r-homelab", "workers-ai")["spec"]
+    )
+    assert len(policy["destinations"]) == 1
+    # FACT-1: no pod spec names the token's Secret. The review namespace binds
+    # the credential provider's ClusterRole, which needs no Secret name.
+    named = [d for d in docs if "factory-workers-ai" in yaml.safe_dump(d)]
+    assert {d["kind"] for d in named} <= {"EgressPolicy", "OnePasswordItem", "Role"}
+    assert {d["metadata"]["namespace"] for d in named} == {
+        "factory-r-homelab",
+        _REVIEW_NS,
+    }
+    reader = _in(docs, "RoleBinding", _REVIEW_NS, "substrate-credential-provider")
+    assert reader["roleRef"]["kind"] == "ClusterRole"
 
 
 def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
@@ -160,7 +213,6 @@ def _pod(docs: list[dict[str, Any]], name: str, ns: str = "factory") -> dict[str
 
 
 def _reviewer(docs: list[dict[str, Any]]) -> dict[str, Any]:
-    # The pod also runs the runbook owner sidecar (HOME-597).
     pod = _pod(docs, "factory-reviewer")
     (container,) = [c for c in pod["containers"] if c["name"] == "reviewer"]
     return container
@@ -282,16 +334,38 @@ def test_one_kept_identity_and_private_image() -> None:
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
     _in(docs, "OnePasswordItem", "factory", "ghcr-imagepull-secret")
-    assert [c["name"] for c in pod["containers"]] == ["runbook-owner", "reviewer"]
-    # The sidecar holds the kagent token, the fence certificate and its own
+    # The runbook owner runs in its own pod, so a connector image update
+    # does not restart the reviewer (HOME-1411).
+    assert [c["name"] for c in pod["containers"]] == ["reviewer"]
+    runbook = _in(docs, "Deployment", "factory", "factory-reviewer-runbook")
+    assert runbook["spec"]["replicas"] == 1
+    assert runbook["spec"]["strategy"] == {"type": "Recreate"}
+    owner_pod = runbook["spec"]["template"]["spec"]
+    # It keeps the reviewer's identity: the kagent principal, the Substrate
+    # certificate mapping and the journal RBAC name that ServiceAccount.
+    assert owner_pod["serviceAccountName"] == "factory-reviewer"
+    assert owner_pod["automountServiceAccountToken"] is False
+    assert owner_pod["securityContext"]["fsGroup"] == 65532
+    assert (
+        runbook["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"]
+        == "factory-reviewer-runbook"
+    )
+    # The owner holds the kagent token, the fence certificate and its own
     # API token, and no other reviewer credential.
-    owner = pod["containers"][0]
+    (owner,) = owner_pod["containers"]
+    assert owner["name"] == "runbook-owner"
     assert [m["name"] for m in owner["volumeMounts"]] == [
         "kagent-token",
         "ate",
         "runbook-api",
     ]
+    assert sorted(v["name"] for v in owner_pod["volumes"]) == [
+        "ate",
+        "kagent-token",
+        "runbook-api",
+    ]
     assert [e["name"] for e in owner["env"]] == ["RUNBOOK_OWNER", "KAGENT_AUTHORITY"]
+    assert owner["env"][0]["value"] == "factory-reviewer"
     container = _reviewer(docs)
     assert (
         container["image"]
@@ -302,6 +376,13 @@ def test_one_kept_identity_and_private_image() -> None:
         {"name": "analysis-pin", "containerPort": 8086},
     ]
     assert container["env"] == [
+        # Deploy values turn on GitHub webhook wakeups (HOME-1096).
+        {
+            "name": "FACTORY_REVIEWER_DATABASE_URL",
+            "valueFrom": {
+                "secretKeyRef": {"name": "factory-reviewer-db", "key": "DATABASE_URL"}
+            },
+        },
         {"name": "OTEL_SERVICE_NAME", "value": "factory-reviewer"},
         {
             "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -745,10 +826,16 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
     agent = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer")["spec"]
     inline = agent["template"]["inline"]
     assert inline["modelConfig"] == {"name": "reviewer"}
+    # Deploy values run the reviewer on the Mandoline image (HOME-1460).
+    mandoline = (_CHART / "files" / "mandoline-prompt.txt").read_text()
     assert (
-        inline["systemPrompt"].strip()
-        == "you review pull requests read-only per the rules in your task; you never push, commit or open PRs"
+        inline["systemPrompt"]
+        .strip()
+        .startswith(
+            "you review pull requests read-only per the rules in your task; you never push, commit or open PRs"
+        )
     )
+    assert inline["systemPrompt"].endswith("\n" + mandoline)
     assert agent["harnessRef"] == {"name": "codex"}
     assert agent["egressPolicyRefs"] == [{"name": "github-git"}]
     model = _in(docs, "ModelConfig", _REVIEW_NS, "reviewer")["spec"]
@@ -821,9 +908,15 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
 
 
 def test_only_the_review_harness_takes_the_workload_image() -> None:
-    # Deploy values leave it empty: every Harness keeps kagent's image.
-    assert yaml.safe_load(_DEPLOY.read_text())["reviewer"].get("harnessImage", "") == ""
-    for docs in (_render(), _render(_TWO_REPOSITORIES)):
+    # Deploy values select the private reviewer image (HOME-1460): a
+    # digest pin, so only the review Harness changes.
+    deployed = yaml.safe_load(_DEPLOY.read_text())["reviewer"]["harnessImage"]
+    assert re.fullmatch(
+        r"ghcr\.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:[0-9a-f]{64}",
+        deployed,
+    )
+    empty = ["reviewer.harnessImage="]
+    for docs in (_render(empty), _render(_TWO_REPOSITORIES + empty)):
         harnesses = [d for d in docs if d["kind"] == "Harness"]
         assert harnesses
         assert all("workload" not in h["spec"] for h in harnesses)
@@ -844,6 +937,41 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
     }
 
 
+def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
+    prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
+
+    def prompts(docs: list[dict[str, Any]]) -> dict[str, bool]:
+        return {
+            d["metadata"]["namespace"]: prompt
+            in d["spec"]["template"]["inline"]["systemPrompt"]
+            for d in docs
+            if d["kind"] == "Agent"
+            and d["metadata"]["namespace"].startswith("factory-r-homelab")
+        }
+
+    assert prompts(_render(["reviewer.harnessImage="])) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": False,
+    }
+    # Deploy values select the reviewer image.
+    assert prompts(_render()) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": True,
+    }
+    image = (
+        "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
+    )
+    assert prompts(_render(["reviewer.harnessImage=" + image])) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": True,
+    }
+    other = "ghcr.io/example/ordinary-harness@sha256:" + "e" * 64
+    assert prompts(_render(["reviewer.harnessImage=" + other])) == {
+        "factory-r-homelab": False,
+        "factory-r-homelab-review": False,
+    }
+
+
 def test_a_coding_binding_takes_its_own_harness_image() -> None:
     # Deploy values select no shared image for any coding binding (HOME-652).
     deploy = yaml.safe_load(_DEPLOY.read_text())
@@ -857,7 +985,13 @@ def test_a_coding_binding_takes_its_own_harness_image() -> None:
             "pushGuard.indexSHA256=" + "a" * 64,
         ],
     ):
-        docs = _render(["repositories[0].harnessImage=" + image] + receiver)
+        docs = _render(
+            [
+                "repositories[0].harnessImage=" + image,
+                "repositories[0].guardedPush=false",
+            ]
+            + receiver
+        )
         harness = _in(docs, "Harness", "factory-r-homelab", "codex")
         assert harness["spec"]["workload"] == {"image": image}
         policy = _in(docs, "EgressPolicy", "factory-r-homelab", "github-git")
@@ -869,13 +1003,19 @@ def test_a_coding_binding_takes_its_own_harness_image() -> None:
 def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
     image = "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:" + "e" * 64
     with pytest.raises(RuntimeError, match="require guardedPush"):
-        _render(["repositories[0].harnessImage=" + image])
+        _render(
+            [
+                "repositories[0].harnessImage=" + image,
+                "repositories[0].guardedPush=false",
+            ]
+        )
     with pytest.raises(RuntimeError, match="require the private receiver"):
         _render(["repositories[0].guardedPush=true", "pushGuard.enabled=false"])
     index = "a" * 64
     docs = _render(
         _TWO_REPOSITORIES
         + [
+            "reviewer.harnessImage=",
             "repositories[0].harnessImage=" + image,
             "repositories[0].guardedPush=true",
             "pushGuard.enabled=true",
@@ -1104,8 +1244,21 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         broker["reviewTaskPinOwnerUrl"]
         == "http://factory-reviewer-task-pin.factory.svc.cluster.local:8086"
     )
-    assert len(spec["egress"]) == 11
+    # Deploy values add factory-db egress first for GitHub webhook wakeups
+    # (HOME-1096).
+    assert len(spec["egress"]) == 9
     assert spec["egress"][0] == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory-db",
+                    "cnpg.io/cluster": "factory-db",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "5432", "protocol": "TCP"}]}],
+    }
+    assert spec["egress"][1] == {
         "toEndpoints": [
             {
                 "matchLabels": {
@@ -1116,8 +1269,65 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
     }
-    # The runbook owner sidecar's journal, fence and alert reads (HOME-597).
-    assert spec["egress"][1:4] == [
+    assert spec["egress"][2] == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "otel-collector",
+                    "app.kubernetes.io/name": "otel-collector",
+                    "app.kubernetes.io/instance": "otel-collector",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "4317", "protocol": "TCP"}]}],
+    }
+    for rule, ns, name, port in (
+        (spec["egress"][3], "factory", "factory-broker", "8081"),
+        (spec["egress"][4], "factory-review-broker", "factory-review-broker", "8081"),
+        (spec["egress"][5], "kagent", "kagent-controller", "8083"),
+        (spec["egress"][6], "factory", "factory-itsaplan-api", "3000"),
+    ):
+        assert rule["toPorts"] == [{"ports": [{"port": port, "protocol": "TCP"}]}]
+        peer = _in(docs, "CiliumNetworkPolicy", ns, name)["spec"]
+        assert rule["toEndpoints"] == [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": ns,
+                    **peer["endpointSelector"]["matchLabels"],
+                }
+            }
+        ]
+        assert any(
+            entry["toPorts"] == rule["toPorts"]
+            and any(
+                endpoint.get("matchLabels")
+                == {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    **spec["endpointSelector"]["matchLabels"],
+                }
+                for endpoint in entry["fromEndpoints"]
+            )
+            for entry in peer["ingress"]
+        )
+    # The goal audit bucket (HOME-1164).
+    assert spec["egress"][7] == _GARAGE_EGRESS
+    assert spec["egress"][8] == {
+        "toFQDNs": [{"matchName": "api.github.com"}],
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    }
+    # The runbook owner's own pod keeps the journal, fence and alert reads
+    # (HOME-597) and its kagent calls; the reviewer no longer has them.
+    owner_deploy = _in(docs, "Deployment", "factory", "factory-reviewer-runbook")
+    owner = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer-runbook")[
+        "spec"
+    ]
+    assert "ingress" not in owner
+    assert (
+        owner["endpointSelector"]["matchLabels"].items()
+        <= owner_deploy["spec"]["template"]["metadata"]["labels"].items()
+    )
+    assert len(owner["egress"]) == 4
+    assert owner["egress"][0:3] == [
         {
             "toEntities": ["kube-apiserver"],
             "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
@@ -1145,54 +1355,55 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
             "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
         },
     ]
-    assert spec["egress"][4] == {
-        "toEndpoints": [
-            {
-                "matchLabels": {
-                    "k8s:io.kubernetes.pod.namespace": "otel-collector",
-                    "app.kubernetes.io/name": "otel-collector",
-                    "app.kubernetes.io/instance": "otel-collector",
-                }
-            }
-        ],
-        "toPorts": [{"ports": [{"port": "4317", "protocol": "TCP"}]}],
-    }
-    for rule, ns, name, port in (
-        (spec["egress"][5], "factory", "factory-broker", "8081"),
-        (spec["egress"][6], "factory-review-broker", "factory-review-broker", "8081"),
-        (spec["egress"][7], "kagent", "kagent-controller", "8083"),
-        (spec["egress"][8], "factory", "factory-itsaplan-api", "3000"),
+    # The peers outside the chart admit the owner pod and no longer the
+    # reviewer: ate-system Postgres (fence) and Prometheus (alert reads).
+    platform = _CHART.parent.parent / "home-cluster/platform"
+    for path, name in (
+        ("substrate/resources/network-policy.yaml", "postgres-reaper"),
+        ("prometheus/resources/network-policy.yaml", "prometheus"),
     ):
-        assert rule["toPorts"] == [{"ports": [{"port": port, "protocol": "TCP"}]}]
-        peer = _in(docs, "CiliumNetworkPolicy", ns, name)["spec"]
-        assert rule["toEndpoints"] == [
-            {
-                "matchLabels": {
-                    "k8s:io.kubernetes.pod.namespace": ns,
-                    **peer["endpointSelector"]["matchLabels"],
-                }
-            }
+        (peer,) = [
+            d
+            for d in yaml.safe_load_all((platform / path).read_text())
+            if d
+            and d["kind"] == "CiliumNetworkPolicy"
+            and d["metadata"]["name"] == name
         ]
-        assert any(
-            entry["toPorts"] == rule["toPorts"]
-            and any(
-                endpoint.get("matchLabels")
-                == {
-                    "k8s:io.kubernetes.pod.namespace": "factory",
-                    **spec["endpointSelector"]["matchLabels"],
-                }
-                for endpoint in entry["fromEndpoints"]
-            )
-            for entry in peer["ingress"]
-        )
-    # The goal audit bucket (HOME-1164).
-    assert spec["egress"][9] == _GARAGE_EGRESS
-    assert spec["egress"][10] == {
-        "toFQDNs": [{"matchName": "api.github.com"}],
-        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
-    }
+        admitted = [
+            endpoint.get("matchLabels")
+            for entry in peer["spec"]["ingress"]
+            for endpoint in entry.get("fromEndpoints", [])
+        ]
+        assert {
+            "k8s:io.kubernetes.pod.namespace": "factory",
+            "app.kubernetes.io/name": "factory-reviewer-runbook",
+        } in admitted, path
+        assert {
+            "k8s:io.kubernetes.pod.namespace": "factory",
+            "app.kubernetes.io/name": "factory-reviewer",
+        } not in admitted, path
+    kagent = _in(docs, "CiliumNetworkPolicy", "kagent", "kagent-controller")["spec"]
+    assert owner["egress"][3]["toEndpoints"] == [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "kagent",
+                **kagent["endpointSelector"]["matchLabels"],
+            }
+        }
+    ]
+    assert any(
+        endpoint.get("matchLabels")
+        == {
+            "k8s:io.kubernetes.pod.namespace": "factory",
+            **owner["endpointSelector"]["matchLabels"],
+        }
+        for entry in kagent["ingress"]
+        for endpoint in entry.get("fromEndpoints", [])
+    )
     off = _render(
         [
+            # The receiver needs Cilium; this render turns both off.
+            "repositories[0].guardedPush=false",
             "networkPolicy.cilium=false",
             "connector.triageDigestWebhook.enabled=false",
             "pushGuard.enabled=false",
@@ -1371,6 +1582,7 @@ def test_long_default_namespace_requires_an_explicit_review_namespace() -> None:
         "repositories[0].agent=codex",
         f"kagent.rbac.namespaces={{kagent,{coding_namespace},short-review}}",
         "pushGuard.enabled=false",
+        "repositories[0].guardedPush=false",
     ]
     with pytest.raises(RuntimeError, match="at most 63 characters"):
         _render(overrides)
@@ -1520,6 +1732,7 @@ def test_codex_trial_stays_with_one_coding_binding() -> None:
         + [
             "repositories[0].codexCodeMode=true",
             "codexTrial.image.digest=sha256:" + "a" * 64,
+            "reviewer.harnessImage=",
         ]
     )
     trial_namespaces = [
@@ -1572,3 +1785,86 @@ def test_review_cap_deferral_reaches_both_services() -> None:
 def test_duplicate_broker_app_identity_is_rejected() -> None:
     with pytest.raises(RuntimeError, match="author and reviewer App IDs must differ"):
         _render(["broker.githubApp.appId=5758326"])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_github_state_wakeups(enabled: bool) -> None:
+    docs = _render([f"reviewer.githubStateWakeups={str(enabled).lower()}"])
+    env = _reviewer(docs)["env"]
+    assert any(e["name"] == "FACTORY_REVIEWER_DATABASE_URL" for e in env) == enabled
+    policy = _in(docs, "CiliumNetworkPolicy", "factory", "factory-reviewer")
+    assert ("cnpg.io/cluster" in json.dumps(policy["spec"]["egress"])) == enabled
+
+
+_ARBITER = {
+    "enabled": True,
+    "kagentNamespace": "factory-arbiter",
+    "kagentAgent": "arbiter",
+    "timeout": "10m",
+    "vetoWindow": "24h",
+    "overturnThreshold": 2,
+    "overturnWindow": 10,
+    "proposerLogins": ["jomcgi-factory[bot]"],
+    "proposerBranchPrefixes": ["factory/"],
+    "proposerIssueAuthors": ["homelab-planner"],
+}
+
+
+def test_arbiter_config_is_absent_until_values_set_it() -> None:
+    # A reviewer image without the arbiter block rejects the key, so the
+    # default (an empty block) renders none.
+    assert (
+        yaml.safe_load((_CHART / "values.yaml").read_text())["reviewer"]["arbiter"]
+        == {}
+    )
+    assert "arbiter" not in yaml.safe_load(_DEPLOY.read_text())["reviewer"]
+    assert "arbiter" not in _config(_render(), "factory-reviewer")
+
+
+def test_a_block_that_is_not_enabled_still_reaches_the_reviewer() -> None:
+    # arbiter_test.py renders the enabled block with its Agent on. A block
+    # that is not enabled needs no Agent, and still renders the key: values
+    # set it only when the reviewer image knows the block.
+    off = {**_ARBITER, "enabled": False}
+    docs = _render(["reviewer.arbiter=" + json.dumps(off)])
+    assert _config(docs, "factory-reviewer")["arbiter"] == off
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        # The arbiter's Agent renders only with arbiter.enabled.
+        (["reviewer.arbiter.enabled=true"], "needs arbiter.enabled"),
+        (
+            ["reviewer.arbiter.enabled=true", "arbiter.enabled=false"],
+            "needs arbiter.enabled",
+        ),
+        # The threshold is at most the window, which is 10 when unset.
+        (
+            [
+                "reviewer.arbiter.overturnThreshold=3",
+                "reviewer.arbiter.overturnWindow=2",
+            ],
+            "overturnThreshold must be at most overturnWindow",
+        ),
+        (
+            ["reviewer.arbiter.overturnThreshold=11"],
+            "overturnThreshold must be at most overturnWindow",
+        ),
+        (
+            ["reviewer.arbiter.overturnWindow=1"],
+            "overturnThreshold must be at most overturnWindow",
+        ),
+        # The schema admits only the keys the service reads.
+        (
+            ["reviewer.arbiter.model=claude-opus-5-5"],
+            "Additional property model is not allowed",
+        ),
+        (["reviewer.arbiter.timeout=soon"], "reviewer.arbiter.timeout"),
+        (["reviewer.arbiter.overturnThreshold=0"], "overturnThreshold"),
+        (['reviewer.arbiter.proposerLogins=[" "]'], "proposerLogins"),
+    ],
+)
+def test_arbiter_config_fails_closed(overrides: list[str], message: str) -> None:
+    with pytest.raises(RuntimeError, match=re.escape(message)):
+        _render(overrides)

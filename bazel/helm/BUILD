@@ -1,11 +1,10 @@
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
-
 # The standalone CRD schema command needs only its existing binary. File mode
 # generates main-module binaries without a duplicate package-wide library.
 # gazelle:python_generation_mode file
 # gazelle:exclude **/*.bzl
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load(":generation_contract_test.bzl", "helm_admissibility_consumers_test")
 
 exports_files([
@@ -92,7 +91,7 @@ sh_test(
         "$(rootpath @kubeconform_0_8_0_linux_amd64//:binary)",
         "$(rootpath :crd_schemas)",
         "$(rootpath //bazel/helm/testdata/bad-secretkeyref:Chart.yaml)",
-        "$(rootpath @kubernetes_json_schema_1_36_3//:secret-v1.json)",
+        "$(rootpath @kubernetes_json_schema_1_37_3//:secret-v1.json)",
     ] + ["$(rootpath {})".format(source) for source in EXTERNAL_CRD_SOURCES] + ["--"] + [
         "$(rootpath {})".format(manifest)
         for manifest in MANIFEST_SETS
@@ -102,8 +101,8 @@ sh_test(
         "//bazel/helm/testdata/bad-secretkeyref:Chart.yaml",
         "//bazel/helm/testdata/bad-secretkeyref:templates/deployment.yaml",
         "@kubeconform_0_8_0_linux_amd64//:binary",
-        "@kubernetes_json_schema_1_36_3//:schemas",
-        "@kubernetes_json_schema_1_36_3//:secret-v1.json",
+        "@kubernetes_json_schema_1_37_3//:schemas",
+        "@kubernetes_json_schema_1_37_3//:secret-v1.json",
         "@multitool//tools/helm",
     ] + EXTERNAL_CRD_SOURCES + MANIFEST_SETS,
 )
@@ -111,6 +110,21 @@ sh_test(
 helm_admissibility_consumers_test(
     name = "admissibility_consumers_test",
     admissibility = ":chart_admissibility_test",
+)
+
+sh_test(
+    name = "schema_version_test",
+    srcs = ["schema-version-test.sh"],
+    args = [
+        "$(rootpath chart-admissibility-test.sh)",
+        "$(rootpath //:MODULE.bazel)",
+        "$(rootpath //projects/home-cluster/nodes:install-node.sh)",
+    ],
+    data = [
+        "chart-admissibility-test.sh",
+        "//:MODULE.bazel",
+        "//projects/home-cluster/nodes:install-node.sh",
+    ],
 )
 
 sh_test(

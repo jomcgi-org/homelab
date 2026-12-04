@@ -1,17 +1,36 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { flushSync } from "react-dom";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { Shell } from "./Shell";
-import { Pages, NotAvailable } from "./factory/Pages";
-import { formatInstant, createLoader, type Snapshot } from "./factory/data";
-import { recall, remember } from "./factory/memory";
+import { Pages } from "./factory/Pages";
+import {
+  createLoader,
+  factoryRoute,
+  formatClock,
+  formatInstant,
+  paths,
+  type Snapshot,
+} from "./factory/data";
+import { recall, remember, type Memory } from "./factory/memory";
 import { moveOf, useMoves, type Move } from "./factory/moves";
+import { ActionsContext, type Actions } from "./factory/parts";
 import "./factory/page.css";
 
-/** A change of page cross-fades, so the eye keeps its place. The new page,
- * with its scroll position, is drawn before the fade starts. A move to the
- * previous or next issue also slides that way (page.css). A reader who asks
- * for less motion gets the change at once. */
+/** A change of page fades the old one out, then the new one in, so two
+ * pages of text never show at once. The new page, with its scroll position,
+ * is drawn before the fade starts. The site header and the factory's own
+ * bar stay still (page.css). A move to the previous or next issue also
+ * slides that way. A reader who asks for less motion gets the change at
+ * once. */
 function fade(update: () => void, move?: Move) {
   const start = document.startViewTransition?.bind(document);
   if (!start || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
@@ -30,12 +49,30 @@ function fade(update: () => void, move?: Move) {
 /** Counts page changes, so a finished one clears only its own slide. */
 let turns = 0;
 
-/** How the reader came to the address, which decides where the page rests. */
+/** How the reader came to the address, which decides where the page rests.
+ * A `stay` is a change the reader made on the page itself, such as a
+ * filter: the page keeps its scroll position and its focus. */
 type Place = {
   url: string;
-  arrival: "load" | "link" | "history";
+  arrival: "load" | "link" | "history" | "stay";
   move?: Move | undefined;
 };
+/** The parts of an address: the path, the query and the fragment. */
+function parts(url: string) {
+  const [rest = "", hash] = url.split("#") as [string, string | undefined];
+  const [path = "", search = ""] = rest.split("?") as [string, string?];
+  return { path, search, hash };
+}
+const pathOf = (url: string) => parts(url).path;
+/** An issue and a session keep the list the reader opened them from. */
+const inList = (path: string) =>
+  ["issues", "sessions"].includes(factoryRoute(path).kind ?? "");
+/** The tab of the factory's bar a path belongs to. */
+function sectionOf(path: string) {
+  const { kind } = factoryRoute(path);
+  if (kind === "metrics") return "metrics";
+  return kind === "work" || inList(path) ? "work" : "overview";
+}
 
 /** All deep links hydrate the same pre-rendered shell before reading the URL. */
 export function FactoryPage() {
@@ -43,19 +80,19 @@ export function FactoryPage() {
     url: "",
     arrival: "load",
   });
-  const [path, hash] = place.url.split("#") as [string, string | undefined];
+  const { path, search, hash } = parts(place.url);
   const [load] = useState(createLoader);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const latest = useRef<Snapshot | null>(null);
   const [error, setError] = useState(false);
   const requested = useRef(place);
   const [request, setRequest] = useState(place);
-  const requestPath = request.url.split("#")[0]!;
-  function visit(next: Place) {
+  const requestPath = pathOf(request.url);
+  const visit = useCallback((next: Place) => {
     requested.current = next;
     setRequest(next);
-    if (next.url.split("#")[0] === shown.current) setPlace(next);
-  }
+    if (pathOf(next.url) === shown.current) setPlace(next);
+  }, []);
   const saving = useRef(0);
   const factory = useRef<HTMLDivElement>(null);
   useMoves(factory);
@@ -85,7 +122,7 @@ export function FactoryPage() {
         const commit = () => {
           if (
             controller.signal.aborted ||
-            requested.current.url.split("#")[0] !== requestPath
+            pathOf(requested.current.url) !== requestPath
           )
             return;
           if (readManifest) uncommittedPoll = false;
@@ -113,7 +150,10 @@ export function FactoryPage() {
       }
     }
     poll.current = () => {
-      if (pending) return;
+      if (pending) {
+        pollDue.current = true;
+        return;
+      }
       pollDue.current = false;
       uncommittedPoll = true;
       void refresh(true);
@@ -126,9 +166,14 @@ export function FactoryPage() {
     };
   }, [load, requestPath]);
   useEffect(() => {
-    const here = () => window.location.pathname + window.location.hash;
+    const here = () =>
+      window.location.pathname + window.location.search + window.location.hash;
     visit({ url: here(), arrival: "load" });
-    const moved = () => {
+    const moved = (event: Event) => {
+      // A link's own entry can raise a late hashchange for the address the
+      // page already went to. That is not a move through history.
+      if (event.type === "hashchange" && here() === requested.current.url)
+        return;
       window.clearTimeout(saving.current);
       visit({ url: here(), arrival: "history" });
     };
@@ -154,7 +199,7 @@ export function FactoryPage() {
       window.removeEventListener("hashchange", moved);
       window.removeEventListener("scroll", scrolled);
     };
-  }, []);
+  }, [visit]);
   const ready = snapshot !== null || error;
   useEffect(() => {
     const named = document.querySelector<HTMLElement>("[data-title]");
@@ -162,14 +207,22 @@ export function FactoryPage() {
     const name =
       named?.dataset.title ??
       document.querySelector("h1")?.textContent ??
-      "Factory story";
-    document.title = `${name ? `${name} · ` : ""}Factory · jomcgi.dev`;
+      "Factory";
+    document.title = `${name && name !== "Factory" ? `${name} · ` : ""}Factory · jomcgi.dev`;
   }, [snapshot, path]);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || place.arrival === "stay") return;
+    const memory = recall();
     const content = document.getElementById("factory-content");
     const target = hash ? document.getElementById(hash) : null;
-    const remembered = place.arrival === "link" ? undefined : recall().y;
+    const remembered = place.arrival === "link" ? undefined : memory.y;
+    // The row a link back names: the issue in its list, the session in its
+    // issue's history.
+    const row = memory.select
+      ? [...document.querySelectorAll<HTMLElement>("[data-select]")].find(
+          (element) => element.dataset.select === memory.select,
+        )
+      : undefined;
     if (remembered !== undefined) {
       // Back, Forward and reload return to where the reader was.
       window.scrollTo(0, remembered);
@@ -178,6 +231,12 @@ export function FactoryPage() {
     } else if (target) {
       target.focus({ preventScroll: true });
       target.scrollIntoView?.();
+    } else if (place.arrival === "link" && row) {
+      // A link back to a list lands on the row the reader came from.
+      row.scrollIntoView?.({ block: "center" });
+      (row.querySelector<HTMLElement>("a.record") ?? row).focus({
+        preventScroll: true,
+      });
     } else if (place.arrival !== "load") {
       // A new page starts at its top, with the site header in view.
       window.scrollTo(0, 0);
@@ -185,6 +244,31 @@ export function FactoryPage() {
     }
     // A first visit stays where the browser put it, and takes no focus.
   }, [place, hash, ready]);
+
+  /** Makes the history entry for an address the reader goes to from here.
+   * A jump within the page keeps its open folds and list lengths. An issue
+   * or a session keeps the list of results the reader opened it from. */
+  const entry = (target: URL, back?: string): { factory: Memory } | null => {
+    const here = window.location.pathname;
+    const memory = recall();
+    const next: Memory = {};
+    if (target.pathname === here) {
+      if (memory.open) next.open = memory.open;
+      if (memory.more) next.more = memory.more;
+      if (memory.from) next.from = memory.from;
+    }
+    if (inList(target.pathname)) {
+      const from =
+        factoryRoute(here).kind === "work"
+          ? here + window.location.search
+          : inList(here)
+            ? memory.from
+            : undefined;
+      if (from) next.from = from;
+    }
+    if (back) next.select = back;
+    return Object.keys(next).length ? { factory: next } : null;
+  };
 
   const navigate = (event: MouseEvent<HTMLDivElement>) => {
     if (
@@ -206,28 +290,76 @@ export function FactoryPage() {
       return;
     event.preventDefault();
     window.clearTimeout(saving.current);
-    if (window.location.pathname === shown.current)
-      remember({ y: Math.round(window.scrollY) });
-    // A jump within the page keeps its open lists in the new entry.
     const within = url.pathname === window.location.pathname;
-    window.history.pushState(
-      within ? { factory: { open: recall().open } } : null,
-      "",
-      url.pathname + url.search + url.hash,
-    );
+    if (window.location.pathname === shown.current) {
+      const row = anchor.closest<HTMLElement>("[data-select]");
+      remember({
+        y: Math.round(window.scrollY),
+        // The row the reader opens is marked when they come back.
+        ...(row && !within ? { select: row.dataset.select } : {}),
+      });
+    }
+    const target = url.pathname + url.search + url.hash;
+    window.history.pushState(entry(url, anchor.dataset.return), "", target);
     visit({
-      url: url.pathname + url.hash,
-      arrival: "link",
+      url: target,
+      // A change of filter keeps the reader's place and focus.
+      arrival: within && anchor.closest("[data-stay]") ? "stay" : "link",
       move: moveOf(anchor),
     });
   };
 
+  const actions = useMemo<Actions>(
+    () => ({
+      go(address, { replace = false, stay = false } = {}) {
+        const url = new URL(address, window.location.origin);
+        const target = url.pathname + url.search + url.hash;
+        if (replace)
+          window.history.replaceState(window.history.state, "", target);
+        else {
+          if (window.location.pathname === shown.current)
+            remember({ y: Math.round(window.scrollY) });
+          const memory = recall();
+          const within = url.pathname === window.location.pathname;
+          window.history.pushState(
+            within && memory.more ? { factory: { more: memory.more } } : null,
+            "",
+            target,
+          );
+        }
+        visit({ url: target, arrival: stay ? "stay" : "link" });
+      },
+      reload() {
+        pollDue.current = true;
+        poll.current();
+      },
+    }),
+    [visit],
+  );
+
+  const section = sectionOf(requestPath || path);
   return (
     <Shell current="/factory">
       <div className="factory" onClick={navigate} ref={factory}>
         <a className="skip-link" href="#factory-content">
           Skip to factory content
         </a>
+        {/* The factory's own bar: its three views, on every page. */}
+        <div className="factory-bar">
+          <TabList value={section} onChange={() => {}} aria-label="Factory">
+            <Tab value="overview" label="Overview" href="/factory" />
+            <Tab value="work" label="Work" href={paths.work} />
+            <Tab value="metrics" label="Metrics" href={paths.metrics} />
+          </TabList>
+          {snapshot && (
+            <p className="factory-bar-time">
+              <VisuallyHidden>Snapshot of </VisuallyHidden>
+              <time dateTime={snapshot.manifest.generatedAt}>
+                {formatClock(snapshot.manifest.generatedAt)}
+              </time>
+            </p>
+          )}
+        </div>
         <div id="factory-content" tabIndex={-1}>
           {snapshot?.story?.notice && (
             <p className="notice">{snapshot.story.notice}</p>
@@ -238,41 +370,36 @@ export function FactoryPage() {
               {snapshot
                 ? ` Showing the snapshot from ${formatInstant(snapshot.manifest.generatedAt)}.`
                 : " Trying again every minute."}
-              {!snapshot && !/^\/factory\/?$/.test(path) && (
-                <>
-                  {" "}
-                  <a href="/factory">Factory overview</a>
-                </>
-              )}
             </p>
           )}
           {snapshot ? (
-            <Pages key={path} snapshot={snapshot} path={path} hash={hash} />
+            <ActionsContext.Provider value={actions}>
+              <Pages
+                key={path}
+                snapshot={snapshot}
+                path={path}
+                search={search}
+                hash={hash}
+              />
+            </ActionsContext.Provider>
           ) : (
             <>
-              <header className="lead">
-                <Heading level={1}>Factory story</Heading>
-                <p>
-                  Follow the work from a project to the change that shipped.
+              <header className="lead page-lead">
+                <Heading level={1}>Factory</Heading>
+                <p className="facts">
+                  A software factory: coding agents take each issue from its
+                  brief, through review, to a merged pull request.
                 </p>
               </header>
-              {[
-                "Story",
-                "Projects",
-                "Statistics",
-                "Work in progress",
-                "Recently merged",
-              ].map((label) => (
-                <section key={label}>
-                  <Heading level={2}>{label}</Heading>
-                  {/* Quiet while the first snapshot loads. */}
-                  {error ? (
-                    <NotAvailable label={label} />
-                  ) : (
-                    <div className="pending" aria-hidden="true" />
-                  )}
-                </section>
-              ))}
+              {/* Quiet blocks hold the page's shape while the first
+               * snapshot loads. */}
+              {!error && (
+                <div className="pending" aria-hidden="true">
+                  <div />
+                  <div />
+                  <div />
+                </div>
+              )}
             </>
           )}
         </div>

@@ -72,51 +72,78 @@ func writeField(t *testing.T, path, name string, xs, ys []float32, values [][]fl
 	}
 }
 
-func TestBuildSummitsSamplesWalkStarts(t *testing.T) {
-	inside := walk{ID: "walk-a", Lat: 57.05, Lon: -4.2}
-	x, y := ukvProj.forward(inside.Lat, inside.Lon)
+const ukvFill = 9.96921e36 // the netCDF default fill
+
+var (
+	ukvTestWalk = walk{ID: "walk-a", Lat: 57.05, Lon: -4.2}
+	ukvTestRun  = time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)
+)
+
+// flat is a 5 x 5 grid of one value.
+func flat(v float32) [][]float32 {
+	g := make([][]float32, 5)
+	for j := range g {
+		g[j] = []float32{v, v, v, v, v}
+	}
+	return g
+}
+
+// serveUKV serves one 5 x 5 file per field around ukvTestWalk, the same file
+// for every step. A key of the form "PT0010H00M-<field>" replaces one step; a
+// nil grid there makes that file missing. Unlisted fields default to sound
+// values: orography 250 m, wind 5 m/s, gust 9 m/s, no cloud, freezing level
+// 300 m above ground.
+func serveUKV(t *testing.T, fields map[string][][]float32) ukvSource {
+	t.Helper()
+	x, y := ukvProj.forward(ukvTestWalk.Lat, ukvTestWalk.Lon)
 	x0, y0 := float32(math.Round(x/2000)*2000-4000), float32(math.Round(y/2000)*2000-4000)
 	var xs, ys []float32
 	for k := range 5 {
 		xs = append(xs, x0+float32(2000*k))
 		ys = append(ys, y0+float32(2000*k))
 	}
-	grid := func(v float32) [][]float32 {
-		g := make([][]float32, 5)
-		for j := range g {
-			g[j] = []float32{v, v, v, v, v}
-		}
-		return g
+	files := map[string][][]float32{
+		ukvOrography:        flat(250),
+		"wind_speed_at_10m": flat(5),
+		"wind_gust_at_10m":  flat(9),
+		"height_AGL_at_cloud_base_where_cloud_cover_2p5_oktas": flat(float32(math.NaN())),
+		"height_AGL_at_freezing_level":                         flat(300),
+	}
+	for name, values := range fields {
+		files[name] = values
 	}
 	dir := t.TempDir()
-	files := map[string][][]float32{
-		ukvOrography:        grid(250),
-		"wind_speed_at_10m": grid(5),
-		"wind_gust_at_10m":  grid(9.96921e36), // the netCDF default fill
-		"height_AGL_at_cloud_base_where_cloud_cover_2p5_oktas": grid(float32(math.NaN())),
-		"height_AGL_at_freezing_level":                         grid(300),
-	}
 	for name, values := range files {
-		writeField(t, filepath.Join(dir, name+".nc"), "field", xs, ys, values)
+		if values != nil {
+			writeField(t, filepath.Join(dir, name+".nc"), "field", xs, ys, values)
+		}
 	}
-	run := time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)
-	now := run.Add(4*time.Hour + 30*time.Minute)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// T+10 freezing level is missing; the other steps share one file per field.
-		if strings.Contains(r.URL.Path, "PT0010H00M-height_AGL_at_freezing_level") {
+		_, key, _ := strings.Cut(r.URL.Path, "Z-") // "PT0010H00M-<field>.nc"
+		key = strings.TrimSuffix(key, ".nc")
+		_, name, _ := strings.Cut(key, "-")
+		values, step := files[key]
+		switch {
+		case step && values == nil:
 			w.WriteHeader(http.StatusForbidden)
-			return
+		case step:
+			http.ServeFile(w, r, filepath.Join(dir, key+".nc"))
+		case files[name] != nil:
+			http.ServeFile(w, r, filepath.Join(dir, name+".nc"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		for name := range files {
-			if strings.HasSuffix(r.URL.Path, "-"+name+".nc") {
-				http.ServeFile(w, r, filepath.Join(dir, name+".nc"))
-				return
-			}
-		}
-		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer srv.Close()
-	src := ukvSource{base: srv.URL + "/", hc: srv.Client(), dir: t.TempDir()}
+	t.Cleanup(srv.Close)
+	return ukvSource{base: srv.URL + "/", hc: srv.Client(), dir: t.TempDir()}
+}
+
+func TestBuildSummitsSamplesWalkStarts(t *testing.T) {
+	inside := ukvTestWalk
+	run := ukvTestRun
+	now := run.Add(4*time.Hour + 30*time.Minute)
+	// T+10 freezing level is missing; the other steps share one file per field.
+	src := serveUKV(t, map[string][][]float32{"PT0010H00M-height_AGL_at_freezing_level": nil})
 	walks := []walk{inside, {ID: "walk-outside", Lat: 60.5, Lon: -1.2}}
 	if key := ukvKey(ukvBase, run, 0, ukvOrography); key != ukvBase+"20261202T0300Z/20261202T0300Z-PT0000H00M-height_of_orography.nc" {
 		t.Fatal(key)
@@ -129,8 +156,8 @@ func TestBuildSummitsSamplesWalkStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Fixture || len(d.Points) != 1 {
-		t.Fatalf("points: %+v", d.Points)
+	if d.Fixture || len(d.Points) != 1 || len(d.Omissions) != 0 {
+		t.Fatalf("points: %+v, omissions: %+v", d.Points, d.Omissions)
 	}
 	p := d.Points[0]
 	if p.ID != "walk-a:start" || p.WalkID != "walk-a" || p.Kind != "walk_start" || p.Lat != inside.Lat || p.Lon != inside.Lon || p.CloudReference != "above_ground" || *p.Orography != 250 || p.Elevation != nil {
@@ -144,7 +171,7 @@ func TestBuildSummitsSamplesWalkStarts(t *testing.T) {
 		t.Fatalf("hours: %d", len(p.Hours))
 	}
 	for _, h := range p.Hours {
-		if *h.Wind != 18 || h.Gust != nil || h.Cloud != nil {
+		if *h.Wind != 18 || *h.Gust != 32.4 || h.Cloud != nil {
 			t.Fatalf("hour: %+v", h)
 		}
 		missing := h.ValidAt.Equal(run.Add(10 * time.Hour))
@@ -155,6 +182,184 @@ func TestBuildSummitsSamplesWalkStarts(t *testing.T) {
 	var raw map[string]any
 	if json.Unmarshal(payload, &raw) != nil || raw["source"] != summits.Source || raw["license_uri"] != summits.License {
 		t.Fatal("provenance")
+	}
+	if _, ok := raw["omissions"]; ok {
+		t.Fatal("omissions in a sound snapshot")
+	}
+}
+
+// A field that fails a check in one hour is null in every hour of the run,
+// and the snapshot says why. The other fields keep their values.
+func TestBuildSummitsOmitsFaultyFields(t *testing.T) {
+	block := flat(5)
+	block[0][0], block[0][1] = ukvFill, ukvFill // not the sampled cell
+	both := "gust below wind at 1 of 1 sampled points"
+	for _, tc := range []struct {
+		name    string
+		fields  map[string][][]float32
+		omitted map[string]string // field to a part of its reason
+	}{
+		{
+			"fill block in the wind of one hour",
+			map[string][][]float32{"PT0010H00M-wind_speed_at_10m": block},
+			map[string]string{"wind_kmh": "2 fill cells where the model has ground at 2026-12-02T13:00:00Z"},
+		},
+		{
+			"gust all fill",
+			map[string][][]float32{"wind_gust_at_10m": flat(ukvFill)},
+			map[string]string{"gust_kmh": "25 fill cells where the model has ground at 2026-12-02T07:00:00Z"},
+		},
+		{
+			"gust below wind",
+			map[string][][]float32{"wind_gust_at_10m": flat(4)},
+			map[string]string{"wind_kmh": both + " at 2026-12-02T07:00:00Z", "gust_kmh": both},
+		},
+		{
+			"gust below wind in one hour",
+			map[string][][]float32{"PT0054H00M-wind_speed_at_10m": flat(12)},
+			map[string]string{"wind_kmh": both + " at 2026-12-04T09:00:00Z", "gust_kmh": both},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := buildSummits(serveUKV(t, tc.fields), []walk{ukvTestWalk}, ukvTestRun, ukvTestRun.Add(4*time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := summits.Parse(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(d.Omissions) != len(tc.omitted) {
+				t.Fatalf("omissions: %+v", d.Omissions)
+			}
+			for _, o := range d.Omissions {
+				if part, ok := tc.omitted[o.Field]; !ok || !strings.Contains(o.Reason, part) {
+					t.Fatalf("omission: %+v", o)
+				}
+			}
+			_, noWind := tc.omitted["wind_kmh"]
+			_, noGust := tc.omitted["gust_kmh"]
+			hours := d.Points[0].Hours
+			if len(hours) != 51 {
+				t.Fatalf("hours: %d", len(hours))
+			}
+			for _, h := range hours {
+				if noWind != (h.Wind == nil) || noGust != (h.Gust == nil) || h.Freezing == nil || *h.Freezing != 550 {
+					t.Fatalf("hour: %+v", h)
+				}
+			}
+		})
+	}
+	// A faulty orography stops the run: every sample depends on it.
+	src := serveUKV(t, map[string][][]float32{ukvOrography: block})
+	if _, err := buildSummits(src, []walk{ukvTestWalk}, ukvTestRun, ukvTestRun); err == nil || !strings.Contains(err.Error(), "fill cells") {
+		t.Fatal("published on a faulty orography:", err)
+	}
+}
+
+// smooth is a field with the same mean step along both axes.
+func smooth(ny, nx int) [][]float32 {
+	g := make([][]float32, ny)
+	for j := range g {
+		g[j] = make([]float32, nx)
+		for i := range g[j] {
+			g[j][i] = float32((i-nx/2)*(i-nx/2)+(j-ny/2)*(j-ny/2)) / 64
+		}
+	}
+	return g
+}
+
+// lostLayout is what a decode gives when it loses the chunk layout: the
+// chunks in storage order, padding included, read as one row-major stream
+// and cut to the grid size.
+func lostLayout(values [][]float32, chunk int, pad float32) [][]float32 {
+	ny, nx := len(values), len(values[0])
+	var stream []float32
+	for cj := 0; cj < ny; cj += chunk {
+		for ci := 0; ci < nx; ci += chunk {
+			for j := cj; j < cj+chunk; j++ {
+				for i := ci; i < ci+chunk; i++ {
+					if j < ny && i < nx {
+						stream = append(stream, values[j][i])
+					} else {
+						stream = append(stream, pad)
+					}
+				}
+			}
+		}
+	}
+	out := make([][]float32, ny)
+	for j := range out {
+		out[j] = stream[j*nx : (j+1)*nx]
+	}
+	return out
+}
+
+func TestFaultFindsLostLayout(t *testing.T) {
+	sound := &ukvGrid{values: smooth(100, 100)}
+	if why := sound.fault(sound); why != "" {
+		t.Fatal("sound field:", why)
+	}
+	// The provider pads wind chunks with the default fill and cloud-base
+	// chunks with NaN.
+	filled := &ukvGrid{values: lostLayout(sound.values, 32, ukvFill)}
+	if why := filled.fault(sound); !strings.Contains(why, "fill cells where the model has ground") {
+		t.Fatal("fill padding:", why)
+	}
+	nan := &ukvGrid{values: lostLayout(sound.values, 32, float32(math.NaN()))}
+	if why := nan.fault(sound); !strings.Contains(why, "rows are not smooth") {
+		t.Fatal("NaN padding:", why)
+	}
+	if why := nan.fault(nil); !strings.Contains(why, "rows are not smooth") {
+		t.Fatal("orography check:", why)
+	}
+	// Missing cells are not a fault: NaN anywhere, and fill where the
+	// orography is missing too.
+	gaps := &ukvGrid{values: smooth(100, 100)}
+	sea := &ukvGrid{values: smooth(100, 100)}
+	gaps.values[3][4], gaps.values[5][6] = float32(math.NaN()), ukvFill
+	sea.values[5][6] = float32(math.NaN())
+	if why := gaps.fault(sea); why != "" {
+		t.Fatal("missing cells:", why)
+	}
+	if why := gaps.fault(sound); !strings.Contains(why, "1 fill cells") {
+		t.Fatal("fill on ground:", why)
+	}
+}
+
+// testdata/ukv_wind_layout.nc has the layout of a provider
+// wind_speed_at_10m file: one float32 field in deflated chunks that do not
+// divide the grid (16 x 16 on 40 x 50), and an object header that holds the
+// Datatype message after the Data Layout message. netCDF4-python 1.7.1
+// (HDF5 1.14.2) wrote the file. A script then moved the Datatype message and
+// set the header checksum again. netCDF-C 4.10.1 reads the result as written.
+// Cell (j, i) holds ((i-25)^2 + (j-20)^2) / 64.
+//
+// The pinned go-native-netcdf drops the chunk layout for this header order
+// and returns 1,977 wrong cells of 2,000 (HOME-1194).
+// bazel/patches/go_native_netcdf_chunk_layout.patch corrects it; this test
+// fails without the patch.
+func TestDecodeUKVProviderLayout(t *testing.T) {
+	g, err := decodeUKV("testdata/ukv_wind_layout.nc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.y) != 40 || len(g.x) != 50 || g.x[0] != -150000 || g.y[1] != 202000 {
+		t.Fatalf("grid: %d x %d", len(g.y), len(g.x))
+	}
+	wrong := 0
+	for j, row := range g.values {
+		for i, v := range row {
+			if v != float32((i-25)*(i-25)+(j-20)*(j-20))/64 {
+				wrong++
+			}
+		}
+	}
+	if wrong != 0 {
+		t.Fatalf("%d of 2000 cells are wrong: the decode lost the chunk layout", wrong)
+	}
+	if why := g.fault(nil); why != "" {
+		t.Fatal(why)
 	}
 }
 

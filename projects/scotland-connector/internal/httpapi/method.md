@@ -24,10 +24,10 @@ options. Plan data includes `hourly_until`, the latest UTC cutoff among the requ
 
 ## Walks
 
-### Optional UKV support is staged off
+### Optional UKV support
 
-`check` may carry `walk.ukv` after separately controlled activation. It is
-absent while disabled. Its hours cover only the checked walk's returned slot;
+When a walk check includes UKV support, `walk.ukv` gives its status and any samples.
+Otherwise the field is absent. Its hours cover only the checked walk's returned slot;
 `plan`, other days and nearby alternatives retain their existing forecasts.
 `status` is `sampled`, `unavailable` or `stale`. Sampled values do not establish
 safe conditions. Missing values stay null and unsupported hours stay absent.
@@ -35,7 +35,7 @@ safe conditions. Missing values stay null and unsupported hours stay absent.
 Real inputs currently identify walk starts only. They are model grid samples,
 with both requested and sampled WGS84 coordinates, never measured summit
 forecasts. Synthetic fixtures exercise explicit summit elevations. Actual
-summit coverage requires the separate DoBIH delivery (#7368). Route ascent
+summit coverage requires summit coordinates and elevations from DoBIH. Route ascent
 never supplies summit elevation. No height adjustment is applied to wind.
 
 Wind and gust are km/h. Cloud base is metres with an explicit height reference;
@@ -195,7 +195,8 @@ their positive samples but cannot establish anything about omitted hours.
 and coverage. A whole-night verdict is never an interval cloud forecast.
 Moon advice text is omitted there because `days` already carries the geometry.
 
-Light has plan's cache policy: browsers revalidate after 60 seconds and the
+For cacheable plan and light answers (see Freshness), browsers can reuse an
+answer for 60 seconds and the
 Cloudflare-only header gives the edge 600 seconds, with the same bounded
 stale directives. The ETag includes snapshot version, as-of hour, exact
 freshness state and canonical query. Forecast updates can change the cloud
@@ -269,24 +270,28 @@ refused. Distances are great-circle approximations, accurate to well under
 ## Freshness
 
 `meta.forecast_fetched_at` is the older of the newest MET Norway fetches
-behind the answer; `meta.as_of` is the hour it is computed for. plan answers
-are cached at the edge for a few minutes and served stale if the origin is
-unavailable. check answers are POSTs and are not cached.
-## Near-term aurora (staged)
+behind the answer; `meta.as_of` is the hour it is computed for. With warning
+screening on, plan and light send `no-store` to browsers and Cloudflare, even
+when no active warning applies. A plan that includes walks also uses `no-store`
+when roadworks screening is on. Other successful plan and light answers allow
+caching. Check responses always use `no-store`.
 
-`aurora` (MCP) and `GET /v1/aurora?lat=...&lon=...&at=...` share one
-snapshot-only engine. Supply coordinates and an RFC3339 timestamp with timezone.
+## Near-term aurora
+
+`aurora` (MCP) and `GET /v1/aurora?lat=...&lon=...` share one
+snapshot-only engine. Supply coordinates. Omit `at` to assess at the snapshot’s `forecast_at`,
+or supply an RFC3339 timestamp with timezone. Outside the 1 km radius,
+the unknown answer includes the nearest site ID, coordinates and distance.
 The assessment returns `go`, `marginal`, `no` or `unknown`, with per-input
-evidence and source times. Activation defaults off. Disabled and unloaded
-snapshots return `unknown`; plan, check and readiness keep their existing rules.
+evidence and source times. When optional aurora support is off or its
+snapshot is unavailable, the verdict is `unknown`; plan, check and readiness keep their existing rules.
 
 NOAA OVATION supplies an observation time, a forecast time and a global
 longitude/latitude intensity grid. Its usual 30 to 90 minute lead varies with
 solar-wind travel time. The current-Kp fallback can have no lead. The JSON
 does not identify that forcing mode or supply a valid-until timestamp. This
 version supports the exact forecast instant only, with requests between now
-and two hours ahead. Callers can read `noaa.forecast_at` from an unknown answer
-and ask for that instant. An equal observation/forecast timestamp is reported
+and two hours ahead. An equal observation/forecast timestamp is reported
 as `no_lead`; this alone does not identify the fallback mode.
 
 Application freshness limits are separate: NOAA collection under 20 minutes,
@@ -317,9 +322,9 @@ Sources: [NOAA product and fallback description](https://www.spaceweather.gov/pr
 [MET instant-variable contract](https://api.met.no/doc/locationforecast/datamodel),
 [GMTED2010 metadata and terms](https://topotools.cr.usgs.gov/gmted_viewer/gmted2010_fgdc_metadata.html).
 
-## Met Office warnings (staged, disabled)
+## Met Office warnings
 
-When enabled, plan, check and light read warnings.json. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. The writers derive it from the OS Boundary-Line council area that contains the walk start or site. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
+Plan, check and light list the `Met Office` source in `meta.sources` when they screen activities for regional warnings. If that source is absent, the answer includes no warning assessment. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. The writers derive it from the OS Boundary-Line council area that contains the walk start or site. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
 
 ## Stargazing outlook
 
@@ -327,7 +332,7 @@ Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERR
 
 ## Planned roadworks near walk starts
 
-When enabled, plan and check add `road_note` for Scottish A/trunk-road closures,
+Plan and check can include an optional `road_note` for Scottish A/trunk-road closures,
 including motorways, and explicit `Convoy Working` activities listed in the
 Scottish Road Works Register. Roads qualify when the street name starts with
 an A or M number (with an optional `t` suffix), or contains `trunk road`.
@@ -356,3 +361,13 @@ clocks. Plan validators include the snapshot digest and freshness state.
 
 Source: [Scottish Road Works Commissioner, SRWR open data](https://roadworks.scot/opendata),
 under [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+### Winter avalanche forecasts
+
+From 1 December through 30 April inclusive, plan and check include
+`winter_note` when the walk starts inside one of six approximate area
+boxes. The boxes in `internal/connector/trip.go` include a margin for
+approach routes around Lochaber, Glencoe, Creag Meagaidh, the Northern
+and Southern Cairngorms, and Torridon. The note gives the area name and
+a link to its SAIS avalanche forecast. The connector makes no avalanche
+assessment, and the link has no effect on the walk verdict.

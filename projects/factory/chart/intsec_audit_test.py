@@ -46,6 +46,9 @@ def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
     ]
     # These tests cover the audit alone; intsec_triage_test.py covers the triage.
     args += ["--set", "intsecTriage.enabled=false"]
+    # The deploy values turn the Workers AI route on (HOME-1458); these tests
+    # start from the chart's default. --set-json, so a test's --set replaces it.
+    args += ["--set-json", "intsecAudit.workersAI=false"]
     if not enabled:
         args += ["--set", "intsecAudit.enabled=false"]
     if enabled:
@@ -85,6 +88,31 @@ def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
     ]
     assert len(found) == 1, (kind, name, namespace, len(found))
     return found[0]
+
+
+def _secret_keys(doc, name: str) -> set[str]:
+    """The keys of Secret `name` that a workload reads through secretKeyRef.
+
+    Fails when the Secret is referenced any other way (volume, envFrom).
+    """
+    found: set[str] = set()
+    hits = [0]
+
+    def walk(node):
+        if isinstance(node, dict):
+            ref = node.get("secretKeyRef")
+            if isinstance(ref, dict) and ref.get("name") == name:
+                found.add(ref.get("key"))
+                hits[0] += 1
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(doc)
+    assert json.dumps(doc).count(f'"{name}"') == hits[0], name
+    return found
 
 
 def _fails(*sets: str, match: str, **kw) -> None:
@@ -250,11 +278,17 @@ def test_itsaplan_agent_is_intsec_only_and_outside_the_storyboard_and_reviewer()
     assert "homelab-intsec" not in json.dumps(connector["data"])
     assert _NS not in json.dumps(connector["data"])
     # Only the audit job mounts its key.
+    # The bootstrap reads only its agent ID, to raise the key's rate limit.
+    bootstrap = _one(docs, "Job", "factory-itsaplan-bootstrap")
+    assert _secret_keys(bootstrap, "factory-itsaplan-agent-homelab-intsec") == {
+        "agentId"
+    }
     holders = [
         d
         for d in docs
         if "factory-itsaplan-agent-homelab-intsec" in json.dumps(d)
         and d["kind"] not in ("Secret", "Role")
+        and d is not bootstrap
     ]
     assert [(d["kind"], d["metadata"]["name"]) for d in holders] == [
         ("CronJob", "factory-intsec-audit")
@@ -327,3 +361,72 @@ def test_deploy_values_turn_the_audit_on_with_a_pinned_image():
         "claude-mythos-5-2"
     ]
     assert _NS in deploy["kagent"]["rbac"]["namespaces"]
+
+
+def test_workers_ai_opt_in_adds_one_destination_and_one_readable_secret():
+    # HOME-1458. test_egress_is_the_broker_and_github_only covers the default.
+    docs = _render("intsecAudit.workersAI=true")
+    agent = _one(docs, "Agent", "intsec-audit", _NS)
+    assert agent["spec"]["egressPolicyRefs"] == [
+        {"name": "intsec-audit-sources"},
+        {"name": "workers-ai"},
+    ]
+    ours = [
+        p
+        for p in docs
+        if p["kind"] == "EgressPolicy" and p["metadata"]["namespace"] == _NS
+    ]
+    assert sorted(p["metadata"]["name"] for p in ours) == [
+        "intsec-audit-sources",
+        "workers-ai",
+    ]
+    assert _one(docs, "EgressPolicy", "workers-ai", _NS)["spec"]["destinations"] == [
+        {
+            "origin": "https://api.cloudflare.com",
+            "authentication": {
+                "header": "Authorization",
+                "prefix": "Bearer ",
+                "secretKeyRef": {"name": "factory-workers-ai", "key": "api-token"},
+            },
+        }
+    ]
+    # Only the Workers AI item is injectable, and the credential provider
+    # reads that one Secret.
+    assert [
+        (d["kind"], d["metadata"]["name"])
+        for d in docs
+        if d["metadata"].get("namespace") == _NS
+        and d["metadata"].get("labels", {}).get("substrate.ate.dev/injectable")
+    ] == [("OnePasswordItem", "factory-workers-ai")]
+    role = _one(docs, "Role", "factory-intsec-secret-reader", _NS)
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["factory-workers-ai"],
+            "verbs": ["get"],
+        }
+    ]
+    binding = _one(docs, "RoleBinding", "factory-intsec-secret-reader", _NS)
+    assert binding["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "factory-intsec-secret-reader",
+    }
+    assert binding["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "k8s-credential-provider",
+            "namespace": "ate-system",
+        }
+    ]
+    # FACT-1: no pod spec names the token's Secret, and the opt-in adds it to
+    # no other namespace.
+    off = [d for d in _render() if "factory-workers-ai" in yaml.safe_dump(d)]
+    named = [d for d in docs if "factory-workers-ai" in yaml.safe_dump(d)]
+    added = [d for d in named if d not in off]
+    assert sorted((d["kind"], d["metadata"]["namespace"]) for d in added) == [
+        ("EgressPolicy", _NS),
+        ("OnePasswordItem", _NS),
+        ("Role", _NS),
+    ]

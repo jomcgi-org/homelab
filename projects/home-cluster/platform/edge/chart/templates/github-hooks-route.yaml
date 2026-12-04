@@ -1,0 +1,91 @@
+{{- /*
+The public GitHub webhook route (HOME-1096). Joe approved it with no sign-in
+on 2026-12-03: the edge admits only POST to the exact webhook path from
+GitHub's hook source ranges, and the receiver refuses any delivery without a
+valid HMAC signature (projects/factory/ARCHITECTURE.md, "GitHub webhook
+receiver"). Any other method or path matches no route, so Envoy answers 404.
+
+The route-level policy replaces the gateway-wide OIDC policy. Its client IP
+is CF-Connecting-IP (gateway.yaml), so it also refuses the Worker
+subrequests that the Scotland route refuses, which can set that header.
+
+The ReferenceGrant stays with the route, so both reconcile in the edge
+Application. Until the receiver runs, the route answers 5xx; nothing else
+depends on it.
+*/}}
+{{- $hooks := .Values.githubHooks }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: github-hooks
+  namespace: {{ .Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  hostnames:
+    - {{ $hooks.hostname }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: {{ $hooks.path }}
+          method: POST
+      # GitHub stops waiting for a delivery after 10 s.
+      timeouts:
+        request: 10s
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $hooks.service.name }}
+          namespace: {{ $hooks.service.namespace }}
+          port: {{ $hooks.service.port }}
+          weight: 1
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: github-hooks-public
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: github-hooks
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: deny-same-zone-workers
+        action: Deny
+        principal:
+          headers:
+            - name: CF-Worker
+              values:
+                - "jomcgi.dev"
+      - name: deny-cross-zone-workers
+        action: Deny
+        principal:
+          headers:
+            - name: "CF-Connecting-IP"
+              values:
+                - "2a06:98c0:3600::103"
+      - name: allow-github-hooks
+        action: Allow
+        principal:
+          clientCIDRs: {{- toYaml $hooks.sourceCIDRs | nindent 12 }}
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: edge-github-hooks
+  namespace: {{ $hooks.service.namespace }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ .Release.Namespace }}
+  to:
+    - group: ""
+      kind: Service
+      name: {{ $hooks.service.name }}

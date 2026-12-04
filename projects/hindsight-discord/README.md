@@ -169,3 +169,13 @@ The probe writes a synthetic sign in a fresh bank. It compares the Garage object
 with the submitted PNG and checks recalled facts for the random code shown only
 in the pixels. It prints the bank ID for cleanup if interrupted and deletes the
 probe bank after the checks.
+
+The single API replica uses the fixed worker ID `hindsight-discord` so its replacement
+can recover tasks left in `processing` after a restart. The Deployment uses
+`Recreate` to keep two workers from using that ID during a rollout.
+
+After Argo CD syncs the revision and Deployment `hindsight` finishes rolling out
+in namespace `hindsight-discord`, inspect the replacement API container's startup log.
+Confirm it reports worker ID `hindsight-discord` from `HINDSIGHT_API_WORKER_ID`
+and contains no `HINDSIGHT_API_WORKER_ID is not set` warning. Record the
+deployed revision, pod name and result.
