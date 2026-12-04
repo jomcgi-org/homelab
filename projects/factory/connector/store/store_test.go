@@ -524,12 +524,24 @@ func TestStoryboardDeliveryPrivileges(t *testing.T) {
         VALUES ('homelab', 214, 'HOME-214', 'factory/HOME-214', 'coder', 'factory', 'coder');
         INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, merged_at)
         SELECT id, issue_id, issue_key, 'head', 'merged', now() FROM work_item WHERE issue_id IN (213,214);
+        INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent)
+        SELECT 'homelab', n, k, k, 'coder', 'factory', 'coder'
+        FROM (VALUES (215,'HUB-215'), (216,'INTSEC-216'), (217,'HOME-217')) AS hidden(n,k);
+        INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, merged_at)
+        SELECT id, issue_id, issue_key, 'head', 'merged', now() FROM work_item WHERE issue_id BETWEEN 215 AND 217;
+        INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
+        SELECT issue_key, issue_id, issue_id=217 FROM work_item WHERE issue_id BETWEEN 213 AND 217;
+        UPDATE delivery_outcome SET reverted_at = merged_at + interval '1 hour' WHERE number BETWEEN 215 AND 217;
         UPDATE delivery_outcome SET reverted_at = merged_at + interval '3 hours' WHERE number = 213`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
 	var matched int
+	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_delivery
+		WHERE issue_id BETWEEN 215 AND 217 AND reverted_at IS NULL`).Scan(&matched); err != nil || matched != 3 {
+		t.Fatalf("withheld outcomes masked = %d, error = %v", matched, err)
+	}
 	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_delivery
         WHERE (issue_id = 213 AND reverted_at = merged_at + interval '3 hours')
            OR (issue_id = 214 AND reverted_at IS NULL AND merged_at IS NOT NULL)`).Scan(&matched); err != nil || matched != 2 {

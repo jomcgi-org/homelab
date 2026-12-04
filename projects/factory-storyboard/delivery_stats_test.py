@@ -13,6 +13,7 @@ def test_statistics_include_idle_weeks_and_weight_each_merge_once():
             merged_at=created + timedelta(hours=hours) if hours else None,
             state=state,
             review_rounds=rounds,
+            reverted_at=None,
         )
         for i, (hours, rounds, state) in enumerate(
             [
@@ -26,7 +27,7 @@ def test_statistics_include_idle_weeks_and_weight_each_merge_once():
     ]
     rows[0]["reverted_at"] = created + timedelta(hours=12)
     stats, charts = delivery_statistics(reversed(rows), created + timedelta(days=1))
-    assert stats["deployFrequency"]["value"] == 2 / 7
+    assert stats["sevenDayMerges"]["value"] == 2
     assert stats["changeFailureRate"]["value"] == 50
     assert stats["restoreHours"]["value"] == 10
     assert [p["value"] for p in charts["shippedPerWeek"]] == [2, 0, 1]
@@ -36,6 +37,11 @@ def test_statistics_include_idle_weeks_and_weight_each_merge_once():
     assert stats["firstPass"]["value"] == 200 / 3
     assert stats["active"]["value"] == 1
     assert stats["shipped"]["value"] == 3
+    del rows[0]["reverted_at"]
+    legacy, _ = delivery_statistics(rows, created + timedelta(days=1))
+    assert legacy["sevenDayMerges"]["value"] == 2
+    assert "changeFailureRate" not in legacy
+    assert "restoreHours" not in legacy
 
 
 def test_empty_public_issue_set():

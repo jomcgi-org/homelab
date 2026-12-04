@@ -17,6 +17,7 @@ def delivery_statistics(issues, captured_at):
     reviews = []
     window_start = captured_at - timedelta(days=7)
     merges = 0
+    outcomes_ready = True
     restores = []
     active = 0
     for row in rows:
@@ -26,6 +27,7 @@ def delivery_statistics(issues, captured_at):
             continue
         if window_start <= merged < captured_at:
             merges += 1
+            outcomes_ready &= "reverted_at" in row
             reverted = row.get("reverted_at")
             if reverted is not None and reverted <= captured_at:
                 restores.append((reverted - merged).total_seconds() / 3600)
@@ -45,14 +47,15 @@ def delivery_statistics(issues, captured_at):
     stat("shipped", "Shipped", len(durations), "issues")
     stat("active", "In progress", active, "issues")
     if merges:
-        stat("deployFrequency", "Deploy frequency", merges / 7, "PRs/day")
+        stat("sevenDayMerges", "Merged in seven days", merges, "issues")
+    if merges and outcomes_ready:
         stat(
             "changeFailureRate",
             "Change failure rate",
             100 * len(restores) / merges,
             "%",
         )
-    if restores:
+    if restores and outcomes_ready:
         stat("restoreHours", "Time to restore", median(restores), "hours")
     if durations:
         stat(
