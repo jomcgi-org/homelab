@@ -1101,14 +1101,14 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		// checks. An idle rebase need not wait for checks that cannot merge.
 		return e.idleRound(ctx, wi, b, pr, d, checks)
 	}
+	if wait {
+		return e.recordPolledWait(ctx, pr, "awaiting_review")
+	}
 	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
 		if !settled(&b.Review, d.HeadSHA, checks, statuses) {
 			return nil // CI or review is still running on this head
 		}
 		return e.idleRound(ctx, wi, b, pr, d, checks)
-	}
-	if wait {
-		return e.recordPolledWait(ctx, pr, "awaiting_review")
 	}
 	if wait, err := e.ownershipFeedback(ctx, wi, b, pr, d.HeadSHA, checks); err != nil || wait {
 		return err // A failed ownership read waits for the next poll.
@@ -2135,11 +2135,15 @@ func (e *Engine) recordVerdict(ctx context.Context, b *Binding, pr *store.PullRe
 	}
 	for _, c := range checks {
 		if c.Name != want.Name || c.AppID != want.AppID || c.HeadSHA != head || c.Status != "completed" ||
-			(c.Conclusion != "success" && c.Conclusion != "failure") || c.CompletedAt.IsZero() {
+			(c.Conclusion != "success" && !failedConclusion(c.Conclusion)) || c.CompletedAt.IsZero() {
 			continue
 		}
+		conclusion := c.Conclusion
+		if failedConclusion(conclusion) {
+			conclusion = "failure"
+		}
 		if err := e.st.RecordVerdict(ctx, store.ReviewVerdict{
-			PullRequestID: pr.ID, HeadSHA: head, Number: pr.Number, Conclusion: c.Conclusion,
+			PullRequestID: pr.ID, HeadSHA: head, Number: pr.Number, Conclusion: conclusion,
 			Title: c.Title, Summary: c.Summary, CompletedAt: c.CompletedAt,
 		}); err != nil {
 			e.log.WarnContext(ctx, "could not record the review verdict", "pr", pr.Number, "error", err)

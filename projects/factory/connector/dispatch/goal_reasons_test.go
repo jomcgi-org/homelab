@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -322,10 +323,18 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	if v.gh.queued(1) {
 		t.Fatal("PR queued before the reviewer read the ticket reply")
 	}
+	v.clk.Advance(21 * time.Minute)
+	v.gh.mu.Lock()
+	v.gh.byNumber(1).pr.Draft = true
+	v.gh.mu.Unlock()
+	v.poll()
 	var polledWait string
 	if err := v.st.DB.QueryRow("SELECT polled_wait FROM pull_request WHERE head_sha=$1", head).Scan(&polledWait); err != nil || polledWait != "awaiting_review" {
 		t.Fatalf("green head waiting for ticket feedback: polled_wait=%q, err=%v", polledWait, err)
 	}
+	v.gh.mu.Lock()
+	v.gh.byNumber(1).pr.Draft = false
+	v.gh.mu.Unlock()
 	var posted int
 	for _, c := range v.its.Comments() {
 		if strings.Contains(c.body, "factory-goal-reply v1") {

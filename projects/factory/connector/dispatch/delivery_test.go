@@ -1068,6 +1068,8 @@ func TestRecordVerdictTrustsOnlyTheReviewerCheck(t *testing.T) {
 		wants bool
 	}{
 		{"trusted", func(*github.CheckRun) {}, true},
+		{"timed out", func(c *github.CheckRun) { c.Conclusion = "timed_out" }, true},
+		{"action required", func(c *github.CheckRun) { c.Conclusion = "action_required" }, true},
 		{"wrong App ID", func(c *github.CheckRun) { c.AppID = 999 }, false},
 		{"other check name", func(c *github.CheckRun) { c.Name = "test" }, false},
 		{"stale head", func(c *github.CheckRun) { c.HeadSHA = "sha-0" }, false},
