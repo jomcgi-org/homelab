@@ -143,7 +143,6 @@ go_test(
         "//projects/factory/connector/provenance",
         "//projects/factory/connector/store",
         "//projects/factory/discord/archive",
-        "//projects/factory/lessons",
         "//projects/factory/reviewer/review",
         "//projects/factory/reviewer/reviewsim",
         "@com_github_prometheus_client_golang//prometheus/testutil",
