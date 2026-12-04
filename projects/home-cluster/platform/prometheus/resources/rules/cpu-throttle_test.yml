@@ -1,0 +1,145 @@
+# promtool unit tests for cpu-throttle.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - cpu-throttle.yml
+
+evaluation_interval: 1m
+
+tests:
+  # busy: 3 agent pods, each throttled in 10% of periods. noisy: 1 of 4 pods
+  # at 15%, pooled 3.75%. small: 2 pods at 50%, under the 3-pod floor. A
+  # postgres pod without sandbox counters is not a worker.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="busy",pod="busy-0",uid="b0",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="b0",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="b0",node="a"}'
+        values: '0+60x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="busy",pod="busy-0",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="busy",pod="busy-0",container="worker"}'
+        values: '0+60x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="busy",pod="busy-1",uid="b1",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="b1",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="b1",node="a"}'
+        values: '0+60x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="busy",pod="busy-1",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="busy",pod="busy-1",container="worker"}'
+        values: '0+60x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="busy",pod="busy-2",uid="b2",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="b2",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="b2",node="a"}'
+        values: '0+60x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="busy",pod="busy-2",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="busy",pod="busy-2",container="worker"}'
+        values: '0+60x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="noisy",pod="noisy-0",uid="n0",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="n0",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="n0",node="a"}'
+        values: '0+90x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-0",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-0",container="worker"}'
+        values: '0+90x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="noisy",pod="noisy-1",uid="n1",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="n1",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="n1",node="a"}'
+        values: '0+0x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-1",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-1",container="worker"}'
+        values: '0+0x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="noisy",pod="noisy-2",uid="n2",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="n2",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="n2",node="a"}'
+        values: '0+0x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-2",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-2",container="worker"}'
+        values: '0+0x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="noisy",pod="noisy-3",uid="n3",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="n3",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="n3",node="a"}'
+        values: '0+0x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-3",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="noisy",pod="noisy-3",container="worker"}'
+        values: '0+0x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="small",pod="small-0",uid="s0",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="s0",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="s0",node="a"}'
+        values: '0+300x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="small",pod="small-0",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="small",pod="small-0",container="worker"}'
+        values: '0+300x200'
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="small",pod="small-1",uid="s1",node="a"}'
+        values: '1x200'
+      - series: 'ate_sandbox_cpu_periods_total{job="ate-filesystem",pod_uid="s1",node="a"}'
+        values: '0+600x200'
+      - series: 'ate_sandbox_cpu_throttled_periods_total{job="ate-filesystem",pod_uid="s1",node="a"}'
+        values: '0+300x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="small",pod="small-1",container="worker"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="small",pod="small-1",container="worker"}'
+        values: '0+300x200'
+      - series: 'container_cpu_cfs_periods_total{job="kubelet-cadvisor",namespace="busy",pod="db-0",container="postgres"}'
+        values: '0+600x200'
+      - series: 'container_cpu_cfs_throttled_periods_total{job="kubelet-cadvisor",namespace="busy",pod="db-0",container="postgres"}'
+        values: '0+600x200'
+    promql_expr_test:
+      - expr: namespace:worker_pod_cpu_throttled:ratio_1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'namespace:worker_pod_cpu_throttled:ratio_1h{namespace="busy"}'
+            value: 0.1
+          - labels: 'namespace:worker_pod_cpu_throttled:ratio_1h{namespace="noisy"}'
+            value: 0.0375
+          - labels: 'namespace:worker_pod_cpu_throttled:ratio_1h{namespace="small"}'
+            value: 0.5
+      - expr: namespace:sandbox_cpu_throttled:ratio_1h{namespace="busy"}
+        eval_time: 90m
+        exp_samples:
+          - labels: 'namespace:sandbox_cpu_throttled:ratio_1h{namespace="busy"}'
+            value: 0.1
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: WorkerPoolCPUThrottled
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: WorkerPoolCPUThrottled
+        exp_alerts:
+          - exp_labels: {namespace: busy, severity: warning}
+            exp_annotations:
+              summary: 'busy worker pods were throttled at their pod CPU limit in 10% of CPU periods over 1 h (threshold 5%, 3 pods or more)'
+              action: 'Find the busy turns in the pool. Raise the worker pod CPU limit in Git only if normal work keeps hitting it.'
+              graph: 'namespace:worker_pod_cpu_throttled:ratio_1h{namespace="busy"}'
+              threshold: '0.05'
+              runbook: 'https://factory-runbooks.jomcgi.dev/WorkerPoolCPUThrottled'
+      - eval_time: 150m
+        alertname: SandboxCPUThrottled
+        exp_alerts:
+          - exp_labels: {namespace: busy, severity: warning}
+            exp_annotations:
+              summary: 'busy gVisor sandboxes were throttled at the actor CPU limit in 10% of CPU periods over 1 h (threshold 5%, 3 pods or more)'
+              action: 'Find the busy turns in the pool. The actor limit is kagent runtimeDefaults.cpu and applies to every runtime; raising it means raising every pool''s worker CPU limit too.'
+              graph: 'namespace:sandbox_cpu_throttled:ratio_1h{namespace="busy"}'
+              threshold: '0.05'
+              runbook: 'https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled'
