@@ -32,6 +32,10 @@ def _without_autoscaling() -> Path:
     deploy values enable. The one test of the deploy values themselves renders
     them as they are."""
     values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    # Scale-to-zero scenarios use the chart's single control arm.
+    binding = values["connector"]["bindings"]["homelab"]
+    binding.pop("arms", None)
+    binding.pop("complexityMap", None)
     for agent in ("codex", "reviewer"):
         values["agents"][agent].pop("autoscaling", None)
     path = Path(tempfile.mkdtemp()) / "values.yaml"
@@ -407,19 +411,12 @@ def test_the_coder_pool_name_is_a_value_every_consumer_follows():
     assert ("Agent", "factory-r-homelab-planner", "homelab-planner") in names
 
 
-def test_deploy_values_let_the_coder_pool_scale_to_zero_behind_a_send_wait():
-    # The coder pool follows demand between 0 and 32 workers. Its concurrency
-    # (16, the schema's maximum) only sets the pool's first replica count. A
-    # pool at zero needs the connector's send wait, which holds
-    # a send until a worker is ready: without it the send fails with "no worker
-    # has room". The wait must cover a cold start: Prometheus scrape (30 s),
-    # HPA sync (15 s), pod schedule and start, reaper row (15 s), and one slow
-    # schedule seen on 2026-11-20 (161 s), so it is at least 3 min.
+def test_deploy_values_keep_a_coder_ready_for_arm_sends():
     docs = _render(defaults=False)
     hpas = {h["metadata"]["name"]: h for h in _hpas(docs)}
     assert set(hpas) == {_CODER[1], _REVIEW[1]}
     hpa = hpas[_CODER[1]]
-    assert hpa["spec"]["minReplicas"] == 0
+    assert hpa["spec"]["minReplicas"] == 1
     assert hpa["spec"]["maxReplicas"] == 32
     assert _one(docs, "WorkerPool", *_CODER)["spec"]["replicas"] == 16
     assert _reaper_pools(docs) == (
