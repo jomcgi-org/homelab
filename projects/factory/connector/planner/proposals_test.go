@@ -243,6 +243,7 @@ func TestActionFormatMatchesObserve(t *testing.T) {
 	for action, want := range map[string]bool{
 		`{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"r"}`:                                  true,
 		`{"op":"set_priority","target":"HOME-1","args":{"priority":"high","overrides":4},"reason":"r"}`:                    true,
+		`{"op":"set_priority","target":"HOME-1","args":{"priority":"unknown"},"reason":"r"}`:                               true,
 		`{"op":"move","target":"HOME-1","args":{"position":2.5},"reason":"r"}`:                                             true,
 		`{"op":"split","target":"HOME-1","args":{"partition":[[1,2],[3]]},"reason":"r"}`:                                   true,
 		`{"op":"index","target":"HOME-1","args":{"summary":"Adds X.","size":"S"},"reason":"r"}`:                            true,

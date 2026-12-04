@@ -1510,6 +1510,9 @@ itsaplan:
 leaderboard:
   enabled: false
 
+triage:
+  trustedWriters: [joe, joesessions]
+
 connector:
   # Wake on GitHub webhook facts in factory-db (HOME-1096); reviewPoll then
   # only reconciles missed deliveries.
@@ -1579,6 +1582,7 @@ connector:
       cooldown: 168h
       perRun: 1
       cron: "0 */3 * * *"
+      applyActions: []
       actions: [delegate, set_priority, move, cancel, split, grant_round, recut, index, rank]
       prompt: >-
         Triage the HOME board using projects/factory/connector/triage.md.

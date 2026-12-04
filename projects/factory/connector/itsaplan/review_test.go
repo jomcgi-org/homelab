@@ -190,3 +190,14 @@ func TestCommentEditsDoNotRetainOriginalAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreTriageField(t *testing.T) {
+	var got seen
+	c := server(t, 200, "{}", &got)
+	if err := c.RestoreTriageField(context.Background(), 95, 12, "move"); err != nil {
+		t.Fatal(err)
+	}
+	if got.method != "POST" || got.path != "/issues/95/factory-triage-revert" || got.body["actionId"] != "12" {
+		t.Fatal(got)
+	}
+}

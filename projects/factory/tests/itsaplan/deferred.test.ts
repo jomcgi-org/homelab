@@ -86,6 +86,7 @@ async function fixture(email?: string) {
     body,
     send,
     backlog,
+    label,
     todo,
     coder,
     coordinator,
@@ -810,4 +811,287 @@ test("assessment create retries return the same child after a lost response", as
     ).status,
   ).toBe(204);
   expect((await send()).status).toBe(403);
+});
+
+async function boardFixture() {
+  const f = await fixture();
+  const tracker = f.client.issues({ issueId: f.id });
+  const description =
+    "Context from the parent.\n\n## Done when\n1. Build it.\n2. Test it.\n\n## Notes\nKeep this.";
+  const patch = async (fields: Parameters<typeof tracker.patch>[0]) => {
+    const reply = await tracker.patch(fields);
+    expect(reply.status).toBe(200);
+  };
+  await patch({
+    title: "Reviewed title",
+    description,
+    columnId: f.todo.id,
+    labelIds: [],
+  });
+  const read = async () => (await tracker.get()).data!;
+  const apply = async (
+    op: string,
+    fields: Record<string, unknown> = {},
+    id = f.id,
+  ) => {
+    const source = (await f.client.issues({ issueId: id }).get()).data!;
+    const body = {
+      op,
+      actionId: "131",
+      target: source.identifier,
+      updatedAt: source.updatedAt,
+      writers: [f.owner.userId],
+      delegate: f.coder.agent.userId,
+      slots: 4,
+      partition: [[2], [1]],
+      localRefusal: "",
+      ...fields,
+    };
+    const res = await app.handle(
+      new Request(`http://localhost/issues/${id}/factory-triage-v2`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": f.coordinator.apiKey!,
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+  const refused = async (op: string, check: string, changes = {}) =>
+    expect(await apply(op, changes)).toEqual({ result: "refused", check });
+  const revert = async (op: string, actionId: string, fields = {}) =>
+    app.handle(
+      new Request(`http://localhost/issues/${f.id}/factory-triage-revert`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": f.coordinator.apiKey!,
+        },
+        body: JSON.stringify({ op, actionId, ...fields }),
+      }),
+    );
+  return { ...f, apply, revert, patch, read, refused, description, tracker };
+}
+
+test("restore an audited legacy priority only while its change is current", async () => {
+  const f = await boardFixture();
+  const before = (await f.read()).priority;
+  const started = new Date().toISOString();
+  const change = async () => {
+    const response = await app.handle(
+      new Request(`http://localhost/issues/${f.id}`, {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": f.coordinator.apiKey!,
+        },
+        body: JSON.stringify({ priority: "high" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+  };
+  await change();
+  const restore = () =>
+    f.revert("set_priority", "94", {
+      legacy: {
+        before,
+        applied: "high",
+        started,
+        finished: new Date(Date.now() + 1).toISOString(),
+      },
+    });
+  expect((await restore()).status).toBe(200);
+  expect((await f.read()).priority).toBe(before);
+  await change();
+  await f.patch({ title: "Later edit" });
+  expect((await restore()).status).toBe(409);
+  expect((await f.read()).priority).toBe("high");
+});
+
+test("triage split commits only parent text, its partition, hashes and blocking links once", async () => {
+  const f = await boardFixture();
+  await f.refused("split", "partition", { partition: [[1], [1]] });
+  await f.refused("split", "partition", { partition: [[1], [3]] });
+  await f.refused("split", "title_writer", { writers: [] });
+  expect(await f.apply("split", { updatedAt: "old" })).toEqual({
+    result: "stale",
+  });
+  expect((await f.read()).subtasks).toHaveLength(0);
+  expect(await f.apply("split", { localRefusal: "active_work" })).toEqual({
+    result: "refused",
+    check: "active_work",
+  });
+  // Free-form planner reasons never form part of the connector's request.
+  // An extra model property cannot become child text, even at this boundary.
+  expect(
+    await f.apply("split", { reason: "MODEL CHILD TITLE AND BODY" }),
+  ).toEqual({ result: "done" });
+  expect(await f.apply("split", { updatedAt: "old" })).toEqual({
+    result: "done",
+  });
+  await f.refused("split", "already_split", { actionId: "132" });
+  const parent = await f.read();
+  expect(parent.subtasks).toHaveLength(2);
+  expect(
+    parent.links.filter((l) => l.kind === "blocks" && l.direction === "inward"),
+  ).toHaveLength(2);
+  for (const child of parent.subtasks) {
+    const detail = (await f.client.issues({ issueId: child.id }).get()).data!;
+    const first = detail.title === "Reviewed title (part 1 of 2)";
+    expect(detail.title).toBe(
+      first ? "Reviewed title (part 1 of 2)" : "Reviewed title (part 2 of 2)",
+    );
+    expect(detail.description).toContain(
+      first ? "2. Test it." : "1. Build it.",
+    );
+    expect(detail.description).not.toContain(
+      first ? "1. Build it." : "2. Test it.",
+    );
+    expect(detail.description).toContain("Context from the parent.");
+    expect(detail.description).toContain("Keep this.");
+    expect(detail.description).not.toContain("MODEL");
+  }
+  const child = parent.subtasks[0].id;
+  expect(await f.apply("delegate", { writers: [], slots: 0 }, child)).toEqual({
+    result: "refused",
+    check: "free_slots",
+  });
+  await f.client
+    .issues({ issueId: child })
+    .patch({ description: "Edited child" });
+  expect(await f.apply("delegate", { writers: [] }, child)).toEqual({
+    result: "refused",
+    check: "title_writer",
+  });
+});
+
+test("delegate requires current eligible work, trusted fields, blockers and a free slot", async () => {
+  const f = await boardFixture();
+  expect(await f.apply("delegate", { updatedAt: "stale" })).toEqual({
+    result: "stale",
+  });
+  for (const check of ["bound_project", "recorded_stop", "coding_agent"]) {
+    await f.refused("delegate", check, { localRefusal: check });
+  }
+  await f.refused("delegate", "free_slots", { slots: 0 });
+  await f.refused("delegate", "title_writer", { writers: [] });
+  await db
+    .update(issueActivity)
+    .set({ actorUserId: f.coder.agent.userId })
+    .where(
+      and(
+        eq(issueActivity.issueId, f.id),
+        eq(issueActivity.action, "description"),
+      ),
+    );
+  await f.refused("delegate", "description_writer");
+  await f.patch({ description: "```md\n## Done when\n- example\n```" });
+  await f.refused("delegate", "done_when");
+  await f.patch({ description: "No checklist" });
+  await f.refused("delegate", "done_when");
+  await f.patch({ description: f.description, columnId: f.backlog.id });
+  await f.refused("delegate", "column");
+  await f.patch({ columnId: f.todo.id, assigneeUserId: f.owner.userId });
+  await f.refused("delegate", "human_owned");
+  await f.patch({ assigneeUserId: null, labelIds: [f.label.id] });
+  await f.refused("delegate", "deferred");
+  await f.patch({ labelIds: [] });
+  const blocker = (
+    await f.client
+      .projects({ projectKey: "HOME" })
+      .issues.post({ title: "Dependency", columnId: f.todo.id })
+  ).data!;
+  await f.tracker.links.post({ targetIssueId: blocker.id, kind: "blocked_by" });
+  await f.refused("delegate", "blockers");
+  const done = f.project.columns.find((c) => c.stateType === "completed")!;
+  await f.client.issues({ issueId: blocker.id }).patch({ columnId: done.id });
+  expect(await f.apply("delegate")).toEqual({ result: "done" });
+  expect(await f.apply("delegate", { updatedAt: "old" })).toEqual({
+    result: "done",
+  });
+  expect((await f.read()).delegateUserId).toBe(f.coder.agent.userId);
+  await f.refused("delegate", "no_delegate", { actionId: "132" });
+  await f.refused("cancel", "active_work");
+  expect((await f.revert("delegate", "131")).status).toBe(200);
+  expect((await f.read()).delegateUserId).toBeNull();
+});
+
+test("cancel requires an open issue and a trusted outgoing duplicate", async () => {
+  const f = await boardFixture();
+  await f.refused("cancel", "trusted_duplicate");
+  const other = (
+    await f.client
+      .projects({ projectKey: "HOME" })
+      .issues.post({ title: "Original", columnId: f.todo.id })
+  ).data!;
+  await f.tracker.links.post({ targetIssueId: other.id, kind: "duplicates" });
+  await f.refused("cancel", "trusted_duplicate", { writers: [] });
+  expect(await f.apply("cancel", { updatedAt: "old" })).toEqual({
+    result: "stale",
+  });
+  expect((await f.read()).columnId).toBe(f.todo.id);
+  expect(await f.apply("cancel")).toEqual({ result: "done" });
+  expect((await f.read()).columnId).toBe(
+    f.project.columns.find((c) => c.stateType === "canceled")!.id,
+  );
+  await f.refused("cancel", "open", { actionId: "132" });
+  expect((await f.revert("cancel", "131")).status).toBe(200);
+  expect((await f.read()).columnId).toBe(f.todo.id);
+});
+
+test("board receipt guards revision, disabled retries and conditional restoration", async () => {
+  const f = await boardFixture();
+  await f.patch({ priority: "low" });
+  await f.refused("set_priority", "priority_value", { priority: "unknown" });
+  const snapshot = await f.read();
+  await f.patch({ priority: "medium" });
+  expect(
+    await f.apply("set_priority", {
+      priority: "high",
+      updatedAt: snapshot.updatedAt,
+    }),
+  ).toEqual({ result: "stale" });
+  expect((await f.read()).priority).toBe("medium");
+  expect(
+    await f.apply("set_priority", { priority: "high", receiptOnly: true }),
+  ).toEqual({ result: "observed" });
+  expect((await f.read()).priority).toBe("medium");
+  expect(
+    await f.apply("set_priority", {
+      priority: "high",
+      beforePriority: "medium",
+    }),
+  ).toEqual({ result: "done" });
+  expect(await f.apply("set_priority", { receiptOnly: true })).toEqual({
+    result: "done",
+  });
+  expect((await f.revert("set_priority", "131")).status).toBe(200);
+  expect((await f.read()).priority).toBe("medium");
+  await f.patch({ priority: "low" });
+  await f.patch({ priority: "high" });
+  expect((await f.revert("set_priority", "131")).status).toBe(409);
+  expect((await f.read()).priority).toBe("high");
+  await f.refused("move", "same_column", {
+    column: f.backlog.id,
+    position: 120,
+  });
+  expect(await f.apply("move", { column: f.todo.id, position: 120 })).toEqual({
+    result: "done",
+  });
+  expect((await f.read()).position).toBe(120);
+  expect((await f.revert("move", "131")).status).toBe(200);
+  expect((await f.read()).position).toBe(snapshot.position);
+  expect(
+    await f.apply("move", {
+      actionId: "132",
+      column: f.todo.id,
+      position: 120,
+    }),
+  ).toEqual({ result: "done" });
+  await f.patch({ columnId: f.backlog.id });
+  expect((await f.revert("move", "132")).status).toBe(409);
+  expect((await f.read()).columnId).toBe(f.backlog.id);
 });

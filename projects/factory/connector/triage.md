@@ -199,8 +199,7 @@ snapshot makes it `stale`; a value equal to the snapshot's is refused. `grant_ro
 same way: the connector reads the work item, the PR, its head review check
 and `pr-checks` again, and acts only when the table's preconditions hold
 ([Joe, 2026-12-01](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328)).
-Removing `set_priority` from the schedule's `actions` stops new changes;
-pending ones finish on the next tick. Every other op stays observed; reviewed values turn on
+Removing an op from the schedule's `applyActions` stops new writes. Pending rows reconcile against tracker receipts. An explicit empty list observes all five board ops. For HOME triage schedules without this field, only set_priority in the reviewed actions list enables a board write. Every other op stays observed; reviewed values turn on
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
 `stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,
@@ -209,11 +208,12 @@ new priority, and the reasons as one quoted evidence line. It sends the
 count and the HOME-386 link through the notify sink, which ships off
 ([notify](../deploy/notify.md)). The daily Discord digest also lists that
 day's overrides of Joe's decisions, each with its issue, field, values
-and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
-which restores the priority, position, column or delegate from that row, and
-the return to observe mode after three runs in a row in which the connector
-refuses most actions. Until then, a `done` row's `state_before` holds the
-previous priority.
+and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %.
+
+`connector triage revert <id>` reads a completed board action and restores its
+previous priority, position, column or delegate. The audit row remains. Split
+children and their blocking links remain after a rollout rollback.
+The return to observe mode after three high-refusal runs is still pending.
 
 **Why.** On 2026-11-18 the factory stalled for hours and no one saw it. Joe
 chose a scheduled triage job that fixes the factory, delegates and

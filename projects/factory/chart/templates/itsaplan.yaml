@@ -45,6 +45,7 @@ Secrets (factory-buckets, factory-db-secrets) create it either way.
   "client.ts" "/app/packages/db/src/client.ts"
   "transaction.ts" "/app/packages/db/src/factory-transaction.ts"
   "deferred.ts" "/app/apps/api/src/factory-deferred.ts"
+  "triage.ts" "/app/apps/api/src/factory-triage.ts"
   "factory.ts" "/app/apps/api/src/factory.ts"
   "index.ts" "/app/apps/api/src/factory-index.ts"
 }}
