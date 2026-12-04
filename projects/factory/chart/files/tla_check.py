@@ -68,6 +68,14 @@ def report(plan, fingerprint, body):
     )
 
 
+SAFE = re.compile(r"[A-Za-z0-9_./:@+-]{1,200}")
+
+
+def safe(text):
+    """Pass a repository-controlled name to the tracker only if it is plain."""
+    return text if SAFE.fullmatch(text) else "unprintable"
+
+
 def spec_of(target):
     """Return the spec path that everystate.sh writes to spec.txt."""
     rule = output(*BAZEL, "query", "--output=build", target)
@@ -109,13 +117,13 @@ def run(commit, mode, checkpoint, progress=None):
             args.append("--test_env=TLA_SIMULATE_SEEDS=" + bound)
         args.append(target)
         if progress:
-            replay = shlex.join(["bazel", *args])
+            replay = shlex.join(["bazel", *args[:-1], safe(target)])
             interrupted = {
                 "commit": commit,
                 "failures": [
                     *failures,
                     (
-                        f"incomplete:{spec_of(target)}",
+                        f"incomplete:{safe(spec_of(target))}",
                         f"Checker interrupted. Replay: git checkout {commit} && {replay}",
                     ),
                 ],
@@ -140,19 +148,23 @@ def run(commit, mode, checkpoint, progress=None):
         if rc or not result:
             spec_path = folder / "spec.txt"
             spec = spec_path.read_text().strip() if spec_path.exists() else target
+            spec = safe(spec)
             fingerprint = f"incomplete:{spec}"
             if (
                 result.get("status") == "invariant"
                 and result.get("name")
                 and result.get("trace")
             ):
-                fingerprint = f"invariant:{spec}:{result['name']}"
+                fingerprint = f"invariant:{spec}:{safe(str(result['name']))}"
             elif rc and result.get("status") == "ok" and result.get("queue") == 0:
                 # A complete clean check failed its test: a mutant that must
                 # violate an invariant no longer does.
-                fingerprint = f"mutant:{spec}:{files[0].stem}"
-            replay = shlex.join(["bazel", *args])
-            body = f"Commit {commit}\n\nReplay: git checkout {commit} && {replay}\n\n{json.dumps(result)}"
+                fingerprint = f"mutant:{spec}:{safe(files[0].stem)}"
+            replay = shlex.join(["bazel", *args[:-1], safe(target)])
+            # The verdict and trace come from the spec, so they stay in the
+            # job log and the ticket carries only checked names.
+            print(json.dumps({"target": target, "result": result}), file=sys.stderr)
+            body = f"Commit {commit}\n\nReplay: git checkout {commit} && {replay}\n\nThe check job log has the verdict and trace."
             failures.append((fingerprint, body))
     if mode == "daily":
         failures.extend(registry(commit))
