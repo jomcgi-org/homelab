@@ -175,12 +175,10 @@ flowchart LR
   B --> P
 ```
 
-1. The migration only adds. The chart 0.1.10 publisher keeps reading
-   `storyboard_tasks` and `storyboard_task_messages`.
-2. A new publisher cycle that starts before the migration applies logs
+1. A new publisher cycle that starts before the migration applies logs
    `connector view storyboard_prose_messages is absent` and writes nothing. The
    last manifest stays. The next cycle after the migration publishes.
-3. A cycle that starts before the bootstrap writes the key logs
+2. A cycle that starts before the bootstrap writes the key logs
    `itsaplan key not bootstrapped yet; skipping this cycle` and exits 0.
    The chart marks the key reference `optional`, so the pod starts without
    it. The last manifest stays. The next cycle after the bootstrap
@@ -199,10 +197,8 @@ Job's pod cannot start and nothing publishes. The last manifest stays.
 To publish on a chart from before HOME-543, create that item with field `ITSAPLAN_KEY`.
 Copy the value from key `apiKey` of Secret
 `factory/factory-itsaplan-agent-factory-storyboard`, which the factory chart
-keeps. If the bootstrap rotates that key, copy it again. Chart 0.2.40 and
-earlier also need field `APPROVED_HISTORY` with the value `{}`. The old
-views and the `storyboard_approved_message` table stay for those charts
-until HOME-527 drops them.
+keeps. If the bootstrap rotates that key, copy it again.
+Rollbacks require a publisher compatible with the current connector views.
 
 After publisher rollout, run
 `node projects/factory-storyboard/verify-rollout.mjs --mirror-only`
