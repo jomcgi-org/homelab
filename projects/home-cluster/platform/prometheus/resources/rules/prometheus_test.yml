@@ -28,7 +28,7 @@ tests:
               action: "Read the Prometheus log for the failing rule. A too-many-samples error means the rule exceeds --query.max-samples."
               graph: 'sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job="prometheus",rule_group="/etc/prometheus/rules.yml;nodes"}[10m]))'
               threshold: "0"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/prometheus.yaml"
+              runbook: "https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures"
 
   # Prometheus's working set against a limit of 3221225472 bytes (3Gi).
   # prometheus-0 is at 90% from the start and warns after 15 min. On
@@ -65,7 +65,7 @@ tests:
               action: "Stop wide range queries against Prometheus. If the working set stays high with no query running, raise the memory limit in prometheus.yaml."
               graph: 'max by (pod) (container_memory_working_set_bytes{job="kubelet-resource",namespace="prometheus",container="prometheus",pod="prometheus-0"}) / on (pod) max by (pod) (kube_pod_container_resource_limits{job="kube-state-metrics",namespace="prometheus",container="prometheus",resource="memory",pod="prometheus-0"})'
               threshold: "0.85"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#prometheusmemorynearlimit"
+              runbook: "https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit"
       # prometheus-1's spike ended at 20m without reaching 15 min.
       - eval_time: 35m
         alertname: PrometheusMemoryNearLimit

@@ -11,7 +11,7 @@ groups:
           action: "Check bridge target health and the bridge logs for gateway reconnect errors."
           graph: 'max(factory_discord_gateway_connected{job="factory-discord-bridge"} and (up{job="factory-discord-bridge"} == 1)) or vector(0)'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordgatewaydisconnected"
+          runbook: "https://factory-runbooks.jomcgi.dev/BosunDiscordGatewayDisconnected"
       - alert: BosunDiscordBridgeMissing
         expr: absent(up{job="factory-discord-bridge"} == 1)
         for: 5m
@@ -22,4 +22,4 @@ groups:
           action: "Check bridge pod status, events and logs in factory-discord, then inspect Prometheus target discovery."
           graph: 'max(up{job="factory-discord-bridge"})'
           threshold: "absent"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordbridgemissing"
+          runbook: "https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing"

@@ -1,0 +1,13 @@
+{
+  "graph": "namespace_cluster:cnpg_backup_age_hours{namespace=~@namespace,cluster=~@cluster}",
+  "check": "namespace_cluster:cnpg_backup_age_hours{namespace=~@namespace,cluster=~@cluster}",
+  "condition": "le",
+  "limit": 30.0,
+  "steps": "Check the daily ScheduledBackup and the most recent Backup status.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md"
+    }
+  ]
+}

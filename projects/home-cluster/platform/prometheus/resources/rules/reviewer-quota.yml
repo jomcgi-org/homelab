@@ -12,5 +12,5 @@ groups:
           action: "Inspect reviewer GitHub request volume for this resource and reduce polling until quota resets."
           graph: "factory_reviewer_github_quota_remaining_ratio"
           threshold: "0.20"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#reviewergithubquotalow"
+          runbook: "https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow"
           summary: "Reviewer installation {{ $labels.installation }} has at most 20% of its {{ $labels.resource }} quota left"

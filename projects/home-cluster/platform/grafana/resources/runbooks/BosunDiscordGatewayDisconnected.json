@@ -1,0 +1,13 @@
+{
+  "graph": "max(factory_discord_gateway_connected{job=\"factory-discord-bridge\"} and (up{job=\"factory-discord-bridge\"} == 1)) or vector(0)",
+  "check": "count(absent((up{job=\"factory-discord-bridge\"} == 1) unless (factory_discord_gateway_connected{job=\"factory-discord-bridge\"} == 0))) or vector(0)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Check bridge target health and the bridge logs for gateway reconnect errors.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordgatewaydisconnected"
+    }
+  ]
+}

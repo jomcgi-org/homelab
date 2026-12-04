@@ -30,7 +30,7 @@ tests:
               action: "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events)."
               graph: 'sum(increase(factory_connector_worker_waits_total{job="factory-connector",outcome="timeout"}[15m]))'
               threshold: "0"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryWorkerWaitNotHolding"
               summary: "The connector's worker wait ended as timeout 1 time(s) in the last 15 min"
       - eval_time: 35m
         alertname: FactoryWorkerWaitNotHolding
@@ -42,7 +42,7 @@ tests:
               action: "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events)."
               graph: 'sum(increase(factory_connector_worker_waits_total{job="factory-connector",outcome="timeout"}[15m]))'
               threshold: "0"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryWorkerWaitNotHolding"
               summary: "The connector's worker wait ended as timeout 1 time(s) in the last 15 min"
       - eval_time: 45m
         alertname: FactoryWorkerWaitNotHolding
@@ -67,7 +67,7 @@ tests:
               action: "Check connector logs for dispatch errors and compare occupied scheduler slots by agent with its concurrency limit."
               graph: 'max(factory_connector_runnable_runs{job="factory-connector"})'
               threshold: "0"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled"
               summary: "Runnable factory runs have waited 30 minutes without a successful send."
       - eval_time: 31m
         alertname: FactoryConnectorStalled
@@ -126,7 +126,7 @@ tests:
               action: "Check connector logs for dispatch errors and compare occupied scheduler slots by agent with its concurrency limit."
               graph: 'max(factory_connector_runnable_runs{job="factory-connector"})'
               threshold: "0"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled"
               summary: "Runnable factory runs have waited 30 minutes without a successful send."
 
   - interval: 1m
@@ -147,7 +147,7 @@ tests:
               action: "Check the work item logs and search GitHub for open and closed PRs on the branch."
               graph: 'time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0)'
               threshold: "900"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate"
       - eval_time: 18m
         alertname: FactoryUnresolvedPRCreate
         exp_alerts: []
@@ -171,7 +171,7 @@ tests:
               action: "Find the run in the connector log line 'kagent refused to delete a stuck turn's session', then read the actor's Substrate state and the ate-api-server DeleteActor error."
               graph: 'sum(increase(factory_connector_stuck_turns_total{job="factory-connector",step="refused"}[30m]))'
               threshold: "3"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryStuckTurnDeleteRefused"
               summary: "kagent refused 3 or more force deletes of stuck turns in 30 min; their runs keep coder slots"
 
   - interval: 1m
@@ -191,7 +191,7 @@ tests:
               action: "Read the connector's 'sessions' phase errors, then the ate-api-server DeleteActor error for one session."
               graph: 'max(factory_connector_session_deletes_refused{job="factory-connector"})'
               threshold: "0"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactorySessionDeletesRefused"
               summary: "2 kagent session deletes have been refused for over an hour"
 
   # HOME-1557: a hold that auto-attest cannot prove fenced pages after an
@@ -213,7 +213,7 @@ tests:
               action: "Run `connector recovery inspect <issue>`, read the connector log lines 'auto-attest gave up' and 'requested deletion', then fence the session and attest by hand."
               graph: 'max(factory_connector_oldest_recovery_hold_seconds{job="factory-connector"})'
               threshold: "3600"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryRecoveryHoldUnattested"
               summary: "A recovery hold has waited 1h 6m 0s for a fencing attestation; auto-attest could not prove it fenced"
 
   # HOME-1634: no runnable run and 3 busy coder runs for 2 h fires. A
@@ -239,7 +239,7 @@ tests:
               action: "Check the delegated Todo items, the admission holds and the planner breakers, then delegate ready Backlog items."
               graph: 'sum(max by (agent) (factory_connector_busy_runs{job="factory-connector"}))'
               threshold: "8"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryNoRunnableWork"
               summary: "Factory coders have had no runnable work and fewer than 8 busy runs for 2 hours"
 
   # A busy factory with no queued work, or a queue with runnable work,

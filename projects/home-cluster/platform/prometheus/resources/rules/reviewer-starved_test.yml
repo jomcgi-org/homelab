@@ -25,4 +25,4 @@ tests:
               action: "Check reviewer slots, quota holds and start errors for the oldest waiting head."
               graph: "max by (binding) (factory_reviewer_oldest_starved_head_seconds)"
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/reviewer-starved.md"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryReviewStarved"

@@ -2,6 +2,7 @@
 
 import json
 import math
+import operator
 import re
 import socket
 import time
@@ -100,10 +101,14 @@ def graph(expr):
 
 def check(book, expr):
     rows = query(expr)
+    compare = {
+        "lt": operator.lt,
+        "le": operator.le,
+        "ge": operator.ge,
+        "gt": operator.gt,
+    }
     passed = all(
-        float(row["value"][1]) < book["limit"]
-        if book["condition"] == "lt"
-        else float(row["value"][1]) >= book["limit"]
+        compare[book["condition"]](float(row["value"][1]), book["limit"])
         for row in rows
     )
     state, text = (

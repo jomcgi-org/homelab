@@ -1,0 +1,13 @@
+{
+  "graph": "sum(increase(factory_egress_scan_checks_total{job=\"egress-scan\",outcome=\"capacity_limited\"}[5m]))",
+  "check": "sum(increase(factory_egress_scan_checks_total{job=\"egress-scan\",outcome=\"capacity_limited\"}[5m]))",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Check the capacity_limited series in Checks without a verdict. Compare request volume and handler latency to see whether more requests arrived or scans took longer.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ tests:
               action: 'Check k3s server logs for snapshot failures.'
               graph: 'time() - max(k3s_etcd_snapshot_creation_timestamp_seconds{job="kube-state-metrics",ready="true"})'
               threshold: '46800'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/etcd-snapshots.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/EtcdSnapshotStale"
       - eval_time: 870m
         alertname: EtcdSnapshotStale
         exp_alerts: *stale
@@ -44,4 +44,4 @@ tests:
               action: 'Check snapshot readiness and kube-state-metrics access to ETCDSnapshotFiles.'
               graph: 'count(k3s_etcd_snapshot_creation_timestamp_seconds{job="kube-state-metrics",ready="true"}) or vector(0)'
               threshold: '1'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/etcd-snapshots.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/EtcdSnapshotMetricsMissing"

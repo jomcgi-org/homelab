@@ -138,5 +138,5 @@ tests:
               action: "Check the kube-state-metrics logs for its custom resource config and its access to applications.argoproj.io."
               graph: 'count(argocd_application_sync_status{job="kube-state-metrics"}) or vector(0)'
               threshold: "1"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#argocdappstuck"
+              runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
               summary: "Prometheus has 0 Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"

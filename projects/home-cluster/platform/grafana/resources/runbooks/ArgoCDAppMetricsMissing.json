@@ -1,0 +1,13 @@
+{
+  "graph": "count(argocd_application_sync_status{job=\"kube-state-metrics\"}) or vector(0)",
+  "check": "count(argocd_application_sync_status{job=\"kube-state-metrics\"}) or vector(0)",
+  "condition": "ge",
+  "limit": 1.0,
+  "steps": "Check the kube-state-metrics logs for its custom resource config and its access to applications.argoproj.io.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#argocdappstuck"
+    }
+  ]
+}

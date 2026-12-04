@@ -14,7 +14,7 @@ groups:
           action: "Read the Prometheus log for the failing rule. A too-many-samples error means the rule exceeds --query.max-samples."
           graph: 'sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job="prometheus",rule_group={{ printf "%q" $labels.rule_group }}}[10m]))'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/prometheus.yaml"
+          runbook: "https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures"
       # An out-of-memory kill stops every alert until the pod restarts and
       # replays its WAL, so warn before the limit. On 2026-12-02 wide range
       # queries took the working set to 99.6% of the old 1536Mi limit, and no
@@ -38,4 +38,4 @@ groups:
           action: "Stop wide range queries against Prometheus. If the working set stays high with no query running, raise the memory limit in prometheus.yaml."
           graph: 'max by (pod) (container_memory_working_set_bytes{job="kubelet-resource",namespace="prometheus",container="prometheus",pod={{ printf "%q" $labels.pod }}}) / on (pod) max by (pod) (kube_pod_container_resource_limits{job="kube-state-metrics",namespace="prometheus",container="prometheus",resource="memory",pod={{ printf "%q" $labels.pod }}})'
           threshold: "0.85"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#prometheusmemorynearlimit"
+          runbook: "https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit"

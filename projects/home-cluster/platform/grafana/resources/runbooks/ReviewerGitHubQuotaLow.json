@@ -1,0 +1,13 @@
+{
+  "graph": "factory_reviewer_github_quota_remaining_ratio{installation=~@installation,resource=~@resource}",
+  "check": "factory_reviewer_github_quota_remaining_ratio{installation=~@installation,resource=~@resource}",
+  "condition": "gt",
+  "limit": 0.2,
+  "steps": "Check the installation and resource in the alert. For core quota, compare changed and\nunchanged reads in `factory_reviewer_github_conditional_reads_total`. For GraphQL,\ninspect the open PR backlog and merge queue. Space reviewer polls further apart\nif usage continues to fall before the hourly reset.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#reviewergithubquotalow"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "graph": "max by (schedule) (max_over_time(factory_connector_planner_breaker_open{job=\"factory-connector\",schedule=~@schedule}[20m]))",
+  "check": "max by (schedule) (max_over_time(factory_connector_planner_breaker_open{job=\"factory-connector\",schedule=~@schedule}[20m]))",
+  "condition": "lt",
+  "limit": 1.0,
+  "steps": "Inspect recent planner runs and reset the schedule if appropriate. Check the failure reasons for recent runs before resetting the affected schedule.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/connector/planner.md"
+    }
+  ]
+}

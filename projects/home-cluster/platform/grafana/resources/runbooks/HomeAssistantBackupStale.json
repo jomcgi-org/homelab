@@ -1,0 +1,13 @@
+{
+  "graph": "(time() - (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=\"home-assistant\",cronjob=~\"backup-.*\",cronjob=~@cronjob}) or max by (namespace, cronjob) (kube_cronjob_created{namespace=\"home-assistant\",cronjob=~\"backup-.*\",cronjob=~@cronjob}))) / 3600",
+  "check": "(time() - (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=\"home-assistant\",cronjob=~\"backup-.*\",cronjob=~@cronjob}) or max by (namespace, cronjob) (kube_cronjob_created{namespace=\"home-assistant\",cronjob=~\"backup-.*\",cronjob=~@cronjob}))) / 3600",
+  "condition": "lt",
+  "limit": 36.0,
+  "steps": "Check the latest backup Job logs and Garage availability.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-assistant/README.md#backup-and-restore"
+    }
+  ]
+}

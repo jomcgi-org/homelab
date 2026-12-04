@@ -1851,6 +1851,87 @@ from Alertmanager to Discord. The path uses nothing in the hub, so an
 alert arrives while the hub is down. Alertmanager keeps silences in an
 emptyDir: a restart forgets them.
 
+| Alert | Rule group |
+| --- | --- |
+| [AlertRelayDown](https://factory-runbooks.jomcgi.dev/AlertRelayDown) | [relay](platform/prometheus/resources/rules/relay.md) |
+| [AlertmanagerScrapeDown](https://factory-runbooks.jomcgi.dev/AlertmanagerScrapeDown) | [relay](platform/prometheus/resources/rules/relay.md) |
+| [AlertNotificationsFailing](https://factory-runbooks.jomcgi.dev/AlertNotificationsFailing) | [relay](platform/prometheus/resources/rules/relay.md) |
+| [ArgoCDAppMetricsMissing](https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing) | [argocd](platform/prometheus/resources/rules/argocd.md) |
+| [ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) | [argocd](platform/prometheus/resources/rules/argocd.md) |
+| [AteActorSuspendFailed](https://factory-runbooks.jomcgi.dev/AteActorSuspendFailed) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [AteFilesystemCritical](https://factory-runbooks.jomcgi.dev/AteFilesystemCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [AteFilesystemFilling](https://factory-runbooks.jomcgi.dev/AteFilesystemFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [CNPGBackupRetentionExceeded](https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CloudflareCredentialRefused](https://factory-runbooks.jomcgi.dev/CloudflareCredentialRefused) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
+| [EgressScanBlockSpike](https://factory-runbooks.jomcgi.dev/EgressScanBlockSpike) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [EgressScanCapacityLimited](https://factory-runbooks.jomcgi.dev/EgressScanCapacityLimited) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [EgressScanDetectorFailing](https://factory-runbooks.jomcgi.dev/EgressScanDetectorFailing) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [EgressScanScrapeDown](https://factory-runbooks.jomcgi.dev/EgressScanScrapeDown) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [FactoryCodexGrantNotReady](https://factory-runbooks.jomcgi.dev/FactoryCodexGrantNotReady) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryCodexQuotaExhausted](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryCodexQuotaLow](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaLow) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryCodexQuotaReadingStale](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryConnectorStalled](https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryEgressIPChanged](https://factory-runbooks.jomcgi.dev/FactoryEgressIPChanged) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
+| [FactoryHealthStale](https://factory-runbooks.jomcgi.dev/FactoryHealthStale) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
+| [FactoryHealthUnhealthy](https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
+| [FactoryIdleRoundsParked](https://factory-runbooks.jomcgi.dev/FactoryIdleRoundsParked) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
+| [FactoryItsaplanOutage](https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactoryKagentSendRefused](https://factory-runbooks.jomcgi.dev/FactoryKagentSendRefused) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
+| [FactoryMergeQueueNeedsPerson](https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
+| [FactoryPlannerBreakerOpen](https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactoryReaperFailing](https://factory-runbooks.jomcgi.dev/FactoryReaperFailing) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactoryReaperMissing](https://factory-runbooks.jomcgi.dev/FactoryReaperMissing) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactorySessionDeletesRefused](https://factory-runbooks.jomcgi.dev/FactorySessionDeletesRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryStuckTurnDeleteRefused](https://factory-runbooks.jomcgi.dev/FactoryStuckTurnDeleteRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryUnresolvedPRCreate](https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [BosunDiscordBridgeMissing](https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
+| [BosunDiscordGatewayDisconnected](https://factory-runbooks.jomcgi.dev/BosunDiscordGatewayDisconnected) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
+| [CNPGBackupFailed](https://factory-runbooks.jomcgi.dev/CNPGBackupFailed) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGBackupStale](https://factory-runbooks.jomcgi.dev/CNPGBackupStale) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGReplicaMissing](https://factory-runbooks.jomcgi.dev/CNPGReplicaMissing) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGWALArchiveStuck](https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CPURequestAboveUse](https://factory-runbooks.jomcgi.dev/CPURequestAboveUse) | [cpu-requests](platform/prometheus/resources/rules/cpu-requests.md) |
+| [CPURequestsBlockScheduling](https://factory-runbooks.jomcgi.dev/CPURequestsBlockScheduling) | [cpu-scheduling](platform/prometheus/resources/rules/cpu-scheduling.md) |
+| [ContainerMemoryNearLimit](https://factory-runbooks.jomcgi.dev/ContainerMemoryNearLimit) | [container-memory](platform/prometheus/resources/rules/container-memory.md) |
+| [ContainerOOMKilled](https://factory-runbooks.jomcgi.dev/ContainerOOMKilled) | [container-memory](platform/prometheus/resources/rules/container-memory.md) |
+| [EtcdSnapshotMetricsMissing](https://factory-runbooks.jomcgi.dev/EtcdSnapshotMetricsMissing) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
+| [EtcdSnapshotStale](https://factory-runbooks.jomcgi.dev/EtcdSnapshotStale) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
+| [FactoryRecoveryHoldUnattested](https://factory-runbooks.jomcgi.dev/FactoryRecoveryHoldUnattested) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryReviewerGitHubFailing](https://factory-runbooks.jomcgi.dev/FactoryReviewerGitHubFailing) | [reviewer-github](platform/prometheus/resources/rules/reviewer-github.md) |
+| [FactoryReviewStarved](https://factory-runbooks.jomcgi.dev/FactoryReviewStarved) | [reviewer-starved](platform/prometheus/resources/rules/reviewer-starved.md) |
+| [FactorySessionMergeUnclosed](https://factory-runbooks.jomcgi.dev/FactorySessionMergeUnclosed) | [factory-session-merge](platform/prometheus/resources/rules/factory-session-merge.md) |
+| [GarageClusterUnhealthy](https://factory-runbooks.jomcgi.dev/GarageClusterUnhealthy) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [GarageResyncErrors](https://factory-runbooks.jomcgi.dev/GarageResyncErrors) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [HomeAssistantBackupStale](https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale) | [home-assistant-backups](platform/prometheus/resources/rules/home-assistant-backups.md) |
+| [NodeMemoryHigh](https://factory-runbooks.jomcgi.dev/NodeMemoryHigh) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeMemoryPressure](https://factory-runbooks.jomcgi.dev/NodeMemoryPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeNotReady](https://factory-runbooks.jomcgi.dev/NodeNotReady) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodePIDPressure](https://factory-runbooks.jomcgi.dev/NodePIDPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [OtelExportFailing](https://factory-runbooks.jomcgi.dev/OtelExportFailing) | [otel](platform/prometheus/resources/rules/otel.md) |
+| [OtelExportVolumeHigh](https://factory-runbooks.jomcgi.dev/OtelExportVolumeHigh) | [otel](platform/prometheus/resources/rules/otel.md) |
+| [OtelSpansDiscarded](https://factory-runbooks.jomcgi.dev/OtelSpansDiscarded) | [otel](platform/prometheus/resources/rules/otel.md) |
+| [PodCrashLooping](https://factory-runbooks.jomcgi.dev/PodCrashLooping) | [workloads](platform/prometheus/resources/rules/workloads.md) |
+| [WorkloadUnavailable](https://factory-runbooks.jomcgi.dev/WorkloadUnavailable) | [workloads](platform/prometheus/resources/rules/workloads.md) |
+| [FactoryReviewSessionDeletesFailing](https://factory-runbooks.jomcgi.dev/FactoryReviewSessionDeletesFailing) | [review-session-deletes](platform/prometheus/resources/rules/review-session-deletes.md) |
+| [FactoryNoRunnableWork](https://factory-runbooks.jomcgi.dev/FactoryNoRunnableWork) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryWorkerWaitNotHolding](https://factory-runbooks.jomcgi.dev/FactoryWorkerWaitNotHolding) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [GarageS3ServerErrors](https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [KagentSessionsWedged](https://factory-runbooks.jomcgi.dev/KagentSessionsWedged) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [KagentSuspendTimedOut](https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [NodeDiskCritical](https://factory-runbooks.jomcgi.dev/NodeDiskCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeDiskFilling](https://factory-runbooks.jomcgi.dev/NodeDiskFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeDiskPressure](https://factory-runbooks.jomcgi.dev/NodeDiskPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [PodsUnschedulable](https://factory-runbooks.jomcgi.dev/PodsUnschedulable) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
+| [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
+| [ReviewerGitHubQuotaLow](https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow) | [reviewer-quota](platform/prometheus/resources/rules/reviewer-quota.md) |
+| [SemgrepSyncFailed](https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed) | [factory-semgrep-sync](platform/prometheus/resources/rules/factory-semgrep-sync.md) |
+| [IntsecPoolNoAcceptedSend](https://factory-runbooks.jomcgi.dev/IntsecPoolNoAcceptedSend) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [SandboxCPUThrottled](https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
+| [WorkerPoolCPUThrottled](https://factory-runbooks.jomcgi.dev/WorkerPoolCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
+
 #### Alert issues
 
 An alert that keeps firing gets a HOME issue, so it has an owner

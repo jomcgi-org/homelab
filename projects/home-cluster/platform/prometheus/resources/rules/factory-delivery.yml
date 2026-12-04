@@ -14,7 +14,7 @@ groups:
           action: "Read the connector log 'revision round ended without a new commit', then check that coder pushes reach GitHub."
           graph: 'sum(increase(factory_connector_idle_review_rounds_total{job="factory-connector"}[1h]))'
           threshold: "3"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryidleroundsparked"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryIdleRoundsParked"
 
       # A merge queue removal that the connector cannot act on (HOME-1513):
       # the re-queue cap or a round cap was reached, or a round pushed
@@ -30,7 +30,7 @@ groups:
           action: "Find 'merge queue removal' with needs_person=true in the connector log. It names the PR, head and reason."
           graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorymergequeueneedsperson"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson"
 
       # FactoryConnectorStalled needs runnable runs and no accepted send. On
       # 2026-12-03 three dispatched runs had refused sends every 5 min for 5
@@ -44,4 +44,4 @@ groups:
           action: "Find 'kagent did not accept the send' in the connector log, then check the run's kagent session and its worker."
           graph: 'time() - min(factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"} > 0)'
           threshold: "3600"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorykagentsendrefused"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryKagentSendRefused"

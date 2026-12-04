@@ -1,0 +1,13 @@
+{
+  "graph": "max by (namespace, container) (increase(container_oom_events_total{namespace=~@namespace,container=~@container,job=\"kubelet-cadvisor\",container!=\"\",container!=\"POD\"}[5m]))",
+  "check": "max by (namespace, container) (increase(container_oom_events_total{job=\"kubelet-cadvisor\",container!=\"\",container!=\"POD\",container=~@container,namespace=~@namespace}[5m]))",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Inspect pod termination status, events and previous container logs.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md"
+    }
+  ]
+}

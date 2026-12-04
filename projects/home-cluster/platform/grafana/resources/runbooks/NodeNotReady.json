@@ -1,0 +1,13 @@
+{
+  "graph": "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\",node=~@node})",
+  "check": "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\",node=~@node})",
+  "condition": "gt",
+  "limit": 0.0,
+  "steps": "Check node heartbeats and kubelet logs.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+    }
+  ]
+}

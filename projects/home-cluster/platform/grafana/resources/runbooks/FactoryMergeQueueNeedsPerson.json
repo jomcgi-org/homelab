@@ -1,0 +1,13 @@
+{
+  "graph": "(sum(increase(factory_connector_merge_queue_removals_total{job=\"factory-connector\",action=~\"capped|round_limit\"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job=\"factory-connector\"}[1h])) or vector(0))",
+  "check": "(sum(increase(factory_connector_merge_queue_removals_total{job=\"factory-connector\",action=~\"capped|round_limit\"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job=\"factory-connector\"}[1h])) or vector(0))",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Find \"merge queue removal\" with `needs_person=true` in the connector log. It\nnames the work item, PR, head, GitHub's removal reason and the action. The\nHOME issue has a comment for the same removal.\n\n- `action=capped` with `reason=failed_checks` or a timeout: the queue removed the\n  same green head 3 times. Read the merge-group checks on the PR. A shared\n  cause, such as a reviewer rate limit, can remove many PRs at once. After\n  you repair it, enqueue each head again by hand.\n- `action=round_limit` or `rebase_limit`: no round remains. Fix the branch,\n  or close the PR.\n- `action=parked`: a round pushed nothing on a removed or conflicting head.\n  A branch with a merge commit fails with `invalid_merge_commit`: rebuild it\n  as one commit on main and push with `--force-with-lease`.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorymergequeueneedsperson"
+    }
+  ]
+}

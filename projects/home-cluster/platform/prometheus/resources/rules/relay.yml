@@ -21,7 +21,7 @@ groups:
           action: "Check Alertmanager and alert-relay logs for failed deliveries."
           graph: 'sum(increase(alertmanager_notifications_failed_total{job="alertmanager",integration="webhook"}[15m]))'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/relay.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/AlertNotificationsFailing"
           summary: "Alertmanager failed to notify the relay in the last 15 minutes"
       - alert: AlertmanagerScrapeDown
         expr: (max(up{job="alertmanager"}) or vector(0)) == 0
@@ -32,5 +32,5 @@ groups:
           action: "Check the Alertmanager service endpoints and Prometheus scrape error."
           graph: 'max(up{job="alertmanager"}) or vector(0)'
           threshold: "1"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/relay.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/AlertmanagerScrapeDown"
           summary: "Prometheus has no healthy Alertmanager scrape target"
