@@ -147,12 +147,13 @@ func New(reg prometheus.Registerer) *Metrics {
 		StarvedHeads: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "factory_reviewer_starved_heads",
 			Help: "Heads with green required checks and no running review that have waited at least the starvation bound " +
-				"(StarveAfter, default 45 minutes), by binding, from the last full poll. Such a head takes the next free slot " +
-				"ahead of priority order, so a value above zero for long means the reviewer cannot keep up.",
+				"(StarveAfter, default 45 minutes) since their push or ready time, by binding, from the last full poll. Such a " +
+				"head takes the next free slot ahead of priority order, so a value above zero for long means the reviewer cannot keep up.",
 		}, []string{"binding"}),
 		OldestStarvedSeconds: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "factory_reviewer_oldest_starved_head_seconds",
-			Help: "Wait in seconds of the oldest head counted by factory_reviewer_starved_heads, by binding; 0 when there is none.",
+			Help: "Wait in seconds since push or ready time of the oldest head counted by factory_reviewer_starved_heads, " +
+				"by binding; 0 when there is none. The wait includes CI time.",
 		}, []string{"binding"}),
 	}
 	if reg != nil {

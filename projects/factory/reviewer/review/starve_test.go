@@ -91,6 +91,17 @@ func TestStarvedHeadsGaugeCountsGreenWaitingHeads(t *testing.T) {
 	if got := testutil.ToFloat64(h.m.OldestStarvedSeconds.WithLabelValues("homelab")); got != (50 * time.Minute).Seconds() {
 		t.Fatalf("oldest starved wait = %vs, want 3000s", got)
 	}
+	// observeStarved reuses begin's read of this poll instead of reading again.
+	e.checksRead[headKey{b.Name, shaRed}] = true
+	e.observeStarved(context.Background(), b, start)
+	if got := testutil.ToFloat64(h.m.StarvedHeads.WithLabelValues("homelab")); got != 2 {
+		t.Fatalf("starved heads with begin's green read = %v, want 2", got)
+	}
+	// The read lasts one poll: the next pass reads the red head again.
+	e.observeStarved(context.Background(), b, start)
+	if got := testutil.ToFloat64(h.m.StarvedHeads.WithLabelValues("homelab")); got != 1 {
+		t.Fatalf("starved heads after the poll = %v, want 1", got)
+	}
 	// A running review is not starved.
 	e.inflight[headKey{b.Name, shaA}] = &running{number: 1, done: make(chan struct{})}
 	e.observeStarved(context.Background(), b, start)
