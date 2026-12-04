@@ -406,7 +406,16 @@ def test_one_writer_by_digest_with_the_pull_secret() -> None:
         "ate",
         "runbook-api",
     ]
-    assert [e["name"] for e in owner["env"]] == ["RUNBOOK_OWNER", "KAGENT_AUTHORITY"]
+    assert [e["name"] for e in owner["env"]] == [
+        "RUNBOOK_OWNER",
+        "KAGENT_AUTHORITY",
+        "RUNBOOK_HEAL",
+    ]
+    # Self-healing of wedged sessions is on by default (HOME-1536).
+    assert {e["name"]: e["value"] for e in owner["env"]}["RUNBOOK_HEAL"] == "true"
+    assert owner["ports"] == [
+        {"name": "heal-metrics", "containerPort": 9091, "protocol": "TCP"}
+    ]
     c = _container(docs)
     assert (
         c["image"]

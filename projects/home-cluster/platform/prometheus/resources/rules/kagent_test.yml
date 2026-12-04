@@ -200,40 +200,42 @@ tests:
         alertname: KagentSuspendTimedOut
         exp_alerts: *timeout_2
 
-  # Two claims stay for 30 min, then end. A third claim ends after 3 min,
-  # as a usual suspend does. The exporter's empty row (0) is always there.
-  # The alert fires 15 min after the two claims start, with one alert for
-  # both, and ends when they end.
+  # Two claims stay for 60 min, then end: self-healing failed on them. A
+  # third claim ends after 3 min, as a usual suspend does. The exporter's
+  # empty row (0) is always there. The alert fires 50 min after the two
+  # claims start, past the heal schedule, with one alert for both, and ends
+  # when they end.
   - interval: 1m
     input_series:
       - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="", executor=""}'
-        values: "0x40"
+        values: "0x80"
       - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="s1", executor="e1"}'
-        values: "1x30 stale"
+        values: "1x60 stale"
       - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="s2", executor="e2"}'
-        values: "1x30 stale"
+        values: "1x60 stale"
       - series: 'cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg", cluster="kagent-pg", pod="kagent-pg-1", session="s3", executor="e3"}'
         values: "_x5 1x3 stale"
     alert_rule_test:
-      - eval_time: 9m
+      # The heal schedule (10, 15 and 25 min, gave_up at 45 min) runs first.
+      - eval_time: 30m
         alertname: KagentSessionsWedged
         exp_alerts: []
-      - eval_time: 14m
+      - eval_time: 49m
         alertname: KagentSessionsWedged
         exp_alerts: []
-      - eval_time: 16m
+      - eval_time: 51m
         alertname: KagentSessionsWedged
         exp_alerts:
           - exp_labels:
               severity: critical
             exp_annotations:
-              action: "Revert each wedged session with the suspend-timeout runbook."
+              action: "Self-healing gave up or is down. Read factory_runbook_heal_total and the runbook owners' logs, then revert each session by hand."
               graph: 'count(max by (session, executor) (cnpg_quiescence_pending{job="cnpg",namespace="kagent-pg"} == 1))'
               threshold: "0"
               runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
-              summary: "2 kagent sessions have held a quiescence claim for over 15 min (threshold 0)"
-              description: 'A wedged session refuses every send. After a crashed suspend, RevertSession alone clears the claim. A SUSPENDING Actor also needs its worker pod deleted. Runbook: projects/home-cluster/README.md, "KagentSuspendTimedOut".'
-      - eval_time: 35m
+              summary: "2 kagent sessions have held a quiescence claim for over 50 min, past self-healing (threshold 0)"
+              description: 'A wedged session refuses every send. The runbook owners revert a wedged session automatically (HOME-1536); this alert means that failed. RevertSession alone clears a crashed suspend''s claim. A SUSPENDING Actor also needs its worker pod deleted. Runbook: projects/home-cluster/README.md, "KagentSessionsWedged".'
+      - eval_time: 70m
         alertname: KagentSessionsWedged
         exp_alerts: []
 

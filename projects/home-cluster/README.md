@@ -2301,8 +2301,13 @@ Run it again until step 1 finds no session. Revert before the connector
 sends to the session again. A connector recovery hold left by a send to the
 crashed session needs `connector recovery confirm-fenced`.
 
-`KagentSessionsWedged` fires when quiescence claims stay for more than
-15 min. The summary gives the count. It uses the same claims as step 1
+Each creator's runbook owner heals a wedged session itself (HOME-1536):
+it reverts a claim older than 10 min on a CRASHED Actor as the session's
+creator, up to 3 tries 5 and 10 min apart, and never deletes anything.
+`factory_runbook_heal_total{outcome}` counts reverted, failed, skipped
+(an Actor still SUSPENDING, left to the reaper) and gave_up.
+`KagentSessionsWedged` fires when a claim stays for more than 50 min, past
+that schedule: self-healing gave up or is down. The summary gives the count. It uses the same claims as step 1
 (`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
 when the Substrate API server counts a failed suspend. Neither depends on the
 120-second deadline, so they also catch a suspend that crashed. The

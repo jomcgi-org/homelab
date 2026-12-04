@@ -29,12 +29,14 @@ CONSTANTS
     Budget,      \* refused sends per attempt before RevertSession, and again after it
     MaxRetries,  \* engineering retries per run
     StallBound,  \* connector steps a busy run may spend without progress
+    HealTries,   \* automatic RevertSession tries per wedged session (HOME-1536)
+    MaxWedges,   \* crashed suspends per behaviour, a bound for TLC
     Bug          \* "none" or one value of Bugs
 
-Bugs == {"same_session_retry", "pool_only_atelet", "send_after_fence"}
+Bugs == {"same_session_retry", "pool_only_atelet", "send_after_fence", "no_healer"}
 
 ASSUME Cap \in 1..Cardinality(Runs) /\ Budget \in 1..3 /\ MaxRetries \in 0..3
-ASSUME StallBound \in Nat /\ Bug \in Bugs \cup {"none"}
+ASSUME StallBound \in Nat /\ HealTries \in 1..3 /\ MaxWedges \in 1..4 /\ Bug \in Bugs \cup {"none"}
 
 \* A run's sessions: generation 0 is its first; each fresh session adds one.
 MaxGen == MaxRetries + 1
@@ -63,9 +65,14 @@ VARIABLES
     claim,    \* a quiescence claim: a crashed idle suspend still holds it
     atelet,   \* an atelet runs on the session's node, so Substrate can delete it
     fenced,   \* sessions an operator attested fenced
-    toFenced  \* history: a send went to a fenced session
+    toFenced, \* history: a send went to a fenced session
+    passes,   \* healer passes that saw the session wedged (HOME-1536, capped)
+    surfaced, \* wedged sessions the healer gave up on: a person is paged
+    healed,   \* history: the healer reverted some wedged session
+    wedges    \* crashed suspends so far (bounded by MaxWedges)
 
-vars == <<rs, sess, gen, refused, reverted, retries, turn, held, stall, ks, claim, atelet, fenced, toFenced>>
+healVars == <<passes, surfaced, healed, wedges>>
+vars == <<rs, sess, gen, refused, reverted, retries, turn, held, stall, ks, claim, atelet, fenced, toFenced, passes, surfaced, healed, wedges>>
 
 S(r, g) == <<r, g>>
 Busy == {r \in Runs : rs[r] = "busy"}
@@ -89,6 +96,10 @@ Init ==
     /\ atelet = [s \in Sessions |-> TRUE]
     /\ fenced = {}
     /\ toFenced = FALSE
+    /\ passes = [s \in Sessions |-> 0]
+    /\ surfaced = {}
+    /\ healed = FALSE
+    /\ wedges = 0
 
 Stalled(r) == stall' = [stall EXCEPT ![r] = IF @ > StallBound THEN @ ELSE @ + 1]
 Progressed(r) == stall' = [stall EXCEPT ![r] = 0]
@@ -96,15 +107,54 @@ Progressed(r) == stall' = [stall EXCEPT ![r] = 0]
 -----------------------------------------------------------------------------
 (* kagent and Substrate (environment) *)
 
-\* A suspend after a turn crashes (ate disk full, failed upload, worker pod
-\* gone). The claim stays until RevertSession. With its snapshot gone the
-\* session is lost.
+\* A suspend after a turn crashes (ate disk full, failed upload). The claim
+\* stays until RevertSession. With its snapshot gone the session is lost.
+\* A new wedge starts a new heal schedule.
 Crash(s) ==
-    /\ ks[s] = "ready"
+    /\ ks[s] = "ready" /\ wedges < MaxWedges
+    /\ wedges' = wedges + 1
     /\ \E lostSnapshot \in BOOLEAN :
         ks' = [ks EXCEPT ![s] = IF lostSnapshot THEN "lost" ELSE "crashed"]
     /\ claim' = [claim EXCEPT ![s] = TRUE]
-    /\ UNCHANGED <<rs, sess, gen, refused, reverted, retries, turn, held, stall, atelet, fenced, toFenced>>
+    /\ passes' = [passes EXCEPT ![s] = 0]
+    /\ surfaced' = surfaced \ {s}
+    /\ UNCHANGED <<rs, sess, gen, refused, reverted, retries, turn, held, stall, atelet, fenced, toFenced, healed>>
+
+\* A worker-pool scale-down removes the worker while the actor suspends
+\* (2026-12-04 07:40Z): the actor is CRASHED with its snapshot intact and the
+\* claim stays. Prevention (HOME-1537) makes this rarer, not impossible, so
+\* the model keeps it enabled and relies on the healer.
+ScaleDownMidSuspend(s) ==
+    /\ ks[s] = "ready" /\ wedges < MaxWedges
+    /\ wedges' = wedges + 1
+    /\ ks' = [ks EXCEPT ![s] = "crashed"]
+    /\ claim' = [claim EXCEPT ![s] = TRUE]
+    /\ passes' = [passes EXCEPT ![s] = 0]
+    /\ surfaced' = surfaced \ {s}
+    /\ UNCHANGED <<rs, sess, gen, refused, reverted, retries, turn, held, stall, atelet, fenced, toFenced, healed>>
+
+\* One pass of the creator's healer (cmd/connector/heal.go) over a wedged
+\* session: RevertSession, which may fail, up to HealTries passes; then it
+\* gives up and a person is paged (KagentSessionsWedged). A revert clears
+\* the claim; a lost session stays lost and its run retries in a fresh one.
+\* It never deletes. Broken protocol no_healer lets passes go by with no
+\* revert and no page, as before HOME-1536.
+HealPass(s) ==
+    /\ claim[s] /\ s \notin surfaced
+    /\ ks[s] \in {"crashed", "lost"}
+    /\ IF Bug = "no_healer"
+       THEN /\ passes' = [passes EXCEPT ![s] = IF @ > HealTries THEN @ ELSE @ + 1]
+            /\ UNCHANGED <<ks, claim, surfaced, healed>>
+       ELSE IF passes[s] < HealTries
+       THEN \E ok \in BOOLEAN :
+            /\ passes' = [passes EXCEPT ![s] = IF ok THEN 0 ELSE @ + 1]
+            /\ claim' = [claim EXCEPT ![s] = ~ok]
+            /\ ks' = [ks EXCEPT ![s] = IF ok /\ @ = "crashed" THEN "ready" ELSE @]
+            /\ healed' = (healed \/ ok)
+            /\ UNCHANGED surfaced
+       ELSE /\ surfaced' = surfaced \cup {s}
+            /\ UNCHANGED <<passes, ks, claim, healed>>
+    /\ UNCHANGED <<rs, sess, gen, refused, reverted, retries, turn, held, stall, atelet, fenced, toFenced, wedges>>
 
 \* Substrate finishes a delete only through an atelet on the actor's node.
 FinishDelete(s) ==
@@ -271,10 +321,12 @@ AttestRetry(r) ==
     /\ UNCHANGED <<turn, claim, atelet, toFenced>>
 
 Next ==
-    \/ \E s \in Sessions : Crash(s) \/ FinishDelete(s) \/ OperatorDelete(s) \/ LeavePool(s)
-    \/ \E r \in Runs :
-        \/ Dispatch(r) \/ Hang(r) \/ Complete(r)
-        \/ Send(r) \/ RevertRefused(r) \/ Retry(r) \/ ForceDelete(r) \/ AttestRetry(r)
+    \/ \E s \in Sessions : Crash(s) \/ ScaleDownMidSuspend(s) \/ HealPass(s)
+    \/ /\ \/ \E s \in Sessions : FinishDelete(s) \/ OperatorDelete(s) \/ LeavePool(s)
+          \/ \E r \in Runs :
+              \/ Dispatch(r) \/ Hang(r) \/ Complete(r)
+              \/ Send(r) \/ RevertRefused(r) \/ Retry(r) \/ ForceDelete(r) \/ AttestRetry(r)
+       /\ UNCHANGED healVars
 
 Spec == Init /\ [][Next]_vars
 
@@ -289,7 +341,10 @@ TypeOK ==
     /\ turn \in [Runs -> {"none", "running", "stuck"}]
     /\ ks \in [Sessions -> KStates]
     /\ stall \in [Runs -> 0..(StallBound + 1)]
+    /\ wedges \in 0..MaxWedges
     /\ fenced \subseteq Sessions
+    /\ passes \in [Sessions -> 0..(HealTries + 1)]
+    /\ surfaced \subseteq Sessions
 
 \* The busy-slot count never exceeds the cap.
 SlotsWithinCap == Cardinality(Busy) <= Cap
@@ -301,6 +356,16 @@ NoSendToFenced == ~toFenced
 \* steps without progress. A session that refuses every send or cannot be
 \* deleted therefore cannot hold a slot forever.
 SlotProgresses == \A r \in Runs : stall[r] <= StallBound
+
+\* Bounded liveness for wedged sessions (HOME-1536): within HealTries healer
+\* passes a wedged session is reverted or surfaced to a person. Each pass is
+\* one step of the healer, which runs every minute (weak fairness), so a
+\* bound on passes is a bound on time. A session nobody heals or pages
+\* needs an unbounded count.
+WedgeResolves == \A s \in Sessions : passes[s] <= HealTries
+
+\* Non-vacuity witness: the healer reverts a wedged session.
+NoHealedSession == ~healed
 
 \* Non-vacuity witness: a run reaches a fresh session after a retry.
 NoFreshSession == \A r \in Runs : gen[r] = 0

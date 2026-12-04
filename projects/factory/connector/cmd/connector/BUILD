@@ -4,6 +4,7 @@ go_library(
     name = "connector_lib",
     srcs = [
         "atedb.go",
+        "heal.go",
         "intsec_audit.go",
         "intsec_triage.go",
         "main.go",
@@ -60,6 +61,7 @@ go_test(
     srcs = [
         "atedb_test.go",
         "decision_test.go",
+        "heal_test.go",
         "main_test.go",
         "reaper_health_test.go",
         "recovery_test.go",
@@ -82,5 +84,6 @@ go_test(
         "@io_k8s_apimachinery//pkg/runtime",
         "@io_k8s_client_go//kubernetes/fake",
         "@io_k8s_client_go//testing",
+        "@org_golang_google_protobuf//encoding/protowire",
     ],
 )

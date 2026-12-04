@@ -43,32 +43,36 @@ groups:
       # (session and executor) as cnpg_quiescence_pending 1 (the
       # session-claims ConfigMap in projects/factory/kagent-postgres). A claim
       # usually ends within the 120-second suspend deadline, and the reaper
-      # frees a SUSPENDING Actor after five minutes. A claim seen now and
-      # 10 min ago, for 5 min, is wedged. On 2026-12-03 suspends crashed on a
-      # full /var/lib/ate, KagentSuspendTimedOut stayed silent, and about 120
-      # sessions refused every send for about 12 h. The count is the value,
-      # so one incident is one alert.
+      # frees a SUSPENDING Actor after five minutes. Each creator's runbook
+      # owner reverts a claim older than 10 min on a CRASHED Actor, up to 3
+      # tries 5 and 10 min apart, and gives up 20 min after the last
+      # (HOME-1536). A claim seen now and 45 min ago, for 5 min, has outlived
+      # that schedule: self-healing failed or is down. On 2026-12-03 suspends
+      # crashed on a full /var/lib/ate and about 120 sessions refused every
+      # send for about 12 h. The count is the value, so one incident is one
+      # alert.
       - alert: KagentSessionsWedged
         expr: |
           count(
             max by (session, executor) (cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg"} == 1)
               and on (session, executor)
-            max by (session, executor) (cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg"} offset 10m == 1)
+            max by (session, executor) (cnpg_quiescence_pending{job="cnpg", namespace="kagent-pg"} offset 45m == 1)
           ) > 0
         for: 5m
         labels:
           severity: critical
         annotations:
-          action: "Revert each wedged session with the suspend-timeout runbook."
+          action: "Self-healing gave up or is down. Read factory_runbook_heal_total and the runbook owners' logs, then revert each session by hand."
           graph: 'count(max by (session, executor) (cnpg_quiescence_pending{job="cnpg",namespace="kagent-pg"} == 1))'
           threshold: "0"
           runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
-          summary: "{{ $value }} kagent sessions have held a quiescence claim for over 15 min (threshold 0)"
+          summary: "{{ $value }} kagent sessions have held a quiescence claim for over 50 min, past self-healing (threshold 0)"
           description: >-
-            A wedged session refuses every send. After a crashed suspend,
-            RevertSession alone clears the claim. A SUSPENDING Actor also
-            needs its worker pod deleted. Runbook:
-            projects/home-cluster/README.md, "KagentSuspendTimedOut".
+            A wedged session refuses every send. The runbook owners revert a
+            wedged session automatically (HOME-1536); this alert means that
+            failed. RevertSession alone clears a crashed suspend's claim. A
+            SUSPENDING Actor also needs its worker pod deleted. Runbook:
+            projects/home-cluster/README.md, "KagentSessionsWedged".
       # The Substrate API server counts each failed Actor operation with a
       # non-empty error_type. A crashed suspend ("workflow failed at step
       # CallAteletSuspend") leaves a quiescence claim, and

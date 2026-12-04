@@ -12,6 +12,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   env:
     - {name: RUNBOOK_OWNER, value: {{ .owner }}}
     - {name: KAGENT_AUTHORITY, value: {{ .root.Values.kagent.config.server.auth.serviceAccount.authority | quote }}}
+    # Self-healing of wedged sessions (HOME-1536): RevertSession only, capped.
+    - {name: RUNBOOK_HEAL, value: {{ .root.Values.runbookRevert.heal | default false | quote }}}
+  {{- if .root.Values.runbookRevert.heal }}
+  ports:
+    - {name: heal-metrics, containerPort: 9091, protocol: TCP}
+  {{- end }}
   securityContext:
     allowPrivilegeEscalation: false
     readOnlyRootFilesystem: true

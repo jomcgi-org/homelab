@@ -400,6 +400,28 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_node_name]
         target_label: node
 
+  # Self-healing of wedged kagent sessions by each creator's runbook owner
+  # (HOME-1536): the connector pod and the reviewer's runbook pod.
+  - job_name: factory-runbook-heal
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [factory]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: factory-connector|factory-reviewer-runbook
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
+        regex: heal-metrics;9091
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
   # The worker reaper's metrics port: the workers that host an actor, per
   # WorkerPool (factory_worker_pool_demand{source="actors"}).
   - job_name: factory-reaper
