@@ -763,11 +763,14 @@ reviewer:
   traceEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
   # The review Harness runs the private Codex+mandoline image built at
-  # 297369c50 (tag 2026.12.03.21.55.25-297369c50): the read-only `mandoline`
+  # b0b216e7e (tag 2026.12.04.17.50.26-b0b216e7e): the read-only `mandoline`
   # wrapper and factory-mandoline, with call counts in factory-broker
-  # metrics. Joe asked for it on 2026-12-03 (HOME-1460). An empty value
-  # returns the reviewer to kagent's Codex harness image.
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:d6c0cbb28578a9504febbdf8881f904b80a68f659d423734d6fbc243e87d044a # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  # metrics (HOME-1460), and the sandboxed model checker (HOME-1384). An
+  # empty value returns the reviewer to kagent's Codex harness image.
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:b9b007485b9a0baed7a5b33242cac5acb2d03dcb1d74b5e13cf0f739d0162301 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  # The model-verifier sidecar reruns the TLA+ checks a review claims
+  # (HOME-1384). The checker runs under Landlock with no I/O modules.
+  modelChecks: true
   # Wake on GitHub webhook facts in factory-db and reread only the PRs they
   # name; intervals.poll stays the full reconcile (HOME-1096, Joe
   # 2026-12-03: "webhook native for ALL github interactions").
