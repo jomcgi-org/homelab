@@ -1314,7 +1314,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 		}
 		cands = append(cands, candidate{
 			ev: store.ReviewEvent{
-				NodeID: st.NodeID, CommitSHA: st.SHA, Author: st.Creator, Kind: store.EventStatusFailed, Source: st.Context, FailureKey: failureKey(st.State, st.Description),
+				NodeID: st.NodeID, CommitSHA: st.SHA, Author: st.Creator, Kind: store.EventStatusFailed, Source: st.Context, FailureKey: failureKey(st.State, strings.ReplaceAll(st.Description, st.URL, "")),
 			},
 			ci:      p.ReviewerCheck == nil || st.Context != p.ReviewerCheck.Name,
 			trusted: trusted,
@@ -1338,10 +1338,6 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	}
 	selected := make(map[[2]string]bool) // All acting candidates share the current head.
 	var record, acting, sameSource []*candidate
-	var reviewer string
-	if p.ReviewerCheck != nil {
-		reviewer = p.ReviewerCheck.Name
-	}
 	var rebase, noProgress bool
 	for i := range cands {
 		c := &cands[i]
@@ -1362,8 +1358,19 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
 			var repeated bool
+			if c.ci && !done && !selected[key] && c.ciURL != "" {
+				text, diagnostic, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
+				if err != nil {
+					return false, err
+				}
+				if diagnostic != "" {
+					c.ev.FailureKey = failureKey(c.ev.FailureKey, diagnostic)
+				}
+				c.text += text
+				c.ciURL = ""
+			}
 			if c.ci && d.HeadTree != "" {
-				repeated, err = e.st.RepeatedCIFailure(ctx, wi.ID, pr.ID, d.HeadTree, reviewer)
+				repeated, err = e.st.RepeatedCIFailure(ctx, wi.ID, pr.ID, d.HeadTree, c.ev)
 				if err != nil {
 					return false, err
 				}
@@ -1426,12 +1433,9 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			if c.ciURL == "" {
 				continue
 			}
-			text, diagnostic, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
+			text, _, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
 			if err != nil {
 				return false, err
-			}
-			if diagnostic != "" {
-				c.ev.FailureKey = diagnostic
 			}
 			c.text += text
 		}
@@ -1455,7 +1459,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 		if noProgress {
 			_, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/no-progress/%d/%s", pr.ID, d.HeadTree), 0, "",
-				commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf("Required CI failed again on unchanged tree %s for PR #%d. No additional CI-fix round was started.", short(d.HeadTree), pr.Number)})
+				commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf("Required CI failed again on unchanged tree %s for PR #%d. Duplicate feedback for this failure was suppressed.", short(d.HeadTree), pr.Number)})
 			if err != nil {
 				return err
 			}
@@ -1898,7 +1902,7 @@ func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Bind
 		if err != nil || !posted {
 			return err
 		}
-		round, err = e.st.StartIdleRetry(ctx, tx, wi, prompt, d.HeadSHA, last.Trigger)
+		round, err = e.st.StartIdleRetry(ctx, tx, wi, prompt, d.HeadSHA, d.HeadTree, last.Trigger)
 		return err
 	})
 	if err != nil || round == nil {

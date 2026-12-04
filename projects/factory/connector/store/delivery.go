@@ -545,15 +545,15 @@ func (s *Store) RouteReviewRound(ctx context.Context, q Querier, id int64, contr
 
 // RepeatedCIFailure reports whether the previous round saw this tree and a
 // required CI failure has already started a round on it for this PR.
-func (s *Store) RepeatedCIFailure(ctx context.Context, workID, prID int64, tree, reviewer string) (bool, error) {
+func (s *Store) RepeatedCIFailure(ctx context.Context, workID, prID int64, tree string, ev ReviewEvent) (bool, error) {
 	var repeated bool
 	err := s.DB.QueryRowContext(ctx, `
  SELECT coalesce((SELECT round_head_tree = $3 FROM run
      WHERE work_item_id=$1 AND trigger IN ('review','split','rebase','recut')
      ORDER BY created_at DESC,id ASC LIMIT 1), false)
  AND EXISTS (SELECT FROM review_event ev JOIN run r ON r.id=ev.round_run_id
-     WHERE ev.pull_request_id=$2 AND r.round_head_tree=$3 AND ev.kind IN ('check_failed','status_failed') AND ev.source <> $4
-       AND ev.disposition='acted')`, workID, prID, tree, reviewer).Scan(&repeated)
+     WHERE ev.pull_request_id=$2 AND r.round_head_tree=$3 AND ev.kind=$4 AND ev.source=$5 AND ev.failure_key=$6
+       AND ev.disposition='acted')`, workID, prID, tree, ev.Kind, ev.Source, ev.FailureKey).Scan(&repeated)
 	return repeated, err
 }
 
@@ -595,14 +595,14 @@ func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, 
 		}
 		return nil, err
 	}
-	return insertRound(ctx, q, w, prompt, head, trigger)
+	return insertRound(ctx, q, w, prompt, head, tree, trigger)
 }
 
 // StartIdleRetry starts the one retry of a round that closed without a new
 // commit. It spends no round budget and clears the session, so the retry
 // opens a new session with the issue brief. The released session is then
 // one the work item no longer records, and the session sweep deletes it.
-func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
+func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET session_id = NULL, engineering_retries = 0, state = 'active', updated_at = now()
 		WHERE id = $1 AND state = 'review'`, w.ID)
@@ -615,10 +615,10 @@ func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prom
 		}
 		return nil, err
 	}
-	return insertRound(ctx, q, w, prompt, head, trigger)
+	return insertRound(ctx, q, w, prompt, head, tree, trigger)
 }
 
-func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
+func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string) (*Run, error) {
 	return scanRun(q.QueryRowContext(ctx, `
 		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt,
 			attempt, state, seen_visible, provenance_required, round_head_sha, round_head_tree)

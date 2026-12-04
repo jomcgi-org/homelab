@@ -5060,8 +5060,10 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var snapshot struct{ Delivery []string }
-	if err := json.Unmarshal(raw, &snapshot); err != nil || !slices.Contains(snapshot.Delivery, "HL-7") {
+	var snapshot struct {
+		Delivery []struct{ Key, Reason string }
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil || !slices.Contains(snapshot.Delivery, struct{ Key, Reason string }{"HL-7", "no_progress"}) {
 		t.Fatalf("delivery=%v err=%v", snapshot.Delivery, err)
 	}
 	v.cfg.Bindings[0].ItsaplanProject = "HL"
@@ -5091,13 +5093,8 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	v.gh.check("sha-5", "test", 100, "failure")
 	v.gh.summarize("sha-5", "test", "invalid commit message")
 	v.poll()
-	for _, ev := range v.events() {
-		if ev.CommitSHA == "sha-5" && ev.Disposition != store.EventNoProgress {
-			t.Fatalf("changed diagnostic or new check escaped suppression: %+v", ev)
-		}
-	}
 	rounds := v.rounds()
-	if len(rounds) != 3 {
+	if len(rounds) != 4 || !strings.Contains(rounds[3].Prompt, "invalid commit message") || !strings.Contains(rounds[3].Prompt, `Check "lint"`) {
 		t.Fatalf("new failures on unchanged tree: %v", rounds)
 	}
 }
@@ -5124,5 +5121,25 @@ func TestRoundLimitPromotionUpdatesFailureKey(t *testing.T) {
 	v.poll()
 	if err := v.st.DB.QueryRow("SELECT failure_key FROM review_event WHERE commit_sha='sha-2' AND disposition='acted' AND round_run_id IS NOT NULL").Scan(&updated); err != nil || updated == original {
 		t.Fatalf("promotion: original=%q updated=%q err=%v", original, updated, err)
+	}
+}
+
+func TestActivationFeedbackPreservesFirstCIRetry(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.byNumber(1).tree = "tree-a"
+	v.gh.headMessage("factory/HL-7", "fix: ship")
+	v.poll()
+	if rounds := v.rounds(); len(rounds) != 1 || !strings.Contains(rounds[0].Prompt, "Activation: none") {
+		t.Fatalf("expected an activation round: %v", rounds)
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: add trailer")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.check("sha-2", "test", 100, "failure")
+	v.poll()
+	if rounds := v.rounds(); len(rounds) != 2 || !strings.Contains(rounds[1].Prompt, `Check "test"`) {
+		t.Fatalf("expected the first required CI failure to act: %v", rounds)
 	}
 }

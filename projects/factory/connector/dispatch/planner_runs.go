@@ -954,9 +954,11 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	// Work items at the review-round or rebase bound, whatever the batch, so
 	// the model can choose grant_round or recut for them (HOME-566).
 	drows, err := e.st.DB.QueryContext(ctx, `SELECT w.issue_key,
- CASE WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' ELSE 'rebase_cap' END
+ CASE WHEN review_rounds >= $1 + granted_rounds THEN 'round_cap' WHEN rebase_rounds >= $2 THEN 'rebase_cap' ELSE 'no_progress' END
  FROM work_item w WHERE binding_name='homelab' AND state='review'
- AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2) ORDER BY updated_at, w.id LIMIT $3`,
+ AND (review_rounds >= $1 + granted_rounds OR rebase_rounds >= $2 OR EXISTS (
+ SELECT FROM pull_request pr JOIN review_event ev ON ev.pull_request_id=pr.id
+ WHERE pr.work_item_id=w.id AND pr.state='open' AND ev.commit_sha=pr.head_sha AND ev.disposition='no_progress')) ORDER BY updated_at, w.id LIMIT $3`,
 		b.Review.MaxReviewRounds, b.Review.MaxRebaseRounds, triageDeliveryRows)
 	if err != nil {
 		return s, err
