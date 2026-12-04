@@ -22,7 +22,7 @@ func TestTranscriptByteMigrationPreservesExistingJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.ExecContext(ctx, `
-		DROP VIEW public.storyboard_task_messages, public.storyboard_messages, public.storyboard_prose_messages;
+		DROP VIEW public.storyboard_messages, public.storyboard_prose_messages;
 		ALTER TABLE task_transcript ALTER COLUMN state TYPE jsonb USING convert_from(state, 'UTF8')::jsonb;
 		DELETE FROM schema_migrations WHERE version = '20261115210000_transcript_bytes';
 		INSERT INTO task_transcript (run_id, attempt, task_id, base_offset, state)

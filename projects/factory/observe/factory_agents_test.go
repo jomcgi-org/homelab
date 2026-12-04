@@ -68,8 +68,6 @@ INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title
 INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, channel_id, message_id, author_id)
  VALUES ('HOME-1', 'priority', 'high', 'visible', '1', '2', '3', '4');
 INSERT INTO activation_followup (work_item_id, issue_id, issue_key) SELECT id, issue_id, issue_key FROM work_item;
-INSERT INTO storyboard_approved_message (itsaplan_project, issue_key, session_id, task_id, text_sha256)
- SELECT b.itsaplan_project, w.issue_key, 's', 't', repeat('b', 64) FROM work_item w JOIN repo_binding b ON b.name = w.binding_name;
 INSERT INTO renovate_major (repository, number, issue_id, issue_key) SELECT 'r', issue_id, issue_id, issue_key FROM work_item;
 INSERT INTO bosun_request (guild_id, channel_id, message_id, author_id, title, description, issue_id, issue_key, state)
  SELECT '1', '2', (100 + id)::text, '4', blocked_reason, issue_key, issue_id, issue_key, 'filed' FROM work_item;
@@ -378,8 +376,8 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 	// run, an attempt, a namespace or an issue in a way no rule checks.
 	for _, rel := range []string{
 		"accepted_actor_call", "bosun_request_status", "pr_delivery_results", "arm_delivery_results",
-		"storyboard_delivery", "triage_override", "storyboard_messages", "storyboard_tasks",
-		"storyboard_task_messages", "storyboard_approved_message", "planner_run", "planner_tracker_attempt",
+		"storyboard_delivery", "triage_override", "storyboard_messages", "storyboard_prose_messages",
+		"planner_run", "planner_tracker_attempt",
 		"triage_run", "grant_block", "github_fact", "bosun_request", "task_transcript", "outbox",
 		"alert_ticket", "deferred_fence", "triage_digest", "cancellation", "worker_fence", "human_gate_issue",
 	} {

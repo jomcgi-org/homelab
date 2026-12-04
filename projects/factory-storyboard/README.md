@@ -184,17 +184,15 @@ flowchart LR
    it. The last manifest stays. The next cycle after the bootstrap
    publishes.
 
-To roll back the publisher, lower `targetRevision` in
-`deploy/application.yaml` to the last chart published before HOME-543. CI
-advances that pin after each publish, so read it from the file at the parent
-of the HOME-543 merge commit (`git show <merge>^:projects/factory-storyboard/deploy/application.yaml`),
-not from this README. Those charts read `ITSAPLAN_KEY` from Secret
-`factory-storyboard-readers`. Its
+To roll back the publisher, set `targetRevision` in `deploy/application.yaml`
+to `0.4.51`, the last chart pinned before HOME-543. This publisher reads
+`storyboard_messages` and `storyboard_delivery`. It loads `ITSAPLAN_KEY`
+from Secret `factory-storyboard-readers`. Its
 OnePasswordItem syncs that Secret from 1Password item
 `k8s-homelab/factory-storyboard-readers`. If that item does not exist, the
 Job's pod cannot start and nothing publishes. The last manifest stays.
 
-To publish on a chart from before HOME-543, create that item with field `ITSAPLAN_KEY`.
+To publish with chart 0.4.51, create that item with field `ITSAPLAN_KEY`.
 Copy the value from key `apiKey` of Secret
 `factory/factory-itsaplan-agent-factory-storyboard`, which the factory chart
 keeps. If the bootstrap rotates that key, copy it again.
