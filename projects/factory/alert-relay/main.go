@@ -217,16 +217,23 @@ type delivery struct {
 
 func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 	key := deliveryKey{a.Fingerprint, a.Status, a.StartsAt.UTC()}
+	// This aggregate rule has one instance. Prometheus reports when it
+	// became pending, while the webhook reports when it started firing.
+	scrapeDown := a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing"
+	if scrapeDown {
+		key = deliveryKey{fingerprint: "prometheus/AlertmanagerScrapeDown", status: a.Status}
+	}
 	var pending *delivery
-	if a.Fingerprint != "" {
+	if key.fingerprint != "" {
 		r.mu.Lock()
 		now := time.Now()
-		for k, expiry := range r.delivered {
-			if !now.Before(expiry) {
+		for k, sentAt := range r.delivered {
+			if now.Sub(sentAt) >= 15*time.Minute {
 				delete(r.delivered, k)
 			}
 		}
-		if _, ok := r.delivered[key]; ok {
+		// A scrape outage that began after our last post is a new incident.
+		if sentAt, ok := r.delivered[key]; ok && !(scrapeDown && a.StartsAt.After(sentAt)) {
 			r.mu.Unlock()
 			r.skipped.Add(1)
 			return nil
@@ -258,7 +265,7 @@ func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 			if r.delivered == nil {
 				r.delivered = make(map[deliveryKey]time.Time)
 			}
-			r.delivered[key] = time.Now().Add(15 * time.Minute)
+			r.delivered[key] = time.Now()
 		}
 		pending.err = err
 		delete(r.inFlight, key)
@@ -343,7 +350,7 @@ func (r *relay) pollScrapeDown(ctx context.Context) error {
 	for _, rule := range result.Data.Alerts {
 		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
 			return r.deliverOnce(ctx, alert{
-				Fingerprint: "prometheus/AlertmanagerScrapeDown", Status: rule.State,
+				Status:   rule.State,
 				StartsAt: rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
 			})
 		}
