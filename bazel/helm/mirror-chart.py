@@ -28,15 +28,16 @@ GHCR_TOKEN (with GHCR_USER, default jomcgi) authenticates registry calls.
 import argparse
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
 import re
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.parse
-import time
 import urllib.request
 
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
@@ -131,14 +132,20 @@ def build(archive, lock):
 
 
 def with_retries(fn):
-    """Run fn, retrying connection errors and 5xx responses."""
+    """Run fn, retrying connection errors and 5xx responses.
+
+    urllib raises a dropped connection (EOF before the status line) as
+    http.client.RemoteDisconnected, an OSError but not a URLError, so this
+    catches OSError. HTTPError is also an OSError and must come first.
+    """
     for delay in (*RETRY_DELAYS, None):
         try:
             return fn()
         except urllib.error.HTTPError as err:
             if err.code < 500 or delay is None:
                 raise
-        except urllib.error.URLError:
+            err.close()
+        except (OSError, http.client.HTTPException):
             if delay is None:
                 raise
         time.sleep(delay)
@@ -215,19 +222,22 @@ class Registry:
         status, _, _ = self.request("HEAD", f"{self.base}/blobs/{digest}")
         if status == 200:
             return
-        status, headers, _ = self.request("POST", f"{self.base}/blobs/uploads/")
-        if status != 202:
-            raise MirrorError(f"start blob upload: HTTP {status}")
-        location = urllib.parse.urljoin(self.base, headers["Location"])
-        sep = "&" if "?" in location else "?"
-        status, _, _ = self.request(
-            "PUT",
-            f"{location}{sep}digest={digest}",
-            data=data,
-            headers={"Content-Type": "application/octet-stream"},
-        )
-        if status != 201:
-            raise MirrorError(f"upload blob {digest}: HTTP {status}")
+        # A failed PUT can end its upload session, so start a new one.
+        for _ in range(2):
+            status, headers, _ = self.request("POST", f"{self.base}/blobs/uploads/")
+            if status != 202:
+                raise MirrorError(f"start blob upload: HTTP {status}")
+            location = urllib.parse.urljoin(self.base, headers["Location"])
+            sep = "&" if "?" in location else "?"
+            status, _, _ = self.request(
+                "PUT",
+                f"{location}{sep}digest={digest}",
+                data=data,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            if status == 201:
+                return
+        raise MirrorError(f"upload blob {digest}: HTTP {status}")
 
     def put_manifest(self, tag, manifest):
         status, _, _ = self.request(

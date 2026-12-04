@@ -34,28 +34,39 @@ SOURCE = "https://upstream.test"
 
 class Fake(BaseHTTPRequestHandler):
     blobs, manifests, files, puts, scopes, fail_next = {}, {}, {}, [], [], []
+    drop_next = []
     realm = ""
 
     def log_message(self, *args):
         pass
 
     def handle_one_request(self):
-        # Every registry call needs the bearer token from /token; a queued
-        # status fails the next call once, like a transient GHCR 5xx.
+        # Every registry call needs the bearer token from /token. A queued
+        # status fails the next call once, like a transient GHCR 5xx; a queued
+        # drop closes the connection with no status line, like an EOF.
         self.raw_requestline = self.rfile.readline(65537)
         if not self.raw_requestline or not self.parse_request():
+            return
+        if Fake.drop_next:
+            Fake.drop_next.pop()
+            self.close_connection = True
             return
         if self.path.startswith("/token"):
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             Fake.scopes.append(query["scope"][0])
-            self.reply(200, json.dumps({"token": "t"}).encode())
-        elif self.headers.get("Authorization") != "Bearer t":
+            return self.reply(200, json.dumps({"token": "t"}).encode())
+        if self.headers.get("Authorization") != "Bearer t":
+            self.drain()
             challenge = f'Bearer realm="{Fake.realm}/token",service="ghcr.io"'
-            self.reply(401, headers={"WWW-Authenticate": challenge})
-        elif Fake.fail_next:
-            self.reply(Fake.fail_next.pop())
-        else:
-            getattr(self, "do_" + self.command)()
+            return self.reply(401, headers={"WWW-Authenticate": challenge})
+        if Fake.fail_next:
+            self.drain()
+            return self.reply(Fake.fail_next.pop())
+        getattr(self, "do_" + self.command)()
+
+    def drain(self):
+        # Read the body before an early reply so the client sees the reply.
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
 
     def reply(self, code, body=b"", headers=None):
         self.send_response(code)
@@ -93,7 +104,7 @@ class Fake(BaseHTTPRequestHandler):
 def server(monkeypatch):
     for store in (Fake.blobs, Fake.manifests, Fake.files):
         store.clear()
-    for log in (Fake.puts, Fake.scopes, Fake.fail_next):
+    for log in (Fake.puts, Fake.scopes, Fake.fail_next, Fake.drop_next):
         log.clear()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -218,3 +229,30 @@ def test_persistent_registry_error_fails(server, tmp_path):
     path, _ = write_lock(tmp_path, server, archive())
     Fake.fail_next.extend([503] * 8)
     assert mirror.main(["check", str(path)]) == 1
+
+
+def test_dropped_connection_is_retried(server, tmp_path):
+    path, _ = write_lock(tmp_path, server, archive())
+    assert mirror.main(["push", str(path)]) == 0
+    Fake.drop_next.append(True)
+    assert mirror.main(["check", str(path)]) == 0
+    assert not Fake.drop_next
+
+
+def test_failed_blob_put_starts_a_new_upload(server, tmp_path):
+    path, lock = write_lock(tmp_path, server, archive())
+    original = Fake.do_PUT
+
+    def put_fails_once(self):
+        if "/blobs/" not in self.path and "upload" in self.path and not Fake.puts:
+            self.drain()
+            Fake.puts.append("failed")
+            return self.reply(404)
+        return original(self)
+
+    Fake.do_PUT = put_fails_once
+    try:
+        assert mirror.main(["push", str(path)]) == 0
+    finally:
+        Fake.do_PUT = original
+    assert mirror.sha256(Fake.manifests["1.0.0"]) == lock["digest"]
