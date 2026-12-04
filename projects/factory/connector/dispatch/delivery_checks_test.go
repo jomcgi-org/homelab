@@ -29,7 +29,7 @@ func TestRequiredCIFailingSameHeadReruns(t *testing.T) {
 
 func TestCurrentReviewWaitSameHead(t *testing.T) {
 	p := ReviewPolicy{ReviewerCheck: &Check{Name: "review", AppID: 42}, TrustedReviewers: []string{"reader"}}
-	d := github.PullRequestDetail{HeadSHA: "abc"}
+	d := github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: "abc"}}
 	failed := github.CheckRun{ID: 1, Name: "review", AppID: 42, HeadSHA: "abc", Status: "completed", Conclusion: "timed_out"}
 	retry := failed
 	retry.ID, retry.Status, retry.Conclusion = 2, "in_progress", ""
