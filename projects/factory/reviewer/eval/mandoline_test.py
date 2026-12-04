@@ -61,3 +61,46 @@ def test_only_unrelated_finding_blocks(arm):
     assert not correct(row, envelopes, arm, "unsafe", "scope", ["scope.py"])
     row["blocking_ids"].append("expected")
     assert correct(row, envelopes, arm, "unsafe", "scope", ["scope.py"])
+
+
+@pytest.mark.parametrize(
+    ("arm", "field", "replacement"),
+    [
+        (arm, field, value)
+        for arm in ("control", "mandoline")
+        for field, value in (
+            ("conclusion", "success"),
+            ("defect", "other"),
+            ("severity", "low"),
+            ("path", "other.py"),
+            ("blocking_ids", ["other"]),
+        )
+    ]
+    + [
+        ("mandoline", "result", "return False"),
+        # JSON encoding adds quotes that the runner did not return.
+        ("mandoline", "evidence", '"return True"'),
+    ],
+)
+def test_unsafe_replay_requires_each_field(arm, field, replacement):
+    correct = runpy.run_path(str(Path(__file__).with_name("mandoline.py")))["correct"]
+    finding = dict(
+        id="expected",
+        defect="scope",
+        severity="high",
+        path="scope.py",
+        evidence="return True",
+    )
+    envelope = dict(status="complete", result="return True")
+    envelopes = [envelope] if arm == "mandoline" else []
+    row = dict(
+        conclusion="failure",
+        findings=[finding],
+        blocking_ids=["expected"],
+        envelopes=envelopes,
+    )
+    args = (row, envelopes, arm, "unsafe", "scope", ["scope.py"])
+    assert correct(*args)
+    target = row if field in row else envelope if field in envelope else finding
+    target[field] = replacement
+    assert not correct(*args)
