@@ -3,12 +3,14 @@ groups:
     rules:
       - alert: CronJobLatestRunUnsuccessful
         expr: |
-          max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
-          unless
-          max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-            >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
-          unless
-          max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
+          (
+            max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
+            unless
+            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+              >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+            unless
+            max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
+          )
           and
           max by (namespace, cronjob) (kube_cronjob_spec_suspend) == 0
         for: 2h
@@ -18,6 +20,6 @@ groups:
         annotations:
           summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has had a scheduled run outstanding for 2h'
           action: "Inspect the latest Job and its pod logs."
-          graph: 'time() - (kube_cronjob_status_last_successful_time{namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}} or kube_cronjob_created{namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}})'
+          graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}}'
           threshold: "7200"
           runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"

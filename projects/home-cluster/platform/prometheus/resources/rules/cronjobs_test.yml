@@ -38,6 +38,18 @@ tests:
             exp_annotations:
               summary: "CronJob apps/backup has had a scheduled run outstanding for 2h"
               action: "Inspect the latest Job and its pod logs."
-              graph: 'time() - (kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"} or kube_cronjob_created{namespace="apps",cronjob="backup"})'
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+
+  # Suspension interrupts the pending timer just before it would fire.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="paused"}'
+        values: "0+60x130"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="paused"}'
+        values: "0x118 1x11"
+    alert_rule_test:
+      - eval_time: 130m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
