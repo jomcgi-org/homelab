@@ -83,6 +83,18 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
     (job,) = [d for d in docs if d["kind"] == "CronJob"]
     pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     env = {v["name"]: v for v in pod["containers"][0]["env"]}
+    assert set(env) == {
+        "AWS_ACCESS_KEY_ID",
+        "AWS_ENDPOINT_URL",
+        "AWS_REGION",
+        "AWS_SECRET_ACCESS_KEY",
+        "BUCKET",
+        "DATABASE_URL",
+        "ITSAPLAN_KEY",
+        "ITSAPLAN_URL",
+        "PUBLIC_PROJECT",
+        "PUBLISH_REVIEW_DETAIL",
+    }
     # The CronJob can run before that PostSync bootstrap. An optional
     # reference lets the pod start, and the publisher then skips the cycle.
     assert env["ITSAPLAN_KEY"]["valueFrom"] == {
@@ -98,7 +110,6 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         for name, var in env.items()
         if var.get("valueFrom", {}).get("secretKeyRef", {}).get("optional")
     ] == ["ITSAPLAN_KEY"]
-    assert "APPROVED_HISTORY" not in env
     # The chart owns no copy of that Secret and no 1Password item.
     kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
     assert not any(kind == "OnePasswordItem" for kind, _ in kinds)
