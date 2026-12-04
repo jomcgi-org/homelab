@@ -1153,6 +1153,9 @@ func TestHeadArrivalOrdersSamePollAndSurvivesRestart(t *testing.T) {
 					t.Helper()
 					response := httptest.NewRecorder()
 					e.ServeQueue(response, httptest.NewRequest("GET", QueuePath, nil))
+					if response.Code != http.StatusOK {
+						t.Fatalf("queue status = %d, want %d", response.Code, http.StatusOK)
+					}
 					var queue QueueSnapshot
 					if err := json.Unmarshal(response.Body.Bytes(), &queue); err != nil {
 						t.Fatalf("queue response (%d): %v", response.Code, err)
